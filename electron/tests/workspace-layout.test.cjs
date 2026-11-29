@@ -11,7 +11,7 @@ function model(){const window={};load({window},'workspace-layout-model.js');retu
 function visualFixture(storage=new Map(),blocked={}){
   const window={};
   const localStorage={
-    getItem(key){if(blocked.read)throw Error('unavailable');return storage.get(key)??null;},
+    getItem(key){if(blocked.read || blocked.readKey===key)throw Error('unavailable');return storage.get(key)??null;},
     setItem(key,value){if(blocked.write)throw Error('unavailable');storage.set(key,value);},
   };
   load({window,localStorage},'workspace-layout-model.js','visual-debug-state.js');
@@ -236,6 +236,22 @@ test('invalid fields, unreadable storage and failed writes keep accepted values 
   migrated.setEnabled(true);
   assert.equal(migrated.values('workbench').railWidth,60);
   assert.equal(migrated.values('workbench').sidebarPreferredWidth,450);
+});
+test('Sidebar preference writes preserve unread legacy layout until the developer fields can migrate',()=>{
+  const legacy='{"railWidth":70,"flyoutPreferredWidth":410,"sidebarPreferredWidth":350}';
+  const storage=new Map([[layoutKey,legacy]]);
+  const blocked={readKey:layoutKey};
+  const debug=visualFixture(storage,blocked);
+  debug.setSidebarPreference(390);
+  assert.equal(debug.values('workbench').sidebarPreferredWidth,390);
+  assert.equal(storage.get(layoutKey),legacy);
+  assert.match(debug.status().error,/Sidebar 偏好保存失败/);
+  delete blocked.readKey;
+  debug.setSidebarPreference(390);
+  assert.deepEqual(JSON.parse(storage.get(layoutKey)),{railWidth:70,flyoutPreferredWidth:410,sidebarPreferredWidth:390});
+  const reloaded=visualFixture(storage);
+  reloaded.setEnabled(true);
+  assert.deepEqual({...reloaded.values('workbench')},{railWidth:70,flyoutPreferredWidth:410,sidebarPreferredWidth:390});
 });
 test('Archive timing updates publish one consistent value per input and a separate finish; position/default updates remain typed',()=>{
   const debug=visualFixture();

@@ -4,6 +4,7 @@
   const $=id=>document.getElementById(`developer-inspector${id?`-${id}`:''}`);
   const panel=$(),launcher=$('open'),titlebar=$('titlebar'),body=$('body');
   const collapse=$('collapse'),preview=$('preview'),edit=$('edit'),status=$('status');
+  const revert=$('revert'),defaults=$('defaults');
   const groups=new Map(),measurements=new Map();
   let shown=false,editingLayout=false,drag=null,typing=null,sidebarInherit;
 
@@ -95,6 +96,7 @@
     groups.get('workbench').details.hidden=inArchive;
     for(const key of ['archive','archivePositions'])groups.get(key).details.hidden=!inArchive;
     for(const field of groups.get('archive').fields.values())if(field.tagName==='INPUT')field.disabled=!archiveDebug.editable;
+    revert.disabled=defaults.disabled=inArchive && !archiveDebug.editable;
     preview.setAttribute('aria-pressed',String(!editingLayout));edit.setAttribute('aria-pressed',String(editingLayout));
     archiveDebug.setEditing(enabled && !blocked && editingLayout);
   }
@@ -118,8 +120,8 @@
   preview.addEventListener('click',()=>{editingLayout=false;syncPresentation();});
   edit.addEventListener('click',()=>{editingLayout=true;syncPresentation();});
   $('save').addEventListener('click',()=>visual.save());
-  $('revert').addEventListener('click',()=>visual.revert());
-  $('defaults').addEventListener('click',()=>visual.defaults());
+  revert.addEventListener('click',()=>visual.revert());
+  defaults.addEventListener('click',()=>visual.defaults());
   for(const surface of [panel,launcher])surface.addEventListener('keydown',event=>{
     if(event.key.startsWith('Arrow') || event.key==='Escape')event.stopPropagation();
   });

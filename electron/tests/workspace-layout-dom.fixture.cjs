@@ -925,7 +925,7 @@ app.whenReady().then(async()=>{
     });
     await capture('array-developer');
     await size(600,480,"document.getElementById('kept-view').dataset.sidebarMode==='overlay'");
-    await check(async navigate=>{
+    await check((_navigate,drag)=>{
       const $=id=>document.getElementById(id),root=$('kept-view'),tools=root.querySelector('.tool-rail'),main=$('array-content');
       if(root.dataset.sidebarMode!=='overlay')throw Error('600px Array must overlay');
       if(tools.getBoundingClientRect().right>root.getBoundingClientRect().right+1 || main.clientWidth<360)throw Error('rails/content overflow');
@@ -936,10 +936,16 @@ app.whenReady().then(async()=>{
       const effective=document.querySelector('[data-visual-measurement="sidebarEffectiveWidth"]');
       if(target.value!=='560' || parseFloat(effective.textContent)>=560)throw Error('Narrow Sidebar wrote effective width back to the preferred width');
       const before=JSON.stringify(main.getBoundingClientRect());
+      const titlebar=$('developer-inspector-titlebar'),start=titlebar.getBoundingClientRect();
+      drag(titlebar,{x:start.x+10,y:start.y+10},{x:start.x-55,y:start.y-10});
+      if(titlebar.getBoundingClientRect().x===start.x || JSON.stringify(main.getBoundingClientRect())!==before)throw Error('Moving the narrow Inspector changed ARRAY content bounds');
       for(const id of ['developer-inspector-titlebar','developer-inspector-close']){
         const box=$(id).getBoundingClientRect();
         if(!box.width || !box.height || box.left<0 || box.top<0 || box.right>innerWidth+1 || box.bottom>innerHeight+1)throw Error('Inspector lost a reachable title or close control at 600 × 480');
       }
+      const groups=$('developer-inspector-groups');
+      groups.scrollTop=groups.scrollHeight;
+      if(groups.clientHeight===0 || groups.scrollTop<=0)throw Error('Narrow Inspector groups cannot scroll');
       $('developer-inspector-collapse').click();
       if(target.getClientRects().length || JSON.stringify(main.getBoundingClientRect())!==before)throw Error('Collapsed narrow Inspector changed ARRAY content bounds');
       $('developer-inspector-collapse').click();
@@ -1024,20 +1030,33 @@ app.whenReady().then(async()=>{
       if(adjusted!==autoHeight-40 || parseFloat(height.textContent)!==adjusted || !$('developer-inspector-status').textContent.includes('Unsaved'))throw Error('Archive keyboard sizing did not update both layout and Inspector');
       const widget=document.querySelector('.archive-widget-handle[data-widget="count"]'),point=widget.getBoundingClientRect();
       drag(widget,{x:point.x+5,y:point.y+5},{x:point.x+25,y:point.y-15});await frame();
-      const positionText=position.textContent;
-      if(positionText==='Auto' || positionText==='')throw Error('Archive pointer change did not reach Inspector');
+      const positionText=position.textContent,moved=widget.getBoundingClientRect();
+      if(positionText==='Auto' || positionText==='' || (moved.x===point.x && moved.y===point.y))throw Error('Archive pointer change did not update both Inspector and layout');
       $('developer-inspector-save').click();
       if($('developer-inspector-status').textContent!=='Saved')throw Error('Archive visual Save did not report persistence');
       $('developer-inspector-defaults').click();await frame();
       if(current()!==autoHeight || height.textContent!=='Auto' || position.textContent!=='Auto')throw Error('Archive Defaults did not restore auto dimensions and positions');
       $('developer-inspector-revert').click();await frame();
-      if(current()!==adjusted || position.textContent!==positionText)throw Error('Archive Revert did not restore the saved geometry');
+      const restored=widget.getBoundingClientRect();
+      if(current()!==adjusted || position.textContent!==positionText || restored.x!==moved.x || restored.y!==moved.y)throw Error('Archive Revert did not restore the saved geometry');
       $('s-developer-mode').click();await frame();
       if(current()!==autoHeight || handle.getClientRects().length)throw Error('Developer Mode off still affected Archive geometry or handles');
       $('s-developer-mode').click();await frame();
       if(current()!==adjusted || document.querySelector('.file-panel').dataset.journal!==journal)throw Error('Resuming Archive tuning lost height or selected Journal');
       if($('developer-inspector').hidden)$('developer-inspector-open').click();
       if(!handle.getClientRects().length)$('developer-inspector-edit').click();
+      const revert=$('developer-inspector-revert'),defaults=$('developer-inspector-defaults');
+      let guarded=false;
+      const guard=()=>{guarded||=revert.disabled && defaults.disabled;};
+      window.addEventListener('archive-editability-change',guard);
+      $('open-journal-more').click();await frame();
+      window.removeEventListener('archive-editability-change',guard);
+      if(!guarded || revert.disabled || defaults.disabled || $('journal-view').inert)throw Error('Archive transition did not guard and restore bulk editing');
+      const reader=$('paper-detail'),paperId=reader.dataset.paperId,parent=reader.parentElement;
+      reader.scrollTop=100;const readingPosition=reader.scrollTop;
+      $('debug-split').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',shiftKey:true,bubbles:true,cancelable:true}));await frame();
+      if(!readingPosition || !paperId || $('paper-detail')!==reader || reader.parentElement!==parent || reader.scrollTop!==readingPosition || reader.dataset.paperId!==paperId)throw Error('Archive resize displaced the Reader or changed its Paper');
+      revert.click();$('back').click();await frame();
       shiftHeight();await frame();
       if(current()!==adjusted-40)throw Error('Archive working height did not change after the saved baseline');
       $('workspace-array').click();

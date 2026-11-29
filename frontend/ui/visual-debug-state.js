@@ -39,7 +39,7 @@ window.visualDebug=(()=>{
   const parameters=Object.values(groups).flatMap(({parameters})=>parameters);
   const definitions=new Map(parameters.map(parameter=>[parameter.id,parameter]));
   const subscribers={workbench:new Set(),archive:new Set(),status:new Set()};
-  let enabled=false,sidebarPreference,working={},saved={},effective,pendingLegacyLayout;
+  let enabled=false,sidebarPreference,working={},saved={},effective,preserveLegacyLayout=false;
   let snapshotError='',preferenceError='';
 
   function validate(parameter,value) {
@@ -93,7 +93,7 @@ window.visualDebug=(()=>{
   function status() {
     return {
       dirty:parameters.some(({id})=>!sameValue(working[id],saved[id])),
-      error:snapshotError||preferenceError,
+      error:[snapshotError,preferenceError].filter(Boolean).join(' · '),
     };
   }
   function publishStatus() {
@@ -124,7 +124,7 @@ window.visualDebug=(()=>{
   }
   function writeSnapshot(overrides) {
     localStorage.setItem(snapshotKey,JSON.stringify({version:snapshotVersion,overrides}));
-    pendingLegacyLayout=undefined;
+    preserveLegacyLayout=false;
   }
   function migrate(layoutRecord,archiveRecord) {
     const legacy={};
@@ -145,8 +145,7 @@ window.visualDebug=(()=>{
     sidebarPreference=layout.validateTarget('sidebarPreferredWidth',legacyLayout.value?.sidebarPreferredWidth);
     if(legacyLayout.unavailable)preferenceError='无法读取 Sidebar 偏好';
     const snapshot=readRecord(snapshotKey);
-    if(!snapshot.present && legacyLayout.value && typeof legacyLayout.value==='object' && !Array.isArray(legacyLayout.value))
-      pendingLegacyLayout=legacyLayout.value;
+    preserveLegacyLayout=!snapshot.present && Boolean(legacyLayout.present || legacyLayout.unavailable);
     if(snapshot.unavailable){snapshotError='无法读取开发快照';return;}
     if(snapshot.present){
       const record=snapshot.value;
@@ -181,11 +180,17 @@ window.visualDebug=(()=>{
     if(enabled || preferred===undefined)return false;
     sidebarPreference=preferred;
     if(phase==='finish'){
-      try{
-        localStorage.setItem(layoutKey,JSON.stringify({...pendingLegacyLayout,sidebarPreferredWidth:preferred}));
-        preferenceError='';
+      const legacy=preserveLegacyLayout?readRecord(layoutKey):{};
+      preferenceError='Sidebar 偏好保存失败';
+      // Preserve pending migration fields even when the original read failed.
+      if(!legacy.unavailable){
+        const {value}=legacy;
+        const retained=value && typeof value==='object' && !Array.isArray(value)?value:{};
+        try{
+          localStorage.setItem(layoutKey,JSON.stringify({...retained,sidebarPreferredWidth:preferred}));
+          preferenceError='';
+        }catch{}
       }
-      catch{preferenceError='Sidebar 偏好保存失败';}
     }
     publish([sidebarId],phase);
     return true;
