@@ -10,19 +10,21 @@ from allfold.persistence.safe_write import (
     ContentChangedError, atomic_create_text, read_text_exact, replace_regular_text_if_unchanged,
 )
 
+CREDENTIAL_PROVIDERS = ('pubmed', 'openalex')
+
 
 class OpenAlexCredentialError(ValueError):
     pass
 
 
 def credential_path(config_path: Path, *, provider: str = "openalex") -> Path:
-    if provider not in {"openalex", "pubmed"}:
+    if provider not in CREDENTIAL_PROVIDERS:
         raise ValueError("Unknown credential Provider")
     return config_path.absolute().with_suffix(f".{provider}-secrets.json")
 
 
 def validate_key(key: str | None, *, provider: str = "openalex") -> bool:
-    return bool(provider in {"openalex", "pubmed"} and key and key.isascii()
+    return bool(provider in CREDENTIAL_PROVIDERS and key and key.isascii()
                 and all(33 <= ord(c) <= 126 for c in key))
 
 

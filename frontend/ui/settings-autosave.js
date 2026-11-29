@@ -47,8 +47,9 @@ export function createAutosave({write,onSaved=()=>{},onRestore=()=>{},onState=()
     try {result=await write({base,changes:patch});}
     catch {status='Failed';persist();emit();return false;}
     if(!result.saved) {
-      status=result.outcome==='TASK_ACTIVE'?'Pending':result.outcome==='REVISION_CONFLICT'?'Conflict':result.outcome==='PARTIAL_SAVE'?'Partial':'Failed';
-      persist();emit();if(result.outcome==='TASK_ACTIVE')schedule(retryDelay);
+      const maintenance=result.outcome==='TASK_ACTIVE';
+      status=maintenance?'Pending':result.outcome==='REVISION_CONFLICT'?'Conflict':result.outcome==='PARTIAL_SAVE'?'Partial':'Failed';
+      persist();emit();if(maintenance)schedule(retryDelay);
       return false;
     }
     // The acknowledged request owns only the exact values it sent. Edits made

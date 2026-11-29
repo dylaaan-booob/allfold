@@ -8,7 +8,7 @@ const {BrowserRuntime}=require('../src/browser/browser-runtime.cjs');
 const {executeBodyStream}=require('../src/workflows/body-stream.cjs');
 const {executeLocalBody}=require('../src/workflows/local-body.cjs');
 const {visitManualService}=require('../src/workflows/browser-operations.cjs');
-const {validateRecovery,settleRecoveryAuthority}=require('../src/workflows/recovery-authority.cjs');
+const {verifyLocalBodyAssociation,settleLocalBodyAssociation}=require('../src/workflows/recovery-authority.cjs');
 const {BrowserFailure,diagnosticFor}=require('../src/browser/browser-errors.cjs');
 const {invocationRecovery}=require('../src/shared/recovery-summary.cjs');
 const profile=process.argv[2],root=path.resolve(__dirname,'../..');
@@ -196,6 +196,7 @@ process.once('uncaughtException',failFixture);
   let lateClosed=false,lateMessage,logAcknowledged=false;
   const terminalAck=path.join(profile,'terminal-before-main-log');
   const send=message=>{
+    if(message.type==='verify_recovery_authority')assert.equal(message.action,'local_paper_body');
     if(message.type==='progress'&&lateClosed&&message.id===lateMessage?.id)
       context.operations.get(message.id)?.controller.abort();
     return python.stdin.write(JSON.stringify(message)+'\n');
@@ -207,7 +208,7 @@ process.once('uncaughtException',failFixture);
   let ebscoCase;
   const context=vm.createContext({browser,send,executeBodyStream:(browser,data,options)=>executeBodyStream(browser,data,{...options,observe:timing=>{
     options.observe(timing);throw Error('synthetic observation failure');
-  }}),executeLocalBody,visitManualService,shell,validateRecovery,operations:new Map(),exiting:false,AbortController,WebSocket,
+  }}),executeLocalBody,visitManualService,shell,verifyLocalBodyAssociation,operations:new Map(),exiting:false,AbortController,WebSocket,
     CONTROL_ACTIONS:new Set(['cas_credentials','diagnostics_reset']),RESOURCE_ACTIONS:new Set(['invalidate_access','release_workflow_pages']),
     BrowserFailure,diagnosticFor,invocationRecovery,Date,Number,Promise,
     readerDiagnosticFields:require('../src/browser/pdf-clues.cjs').readerDiagnosticFields,
@@ -292,7 +293,7 @@ process.once('uncaughtException',failFixture);
         void context.execute(message).catch(error=>{dispatchError=error;python.kill();});
       }
       else if(message.type==='cancel')context.operations.get(message.id)?.controller.abort();
-      else if(message.type==='verify_recovery_authority_result')settleRecoveryAuthority(context.operations.get(message.id),message);
+      else if(message.type==='verify_recovery_authority_result')settleLocalBodyAssociation(context.operations.get(message.id),message);
       else if(message.type==='fixture_case'){cases.push(message);console.log('BODY CASE '+message.path+' '+message.status);}
       else if(message.type==='fixture_public')publicCases.push(message);
       else if(message.type==='fixture_ebsco')ebscoCase=message;

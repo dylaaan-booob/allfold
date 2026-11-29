@@ -272,7 +272,7 @@ def test_pdf_only_native_pipeline_uses_captured_identity_and_waits_exact_page_cl
         assert payload['paper_id'] == str(paper.id)
         assert (payload['workflow_id'], payload['task_id']) == (task.workflow_id, task.task_id)
         assert len(payload['workspace_identity']) == 64 and 'wantAbstract' not in payload
-        callbacks['verify_recovery']()
+        assert 'verify_recovery' not in callbacks
         assert host.browser_owner_ids and host.active and not task.future.done()
         bridge.operation.set_result(native_envelope())
         assert task.future.result(3).status == 'transferred'
@@ -348,27 +348,44 @@ def test_reject_restore_invalidates_original_token_and_delayed_signal_cannot_can
         finish_first.set(); finish_second.set(); bridge.finish(); host.shutdown(); host.join()
 
 
-def test_real_provider_credential_change_revokes_inflight_task_without_fallback(tmp_path):
+def test_accepted_credential_change_drains_only_active_openalex_access(tmp_path):
     from allfold.integrations.openalex_credentials import write_credential
     entered, finish = threading.Event(), threading.Event()
     requests = []
     def handler(request):
-        requests.append(str(request.url)); entered.set()
-        assert finish.wait(4)
+        requests.append(str(request.url))
+        if request.url.host == 'api.openalex.org':
+            entered.set()
+            assert finish.wait(4)
         return httpx.Response(404)
     host, _, paper, options = setup_host(tmp_path, handler)
     try:
         task = submit_pdf_discovery(host, paper, target=target(paper), http_options=options)
         assert entered.wait(2)
         write_credential(host.config_path, action='replace', key='synthetic-task-key', revision='missing')
-        finish.set()
-        assert task.future.result(3).status == 'stale'
-        assert len(requests) == 1 and not host.active
+        access = task.access_operation
+        access.guard()
+        change = host.begin_change(providers=('openalex',))
+        assert change.targets == (access,)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            draining = pool.submit(host.drain_change, change)
+            try:
+                assert access.cancel_event.wait(2) and not task.cancel_event.is_set()
+                assert not draining.done()
+            finally:
+                finish.set()
+            draining.result(3)
+        host.publish_configuration(host.read_configuration())
+        host.finish_change(change)
+        result = task.future.result(3)
+        assert result.status == 'exhausted'
+        assert ('P5', 'OPENALEX', 'provider-unavailable') in result.diagnostics
+        assert sum('api.openalex.org' in url for url in requests) == 1 and not host.active
     finally:
         finish.set(); host.shutdown(); host.join()
 
 
-@pytest.mark.parametrize('scope', ['service', 'provider', 'all-access'])
+@pytest.mark.parametrize('scope', ['service', 'all-access'])
 def test_scoped_maintenance_sees_api_only_reservation_and_waits_outside_write_locks(tmp_path, scope):
     from allfold.application.browser_services import BrowserServiceSnapshot
     from allfold.application.coordinators.login import LoginCoordinator
@@ -396,7 +413,7 @@ def test_scoped_maintenance_sees_api_only_reservation_and_waits_outside_write_lo
         assert entered.wait(2) and host.browser_owner_ids
         registry = host.current()
         change = host.begin_change(services=(service_id,) if scope == 'service' else (),
-            providers=('openalex',) if scope == 'provider' else (), all_access=scope == 'all-access')
+            all_access=scope == 'all-access')
         assert change.targets == (task,)
         with ThreadPoolExecutor(max_workers=1) as pool:
             drained = pool.submit(host.drain_change, change)
@@ -415,12 +432,12 @@ def test_scoped_maintenance_sees_api_only_reservation_and_waits_outside_write_lo
         response.set(); transport.finish.set(); host.shutdown(); host.join()
 
 
-def test_provider_maintenance_discards_queued_discovery_without_opening_clients_or_restarting_collection(tmp_path):
+def test_provider_maintenance_revokes_optional_key_of_queued_discovery(tmp_path):
     entered, finish = [threading.Event(), threading.Event()], threading.Event()
     requests = []
     def handler(request):
         requests.append(str(request.url))
-        return httpx.Response(200, headers={'content-type': 'application/pdf'})
+        return httpx.Response(404)
     host, workspace, paper, options = setup_host(tmp_path, handler)
     try:
         registry = host.current()
@@ -434,11 +451,15 @@ def test_provider_maintenance_discards_queued_discovery_without_opening_clients_
         assert all(event.wait(2) for event in entered)
         task = submit_pdf_discovery(host, paper, target=target(paper), http_options=options)
         change = host.begin_change(providers=('openalex',))
-        assert change.targets == (task,)
+        assert change.targets == ()
         host.drain_change(change)
-        assert task.future.result(3).status == 'cancelled' and requests == []
+        assert not task.future.done() and requests == []
         assert all(not other.future.done() and not other.cancel_event.is_set() for other in others)
         host.finish_change(change)
+        finish.set()
+        result = task.future.result(3)
+        assert result.status == 'exhausted' and ('P5', 'OPENALEX', 'provider-unavailable') in result.diagnostics
+        assert requests and all('api.openalex.org' not in url for url in requests)
         with PaperRepository.open(workspace) as repository:
             after = repository.get(paper.id)
         assert after.collection is None and after.metadata == paper.metadata
@@ -479,6 +500,7 @@ def test_whole_workspace_maintenance_waits_native_cleanup_before_rebinding(tmp_p
             host.config_path.write_text(host.config_path.read_text().replace('output_dir: workspace', 'output_dir: other-workspace'))
         with PaperRepository.create(replacement) as repository:
             new_workspace_id = repository.workspace_id
+        host.publish_configuration(host.read_configuration())
         host.finish_change(change)
         assert host.current().workspace_id == new_workspace_id != old_registry.workspace_id
         assert old_registry.stopped and not old_registry.active and not lock.owners
@@ -550,7 +572,7 @@ def test_finished_client_cleanup_fault_is_reported_without_retaining_paper(tmp_p
     host.join()
 
 
-def test_cleared_metadata_invalidates_original_task_without_any_late_write_or_fallback(tmp_path):
+def test_cleared_metadata_invalidates_the_read_only_discovery_result(tmp_path):
     entered, finish = threading.Event(), threading.Event()
     requests = []
     def handler(request):
@@ -564,7 +586,7 @@ def test_cleared_metadata_invalidates_original_task_without_any_late_write_or_fa
             rejected = repository.exclude(paper.token)
             cleared = repository.clear_metadata(rejected.token)
         finish.set()
-        assert task.future.result(3).status == 'stale' and len(requests) == 1
+        assert task.future.result(3).status == 'stale'
         with PaperRepository.open(workspace) as repository:
             after = repository.get(paper.id)
         assert after.token == cleared.token and after.metadata is None and not host.active
@@ -590,7 +612,7 @@ def test_replaced_workspace_path_cannot_renew_authority_or_release_into_replacem
         assert task.future.result(3).status == 'stale'
         registry = host.peek()
         assert not registry.active
-        assert task.cleanup_ended and task.released and len(requests) == 1
+        assert task.cleanup_ended and task.released
         with PaperRepository.open(workspace) as repository:
             assert repository.workspace_id == replacement_id and repository.list_papers() == ()
     finally:

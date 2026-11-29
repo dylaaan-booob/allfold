@@ -4,15 +4,71 @@ Only work admission/initialization binds a library. Read projections use peek(),
 so a GET never creates a database or normalizes a newly appeared library.
 """
 from contextlib import contextmanager, nullcontext
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from datetime import date
 from pathlib import Path
+import stat
 import threading
 
+from allfold.application.browser_services import BrowserServiceSnapshot, service_access
 from allfold.application.collection_runtime import WorkspaceRegistry
 from allfold.application.task_authority import TaskAuthority
 from allfold.application.task_clients import IndependentClientFactory, new_provider_pacing
-from allfold.config import ConfigurationError, load_config
+from allfold.config import ConfigurationError, LoadedConfig, load_config, validate_runtime_config
+from allfold.integrations.openalex_credentials import CREDENTIAL_PROVIDERS, read_credential
 from allfold.persistence.paper_repository import InvalidPaperState, LibraryError, StaleWriteError
+from allfold.persistence.safe_write import ContentChangedError, read_text_exact
+
+
+@dataclass(frozen=True)
+class AcceptedConfiguration:
+    config: LoadedConfig
+    browser: BrowserServiceSnapshot
+    credentials: tuple = field(repr=False)
+
+    def credential(self, provider):
+        return next((key for name, key, _ in self.credentials if name == provider), None)
+
+    def changes_to(self, *, workspace, services, institution, providers=()):
+        previous = {item.id: service_access(item) for item in self.browser.services}
+        current = {item.id: service_access(item) for item in services}
+        return dict(whole=self.config.output_dir.absolute() != workspace.absolute(),
+                    services={key for key in previous if previous[key] != current.get(key)},
+                    providers=set(providers), authentication=self.config.institution != institution)
+
+    def changes_to_configuration(self, after):
+        return self.changes_to(workspace=after.config.output_dir, services=after.browser.services,
+            institution=after.config.institution, providers=(provider for provider in CREDENTIAL_PROVIDERS
+                if self.credential(provider) != after.credential(provider)))
+
+
+@dataclass(frozen=True)
+class CapturedTaskInputs:
+    _host: object = field(repr=False)
+    _configuration: AcceptedConfiguration = field(repr=False)
+    _epochs: tuple = field(repr=False)
+
+    @property
+    def config(self):
+        return self._configuration.config
+
+    @property
+    def browser(self):
+        return self._configuration.browser
+
+    def credential(self, provider):
+        return self._configuration.credential(provider)
+
+    def verify(self, *, service_ids=(), providers=(), browser=False, authentication=False, workspace=True):
+        self._host._verify_authority(service_ids, providers, self._epochs,
+            browser=browser, authentication=authentication, workspace=workspace)
+
+    @contextmanager
+    def dispatch(self, **scope):
+        """Serialize verification and enqueue against the revocation decision."""
+        with self._host._lock:
+            self.verify(**scope)
+            yield
 
 
 @dataclass(eq=False)
@@ -41,7 +97,7 @@ class _LocalOperation:
             self.host.bridge.cancel_task('local-body', self.task_id)
 
     def guard(self):
-        self.host._verify_authority(None, (), self.epochs)
+        self.host._verify_authority((), (), self.epochs)
         with self.registry.paper_gate(), self.registry._repository() as repository:
             if self.registry.stopped or self not in self.registry._local_operations:
                 raise StaleWriteError('Local body lifetime changed')
@@ -60,39 +116,36 @@ class WorkspaceChange:
     services: frozenset = frozenset()
     providers: frozenset = frozenset()
     all_access: bool = False
+    browser: bool = False
+    authentication: bool = False
+    previous_epochs: tuple = field(default=(), repr=False)
     targets: tuple = ()
+    foreground: tuple = ()
     drained: bool = False
 
 
-@dataclass(frozen=True)
-class _HostAuthority:
-    host: object = field(repr=False)
-    authority: object = field(repr=False)
-    epochs: tuple = field(repr=False)
-    providers: tuple
+@dataclass(eq=False)
+class _ForegroundOperation:
+    host: object
+    cancel: object
+    wait: object
+    service_ids: frozenset
+    providers: frozenset
+    browser: bool
+    authentication: bool
+    workspace: bool
+    browser_owner: object = field(repr=False, default=None)
 
-    @property
-    def service_id(self):
-        return self.authority.service_id
+    def release(self):
+        with self.host._lock:
+            self.host._foreground.discard(self)
 
-    @property
-    def service_scope(self):
-        return self.authority.service_scope
-
-    def native_access(self):
-        return self.authority.native_access()
-
-    def admission_check(self):
-        # Pure immutable snapshot only: safe inside the runtime Paper gate.
-        self.host._verify_authority(self.service_id, self.providers, self.epochs)
-
-    def verify(self):
-        # Runtime invokes this before taking its Paper gate. Configuration and
-        # UserState reads therefore see one short saved-settings boundary.
-        with self.host.settings_lock:
-            self.host._verify_authority(self.service_id, self.providers, self.epochs)
-            self.authority.verify()
-            self.host._verify_authority(self.service_id, self.providers, self.epochs)
+    def affected_by(self, change):
+        return (change.whole and self.workspace or change.browser and self.browser
+                or change.authentication and self.authentication
+                or change.all_access and self.service_ids
+                or not self.service_ids.isdisjoint(change.services)
+                or not self.providers.isdisjoint(change.providers))
 
 
 class WorkspaceTaskHost:
@@ -102,22 +155,25 @@ class WorkspaceTaskHost:
         self.browser_lock, self.bridge, self.diagnostics, self.login = browser_lock, bridge, diagnostics, login
         self.pacing_state = pacing_state if pacing_state is not None else new_provider_pacing()
         self.factory = factory or IndependentClientFactory(self.config_path, pacing_state=self.pacing_state)
-        self.authority_capture = authority_capture or (
-            lambda service_id, providers: TaskAuthority.capture(self.config_path, self.login, service_id, providers))
+        self.authority_capture = authority_capture
         self.settings_lock = settings_lock if settings_lock is not None else threading.RLock()
         self._lock = threading.RLock()
         self._registry = None
+        self._accepted = None
+        self._foreground = set()
         self._change = None
         self._closed = False
-        self._epoch, self._access_epoch = 0, 0
+        self._epoch = self._access_epoch = self._browser_epoch = self._authentication_epoch = 0
         self._service_epochs, self._provider_epochs = {}, {}
         self._publish_authority()
 
     def initialize(self):
         """Normalize an existing library once at application lifetime startup."""
         try:
-            return self.current()
-        except (ConfigurationError, LibraryError, OSError, ValueError):
+            with self.settings_lock:
+                self._initialize_configuration()
+                return self.current()
+        except (ConfigurationError, ContentChangedError, LibraryError, OSError, ValueError):
             # Invalid configuration/library remains an ordinary visible read
             # error. Missing libraries are still initialized explicitly by Run.
             return None
@@ -134,16 +190,63 @@ class WorkspaceTaskHost:
     @property
     def active(self):
         registry = self.peek()
-        return bool(registry and registry.active)
+        with self._lock:
+            foreground = bool(self._foreground)
+        return foreground or bool(registry and registry.active)
 
     @property
     def browser_owner_ids(self):
         registry = self.peek()
-        return registry.browser_owner_ids if registry else frozenset()
+        with self._lock:
+            foreground = frozenset(owner.browser_owner.id for owner in self._foreground
+                                   if owner.browser_owner is not None)
+        return foreground | (registry.browser_owner_ids if registry else frozenset())
 
-    def current(self):
+    @property
+    def accepted(self):
+        return self._accepted
+
+    def read_configuration(self):
+        if not stat.S_ISREG(self.config_path.lstat().st_mode) or any(
+                parent.is_symlink() for parent in self.config_path.parents):
+            raise ConfigurationError('Task configuration must be a regular file without symlinks')
+        contents = read_text_exact(self.config_path)
+        config = load_config(self.config_path, contents=contents)
+        validate_runtime_config(config, today=date.today())
+        browser = BrowserServiceSnapshot.read(self.config_path, config=config, contents=contents)
+        credentials = tuple((provider, *read_credential(self.config_path, provider=provider))
+                            for provider in CREDENTIAL_PROVIDERS)
+        if contents != browser.config_contents or contents != read_text_exact(self.config_path):
+            raise ContentChangedError('Monitor configuration changed while capturing task inputs')
+        return AcceptedConfiguration(config, browser, credentials)
+
+    def publish_configuration(self, accepted):
+        # Callers publish only after the exact change has drained, holding
+        # settings admission across publication and transition completion.
+        with self._lock:
+            self._accepted = accepted
+
+    def _initialize_configuration(self):
+        if self._accepted is None:
+            self.publish_configuration(self.read_configuration())
+
+    def capture_inputs(self, *, credentials=True):
+        # After bootstrap, captures require only immutable in-memory values.
+        # Publish/access is serialized at the independent admission boundary.
+        with self._lock:
+            if self._accepted is not None:
+                epochs = self._change.previous_epochs if self._change else self._authority_state[1]
+                configuration = self._accepted if credentials else replace(self._accepted, credentials=())
+                return CapturedTaskInputs(self, configuration, epochs)
         with self.settings_lock:
-            workspace = load_config(self.config_path).output_dir.absolute()
+            self._initialize_configuration()
+            return self.capture_inputs(credentials=credentials)
+
+    def current(self, *, inputs=None):
+        with self.settings_lock:
+            inputs = inputs or self.capture_inputs()
+            inputs.verify()
+            workspace = inputs.config.output_dir.absolute()
             with self._lock:
                 if self._closed or self._change is not None and self._change.whole:
                     raise InvalidPaperState('Workspace task admission is closed for maintenance')
@@ -151,41 +254,49 @@ class WorkspaceTaskHost:
                 if registry is None:
                     registry = self._registry = WorkspaceRegistry(workspace, factory=self.factory,
                         browser_lock=self.browser_lock, bridge=self.bridge, diagnostics=self.diagnostics,
-                        authority_capture=self._capture_authority, admission_capture=self._capture_admission)
+                        authority_capture=self._capture_authority, inputs_capture=self.capture_inputs)
             # Never wait on an existing Paper gate while holding the host mutex.
             if registry.workspace != workspace or registry.stopped:
                 raise InvalidPaperState('Workspace lifetime changed; a fresh binding is required')
             return registry
 
     def _publish_authority(self):
-        change = self._change
-        # An immutable value is replaced atomically. admission_check must not
-        # acquire settings/host locks while the registry owns its Paper gate.
-        self._authority_state = (self._closed, self._epoch, self._access_epoch,
-            tuple(self._service_epochs.items()), tuple(self._provider_epochs.items()),
-            change.whole if change else False, change.services if change else frozenset(),
-            change.providers if change else frozenset(), change.all_access if change else False)
+        # Readers check one atomically published state without taking the
+        # settings, Paper or Host locks. Dictionaries are never mutated in it.
+        epochs = (self._epoch, self._access_epoch, self._browser_epoch, self._authentication_epoch,
+                  self._service_epochs.copy(), self._provider_epochs.copy())
+        self._authority_state = (self._closed, epochs, self._change)
 
-    def _verify_authority(self, service_id, providers, epochs=None):
-        closed, epoch, access, services, provider_epochs, whole, affected, changed_providers, all_access = self._authority_state
-        captured = (epoch, access if service_id is not None else None,
-            dict(services).get(service_id, 0), tuple((provider, dict(provider_epochs).get(provider, 0)) for provider in providers))
-        if (closed or whole or service_id in affected or all_access and service_id is not None
-                or changed_providers.intersection(providers) or epochs is not None and epochs != captured):
+    def _verify_authority(self, service_ids, providers, captured, *, browser=False,
+                          authentication=False, workspace=True):
+        closed, epochs, change = self._authority_state
+        if (closed or workspace and epochs[0] != captured[0]
+                or service_ids and epochs[1] != captured[1]
+                or browser and epochs[2] != captured[2]
+                or authentication and epochs[3] != captured[3]
+                or any(epochs[4].get(key, 0) != captured[4].get(key, 0) for key in service_ids)
+                or any(epochs[5].get(key, 0) != captured[5].get(key, 0) for key in providers)
+                or change is not None and (change.whole and workspace or change.browser and browser
+                    or change.authentication and authentication or change.all_access and service_ids
+                    or not change.services.isdisjoint(service_ids) or not change.providers.isdisjoint(providers))):
             raise InvalidPaperState('Captured Workspace/Service/Provider authority was revoked')
-        return captured
 
-    def _capture_admission(self, service_id, providers):
-        """Bind process-local epochs before any external capture, without I/O/locks."""
-        epochs = self._verify_authority(service_id, providers)
-        return lambda: self._verify_authority(service_id, providers, epochs)
+    def _capture_authority(self, service_id, providers, inputs=None):
+        inputs = inputs or self.capture_inputs()
+        if self.authority_capture is not None:
+            inputs.verify(service_ids=(service_id,) if service_id else (), providers=providers)
+            return self.authority_capture(service_id, providers)
+        return TaskAuthority.from_inputs(inputs, self.login, service_id, providers)
 
-    def _capture_authority(self, service_id, providers):
-        with self.settings_lock:
-            epochs = self._verify_authority(service_id, providers)
-            authority = self.authority_capture(service_id, providers)
-            self._verify_authority(service_id, providers, epochs)
-            return _HostAuthority(self, authority, epochs, tuple(providers))
+    def register_foreground(self, inputs, *, cancel, wait, service_ids=(), providers=(),
+                            browser=False, authentication=False, workspace=True, browser_owner=None):
+        owner = _ForegroundOperation(self, cancel, wait, frozenset(service_ids),
+            frozenset(providers), browser, authentication, workspace, browser_owner)
+        with self._lock:
+            inputs.verify(service_ids=owner.service_ids, providers=owner.providers, browser=browser,
+                          authentication=authentication, workspace=workspace)
+            self._foreground.add(owner)
+        return owner
 
     def cleanup_pending(self, paper_id, workspace_id):
         registry = self.peek()
@@ -201,7 +312,8 @@ class WorkspaceTaskHost:
         with self.settings_lock:
             registry = self.current()
             with registry.paper_gate():
-                epochs = self._verify_authority(None, ())
+                epochs = self.capture_inputs()._epochs
+                self._verify_authority((), (), epochs)
                 if paper.workspace_id != registry.workspace_id or registry.stopped:
                     raise StaleWriteError('Local body belongs to another lifetime')
                 if any(owner.paper_id == paper.id and owner.destructive for owner in registry._local_operations.values()):
@@ -232,7 +344,8 @@ class WorkspaceTaskHost:
                     del registry._local_operations[owner]
                 registry._settled_condition.notify_all()
 
-    def begin_change(self, *, whole=False, services=(), providers=(), all_access=False, browser=False):
+    def begin_change(self, *, whole=False, services=(), providers=(), all_access=False, browser=False,
+                     authentication=False):
         """Short settings → Paper → host decision; no cancellation callbacks."""
         with self.settings_lock:
             registry = self.peek()
@@ -240,28 +353,36 @@ class WorkspaceTaskHost:
                 with self._lock:
                     if self._closed or self._change is not None:
                         raise InvalidPaperState('Workspace maintenance is already in progress')
-                    change = WorkspaceChange(registry, whole, frozenset(services), frozenset(providers), all_access)
+                    change = WorkspaceChange(registry, whole, frozenset(services), frozenset(providers),
+                                             all_access, browser, authentication, self._authority_state[1])
                     self._change = change
                     if whole:
                         self._epoch += 1
-                    else:
-                        if all_access:
-                            self._access_epoch += 1
-                        for service in change.services:
-                            self._service_epochs[service] = self._service_epochs.get(service, 0) + 1
-                        for provider in change.providers:
-                            self._provider_epochs[provider] = self._provider_epochs.get(provider, 0) + 1
+                    if all_access:
+                        self._access_epoch += 1
+                    if browser:
+                        self._browser_epoch += 1
+                    if authentication:
+                        self._authentication_epoch += 1
+                    for service in change.services:
+                        self._service_epochs[service] = self._service_epochs.get(service, 0) + 1
+                    for provider in change.providers:
+                        self._provider_epochs[provider] = self._provider_epochs.get(provider, 0) + 1
+                    change.foreground = tuple(owner for owner in self._foreground if owner.affected_by(change))
                     self._publish_authority()
                 if registry is not None:
                     if whole:
                         registry.close_admission()
                     else:
                         change.targets = registry.prepare_cancel_services(change.services,
-                            all_access=all_access, providers=change.providers, browser=browser)
+                            all_access=all_access, providers=change.providers, browser=browser,
+                            authentication=authentication)
                 return change
 
     @staticmethod
     def drain_change(change):
+        for owner in change.foreground:
+            owner.cancel()
         registry = change.registry
         if registry is not None:
             if change.whole:
@@ -275,13 +396,16 @@ class WorkspaceTaskHost:
                     except Exception:
                         # Storage/auxiliary faults have already been recorded.
                         # Only a still-owned resource can obstruct maintenance.
-                        with registry.paper_gate():
-                            parent = getattr(target, 'parent', target)
-                            if (registry._tasks.get(target.paper_id) is parent
-                                    or registry._reservations.get(target.paper_id) is parent):
-                                raise
+                        pass
+                    if registry._target_owned(target):
+                        raise RuntimeError('Affected Paper resources could not be settled')
             if change.whole and registry.active:
                 raise RuntimeError('Workspace task resources or state could not be settled')
+        for owner in change.foreground:
+            owner.wait()
+            with owner.host._lock:
+                if owner in owner.host._foreground:
+                    raise RuntimeError('Foreground task resources could not be settled')
         change.drained = True
 
     def finish_change(self, change):
@@ -293,8 +417,6 @@ class WorkspaceTaskHost:
                 self._registry = None
             self._change = None
             self._publish_authority()
-        if change.whole and change.drained and not self._closed:
-            self.initialize()
 
     def close_admission(self):
         with self.settings_lock:

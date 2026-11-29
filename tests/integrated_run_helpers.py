@@ -22,12 +22,13 @@ def run_integrated(config_path, **kwargs):
         return production_run(config_path, **kwargs)
     kwargs.setdefault('lookup_factory', EmptyLookup)
     with ExitStack() as resources:
-        snapshot = kwargs.get('workspace_snapshot') or resources.enter_context(capture_run_workspace(
-            config_path, kwargs.get('loaded_config')))
-        kwargs['workspace_snapshot'] = snapshot
         factory = IndependentClientFactory(config_path, pacing_state=kwargs.get('pacing_state'),
             client_factory=kwargs['lookup_factory'])
         host = WorkspaceTaskHost(config_path, factory=factory)
+        inputs = host.capture_inputs()
+        snapshot = kwargs.get('workspace_snapshot') or resources.enter_context(capture_run_workspace(
+            config_path, kwargs.get('loaded_config'), inputs=inputs if kwargs.get('loaded_config') is None else None))
+        kwargs['workspace_snapshot'] = snapshot
         kwargs['workspace_tasks'] = host
         try:
             result = production_run(config_path, **kwargs)

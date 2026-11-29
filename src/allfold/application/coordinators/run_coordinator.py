@@ -112,7 +112,7 @@ class RunCoordinator:
         self._cancel_event = threading.Event()
         self._closed = False
 
-    def start(self) -> StartResult:
+    def start(self, *, inputs=None) -> StartResult:
         """Start a production run on a dedicated worker if none is active."""
 
         with self._lock:
@@ -134,9 +134,13 @@ class RunCoordinator:
             self._unexpected_error = None
             self._cancel_event = threading.Event()
             try:
-                config = load_config(self._config_path)
+                if inputs is None and self.workspace_tasks is not None:
+                    inputs = self.workspace_tasks.capture_inputs()
+                config = inputs.config if inputs is not None else load_config(self._config_path)
                 validate_selection(config)
-                workspace = capture_run_workspace(self._config_path, config)
+                if inputs is not None:
+                    inputs.verify(browser='wos' in config.enabled_providers)
+                workspace = capture_run_workspace(self._config_path, config, inputs=inputs)
             except (LibraryError, ValueError, CompareReadError, ContentChangedError, OSError) as error:
                 self._status = CoordinatorStatus.FINISHED
                 self._finished_at = datetime.now(timezone.utc)
@@ -145,16 +149,27 @@ class RunCoordinator:
                 observe(self.diagnostics, "finish", self._task_id, "failed", details={"reason":"workspace_changed"})
                 return StartResult(StartOutcome.START_FAILED)
             self._uses_browser = workspace.wos_access is not None and self._wos_stage is not None
-            worker = threading.Thread(
-                target=self._run_worker,
-                args=(self._task_id, workspace, self._cancel_event),
-                name="allfold-run",
-            )
+            task_id, cancel = self._task_id, self._cancel_event
+            lifecycle = None
+
+            def run():
+                try:
+                    self._run_worker(task_id, workspace, cancel)
+                finally:
+                    if lifecycle is not None:
+                        lifecycle.release()
+
+            worker = threading.Thread(target=run, name="allfold-run")
             self._worker = worker
             try:
+                if self.workspace_tasks is not None:
+                    lifecycle = self.workspace_tasks.register_foreground(inputs,
+                        cancel=lambda: self.cancel(task_id), wait=worker.join, browser=self._uses_browser)
                 # 在线程启动成功前保持锁，避免暴露 RUNNING + 尚未启动 worker 的瞬时状态。
                 worker.start()
             except Exception as error:
+                if lifecycle is not None:
+                    lifecycle.release()
                 workspace.close()
                 self._status = CoordinatorStatus.FINISHED
                 self._finished_at = datetime.now(timezone.utc)

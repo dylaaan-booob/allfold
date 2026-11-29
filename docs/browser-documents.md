@@ -199,9 +199,9 @@ Foreground Run has its own serial slot and ends independently.
 The payload carries the existing workflow/task/Paper association,
 `workspace_identity` (the existing 64-hex live Workspace path/inode hash, **not**
 the SQLite Workspace UUID), `identity:{doi?,confirmed_article_url?}`, a strictly
-boolean `wantAbstract`, and absolute integer `deadline_ms`. It currently opens/recovers
-through `openPaperPage` and uses the owning operation's recovery-authority callback.
-A Service call carries `service_scope`, the saved `service_id` and the current
+boolean `wantAbstract`, and absolute integer `deadline_ms`. Opening and recovery
+through `openPaperPage` use the owning operation's signal and native binding.
+A Service call carries `service_scope`, the captured `service_id` and its captured
 entry parameters. Ordinary extraction can acquire its own article page in the
 shared Session. A recognized authentication barrier can prepare that Service
 once and continue the original Paper within its remaining deadline. EBSCO

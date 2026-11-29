@@ -79,7 +79,6 @@ async function target(url,resolver=dns.lookup) {
 
 async function recoverBodyAccess(browser,destination,referer,{signal,deadline,verify,onWaiting}) {
   const owner=browser.operation;
-  await owner.validateRecovery?.({signal,deadline});
   verify();
   const tab=await browser.newTaskPage({signal,deadline,managed:true});
   browser.associatePage(tab,{role:'verification'});

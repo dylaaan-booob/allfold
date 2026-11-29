@@ -317,6 +317,9 @@ class ProviderReadClient:
         request.extensions['timeout'] = httpx.Timeout(min(self._timeout, operation.deadline - now)).as_dict()
         deadline, monotonic = operation.deadline, self._now
         request.extensions[DEADLINE_REMAINING] = lambda: deadline - monotonic()
+        # Pacing or request setup may have yielded since the previous check.
+        # Stop before HTTPX hands the request to the actual transport.
+        self.check_authority()
 
     def _observe_response(self, response):
         status = self._trace.status = response.status_code
@@ -330,6 +333,7 @@ class ProviderReadClient:
         operation = self._trace.operation
 
         def check():
+            self.check_authority()
             self._check_response_deadline(operation, status)
 
         check()

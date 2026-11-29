@@ -134,8 +134,6 @@ def test_coordinator_preserves_saved_service_scope_and_prepared_page_across_batc
     path = wos_run_config(tmp_path)
     saved = BrowserServiceSnapshot.read(path)
 
-    refused = change_after_query in {'keyword', 'date', 'journal_scope', 'access'}
-
     class Login:
         def prepared_page(self, saved, service_id):
             assert any(service.id == service_id and service.name == "Web of Science" for service in saved.services)
@@ -215,41 +213,36 @@ def test_coordinator_preserves_saved_service_scope_and_prepared_page_across_batc
     finally:
         bridge.cleanup_result.set_result({'released': True})
         coordinator.join()
-    assert [action for action, _ in bridge.calls] == (['wos_query', 'release_workflow_pages'] if refused else
-                                                     ['wos_query', 'wos_export', 'wos_export', 'release_workflow_pages'])
+    assert [action for action, _ in bridge.calls] == ['wos_query', 'wos_export', 'wos_export', 'release_workflow_pages']
     assert bridge.calls[-1][1] == {'workflow_id': task_id, 'task_id': task_id}
     query = bridge.calls[0][1]
     assert query['service_entry']['resource_name'] == 'Web of Science'
-    assert [data['page_id'] for _, data in bridge.calls[1:-1]] == (
-        [] if refused else [72 if change_after_query == 'prepared' else 71, 73])
+    assert [data['page_id'] for _, data in bridge.calls[1:-1]] == [
+        72 if change_after_query == 'prepared' else 71, 73]
     assert all(data['service_id'] == next(s.id for s in saved.services if s.name == 'Web of Science')
                and data['service_scope'] == saved.scope for _, data in bridge.calls[:-1])
     assert len({data['task_id'] for _, data in bridge.calls}) == 1
     assert all(data['workflow_id'] == task_id for _,data in bridge.calls)
     history, = store.history()['records']
     assert history['task_id'] == task_id and history['provider'] == 'integrated'
-    assert history['outcome'] == ('cancelled' if refused else 'completed')
+    assert history['outcome'] == 'completed'
     assert history['details']['recovery'] == recovery
     finished = coordinator.snapshot()
     assert finished.status.value == 'FINISHED'
     assert not finished.browser_active and lock.owner is None
     assert legacy.read_bytes() == original
     latest = read_last_run_snapshot(legacy.parent.parent)
-    if refused:
-        assert latest.status.value == 'not_found'
-        assert finished.result.outcome.value == 'CANCELLED'
-    else:
-        assert latest.snapshot.facts == finished.result.facts
-        facts = latest.snapshot.facts
-        assert facts.statistics['returned_records'] == 2
-        assert len(facts.details['batches']) == 2 and facts.details['query_finished']
-        assert facts.journals
-        assert history['details']['wos_checks']['completed_batches'] == 2
-        assert history['details']['run_sources'][0]['provider'] == 'wos'
+    assert latest.snapshot.facts == finished.result.facts
+    facts = latest.snapshot.facts
+    assert facts.statistics['returned_records'] == 2
+    assert len(facts.details['batches']) == 2 and facts.details['query_finished']
+    assert facts.journals
+    assert history['details']['wos_checks']['completed_batches'] == 2
+    assert history['details']['run_sources'][0]['provider'] == 'wos'
 
 
 @pytest.mark.parametrize('edit', ['comment', 'journal_display', 'keyword', 'access', 'read_interleave'])
-def test_wos_retains_original_run_scope_across_unrelated_edits(tmp_path, monkeypatch, edit):
+def test_wos_retains_captured_scope_across_unaccepted_edits(tmp_path, monkeypatch, edit):
     from allfold.application.run_commit import capture_run_workspace
     from allfold.persistence.safe_write import ContentChangedError
 
@@ -281,9 +274,11 @@ def test_wos_retains_original_run_scope_across_unrelated_edits(tmp_path, monkeyp
             return loaded
         # Schedule an actual independent DB edit between the two admission reads.
         monkeypatch.setattr(run_commit, 'load_config', read_then_edit)
+        with pytest.raises(ContentChangedError, match='User state changed'):
+            capture_run_workspace(path)
     with capture_run_workspace(path) as snapshot:
         if edit == 'read_interleave':
-            assert snapshot.config.user_state_revision != load_user_state(path).revision.digest
+            assert snapshot.config.user_state_revision == load_user_state(path).revision.digest
         if edit in {'journal_display', 'access'}:
             saved = load_user_state(path)
             update = replace(saved.state, journals=tuple(j.model_copy(update={'name': 'Display alias'}) for j in saved.state.journals)) if edit == 'journal_display' else replace(saved.state,
@@ -293,11 +288,40 @@ def test_wos_retains_original_run_scope_across_unrelated_edits(tmp_path, monkeyp
         elif edit != 'read_interleave':
             path.write_text(path.read_text().replace('keyword_expression: causal', 'keyword_expression: inference')
                 if edit == 'keyword' else path.read_text() + '\n# changed before parent native stage\n')
-        if edit in {'keyword', 'access'}:
-            with pytest.raises(ContentChangedError):
-                stage.execute_stage(snapshot, cancel_event=threading.Event(), workflow_id='parent-run')
-            assert not bridge.calls
+        assert stage.execute_stage(snapshot, cancel_event=threading.Event(), workflow_id='parent-run').status == 'empty'
+        assert bridge.calls[0][1]['service_scope'] == snapshot.wos_access.scope
+        assert [action for action, _ in bridge.calls] == ['wos_query', 'release_workflow_pages']
+
+
+@pytest.mark.parametrize('cleanup', [{'released': False}, {'ok': False}])
+def test_wos_maintenance_requires_a_confirmed_page_loan_terminal(tmp_path, cleanup):
+    from allfold.application.run_commit import capture_run_workspace
+    from allfold.application.workspace_tasks import WorkspaceTaskHost
+
+    class Bridge(OfflineBridge):
+        connected = True
+
+        def execute(self, action, data, progress=None):
+            result = Future()
+            result.set_result({'page_id': 71, 'total': 0, 'batch_limit': 0}
+                              if action == 'wos_query' else cleanup)
+            return result
+
+    path = wos_run_config(tmp_path)
+    bridge, lock = Bridge(), BrowserTaskLock()
+    host = WorkspaceTaskHost(path, bridge=bridge, browser_lock=lock)
+    stage = WoSDiscoveryStage(PreparedWoS(), bridge=bridge, browser_lock=lock, workspace_tasks=host)
+    inputs = host.capture_inputs()
+    with capture_run_workspace(path, inputs=inputs) as snapshot:
+        result = stage.execute_stage(snapshot, cancel_event=threading.Event(), workflow_id='parent-run')
+    change = host.begin_change(browser=True)
+    try:
+        if 'released' in cleanup:
+            assert result.status == 'empty' and lock.owner is None
+            host.drain_change(change)
         else:
-            assert stage.execute_stage(snapshot, cancel_event=threading.Event(), workflow_id='parent-run').status == 'empty'
-            assert bridge.calls[0][1]['service_scope'] == snapshot.wos_access.scope
-            assert [action for action, _ in bridge.calls] == ['wos_query', 'release_workflow_pages']
+            assert result.status == 'cancelled' and lock.owner is not None
+            with pytest.raises(RuntimeError, match='resources could not be settled'):
+                host.drain_change(change)
+    finally:
+        host.finish_change(change)

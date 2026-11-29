@@ -8,9 +8,7 @@ from pathlib import Path
 from threading import Condition, Lock
 
 from allfold.application.provider_lookup import provider_client
-from allfold.application.task_authority import TaskAuthority
-from allfold.integrations.openalex_credentials import read_credential
-from allfold.persistence.safe_write import ContentChangedError
+from allfold.integrations.openalex_credentials import CREDENTIAL_PROVIDERS, read_credential
 from allfold.providers.integrated import PROVIDERS
 
 
@@ -28,7 +26,7 @@ class AttemptClients:
     """
 
     def __init__(self, factory, *, cancel_event, request_guard, deadline,
-                 mailto, progress_callback, recovery_observer, providers, provider_authority):
+                 mailto, progress_callback, recovery_observer, providers, credential):
         self.cancel_event, self.deadline = cancel_event, deadline
         self.request_cache = {}
         self._factory, self._guard = factory, request_guard
@@ -38,21 +36,8 @@ class AttemptClients:
         self._providers = frozenset(PROVIDERS if providers is None else providers)
         if not self._providers <= set(PROVIDERS):
             raise ValueError('Unknown declared Provider')
-        self._capture_provider = provider_authority or (
-            lambda name: TaskAuthority.capture(factory.config_path, None, None, (name,)))
-        self._authorities, self._credentials = {}, {}
+        self._credential = credential
         request_guard()
-
-    def _provider_guard(self, name):
-        self._guard()
-        authority = self._authorities[name]
-        try:
-            if isinstance(authority, Exception):
-                raise authority
-            authority.verify()
-        except Exception as error:
-            raise ContentChangedError('Captured Provider authority changed') from error
-        self._guard()
 
     def provider(self, name):
         if self._closed:
@@ -60,25 +45,12 @@ class AttemptClients:
         if name not in self._providers:
             raise ValueError('Provider was not declared for this attempt')
         self._guard()
-        if name not in self._authorities:
-            try:
-                self._authorities[name] = self._capture_provider(name)
-                self._provider_guard(name)
-                self._credentials[name] = (read_credential(self._factory.config_path, provider=name)[0]
-                    if name in {'openalex', 'pubmed'} else None)
-                self._provider_guard(name)
-            except Exception as error:
-                # A failed original use must not borrow credentials from a later
-                # configuration when another purpose reaches the same Provider.
-                self._authorities[name] = error
-                raise ContentChangedError('Captured Provider authority changed') from error
-        self._provider_guard(name)
         if name not in self._clients:
             client = self._factory.client_factory(name,
-                api_key=self._credentials.get(name), mailto=self._mailto,
+                api_key=self._credential(name) if name in CREDENTIAL_PROVIDERS else None, mailto=self._mailto,
                 cancel_event=self.cancel_event, pacing_state=self._factory.pacing_state,
                 deadline=self.deadline, progress_callback=self._progress)
-            client.request_guard = lambda: self._provider_guard(name)
+            client.request_guard = self._guard
             if self._observer is not None:
                 client.recovery_observer = self._observer
             self._clients[name] = self._stack.enter_context(client)
@@ -103,15 +75,19 @@ class IndependentClientFactory:
 
     @contextmanager
     def open(self, *, cancel_event, request_guard, deadline, mailto='',
-             progress_callback=None, recovery_observer=None, providers=None, provider_authority=None):
+             progress_callback=None, recovery_observer=None, providers=None, credential=None):
         with self._condition:
             if self._closed:
                 raise RuntimeError('Independent client factory is closed')
             self._active += 1
         try:
+            if credential is None:
+                keys = {name: read_credential(self.config_path, provider=name)[0]
+                    for name in CREDENTIAL_PROVIDERS if providers is None or name in providers}
+                credential = keys.get
             clients = AttemptClients(self, cancel_event=cancel_event, request_guard=request_guard,
                 deadline=deadline, mailto=mailto, progress_callback=progress_callback,
-                recovery_observer=recovery_observer, providers=providers, provider_authority=provider_authority)
+                recovery_observer=recovery_observer, providers=providers, credential=credential)
             try:
                 yield clients
             finally:
@@ -128,13 +104,8 @@ class IndependentClientFactory:
             self._condition.wait_for(lambda: self._active == 0)
 
     @contextmanager
-    def open_pdf_discovery(self, *, cancel_event, request_guard, deadline, http_options=None):
-        """Owned PDF/API readers; optional publisher credentials have no saved source yet.
-
-        The OpenAlex credential revision belongs to the captured task authority.
-        Check it before and after reading its value, and at every later request.
-        Creating clients here never starts a Provider request.
-        """
+    def open_pdf_discovery(self, *, cancel_event, request_guard, deadline, http_options=None, openalex_key=None):
+        """Own PDF/API readers using the task's captured credentials."""
         from allfold.pdf_http import PdfHttpClient
         from allfold.providers.openalex import OpenAlexClient
         with self._condition:
@@ -156,9 +127,7 @@ class IndependentClientFactory:
                     def get_work_by_doi(self, doi):
                         request_guard()
                         if self.client is None:
-                            key = read_credential(factory.config_path, provider='openalex')[0]
-                            request_guard()
-                            self.client = resources.enter_context(OpenAlexClient(api_key=key, guard=request_guard,
+                            self.client = resources.enter_context(OpenAlexClient(api_key=openalex_key, guard=request_guard,
                                 cancel_event=cancel_event, deadline=deadline, pacing_state=factory.pacing_state,
                                 request_url_guard=http.openalex_request_guard, **options))
                         return self.client.get_work_by_doi(doi)

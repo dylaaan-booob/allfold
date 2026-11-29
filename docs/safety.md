@@ -23,6 +23,13 @@ supported migrations and explicit full diagnostics retain write transactions and
 schema/integrity/reference validation. Actual writes keep short rollback-safe
 transactions and reject replaced files/Workspaces.
 
+Task network guards check captured in-process authorization, cancellation and
+deadlines. The application accepts configuration differences at settings writes,
+explicit Reload and independent task initialization. Normal task execution uses
+captured values. Read projections can inspect configuration without accepting
+changes or revoking work. Ordinary Run inputs can change while the original Run
+and its derived Collection still use their captured inputs.
+
 Async writes retain the original Workspace/Paper/attempt and relevant field
 eligibility. A late result cannot obtain fresh authority by rereading current
 tokens. Manual abstract edits/clears protect that field independently of legal
@@ -91,8 +98,11 @@ and a recognized HTTPS school login page. When the current XMU authentication
 attempt reaches the known HTTP CAS login URL in a main-frame GET, Browser
 upgrades it once before sending the request and preserves the service query.
 The credential form uses the verified HTTPS origin and POST. Credential writes
-pause and revoke in-flight school submissions through the authenticated bridge.
-Supported terms and attribute release use the current native Document's own form data.
+validate the draft and encrypted-store revision before revocation, then pause
+school submissions and drain affected host and native owners outside settings
+locks. Main verifies its revision again before mutation and decrypts credentials
+only for native credential operations or authorized form use. Supported terms and
+attribute release use the current native Document's own form data.
 
 [Document access](browser-documents.md) owns page reading and Solver behavior.
 Fixed page extraction captures rendered HTML, URL and the necessary runtime PDF
@@ -115,6 +125,7 @@ session, site-facing RPC or credential interface is added.
 
 Saved Service and captured access dependencies determine access authority;
 configuration revisions also serve compare-and-write and diagnostic purposes.
+Institution differences include the entry parameters consumed by browser access.
 Access cleanup reserves the affected configuration scope and Service UUIDs
 through native settlement outside configuration write locks. Retained-page
 destruction drops the page handle and preserves the last observed Prepare result.
@@ -126,6 +137,9 @@ after actual native settlement; independent candidates inherit no Service scope
 or explicit credentials. Workspace/Paper/attempt cancellation remains terminal.
 Completed transfers receive no later Service qualification; see
 [body admission](body-downloads.md#public-input-and-admission).
+The narrow native callback before local Open/Locate still verifies the actual
+Paper body association and generation. Browser recovery uses the operation's
+native cancellation signal and Page/Document checks.
 
 ## Cancellation and task release
 

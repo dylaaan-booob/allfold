@@ -32,11 +32,13 @@ def transfer_native(reservation, repository, files, candidate, progress=None):
     if not native_applicable(candidate):
         return NativeTransferResult(CandidateResult.failed('native-inapplicable'))
     registry = reservation.registry
-    registry._guard(reservation, repository)
+    registry._guard(reservation)
     pending = files.prepare_native()
     reservation.output = pending
     try:
-        repository.record_download_output(reservation.download_token, pending)
+        with registry.paper_gate():
+            registry._require_live(reservation)
+            repository.record_download_output(reservation.download_token, pending)
     except BaseException:
         files.cleanup(pending)
         raise
@@ -86,9 +88,7 @@ def transfer_native(reservation, repository, files, candidate, progress=None):
 
     with registry.paper_gate():
         registry._require_live(reservation)
-        repository.require_download(reservation.download_token)
-        future = registry.bridge.execute('native_paper_body', payload, native_progress,
-            verify_recovery=lambda: registry._guard(reservation))
+        future = registry.bridge.execute('native_paper_body', payload, native_progress)
         if not isinstance(future, Future):
             raise TypeError('Native body transport requires a real Future')
         reservation.native_future = future

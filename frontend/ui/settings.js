@@ -433,7 +433,7 @@ function casErrorText(code) {
   return ({cas_encryption_unavailable:'系统安全存储不可用，未保存或自动填写凭据。',
     cas_store_unreadable:'机构登录凭据无法读取或解密；请重新填写用户名和密码以替换。',
     cas_store_write_failed:'机构登录凭据保存失败，原有密文保留。',cas_store_clear_failed:'机构登录凭据未能清除。',
-    cas_revision_conflict:'机构凭据已改变，请重新读取状态后核对。',cas_store_busy:'机构凭据正在提交，请稍候。',cas_school_unsupported:'请选择厦门大学后再保存自动登录凭据。',cas_task_active:'活动任务正在使用机构凭据，草稿保留。',cas_credentials_required:'首次配置必须同时填写用户名和密码。',cas_invalid_credentials:'请填写有效的用户名和密码。'})[code]
+    cas_revision_conflict:'机构凭据已改变，请重新读取状态后核对。',cas_store_busy:'机构凭据正在提交，请稍候。',cas_school_unsupported:'请选择厦门大学后再保存自动登录凭据。',cas_task_active:'机构访问正在维护，草稿保留。',cas_credentials_required:'首次配置必须同时填写用户名和密码。',cas_invalid_credentials:'请填写有效的用户名和密码。'})[code]
     || '机构登录凭据操作未完成，草稿保留，请确认 Electron 仍在运行后重试。';
 }
 function renderCAS() {
@@ -1398,7 +1398,7 @@ function initializeAutosave(data,{restore=false}={}) {
       write:async patch=>{
         const response=await fetch('/api/ui-next/settings/autosave',{method:'POST',cache:'no-store',headers:{Accept:'application/json','Content-Type':'application/json'},body:JSON.stringify({...patch,csrf_token:uiNext.csrf_token})});
         const result=await response.json();if(!response.ok)throw Error(result.message || 'Autosave failed');
-        if(!result.saved){message(result.message || result.outcome,'error');if(result.outcome==='INVALID_DRAFT')showIssues(result);return result;}
+        if(!result.saved){message(result.message || result.outcome,result.outcome==='TASK_ACTIVE'?'normal':'error');if(result.outcome==='INVALID_DRAFT')showIssues(result);return result;}
         return {...result,...ordinaryData(result),response:result};
       },
       onSaved:(result,values)=>{

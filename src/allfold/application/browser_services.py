@@ -4,7 +4,6 @@ import hashlib
 import os
 from pathlib import Path
 
-from allfold.application.carsi_entry import school_identity
 from allfold.config import AccessService, InstitutionConfig, JournalConfig, load_config
 from allfold.persistence.safe_write import ContentChangedError, read_text_exact
 from allfold.persistence.user_state import ContentRevision, read_user_state
@@ -31,16 +30,19 @@ class BrowserServiceSnapshot:
     institution: InstitutionConfig | None
 
     @classmethod
-    def read(cls, config_path: Path):
+    def read(cls, config_path: Path, *, config=None, contents=None):
         config_path = config_path.resolve()
-        contents = read_text_exact(config_path)
-        config = load_config(config_path)
+        if contents is None:
+            contents = read_text_exact(config_path)
+        if config is None:
+            config = load_config(config_path)
         saved = read_user_state(config_path)
         if saved.revision.digest != config.user_state_revision:
             raise ContentChangedError('User state changed while reading browser Services')
+        if read_text_exact(config_path) != contents:
+            raise ContentChangedError('Saved configuration changed while reading browser Services')
         snapshot = cls(config_path, contents, saved.revision,
                        saved.state.journals, saved.state.access_services, config.institution)
-        snapshot.verify_snapshot()
         return snapshot
 
     @property
@@ -56,29 +58,6 @@ class BrowserServiceSnapshot:
 
     def service_scope(self, service_id: str) -> str:
         return f'service:{self.scope_id}:{service_id}'
-
-    def verify(self, service_ids=None):
-        """Validate captured access facts, independent of ordinary input revisions."""
-        config = load_config(self.config_path)
-        current = read_user_state(self.config_path)
-        if current.revision.digest != config.user_state_revision:
-            raise ContentChangedError('User State changed while reading Browser authority')
-        selected = {service.id for service in self.services} if service_ids is None else set(service_ids)
-        before = {service.id: service for service in self.services if service.id in selected}
-        after = {service.id: service for service in current.state.access_services if service.id in selected}
-        if before.keys() != selected or after.keys() != selected or any(
-                service_access(before[key]) != service_access(after[key]) for key in selected):
-            raise ContentChangedError('Saved Browser access authority changed')
-
-    def verify_school(self):
-        if school_identity(load_config(self.config_path).institution) != school_identity(self.institution):
-            raise ContentChangedError('Selected school changed during authentication')
-
-    def verify_snapshot(self):
-        if (read_text_exact(self.config_path) != self.config_contents
-                or read_user_state(self.config_path).revision != self.revision):
-            raise ContentChangedError('Saved configuration or User State changed during browser workflow')
-
 
 def service_access(service):
     if service is None:

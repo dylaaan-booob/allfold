@@ -252,22 +252,35 @@ def test_production_run_preserves_parent_service_fairness_while_other_documents_
 def test_background_crossref_exact_and_reverse_keep_saved_contact_and_owned_scope(tmp_path):
     from concurrent.futures import Future
     from contextlib import contextmanager
+    from dataclasses import replace
     from threading import Event
+    from types import SimpleNamespace
     import httpx
+    from allfold.application.browser_runtime import BrowserTaskLock
     from allfold.application.collection_planner import ProductionCollectionService
     from allfold.application.integrated_run import run_integrated
     from allfold.application.provider_lookup import provider_client
     from allfold.application.run_commit import capture_run_workspace
     from allfold.application.task_clients import IndependentClientFactory
     from allfold.application.workspace_tasks import WorkspaceTaskHost
+    from allfold.config import AccessService
+    from allfold.persistence.user_state import compare_write_user_state, load_user_state
+    from allfold.web.settings_guard import accept_task_configuration
     from integrated_run_helpers import EmptyLookup
     from test_document_metadata import envelope
     from test_integrated_run import config, evidence, client_for
 
     path, _ = config(tmp_path)
     path.write_text(path.read_text() + 'enabled_providers: [pubmed]\ncrossref_mailto: collector@example.org\n')
+    old_service = AccessService.create('Original Service', 'https://original.example/')
+    new_service = AccessService.create('Future Service', 'https://future.example/')
+    saved = load_user_state(path)
+    journal = saved.state.journals[0].model_copy(update={'access_service_id': old_service.id})
+    compare_write_user_state(path, replace(saved.state, journals=(journal,),
+        access_services=(old_service, new_service)), saved.revision)
     with capture_run_workspace(path): pass
     calls, owned, closed, cancellations = [], [], [], []
+    accessed = []
     foreground_cancel, reverse_started, release_reverse = Event(), Event(), Event()
     def respond(request):
         calls.append(request)
@@ -285,12 +298,29 @@ def test_background_crossref_exact_and_reverse_keep_saved_contact_and_owned_scop
             yield client
         closed.append(client)
     class Bridge:
-        def execute(self, action, *args, **kwargs):
+        def execute(self, action, payload, *args, **kwargs):
+            if action == 'extract_paper_metadata':
+                accessed.append(payload['service_id'])
             future = Future(); future.set_result({'released': True} if action == 'release_workflow_pages' else envelope()); return future
         def cancel_task(self, *_): pass
-    host = WorkspaceTaskHost(path, bridge=Bridge(), factory=IndependentClientFactory(path, client_factory=factory))
+    bridge, browser_lock = Bridge(), BrowserTaskLock()
+    host = WorkspaceTaskHost(path, bridge=bridge, browser_lock=browser_lock,
+        factory=IndependentClientFactory(path, client_factory=factory))
+    app = SimpleNamespace(state=SimpleNamespace(workspace_tasks=host, settings_write_lock=host.settings_lock,
+        electron_bridge=bridge, browser_task_lock=browser_lock, config_path=path))
+
+    def discovery_records():
+        # A successful save while the parent is still retrieving results must
+        # leave both the old Journal allocation and contact on its handoff.
+        path.write_text(path.read_text().replace('collector@example.org', 'future@example.org'))
+        current = load_user_state(path)
+        updated = journal.model_copy(update={'access_service_id': new_service.id})
+        compare_write_user_state(path, replace(current.state, journals=(updated,)), current.revision)
+        accept_task_configuration(app)
+        return (evidence().model_copy(update={'monitor_journal_issns': journal.identifiers}),)
+
     try:
-        result = run_integrated(path, client_factory=client_for((evidence(),)), lookup_factory=EmptyLookup,
+        result = run_integrated(path, client_factory=client_for(discovery_records), lookup_factory=EmptyLookup,
             cancel_event=foreground_cancel, workspace_tasks=host)
         assert result.facts.created_papers == 1 and reverse_started.wait(2)
         with PaperRepository.open(tmp_path / 'workspace') as repository: paper, = repository.list_papers()
@@ -301,6 +331,9 @@ def test_background_crossref_exact_and_reverse_keep_saved_contact_and_owned_scop
         path.write_text(path.read_text().replace('keyword_expression: learning', 'keyword_expression: changed'))
         release_reverse.set()
         assert task.future.result(3).collection_status == 'completed'
+        assert accessed == [old_service.id]
+        assert host.capture_inputs().config.journals[0].access_service_id == new_service.id
+        assert host.capture_inputs().config.crossref_mailto == 'future@example.org'
         assert len(calls) == 2 and all(request.url.params.get('mailto') == 'collector@example.org' for request in calls)
         assert {'doi:10.5555/formal', 'relation.type:is-preprint-of,relation.object:10.5555/formal'} == {
             request.url.params['filter'] for request in calls}
@@ -692,7 +725,6 @@ def test_necessary_branch_discovers_later_native_provider_without_unrelated_cred
     settings.output_dir.mkdir()
     with PaperRepository.create(settings.output_dir):
         pass
-    path.with_suffix('.pubmed-secrets.json').write_text('invalid unrelated credentials')
     calls = []
     def respond(request):
         calls.append((request.url.host, request.url.path))
@@ -719,7 +751,9 @@ def test_necessary_branch_discovers_later_native_provider_without_unrelated_cred
     metadata = PaperMetadata(title='Formal', publication_type='journal')
     plan = ProductionCollectionService(host).plan(metadata=metadata, identities={('doi', '10.5555/formal')}, config=settings)
     try:
-        task = host.current().submit(direct_ids=ExternalIds(doi='10.5555/formal'), metadata=metadata, branches=(plan[1],))
+        registry = host.current()
+        path.with_suffix('.pubmed-secrets.json').write_text('invalid unrelated credentials')
+        task = registry.submit(direct_ids=ExternalIds(doi='10.5555/formal'), metadata=metadata, branches=(plan[1],))
         result = task.future.result(3)
         assert result.collection_status == 'completed', result.collection.branches
         assert result.metadata.abstract == 'Verified formal abstract.'
@@ -763,12 +797,23 @@ def test_necessary_provider_change_is_local_to_original_provider_subwork(tmp_pat
                   NecessaryRequest('pubmed', 'pmid', '42', 'summary')))
     def run(context):
         if used_before_change:
-            context.provider('pubmed').request('/initial', {})
+            with context.provider_operation('pubmed') as (client, _cancel):
+                client.request('/initial', {})
         change = host.begin_change(providers=('pubmed',))
         try:
             host.drain_change(change)
             revision = read_credential(path, provider='pubmed')[1]
             write_credential(path, provider='pubmed', action='replace', key='new-key', revision=revision)
+            host.publish_configuration(host.read_configuration())
+        finally:
+            host.finish_change(change)
+        # Returning to the original value cannot reauthorize this attempt.
+        change = host.begin_change(providers=('pubmed',))
+        try:
+            host.drain_change(change)
+            revision = read_credential(path, provider='pubmed')[1]
+            write_credential(path, provider='pubmed', action='replace', key='original-key', revision=revision)
+            host.publish_configuration(host.read_configuration())
         finally:
             host.finish_change(change)
         assert not context.cancel_event.is_set()
@@ -778,14 +823,14 @@ def test_necessary_provider_change_is_local_to_original_provider_subwork(tmp_pat
             metadata=PaperMetadata(title='Formal', publication_type='journal'), branches=(replace(branch, run=run),))
         result = task.future.result(3)
         assert not task.cancel_event.is_set()
-        assert result.collection_status == ('failed' if used_before_change else 'completed')
-        if used_before_change:
-            assert result.collection.branches[0].reason == 'NecessaryLookupFailed'
+        assert result.collection_status == 'failed'
+        assert result.collection.branches[0].reason == 'NecessaryLookupFailed'
         assert result.metadata.abstract == 'Independent Crossref evidence.'
         assert '2026-01-02' in result.metadata.ordinary_dates
         pubmed = [request for request in calls if request.url.host == 'eutils.ncbi.nlm.nih.gov']
-        assert len(pubmed) == 1
-        assert (b'api_key=original-key' if used_before_change else b'api_key=new-key') in pubmed[0].content
-        assert ('2026-02-03' in result.metadata.ordinary_dates) is not used_before_change
+        assert len(pubmed) == int(used_before_change)
+        if used_before_change:
+            assert b'api_key=original-key' in pubmed[0].content
+        assert '2026-02-03' not in result.metadata.ordinary_dates
     finally:
         host.shutdown(); host.join()

@@ -348,7 +348,7 @@ async function visitManualService(browser,data,{signal,progress}) {
 }
 
 async function recoverService(browser,data,{signal,deadline,progress},previous) {
-  const entry=data.service_entry,owner=browser.operation;
+  const entry=data.service_entry;
   if(!entry || entry.unavailable_reason)throw new BrowserFailure('preparation','service_unavailable');
   assertServiceScope(browser,data);
   const key=browser.accessKey(data);
@@ -368,7 +368,6 @@ async function recoverService(browser,data,{signal,deadline,progress},previous) 
     const current=browser.serviceContext(data);
     if(current && current!==previous)return current;
     const recovery={signal,deadline,settlement:(async()=>{
-      await owner.validateRecovery?.({signal,deadline,stage:'authentication'});
       while(browser.serviceContext(data)?.pins.size)
         await waitFor(()=>pause(signal),signal,deadline,'authentication','request');
       const result=await prepareServiceWithinDeadline(browser,data,{signal,deadline,progress});

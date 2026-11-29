@@ -41,6 +41,12 @@ const server=http.createServer(async(req,res)=>{
           ? {...service,preparation:{status:'Needs attention',workflow_id,reason:'first_service_incomplete'}}
           : service)};
     }
+    if(route==='/api/ui-next/settings/autosave'){
+      Object.assign(settings.values,submitted.changes);
+      settings.values.monitor_revision_digest='d'.repeat(64);
+      res.writeHead(200,{'Content-Type':'application/json'});
+      res.end(JSON.stringify({...settings,saved:true,outcome:'SAVED'}));return;
+    }
     const data=route.startsWith('/api/login/')?loginState:route==='/api/ui-next/workspace'?workspace:route==='/api/ui-next/settings'?settings:
       route==='/api/ui-next/browser-services'?{scope,services}:route.startsWith('/api/ui-next/run')&&!route.endsWith('expression')?runData():
       route==='/api/ui-next/run-expression'?{providers:Object.fromEntries([...settings.values.provider_order,'integrated'].map(id=>[id,{expression:'causal',error:null}]))}:
@@ -156,6 +162,15 @@ app.whenReady().then(async()=>{
       assert(await host("!document.getElementById('browser-pane').hidden"),'actual Run handoff did not request Run Focus host');assert(browser.selected===tab,'Run retargeted unrelated task page');await capture('shipped-run-fullscreen-handoff');
       await click(win.webContents,'#browser-return');assert(await host("document.getElementById('run-view').open&&getComputedStyle(document.getElementById('run-view')).visibility==='visible'&&document.activeElement.classList.contains('run-task-page')&&!document.getElementById('run-cancel').disabled"),'Run fullscreen return rights/focus');
       assert(tab.id===id&&tab.view.webContents.session===session&&await page('fixtureLoad')===load,'actual workspace presentation recreated native Page/Session');assert((await session.cookies.get({url:origin})).some(cookie=>cookie.name==='synthetic_session'),'actual workspace presentation lost Cookie');
+      await click(win.webContents,'#run-minimize');
+      await ready(()=>host("uiRun.active()&&!document.getElementById('run-view').open&&!document.getElementById('run-inline').hidden"),'Run moves inline before completion');
+      await click(win.webContents,'#s-run-overview-open');
+      await click(win.webContents,'[data-monitor=expression]');
+      await win.webContents.insertText(' model');
+      await ready(()=>settings.values.keyword_expression.includes('model')&&
+        host("uiRun.active()&&allfoldAutosave.status==='Saved'"),'Settings save while Run is active');
+      assert(settings.values.keyword_expression.includes('model'),'Active Run blocked saving the new expression');
+      assert(!requests.some(request=>request.route==='/api/ui-next/run/cancel'),'Minimizing sent Run cancellation');
       runActive=false;await ready(()=>host('!uiRun.active()'),'Run terminal state');
     });
     if(process.env.ALLFOLD_BROWSER_WORKSPACES_SCREENSHOTS)fs.writeFileSync(path.join(process.env.ALLFOLD_BROWSER_WORKSPACES_SCREENSHOTS,'measurements.json'),JSON.stringify(measurements,null,2)+'\n');console.log(JSON.stringify(measurements));console.log('BROWSER WORKSPACES DOM PASS');

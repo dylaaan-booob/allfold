@@ -222,7 +222,7 @@ def test_public_lww_empty_viewer_uses_only_its_captured_oce_capability(tmp_path,
             assert 'Signature' not in str(saved.body) and 'Signature' not in str(projection)
             if fallback:
                 observations = app.state.body_downloads.projection(saved)['source_observations']
-                reason = {'removed': 'service-missing', 'ambiguous': 'service-ambiguous'}.get(oce_context, 'service-unprepared')
+                reason = {'removed': 'service-invalidated', 'ambiguous': 'service-ambiguous'}.get(oce_context, 'service-unprepared')
                 related = {item.get('service_id') for item in observations if item['pdf_reason'] == reason}
                 assert related == ({service.id, other.id} if oce_context == 'ambiguous' else {service.id})
         else:

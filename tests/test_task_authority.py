@@ -7,22 +7,31 @@ from allfold.application.task_authority import TaskAuthority
 from allfold.application.browser_runtime import BrowserTaskLock
 from allfold.application.coordinators.login import LoginCoordinator
 from allfold.integrations.openalex_credentials import write_credential
-from allfold.persistence.safe_write import ContentChangedError
+from allfold.application.workspace_tasks import WorkspaceTaskHost
+from allfold.persistence.paper_repository import InvalidPaperState
+from safety_config_helpers import current_mapping_document
 from allfold.persistence.user_state import load_user_state, compare_write_user_state
 from test_login import login_fixture, Native, opened
 
 
 def test_api_authority_ignores_unrelated_inputs_and_provider_credentials(tmp_path):
-    config = tmp_path / 'config.yaml'
-    config.write_text('keyword_expression: first\n')
-    pubmed = TaskAuthority.capture(config, None, None, ('pubmed',))
-    crossref = TaskAuthority.capture(config, None, None, ('crossref',))
-    config.write_text('keyword_expression: changed\n')
+    config, *_ = current_mapping_document(tmp_path)
+    host = WorkspaceTaskHost(config)
+    inputs = host.capture_inputs()
+    pubmed = TaskAuthority.from_inputs(inputs, None, None, ('pubmed',))
+    crossref = TaskAuthority.from_inputs(inputs, None, None, ('crossref',))
+    config.write_text(config.read_text().replace('causal', 'changed'))
     write_credential(config, action='replace', key='synthetic-openalex', revision='missing')
     pubmed.verify()
     crossref.verify()
     write_credential(config, provider='pubmed', action='replace', key='synthetic-pubmed', revision='missing')
-    with pytest.raises(ContentChangedError):
+    # External edits remain invisible to the running authority until accepted.
+    pubmed.verify()
+    change = host.begin_change(providers=('pubmed',))
+    host.drain_change(change)
+    host.publish_configuration(host.read_configuration())
+    host.finish_change(change)
+    with pytest.raises(InvalidPaperState):
         pubmed.verify()
     crossref.verify()
     assert 'synthetic-pubmed' not in repr(pubmed)
@@ -37,7 +46,8 @@ def test_business_authority_survives_page_loss_and_tracks_the_saved_target(tmp_p
     _, _, ready = native.operations.get(timeout=2)
     ready.set_result(opened(17))
     login.join()
-    authority = TaskAuthority.capture(config, login, service.id, ())
+    host = WorkspaceTaskHost(config, login=login)
+    authority = TaskAuthority.from_inputs(host.capture_inputs(), login, service.id, ())
     assert authority.service_scope.endswith(':' + service.id)
     config.write_text(config.read_text().replace('causal', 'changed'))
     saved = load_user_state(config)
@@ -52,24 +62,29 @@ def test_business_authority_survives_page_loss_and_tracks_the_saved_target(tmp_p
     compare_write_user_state(config, replace(saved.state, access_services=tuple(
         item.model_copy(update={'access_url': 'https://changed.example/'}) if item.id == service.id else item
         for item in saved.state.access_services)), saved.revision)
-    with pytest.raises(ContentChangedError):
+    authority.verify()
+    change = host.begin_change(services=(service.id,))
+    host.drain_change(change)
+    host.publish_configuration(host.read_configuration())
+    host.finish_change(change)
+    with pytest.raises(InvalidPaperState):
         authority.verify()
 
 
 def test_unprepared_or_unsaved_service_is_not_background_authority(tmp_path):
     config, services = login_fixture(tmp_path, count=2)
     login = LoginCoordinator(Native(), BrowserTaskLock())
+    inputs = WorkspaceTaskHost(config).capture_inputs()
     with pytest.raises(ValueError, match='Manual Service'):
-        TaskAuthority.capture(config, login, services[-1].id, ())
+        TaskAuthority.from_inputs(inputs, login, services[-1].id, ())
     with pytest.raises(ValueError, match='saved'):
-        TaskAuthority.capture(config, login, 'svc_' + '0' * 32, ())
+        TaskAuthority.from_inputs(inputs, login, 'svc_' + '0' * 32, ())
 
 
 def test_native_projection_has_stable_service_identity_but_no_page_authority(tmp_path):
-    # API/public work has no unrelated saved-Service configuration requirement.
-    public = TaskAuthority.capture(tmp_path / 'missing.yaml', None, None, ())
-    assert public.native_access().payload() == {}
     config, services = login_fixture(tmp_path, count=2)
+    public = TaskAuthority.from_inputs(WorkspaceTaskHost(config).capture_inputs(), None, None, ())
+    assert public.native_access().payload() == {}
     native, lock = Native(), BrowserTaskLock()
     login = LoginCoordinator(native, lock)
     service = services[-1]
@@ -77,7 +92,8 @@ def test_native_projection_has_stable_service_identity_but_no_page_authority(tmp
     _, _, ready = native.operations.get(timeout=2)
     ready.set_result(opened(17))
     login.join()
-    authority = TaskAuthority.capture(config, login, service.id, ())
+    host = WorkspaceTaskHost(config, login=login)
+    authority = TaskAuthority.from_inputs(host.capture_inputs(), login, service.id, ())
     payload = authority.native_access().payload()
     assert payload['service_id'] == service.id
     assert payload['service_entry'] is None

@@ -5,7 +5,6 @@ from uuid import UUID
 from allfold.application.collection_runtime import BranchSpec
 from allfold.application.document_metadata import document_metadata_branch
 from allfold.application.necessary_metadata import necessary_metadata_branch, necessary_requests, necessary_work_requests
-from allfold.config import load_config
 from allfold.persistence.paper_repository import InvalidPaperState, PaperRepository, StaleWriteError
 from allfold.providers.integrated import PROVIDERS
 
@@ -21,7 +20,7 @@ class ProductionCollectionService:
             identities = set(identities) | {(item.namespace, item.value) for item in paper.identities}
         if metadata is None:
             raise InvalidPaperState('Collection requires complete Paper metadata')
-        config = config or load_config(self.host.config_path)
+        config = config if config is not None else self.host.capture_inputs().config
         records, facts = tuple(records), tuple(facts)
         if paper is not None and not records:
             from allfold.application.necessary_metadata import paper_evidence_records
@@ -60,28 +59,31 @@ class ProductionCollectionService:
     def _retry(self, paper_id, *, workspace_id, expected_token, expected_attempt, bind=True):
         if expected_token is None or type(expected_attempt) is not int or expected_attempt < 1:
             raise StaleWriteError('Retry requires the exact Paper token and collection attempt')
-        registry = self.host.current() if bind else self.host.peek()
+        inputs = self.host.capture_inputs() if bind else None
+        registry = self.host.current(inputs=inputs) if bind else self.host.peek()
         if registry is None:
             raise InvalidPaperState('Workspace collection is not bound')
+        if inputs is None:
+            inputs = self.host.capture_inputs()
         if UUID(str(workspace_id)) != registry.workspace_id:
             raise StaleWriteError('Retry belongs to another Workspace')
         with PaperRepository.open(registry.workspace, expected_workspace_id=registry.workspace_id) as repository:
             paper = repository.get(UUID(str(paper_id)))
-        return registry, self.plan(paper=paper)
+        return registry, self.plan(paper=paper, config=inputs.config), inputs
 
     def check_retry(self, paper_id, *, workspace_id, expected_token, expected_attempt):
         """Read-only eligibility; successful branches do not recapture old access."""
-        registry, branches = self._retry(paper_id, workspace_id=workspace_id,
+        registry, branches, inputs = self._retry(paper_id, workspace_id=workspace_id,
             expected_token=expected_token, expected_attempt=expected_attempt, bind=False)
         return registry.check_retry(paper_id, branches=branches, expected_token=expected_token,
-            expected_attempt=expected_attempt)
+            expected_attempt=expected_attempt, inputs=inputs)
 
     def cleanup_pending(self, paper_id, workspace_id):
         registry = self.host.peek()
         return bool(registry and registry.busy(paper_id, workspace_id, include_local_reads=False))
 
     def retry(self, paper_id, *, workspace_id, expected_token, expected_attempt, deadline=None):
-        registry, branches = self._retry(paper_id, workspace_id=workspace_id,
+        registry, branches, inputs = self._retry(paper_id, workspace_id=workspace_id,
             expected_token=expected_token, expected_attempt=expected_attempt)
         return registry.retry(paper_id, branches=branches, expected_token=expected_token,
-            expected_attempt=expected_attempt, deadline=deadline)
+            expected_attempt=expected_attempt, deadline=deadline, inputs=inputs)

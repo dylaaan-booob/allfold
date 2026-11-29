@@ -997,25 +997,28 @@ test('Service recovery keeps a live follower when the leading Paper is canceled'
   let start,joined,loads=0;
   const started=new Promise(resolve=>{start=resolve;});
   const following=new Promise(resolve=>{joined=resolve;});
-  browser.events.on('tab-created',()=>{loads++;});
-  const recover=(owner,request_id,validate)=>browser.runTask(owner.signal,{...data,request_id},()=>{
-    browser.operation.validateRecovery=validate;
+  browser.events.on('tab-created',(_event,tab)=>{
+    const contents=tab.view.webContents;
+    if(++loads===1) contents.loadURL=()=>new Promise((_,reject)=>{
+      leader.signal.addEventListener('abort',()=>reject(new BrowserFailure('navigation','canceled')),{once:true});
+      start();
+    });
+  });
+  const recover=(owner,request_id)=>browser.runTask(owner.signal,{...data,request_id},()=>{
     const pending=recoverService(browser,data,{signal:owner.signal,deadline,progress(){}},null);
     if(owner===follower)joined();
     return pending;
   });
-  const first=recover(leader,'leading-paper',({signal})=>new Promise((_,reject)=>{
-    signal.addEventListener('abort',()=>reject(new BrowserFailure('navigation','canceled')),{once:true});start();
-  }));
+  const first=recover(leader,'leading-paper');
   const refused=assert.rejects(first,/canceled/);
   await started;
   const second=recover(follower,'following-paper');
   await following;
-  assert.equal(loads,0);
+  assert.equal(loads,1);
   leader.abort();
   await refused;
   assert.equal((await second).tab.view.webContents.getURL(),data.service_entry.wayfless_url);
-  assert.equal(loads,1);
+  assert.equal(loads,2);
   assert.equal(browser.serviceRecoveries.size,0);
 });
 

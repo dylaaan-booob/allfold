@@ -15,6 +15,7 @@ from allfold.application.dynamic_dispatch import SettledFuture
 from allfold.pdf_discovery import DiscoveryResult, PdfDiscovery, PdfSourceReadError, SUPPORTED_PDF_TARGET_TYPES
 from allfold.pdf_http import PdfDiscoveryIO
 from allfold.pdf_rules import PdfRuleInputs, PdfTarget
+from allfold.persistence.library_database import UnsafeLibraryPath
 from allfold.persistence.paper_repository import InvalidPaperState, StaleWriteError
 from allfold.providers.provider_http import Cancelled, ProviderBudgetExceeded
 
@@ -32,7 +33,7 @@ class PdfDiscoveryContext:
         self._oce_access = None
 
     def guard(self):
-        self.registry._guard(self.reservation, self.repository)
+        self.registry._guard(self.reservation)
 
     def read_paper(self):
         self.guard()
@@ -58,11 +59,9 @@ class PdfDiscoveryContext:
         self.registry._ensure_browser_owner(self.reservation)
         with self.registry.paper_gate():
             self.registry._require_live(self.reservation)
-            self.registry._require_reservation(self.reservation, self.repository)
             future = self.registry.bridge.execute(action,
                 dict(data) | {'workflow_id': self.workflow_id, 'task_id': self.task_id,
-                    'parent_task_id': getattr(self.reservation, 'parent_task_id', None)}, progress,
-                verify_recovery=lambda: self.registry._guard(self.reservation))
+                    'parent_task_id': getattr(self.reservation, 'parent_task_id', None)}, progress)
             if not isinstance(future, Future):
                 raise TypeError('Native discovery requires a real Future')
             self.native.append(future)
@@ -108,6 +107,45 @@ class PdfDiscoveryContext:
         # extra WoS loan-release round trip has no resource to release here.
 
 
+def query_captured_openalex(reservation, doi, http_options):
+    """Settle only OpenAlex I/O if its original authority is revoked."""
+    from allfold.application.collection_runtime import PaperAccessRevoked
+
+    registry = reservation.registry
+    try:
+        authority = registry._authority(None, ('openalex',), inputs=reservation.inputs)
+        with registry.access_operation(reservation, authority, browser=False) as operation:
+            resources = ExitStack()
+            try:
+                _, openalex = resources.enter_context(registry.factory.open_pdf_discovery(
+                    cancel_event=operation.cancel_event, request_guard=operation.guard,
+                    deadline=operation.deadline, http_options=http_options,
+                    openalex_key=authority.credential('openalex')))
+                raw = openalex.get_work_by_doi(doi)
+                operation.guard()
+                return raw
+            finally:
+                try:
+                    resources.close()
+                except BaseException as error:
+                    registry.fail_reservation(reservation, phase='discovery-client-cleanup', error=error)
+    except (PaperAccessRevoked, Cancelled, InvalidPaperState):
+        registry._guard(reservation)
+        raise PdfSourceReadError('Optional PDF Provider is unavailable', diagnostic='provider-unavailable') from None
+
+
+class _ReadOnlyPdfIO(PdfDiscoveryIO):
+    openalex_available = True
+
+    def __init__(self, http, context, http_options):
+        super().__init__(http, document_context=context if context.registry.bridge is not None else None)
+        self.reservation = context.reservation
+        self.http_options = http_options
+
+    def openalex(self, doi):
+        return query_captured_openalex(self.reservation, doi, self.http_options)
+
+
 def _run(reservation, target, facts, inputs, transfer, http_options):
     registry = reservation.registry
     resources, context = ExitStack(), None
@@ -127,21 +165,24 @@ def _run(reservation, target, facts, inputs, transfer, http_options):
         if reservation.authority.service_scope is not None:
             registry._ensure_browser_owner(reservation)
             context.guard()
-        http, openalex = resources.enter_context(registry.factory.open_pdf_discovery(
+        http, _openalex = resources.enter_context(registry.factory.open_pdf_discovery(
             cancel_event=context.cancel_event, request_guard=context.guard,
             deadline=context.deadline, http_options=http_options))
         # Capability names describe only credentials available in this task.
         selected = replace(inputs or PdfRuleInputs(target), credentials=http.capabilities)
-        io = PdfDiscoveryIO(http, document_context=context if registry.bridge is not None else None,
-            openalex_client=openalex)
-        return PdfDiscovery(target, facts=facts, inputs=selected, io=io,
+        io = _ReadOnlyPdfIO(http, context, http_options)
+        result = PdfDiscovery(target, facts=facts, inputs=selected, io=io,
             guard=context.guard, cancel_event=context.cancel_event, deadline=context.deadline).run(
                 lambda candidate: http.consume(candidate, transfer=transfer))
+        # The read-only result still belongs to the original Paper. Check that
+        # association once at handoff, separate from HTTP requests and retries.
+        context.read_paper()
+        return result
     except Cancelled:
         return DiscoveryResult('cancelled')
     except (ProviderBudgetExceeded, TimeoutError):
         return DiscoveryResult('expired')
-    except StaleWriteError:
+    except (StaleWriteError, UnsafeLibraryPath, FileNotFoundError):
         return DiscoveryResult('stale')
     except InvalidPaperState:
         if reservation.cancel_event.is_set() or registry.stopped:
@@ -220,12 +261,13 @@ def submit_pdf_discovery(host, paper, *, target, service_id=None, deadline=None,
     target = replace(target, direct_identities=direct)
     if inputs is not None:
         inputs = replace(inputs, target=target)
-    registry = host.current()
+    task_inputs = host.capture_inputs()
+    registry = host.current(inputs=task_inputs)
     if registry.workspace_id != paper.workspace_id:
         raise StaleWriteError('PDF discovery belongs to another Workspace')
     deadline = registry._deadline(deadline)
     reservation = registry.reserve(paper.id, expected_token=paper.token, service_id=service_id,
-        providers=('openalex',), deadline=deadline)
+        deadline=deadline, inputs=task_inputs)
     with registry.paper_gate():
         if reservation.scheduled is not None:
             raise InvalidPaperState('Another discovery task already owns this Paper')

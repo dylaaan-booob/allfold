@@ -22,12 +22,22 @@ taskPageButton.addEventListener('click',async()=>{
 function present(run) {
   if(run.inline){
     const host=$('s-run')?.querySelector('.s-run-body') || $('run-page');
+    dialog.close();
     host.prepend(inline);inline.hidden=false;inline.append($('run-stage-layer'));
   }else {
     inline.hidden=true;dialog.append($('run-stage-layer'),$('run-wash'));
     dialog.show();
   }
 }
+function minimize() {
+  if(!active || active.inline || active.ended)return;
+  stopRunAnimation();
+  active.inline=true;
+  $('run-minimize').hidden=true;
+  present(active);
+  $('run-title').focus();
+}
+$('run-minimize').addEventListener('click',minimize);
 function stopRunAnimation() {
   if(active) {active.reduced=true;active.visual?.stop();}
   transition.finish();
@@ -63,6 +73,7 @@ function showState(data) {
   dialog.dataset.waitingForUser=String(!!snapshot.waiting_for_user);
   taskPageButton.hidden=!snapshot.browser_active || snapshot.status!=='RUNNING';
   $('run-cancel').hidden=snapshot.status!=='RUNNING';
+  $('run-minimize').hidden=active?.inline || snapshot.status!=='RUNNING';
 }
 async function finish(run,data) {
   if(active!==run || run.ended)return;

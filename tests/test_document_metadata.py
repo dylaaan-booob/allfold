@@ -1,6 +1,5 @@
-from dataclasses import replace
 """Fixed native task adapter, captured authority and actual worker settlement."""
-from concurrent.futures import Future
+from concurrent.futures import Future, ThreadPoolExecutor
 from threading import Event
 import time
 
@@ -42,6 +41,8 @@ def test_pdf_persistence_capacity_keeps_fields_and_partial_candidates():
 class Bridge:
     def __init__(self):
         self.started = Event()
+        self.canceled = Event()
+        self.cancel_targets = []
         self.operation = Future()
         self.calls = []
 
@@ -51,8 +52,9 @@ class Bridge:
         self.started.set()
         return self.operation
 
-    def cancel_task(self, *_):
-        pass
+    def cancel_task(self, workflow_id, task_id):
+        self.cancel_targets.append((workflow_id, task_id))
+        self.canceled.set()
 
 
 def start(tmp_path, bridge, **kwargs):
@@ -94,7 +96,7 @@ def test_real_registry_native_payload_and_normal_page_close_preserve_verified_re
         assert payload['wantAbstract'] is True
         assert 0 < payload['deadline_ms'] - int(time.time() * 1000) <= 6000
         assert not set(payload) & {'service_scope', 'service_id', 'service_entry'}
-        options['verify_recovery']()
+        assert 'verify_recovery' not in options
         # Main returns this small evidence only after its actual work-page close.
         assert not task.future.done() and registry.active
         bridge.operation.set_result(envelope())
@@ -207,31 +209,27 @@ def test_doi_free_native_task_requires_explicit_upstream_article_confirmation(tm
         settle(registry, bridge)
 
 
-def test_reject_restore_refuses_old_native_result_and_recovery_without_reopening_page(tmp_path):
-    from allfold.persistence.paper_repository import StaleWriteError
+def test_reject_restore_refuses_old_native_result_without_reopening_page(tmp_path):
     bridge = Bridge()
     path, registry, task = start(tmp_path, bridge)
     try:
         assert bridge.started.wait(2)
         with registry.paper_gate(), PaperRepository.open(path) as repository:
             repository.restore(repository.exclude(repository.get(task.paper_id).token).token)
-        with pytest.raises(StaleWriteError):
-            bridge.calls[0][2]['verify_recovery']()
         bridge.operation.set_result(envelope())
         paper = task.future.result(3)
         assert paper.collection_status == 'cancelled'
         assert paper.metadata.abstract is None and paper.metadata.ordinary_dates == ()
+        assert len(bridge.calls) == 1
     finally:
         settle(registry, bridge)
 
 
-def test_host_keeps_service_identity_and_revokes_a_changed_target(tmp_path):
+def test_service_revocation_cancels_native_extraction_and_waits_for_actual_cleanup(tmp_path):
     from allfold.application.browser_runtime import BrowserTaskLock
     from allfold.application.coordinators.login import LoginCoordinator
     from allfold.application.workspace_tasks import WorkspaceTaskHost
-    from allfold.persistence.paper_repository import StaleWriteError
     from test_login import login_fixture, Native, opened
-    from allfold.persistence.user_state import load_user_state, compare_write_user_state
 
     config, services = login_fixture(tmp_path, count=2)
     service, login_native = services[-1], Native()
@@ -254,14 +252,19 @@ def test_host_keeps_service_identity_and_revokes_a_changed_target(tmp_path):
         assert payload['service_id'] == service.id
         assert payload['service_entry'] is None and len(payload['service_scope']['scope_id']) == 64
         login.invalidate_pages([17])
-        bridge.calls[0][2]['verify_recovery']()
-        current = load_user_state(config)
-        compare_write_user_state(config, replace(current.state, access_services=tuple(
-            row.model_copy(update={'access_url': 'https://changed.example/'}) if row.id == service.id else row
-            for row in current.state.access_services)), current.revision)
-        with pytest.raises(StaleWriteError):
-            bridge.calls[0][2]['verify_recovery']()
-        bridge.operation.set_result(envelope())
+        change = host.begin_change(services=(service.id,))
+        try:
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                drained = pool.submit(host.drain_change, change)
+                try:
+                    assert bridge.canceled.wait(2)
+                    assert bridge.cancel_targets == [(payload['workflow_id'], payload['task_id'])]
+                    assert not drained.done() and not task.future.done()
+                finally:
+                    bridge.operation.set_result(envelope())
+                drained.result(3)
+        finally:
+            host.finish_change(change)
         paper = task.future.result(3)
         assert paper.collection_status == 'cancelled'
         assert paper.metadata.abstract is None and paper.metadata.ordinary_dates == ()

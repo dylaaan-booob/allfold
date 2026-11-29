@@ -741,9 +741,10 @@ def validate_runtime_config(
     return resolve_runtime_date(config, today=today)
 
 
-def load_config(path: Path) -> LoadedConfig:
+def load_config(path: Path, *, contents: str | None = None) -> LoadedConfig:
     path = path.resolve()
-    contents = _read_text(path)
+    if contents is None:
+        contents = _read_text(path)
     try:
         raw = yaml.safe_load(contents)
     except yaml.YAMLError as error:

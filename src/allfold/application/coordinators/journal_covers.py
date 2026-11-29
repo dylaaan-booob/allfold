@@ -1,6 +1,8 @@
 """One explicit Journal cover search; local assets remain independently guarded."""
 import base64
 import binascii
+from concurrent.futures import CancelledError
+from contextlib import nullcontext
 from pathlib import Path
 import secrets
 import threading
@@ -12,6 +14,7 @@ from allfold.application.browser_runtime import ElectronDisconnected
 from allfold.application.journal_covers import (
     MAX_IMAGE_BYTES, CoverConflict, _save_cover, capture_cover_authority, cover_details, save_crop, upload_cover,
 )
+from allfold.persistence.paper_repository import InvalidPaperState
 from allfold.url_safety import normalize_public_http_url
 
 MAX_IMAGE_BASE64 = 4 * ((MAX_IMAGE_BYTES + 2) // 3)
@@ -19,8 +22,9 @@ FAILED_MESSAGE = "未获取到图片"
 
 
 class JournalCoverSearch:
-    def __init__(self, bridge=None, browser_lock=None, *, diagnostics=None, settings_lock=None):
+    def __init__(self, bridge=None, browser_lock=None, *, diagnostics=None, settings_lock=None, workspace_tasks=None):
         self.bridge, self.browser_lock = bridge, browser_lock
+        self.workspace_tasks = workspace_tasks
         self.diagnostics = diagnostics
         self._lock = threading.RLock()
         self._asset_lock = threading.Lock()
@@ -43,12 +47,14 @@ class JournalCoverSearch:
                     'phase', 'request_id', 'journal_key', 'result', 'message', 'waiting_for_user')})
             return state
 
-    def start(self, list_path: Path, journals, journal_key, *, config_path: Path):
+    def start(self, list_path: Path, journals, journal_key, *, config_path: Path, inputs=None):
         if not isinstance(journal_key, str) or not journal_key.strip():
             raise ValueError('journal_key is required')
         journal = next((j for j in journals if j.key == journal_key), None)
         if journal is None:
             raise ValueError('Save this Journal before searching')
+        if inputs is None and self.workspace_tasks is not None:
+            inputs = self.workspace_tasks.capture_inputs(credentials=False)
         with self._lock:
             if self.state()['busy']:
                 raise ValueError('Cover assets are busy')
@@ -57,17 +63,31 @@ class JournalCoverSearch:
             owner = self.browser_lock.acquire('covers')
             if owner is None:
                 raise ValueError('Another browser workflow is active')
+            registration = None
             try:
                 task = dict(request_id=secrets.token_hex(16), journal_key=journal.key, result=None,
                     phase='Running', message='Searching this Journal', waiting_for_user=False, settled=False,
+                    cleanup_failed=False,
                     stop=threading.Event(), owner=owner, list_path=list_path,
                     config_path=config_path, authority=capture_cover_authority(list_path, journal, config_path=config_path))
                 observe(self.diagnostics, "begin", "covers", task["request_id"])
                 self._task = task
-                self._worker = threading.Thread(target=self._run, args=(task, journal),
-                    name='electron-cover-search', daemon=False)
+                def run():
+                    try:
+                        self._run(task, journal, inputs)
+                    finally:
+                        if registration is not None and not task['cleanup_failed']:
+                            registration.release()
+
+                self._worker = threading.Thread(target=run, name='electron-cover-search', daemon=False)
+                if self.workspace_tasks is not None:
+                    registration = self.workspace_tasks.register_foreground(inputs,
+                        browser=True, workspace=False, browser_owner=owner,
+                        cancel=lambda: self.cancel(task['request_id']), wait=self._worker.join)
                 self._worker.start()
             except BaseException:
+                if registration is not None:
+                    registration.release()
                 if self._task is not None:
                     observe(self.diagnostics, "finish", self._task["request_id"], "failed", details={"reason":"failed"})
                 self.browser_lock.release(owner)
@@ -75,14 +95,21 @@ class JournalCoverSearch:
                 raise
             return self.state()
 
-    def _run(self, task, journal):
+    def _run(self, task, journal, inputs):
         try:
             with self._lock:
                 if task['stop'].is_set():
                     raise InterruptedError()
-                pending = self.bridge.execute('search_journal_cover',
-                    {'journal_key': journal.key, 'name': journal.name, 'task_id':task['request_id'], 'workflow_id':task['request_id']}, lambda data: self._progress(task, data))
-            result = pending.result()
+                with inputs.dispatch(browser=True, workspace=False) if inputs is not None else nullcontext():
+                    pending = self.bridge.execute('search_journal_cover',
+                        {'journal_key': journal.key, 'name': journal.name, 'task_id':task['request_id'], 'workflow_id':task['request_id']}, lambda data: self._progress(task, data))
+            try:
+                result = pending.result()
+            except CancelledError:
+                result = {'resource_closed': False}
+            if not isinstance(result, dict) or result.get('resource_closed') is False:
+                task.update(phase='Failed', message='Native resource closure was not confirmed', cleanup_failed=True)
+                return
             with self._lock:
                 task['recovery'] = normalize_recovery(result.get('recovery'))
                 if task['stop'].is_set():
@@ -106,10 +133,12 @@ class JournalCoverSearch:
                 with self._settings_lock, self._lock:
                     if task['stop'].is_set():
                         raise InterruptedError()
+                    if inputs is not None:
+                        inputs.verify(browser=True, workspace=False)
                     _save_cover(task['list_path'], journal.key, data, source_type='downloaded', source_url=source,
                         config_path=task['config_path'], authority=task['authority'])
                     task.update(phase='Completed', message='Saved', result=cover_details(task['list_path'], journal.key))
-        except InterruptedError:
+        except (InterruptedError, InvalidPaperState):
             task.update(phase='Cancelled', message='Cancelled')
         except (ValueError, OSError, binascii.Error):
             task.update(phase='Failed', message=FAILED_MESSAGE)
@@ -120,8 +149,9 @@ class JournalCoverSearch:
         finally:
             with self._lock:
                 task['waiting_for_user'] = False
-                self.browser_lock.release(task['owner'])
-                task['settled'] = True
+                if not task['cleanup_failed']:
+                    self.browser_lock.release(task['owner'])
+                    task['settled'] = True
                 observe(self.diagnostics, 'finish', task['request_id'], 'interrupted' if task.get('history_interrupted') else task['phase'].lower(),
                     statistics={'downloaded':int(task['phase'] == 'Completed')}, diagnostic=task.get('diagnostic'),
                     details={'recovery':task.get('recovery'), 'reason':'connection_lost' if task.get('history_interrupted') else

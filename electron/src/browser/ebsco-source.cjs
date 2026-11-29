@@ -127,8 +127,7 @@ async function openCommunityEntry(browser,tab,hub,destination,{signal,deadline,v
     verify();
     if(!browser.ownsPage(owner,tab.id))throw refusal('resource_ready');
   };
-  await browser.waitForCooldown(hub.url,{signal,deadline,validate,pageId:tab.id,step:'page_load',
-    authorize:owner.validateRecovery?waited=>waited && owner.validateRecovery({signal,deadline,stage:'navigation'}):undefined});
+  await browser.waitForCooldown(hub.url,{signal,deadline,validate,pageId:tab.id,step:'page_load'});
   validate();
   let submitted=null;
   const requestGuard=browser.sessionEvents.subscribe('beforeRequest',details=>{
@@ -190,8 +189,7 @@ function clickRecordLink(documentId,source,destination,deadline) {
 
 async function openRecord(browser,tab,searchDocument,scope,record,{signal,deadline,verify,onWaiting}) {
   const contents=tab.view.webContents,owner=browser.operation;
-  await browser.waitForCooldown(record.url.href,{signal,deadline,validate:verify,pageId:tab.id,step:'page_load',
-    authorize:owner.validateRecovery?waited=>waited && owner.validateRecovery({signal,deadline,stage:'navigation'}):undefined});
+  await browser.waitForCooldown(record.url.href,{signal,deadline,validate:verify,pageId:tab.id,step:'page_load'});
   verify();
   const landed=url=>matchRecord(url,scope)?.record===record.record;
   const inPage=(event,url,main)=>{

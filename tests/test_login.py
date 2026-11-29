@@ -1,14 +1,15 @@
-from concurrent.futures import Future
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import replace
 from queue import Queue
+from threading import Event
 
 import pytest
 
 from allfold.application.browser_runtime import BrowserTaskLock
 from allfold.application.browser_services import BrowserServiceSnapshot
 from allfold.application.coordinators.login import LoginCoordinator
+from allfold.application.workspace_tasks import WorkspaceTaskHost
 from allfold.config import AccessService
-from allfold.persistence.safe_write import ContentChangedError
 from allfold.persistence.user_state import compare_write_user_state, load_user_state
 from safety_config_helpers import current_mapping_document
 
@@ -32,6 +33,7 @@ class Native:
         self.cancellations = 0
         self.cancelled_workflows = []
         self.cancelled_tasks = []
+        self.cancel_task_signal = Event()
         self.authority = {}
         self.progress = {}
 
@@ -50,6 +52,7 @@ class Native:
 
     def cancel_task(self, workflow_id, task_id):
         self.cancelled_tasks.append((workflow_id, task_id))
+        self.cancel_task_signal.set()
 
 
 def opened(page_id):
@@ -149,24 +152,81 @@ def test_cancel_keeps_submitted_prepares_owned_until_all_native_results(tmp_path
     assert not lock.owners
 
 
-def test_prepare_refuses_changed_target_at_recovery(tmp_path):
-    path, services = login_fixture(tmp_path, count=2)
+def test_service_revocation_settles_original_login_and_keeps_unrelated_service(tmp_path):
+    path, services = login_fixture(tmp_path, count=3)
     native, lock = Native(), BrowserTaskLock()
-    login = LoginCoordinator(native, lock)
-    login.start(path, service_ids=(services[0].id,))
+    host = WorkspaceTaskHost(path, browser_lock=lock, bridge=native)
+    login = LoginCoordinator(native, lock, workspace_tasks=host)
+    first, second = services[:2]
+    login.start(path, service_ids=(first.id, second.id))
     _, data, future = native.operations.get(timeout=2)
+    assert data['service_id'] == first.id and not native.authority
+    current = load_user_state(path)
+    changed = first.model_copy(update={'access_url': 'https://changed.example.org/'})
+    compare_write_user_state(path, replace(current.state, access_services=(changed, *services[1:])), current.revision)
+    assert not native.cancelled_tasks
+    change = host.begin_change(services=(first.id,))
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        drained = worker.submit(host.drain_change, change)
+        try:
+            assert native.cancel_task_signal.wait(2)
+            assert native.cancelled_tasks == [(data['workflow_id'], data['task_id'])]
+            assert not drained.done() and native.operations.empty()
+        finally:
+            future.set_result(opened(42))
+        drained.result(timeout=2)
+    host.publish_configuration(host.read_configuration())
+    host.finish_change(change)
+    _, other, settled = native.operations.get(timeout=2)
+    assert other['service_id'] == second.id and other['first_entry']
+    settled.set_result(opened(43))
+    login.join()
+    saved = BrowserServiceSnapshot.read(path)
+    assert login.prepared_page(saved, first.id) is None
+    assert login.prepared_page(saved, second.id) == 43
+    assert host.peek() is None and not host.capture_inputs().config.output_dir.exists()
+    assert not lock.owners
+
+
+def test_queued_login_service_cannot_dispatch_after_its_access_is_revoked(tmp_path):
+    path, services = login_fixture(tmp_path, count=3)
+    first, queued, unaffected = services[:3]
+    native, lock = Native(), BrowserTaskLock()
+    host = WorkspaceTaskHost(path, browser_lock=lock, bridge=native)
+    login = LoginCoordinator(native, lock, workspace_tasks=host)
+    login.start(path, service_ids=[service.id for service in (first, queued, unaffected)])
+    _, data, native_first = native.operations.get(timeout=2)
+    assert data['service_id'] == first.id
+    change = host.begin_change(services=(queued.id,))
+    host.drain_change(change)
+    host.finish_change(change)
+    assert login.running and not native.cancelled_tasks
+    native_first.set_result(opened(42))
+    _, data, remaining = native.operations.get(timeout=2)
+    assert data['service_id'] == unaffected.id
+    remaining.set_result(opened(43))
+    login.join()
+    assert native.operations.empty() and not lock.owners
+
+
+def test_login_failed_native_cleanup_remains_owned_for_scoped_maintenance(tmp_path):
+    path, services = login_fixture(tmp_path, count=2)
+    first = services[0]
+    native, lock = Native(), BrowserTaskLock()
+    host = WorkspaceTaskHost(path, browser_lock=lock, bridge=native)
+    login = LoginCoordinator(native, lock, workspace_tasks=host)
+    login.start(path, service_ids=(first.id,))
+    _, _, pending = native.operations.get(timeout=2)
+    pending.set_result({'resource_closed': False})
+    login.join()
+    assert login.prepared_page(BrowserServiceSnapshot.read(path), first.id) is None
+    assert lock.owner is not None
+    change = host.begin_change(services=(first.id,))
     try:
-        verify = native.authority[data['task_id']]
-        verify()
-        current = load_user_state(path)
-        changed = services[0].model_copy(update={'access_url': 'https://changed.example.org/'})
-        compare_write_user_state(path, replace(current.state, access_services=(changed, *services[1:])), current.revision)
-        with pytest.raises(ContentChangedError):
-            verify()
+        with pytest.raises(RuntimeError, match='resources could not be settled'):
+            host.drain_change(change)
     finally:
-        future.set_result(opened(42))
-        login.join()
-    assert native.operations.empty()
+        host.finish_change(change)
 
 
 def test_prepare_without_a_selection_does_not_start_saved_services(tmp_path):

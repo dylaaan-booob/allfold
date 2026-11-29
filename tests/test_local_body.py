@@ -434,7 +434,7 @@ def test_retry_rechecks_native_uncertainty_captured_after_initial_qualification(
             result = LocalBodyService(host).perform(paper.id, paper.workspace_id,
                 action='open', body_generation=paper.body_generation)
             assert result.status == 'local_failure'
-        return TaskAuthority.capture(config, None, service_id, providers)
+        return TaskAuthority.from_inputs(host.capture_inputs(), None, service_id, providers)
     host = WorkspaceTaskHost(config, bridge=bridge, authority_capture=capture)
     try:
         registry = host.current()

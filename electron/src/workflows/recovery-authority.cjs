@@ -1,13 +1,14 @@
 'use strict';
 const {randomBytes}=require('node:crypto');
 const {BrowserFailure}=require('../browser/browser-errors.cjs');
-const {checkCanceled,timeoutFailure,waitFor}=require('../browser/browser-task.cjs');
+const {checkCanceled,waitFor}=require('../browser/browser-task.cjs');
 
-async function validateRecovery(current,send,{signal,deadline=Infinity,stage='navigation'}={}) {
+async function verifyLocalBodyAssociation(current,send,{signal}={}) {
+  const stage='attachment';
+  if(current.action!=='local_paper_body')throw new BrowserFailure(stage,'document_changed');
   const invocation=current.controller.signal;
   const signals=[invocation,signal].filter(Boolean);
   const stop=AbortSignal.any(signals);
-  const limit=deadline;
   checkCanceled(stop,stage);
   if(current.authority)throw new BrowserFailure(stage,'document_changed');
   const checkId=randomBytes(16).toString('hex');
@@ -15,20 +16,19 @@ async function validateRecovery(current,send,{signal,deadline=Infinity,stage='na
     const allowed=await waitFor(()=>new Promise(resolve=>{
       current.authority={checkId,resolve};
       try {send({type:'verify_recovery_authority',id:current.id,action:current.action,
-        check_id:checkId,data:stage==='authentication'?{authentication:true}:{}});}
+        check_id:checkId,data:{}});}
       catch (_) {resolve(false);}
-    }),stop,limit,stage,'recovery_authority');
+    }),stop,Infinity,stage,'recovery_authority');
     checkCanceled(stop,stage);
-    if(Date.now()>=limit)throw timeoutFailure(stage,'recovery_authority');
     if(!allowed)throw new BrowserFailure(stage,'document_changed');
   } finally {
     current.authority=null;
   }
 }
 
-function settleRecoveryAuthority(current,message) {
-  const pending=current?.authority;
+function settleLocalBodyAssociation(current,message) {
+  const pending=current?.action==='local_paper_body'?current.authority:null;
   if(pending?.checkId===message.check_id)pending.resolve(message.data?.allowed===true);
 }
 
-module.exports={validateRecovery,settleRecoveryAuthority};
+module.exports={verifyLocalBodyAssociation,settleLocalBodyAssociation};

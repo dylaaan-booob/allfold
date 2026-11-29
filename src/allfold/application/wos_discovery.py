@@ -5,20 +5,21 @@ import re
 import secrets
 import tempfile
 import threading
+from contextlib import nullcontext
 from pathlib import Path
 
 from allfold.application.browser_runtime import BrowserGateway, ElectronDisconnected
 from allfold.application.carsi_entry import service_entry
 from allfold.application.integrated_run import IntegratedDiscovery
-from allfold.application.run_commit import RunWorkspaceSnapshot, commit_run_workspace
+from allfold.application.run_commit import RunWorkspaceSnapshot
 from allfold.application.run_state import RunIdentifierFact, RunJournalFact
 from allfold.browser_diagnostics import format_browser_diagnostic, normalize_browser_diagnostic
 from allfold.config import ConfigurationError
 from allfold.date_range import resolve_date_range
 from allfold.identifiers import strong_identifiers
 from allfold.persistence.journal_registry import local_candidates
-from allfold.persistence.paper_repository import LibraryError
-from allfold.persistence.safe_write import CompareReadError, ContentChangedError
+from allfold.persistence.paper_repository import InvalidPaperState
+from allfold.persistence.safe_write import ContentChangedError
 from allfold.progress import ActivityKind, ActivityUpdate, ProgressEvent
 from allfold.providers.integrated import DiscoveryResult, SourceScope
 from allfold.providers.wos import (
@@ -29,10 +30,11 @@ from allfold.recovery_diagnostics import merge_recovery, normalize_recovery_acti
 
 
 class WoSDiscoveryStage:
-    def __init__(self, login, *, bridge: BrowserGateway, browser_lock):
+    def __init__(self, login, *, bridge: BrowserGateway, browser_lock, workspace_tasks=None):
         self.login = login
         self.bridge = bridge
         self.browser_lock = browser_lock
+        self.workspace_tasks = workspace_tasks
         self._lock = threading.RLock()
         self._active = None
         self._observations = None
@@ -59,7 +61,7 @@ class WoSDiscoveryStage:
         """Use the parent's Workspace, identity and stop signal in its native worker."""
         if not isinstance(workflow_id, str) or not re.fullmatch(r'[a-zA-Z0-9_-]{1,128}', workflow_id):
             raise ValueError('WoS Discovery requires a parent Run identity')
-        self._verify_workspace(workspace_snapshot, cancel_event)
+        workspace_snapshot.require_active(cancel_event)
         config = workspace_snapshot.config
         saved = workspace_snapshot.wos_access
         if saved is None:
@@ -68,6 +70,11 @@ class WoSDiscoveryStage:
         if len(matches) != 1:
             raise ValueError('Save one Web of Science Service in ACCESS, then open Workflows → Login')
         service = matches[0]
+        access_scope = dict(service_ids=(service.id,), browser=True,
+                            authentication=service.access_method == 'carsi')
+        inputs = workspace_snapshot.inputs
+        if inputs is not None:
+            inputs.verify(**access_scope)
         if not self.bridge.connected:
             raise ValueError('Electron browser runtime is unavailable')
 
@@ -83,33 +90,61 @@ class WoSDiscoveryStage:
             raise ValueError(entry['unavailable_reason'])
 
         page = prepared.page_id if prepared else None
-        owner = self.browser_lock.acquire('wos', scopes={saved.service_scope(service.id)}, shared=True,
-            pages={page} if page is not None else ())
-        if owner is None:
-            raise ValueError('Another browser workflow is active')
+        owner = registration = task = None
+        settled = threading.Event()
+        admission = self.workspace_tasks.settings_lock if self.workspace_tasks else nullcontext()
         try:
-            with self._lock:
-                if self._active is not None:
-                    raise ValueError('WoS is already active or cleaning up')
-                task = dict(id=workflow_id, owner=owner, snapshot=workspace_snapshot, service=service,
-                    service_entry=entry, cancelled=cancel_event, progress_callback=progress_callback,
-                    evidence=[], records=WoSRecords(), query=query, search_total=None, query_finished=False,
-                    seen_uts=set(), batches=[], not_listed=not_listed, warnings=warnings,
-                    issues=[], date_warnings=[], journal_counts={}, raw_records=0,
-                    unmatched_journal_records=0, matched_journal_records=0, eligible_records=0, no_doi=0,
-                    identifiers={identifier: journal for journal in config.journals for identifier in journal.identifiers},
-                    waiting_for_user=False, stage='WoS Query',
-                    detail='Using prepared WoS page' if page is not None else 'Opening WoS in the shared Browser session')
-                self._active = task
+            with admission:
+                owner = self.browser_lock.acquire('wos', scopes={saved.service_scope(service.id)}, shared=True,
+                    pages={page} if page is not None else ())
+                if owner is None:
+                    raise ValueError('Another browser workflow is active')
+                with self._lock:
+                    if self._active is not None:
+                        raise ValueError('WoS is already active or cleaning up')
+                    task = dict(id=workflow_id, owner=owner, snapshot=workspace_snapshot, service=service,
+                        service_entry=entry, cancelled=cancel_event, revoked=threading.Event(),
+                        access_scope=access_scope, pending=None, cleanup_failed=False, progress_callback=progress_callback,
+                        evidence=[], records=WoSRecords(), query=query, search_total=None, query_finished=False,
+                        seen_uts=set(), batches=[], not_listed=not_listed, warnings=warnings,
+                        issues=[], date_warnings=[], journal_counts={}, raw_records=0,
+                        unmatched_journal_records=0, matched_journal_records=0, eligible_records=0, no_doi=0,
+                        identifiers={identifier: journal for journal in config.journals for identifier in journal.identifiers},
+                        waiting_for_user=False, stage='WoS Query',
+                        detail='Using prepared WoS page' if page is not None else 'Opening WoS in the shared Browser session')
+                    if self.workspace_tasks is not None and inputs is not None:
+                        registration = self.workspace_tasks.register_foreground(inputs, **access_scope,
+                            cancel=lambda task=task: self._revoke(task), wait=settled.wait, browser_owner=owner)
+                    self._active = task
             self._retrieve(task, records_callback)
             return self._discovery(task)
         finally:
-            with self._lock:
-                self.browser_lock.release(owner)
-                task = self._active
-                if task is not None and task['owner'] is owner:
-                    self._observations = (workflow_id, task.get('diagnostic'), task.get('recovery'))
-                    self._active = None
+            confirmed = task is None or not task['cleanup_failed']
+            try:
+                with self._lock:
+                    if owner is not None and confirmed:
+                        self.browser_lock.release(owner)
+                    if task is not None and self._active is task:
+                        self._observations = (workflow_id, task.get('diagnostic'), task.get('recovery'))
+                        task['snapshot'] = None
+                        if confirmed:
+                            self._active = None
+            finally:
+                if registration is not None and confirmed:
+                    registration.release()
+                settled.set()
+
+    def _revoke(self, task):
+        with self._lock:
+            if self._active is task:
+                task['revoked'].set()
+                self._cancel_pending(task)
+
+    def _cancel_pending(self, task):
+        pending = task['pending']
+        if pending is not None and task.get('cancel_sent') is not pending and not pending.done():
+            task['cancel_sent'] = pending
+            self.bridge.cancel_workflow(task['id'])
 
     def cancel(self, workflow_id: str) -> bool:
         with self._lock:
@@ -117,7 +152,7 @@ class WoSDiscoveryStage:
             if task is None or task['id'] != workflow_id:
                 return False
             task['cancelled'].set()
-            self.bridge.cancel_workflow(workflow_id)
+            self._cancel_pending(task)
             return True
 
     def check_dispatch_authority(self, cancel_event: threading.Event) -> None:
@@ -127,28 +162,12 @@ class WoSDiscoveryStage:
         if task is not None and task['cancelled'] is cancel_event and not self.bridge.connected:
             cancel_event.set()
 
-    @staticmethod
-    def _verify_workspace(snapshot, cancel_event):
-        if cancel_event.is_set():
-            raise InterruptedError('Run cancelled')
-        try:
-            with commit_run_workspace(snapshot, cancel_event=cancel_event):
-                pass
-        except (ContentChangedError, CompareReadError, LibraryError, ConfigurationError):
-            if cancel_event.is_set():
-                raise InterruptedError('Run cancelled') from None
-            cancel_event.set()
-            raise
-
     def _current(self, task):
         snapshot = task['snapshot']
-        self._verify_workspace(snapshot, task['cancelled'])
-        try:
-            snapshot.wos_access.verify((task['service'].id,))
-            self.browser_lock.require(task['owner'])
-        except (RuntimeError, ConfigurationError, OSError):
-            task['cancelled'].set()
-            raise
+        snapshot.require_active(task['cancelled'])
+        if task['revoked'].is_set():
+            raise InvalidPaperState('WoS access authority was revoked')
+        self.browser_lock.require(task['owner'])
 
     @staticmethod
     def _journal_hints(config):
@@ -228,17 +247,26 @@ class WoSDiscoveryStage:
     def _electron_call(self, task, action, data):
         with self._lock:
             self._current(task)
-            if task['cancelled'].is_set():
-                raise InterruptedError()
-            pending = self.bridge.execute(action, {
-                **data, 'task_id': task['id'], 'workflow_id': task['id'],
-                'service_id': task['service'].id, 'service_scope': task['snapshot'].wos_access.scope,
-                'service_entry': task['service_entry'],
-            }, lambda value: self._electron_progress(task, value), verify_recovery=lambda: self._current(task))
-        result = pending.result()
+            inputs = task['snapshot'].inputs
+            with inputs.dispatch(**task['access_scope']) if inputs is not None else nullcontext():
+                pending = task['pending'] = self.bridge.execute(action, {
+                    **data, 'task_id': task['id'], 'workflow_id': task['id'],
+                    'service_id': task['service'].id, 'service_scope': task['snapshot'].wos_access.scope,
+                    'service_entry': task['service_entry'],
+                }, lambda value: self._electron_progress(task, value))
+        try:
+            result = pending.result()
+        finally:
+            with self._lock:
+                task['pending'] = None
+                if pending.cancelled():
+                    task['cleanup_failed'] = True
+        if not isinstance(result, dict) or result.get('resource_closed') is False:
+            task['cleanup_failed'] = True
+            raise RuntimeError('WoS native resource closure was not confirmed')
         if result.get('recovery'):
             task['recovery'] = merge_recovery(task.get('recovery'), result['recovery'])
-        self._current(task)
+        task['snapshot'].require_active(task['cancelled'])
         if 'diagnostic' in result:
             diagnostic = result['diagnostic']
             task['diagnostic'] = normalize_browser_diagnostic(diagnostic)
@@ -296,9 +324,10 @@ class WoSDiscoveryStage:
                 raise ValueError('Invalid native export batch limit')
             if total:
                 self._export_batches(task, page, total, limit, records_callback)
-            self._current(task)
-        except (InterruptedError, ElectronDisconnected):
+        except ElectronDisconnected:
             task['cancelled'].set()
+        except InvalidPaperState:
+            task['issues'].append('WoS access authority was revoked')
         except Exception as error:
             task['issues'].append(str(error) if isinstance(error, (ValueError, OSError, ContentChangedError))
                                   else 'WoS browser execution failed')
@@ -311,14 +340,18 @@ class WoSDiscoveryStage:
                 task['cancelled'].set()
             else:
                 try:
-                    self.bridge.execute('release_workflow_pages', {
+                    result = self.bridge.execute('release_workflow_pages', {
                         'workflow_id': task['id'], 'task_id': task['id'],
                     }).result()
+                    if not isinstance(result, dict) or type(result.get('released')) is not bool:
+                        raise RuntimeError('WoS page cleanup could not be confirmed')
                 except ElectronDisconnected:
                     task['cancelled'].set()
                 except Exception:
-                    task['cancelled'].set()
-                    task['issues'].append('WoS page cleanup could not be confirmed')
+                    task['cleanup_failed'] = True
+            if task['cleanup_failed']:
+                task['cancelled'].set()
+                task['issues'].append('WoS page cleanup could not be confirmed')
 
     def _export_batches(self, task, page, total, limit, records_callback):
         with tempfile.TemporaryDirectory(prefix='allfold-wos-') as temporary:

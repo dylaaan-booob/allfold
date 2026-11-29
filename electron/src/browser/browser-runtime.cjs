@@ -377,6 +377,7 @@ class BrowserRuntime {
       if(attempted.has(state.step) || state.step==='login' && context.loginSubmitted)return;
       const authorized=()=>current() && context.revision===this.authenticationRevision && !this.authenticationPaused;
       if(!authorized())return;
+      context.owner.verifyPreparedAccess?.();
       let credentials=null;
       if(!confirmation) {
         if(state.step==='login') {
@@ -384,9 +385,7 @@ class BrowserRuntime {
           this.schoolSubmission=context;
         }
         try {
-          await context.owner.validateRecovery?.({signal:context.signal,
-            deadline:tab.navigation.current?.deadline ?? Infinity,stage:'authentication'});
-          if(state.step==='login' && this.readCASCredentials && authorized())credentials=await this.readCASCredentials();
+          if(state.step==='login' && this.readCASCredentials)credentials=await this.readCASCredentials();
         } catch(error) {
           if(!authorized())return;
           if(error instanceof BrowserFailure)throw error;
@@ -400,6 +399,7 @@ class BrowserRuntime {
         }
       }
       if(!authorized())return;
+      context.owner.verifyPreparedAccess?.();
       // A form action belongs to this document and is never replayed after dispatch.
       attempted.add(state.step);context.actionDispatched=true;
       tab.navigation.blockReplay();
@@ -692,8 +692,9 @@ class BrowserRuntime {
       valid:()=>this.ownsPage(owner,tab.id) && owner.phase==='loading' && !tab.authContext?.actionDispatched,
       beforeRefresh:(url,options)=>this.runInOperation(owner,async()=>{
         await tab.refreshGuard?.(options);
-        await this.waitForCooldown(url,{...options,pageId:tab.id,step:'page_load',
-          authorize:owner.validateRecovery?()=>owner.validateRecovery({...options,stage:'navigation'}):undefined});
+        const validate=()=>{options.validate();owner.verifyPreparedAccess?.();};
+        await this.waitForCooldown(url,{...options,validate,pageId:tab.id,step:'page_load'});
+        validate();
       }),recoveryReport:owner?.recordRecovery};
   }
   beginPageLoad(tab,signal,deadline=Infinity,{fresh=false,replayable,replayFollowingGets}={}) {
@@ -826,10 +827,10 @@ class BrowserRuntime {
               || data.workspace_identity!==workspace || data.paper_id!==paper)
               throw new BrowserFailure('navigation','document_changed');
             if(Date.now()>=deadline)throw timeoutFailure('navigation','request');
+            owner.verifyPreparedAccess?.();
           };
           await this.waitForCooldown([target,previousOrigin],{signal:attempt.signal,deadline,validate,
-            pageId:sourcePageId,step:'page_load',authorize:()=>waitFor(()=>owner.validateRecovery?.({
-              signal:attempt.signal,deadline,stage:'navigation'}),attempt.signal,deadline)});
+            pageId:sourcePageId,step:'page_load'});
           validate();
         }
         if(!tab) {
@@ -888,9 +889,9 @@ class BrowserRuntime {
     try {
       const validate=()=>{
         if(!this.ownsPage(owner,tab.id))throw new BrowserFailure('navigation','document_changed');
+        owner.verifyPreparedAccess?.();
       };
-      await this.waitForCooldown(target,{signal:bounded,deadline,validate,pageId:tab.id,step:'page_load',
-        authorize:owner.validateRecovery?waited=>waited && owner.validateRecovery({signal:bounded,deadline,stage:'navigation'}):undefined});
+      await this.waitForCooldown(target,{signal:bounded,deadline,validate,pageId:tab.id,step:'page_load'});
       checkCanceled(bounded);
       validate();
       if(Date.now()>=deadline)throw timeoutFailure('navigation','request');
@@ -1010,8 +1011,8 @@ class BrowserRuntime {
   async readPaperDocument(data,{signal,deadline,onWaiting,metadata,observeReaderNavigation}) {
     if(metadata && (data.reader || Object.hasOwn(data,'reader_access_only') || Object.hasOwn(data,'prepared_source')))throw new BrowserFailure('navigation','document_operation_failed');
     const readerKind=data.reader?qualifyReader(data.reader,data.identity):null;
-    const verifyAccess=this.pinPreparedPaperAccess(data,readerKind==='oce'?'oce.ovid.com':null),owner=this.operation,validateRecovery=owner.validateRecovery;
-    owner.validateRecovery=async options=>{verifyAccess();await validateRecovery?.(options);verifyAccess();};
+    const verifyAccess=this.pinPreparedPaperAccess(data,readerKind==='oce'?'oce.ovid.com':null),owner=this.operation;
+    owner.verifyPreparedAccess=verifyAccess;
     let requestGuard,headerGuard,readerFailure,readerRequest,priorCookies,lastReaderGet;
     try {
       let doc;
@@ -1071,7 +1072,7 @@ class BrowserRuntime {
           context_changed:priorCookies!==readerCookies,context_key:readerCookies}}:{}),
         pdf_clues:readerKind?{...pdf,candidates:pdf.candidates.map(candidate=>({...candidate,stage:data.reader.stage,rule_id:data.reader.rule_id}))}:pdf};
     } catch(error){throw readerFailure || error;}
-    finally {requestGuard?.dispose();headerGuard?.dispose();owner.validateRecovery=validateRecovery;}
+    finally {requestGuard?.dispose();headerGuard?.dispose();owner.verifyPreparedAccess=null;}
   }
   serviceContext(data) {
     if(!data.service_id)return null;
