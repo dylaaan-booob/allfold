@@ -50,7 +50,10 @@ window.uiNext={
       error.retryable=true;throw error;
     }
     let data;
-    try{data=await response.json();}catch{throw new Error(`服务响应异常 (${response.status})，请确认 Web 服务仍在运行。`);}
+    try{data=await response.json();}catch{
+      const error=new Error(`服务响应异常 (${response.status})，请确认 Web 服务仍在运行。`);
+      error.retryable=response.ok || response.status>=500;throw error;
+    }
     try{
       const stamp=(workspaceRequest || businessSnapshot) && response.headers?.get('X-Allfold-State-Context');
       if(stamp && !window.businessState?.observeContext(stamp))throw this.staleResponse();

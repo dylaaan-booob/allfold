@@ -5,6 +5,7 @@ const assert=require('node:assert/strict');
 const {test}=require('node:test');
 
 const source=readFileSync(new URL('../../frontend/ui/business-state.js','file://'+__filename),'utf8');
+const apiSource=readFileSync(new URL('../../frontend/ui/api.js','file://'+__filename),'utf8');
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
 
 function page() {
@@ -162,4 +163,12 @@ test('a lost terminal read retries once and reopening can retry an earlier faile
   await flush();next('/api/history').resolve('current history');
   await flush();assert.deepEqual(history,['History unavailable','current history']);
   fixture.lifecycle('pagehide',false);
+});
+
+test('an unreadable success or server error body can recover through a fresh snapshot request',async()=>{
+  for(const status of [200,500]) {
+    const window={},document={getElementById:()=>({addEventListener(){}})};
+    vm.runInNewContext(apiSource,{window,document,fetch:async()=>new Response('invalid JSON',{status})});
+    await assert.rejects(window.uiNext.request('/api/ui-next/run'),error=>error.retryable===true);
+  }
 });
