@@ -179,12 +179,14 @@ class _ForegroundOperation:
 
 class WorkspaceTaskHost:
     def __init__(self, config_path, *, browser_lock=None, bridge=None, diagnostics=None,
-                 login=None, factory=None, pacing_state=None, authority_capture=None, settings_lock=None):
+                 login=None, factory=None, pacing_state=None, authority_capture=None, settings_lock=None,
+                 publish_change=None):
         self.config_path = Path(config_path).resolve()
         self.browser_lock, self.bridge, self.diagnostics, self.login = browser_lock, bridge, diagnostics, login
         self.pacing_state = pacing_state if pacing_state is not None else new_provider_pacing()
         self.factory = factory or IndependentClientFactory(self.config_path, pacing_state=self.pacing_state)
         self.authority_capture = authority_capture
+        self._publish_change = publish_change
         self.settings_lock = settings_lock if settings_lock is not None else threading.RLock()
         self._lock = threading.RLock()
         self._registry = None
@@ -241,10 +243,11 @@ class WorkspaceTaskHost:
             return accepted.browser
         return BrowserServiceSnapshot.read(self.config_path, config=load_config(self.config_path, read_only=True))
 
-    def admission_open(self, *, browser=False):
+    def admission_open(self, *, browser=False, workspace=True):
         with self._lock:
             change = self._change
-            return not self._closed and not (change and (change.blocks_workspace or browser and change.browser))
+            return not self._closed and not (change and (workspace and change.blocks_workspace
+                                                         or browser and (change.browser or change.idle_only)))
 
     def _read_credentials(self, allow_unavailable):
         captured, unavailable = [], set()
@@ -277,11 +280,30 @@ class WorkspaceTaskHost:
             raise ContentChangedError('Saved configuration changed while capturing task inputs')
         return AcceptedConfiguration(config, browser, target, credentials, unavailable)
 
-    def publish_configuration(self, accepted):
+    def publish_configuration(self, accepted, *, notify=True):
         # Callers publish only after the exact change has drained, holding
         # settings admission across publication and transition completion.
         with self._lock:
+            before = self._accepted
             self._accepted = accepted
+            if notify and self._publish_change is not None and before != accepted:
+                self._configuration_changed(before, accepted)
+
+    def _configuration_changed(self, before, actual):
+        self._publish_change('settings')
+        if (before is None or before.config != actual.config or before.credentials != actual.credentials
+                or before.unavailable_credentials != actual.unavailable_credentials):
+            self._publish_change('run')
+        if before is None or before.browser.services != actual.browser.services:
+            self._publish_change('browser-services')
+        if before is None or (before.browser.services != actual.browser.services
+                             or before.browser.institution != actual.browser.institution):
+            self._publish_change('login')
+        if (before is None or before.config.venue_whitelist != actual.config.venue_whitelist
+                or before.browser.journals != actual.browser.journals
+                or before.browser.groups != actual.browser.groups
+                or before.browser.services != actual.browser.services):
+            self._publish_change('workspace-structure')
 
     def _initialize_configuration(self):
         if self._accepted is None:
@@ -462,6 +484,7 @@ class WorkspaceTaskHost:
                         if owner.request_cancel is not None:
                             owner.request_cancel()
                     self._publish_authority()
+                    self._maintenance_changed()
                 if registry is not None:
                     if whole:
                         registry.close_admission()
@@ -497,7 +520,7 @@ class WorkspaceTaskHost:
             owner.wait_released()
         change.drained = True
 
-    def finish_change(self, change):
+    def finish_change(self, change, *, notify=True):
         """Rebind the actual saved path, including failed/partial saves."""
         with self._lock:
             if self._change is not change:
@@ -506,6 +529,13 @@ class WorkspaceTaskHost:
                 self._registry = None
             self._change = None
             self._publish_authority()
+            if notify:
+                self._maintenance_changed()
+
+    def _maintenance_changed(self):
+        if self._publish_change is not None:
+            for domain in ('settings', 'run', 'login', 'cover'):
+                self._publish_change(domain)
 
     def close_admission(self):
         with self.settings_lock:

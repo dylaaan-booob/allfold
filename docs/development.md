@@ -206,6 +206,14 @@ attempt handling and stop-before-drain behavior. The rendered fixtures cover
 independent current and saved Run results, captured command qualifications,
 Retry admission errors and continued polling during field changes.
 
+ARC04 changes use `tests/test_business_state.py`, `tests/test_web_app.py` and
+`electron/tests/business-state.test.cjs` with controlled transports. They cover
+bootstrap without a Workspace or native bridge, origin and frame validation,
+slow or failed subscribers, overlapping reads, reconnect and old contexts.
+Retired Run, Login, Cover and History status polling is intentionally absent.
+Display clocks, connection retry, explicit refresh, and the Paper background
+refresh have independent purposes.
+
 ### GitHub Actions scope
 
 [Safety checks](../.github/workflows/ci.yml) runs on PRs, pushes to `main` and manual
@@ -240,6 +248,13 @@ Do not change branch protection or create temporary PRs to exercise event varian
 ### Workbench manual acceptance reference
 
 ARRAY/Journals rails, Sidebar allocation, the isolated rendered DOM test and remaining pointer/touch/low-height checks are documented in [workspace layout](workspace-layout.md). The full Electron test command includes its hidden-window fixture after UI build; it uses synthetic HTTP responses and a temporary profile.
+
+For manual business-channel acceptance, switch between Workflows, Settings and
+Browser during an active task. Check progress and user waits across views,
+one Run completion handoff, actual release restoring admission, and recovery
+after closing only the business connection. Repeat while editing a Settings
+draft and saving a Journal cover. The draft should stay present and the affected
+cover should update in place. Fixtures use disposable data and synthetic results.
 
 Select checks from this matrix according to the changed behavior and gaps in automated coverage; the full matrix is not a prerequisite for every PR. In particular, result-contract cleanup does not require unrelated real WoS, CARSI, system PDF or complete Browser workflows.
 

@@ -1,6 +1,7 @@
 """Captured Run identities across the public coordinator and HTTP boundary."""
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from queue import Queue
 from fastapi.testclient import TestClient
 
 from allfold.application.coordinators.run_coordinator import RunCoordinator
@@ -160,11 +161,16 @@ def test_run_releases_its_slot_before_a_delayed_history_observer(tmp_path, monke
     monkeypatch.setattr('allfold.application.coordinators.run_coordinator.run_integrated', monitor)
     slot = threading.Lock()
     host = WorkspaceTaskHost(path)
-    run = RunCoordinator(path, diagnostics=History(), run_slot=slot, workspace_tasks=host)
+    updates = Queue()
+    run = RunCoordinator(path, diagnostics=History(), run_slot=slot, workspace_tasks=host,
+                         on_change=lambda: updates.put_nowait('run'))
     run.start()
     try:
         assert running.wait(2)
+        assert updates.get(timeout=2) == 'run'
         change = host.begin_change(whole=True)
+        assert updates.get(timeout=2) == 'run'
+        assert run.snapshot().cancel_requested and not run.snapshot().resources_released
         with ThreadPoolExecutor() as pool:
             drain = pool.submit(host.drain_change, change)
             try:
@@ -176,7 +182,11 @@ def test_run_releases_its_slot_before_a_delayed_history_observer(tmp_path, monke
                 raise
         host.finish_change(change)
         first = run.snapshot()
+        assert updates.get(timeout=2) == 'run'  # business terminal
+        assert updates.get(timeout=2) == 'run'  # actual resource release
         assert first.resources_released and not slot.locked() and not observed.is_set()
+        run.clear_released()
+        assert run.snapshot().status.value == 'IDLE' and run.snapshot().task_id is None
         assert run.start().outcome.value == 'STARTED'
         assert run.snapshot().task_id != first.task_id
     finally:

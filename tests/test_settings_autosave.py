@@ -25,6 +25,137 @@ def test_autosave_patches_only_requested_fields_and_rejects_stale_revisions(tmp_
         assert actual['values']['name'] == 'Updated Monitor' and actual['values']['log_level'] == 'INFO'
 
 
+@pytest.mark.parametrize('accept_at', ['reload', 'task'])
+def test_settings_subscription_reflects_only_saved_and_accepted_configuration(tmp_path, accept_at):
+    from settings_api_helpers import form
+
+    config, _, _, service = current_mapping_document(tmp_path)
+    origin = 'http://127.0.0.1:18767'
+    websocket = 'ws://127.0.0.1:18767/api/business/ws'
+    with TestClient(create_app(config, electron_bridge=OfflineBridge()), base_url=origin) as client:
+        authorization = {'type': 'auth', **client.get('/api/business/bootstrap').json()}
+        with client.websocket_connect(websocket, headers={'origin': origin}) as socket:
+            socket.send_json(authorization)
+            initial = socket.receive_json()
+            def observe_configuration_change():
+                observed = set()
+                while observed != {'run', 'settings'}:
+                    event = socket.receive_json()
+                    changes = {change['domain'] for change in event['changes']}
+                    assert changes <= {'run', 'settings'}
+                    observed |= changes
+                    assert event['context'] == initial['context']
+                return event['sequence']
+
+            snapshot = '/api/ui-next/settings?accepted=true'
+            opened = client.get(snapshot).json()
+            saved = client.post('/api/ui-next/settings/autosave', json=patch_body(opened, name='Ordinary edit')).json()
+            assert saved['saved']
+            sequence = observe_configuration_change()
+            assert client.get(snapshot).json()['values']['name'] == 'Ordinary edit'
+
+            config.write_text(config.read_text().replace('Ordinary edit', 'External edit'))
+            assert client.get(snapshot).json()['values']['name'] == 'Ordinary edit'
+            with client.websocket_connect(websocket, headers={'origin': origin}) as second:
+                second.send_json(authorization)
+                assert second.receive_json()['sequence'] == sequence
+
+            if accept_at == 'reload':
+                request = form(saved) | {'reload_step': 'confirm', 'reload_word': 'RELOAD'}
+                assert client.post('/settings/reload', data=request).json()['saved']
+            else:
+                response = client.post('/api/login/start', json={'csrf_token': saved['csrf_token'], 'service_id': service.id})
+                assert response.status_code == 409  # The native bridge is offline.
+            observe_configuration_change()
+            assert client.get(snapshot).json()['values']['name'] == 'External edit'
+
+
+def test_partial_save_publishes_the_committed_settings_and_structure(tmp_path, monkeypatch):
+    import allfold.application.settings as settings
+    from settings_api_helpers import form
+
+    config, _, _, _ = current_mapping_document(tmp_path)
+    original_write = settings.compare_write_user_state
+
+    def change_monitor_after_user_state_commit(*args, **kwargs):
+        saved = original_write(*args, **kwargs)
+        config.write_text(config.read_text() + '# concurrent external revision\n')
+        return saved
+
+    monkeypatch.setattr(settings, 'compare_write_user_state', change_monitor_after_user_state_commit)
+    origin = 'http://127.0.0.1:18767'
+    with TestClient(create_app(config, electron_bridge=OfflineBridge()), base_url=origin) as client:
+        token = client.get('/api/business/bootstrap').json()['token']
+        with client.websocket_connect('ws://127.0.0.1:18767/api/business/ws', headers={'origin': origin}) as socket:
+            socket.send_json({'type': 'auth', 'token': token})
+            ready = socket.receive_json()
+            endpoint = '/api/ui-next/settings?accepted=true'
+            opened = client.get(endpoint).json()
+            groups = [*opened['values']['groups'], 'New group']
+            request = form(opened) | {'name': 'Uncommitted monitor', 'settings_group': groups}
+            saved = client.post('/settings/save', data=request).json()
+            assert saved['save']['outcome'] == 'PARTIAL_SAVE'
+            required = {'settings', 'workspace-structure'}
+            while required:
+                event = socket.receive_json()
+                assert event['context'] == ready['context']
+                required -= {change['domain'] for change in event['changes']}
+            actual = client.get(endpoint).json()['values']
+            assert actual['name'] == opened['values']['name']
+            assert actual['groups'] == groups
+
+
+def test_saved_workspace_switch_advances_context_before_new_library_exists(tmp_path):
+    from allfold.persistence.paper_repository import PaperRepository
+    from settings_api_helpers import form
+
+    config, _, _, _ = current_mapping_document(tmp_path)
+    initial_path = tmp_path / 'workspace'
+    initial_path.mkdir()
+    with PaperRepository.create(initial_path) as repository:
+        initial_library = str(repository.workspace_id)
+    target = tmp_path / 'new-workspace'
+    origin = 'http://127.0.0.1:18767'
+    with TestClient(create_app(config, electron_bridge=OfflineBridge()), base_url=origin) as client:
+        token = client.get('/api/business/bootstrap').json()['token']
+        with client.websocket_connect('ws://127.0.0.1:18767/api/business/ws', headers={'origin': origin}) as socket:
+            socket.send_json({'type': 'auth', 'token': token})
+            ready = socket.receive_json()
+            assert client.get('/api/ui-next/workspace').json()['workspace_id'] == initial_library
+            baseline = client.get('/api/ui-next/settings?accepted=true').json()
+            result = client.post('/settings/save', data=form(baseline) | {'output_dir': target.name})
+            assert result.json()['saved']
+            context = ready['context'] + 1
+            assert result.headers['x-allfold-state-context'] == f'{ready["stream"]}.{context}'
+            event = socket.receive_json()
+            while event['context'] < context:
+                event = socket.receive_json()
+            assert event['type'] == 'resync' and event['reason'] == 'context'
+            current = client.get('/api/ui-next/workspace').json()
+            assert current['workspace_id'] is None and not current['initialized']
+            assert not target.exists()
+            assert initial_path.is_dir()
+
+
+def test_read_only_settings_recovery_leaves_first_user_state_write_to_save(tmp_path):
+    from allfold.persistence.user_state import user_state_path
+    from settings_api_helpers import form
+
+    config, _, _, _ = current_mapping_document(tmp_path)
+    config.unlink()
+    with TestClient(create_app(config, electron_bridge=OfflineBridge()), base_url='http://localhost') as client:
+        endpoint = '/api/ui-next/settings?accepted=true'
+        opened = client.get(endpoint).json()
+        assert any(issue['source'] == 'monitor_config' for issue in opened['issues'])
+        assert not config.exists() and not user_state_path(config).exists()
+        patched = form(opened) | {'name': 'Recovered', 'keyword_expression': 'causal',
+                                  'from_month': '2026-01', 'to_month': '2026-01'}
+        assert client.post('/settings/save', data=patched).json()['saved']
+        assert config.exists() and user_state_path(config).exists()
+        assert client.get(endpoint).json()['values']['name'] == 'Recovered'
+        assert not (tmp_path / 'workspace').exists()
+
+
 def test_autosave_allows_unrelated_inputs_but_defers_overlapping_service_edits(tmp_path):
     from allfold.application.browser_services import BrowserServiceSnapshot
     config, _, _, service = current_mapping_document(tmp_path, method="manual")

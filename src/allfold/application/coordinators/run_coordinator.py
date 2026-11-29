@@ -96,7 +96,8 @@ class RunCoordinator:
     """Coordinate one transient production run without persisting run state."""
 
     def __init__(self, config_path: Path, *, run_slot=None, diagnostics=None, pacing_state=None,
-                 workspace_tasks=None, collection_service=None, wos_stage: WoSDiscoveryStage | None = None) -> None:
+                 workspace_tasks=None, collection_service=None, wos_stage: WoSDiscoveryStage | None = None,
+                 on_change=None) -> None:
         self.diagnostics = diagnostics
         self.workspace_tasks, self.collection_service = workspace_tasks, collection_service
         self._wos_stage = wos_stage
@@ -105,7 +106,8 @@ class RunCoordinator:
         self.pacing_state = pacing_state if pacing_state is not None else {}
         self._run_slot = run_slot or threading.Lock()
         self._lock = threading.RLock()
-        self._execution = ForegroundExecution(self._lock)
+        self._execution = ForegroundExecution(self._lock, on_change=on_change)
+        self._hidden_task_id = None
         self._progress_state = ProgressState()
         self._result: RunResult | None = None
         self._unexpected_error: UnexpectedRunError | None = None
@@ -154,6 +156,7 @@ class RunCoordinator:
             except Exception as error:
                 self._unexpected_error = UnexpectedRunError(type(error).__name__,
                     "The monitor worker could not be started.")
+                self._execution.changed()
                 observe(self.diagnostics, "finish", task.task_id, "failed", details={"reason":"failed"})
                 LOGGER.exception("Failed to start monitor worker")
                 return StartResult(StartOutcome.START_FAILED)
@@ -174,6 +177,16 @@ class RunCoordinator:
     def join(self):
         self._execution.join()
 
+    def clear_released(self):
+        """Hide the previous Workspace's finished Run after context invalidation."""
+        with self._lock:
+            task = self._execution.snapshot()
+            if task is None or not task.resources_released or task.task_id == self._hidden_task_id:
+                return
+            self._hidden_task_id = task.task_id
+            self._progress_state = ProgressState()
+            self._result = self._unexpected_error = self._inputs = None
+
     def _release_slot(self, task):
         if self._uses_browser and self._wos_stage.has_unreleased_resources(task.task_id):
             return False
@@ -185,6 +198,8 @@ class RunCoordinator:
         now = datetime.now(timezone.utc)
         with self._lock:
             task = self._execution.snapshot()
+            if task is not None and task.task_id == self._hidden_task_id:
+                task = None
             status = (CoordinatorStatus.IDLE if task is None else
                       CoordinatorStatus.FINISHED if task.finished_at is not None else CoordinatorStatus.RUNNING)
             worker_alive = bool(task and task.worker_alive)
@@ -217,8 +232,9 @@ class RunCoordinator:
     def _update_progress(self, task, event: ProgressEvent) -> None:
         with self._lock:
             current = self._execution.snapshot()
-            if current.task_id == task.task_id and current.finished_at is None and not current.cancel_requested:
-                self._progress_state.apply(event, at=datetime.now(timezone.utc))
+            if (current.task_id == task.task_id and current.finished_at is None and not current.cancel_requested
+                    and self._progress_state.apply(event, at=datetime.now(timezone.utc))):
+                self._execution.changed()
 
     def _run_worker(self, task, workspace: RunWorkspaceSnapshot):
         task_id, cancel_event = task.task_id, task.stop
@@ -238,7 +254,8 @@ class RunCoordinator:
                     workspace_snapshot=workspace, cancel_event=cancel_event,
                     wos_stage=stage.execute_stage if stage is not None else None, workflow_id=task_id,
                     recovery_observer=observe_recovery, pacing_state=self.pacing_state,
-                    workspace_tasks=self.workspace_tasks, collection_service=self.collection_service)
+                    workspace_tasks=self.workspace_tasks, collection_service=self.collection_service,
+                    on_result_saved=self._execution.changed)
         except BaseException as error:
             failure = (type(error), error, error.__traceback__)
             unexpected_error = UnexpectedRunError(

@@ -6,7 +6,8 @@ Allfold is one desktop product: an Electron host, a Python application and a Web
 
 ```mermaid
 flowchart LR
-    UI[Web UI] -->|local HTTP| WEB[FastAPI adapters]
+    UI[Web UI] -->|commands and snapshots over local HTTP| WEB[FastAPI adapters]
+    WEB -->|business invalidations over WebSocket| UI
     WEB --> APP[Python application workflows]
     APP -->|BrowserGateway| BRIDGE[ElectronBridge]
     BRIDGE <-->|authenticated WebSocket| MAIN[Electron Main]
@@ -16,7 +17,13 @@ flowchart LR
     APP --> PROVIDERS[Provider adapters]
 ```
 
-Main starts one Python process. The HTTP origin remains loopback-only on port 18767; one authenticated WebSocket carries native operations, progress and Solver submessages. Remote pages have no Node or host IPC capabilities.
+Main starts one Python process on the loopback origin at port 18767. The
+renderer uses HTTP for commands, snapshots and explicit refresh. Its shared
+business WebSocket carries invalidations from Python. The separately
+authenticated ElectronBridge WebSocket carries native execution, progress,
+cancellation, results, resource release and Solver submessages. Restricted
+preload IPC connects the trusted renderer to native UI and Browser controls.
+Remote pages have no Node or host IPC capabilities.
 
 ## Ownership
 
@@ -27,7 +34,7 @@ Main starts one Python process. The HTTP origin remains loopback-only on port 18
 | `src/allfold/providers/` | Provider retrieval, queries and source-specific formats |
 | `src/allfold/persistence/` | Production SQLite Paper library and projections, safe file operations, Registry and local state |
 | `src/allfold/integrations/` | Credential and Pydoll adapters |
-| `src/allfold/web/` | HTTP adaptation, display formatting, validation, composition and Electron WebSocket transport |
+| `src/allfold/web/` | HTTP adaptation, display formatting, validation, composition and renderer/native WebSocket transports |
 | `src/allfold/http_client.py` | Shared synchronous Python HTTP client, proxy parsing, bypass rules and per-request transport routing; independent of Chromium Session |
 | `electron/src/main.cjs` | Application lifecycle, trusted IPC and native dispatch |
 | `electron/src/browser/` | Native pages, main-window presentation, document identity, navigation and shared Session |
@@ -57,6 +64,47 @@ Paper results before final diagnostic I/O, and Python does not duplicate those
 terminal logs on its receive loop.
 
 FastAPI composes these implementations. Workspace UUIDs and captured Paper eligibility belong to the application; HTTP accepts UUIDs and Workspace identity rather than arbitrary paths. Provider normalization uses shared identifiers rather than application workflow helpers.
+
+## Business state subscriptions
+
+The Python process owns a bounded invalidation publisher shared by its workers,
+request handlers and authenticated native callbacks. State owners publish at the
+actual change. Foreground execution publishes cancellation requests, business
+terminal state and confirmed resource release independently. Run and WoS
+publish worker progress and Browser activity. Login publishes Service changes,
+page invalidation and Session Reset. Cover publishes task and asset occupancy
+and identifies the Journal when an image or crop is saved. Accepted configuration,
+maintenance, native availability and visible History changes publish from
+their corresponding owners. History completion runs separately from foreground
+settlement.
+
+Each authorized connection owns a bounded set of pending invalidations. Repeated
+changes for a domain and resource merge, and producers share one scheduled
+wakeup for the event loop. Overflow requires a snapshot resync. A transport
+sequence is a delivery watermark. Gaps from merging are normal. The stream
+identifier is process-local, and the context changes when the accepted
+Workspace changes or Reset invalidates it. Both are separate from database UUIDs,
+Paper revisions, task authority and the History reset generation.
+
+One connection per renderer page authenticates before the first subscription
+snapshot. A shared cache reads only affected domains, coalesces concurrent
+invalidations and reads again when changes arrive during a request. Context and
+connection changes fence old responses. Mutations report their command outcomes
+and request confirmation through the shared snapshot path. Reconnection
+bootstraps again, restores current state and leaves task, Session and command
+lifetimes under their existing owners. History can defer reads while hidden.
+Run elapsed time and inactivity use snapshot timestamps and a local display
+clock. Run, Login, Cover, Settings Run availability and History use this path
+for routine state updates.
+
+Coordinator and Host snapshots own transient task and admission facts. Accepted
+configuration owns next Run inputs, the saved Service directory and the
+configuration observed by subscriptions. The Workspace's last result, managed
+cover assets and bounded History remain in their existing stores. The renderer
+refreshes a Journal cover locally and coalesces full Workspace sync for context
+and structural changes. The Paper background status poll and existing Paper
+response ordering remain until ARC05 introduces resource-level Paper updates.
+See [HTTP and WebSocket](http.md) and [safety](safety.md).
 
 ## Browser Service associations
 
@@ -136,6 +184,12 @@ Run is active, and its already captured input continues through collection
 handoff. `WorkspaceTaskHost` compares candidates with its accepted in-memory
 configuration, which is updated at settings writes, Reload and independent task
 admission. Settings queries project saved state without accepting changes.
+Subscription and reconnect observations preserve unsaved ordinary, Workspace
+and credential fields alongside the submitted patch and later edits. A matching
+save acknowledgment and its invalidation share one saved baseline. A different
+accepted revision stays subject to existing conflict and reconciliation before
+drafts can be submitted against it. Import Preview and Cover Crop retain their
+own editor state.
 Journal resolution and draft validation finish before taking write admission.
 A validated change invalidates affected Service, Provider or authentication
 authorizations under short admission. Exact owners cancel and drain outside that
@@ -146,7 +200,7 @@ submission rather than ordinary autosave. CARSI mutations settle through the
 authenticated native bridge and compare encrypted-store revisions. Preflight checks
 the draft and encrypted-store revision before the host revokes authority. The
 native pause stays active through the confirmed write and settlement. The bridge wait
-runs outside the configuration write lock. Covers commits under the short
+runs outside the configuration write lock. Cover assets commit under the short
 configuration/asset guards and compares its target Journal, asset-tree identity and
 exact target cover record/image, preserving unrelated edits while refusing replaced
 Journal or cover assets.
@@ -332,7 +386,9 @@ The application assembles the shared Paper response from read-only SQLite facts
 and finite runtime observations. The registry matches attempts to the same
 physical library and keeps real occupancy independent of write qualification.
 Run separately projects current execution and result, accepted Workspace history
-and next saved inputs. Existing polls use these views.
+and next accepted inputs. Run and Cover report business terminal state before
+an unconfirmed native release can reopen admission. Run and Settings read the
+same renderer Run snapshot.
 See [runtime interfaces](collection-runtime.md).
 
 ## Physical Browser resource lifetime

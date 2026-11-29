@@ -69,3 +69,35 @@ test('reviewing an uncertain saved write retains a later reversion to the origin
   offline=false;assert.equal(await autosave.flush(),true);
   assert.deepEqual(writes[1],{base:{revision:'b'},changes:{name:'Initial'}});autosave.dispose();
 });
+test('a saved-state notification retains edits on their original revision until explicitly reconciled',async t=>{
+  const {createAutosave}=await load(),writes=[];
+  const autosave=createAutosave({write:async body=>{writes.push(body);return {saved:true,base:{revision:'c'},values:{name:'Draft',log:'DEBUG'}};},delay:100000});
+  t.after(()=>autosave.dispose());
+  autosave.initialize({base:{revision:'a'},values:{name:'Initial',log:'INFO'}});
+  autosave.edit({name:'Draft',log:'INFO'});
+  const elsewhere={base:{revision:'b'},values:{name:'Initial',log:'DEBUG'}};
+  assert.equal(autosave.observe(elsewhere),false);
+  assert.equal(autosave.status,'Conflict');
+  assert.equal(await autosave.flush(),false);
+  assert.deepEqual(writes,[]);
+  autosave.rebase(elsewhere);
+  assert.equal(await autosave.flush(),true);
+  assert.deepEqual(writes,[{base:{revision:'b'},changes:{name:'Draft'}}]);
+});
+test('an ACK echoed in the subscription keeps the edit made while the original request was pending',async t=>{
+  const {createAutosave}=await load(),writes=[];
+  let resolve;
+  const autosave=createAutosave({write:body=>{writes.push(body);return new Promise(done=>{resolve=done;});},delay:100000});
+  t.after(()=>autosave.dispose());
+  autosave.initialize({base:{revision:'a'},values:{name:'Initial'}});
+  autosave.edit({name:'Submitted'});
+  const first=autosave.flush();
+  autosave.edit({name:'Following edit'});
+  const echoed={base:{revision:'b'},values:{name:'Submitted'}};
+  assert.equal(autosave.observe(echoed),false);
+  resolve({saved:true,...echoed});
+  await new Promise(done=>setImmediate(done));
+  assert.deepEqual(writes[1],{base:{revision:'b'},changes:{name:'Following edit'}});
+  resolve({saved:true,base:{revision:'c'},values:{name:'Following edit'}});
+  assert.equal(await first,true);
+});

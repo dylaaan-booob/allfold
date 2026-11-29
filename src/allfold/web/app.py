@@ -51,6 +51,7 @@ from allfold.application.full_markdown_import import (
     MAX_MARKDOWN_BYTES, preview_research_scope, confirm_research_scope, export_user_data,
 )
 from allfold.web.electron_bridge import ElectronBridge
+from allfold.web.business_state import BusinessChanges, CONTEXT_HEADER, install_business_state
 from allfold.application.coordinators.journal_covers import JournalCoverSearch
 from allfold.providers.openalex import OpenAlexError
 from allfold.persistence.safe_write import CompareReadError
@@ -166,7 +167,8 @@ def _settings_result_context(
     }
 
 
-def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostics_root: Path | None = None) -> FastAPI:
+def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostics_root: Path | None = None,
+               ui_authority: str = "127.0.0.1:18767") -> FastAPI:
     """Create the local Web adapter without requiring valid configuration."""
 
     if electron_bridge is None:
@@ -174,9 +176,11 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
     resolved_config_path = config_path.resolve()
     csrf_token = secrets.token_urlsafe(32)
     deletion_key = secrets.token_bytes(32)
+    changes = BusinessChanges()
 
     @asynccontextmanager
     async def lifespan(application: FastAPI):
+        changes.start()
         try:
             yield
         finally:
@@ -194,17 +198,24 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
     app.state.stopping = False
     app.state.config_path = resolved_config_path
     app.state.csrf_token = csrf_token
+    app.state.business_changes = changes
+    install_business_state(app, changes, authority=ui_authority, token=csrf_token)
     from allfold.diagnostics import DiagnosticStore
     try:
         diagnostic_level = load_config(resolved_config_path).log_level.value
     except (ConfigurationError, ValueError, OSError):
         diagnostic_level = 'info'
-    app.state.diagnostics = DiagnosticStore(resolved_config_path, root=diagnostics_root, level=diagnostic_level)
+    app.state.diagnostics = DiagnosticStore(resolved_config_path, root=diagnostics_root, level=diagnostic_level,
+                                            on_change=lambda: changes.publish('history'))
     from allfold.application.browser_runtime import BrowserTaskLock
     app.state.settings_write_lock = threading.RLock()
     app.state.browser_task_lock = BrowserTaskLock(admission_lock=app.state.settings_write_lock)
     app.state.electron_bridge = electron_bridge
     electron_bridge.diagnostics = app.state.diagnostics
+    def native_connection_changed():
+        for domain in ('run', 'login', 'cover', 'settings', 'credentials', 'history'):
+            changes.publish(domain)
+    electron_bridge.connection_changed = native_connection_changed
 
     @app.websocket("/api/electron/ws")
     async def electron_socket(socket: WebSocket):
@@ -224,12 +235,15 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
     app.state.run_slot = run_slot
     pacing = new_provider_pacing()
     app.state.journal_cover_search = JournalCoverSearch(electron_bridge, app.state.browser_task_lock,
-        diagnostics=app.state.diagnostics, settings_lock=app.state.settings_write_lock)
-    app.state.login = LoginCoordinator(electron_bridge, app.state.browser_task_lock, diagnostics=app.state.diagnostics)
+        diagnostics=app.state.diagnostics, settings_lock=app.state.settings_write_lock,
+        on_change=lambda: changes.publish('cover'),
+        on_cover_change=lambda journal_key: changes.publish('cover-image', journal_key))
+    app.state.login = LoginCoordinator(electron_bridge, app.state.browser_task_lock, diagnostics=app.state.diagnostics,
+                                      on_change=lambda: changes.publish('login'))
     app.state.workspace_tasks = WorkspaceTaskHost(resolved_config_path,
         browser_lock=app.state.browser_task_lock, bridge=electron_bridge,
         diagnostics=app.state.diagnostics, login=app.state.login, pacing_state=pacing,
-        settings_lock=app.state.settings_write_lock)
+        settings_lock=app.state.settings_write_lock, publish_change=changes.publish)
     app.state.login.workspace_tasks = app.state.workspace_tasks
     app.state.journal_cover_search.workspace_tasks = app.state.workspace_tasks
     app.state.workspace_tasks.initialize()
@@ -243,8 +257,13 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
     app.state.run_coordinator = RunCoordinator(resolved_config_path, run_slot=run_slot,
         diagnostics=app.state.diagnostics, pacing_state=pacing,
         workspace_tasks=app.state.workspace_tasks, collection_service=app.state.collection_service,
+        on_change=lambda: changes.publish('run'),
         wos_stage=WoSDiscoveryStage(app.state.login, bridge=electron_bridge, browser_lock=app.state.browser_task_lock,
-                                    workspace_tasks=app.state.workspace_tasks))
+                                    workspace_tasks=app.state.workspace_tasks, on_change=lambda: changes.publish('run')))
+    def workspace_context_changed():
+        app.state.run_coordinator.clear_released()
+        changes.advance_context()
+    app.state.workspace_context_changed = workspace_context_changed
     electron_bridge.access_pages_closed = app.state.login.invalidate_pages
     def page_limits():
         from allfold.config import WorkflowConfig
@@ -391,7 +410,9 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
         csrf = form.get("csrf_token")
         if not _csrf_valid(str(csrf) if csrf is not None else None, csrf_token):
             return settings_error("Invalid or missing CSRF token.")
-        return await run_in_threadpool(reset_workspace, form)
+        response = await run_in_threadpool(reset_workspace, form)
+        response.headers[CONTEXT_HEADER] = changes.context_stamp
+        return response
 
     def reset_workspace(form):
         change = None
@@ -431,10 +452,15 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
         finally:
             if change is not None:
                 with admission_lock:
-                    app.state.workspace_tasks.finish_change(change)
-                    accepted = app.state.workspace_tasks.accepted
-                    if change.drained and accepted is not None and accepted.config.output_dir == saved[1].workspace.resolve():
-                        app.state.workspace_tasks.initialize()
+                    invalidated = result is not None and (result.success or result.workspace_invalidated)
+                    app.state.workspace_tasks.finish_change(change, notify=not invalidated)
+                    try:
+                        accepted = app.state.workspace_tasks.accepted
+                        if change.drained and accepted is not None and accepted.config.output_dir == saved[1].workspace.resolve():
+                            app.state.workspace_tasks.initialize()
+                    finally:
+                        if invalidated:
+                            workspace_context_changed()
         return JSONResponse(jsonable_encoder({
             'reset_plan': None, 'reset_token': None, 'reset_error': message,
             'reset_success': status == 200, 'reset_result': result,
@@ -657,10 +683,12 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
         try:
             warnings = await run_in_threadpool(accept_task_configuration, app, require_readable_credentials=True)
             saved = load_settings(resolved_config_path)
-            return markdown_reply(request, settings_form_from_draft(saved.draft),
+            response = markdown_reply(request, settings_form_from_draft(saved.draft),
                 message=" ".join(("Reloaded saved User Data and monitor configuration. Prior unsaved edits discarded.",
                     *(warnings or ()))),
                 issues=saved.issues, saved=True)
+            response.headers[CONTEXT_HEADER] = changes.context_stamp
+            return response
         except (ValueError, RuntimeError, OSError, LibraryError) as error:
             return markdown_reply(request, values, message=f"Reload blocked: {error}", issues=issues)
 
@@ -674,7 +702,9 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
         ):
             return settings_error("Invalid or missing CSRF token.")
 
-        return await run_in_threadpool(save_submitted_settings, request, form)
+        response = await run_in_threadpool(save_submitted_settings, request, form)
+        response.headers[CONTEXT_HEADER] = changes.context_stamp
+        return response
 
     def save_submitted_settings(request, form):
         try:

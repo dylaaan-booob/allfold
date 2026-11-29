@@ -83,6 +83,16 @@ export function createAutosave({write,onSaved=()=>{},onRestore=()=>{},onState=()
     for(const field of Object.keys(values))if(Object.hasOwn(retained,field))values[field]=copy(retained[field]);
     status=dirty()?'Pending':'Saved';persist();onRestore(copy(values));emit();return true;
   }
-  return {initialize,edit,flush,rebase,retry:flush,get dirty(){return dirty() || !!submittedValues;},get busy(){return !!inflight;},get status(){return status;},
+  function observe(data,{protect=false}={}) {
+    if (!baseline || inflight) return false;
+    if (same(baseline,data) && !protect) return true;
+    if (protect || dirty() || submittedValues || ['Conflict','Partial'].includes(status)) {
+      clearTimeout(timer);timer=null;
+      if (status!=='Partial') status='Conflict';
+      persist();emit();return false;
+    }
+    baseline=copy(data);values=copy(data.values);persist();emit();return true;
+  }
+  return {initialize,edit,flush,rebase,observe,retry:flush,get dirty(){return dirty() || !!submittedValues;},get busy(){return !!inflight;},get status(){return status;},
     async pause(){paused=true;clearTimeout(timer);if(inflight)await inflight;},resume(){paused=false;if(dirty() && !['Conflict','Partial'].includes(status))schedule();},dispose(){disposed=true;clearTimeout(timer);}};
 }

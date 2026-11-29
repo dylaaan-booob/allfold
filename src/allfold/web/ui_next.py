@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import datetime, timezone
 from pathlib import Path
 import secrets
 from typing import Literal
@@ -271,7 +270,7 @@ def install_ui_next(app: FastAPI, csrf_token: str) -> None:
         if snapshot is None:
             snapshot = app.state.run_coordinator.snapshot()
         return dict(project_run(app.state.workspace_tasks, snapshot),
-                    progress=build_run_presentation(snapshot, now=datetime.now(timezone.utc)),
+                    progress=build_run_presentation(snapshot),
                     start_outcome=start.outcome.value if start else None)
 
     @app.get("/api/ui-next/run")

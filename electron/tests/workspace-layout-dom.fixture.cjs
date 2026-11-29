@@ -1,11 +1,13 @@
 'use strict';
 // Real Chromium DOM, isolated HTTP responses; optional actual disk→HTTP Paper input.
 const {app,BrowserWindow,ipcMain}=require('electron'),http=require('node:http'),fs=require('node:fs'),path=require('node:path'),os=require('node:os');
+const {attachBusinessSocket}=require('./business-socket.fixture.cjs');
 const temp=fs.mkdtempSync(path.join(os.tmpdir(),'allfold-layout-dom-'));
 app.setPath('userData',temp);app.commandLine.appendSwitch('force-prefers-reduced-motion','reduce');
 const ui=path.resolve(__dirname,'../../src/allfold/web/static/ui_next');
 const journals=Array.from({length:24},(_,i)=>({name:'Synthetic Journal '+i,issn:`000${i}-0000`,eissn:null,group:'Group '+i%4,labels:'Label '+i%3,access_service_id:i%2?'svc_fixture':null}));
 const cover_search={phase:'Idle',busy:false,supported:false};
+const coverReads=[];
 const settings={config_path:'/fixture/monitor.yaml',csrf_token:'fixture',issues:[],covers:{},cover_search,saved_workspace:'/fixture/workspace',values:{
   name:'Synthetic Monitor',keyword_expression:'causal',from_month:'2026-01',to_month:'2026-01',output_dir:'workspace',log_level:'INFO',
   monitor_revision_exists:'1',monitor_revision_digest:'fixture',journal_revision_exists:'1',journal_revision_digest:'fixture',
@@ -64,6 +66,18 @@ let holdFieldResponse,localRefreshFailure=false,retryAccessAvailable=false;
 const server=http.createServer((req,res)=>{
   const route=new URL(req.url,'http://fixture').pathname;
   if(route.startsWith('/api/'))apiRequests.push(route);
+  if(route==='/api/business/bootstrap'){businessSocket.bootstrap(res);return;}
+  const cover=route.match(/^\/settings\/covers\/([^/]+)\/(detail|image)$/);
+  if(cover){
+    const [,id,type]=cover;
+    if(type==='detail'){
+      coverReads.push(id);
+      res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify({cover:settings.covers[id]}));
+    }else {
+      res.writeHead(200,{'Content-Type':'image/png'});fs.createReadStream(path.join(ui,'assets/journal/array-clear.png')).pipe(res);
+    }
+    return;
+  }
   const action=route.match(/^\/api\/ui-next\/papers\/([^/]+)\/(reject|restore|unexclude|clear-metadata)$/);
   if(action){
     const [,id,kind]=action;
@@ -150,7 +164,7 @@ const server=http.createServer((req,res)=>{
     let text='';req.on('data',chunk=>{text+=chunk;});req.on('end',()=>{
       const value=JSON.parse(text);credentialWrites.push(value);
       const matches=value.expected_revision===credentialState.revision;
-      if(matches)credentialState={ok:true,configured:true,username:value.username,revision:'f'.repeat(64)};
+      if(matches){credentialState={ok:true,configured:true,username:value.username,revision:'f'.repeat(64)};businessSocket.change('credentials','login','run');}
       res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(matches?credentialState:{ok:false,error:'cas_revision_conflict'}));
     });return;
   }
@@ -171,6 +185,7 @@ const server=http.createServer((req,res)=>{
         if(resource)service.access_url=resource.url;
       }
       Object.assign(settings.values,patch.changes);settings.values.monitor_revision_digest+='x';
+      businessSocket.change('settings','run',...(services?['login','browser-services','workspace-structure']:[]));
       const finish=()=>send({saved:true,outcome:'SAVED'});
       if(services && holdServiceAutosave){
         const release=holdServiceAutosave;holdServiceAutosave=null;release(finish);
@@ -206,6 +221,7 @@ const server=http.createServer((req,res)=>{
         settings.values.access_services.push(service);
       }
       journal.access_service_id=service.id;settings.values.journal_revision_digest+='x';
+      businessSocket.change('settings','login','run','browser-services','workspace-structure');
       send({...settings,saved:true});
     }).catch(error=>send({message:error.message},400));
     return;
@@ -217,7 +233,8 @@ const server=http.createServer((req,res)=>{
   if(route.startsWith('/api/') || route==='/settings/covers/search'){
     const data=route==='/api/ui-next/workspace'?workspaceSnapshot():route==='/api/ui-next/settings'?settings:
       route==='/api/ui-next/run'?run:route==='/api/ui-next/run-expression'?{error:null,expressions:Object.fromEntries(['pubmed','openalex','wos'].map(id=>[id,{expression:'causal',error:null}]))}:route==='/settings/covers/search'?cover_search:
-      route==='/api/login/state'?loginState:{active:false,phase:'idle',navigation:null,can_cancel:false};
+      route==='/api/login/state'?loginState:route==='/api/history'?{records:[]}:
+      route==='/api/ui-next/browser-services'?{services:settings.values.access_services}:{active:false,phase:'idle',navigation:null,can_cancel:false};
     res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(data));return;
   }
   const relative=route==='/'?'index.html':decodeURIComponent(route.replace(/^\/static\/ui_next\//,''));
@@ -226,6 +243,7 @@ const server=http.createServer((req,res)=>{
   res.writeHead(200,{'Content-Type':mimes[path.extname(file)] || 'application/octet-stream'});fs.createReadStream(file).pipe(res);
 });
 let win;
+const businessSocket=attachBusinessSocket(server);
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function js(code){
   // Electron may replace a renderer exception with a generic cross-process error.
@@ -297,13 +315,22 @@ app.whenReady().then(async()=>{
       if(document.getElementById('s-source-kind'))throw Error('Retired source category remains');
       if(document.getElementById('s-add-journal').textContent!=='+ JOURNAL')throw Error('Journal add control missing');
     });
+    const updatedCoverKey=journals[1].issn;
+    await js(`document.querySelector('#s-journals [data-journal="${updatedCoverKey}"]').click()`);
+    await ready("!!document.querySelector('#s-journal-detail .s-journal-cover')");
+    const coverWorkspaceReads=apiRequests.filter(route=>route==='/api/ui-next/workspace').length;
+    settings.covers[updatedCoverKey]={state:'Uploaded',width:600,height:600,sha256:'f'.repeat(64)};
+    businessSocket.change({domain:'cover-image',resource:updatedCoverKey});
+    await ready("document.querySelector('#s-journal-detail img.s-cover')?.complete && document.querySelector('#s-journal-detail img.s-cover').naturalWidth>0");
+    if(coverReads.join(',')!==updatedCoverKey || apiRequests.filter(route=>route==='/api/ui-next/workspace').length!==coverWorkspaceReads)
+      throw Error('Cover resource invalidation queried unrelated Covers or refreshed the Workspace');
     await ready("window.inboxRun.available()");
     const firstWorkspaceResponse=new Promise(resolve=>{holdWorkspaceResponse=resolve;});
     records[0].group='Earlier saved group';
-    await check(()=>window.dispatchEvent(new Event('settings-saved')));
+    businessSocket.change('workspace-structure');
     const releaseWorkspace=await firstWorkspaceResponse;
     records[0].group='Group 0';records[0].labels=['Label 1'];
-    await check(()=>window.dispatchEvent(new Event('settings-saved')));
+    businessSocket.change('workspace-structure');
     releaseWorkspace();
     await ready("window.inboxRun.available() && window.inboxKept.candidates().find(entry=>entry.journal.source_type==='unmapped')?.journal.group==='Group 0'");
     await navigate('workspace');
@@ -549,12 +576,14 @@ app.whenReady().then(async()=>{
     loginState={active:true,phase:'preparing',workflow_id:loginWorkflow,resources_released:false,cancel_requested:false,finished_at:null,services:[
       {id:'svc_fixture',name:'Synthetic Service',access_method:'manual',access_url:'',
         preparation:{status:'Preparing',workflow_id:loginWorkflow}}]};
+    businessSocket.change('login');
     await navigate('login');
     await ready("!document.getElementById('login-cancel').hidden");
     await ready("window.inboxRun.available()");
     retryAccessAvailable=true;
     loginState={...loginState,active:false,phase:'completed',resources_released:true,finished_at:new Date().toISOString(),services:loginState.services.map(service=>
       ({...service,preparation:{...service.preparation,status:'Opened'}}))};
+    businessSocket.change('login','run');
     await ready("document.getElementById('login-status').textContent.includes('1 / 1 Services opened')");
     await navigate('workspace');
     await ready("!document.getElementById('paper-collection-retry').disabled");
@@ -1053,5 +1082,5 @@ $('s-run-overview-open').click();
     if(rendererErrors.length)throw Error('Renderer errors: '+rendererErrors.join(' | '));
     console.log('LAYOUT DOM PASS');
   }catch(error){console.error(error.stack);process.exitCode=1;}
-  finally {ipcMain.removeHandler('layout:cas-status');win?.destroy();server.close();fs.rmSync(temp,{recursive:true,force:true});app.exit(process.exitCode || 0);}
+  finally {ipcMain.removeHandler('layout:cas-status');win?.destroy();businessSocket.disconnect();server.close();fs.rmSync(temp,{recursive:true,force:true});app.exit(process.exitCode || 0);}
 });

@@ -7,7 +7,8 @@ const managed=new Set([...names,'integrity.json']);
 function identity(stat){return {dev:stat.dev,ino:stat.ino};}
 function same(a,b){return a?.dev===b?.dev && a?.ino===b?.ino;}
 class DiagnosticWriter {
-  constructor({root,scopeId,maxBytes=1024*1024,maxFiles=4}={}) {
+  constructor({root,scopeId,maxBytes=1024*1024,maxFiles=4,onStatusChange}={}) {
+    this.onStatusChange=onStatusChange;
     this.scopeId=scopeId;this.maxBytes=Math.min(1024*1024,Math.max(512,maxBytes));this.maxFiles=Math.min(4,Math.max(1,maxFiles));
     this.integrity={rotations:0,write_failures:0,omitted:0,incomplete:false};this.tokens=new Map();this.directories=[];this.files=new Map();
     try {
@@ -90,10 +91,11 @@ class DiagnosticWriter {
     finally{fs.closeSync(fd);}
   }
   persistIntegrity(){this.writeFile('integrity.json',JSON.stringify(this.integrity)+'\n');}
-  failure(){this.available=false;this.integrity.write_failures++;this.integrity.incomplete=true;}
+  statusChanged(){try {this.onStatusChange?.();}catch(_) {}}
+  failure(){this.available=false;this.integrity.write_failures++;this.integrity.incomplete=true;this.statusChanged();}
   status(){return {available:!!this.available,...this.integrity,max_files:this.maxFiles,max_file_bytes:this.maxBytes};}
   omit(){this.integrity.omitted=Math.min(2147483647,this.integrity.omitted+1);this.integrity.incomplete=true;
-    try {if(this.available)this.persistIntegrity();}catch(_){this.failure();}}
+    try {if(this.available)this.persistIntegrity();}catch(_){this.failure();}this.statusChanged();}
   append(record) {
     if(!this.available)return false;
     try {
@@ -110,7 +112,7 @@ class DiagnosticWriter {
             this.files.set(names[i+1],this.files.get(name));}
           this.files.delete(name);this.checkFiles();
         }
-        this.integrity.rotations++;this.integrity.incomplete=true;this.persistIntegrity();
+        this.integrity.rotations++;this.integrity.incomplete=true;this.persistIntegrity();this.statusChanged();
       }
       this.writeFile(names[0],line,true);return true;
     }catch(_){this.failure();return false;}
@@ -118,7 +120,8 @@ class DiagnosticWriter {
   readEvents() {
     const events=[];
     try {for(const name of names.slice(0,this.maxFiles).reverse())if(this.files.has(name))
-      for(const line of this.read(name).split('\n'))if(line)try {events.push(JSON.parse(line));}catch(_){this.integrity.incomplete=true;}}
+      for(const line of this.read(name).split('\n'))if(line)try {events.push(JSON.parse(line));}
+      catch(_){if(!this.integrity.incomplete){this.integrity.incomplete=true;this.statusChanged();}}}
     catch(_){this.failure();}
     return events;
   }
@@ -147,7 +150,7 @@ class DiagnosticWriter {
         catch(_){result.failed++;}
       }
       if(result.failed){result.partial=result.deleted>0;this.failure();}
-      else {this.integrity={rotations:0,write_failures:0,omitted:0,incomplete:false};this.available=true;this.persistIntegrity();result.success=true;}
+      else {this.integrity={rotations:0,write_failures:0,omitted:0,incomplete:false};this.available=true;this.persistIntegrity();result.success=true;this.statusChanged();}
     }catch(_){result.failed++;if(result.deleted>0){result.partial=true;this.failure();}}
     return {...result,status:this.status()};
   }

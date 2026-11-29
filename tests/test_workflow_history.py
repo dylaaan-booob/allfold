@@ -15,11 +15,16 @@ def test_attachment_diagnostic_preserves_cross_runtime_evidence():
 
 @pytest.mark.parametrize('available', [True, False])
 def test_authenticated_handshake_reports_native_health_before_any_task(tmp_path, available):
+    from threading import Event
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
     from allfold.web.electron_bridge import ElectronBridge
     store = DiagnosticStore(tmp_path / 'config.yaml', root=tmp_path / 'logs')
     bridge = ElectronBridge('secret', 'testserver', diagnostics=store)
+    connection_status = []
+    bridge.connection_changed = lambda: connection_status.append(bridge.connected)
+    status_delivered = Event()
+    bridge.access_pages_closed = lambda _: status_delivered.set()
     app = FastAPI()
     app.websocket('/ws')(bridge.connect)
     app.get('/history')(store.history)
@@ -38,6 +43,15 @@ def test_authenticated_handshake_reports_native_health_before_any_task(tmp_path,
             assert native['available'] is available
             assert native['incomplete'] is not available
             assert 'PRIVATE_SENTINEL' not in str(history)
+            socket.send_json({'type': 'diagnostics_status', 'status': {
+                'available': not available, 'incomplete': available, 'write_failures': 5,
+            }})
+            socket.send_json({'type': 'access_pages_closed', 'page_ids': [17]})
+            assert status_delivered.wait(2)
+            assert connection_status == [True]
+            changed = client.get('/history').json()['integrity']['native']
+            assert changed['available'] is not available and changed['write_failures'] == 5
+    assert connection_status == [True, False]
 
 
 def test_invalid_handshake_cannot_replace_known_native_health(tmp_path):
@@ -57,6 +71,34 @@ def test_invalid_handshake_cannot_replace_known_native_health(tmp_path):
                 socket.receive_json()
     assert store.history()['integrity']['native']['available'] is False
     assert store.history()['integrity']['native']['write_failures'] == 1
+
+
+def test_native_health_update_does_not_block_logs_reset_reply(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from allfold.web.electron_bridge import ElectronBridge
+
+    store = DiagnosticStore(tmp_path / 'config.yaml', root=tmp_path / 'logs')
+    bridge = ElectronBridge('secret', 'testserver', diagnostics=store)
+    app = FastAPI()
+    app.websocket('/ws')(bridge.connect)
+
+    def reset():
+        with store.reset_guard():
+            return bridge.execute('diagnostics_reset', {'operation': 'reset'}).result(timeout=2)
+
+    with TestClient(app) as client, client.websocket_connect('/ws') as socket:
+        socket.send_json({'token': 'secret'})
+        assert socket.receive_json()['type'] == 'ready'
+        with ThreadPoolExecutor(1) as worker:
+            pending = worker.submit(reset)
+            request = socket.receive_json()
+            socket.send_json({'type': 'diagnostics_status', 'status': {'available': True, 'rotations': 1}})
+            socket.send_json({'type': 'result', 'id': request['id'], 'action': request['action'],
+                              'data': {'success': True}})
+            assert pending.result(timeout=3) == {'success': True}
+    assert store.history()['integrity']['native']['rotations'] == 1
 
 
 def test_bridge_logs_actual_envelope_and_safe_native_result(tmp_path):

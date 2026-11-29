@@ -106,6 +106,16 @@ locks. Main verifies its revision again before mutation and decrypts credentials
 only for native credential operations or authorized form use. Supported terms and
 attribute release use the current native Document's own form data.
 
+The renderer's business WebSocket verifies the configured HTTP origin and
+matches the exact WebSocket scheme, Host and port. Browser connections need a
+present, matching Origin. Same-origin HTTP serves a per-process UI token for a
+bounded first-frame authentication exchange. Only authenticated sockets receive
+invalidations. The token stays out of URLs and logs. The ElectronBridge token
+and native action protocol stay within the separate Main-to-Python channel.
+The business WebSocket has no execution or file capabilities. Messages contain
+domain names, a safe resource key when needed and transient ordering/context
+information. Credential availability invalidates only the relevant projection.
+
 [Document access](browser-documents.md) owns page reading and Solver behavior.
 Fixed page extraction captures rendered HTML, URL and the necessary runtime PDF
 values locally, then parses an inert independent Document. Only validated fields
@@ -154,6 +164,16 @@ drains its original scope and releases the reservation. Shared Run requests
 and independent branches keep serving
 unaffected work. Page capacity follows actual resource ownership; see
 [Browser pages](browser-pages.md) and [Session events](browser-session.md).
+
+Business notifications record lightweight invalidations under existing locks.
+Network work uses independent bounded queues, and a slow or disconnected client
+cannot extend resource ownership. Overflow and reconnect recover through current
+snapshots. Closing business subscriptions leaves the native receive channel
+available for existing settlement. Workspace Switch and confirmed Reset
+invalidation reject prior-context reads, including a Reset that invalidated the
+old directory before a subsequent cleanup failure. Snapshot reads and
+subscription initialization do not acquire task authority or create a Paper
+database.
 
 [Workspace runtime](collection-runtime.md) owns atomic base/queued admission,
 independent branch resources, retry and maintenance. Explicit Retry retains the

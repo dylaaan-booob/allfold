@@ -5,7 +5,7 @@ window.allfoldWorkbench=(()=>{
   const pane=$('browser-pane'),tabList=$('browser-tabs');
   let visible=false,returning=false,returnFocus=null,sequence=0,frame=null,state={tabs:[],selected:null};
   let scrollSnapshot=[],workspaceAtShow=null;
-  let savedServices={scope:null,services:[]},serviceRead=0;
+  let savedServices={scope:null,services:[]};
 
   function suspended(rect){
     if([...document.querySelectorAll('dialog[open]')].some(dialog=>dialog.id!=='run-view'))return true;
@@ -55,7 +55,6 @@ window.allfoldWorkbench=(()=>{
       });
     }
     publish();schedule();
-    if(value)void refreshServices();
   }
   async function show() {
     if(!desktop){window.uiNext.notice('请在 Electron 桌面应用中使用 Browser');return false;}
@@ -91,14 +90,6 @@ window.allfoldWorkbench=(()=>{
       $('browser-message').textContent='';
       if(action==='select')await selectPage(extra.id);else render(await desktop.browserCommand({action,...extra}));
     }catch(_){$('browser-message').textContent='操作未完成，请检查页面或任务状态。';}
-  }
-  async function refreshServices() {
-    const read=++serviceRead;
-    let snapshot={scope:null,services:[]};
-    try {snapshot=await window.uiNext.request('/api/ui-next/browser-services');}
-    catch(_){/* Retry on the next Search open or settings save. */}
-    if(read===serviceRead){savedServices=snapshot;render(state);}
-    return snapshot;
   }
   function syncChildren(parent,children) {
     const wanted=new Set(children);
@@ -225,7 +216,6 @@ window.allfoldWorkbench=(()=>{
   window.addEventListener('resize',schedule);
   document.addEventListener('toggle',()=>{if(visible)publish();schedule();},true);
   window.allfoldLayout.subscribe(schedule);
-  for(const event of ['settings-saved','quick-open-shown'])window.addEventListener(event,()=>void refreshServices());
 
   window.workspaceSearch.register('services',{
     label:'Service',
@@ -242,5 +232,10 @@ window.allfoldWorkbench=(()=>{
     select:item=>selectPage(item.id),
   });
   window.workspaceSearch.registerCommand('browser',{name:'Browser',run:show});
+  window.businessState.watch('browser-services',snapshot=>{
+    const next=snapshot || {scope:null,services:[]};
+    if(JSON.stringify(next)===JSON.stringify(savedServices))return;
+    savedServices=next;render(state);
+  });
   return {show,showTaskPage,hide:()=>present(false),visible:()=>visible,presentationChanging:()=>visible || returning};
 })();

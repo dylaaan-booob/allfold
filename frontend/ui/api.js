@@ -36,11 +36,13 @@ window.uiNext={
   },
   async request(path,body,options={}) {
     const epoch=this.workspaceEpoch,order=++this.responseOrder;
+    const {businessSnapshot=false,...fetchOptions}=options;
+    const workspaceRequest=path==='/api/ui-next/workspace' || /^\/api\/(ui-next\/)?papers\//.test(path);
     if(body!==undefined && /^\/api\/(ui-next\/)?papers\//.test(path))body={workspace_id:this.libraryIdentity,...body};
     let response;
     try {
       response=await fetch(path,{
-        cache:'no-store',...options,
+        cache:'no-store',...fetchOptions,
         ...(body!==undefined?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({csrf_token:this.csrf_token || this.data?.csrf_token,...body})}:{}),
       });
     } catch {
@@ -48,8 +50,12 @@ window.uiNext={
     }
     let data;
     try{data=await response.json();}catch{throw new Error(`服务响应异常 (${response.status})，请确认 Web 服务仍在运行。`);}
-    if(!response.ok){const error=new Error(data.message || data.error || `请求失败 (${response.status})`);error.state=data;throw error;}
-    try{this.acceptEnvelope(data,epoch,order,path==='/api/ui-next/workspace' || Object.hasOwn(data || {},'paper'));}
+    try{
+      const stamp=(workspaceRequest || businessSnapshot) && response.headers?.get('X-Allfold-State-Context');
+      if(stamp && !window.businessState?.observeContext(stamp))throw this.staleResponse();
+      if(!response.ok){const error=new Error(data.message || data.error || `请求失败 (${response.status})`);error.state=data;throw error;}
+      if(workspaceRequest)this.acceptEnvelope(data,epoch,order,path==='/api/ui-next/workspace' || Object.hasOwn(data || {},'paper'));
+    }
     catch(error){
       if(error.stale && /^\/api\/papers\/[^/]+\/body\/(?:open|locate|download)$/.test(path)
         && ['opened','locate_requested'].includes(data.outcome))

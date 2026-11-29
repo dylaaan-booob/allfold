@@ -81,6 +81,7 @@ class ElectronBridge:
         self.shutdown = None
         self.solver_drained = None
         self.access_pages_closed = None
+        self.connection_changed: Callable[[], None] | None = None
         self.page_limits = None
 
     @property
@@ -91,6 +92,12 @@ class ElectronBridge:
     def can_settle_resources(self) -> bool:
         """The current socket still carries cleanup during orderly shutdown."""
         return self._socket is not None
+
+    def _mark_closing(self):
+        was_connected = self.connected
+        self.closing = True
+        if was_connected and self.connection_changed is not None:
+            self.connection_changed()
 
     async def _send(self, socket: WebSocket, message: dict) -> None:
         async with self._send_lock:
@@ -122,6 +129,8 @@ class ElectronBridge:
                 await socket.close(code=1008)
                 return
             self._socket, self._loop = socket, asyncio.get_running_loop()
+            if self.connection_changed is not None:
+                self.connection_changed()
             observe(self.diagnostics, "native_status", hello.get("diagnostics_status"))
             limits = self.page_limits() if self.page_limits else None
             await self._send(socket, {"type": "ready", "log_level": getattr(self.diagnostics, "level", "info"),
@@ -131,6 +140,12 @@ class ElectronBridge:
                 if not isinstance(message, dict):
                     raise ValueError("Invalid Electron message")
                 kind = message.get("type")
+                if kind == 'diagnostics_status':
+                    status = message.get('status')
+                    if set(message) != {'type', 'status'} or not isinstance(status, dict):
+                        raise ValueError('Invalid Electron diagnostics status')
+                    observe(self.diagnostics, 'native_status', status)
+                    continue
                 if kind == 'access_pages_closed':
                     pages = message.get('page_ids')
                     if (set(message) != {'type', 'page_ids'} or not isinstance(pages, list)
@@ -143,7 +158,7 @@ class ElectronBridge:
                     continue
                 if kind == "shutdown":
                     if not self.closing:
-                        self.closing = True
+                        self._mark_closing()
                         for pending in self._pending.values():
                             pending.stop_callbacks()
                         for challenge in self._challenges.values():
@@ -214,7 +229,7 @@ class ElectronBridge:
         finally:
             owned_connection = self._socket is socket
             if owned_connection:
-                self.closing = True
+                self._mark_closing()
                 self._socket = None
                 for challenge in self._challenges.values():
                     challenge.stop.set()
@@ -225,9 +240,11 @@ class ElectronBridge:
                     if pending.action not in _CONTROL_ACTIONS:
                         observe(self.diagnostics, "event", "bridge_disconnected", {
                             **pending.context, "code": "bridge_disconnected", "outcome": "uncertain"})
-                        observe(self.diagnostics, "native_status", {"available": False, "incomplete": True})
                     if pending.progress:
                         pending.progress({"message": "Electron disconnected; waiting for application shutdown, no replay"})
+                if any(not pending.result.done() and pending.action not in _CONTROL_ACTIONS
+                       for pending in self._pending.values()):
+                    observe(self.diagnostics, "native_status", {"available": False, "incomplete": True})
                 if self._native_drained.is_set():
                     self.finish_disconnected()
             try:
@@ -313,7 +330,7 @@ class ElectronBridge:
     def native_drained(self):
         """Main's fallback shutdown confirms that no issued native write is still active."""
         def confirm():
-            self.closing = True
+            self._mark_closing()
             self._native_drained.set()
             self.finish_disconnected()
 

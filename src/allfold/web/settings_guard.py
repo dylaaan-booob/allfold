@@ -148,6 +148,8 @@ def drain_settings_effects(app, effects):
 def _publish(app, effects, actual):
     host = app.state.workspace_tasks
     before = host.accepted
+    if before == actual:
+        return True
     if before is not None:
         scope = before.changes_to_configuration(actual)
         change = effects.get('change')
@@ -159,7 +161,9 @@ def _publish(app, effects, actual):
         limits = ('managed_page_global_limit', 'managed_page_service_limit')
         effects['page_limits'] = any(getattr(before.config.workflow, field) != getattr(actual.config.workflow, field)
             for field in limits)
-    host.publish_configuration(actual)
+    changed_workspace = before is None or before.config.output_dir != actual.config.output_dir
+    effects['workspace_changed'] = changed_workspace
+    host.publish_configuration(actual, notify=not changed_workspace)
     return True
 
 
@@ -197,12 +201,17 @@ def settle_settings_effects(app, effects):
         finally:
             host = app.state.workspace_tasks
             with app.state.settings_write_lock:
+                workspace_changed = effects.get('workspace_changed', False)
                 if effects.get('control') is not None:
                     app.state.browser_task_lock.release_control(effects['control'])
                 if (change := effects.get('change')) is not None:
-                    host.finish_change(change)
+                    host.finish_change(change, notify=not workspace_changed)
                     if change.whole and change.drained:
                         host.initialize()
+                elif workspace_changed:
+                    host.initialize()
+                if workspace_changed and (changed := getattr(app.state, 'workspace_context_changed', None)):
+                    changed()
     if effects.get('accept_after'):
         try:
             accept_task_configuration(app)
@@ -263,8 +272,9 @@ def commit_user_state(app, *, services, preflight, write):
             if effects.get('change') is None and settings_input_active(app):
                 raise ConfigurationBusy('Configuration maintenance is in progress')
             verify_settings_target(effects)
-            result = write()
-            record_settings_effects(app, effects)
-            return result
+            try:
+                return write()
+            finally:
+                record_settings_effects(app, effects)
     finally:
         settle_settings_effects(app, effects)

@@ -1,5 +1,28 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
+const {taskUI}=require('./task-ui-fixture.cjs');
+
+test('History reads while open on changes and uses the existing snapshot for filtering',async()=>{
+  const record=(task_id,service_id,outcome)=>({kind:'prepare',task_id,outcome,details:{service_id}});
+  let snapshot={records:[record('one','svc_a','running'),record('two','svc_b','opened')]};
+  const ui=await taskUI('history.js',{request:async()=>snapshot});
+  assert.equal(ui.calls.length,0);
+  await ui.get('history-open').emit('click');
+  assert.match(ui.get('history-records').innerHTML,/one/);
+  ui.get('history-service-filter').value='svc_b';await ui.get('history-service-filter').emit('change');
+  assert.doesNotMatch(ui.get('history-records').innerHTML,/data-history-task="one"/);
+  assert.match(ui.get('history-records').innerHTML,/data-history-task="two"/);
+  await ui.tick();assert.equal(ui.calls.length,1);
+  snapshot={records:[...snapshot.records,record('three','svc_b','opened')]};await ui.changed('history');
+  assert.match(ui.get('history-records').innerHTML,/data-history-task="three"/);
+  assert.equal(ui.get('history-service-filter').value,'svc_b');
+  await ui.get('history-close').emit('click');
+  snapshot={records:[record('four','svc_b','opened')]};await ui.changed('history');
+  assert.equal(ui.calls.length,2);
+  await ui.get('history-open').emit('click');
+  assert.match(ui.get('history-records').innerHTML,/data-history-task="four"/);
+  await ui.get('history-refresh').emit('click');assert.equal(ui.calls.length,4);
+});
 
 test('History does not restore retired Import or active Enrich projections',async()=>{
  const {renderHistoryRecord,filterHistoryRecords}=await import('../../frontend/ui/history-view.js');

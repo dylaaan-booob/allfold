@@ -30,11 +30,12 @@ from allfold.recovery_diagnostics import merge_recovery, normalize_recovery_acti
 
 
 class WoSDiscoveryStage:
-    def __init__(self, login, *, bridge: BrowserGateway, browser_lock, workspace_tasks=None):
+    def __init__(self, login, *, bridge: BrowserGateway, browser_lock, workspace_tasks=None, on_change=None):
         self.login = login
         self.bridge = bridge
         self.browser_lock = browser_lock
         self.workspace_tasks = workspace_tasks
+        self._on_change = on_change or (lambda: None)
         self._lock = threading.RLock()
         self._active = None
         self._observations = None
@@ -45,7 +46,7 @@ class WoSDiscoveryStage:
         task = self._active
         if task is None or task['id'] != workflow_id:
             return False, False
-        return True, task['waiting_for_user']
+        return True, task['waiting_for_user'] and not (task['cancelled'].is_set() or task['revoked'].is_set())
 
     def take_observations(self, workflow_id: str):
         with self._lock:
@@ -120,6 +121,7 @@ class WoSDiscoveryStage:
                         registration = self.workspace_tasks.register_foreground(inputs, **access_scope,
                             cancel=lambda task=task: self._revoke(task), wait=settled.wait, browser_owner=owner)
                     self._active = task
+                    self._on_change()
             self._retrieve(task, records_callback)
             return self._discovery(task)
         finally:
@@ -133,6 +135,7 @@ class WoSDiscoveryStage:
                         task['snapshot'] = None
                         if confirmed:
                             self._active = None
+                            self._on_change()
             finally:
                 if registration is not None and confirmed:
                     registration.release()
@@ -140,8 +143,9 @@ class WoSDiscoveryStage:
 
     def _revoke(self, task):
         with self._lock:
-            if self._active is task:
+            if self._active is task and not task['revoked'].is_set():
                 task['revoked'].set()
+                self._on_change()
                 notify = self._mark_pending_cancel(task)
             else:
                 notify = False
@@ -161,7 +165,7 @@ class WoSDiscoveryStage:
             task = self._active
             if task is None or task['id'] != workflow_id:
                 return False
-            task['cancelled'].set()
+            self._request_cancel(task)
             notify = self._mark_pending_cancel(task)
         if notify:
             self.bridge.cancel_workflow(workflow_id)
@@ -172,7 +176,12 @@ class WoSDiscoveryStage:
         # with its original owner, including after an Electron disconnect.
         task = self._active
         if task is not None and task['cancelled'] is cancel_event and not self.bridge.connected:
-            cancel_event.set()
+            self._request_cancel(task)
+
+    def _request_cancel(self, task):
+        if not task['cancelled'].is_set():
+            task['cancelled'].set()
+            self._on_change()
 
     def _current(self, task):
         snapshot = task['snapshot']
@@ -306,7 +315,7 @@ class WoSDiscoveryStage:
             if self._active is not task:
                 return
             self.check_dispatch_authority(task['cancelled'])
-            if task['cancelled'].is_set():
+            if task['cancelled'].is_set() or task['revoked'].is_set():
                 return
             task['waiting_for_user'] = value.get('waiting_for_user') is True
             task['recovery_action'] = normalize_recovery_action(value.get('recovery_action'))
@@ -338,7 +347,7 @@ class WoSDiscoveryStage:
             if total:
                 self._export_batches(task, page, total, limit, records_callback)
         except ElectronDisconnected:
-            task['cancelled'].set()
+            self._request_cancel(task)
         except InvalidPaperState:
             task['issues'].append('WoS access authority was revoked')
         except Exception as error:
@@ -348,9 +357,11 @@ class WoSDiscoveryStage:
             # Query lends this workflow its results Document. Native Futures and
             # connected page release must settle before returning the owner.
             with self._lock:
-                task['waiting_for_user'] = False
+                if task['waiting_for_user']:
+                    task.update(waiting_for_user=False, recovery_action=None, detail='Releasing WoS pages')
+                    self._publish_progress(task)
             if not self.bridge.can_settle_resources:
-                task['cancelled'].set()
+                self._request_cancel(task)
                 if task.get('dispatched'):
                     self.bridge.wait_for_native_drain()
             else:
@@ -361,13 +372,13 @@ class WoSDiscoveryStage:
                     if not isinstance(result, dict) or type(result.get('released')) is not bool:
                         raise RuntimeError('WoS page cleanup could not be confirmed')
                 except ElectronDisconnected:
-                    task['cancelled'].set()
+                    self._request_cancel(task)
                     if task.get('dispatched'):
                         self.bridge.wait_for_native_drain()
                 except Exception:
                     task['cleanup_failed'] = True
             if task['cleanup_failed']:
-                task['cancelled'].set()
+                self._request_cancel(task)
                 task['issues'].append('WoS page cleanup could not be confirmed')
 
     def _export_batches(self, task, page, total, limit, records_callback):

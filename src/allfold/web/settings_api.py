@@ -9,10 +9,10 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 
 from allfold.application.journal_covers import cover_details
-from allfold.application.settings import load_settings, _read_journal_snapshot, SettingsIssueSource, SettingsIssue
+from allfold.application.settings import accepted_settings, load_settings, _read_journal_snapshot, SettingsIssueSource, SettingsIssue
 from allfold.application.journal_lookup import journal_metadata, search_journals
 from allfold.providers.openalex import OpenAlexError
-from allfold.config import ConfigurationError, WORKFLOW_CONCURRENCY_FIELDS
+from allfold.config import ConfigurationError, WORKFLOW_CONCURRENCY_FIELDS, render_settings_list_text
 from allfold.persistence.paper_repository import LibraryError
 from allfold.web.settings_form import settings_form_from_draft
 from allfold.web.settings_guard import (
@@ -30,9 +30,14 @@ def settings_error(message: str, status_code=403):
     return json_response({"message": message}, status_code)
 
 
-def settings_state(config_path: Path, csrf_token: str, *, disk=None):
+def settings_state(config_path: Path, csrf_token: str, *, disk=None, accepted=False):
     disk = disk or load_settings(config_path)
-    snapshot = _read_journal_snapshot(config_path, disk.journal_path)
+    draft = disk.draft
+    if accepted:
+        list_text = (None if disk.issues else render_settings_list_text(None, draft.journals, path=disk.journal_path,
+            access_services=draft.access_services, groups=draft.groups, custom_labels=draft.custom_labels))
+    else:
+        list_text = _read_journal_snapshot(config_path, disk.journal_path).contents
     issues = list(disk.issues)
     metadata = {}
     try:
@@ -42,7 +47,7 @@ def settings_state(config_path: Path, csrf_token: str, *, disk=None):
     return dict(values=settings_form_from_draft(disk.draft), issues=tuple(issues),
                 csrf_token=csrf_token, config_path=disk.config_path,
                 journal_path=disk.journal_path, journal_metadata=metadata,
-                list_text=snapshot.contents,
+                list_text=list_text,
                 saved_workspace=None if any(i.source == SettingsIssueSource.MONITOR_CONFIG for i in disk.issues)
                 else (disk.config_path.parent / disk.draft.output_dir).absolute(),
                 covers={j.key: cover_details(disk.journal_path, j.key)
@@ -80,13 +85,23 @@ def install_settings_api(app, config_path, csrf_token, *, reset_preview):
     install_credential_api(app, csrf_token)
 
     @app.get("/api/ui-next/settings")
-    def get_settings():
+    def get_settings(accepted: bool = False):
         with app.state.settings_write_lock:
-            disk = load_settings(config_path)
-        state = settings_state(config_path, csrf_token, disk=disk)
-        state['logging'] = logging_state(app)
-        state["cover_search"] = app.state.journal_cover_search.state()
+            configuration = app.state.workspace_tasks.accepted if accepted else None
+            disk = accepted_settings(configuration) if configuration else load_settings(config_path, read_only=accepted)
+            maintenance = settings_input_active(app)
+        state = settings_state(config_path, csrf_token, disk=disk, accepted=accepted)
+        state.update(logging=logging_state(app), maintenance=maintenance)
+        if not accepted:
+            state['cover_search'] = app.state.journal_cover_search.state()
         return json_response(state)
+
+    @app.get('/settings/covers/{journal_key}/detail')
+    def saved_cover_detail(journal_key: str):
+        accepted = app.state.workspace_tasks.accepted
+        if accepted is None or not any(journal.key == journal_key for journal in accepted.browser.journals):
+            return settings_error('Saved Journal is unavailable.', 404)
+        return json_response({'cover': cover_details(accepted.config.venue_whitelist, journal_key)})
 
     @app.get('/api/ui-next/browser-services')
     def browser_services():
@@ -283,6 +298,7 @@ def install_credential_api(app, csrf_token):
 
     def commit(body):
         effects = {}
+        attempted = False
         bridge, host = app.state.electron_bridge, app.state.workspace_tasks
         try:
             try:
@@ -311,9 +327,16 @@ def install_credential_api(app, csrf_token):
                         previous.verify(authentication=True, workspace=False)
                     prepare_authentication_change(app, effects)
                 drain_settings_effects(app, effects)
+                attempted = True
                 result = bridge.execute('cas_credentials', {**payload, 'authentication_paused': True}).result()
             finally:
-                settle_settings_effects(app, effects)
+                try:
+                    settle_settings_effects(app, effects)
+                finally:
+                    if attempted:
+                        # Actual mutation results, including ambiguous native failures,
+                        # ask the renderer to confirm availability through existing IPC.
+                        app.state.business_changes.publish('credentials')
             reply = {key: result[key] for key in ('ok', 'error', 'configured', 'username', 'revision') if key in result}
             if effects.get('warnings'):
                 reply['message'] = ' '.join(effects['warnings'])

@@ -168,7 +168,7 @@ class DiagnosticStore:
 
     def __init__(self, config_path, *, root=None, runtime_id=None, max_file_bytes=1024 * 1024,
                  max_files=4, max_history=200, max_history_bytes=1024 * 1024,
-                 max_export_bytes=4 * 1024 * 1024, level='info'):
+                 max_export_bytes=4 * 1024 * 1024, level='info', on_change=None):
         self.config_path = Path(config_path).resolve()
         self.scope_id = hashlib.sha256(str(self.config_path).encode()).hexdigest()
         supplied_runtime = runtime_id or os.environ.get('ALLFOLD_RUNTIME_ID')
@@ -193,13 +193,28 @@ class DiagnosticStore:
                            'evicted_history': 0, 'invalid_records': 0, 'history_recovered': False,
                            'metadata_missing': False}
         self._reset_nonce = None
+        self._native_lock = threading.Lock()
         self._native_integrity = {'available': False, 'incomplete': True, 'status_known': False}
+        self._on_change = on_change
         try:
             self._initialize()
             self._recover()
         except (OSError, ValueError, DiagnosticRefused):
             self._failure()
         self.event('app_started')
+
+    def _history_changed(self):
+        if self._on_change is not None:
+            self._on_change()
+
+    @contextmanager
+    def _visible_integrity(self):
+        before = self._integrity.copy()
+        try:
+            yield
+        finally:
+            if self._integrity != before:
+                self._history_changed()
 
     def _failure(self):
         self._integrity['write_failed'] = True
@@ -428,7 +443,9 @@ class DiagnosticStore:
             if len(self._records) > self.max_history:
                 self._integrity['evicted_history'] += len(self._records) - self.max_history
             self.event('workflow_started', record)
-            return self._save()
+            saved = self._save()
+            self._history_changed()
+            return saved
 
     def finish(self, task_id, outcome, *, statistics=None, diagnostic=None, details=None):
         with self._lock:
@@ -440,7 +457,9 @@ class DiagnosticStore:
             if normalized:
                 record['diagnostic'] = normalized
             self.event('workflow_finished', {**record, **(normalized or {}), 'counts': record['statistics']})
-            return self._save()
+            saved = self._save()
+            self._history_changed()
+            return saved
 
     def record_pdf_source(self, details):
         """Bounded process observations; Download never waits for diagnostic I/O."""
@@ -454,7 +473,7 @@ class DiagnosticStore:
         return True
 
     def event(self, event, details=None, *, level='info'):
-        with self._lock:
+        with self._lock, self._visible_integrity():
             value = dict(details) if isinstance(details, dict) else {}
             value.update(schema_version=1, time=_now(), source='python', scope_id=self.scope_id,
                          runtime_id=self.runtime_id, event=event, level=level)
@@ -528,10 +547,12 @@ class DiagnosticStore:
         with self._lock:
             self._generation += 1
             self.event('workspace_reset', {'generation': self._generation})
-            return self._save()
+            saved = self._save()
+            self._history_changed()
+            return saved
 
     def export(self, task_id=None):
-        with self._lock:
+        with self._lock, self._visible_integrity():
             exported_at = _now()
             export_time = datetime.fromisoformat(exported_at.replace('Z', '+00:00'))
             range_start = export_time - timedelta(days=7)
@@ -709,7 +730,7 @@ class DiagnosticStore:
 
     def reset(self, expected):
         """Delete only identity-verified owned files; all attempts consume the preview."""
-        with self._lock:
+        with self._lock, self._visible_integrity():
             plan, self._reset_nonce = self._reset_nonce, None
             if plan is None or expected != plan:
                 raise DiagnosticRefused('Logs confirmation is stale or already used')
@@ -738,6 +759,7 @@ class DiagnosticStore:
                     'evicted_history': 0, 'invalid_records': 0, 'history_recovered': False,
                            'metadata_missing': False}
                 success = self._save()
+                self._history_changed()
                 return dict(success=success, partial=not success and deleted > 0,
                             deleted=deleted, failed=0 if success else 1)
 
@@ -746,11 +768,13 @@ class DiagnosticStore:
         with self._lock:
             self.level = effective_log_level(saved).lower().replace('warning', 'warn')
 
-    def native_status(self, status):
+    def native_status(self, status, *, from_disk=False):
         """Bridge-reported sink health is evidence only, never a business result."""
         if not isinstance(status, dict):
             return
-        with self._lock:
+        # Logs Reset can hold the History lock while waiting for Electron.
+        # The receive loop must be able to ingest status and then its result.
+        with self._native_lock:
             safe = {'status_known': True}
             for key in ('available', 'incomplete'):
                 if type(status.get(key)) is bool:
@@ -759,7 +783,16 @@ class DiagnosticStore:
                 value = status.get(key)
                 if type(value) is int and 0 <= value <= 2147483647:
                     safe[key] = value
-            self._native_integrity.update(safe)
+            known = self._native_integrity
+            if from_disk and known['status_known']:
+                # Disk may lag a live error or an in-progress native write.
+                for key in ('incomplete', 'write_failures', 'rotations', 'omitted'):
+                    if key in safe and key in known:
+                        safe[key] = max(known[key], safe[key])
+            updated = {**known, **safe}
+            if updated != known:
+                self._native_integrity = updated
+                self._history_changed()
 
     def _read_native_status(self):
         try:
@@ -769,13 +802,7 @@ class DiagnosticStore:
             finally:
                 os.close(directory)
             if isinstance(status, dict):
-                # Missing or unwritable disk health never clears a live failure.
-                known = self._native_integrity
-                merged = dict(status)
-                for key in ('incomplete', 'write_failures', 'rotations', 'omitted'):
-                    if known.get('status_known') and key in known and key in merged and type(known[key]) is type(merged[key]):
-                        merged[key] = max(known[key], merged[key])
-                self.native_status(merged)
+                self.native_status(status, from_disk=True)
         except FileNotFoundError:
             pass
         except (OSError, ValueError, DiagnosticRefused):

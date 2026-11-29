@@ -1,0 +1,135 @@
+'use strict';
+const {readFileSync}=require('node:fs');
+const vm=require('node:vm');
+const assert=require('node:assert/strict');
+const {test}=require('node:test');
+
+const source=readFileSync(new URL('../../frontend/ui/business-state.js','file://'+__filename),'utf8');
+const flush=()=>new Promise(resolve=>setImmediate(resolve));
+
+function page() {
+  const window=new EventTarget(), requests=[], timers=new Map(), sockets=[];
+  window.location={href:'http://127.0.0.1:18767/'};
+  class Socket extends EventTarget {
+    constructor(url){super();this.url=url.href;this.outbound=[];sockets.push(this);}
+    send(text){this.outbound.push(JSON.parse(text));}
+    close(){this.closed=true;this.dispatchEvent(new Event('close'));}
+    frame(value){this.dispatchEvent(new MessageEvent('message',{data:JSON.stringify(value)}));}
+    ready(stream='first',context=0,sequence=0){
+      this.dispatchEvent(new Event('open'));this.frame({type:'ready',stream,context,sequence});
+    }
+    changed(sequence,changes,context=0,stream='first'){
+      this.frame({type:'changed',stream,context,sequence,changes});
+    }
+  }
+  let id=0;
+  const uiNext={request(path,body,options){
+    if(path==='/api/business/bootstrap')return Promise.resolve({token:'ui-token'});
+    assert.equal(body,undefined,'subscription cannot replay a command');
+    return new Promise((resolve,reject)=>requests.push({path,options,resolve,reject}));
+  }};
+  vm.runInNewContext(source,{window,uiNext,WebSocket:Socket,URL,Event,CustomEvent,AbortController,queueMicrotask,
+    setTimeout(callback,delay){timers.set(++id,{callback,delay});return id;},
+    clearTimeout(id){timers.delete(id);}});
+  const state=window.businessState;
+  const next=path=>{
+    const index=requests.findIndex(request=>request.path===path);
+    assert.notEqual(index,-1,'expected read of '+path);
+    return requests.splice(index,1)[0];
+  };
+  const onlyTimer=()=>{
+    assert.equal(timers.size,1);
+    const [[id,timer]]=timers;
+    timers.delete(id);timer.callback();return timer.delay;
+  };
+  function lifecycle(name,persisted) {
+    const event=new Event(name);
+    Object.defineProperty(event,'persisted',{value:persisted});
+    window.dispatchEvent(event);
+  }
+  return {state,requests,sockets,next,onlyTimer,lifecycle,uiNext,timers};
+}
+
+test('one authenticated boundary shares Run reads, coalesces changes, and keeps domains independent',async()=>{
+  const fixture=page(),{state,requests,sockets,next}=fixture;
+  const run=[], settingsRun=[], login=[];
+  state.watch('run',value=>run.push(value));
+  state.watch('run',value=>settingsRun.push(value));
+  state.watch('login',value=>login.push(value));
+  await flush();
+  assert.equal(sockets.length,1);
+  assert.equal(sockets[0].url,'ws://127.0.0.1:18767/api/business/ws');
+  assert.deepEqual(requests,[]);
+  const socket=sockets[0];socket.ready();
+  assert.deepEqual(socket.outbound,[{type:'auth',token:'ui-token'}]);
+  await flush();
+  const oldRun=next('/api/ui-next/run'),firstLogin=next('/api/login/state');
+  for(let sequence=10;sequence<110;sequence+=3)socket.changed(sequence,[{domain:'run'}]);
+  firstLogin.resolve('prepared');
+  oldRun.resolve('initial-run');
+  await flush();
+  assert.deepEqual(run,['initial-run']);
+  assert.deepEqual(login,['prepared']);
+  next('/api/ui-next/run').resolve('current-run');
+  await flush();
+  assert.deepEqual(run,['initial-run','current-run']);
+  assert.deepEqual(settingsRun,run);
+  state.watch('run',value=>assert.equal(value,'current-run'))();
+  socket.changed(12,[{domain:'run'}]);
+  await flush();
+  assert.deepEqual(requests,[]);
+  fixture.lifecycle('pagehide',false);
+  assert.equal(fixture.timers.size,0);
+});
+
+test('hidden history, late reads, context receipts, and reconnect catch up without commands',async()=>{
+  const fixture=page(),{state,requests,sockets,next}=fixture;
+  let visible=false;
+  const history=[], run=[], structural=[];
+  state.watch('run',value=>run.push(value));
+  state.watch('history',value=>history.push(value),{active:()=>visible});
+  state.onChange('workspace-structure',event=>structural.push(event.reason));
+  await flush();
+  sockets[0].ready();
+  await flush();
+  assert.equal(requests.length,1);
+  const oldRun=next('/api/ui-next/run');
+  sockets[0].changed(1,[{domain:'history'}]);
+  await flush();
+  assert.equal(requests.length,0);
+  visible=true;
+  state.activate('history');
+  await flush();
+  const oldHistory=next('/api/history');
+  assert.equal(state.observeContext('first.1'),true);
+  assert.equal(oldRun.options.signal.aborted,true);
+  await flush();
+  const newRun=next('/api/ui-next/run'),newHistory=next('/api/history');
+  sockets[0].frame({type:'resync',reason:'context',stream:'first',context:1,sequence:3});
+  oldRun.resolve('old workspace');oldHistory.resolve('old history');
+  newRun.resolve('new workspace');newHistory.resolve('new history');
+  await flush();
+  assert.deepEqual(run,[null,'new workspace']);
+  assert.deepEqual(history,[null,'new history']);
+  assert.deepEqual(structural,['context']);
+  sockets[0].close();
+  assert.equal(fixture.onlyTimer(),250);
+  await flush();
+  assert.equal(sockets.length,2);
+  sockets[0].changed(10000,[{domain:'run'}],1);
+  sockets[1].ready('restarted',0);
+  await flush();
+  next('/api/ui-next/run').resolve('offline completion');
+  next('/api/history').resolve('recovered history');
+  await flush();
+  assert.equal(run.at(-1),'offline completion');
+  assert.equal(history.at(-1),'recovered history');
+  assert.deepEqual(structural,['context','reconnect']);
+  assert.deepEqual(requests,[]);
+  fixture.lifecycle('pagehide',true);
+  assert.equal(sockets[1].closed,true);
+  fixture.lifecycle('pageshow',true);
+  await flush();
+  assert.equal(sockets.length,3);
+  fixture.lifecycle('pagehide',false);
+});
