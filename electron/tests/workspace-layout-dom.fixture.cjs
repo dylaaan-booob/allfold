@@ -80,7 +80,7 @@ const carsiResources=[
 ];
 let gokbUnavailable=false,holdGokbResponse,holdServiceAutosave;
 const collectionRetries=[],fieldWrites=[],bodyActions=[],paperQueries=[];
-let holdFieldResponse,holdPaperBatchResponse,localRefreshFailure=false,retryAccessAvailable=false,failCoverDetailOnce=false;
+let holdFieldResponse,holdFieldRead,holdPaperBatchResponse,localRefreshFailure=false,retryAccessAvailable=false,failCoverDetailOnce=false;
 const server=http.createServer((req,res)=>{
   const url=new URL(req.url,'http://fixture'),route=url.pathname;
   if(route.startsWith('/api/'))apiRequests.push(route);
@@ -177,7 +177,12 @@ const server=http.createServer((req,res)=>{
       revision:JSON.stringify([item.abstract,item.authors,item.publication_date]),
       abstract:item.abstract,authors:item.authors,publication_date:item.publication_date});
     const send=value=>{res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(value));};
-    if(field[2]==='fields'){send(fields());return;}
+    if(field[2]==='fields'){
+      const value=fields();
+      if(holdFieldRead){const hold=holdFieldRead;holdFieldRead=null;hold(()=>send(value));}
+      else send(value);
+      return;
+    }
     let text='';req.on('data',chunk=>{text+=chunk;});req.on('end',()=>{
       const body=JSON.parse(text),valid=body.revision===fields().revision;
       fieldWrites.push({id:item.id,action:field[2],valid,body});
@@ -678,9 +683,14 @@ app.whenReady().then(async()=>{
     records[0].papers[0].publication_date=originalInputDate;records[0].papers[0].revision++;workspace.revision++;
     await js('window.uiWorkspace.refresh()');
     await ready("!document.getElementById('paper-abstract-input').disabled");
+    const reconnectFields=new Promise(resolve=>{holdFieldRead=resolve;});
     businessSocket.disconnect();
     await ready("!businessState.connected()");
-    await ready("businessState.connected() && !document.getElementById('paper-abstract-input').disabled");
+    const releaseFieldRead=await reconnectFields;
+    try{
+      businessSocket.overflow();
+      await ready("businessState.connected() && !document.getElementById('paper-abstract-input').disabled");
+    }finally{releaseFieldRead();}
     await js(`(()=>{document.getElementById('paper-abstract-input').click();const input=document.getElementById('paper-input-text');input.value='Unsubmitted WF08 draft';input.dispatchEvent(new Event('input'));window.wf08Draft=input;})()`);
     businessSocket.disconnect();
     await ready("!businessState.connected()");

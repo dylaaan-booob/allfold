@@ -55,6 +55,10 @@ function attachBusinessSocket(server,token='fixture') {
         changes:domains.map(value=>typeof value==='string'?{domain:value}:value)};
       for(const [socket,ready] of sockets)if(ready)send(socket,frame);
     },
+    overflow() {
+      const frame={type:'resync',reason:'overflow',stream,context:0,sequence:++sequence};
+      for(const [socket,ready] of sockets)if(ready)send(socket,frame);
+    },
     connections:()=>connections,
     disconnect() {for(const socket of sockets.keys())socket.destroy();},
   };

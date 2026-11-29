@@ -145,3 +145,23 @@ test('a Service readiness change reads only the Papers that depend on that Servi
   const batch=calls.shift();assert.deepEqual(batch.ids,['b']);batch.resolve('eligible');
   await page.updates.drain();assert.equal(calls.length,0);
 });
+
+test('a final hint received during a failing batch triggers bounded recovery',async()=>{
+  const page=renderer(),{calls,timers}=page;await page.initialized();page.notify('paper',['a']);await flush();
+  const first=calls.shift();page.notify('paper',['b']);first.reject(new Error('temporarily unavailable'));
+  await flush();assert.equal(timers.size,1);
+  page.wakeRecovery();await flush();const next=calls.shift();
+  assert.deepEqual(next.ids,['b','a']);next.resolve('confirmed');await page.updates.drain();
+  assert.equal(timers.size,0);
+});
+
+test('Run confirmation waits for a replacement snapshot already running after overflow',async()=>{
+  const page=renderer(),{calls,applied}=page;await page.initialized();page.notify('paper',['a']);await flush();
+  const first=calls.shift();let confirmed=false;
+  const handoff=page.updates.drain().then(()=>{confirmed=true;});
+  page.notify('workspace-structure',[],'overflow');await flush();
+  const replacement=calls.shift();assert.equal(replacement.full,true);
+  assert.equal(first.signal.aborted,true);first.resolve('obsolete');
+  await flush();assert.equal(confirmed,false);assert.deepEqual(applied,[]);
+  replacement.resolve('library');await handoff;assert.equal(confirmed,true);
+});

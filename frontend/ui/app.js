@@ -1423,8 +1423,8 @@ function updatePaperSave() {
   $('paper-dialog-save').disabled=paperTools.pending || !target?.admission.workspace || !target.metadata_present ||
     target.excluded || !$('paper-input-text').value.trim();
 }
-window.addEventListener('business-connection',event=>{
-  if(!event.detail.connected || !paperTools.paperId)return;
+window.businessState.onChange('workspace-structure',({reason})=>{
+  if(reason==='change' || !paperTools.paperId)return;
   if(paperTools.loading){
     paperTools.generation++;paperTools.loading=false;
   }

@@ -39,6 +39,7 @@ window.createPaperUpdates = ({sync, apply, report}) => {
   }
 
   function scheduleChange() {
+    if (active) active.changed = true;
     if (!failure) {schedule();return;}
     if (!enabled || !business.connected() || recoveryTimer !== undefined) return;
     // A new invalidation can recover a failed read without a focus change.
@@ -139,6 +140,7 @@ window.createPaperUpdates = ({sync, apply, report}) => {
     }).catch(error => {
       if (request.controller.signal.aborted) return;
       failure = error;
+      if (request.changed) scheduleChange();
       if (!error.stale) report(error);
       throw error;
     }).finally(() => {
@@ -233,8 +235,8 @@ window.createPaperUpdates = ({sync, apply, report}) => {
       await drive();
       // Confirm hints that arrived during the already active read. More changes
       // remain subscribed and do not hold the foreground Run open.
-      if (hasWork()) await drive();
-      if (!business.connected() || full) throw new Error('Paper 更新等待 Workspace 重新同步。');
+      if (active || hasWork()) await drive();
+      if (!business.connected() || full || active?.syncing) throw new Error('Paper 更新等待 Workspace 重新同步。');
     },
   };
 };
