@@ -14,6 +14,7 @@ import yaml
 
 from allfold.application.browser_services import BrowserServiceSnapshot, service_access
 from allfold.application.collection_runtime import WorkspaceRegistry
+from allfold.application.paper_task_state import PaperAdmission
 from allfold.application.task_authority import TaskAuthority
 from allfold.application.task_clients import IndependentClientFactory, new_provider_pacing
 from allfold.application.workspace_reset import workspace_target_identity
@@ -358,18 +359,22 @@ class WorkspaceTaskHost:
             self._foreground.add(owner)
         return owner
 
-    def read_papers(self, workspace, repository, *, paper_id=None):
+    def read_papers(self, config, repository, *, paper_id=None):
         """Read saved facts and observations at one Paper gate boundary."""
+        workspace = config.output_dir
         revision, papers = repository.snapshot(paper_id=paper_id)
         registry = self.peek()
         with registry.paper_gate() if registry else nullcontext():
             with self._lock:
                 accepted = self._accepted
-                if self._registry is not registry or accepted is not None and workspace != accepted.config.output_dir:
+                if self._registry is not registry or accepted is not None and accepted.config is not config:
                     raise StaleWriteError('Workspace changed while reading Paper state')
-                collection_open, download_open = self.admission_open(), self.admission_open(browser=True)
+                change = self._change
+                admission = PaperAdmission(self.admission_open(), self.admission_open(browser=True),
+                    change.services if change else frozenset(), bool(change and change.authentication),
+                    bool(change and change.all_access))
             if registry is None:
-                return revision, papers, collection_open, download_open, {}
+                return revision, papers, admission, {}
             # A stable SQLite revision avoids scanning the library under the
             # gate. If a commit intervened, read it again before capturing work.
             if repository.revision != revision:
@@ -377,9 +382,9 @@ class WorkspaceTaskHost:
             snapshot = (registry.paper_states(repository.library_identity, papers)
                         if registry.workspace == workspace else None)
             if snapshot is None:
-                return revision, papers, False, False, {}
+                return revision, papers, PaperAdmission(False, False), {}
             stopped, states = snapshot
-            return revision, papers, collection_open and not stopped, download_open and not stopped, states
+            return revision, papers, PaperAdmission(False, False) if stopped else admission, states
 
     @contextmanager
     def local_operation(self, paper, *, destructive=False):

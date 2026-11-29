@@ -5,6 +5,15 @@ from typing import Literal
 
 
 @dataclass(frozen=True)
+class PaperAdmission:
+    workspace_open: bool
+    browser_open: bool
+    changing_services: frozenset[str] = frozenset()
+    authentication_changing: bool = False
+    all_access_changing: bool = False
+
+
+@dataclass(frozen=True)
 class PaperOccupancy:
     collection: bool = False
     download: bool = False

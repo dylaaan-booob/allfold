@@ -136,7 +136,10 @@ def test_late_progress_cannot_update_a_replacement_run(tmp_path, monkeypatch):
 
 
 def test_run_releases_its_slot_before_a_delayed_history_observer(tmp_path, monkeypatch):
+    from allfold.application.workspace_tasks import WorkspaceTaskHost
+
     path, _, _, _ = current_mapping_document(tmp_path)
+    running, finish_run = threading.Event(), threading.Event()
     observing, release_observer, observed = threading.Event(), threading.Event(), threading.Event()
 
     class History:
@@ -150,17 +153,36 @@ def test_run_releases_its_slot_before_a_delayed_history_observer(tmp_path, monke
                 observed.set()
                 raise OSError('Isolated diagnostic sink failure')
 
-    monkeypatch.setattr('allfold.application.coordinators.run_coordinator.run_integrated', lambda *a, **k: None)
+    def monitor(*args, **kwargs):
+        running.set()
+        assert finish_run.wait(5)
+
+    monkeypatch.setattr('allfold.application.coordinators.run_coordinator.run_integrated', monitor)
     slot = threading.Lock()
-    run = RunCoordinator(path, diagnostics=History(), run_slot=slot)
+    host = WorkspaceTaskHost(path)
+    run = RunCoordinator(path, diagnostics=History(), run_slot=slot, workspace_tasks=host)
     run.start()
     try:
-        assert observing.wait(2)
+        assert running.wait(2)
+        change = host.begin_change(whole=True)
+        with ThreadPoolExecutor() as pool:
+            drain = pool.submit(host.drain_change, change)
+            try:
+                finish_run.set()
+                assert observing.wait(2)
+                drain.result(timeout=2)
+            except BaseException:
+                release_observer.set()
+                raise
+        host.finish_change(change)
         first = run.snapshot()
         assert first.resources_released and not slot.locked() and not observed.is_set()
         assert run.start().outcome.value == 'STARTED'
         assert run.snapshot().task_id != first.task_id
     finally:
+        finish_run.set()
         release_observer.set()
         run.join()
+        host.shutdown()
+        host.join()
     assert observed.wait(2)

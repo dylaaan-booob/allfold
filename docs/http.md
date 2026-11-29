@@ -325,7 +325,8 @@ A new attempt checks the original qualification without abstract generation.
 `body/cancel` requires the exact task ID and attempt.
 
 In the Paper response, `download.attempt` and the generation fields in
-`download.qualification` supply the command qualification. `download.status`
+`download.qualification` supply the command qualification. An unavailable
+Download without a local body has a null qualification. `download.status`
 reports the saved or known ended result. `download.active`, `cleaning_up`
 and byte progress report only the matching live owner.
 Progress itself does not create an entire-library revision or expose output

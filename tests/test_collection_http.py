@@ -39,6 +39,43 @@ def test_reading_a_failed_collection_does_not_construct_its_retry_plan(tmp_path,
         assert 'private configuration detail' not in response.text
 
 
+def test_retry_during_scoped_maintenance_blocks_only_a_pending_document_with_that_service(tmp_path):
+    from dataclasses import replace
+    from allfold.config import AccessService
+    from allfold.persistence.user_state import compare_write_user_state, load_user_state
+
+    config, _, paper = create_paper(tmp_path)
+    saved = load_user_state(config)
+    service = AccessService.create('Existing provider', 'https://service.example/')
+    journal, = saved.state.journals
+    compare_write_user_state(config, replace(saved.state, access_services=(service,),
+        journals=(journal.model_copy(update={'access_service_id': service.id}),)), saved.revision)
+    app = create_app(config, electron_bridge=OfflineBridge(), diagnostics_root=tmp_path / 'logs')
+
+    with TestClient(app, base_url='http://localhost') as client:
+        host = app.state.workspace_tasks
+        registry = host.current()
+        requested = registry.submit(direct_ids=ExternalIds(doi='10.5555/decision'), metadata=paper.metadata,
+            branches=(BranchSpec('document'), BranchSpec('necessary-api', skip_reason='fixture'))).future.result(3)
+        independent = registry.submit(direct_ids=ExternalIds(doi='10.5555/api-only'), metadata=paper.metadata,
+            branches=(BranchSpec('document', skip_reason='fixture'), BranchSpec('necessary-api'))).future.result(3)
+        assert {requested.collection_status, independent.collection_status} == {'failed'}
+
+        def papers():
+            data = client.get('/api/ui-next/workspace').json()
+            return {item['id']: item for group in data['subjects'] for journal in group['journals'] for item in journal['papers']}
+
+        change = host.begin_change(services=(service.id,))
+        try:
+            projected = papers()
+            assert not projected[str(requested.id)]['collection']['retry_available']
+            assert projected[str(independent.id)]['collection']['retry_available']
+            host.drain_change(change)
+        finally:
+            host.finish_change(change)
+        assert papers()[str(requested.id)]['collection']['retry_available']
+
+
 @pytest.mark.parametrize('edit', ['notes', 'abstract', 'body', 'abstract-clear-during'])
 def test_retry_projection_and_http_retain_original_qualification_after_unrelated_edits(tmp_path, monkeypatch, edit):
     config, workspace, paper = create_paper(tmp_path)

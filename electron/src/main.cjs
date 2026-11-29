@@ -58,9 +58,15 @@ function drainDisconnectedPython() {
   // Socket loss may happen after an orderly quit has already sent shutdown.
   // A completed request may have left a workflow's results page on loan.
   disconnectedDrain ??= waitForOperations().then(async()=>{
-    await browser?.close();
+    try {await browser?.close();}
+    catch(error) {
+      log('error','native_drain_failed',{code:errorCode(error)});
+      dialog.showErrorBox('Allfold','未能确认 Browser 资源已释放，退出未完成。');
+      return false;
+    }
     if(python && python.exitCode===null && python.signalCode===null)python.kill('SIGUSR1');
     else {readyToExit=true;app.quit();}
+    return true;
   });
   return disconnectedDrain;
 }

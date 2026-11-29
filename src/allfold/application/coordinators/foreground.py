@@ -27,6 +27,7 @@ class _Execution:
     release_resources: object
     started_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     stop: Event = field(default_factory=Event)
+    settled: Event = field(default_factory=Event)
     finished_at: datetime | None = None
     released: bool = False
     notified: bool = False
@@ -76,7 +77,7 @@ class ForegroundExecution:
             worker = Thread(target=execute, name=name)
             if host is not None:
                 task.registration = host.register_foreground(inputs, **scope,
-                    request_cancel=task.stop.set, cancel=lambda: self.cancel(task.task_id), wait=task.join)
+                    request_cancel=task.stop.set, cancel=lambda: self.cancel(task.task_id), wait=task.settled.wait)
             task.worker = worker
             worker.start()
         except BaseException:
@@ -93,14 +94,17 @@ class ForegroundExecution:
             if task.finished_at is not None:
                 return
             task.finished_at = datetime.now(timezone.utc)
-        if task.release_resources is not None and not task.release_resources(task):
-            return
-        with self._mutex:
-            if task.registration is not None:
-                task.registration.release()
-                task.registration = None
-            task.cancel_native = task.release_resources = None
-            task.released = True
+        try:
+            if task.release_resources is not None and not task.release_resources(task):
+                return
+            with self._mutex:
+                if task.registration is not None:
+                    task.registration.release()
+                    task.registration = None
+                task.cancel_native = task.release_resources = None
+                task.released = True
+        finally:
+            task.settled.set()
 
     def cancel(self, task_id):
         with self._mutex:

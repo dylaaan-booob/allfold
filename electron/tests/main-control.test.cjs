@@ -181,6 +181,16 @@ test('disconnect confirms native drain only after closing pages retained between
   assert.deepEqual(signals,['SIGUSR1']);
 });
 
+test('disconnect reports unconfirmed browser close without acknowledging native drain',async()=>{
+  const f=fixture(),alerts=[],signals=[];
+  f.context.python={exitCode:null,signalCode:null,kill:signal=>signals.push(signal)};
+  f.context.dialog={showErrorBox:(_title,message)=>alerts.push(message)};
+  f.context.browser.close=async()=>{throw Error('fixture page remains active');};
+  assert.equal(await f.context.drainDisconnectedPython(),false);
+  assert.deepEqual(signals,[]);
+  assert.equal(alerts.length,1);
+});
+
 test('scoped access cleanup and old workflow release dispatch without creating a Browser task',async()=>{
   const f=fixture(),calls=[];
   f.context.browser.invalidateAccess=async data=>{calls.push(['invalidate',data.scope_id]);return {closed:1};};
