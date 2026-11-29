@@ -405,24 +405,30 @@ def collect_necessary_metadata(context, *, records=(), facts=(), required=(), pr
         if any((item.namespace, item.identifier) not in linked for item in group):
             raise IdentityMismatch('Necessary target lacks a verified Paper identity or relation')
         values, settlement = {}, LookupSettlement()
+        cancel_event = None
+
+        def update_settlement(results):
+            for identifier, value in results.items():
+                if not isinstance(value, (Cancelled, ContentChangedError)) or identifier not in values:
+                    values[identifier] = value
+
         try:
             with context.provider_operation(first.provider) as (client, cancel_event):
                 if hasattr(client, 'begin_completion'):
                     client.begin_completion()
                 values.update(settlement.capture(client,
-                    lambda: _lookup_group(client, group, cancel_event, context.guard), values.update))
+                    lambda: _lookup_group(client, group, cancel_event, context.guard), update_settlement))
                 settlement.settle(cancel_event)
         except (ValueError, OSError, RuntimeError, TypeError, AttributeError) as error:
-            # Access belongs to this Provider's original subwork. Other sources
-            # and already-emitted increments keep their independent authority.
             for request in group:
-                if isinstance(error, ContentChangedError):
-                    values[request.identifier] = error
-                else:
-                    values.setdefault(request.identifier, error)
+                values.setdefault(request.identifier, error)
         for request in group:
             context.guard()
-            absorb(request, values[request.identifier])
+            value = values[request.identifier]
+            if (isinstance(value, Cancelled) and cancel_event is not None
+                    and cancel_event is not context.cancel_event and cancel_event.is_set()):
+                value = ContentChangedError('Captured Provider operation was stopped')
+            absorb(request, value)
 
     current = context.read_paper()
     # Include latest independent proof increments without recapturing write

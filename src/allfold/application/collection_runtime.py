@@ -25,7 +25,7 @@ from allfold.persistence.library_database import DATABASE_NAME
 from allfold.persistence.paper_repository import (
     CollectionToken, InvalidPaperState, LibraryError, MetadataDelta, PaperRepository, StaleWriteError,
 )
-from allfold.providers.integrated import PROVIDERS
+from allfold.providers.integrated import Cancelled, PROVIDERS
 
 
 _INHERIT_SERVICE = object()
@@ -1133,16 +1133,16 @@ class WorkspaceRegistry:
                 self._guard_provider(operation)
             with self._clients(child, operation=operation) as clients:
                 yield clients.provider(name), operation.cancel_event
+        except Cancelled as error:
+            self._guard(child)
+            if operation.cancel_event.is_set():
+                raise ContentChangedError('Captured Provider operation was stopped') from error
+            raise
         finally:
-            try:
-                with self._gate:
-                    if child.provider_operation is operation:
-                        try:
-                            self._guard_provider(operation)
-                        finally:
-                            child.provider_operation = None
-            finally:
-                operation.future.set_result(None)
+            with self._gate:
+                if child.provider_operation is operation:
+                    child.provider_operation = None
+            operation.future.set_result(None)
 
     def _settled(self, handle, done):
         paper, failure = None, None
@@ -1280,8 +1280,8 @@ class WorkspaceRegistry:
                 if reservation not in targets and reservation.access_operation is not None and affected(reservation.access_operation))
             for task in self._tasks.values():
                 children = tuple(child for child in task.branch_tasks if child.branch.skip_reason is None
-                                 and affected(child) and not child.future.done() and not child.access_complete())
-                if children and len(children) == len(task.branch_tasks):
+                    and affected(child) and (child.cleanup_failed or not child.future.done() and not child.access_complete()))
+                if children and len(children) == len(task.branch_tasks) and all(not child.cleanup_failed for child in children):
                     targets.append(task)
                 else:
                     targets.extend(children)

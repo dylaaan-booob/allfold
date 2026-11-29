@@ -162,10 +162,12 @@ class _RunProvider:
         self._stop.set()
         with self._condition:
             self._condition.wait_for(lambda: not self._running)
-            self._resources.close()
-            if self._owner is not None:
-                self._owner.release()
-                self._owner = None
+            try:
+                self._resources.close()
+            finally:
+                if self._owner is not None:
+                    self._owner.release()
+                    self._owner = None
 
 
 class _WorkQueue:

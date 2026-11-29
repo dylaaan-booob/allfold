@@ -585,6 +585,46 @@ def test_completed_document_access_commits_without_renewing_revoked_service(tmp_
         host.join()
 
 
+def test_service_change_refuses_completed_branch_with_unconfirmed_native_release(tmp_path):
+    from allfold.application.workspace_tasks import WorkspaceTaskHost
+    from safety_config_helpers import current_mapping_document
+
+    config, _, _, service = current_mapping_document(tmp_path)
+    workspace(tmp_path)
+    bridge, lock = NativeBridge(), BrowserTaskLock()
+    host = WorkspaceTaskHost(config, bridge=bridge, browser_lock=lock)
+    registry = host.current()
+    release_api = Event()
+
+    def native(context):
+        context.execute_native('extract_paper_metadata', {}, final_access=True).result()
+
+    try:
+        task = submit(registry, 'unclosed-access', [BranchSpec('document', native, service_id=service.id, browser=True),
+            BranchSpec('api', lambda _: release_api.wait(3) and None)])
+        branch = task.branch_tasks[0]
+        assert bridge.started.wait(2)
+        bridge.operation.set_result({'outcome': 'retrieved', 'resource_closed': False})
+        with pytest.raises(RuntimeError, match='settlement is unconfirmed'):
+            branch.future.result(2)
+        assert lock.owners and not task.future.done()
+        change = host.begin_change(services=(service.id,))
+        try:
+            assert change.targets == (branch,)
+            with pytest.raises(RuntimeError, match='unconfirmed|could not be settled'):
+                host.drain_change(change)
+            assert not change.drained and lock.owners
+        finally:
+            host.finish_change(change)
+    finally:
+        if not bridge.operation.done():
+            bridge.operation.set_result({'outcome': 'cancelled'})
+        release_api.set()
+        host.shutdown()
+        with pytest.raises(RuntimeError, match='could not be settled'):
+            host.join()
+
+
 def test_parent_deadline_cancels_exact_native_task_but_waits_actual_request_terminal(tmp_path):
     path = workspace(tmp_path)
     bridge, lock = NativeBridge(), BrowserTaskLock()

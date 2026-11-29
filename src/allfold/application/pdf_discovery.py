@@ -12,6 +12,7 @@ import time
 
 from allfold.application.browser_services import browser_workspace_identity
 from allfold.application.dynamic_dispatch import SettledFuture
+from allfold.integrations.openalex_credentials import OpenAlexCredentialError
 from allfold.pdf_discovery import DiscoveryResult, PdfDiscovery, PdfSourceReadError, SUPPORTED_PDF_TARGET_TYPES
 from allfold.pdf_http import PdfDiscoveryIO
 from allfold.pdf_rules import PdfRuleInputs, PdfTarget
@@ -121,15 +122,13 @@ def query_captured_openalex(reservation, doi, http_options):
                     cancel_event=operation.cancel_event, request_guard=operation.guard,
                     deadline=operation.deadline, http_options=http_options,
                     openalex_key=authority.credential('openalex')))
-                raw = openalex.get_work_by_doi(doi)
-                operation.guard()
-                return raw
+                return openalex.get_work_by_doi(doi)
             finally:
                 try:
                     resources.close()
                 except BaseException as error:
                     registry.fail_reservation(reservation, phase='discovery-client-cleanup', error=error)
-    except (PaperAccessRevoked, Cancelled, InvalidPaperState):
+    except (PaperAccessRevoked, Cancelled, InvalidPaperState, OpenAlexCredentialError):
         registry._guard(reservation)
         raise PdfSourceReadError('Optional PDF Provider is unavailable', diagnostic='provider-unavailable') from None
 

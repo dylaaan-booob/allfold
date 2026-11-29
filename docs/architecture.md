@@ -136,6 +136,7 @@ Run is active, and its already captured input continues through collection
 handoff. `WorkspaceTaskHost` compares candidates with its accepted in-memory
 configuration, which is updated at settings writes, Reload and independent task
 admission. Settings queries project saved state without accepting changes.
+Journal resolution and draft validation finish before taking write admission.
 A validated change invalidates affected Service, Provider or authentication
 authorizations under short admission. Exact owners cancel and drain outside that
 boundary. Actual retained-Page destruction releases the matching Python handle.

@@ -40,7 +40,7 @@ from allfold.application.settings import (
     SettingsValidationResult,
     load_settings,
     plan_settings_deletions,
-    save_settings,
+    prepare_settings_save,
     validate_settings,
 )
 from allfold.application.workspace import WorkspaceSnapshot, load_workspace
@@ -59,9 +59,8 @@ from allfold.application.coordinators.run_coordinator import RunCoordinator
 from allfold.application.wos_discovery import WoSDiscoveryStage
 from allfold.web.settings_api import install_settings_api, settings_response, settings_error
 from allfold.web.settings_guard import (
-    ConfigurationBusy, accept_task_configuration, commit_user_state, drain_settings_effects, prepare_settings_effects,
-    record_settings_effects, settings_input_active, settings_revisions_current, settle_settings_effects,
-    verify_settings_target,
+    ConfigurationBusy, accept_task_configuration, commit_settings_plan, commit_user_state,
+    settings_revisions_current, settle_settings_effects,
 )
 from allfold.web.settings_form import (
     SettingsFormValues,
@@ -300,7 +299,7 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
                 result = app.state.login.start(resolved_config_path, manual_service_id=body.service_id,
                     service_ids=body.service_ids, inputs=app.state.workspace_tasks.capture_inputs(credentials=False))
             return JSONResponse(jsonable_encoder(result))
-        except (ValueError, OSError, RuntimeError) as error:
+        except (ValueError, OSError, RuntimeError, LibraryError) as error:
             return JSONResponse({"message": str(error)}, status_code=409)
 
     @app.post("/api/login/cancel")
@@ -679,10 +678,11 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
                 message="Reload discards unsaved Journals, Groups, Mapping, Monitor, Institution and workflow edits. Confirm explicitly.",
                 reload_guard=True)
         try:
-            await run_in_threadpool(accept_task_configuration, app)
+            warnings = await run_in_threadpool(accept_task_configuration, app, require_readable_credentials=True)
             saved = load_settings(resolved_config_path)
             return markdown_reply(request, settings_form_from_draft(saved.draft),
-                message="Reloaded saved User Data and monitor configuration. Prior unsaved edits discarded.",
+                message=" ".join(("Reloaded saved User Data and monitor configuration. Prior unsaved edits discarded.",
+                    *(warnings or ()))),
                 issues=saved.issues, saved=True)
         except (ValueError, RuntimeError, OSError, LibraryError) as error:
             return markdown_reply(request, values, message=f"Reload blocked: {error}", issues=issues)
@@ -700,121 +700,106 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
         return await run_in_threadpool(save_submitted_settings, request, form)
 
     def save_submitted_settings(request, form):
-        effects = {}
         try:
-            try:
-                return save_submitted_settings_locked(request, form, effects)
-            finally:
-                settle_settings_effects(app, effects)
+            return respond_to_save(request, form)
         except (ValueError, RuntimeError, OSError, LibraryError) as error:
             return settings_error(str(error), 409)
 
-    def save_submitted_settings_locked(request, form, effects):
-        with app.state.settings_write_lock:
-            values = settings_form_from_submission(form)
-            draft, form_issues = settings_draft_from_form(values)
-            if draft is None:
-                return settings_response(request,
-                    _settings_result_context(
-                        csrf_token=csrf_token,
-                        form_values=values,
-                        issues=form_issues,
-                        message="Settings were not saved.",
-                    ),
-                )
-
-            disk = load_settings(config_path)
-            if settings_input_active(app):
-                return JSONResponse({"saved": False, "outcome": "TASK_ACTIVE", "message": "Pending: affected work is still active or cleaning up; the draft is retained."})
-            plan = plan_settings_deletions(disk.draft, draft)
-            proof = hmac.new(deletion_key, repr((draft, plan)).encode("utf-8"), hashlib.sha256).hexdigest()
-            approved = (
-                plan.required
-                and str(form.get("confirm_settings_deletions", "")) == "yes"
-                and hmac.compare_digest(str(form.get("settings_deletion_proof", "")), proof)
-            )
-            # 确认仅由本进程签发，精确绑定全部草稿字段、真实删除目标及原始版本。
-            # 不保存草稿副本；变更草稿、服务成员或文件版本都需重新预览。
-            if plan.required and not approved and not disk.issues and (
-                draft.monitor_revision == disk.draft.monitor_revision
-                and draft.journal_revision == disk.draft.journal_revision
-            ) and validate_settings(config_path, draft).outcome is SettingsValidationOutcome.VALID:
-                return settings_response(request,
-                    _settings_result_context(
-                        csrf_token=csrf_token, form_values=values,
-                        deletion_plan=plan, deletion_proof=proof,
-                        message="Review the affected Services and Journals, then confirm this Save.",
-                    ),
-                )
-            approval = SettingsDeletionApproval(
-                draft.monitor_revision, draft.journal_revision,
-                tuple(service.id for service in plan.services),
-            ) if approved else None
-            if ((not plan.required or approved) and not disk.issues and settings_revisions_current(disk.draft, draft)
-                    and validate_settings(config_path, draft).outcome is SettingsValidationOutcome.VALID):
-                try:
-                    prepare_settings_effects(app, effects, draft=draft)
-                except ConfigurationBusy as error:
-                    return JSONResponse({"saved": False, "outcome": "TASK_ACTIVE", "message": str(error)})
-        drain_settings_effects(app, effects)
-        with app.state.settings_write_lock:
-            if effects.get('change') is None and settings_input_active(app):
-                return JSONResponse({"saved": False, "outcome": "TASK_ACTIVE", "message": "Pending: affected work is still active or cleaning up; the draft is retained."})
-            verify_settings_target(effects)
-            result = (
-                save_settings(config_path, draft, deletion_approval=approval)
-                if approval is not None else save_settings(config_path, draft)
-            )
-            record_settings_effects(app, effects)
-            if result.outcome is SettingsSaveOutcome.SAVED:
-                response = settings_response(request,
-                    _settings_result_context(
-                        csrf_token=csrf_token,
-                        form_values=settings_form_from_draft(result.state.draft),
-                        issues=result.issues,
-                        validation_result=result.validation,
-                        save_result=result,
-                        disk_state=result.state,
-                        message="Settings saved.",
-                    ), saved=True,
-                )
-                return response
-
-            if result.outcome is SettingsSaveOutcome.PARTIAL_SAVE:
-                # 保留提交时的字段与原始 revision；只读磁盘状态单独报告实际写入。
-                form_values = values
-                message = (
-                    "Settings were partially saved: "
-                    f"journal data written: {'yes' if result.journal_written else 'no'}, "
-                    f"monitor configuration written: {'yes' if result.monitor_written else 'no'}, "
-                    f"PubMed API Key written: {'yes' if result.pubmed_key_written else 'no'}, "
-                    f"OpenAlex API Key written: {'yes' if result.openalex_key_written else 'no'}. "
-                    "Reload and reconcile before another Save."
-                )
-            elif result.outcome is SettingsSaveOutcome.REVISION_CONFLICT:
-                form_values = values
-                message = (
-                    "Settings were not saved because files changed since this "
-                    "editor was opened. Reload and reconcile before retrying."
-                )
-            elif result.outcome is SettingsSaveOutcome.WRITE_FAILED:
-                form_values = values
-                message = "Settings could not be written."
-            else:
-                form_values = values
-                message = "Settings draft is invalid and was not saved."
-
+    def respond_to_save(request, form):
+        values = settings_form_from_submission(form)
+        draft, form_issues = settings_draft_from_form(values)
+        if draft is None:
             return settings_response(request,
                 _settings_result_context(
                     csrf_token=csrf_token,
-                    form_values=form_values,
+                    form_values=values,
+                    issues=form_issues,
+                    message="Settings were not saved.",
+                ),
+            )
+
+        with app.state.settings_write_lock:
+            disk = load_settings(config_path)
+        plan = plan_settings_deletions(disk.draft, draft)
+        proof = hmac.new(deletion_key, repr((draft, plan)).encode("utf-8"), hashlib.sha256).hexdigest()
+        approved = (
+            plan.required
+            and str(form.get("confirm_settings_deletions", "")) == "yes"
+            and hmac.compare_digest(str(form.get("settings_deletion_proof", "")), proof)
+        )
+        # Confirmation binds the exact draft, deletion targets and saved revisions.
+        if (plan.required and not approved and not disk.issues and settings_revisions_current(disk.draft, draft)
+                and validate_settings(config_path, draft).outcome is SettingsValidationOutcome.VALID):
+            return settings_response(request,
+                _settings_result_context(
+                    csrf_token=csrf_token,
+                    form_values=values,
+                    deletion_plan=plan, deletion_proof=proof,
+                    message="Review the affected Services and Journals, then confirm this Save.",
+                ),
+            )
+        approval = SettingsDeletionApproval(
+            draft.monitor_revision, draft.journal_revision,
+            tuple(service.id for service in plan.services),
+        ) if approved else None
+        effects = {}
+        try:
+            prepared = prepare_settings_save(config_path, draft, deletion_approval=approval)
+            try:
+                result = commit_settings_plan(app, effects, draft, prepared)
+            finally:
+                settle_settings_effects(app, effects)
+        except ConfigurationBusy as error:
+            return JSONResponse({"saved": False, "outcome": "TASK_ACTIVE", "message": str(error)})
+        if result.outcome is SettingsSaveOutcome.SAVED:
+            response = settings_response(request,
+                _settings_result_context(
+                    csrf_token=csrf_token,
+                    form_values=settings_form_from_draft(result.state.draft),
                     issues=result.issues,
                     validation_result=result.validation,
                     save_result=result,
                     disk_state=result.state,
-                    message=message,
-                ),
+                    message=" ".join(("Settings saved.", *effects.get("warnings", ()))),
+                ), saved=True,
             )
+            return response
+
+        if result.outcome is SettingsSaveOutcome.PARTIAL_SAVE:
+            # 保留提交时的字段与原始 revision；只读磁盘状态单独报告实际写入。
+            form_values = values
+            message = (
+                "Settings were partially saved: "
+                f"journal data written: {'yes' if result.journal_written else 'no'}, "
+                f"monitor configuration written: {'yes' if result.monitor_written else 'no'}, "
+                f"PubMed API Key written: {'yes' if result.pubmed_key_written else 'no'}, "
+                f"OpenAlex API Key written: {'yes' if result.openalex_key_written else 'no'}. "
+                "Reload and reconcile before another Save."
+            )
+        elif result.outcome is SettingsSaveOutcome.REVISION_CONFLICT:
+            form_values = values
+            message = (
+                "Settings were not saved because files changed since this "
+                "editor was opened. Reload and reconcile before retrying."
+            )
+        elif result.outcome is SettingsSaveOutcome.WRITE_FAILED:
+            form_values = values
+            message = "Settings could not be written."
+        else:
+            form_values = values
+            message = "Settings draft is invalid and was not saved."
+
+        return settings_response(request,
+            _settings_result_context(
+                csrf_token=csrf_token,
+                form_values=form_values,
+                issues=result.issues,
+                validation_result=result.validation,
+                save_result=result,
+                disk_state=result.state,
+                message=" ".join((message, *effects.get("warnings", ()))),
+            ),
+        )
 
     install_settings_api(app, resolved_config_path, csrf_token,
                          workspace_health=_workspace_health_context,

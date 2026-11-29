@@ -1,8 +1,10 @@
 """Accept saved configuration and settle affected owners before reopening admission."""
 from allfold.application.browser_services import browser_scope_id
 from allfold.application.coordinators.run_coordinator import CoordinatorStatus
+from allfold.application.settings import SettingsSaveResult, save_settings
 from allfold.application.workspace_reset import workspace_target_identity
 from allfold.integrations.openalex_credentials import CREDENTIAL_PROVIDERS
+from allfold.persistence.paper_repository import LibraryError
 from allfold.persistence.safe_write import ContentChangedError
 
 
@@ -64,17 +66,24 @@ def _begin_change(app, effects, *, invalidate_authentication=False, **scope):
 def prepare_settings_effects(app, effects, *, draft=None, services=None):
     """Classify the disk state and validated draft against accepted inputs."""
     host = app.state.workspace_tasks
-    accepted, disk = host.accepted, host.read_configuration()
-    if draft is not None and (
+    accepted = host.accepted
+    creating = draft is not None and not draft.monitor_revision.exists
+    if creating:
+        if app.state.config_path.exists():
+            return
+        disk = accepted
+    else:
+        disk = host.read_configuration(allow_unavailable_credentials=True)
+    if draft is not None and not creating and (
             draft.monitor_revision.digest != disk.browser.scope['config_revision']
             or draft.journal_revision != disk.browser.revision
             or any(getattr(draft, f'{provider}_key_action') != 'keep'
-                and getattr(draft, f'{provider}_key_revision') != revision
+                and (provider in disk.unavailable_credentials or getattr(draft, f'{provider}_key_revision') != revision)
                 for provider, _, revision in disk.credentials)):
         # The existing compare-and-write reports the conflict with its draft.
         return
     if accepted is not None:
-        target = disk.config.output_dir if draft is None else draft.output_dir
+        target = disk.workspace_target if draft is None else draft.output_dir
         if not target.is_absolute():
             target = app.state.config_path.parent / target
         pending = accepted.changes_to_configuration(disk)
@@ -91,6 +100,24 @@ def prepare_settings_effects(app, effects, *, draft=None, services=None):
             effects['workspace_target'] = (target, workspace_target_identity(target))
         _begin_change(app, effects, invalidate_authentication=True, **scope)
     effects['prepared'] = True
+
+
+def commit_settings_plan(app, effects, requested, prepared):
+    if isinstance(prepared, SettingsSaveResult):
+        return prepared
+    with app.state.settings_write_lock:
+        if settings_input_active(app):
+            raise ConfigurationBusy('Affected work is still active or cleaning up')
+        prepare_settings_effects(app, effects, draft=prepared.draft)
+    drain_settings_effects(app, effects)
+    with app.state.settings_write_lock:
+        if effects.get('change') is None and settings_input_active(app):
+            raise ConfigurationBusy('Affected work is still active or cleaning up')
+        try:
+            verify_settings_target(effects)
+            return save_settings(app.state.config_path, requested, prepared=prepared)
+        finally:
+            record_settings_effects(app, effects)
 
 
 def verify_settings_target(effects):
@@ -148,7 +175,10 @@ def record_settings_effects(app, effects):
     if not effects.get('prepared'):
         return
     try:
-        actual = app.state.workspace_tasks.read_configuration()
+        host = app.state.workspace_tasks
+        actual = host.read_configuration(allow_unavailable_credentials=True)
+        if host.accepted is None or host.accepted.workspace_target != actual.workspace_target:
+            workspace_target_identity(actual.workspace_target)
     except (ValueError, OSError, ContentChangedError):
         return
     if not _publish(app, effects, actual):
@@ -162,11 +192,15 @@ def settle_settings_effects(app, effects):
             refresh = getattr(app.state.electron_bridge, 'refresh_page_limits', None)
             if refresh and (pending := refresh()) is not None:
                 pending.result()
+    except (ValueError, OSError, RuntimeError):
+        effects.setdefault('warnings', []).append('Browser page limits could not be refreshed.')
     finally:
         try:
             if effects.get('authentication_paused'):
                 if app.state.electron_bridge.execute('resume_authentication', {}).result().get('ok') is not True:
                     raise RuntimeError('School authentication could not be resumed')
+        except (ValueError, OSError, RuntimeError):
+            effects.setdefault('warnings', []).append('School authentication could not be resumed in the Browser.')
         finally:
             host = app.state.workspace_tasks
             with app.state.settings_write_lock:
@@ -177,17 +211,20 @@ def settle_settings_effects(app, effects):
                     if change.whole and change.drained:
                         host.initialize()
     if effects.get('accept_after'):
-        accept_task_configuration(app)
+        try:
+            accept_task_configuration(app)
+        except (ValueError, OSError, RuntimeError, LibraryError):
+            effects.setdefault('warnings', []).append('Configuration changed while saving. Reload to reconcile the saved state.')
 
 
-def accept_task_configuration(app, *, allow_unavailable=False):
+def accept_task_configuration(app, *, allow_unavailable=False, require_readable_credentials=False):
     """Accept a coherent external edit at Reload or standalone task admission."""
     host = app.state.workspace_tasks
     effects = {}
     try:
         with app.state.settings_write_lock:
             try:
-                actual = host.read_configuration()
+                actual = host.read_configuration(allow_unavailable_credentials=not require_readable_credentials)
             except (ValueError, OSError, ContentChangedError):
                 if allow_unavailable:
                     return
@@ -198,6 +235,9 @@ def accept_task_configuration(app, *, allow_unavailable=False):
             if host.changing:
                 raise ConfigurationBusy('Configuration maintenance is in progress')
             scope = before.changes_to_configuration(actual) if before is not None else {}
+            if before is None or actual.workspace_target != before.workspace_target:
+                effects['workspace_target'] = (
+                    actual.workspace_target, workspace_target_identity(actual.workspace_target))
             if not any(scope.values()):
                 _publish(app, effects, actual)
             else:
@@ -207,11 +247,13 @@ def accept_task_configuration(app, *, allow_unavailable=False):
             with app.state.settings_write_lock:
                 # A late external write is a new change and must pass its own
                 # admission. Never publish values outside the drained scopes.
-                if host.read_configuration() != actual:
+                if host.read_configuration(allow_unavailable_credentials=not require_readable_credentials) != actual:
                     raise ContentChangedError('Configuration changed while affected tasks settled')
+                verify_settings_target(effects)
                 _publish(app, effects, actual)
     finally:
         settle_settings_effects(app, effects)
+    return tuple(effects.get('warnings', ()))
 
 
 def commit_user_state(app, *, services, preflight, write):

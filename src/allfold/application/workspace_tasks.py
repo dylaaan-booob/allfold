@@ -10,24 +10,35 @@ from pathlib import Path
 import stat
 import threading
 
+import yaml
+
 from allfold.application.browser_services import BrowserServiceSnapshot, service_access
 from allfold.application.collection_runtime import WorkspaceRegistry
 from allfold.application.task_authority import TaskAuthority
 from allfold.application.task_clients import IndependentClientFactory, new_provider_pacing
+from allfold.application.workspace_reset import workspace_target_identity
 from allfold.config import ConfigurationError, LoadedConfig, load_config, validate_runtime_config
-from allfold.integrations.openalex_credentials import CREDENTIAL_PROVIDERS, read_credential
+from allfold.integrations.openalex_credentials import CREDENTIAL_PROVIDERS, OpenAlexCredentialError, read_credential
 from allfold.persistence.paper_repository import InvalidPaperState, LibraryError, StaleWriteError
 from allfold.persistence.safe_write import ContentChangedError, read_text_exact
+from allfold.persistence.user_state import read_user_state
 
 
 @dataclass(frozen=True)
 class AcceptedConfiguration:
     config: LoadedConfig
     browser: BrowserServiceSnapshot
+    workspace_target: Path
     credentials: tuple = field(repr=False)
+    unavailable_credentials: frozenset[str] = frozenset()
 
     def credential(self, provider):
-        return next((key for name, key, _ in self.credentials if name == provider), None)
+        if provider in self.unavailable_credentials:
+            raise OpenAlexCredentialError(f'{provider} credentials are unavailable')
+        return self._known_credential(provider)[0]
+
+    def _known_credential(self, provider):
+        return next(((key, revision) for name, key, revision in self.credentials if name == provider), (None, None))
 
     def changes_to(self, *, workspace, services, institution, providers=()):
         previous = {item.id: service_access(item) for item in self.browser.services}
@@ -39,7 +50,7 @@ class AcceptedConfiguration:
     def changes_to_configuration(self, after):
         return self.changes_to(workspace=after.config.output_dir, services=after.browser.services,
             institution=after.config.institution, providers=(provider for provider in CREDENTIAL_PROVIDERS
-                if self.credential(provider) != after.credential(provider)))
+                if self._known_credential(provider)[0] != after._known_credential(provider)[0]))
 
 
 @dataclass(frozen=True)
@@ -206,7 +217,22 @@ class WorkspaceTaskHost:
     def accepted(self):
         return self._accepted
 
-    def read_configuration(self):
+    def _read_credentials(self, allow_unavailable):
+        captured, unavailable = [], set()
+        for provider in CREDENTIAL_PROVIDERS:
+            try:
+                key, revision = read_credential(self.config_path, provider=provider)
+            except OpenAlexCredentialError:
+                if not allow_unavailable:
+                    raise
+                # Keep the last accepted identity for later comparison and
+                # keep unreadable keys unavailable to new task contexts.
+                key, revision = self._accepted._known_credential(provider) if self._accepted is not None else (None, None)
+                unavailable.add(provider)
+            captured.append((provider, key, revision))
+        return tuple(captured), frozenset(unavailable)
+
+    def read_configuration(self, *, allow_unavailable_credentials=False):
         if not stat.S_ISREG(self.config_path.lstat().st_mode) or any(
                 parent.is_symlink() for parent in self.config_path.parents):
             raise ConfigurationError('Task configuration must be a regular file without symlinks')
@@ -214,11 +240,13 @@ class WorkspaceTaskHost:
         config = load_config(self.config_path, contents=contents)
         validate_runtime_config(config, today=date.today())
         browser = BrowserServiceSnapshot.read(self.config_path, config=config, contents=contents)
-        credentials = tuple((provider, *read_credential(self.config_path, provider=provider))
-                            for provider in CREDENTIAL_PROVIDERS)
-        if contents != browser.config_contents or contents != read_text_exact(self.config_path):
-            raise ContentChangedError('Monitor configuration changed while capturing task inputs')
-        return AcceptedConfiguration(config, browser, credentials)
+        credentials, unavailable = self._read_credentials(allow_unavailable_credentials)
+        target = self.config_path.parent / Path(yaml.safe_load(contents).get('output_dir') or 'workspace')
+        if (contents != read_text_exact(self.config_path)
+                or browser.revision != read_user_state(self.config_path).revision
+                or (credentials, unavailable) != self._read_credentials(allow_unavailable_credentials)):
+            raise ContentChangedError('Saved configuration changed while capturing task inputs')
+        return AcceptedConfiguration(config, browser, target, credentials, unavailable)
 
     def publish_configuration(self, accepted):
         # Callers publish only after the exact change has drained, holding
@@ -228,7 +256,9 @@ class WorkspaceTaskHost:
 
     def _initialize_configuration(self):
         if self._accepted is None:
-            self.publish_configuration(self.read_configuration())
+            actual = self.read_configuration(allow_unavailable_credentials=True)
+            workspace_target_identity(actual.workspace_target)
+            self.publish_configuration(actual)
 
     def capture_inputs(self, *, credentials=True):
         # After bootstrap, captures require only immutable in-memory values.
@@ -236,7 +266,8 @@ class WorkspaceTaskHost:
         with self._lock:
             if self._accepted is not None:
                 epochs = self._change.previous_epochs if self._change else self._authority_state[1]
-                configuration = self._accepted if credentials else replace(self._accepted, credentials=())
+                configuration = self._accepted if credentials else replace(self._accepted,
+                    credentials=(), unavailable_credentials=frozenset())
                 return CapturedTaskInputs(self, configuration, epochs)
         with self.settings_lock:
             self._initialize_configuration()
@@ -402,7 +433,12 @@ class WorkspaceTaskHost:
             if change.whole and registry.active:
                 raise RuntimeError('Workspace task resources or state could not be settled')
         for owner in change.foreground:
-            owner.wait()
+            try:
+                owner.wait()
+            except Exception:
+                with owner.host._lock:
+                    if owner in owner.host._foreground:
+                        raise
             with owner.host._lock:
                 if owner in owner.host._foreground:
                     raise RuntimeError('Foreground task resources could not be settled')
@@ -442,5 +478,8 @@ class WorkspaceTaskHost:
             registry.join()
         # Every operation Future follows its bounded worker's real settlement.
         self.factory.close()
+        with self._lock:
+            if self._foreground:
+                raise RuntimeError('Foreground task resources could not be settled')
         if any(registry.active and registry.faults for registry in registries):
             raise RuntimeError('Workspace task resources or state could not be settled')

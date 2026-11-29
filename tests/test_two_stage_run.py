@@ -256,6 +256,28 @@ def test_openalex_revocation_waits_for_its_active_client_and_leaves_pubmed_runni
     assert calls == ['old OpenAlex request']
 
 
+def test_run_provider_cleanup_error_releases_the_host_registration(tmp_path):
+    from allfold.application.workspace_tasks import WorkspaceTaskHost
+
+    class Client(EmptyLookup):
+        def __exit__(self, *_):
+            if self.provider == 'openalex':
+                raise RuntimeError('controlled close failure after request settlement')
+
+    path, _ = config(tmp_path)
+    host = WorkspaceTaskHost(path)
+    try:
+        with pytest.raises(RuntimeError, match='controlled close failure'):
+            run_integrated(path, workspace_tasks=host, lookup_factory=EmptyLookup, client_factory=Client)
+        assert not host.active
+        change = host.begin_change(providers=('openalex',))
+        host.drain_change(change)
+        host.finish_change(change)
+    finally:
+        host.shutdown()
+        host.join()
+
+
 def test_institution_revocation_drains_native_wos_without_interrupting_pubmed(tmp_path):
     from concurrent.futures import Future, ThreadPoolExecutor
     from allfold.application.browser_runtime import BrowserTaskLock

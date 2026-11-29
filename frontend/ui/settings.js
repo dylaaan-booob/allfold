@@ -1469,7 +1469,9 @@ casSaveButton.addEventListener('click',()=>{
       const response=await fetch('/api/ui-next/settings/credentials',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({csrf_token:uiNext.csrf_token,operation:action==='clear'?'clear':'save',username:casDraft.username.trim(),password:action==='replace'?casDraft.password:'',expected_revision:casSaved.revision})});
       const result=await response.json();
       if(!response.ok || !result.ok){casError=casErrorText(result.error);renderCAS();message(result.message || casError,'error');return false;}
-      casReadVersion++;casSaved={configured:result.configured,username:result.username,revision:result.revision};casDraft={username:result.username,password:result.configured?keyMask:''};casError='';renderCAS();updateDirty();return true;
+      casReadVersion++;casSaved={configured:result.configured,username:result.username,revision:result.revision};casDraft={username:result.username,password:result.configured?keyMask:''};casError='';renderCAS();updateDirty();
+      if(result.message)message(result.message,'error');
+      return true;
     }catch{casError='凭据提交结果无法确认；草稿保留，请重新读取安全存储状态后核对。';renderCAS();return false;}
     finally{setOperationPending(false);}
   });

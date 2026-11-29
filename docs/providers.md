@@ -166,10 +166,12 @@ conflict is not silently converted to empty success.
 
 The necessary branch declares supported Provider capabilities for dynamic request
 planning. Its task inputs already hold the applicable authorized credential
-values. Verified earlier responses can introduce later exact Work or native
+values. An unreadable credential makes that Provider unavailable to a new task
+until a readable configuration is accepted. Other sources retain their scope.
+Verified earlier responses can introduce later exact Work or native
 Preprint requests. Each `context.provider()` opens the client with the original
-capture. A revoked Provider's group settles as an explicit lookup failure while
-independent lookups and valid increments continue. Document Service Prepare
+capture. A revoked Provider's unfinished requests settle as lookup failures.
+Its verified results and independent lookups remain available. Document Service Prepare
 remains independent. Complete handoff facts need no new client or key.
 
 The service reads the current Paper through guarded `BranchContext.read_paper()`

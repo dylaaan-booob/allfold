@@ -385,6 +385,27 @@ def test_accepted_credential_change_drains_only_active_openalex_access(tmp_path)
         finish.set(); host.shutdown(); host.join()
 
 
+def test_unavailable_openalex_credential_is_a_local_discovery_failure(tmp_path):
+    requests = []
+
+    def handler(request):
+        requests.append(str(request.url))
+        return httpx.Response(404)
+
+    host, _, paper, options = setup_host(tmp_path, handler)
+    key_file = host.config_path.with_suffix('.openalex-secrets.json')
+    key_file.write_text('invalid isolated credential')
+    key_file.chmod(0o600)
+    try:
+        task = submit_pdf_discovery(host, paper, target=target(paper), http_options=options)
+        result = task.future.result(3)
+        assert result.status == 'exhausted'
+        assert ('P5', 'OPENALEX', 'provider-unavailable') in result.diagnostics
+        assert requests and all('api.openalex.org' not in url for url in requests)
+    finally:
+        host.shutdown(); host.join()
+
+
 @pytest.mark.parametrize('scope', ['service', 'all-access'])
 def test_scoped_maintenance_sees_api_only_reservation_and_waits_outside_write_locks(tmp_path, scope):
     from allfold.application.browser_services import BrowserServiceSnapshot

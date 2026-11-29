@@ -16,9 +16,8 @@ from allfold.config import ConfigurationError, WORKFLOW_CONCURRENCY_FIELDS
 from allfold.persistence.paper_repository import LibraryError
 from allfold.web.settings_form import settings_form_from_draft
 from allfold.web.settings_guard import (
-    ConfigurationBusy, accept_task_configuration, commit_user_state, drain_settings_effects,
-    prepare_authentication_change, prepare_settings_effects, record_settings_effects,
-    settings_input_active, settle_settings_effects, verify_settings_target,
+    ConfigurationBusy, accept_task_configuration, commit_settings_plan, commit_user_state,
+    drain_settings_effects, prepare_authentication_change, settings_input_active, settle_settings_effects,
 )
 
 
@@ -84,8 +83,9 @@ def install_settings_api(app, config_path, csrf_token, *, workspace_health,
     @app.get("/api/ui-next/settings")
     def get_settings():
         with app.state.settings_write_lock:
-            state = settings_state(config_path, csrf_token)
-            state['logging'] = logging_state(app)
+            disk = load_settings(config_path)
+        state = settings_state(config_path, csrf_token, disk=disk)
+        state['logging'] = logging_state(app)
         state["cover_search"] = app.state.journal_cover_search.state()
         return json_response(state)
 
@@ -205,64 +205,59 @@ REVISION_FIELDS = ('monitor_revision_exists', 'monitor_revision_digest',
 def install_autosave_api(app, config_path, csrf_token):
     import hmac
     from starlette.concurrency import run_in_threadpool
-    from allfold.application.settings import save_settings, SettingsSaveOutcome, plan_settings_deletions
+    from allfold.application.settings import prepare_settings_save, SettingsSaveOutcome, plan_settings_deletions
     from allfold.web.settings_form import settings_draft_from_form, SettingsJournalRow, SettingsAccessServiceRow
 
     def apply_patch(body, effects):
         with app.state.settings_write_lock:
             disk = load_settings(config_path)
+        def refusal(outcome, message, issues=()):
             state = settings_state(config_path, csrf_token, disk=disk)
             state['logging'] = logging_state(app)
-            def refusal(outcome, message, issues=()):
-                return json_response(dict(state, saved=False, outcome=outcome, message=message, issues=issues))
-            changes, base = body.get('changes'), body.get('base')
-            if (not isinstance(changes, dict) or not set(changes) <= AUTOSAVE_FIELDS
-                    or not isinstance(base, dict) or set(base) != set(REVISION_FIELDS)):
-                return refusal('INVALID_DRAFT', 'Only ordinary configuration fields can be autosaved.')
-            values = settings_form_from_draft(disk.draft)
-            if any(base[key] != getattr(values, key) for key in REVISION_FIELDS):
-                return refusal('REVISION_CONFLICT', 'Saved configuration changed. Review the saved state before reapplying the retained draft.')
+            return json_response(dict(state, saved=False, outcome=outcome, message=message, issues=issues))
+        changes, base = body.get('changes'), body.get('base')
+        if (not isinstance(changes, dict) or not set(changes) <= AUTOSAVE_FIELDS
+                or not isinstance(base, dict) or set(base) != set(REVISION_FIELDS)):
+            return refusal('INVALID_DRAFT', 'Only ordinary configuration fields can be autosaved.')
+        values = settings_form_from_draft(disk.draft)
+        if any(base[key] != getattr(values, key) for key in REVISION_FIELDS):
+            return refusal('REVISION_CONFLICT', 'Saved configuration changed. Review the saved state before reapplying the retained draft.')
+        try:
+            updates = dict(changes)
+            if any(key in updates and updates[key] != getattr(values, key)
+                   for key in ('institution_name', 'institution_idp_entity_id')):
+                for key in ('institution_product_tenant_id', 'institution_gale_location_id', 'institution_resource_url'):
+                    updates.setdefault(key, '')
+            for key, row_type in (('journals', SettingsJournalRow), ('access_services', SettingsAccessServiceRow)):
+                if key in updates:
+                    updates[key] = tuple(row_type(**row) for row in updates[key])
+            for key in ('provider_order', 'enabled_providers', 'groups', 'custom_labels'):
+                if key in updates:
+                    updates[key] = tuple(updates[key])
+            values = replace(values, **updates)
+            draft, issues = settings_draft_from_form(values)
+        except (TypeError, ValueError, AttributeError):
+            return refusal('INVALID_DRAFT', 'Configuration patch has invalid field values.')
+        if draft is None or issues:
+            return refusal('INVALID_DRAFT', 'Configuration validation failed; the draft is retained.', issues)
+        if plan_settings_deletions(disk.draft, draft).required:
+            return refusal('INVALID_DRAFT', 'Review and confirm the deletion in Settings.')
+        try:
+            prepared = prepare_settings_save(config_path, draft)
             try:
-                updates = dict(changes)
-                if any(key in updates and updates[key] != getattr(values, key)
-                       for key in ('institution_name', 'institution_idp_entity_id')):
-                    for key in ('institution_product_tenant_id', 'institution_gale_location_id', 'institution_resource_url'):
-                        updates.setdefault(key, '')
-                for key, row_type in (('journals', SettingsJournalRow), ('access_services', SettingsAccessServiceRow)):
-                    if key in updates:
-                        updates[key] = tuple(row_type(**row) for row in updates[key])
-                for key in ('provider_order', 'enabled_providers', 'groups', 'custom_labels'):
-                    if key in updates:
-                        updates[key] = tuple(updates[key])
-                values = replace(values, **updates)
-                draft, issues = settings_draft_from_form(values)
-            except (TypeError, ValueError, AttributeError):
-                return refusal('INVALID_DRAFT', 'Configuration patch has invalid field values.')
-            if draft is None or issues:
-                return refusal('INVALID_DRAFT', 'Configuration validation failed; the draft is retained.', issues)
-            if settings_input_active(app):
-                return refusal('TASK_ACTIVE', 'Pending: affected work is still active or cleaning up.')
-            if plan_settings_deletions(disk.draft, draft).required:
-                return refusal('INVALID_DRAFT', 'Review and confirm the deletion in Settings.')
-            from allfold.application.settings import validate_settings, SettingsValidationOutcome
-            if not disk.issues and validate_settings(config_path, draft).outcome is SettingsValidationOutcome.VALID:
-                try:
-                    prepare_settings_effects(app, effects, draft=draft)
-                except ConfigurationBusy as error:
-                    return refusal('TASK_ACTIVE', str(error))
-        drain_settings_effects(app, effects)
-        with app.state.settings_write_lock:
-            if effects.get('change') is None and settings_input_active(app):
-                return refusal('TASK_ACTIVE', 'Pending: affected work is still active or cleaning up.')
-            verify_settings_target(effects)
-            result = save_settings(config_path, draft)
-            record_settings_effects(app, effects)
-            state = settings_state(config_path, csrf_token, disk=result.state)
-            state['logging'] = logging_state(app)
-            return json_response(dict(state, saved=result.outcome is SettingsSaveOutcome.SAVED,
-                outcome=result.outcome.value, save=result, validation=result.validation,
-                message='Saved' if result.outcome is SettingsSaveOutcome.SAVED else 'Configuration was not fully saved; the draft is retained.',
-                issues=tuple((*state['issues'], *result.issues))))
+                result = commit_settings_plan(app, effects, draft, prepared)
+            finally:
+                settle_settings_effects(app, effects)
+        except ConfigurationBusy as error:
+            return refusal('TASK_ACTIVE', str(error))
+        state = settings_state(config_path, csrf_token, disk=result.state)
+        state['logging'] = logging_state(app)
+        message = ('Saved' if result.outcome is SettingsSaveOutcome.SAVED
+                   else 'Configuration was not fully saved; the draft is retained.')
+        return json_response(dict(state, saved=result.outcome is SettingsSaveOutcome.SAVED,
+            outcome=result.outcome.value, save=result, validation=result.validation,
+            message=' '.join((message, *effects.get('warnings', ()))),
+            issues=tuple((*state['issues'], *result.issues))))
 
     @app.post('/api/ui-next/settings/autosave')
     async def autosave(request: Request):
@@ -275,10 +270,7 @@ def install_autosave_api(app, config_path, csrf_token):
         def commit():
             effects = {}
             try:
-                try:
-                    return apply_patch(body, effects)
-                finally:
-                    settle_settings_effects(app, effects)
+                return apply_patch(body, effects)
             except (ValueError, RuntimeError, OSError, LibraryError) as error:
                 return settings_error(str(error), 409)
         return await run_in_threadpool(commit)
@@ -301,7 +293,7 @@ def install_credential_api(app, csrf_token):
                 with app.state.settings_write_lock:
                     if settings_input_active(app):
                         raise ConfigurationBusy('Configuration maintenance is in progress')
-                    disk = host.read_configuration()
+                    disk = host.read_configuration(allow_unavailable_credentials=True)
                     previous = host.capture_inputs(credentials=False) if host.accepted is not None else None
                 school = school_identity(disk.config.institution)
                 payload = {
@@ -322,10 +314,12 @@ def install_credential_api(app, csrf_token):
                     prepare_authentication_change(app, effects)
                 drain_settings_effects(app, effects)
                 result = bridge.execute('cas_credentials', {**payload, 'authentication_paused': True}).result()
-                return json_response({key: result[key] for key in
-                    ('ok', 'error', 'configured', 'username', 'revision') if key in result})
             finally:
                 settle_settings_effects(app, effects)
+            reply = {key: result[key] for key in ('ok', 'error', 'configured', 'username', 'revision') if key in result}
+            if effects.get('warnings'):
+                reply['message'] = ' '.join(effects['warnings'])
+            return json_response(reply)
         except ConfigurationBusy:
             return json_response({'ok': False, 'error': 'cas_task_active'}, 409)
         except (ElectronDisconnected, ValueError, RuntimeError, OSError, LibraryError):
