@@ -29,9 +29,13 @@
 #developer-inspector-feedback{margin:0}
 #developer-inspector-feedback:empty{display:none}
 #developer-inspector-import-confirm{background:var(--ink);color:var(--paper);border-color:var(--ink)}
-.inspector-actions button,#developer-inspector-modes button,#developer-inspector-inherit-sidebar{
+.inspector-actions button,#developer-inspector-modes button,#developer-inspector-inherit-sidebar,#developer-inspector-inspection button{
   min-height:25px;padding:2px 7px;border:1px solid var(--rule);font:11px var(--font);
 }
+#developer-inspector-inspection{flex:none;display:flex;align-items:center;gap:8px;padding:6px 12px;border-bottom:1px solid var(--rule)}
+#developer-inspector-inspection button{flex:none}
+#developer-inspector-replay-status{color:var(--muted)}
+#developer-inspector-stop-replay{background:var(--ink);color:var(--paper);border-color:var(--ink)}
 #developer-inspector-modes [aria-pressed=true]{background:var(--ink);color:var(--paper);border-color:var(--ink)}
 #developer-inspector-groups{min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;padding:0 12px}
 #developer-inspector-groups:has(#developer-inspector-import-preview:not([hidden]))>details{display:none}
@@ -51,3 +55,10 @@
 .inspector-field output,#developer-inspector-status{color:var(--muted)}
 #developer-inspector-status[data-dirty=true]{color:#a84700}
 #developer-inspector :focus-visible{outline:2px solid var(--orange);outline-offset:-2px}
+#developer-inspector-measurements .inspector-field{min-height:23px}
+#developer-inspector-measurements output{max-width:176px;text-align:end;overflow-wrap:anywhere}
+#developer-inspector-component{max-width:176px;min-height:25px;border:1px solid var(--rule);background:var(--paper);color:var(--ink);font:12px var(--font)}
+#developer-inspector-highlight{
+  position:fixed;z-index:10;pointer-events:none;
+  outline:2px solid #cc5800;outline-offset:-2px;box-shadow:inset 0 0 0 3px var(--paper);
+}

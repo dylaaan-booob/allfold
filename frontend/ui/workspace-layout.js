@@ -16,6 +16,7 @@ window.allfoldLayout=(()=>{
   }
   function create({root,workspace,minContentWidth,preview=()=>{},visible=()=>window.workspaceNavigation.current()===workspace}) {
     const flyout=root.querySelector('.navigation-flyout'),sidebar=root.querySelector('.functional-sidebar');
+    const elements={root,flyout,sidebar,rail:root.querySelector('.navigation-rail'),content:root.querySelector('.workspace-content')};
     const resize=root.querySelector('.sidebar-resize');
     const triggers=[...root.querySelectorAll('[data-flyout]')],tools=[...root.querySelectorAll('[data-sidebar-view]')];
     const flyoutScroll=new Map();
@@ -62,7 +63,7 @@ window.allfoldLayout=(()=>{
       if(!tools.some(button=>button.dataset.sidebarView===next))return;
       view=next;expanded=true;host.sync();
     }
-    const host={geometry:null,sync(){
+    const host={geometry:null,measurementElements:()=>shown()?elements:null,sync(){
       const visible=shown();
       if(drag?.developer && (!visible || !expanded))finishResize();
       const width=visible?root.getBoundingClientRect().width:0;
@@ -177,5 +178,6 @@ window.allfoldLayout=(()=>{
     window.dispatchEvent(new Event('workbench-overlay-change'));
   }).observe(document.body,{subtree:true,attributes:true,attributeFilter:['data-workbench','open']});
   return Object.freeze({create,overlayActive,geometry:()=>active?.geometry??null,
+    measurementElements:()=>active?.measurementElements()??null,
     subscribe(callback){subscribers.add(callback);return ()=>subscribers.delete(callback);}});
 })();

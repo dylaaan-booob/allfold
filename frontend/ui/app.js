@@ -110,6 +110,10 @@ const strip = Spring(0, 9);
 let selectedCoverQuad = [], stageWidth = 0, inspectionWidth = 0, inspectionFrames = [];
 const inspection = {time:0,target:0, duration:archiveDebug.values.totalDurationMs / 1000,
   liftEndMs:archiveDebug.values.liftEndMs,panelShift:archiveDebug.values.panelShift,removeAfter:false,completionPending:false};
+// Replay supplies a drawing timeline while the live Inspection stays settled.
+let inspectionReplay=null, replayInspectorAvailable=false;
+const replaySubscribers=new Set();
+let publishedReplayStatus;
 let shelfReallocationPending=false;
 const directoryScroll = Spring(0, 12);
 const directoryCanvas = document.createElement('canvas');
@@ -120,6 +124,8 @@ const paragraphLayout = window.ParagraphLayout?.create($('paper-abstract'), {
   scrollRoot:$('paper-detail'),
 });
 const filePanel = document.querySelector('.file-panel');
+const archiveStage = $('selected-view'), journalView = $('journal-view');
+const inspectionControls = journalView.querySelector('.review-left');
 const completionSurface = new SurfaceTransition($('empty-inbox'), undefined, inspection.liftEndMs, 180);
 const catalog = new Map(), paperLocations = new Map(), paperRows = new Map();
 const memberJournals = {candidates:new Set(),downloaded:new Set(),trash:new Set()};
@@ -153,13 +159,14 @@ function refreshInboxControls() {
   archiveDebug.setContext(debugView,debugView!=='none' && state.ready && !busy && !previewOpen && !settingsBusy && !$('run-view').open &&
     (debugView!=='journal' || Boolean(inspection.target)));
   renderPaperTools();
+  refreshInspectionReplay();
 }
 window.addEventListener('workspace-navigation-state',refreshInboxControls);
 window.addEventListener('developer-mode-change',syncNavigation);
 const activeSlots = group => shelves[group].journals.flatMap((j, i) => j ? [i] : []);
-const liftDuration = () => inspection.liftEndMs / 1000;
-const phaseTurn = () => easeInOut(clamp((inspection.time - liftDuration()) / (inspection.duration - liftDuration())));
-const phaseLift = () => easeInOut(clamp(inspection.time / liftDuration()));
+const liftDuration = (frame=inspection) => frame.liftEndMs / 1000;
+const phaseTurn = (frame=inspection) => easeInOut(clamp((frame.time - liftDuration(frame)) / (frame.duration - liftDuration(frame))));
+const phaseLift = (frame=inspection) => easeInOut(clamp(frame.time / liftDuration(frame)));
 const AR = { hover: -1, hoverTick: -1, focusTick: -1, rulerDrag: null, rulerStart: Spring(0, 14), ticks: new Map() };
 const slotOf = (row, i) => i;
 // Empty slots are presentation only; allocation and navigation use real Journals.
@@ -245,16 +252,16 @@ function topTitle(group, index, ox, oy, k) {
   }
   ctx.fillText(title, 8, 23); ctx.restore();
 }
-function arrayCase(group, index, track) {
+function arrayCase(group, index, track, frame) {
   const journal = shelves[group].journals[index];
-  const isInspected = group === state.shelf && track === state.track && index === selectedRow().sel && inspection.time > 0;
-  if (isInspected && phaseTurn() > 0) return;
+  const isInspected = group === state.shelf && track === state.track && index === selectedRow().sel && frame.time > 0;
+  if (isInspected && phaseTurn(frame) > 0) return;
   const active = track === state.track, position = track - strip.x;
   // Empty cases are drawing slots only, with no Journal or selection state.
   const c = rows[group].cases.get(index) || { lift: { x: 0 }, clear: { x: 0 }, gap: { x: active ? .55 : 0 } };
   const clear = active ? c.clear.x : 0;
   const g = geometry(), m = journalMeta.array;
-  const [sx, sy] = projection(group, index, c.lift.x + (isInspected ? 2.2 * phaseLift() : 0), c.gap.x, position);
+  const [sx, sy] = projection(group, index, c.lift.x + (isInspected ? 2.2 * phaseLift(frame) : 0), c.gap.x, position);
   const ox = sx - m.origin[0] * g.k, oy = sy - m.origin[1] * g.k, size = 600 * g.k;
   ctx.save();
   const artworkPair = journal && covers.get(journal.key);
@@ -280,10 +287,10 @@ function arrayCase(group, index, track) {
   if (journal && tint < .5) topTitle(group, index, ox, oy, g.k);
   ctx.restore();
   const quad = transformedQuad(m.cover, ox, oy, g.k);
-  if (journal && active && index === selectedRow().sel) {
+  if (frame===inspection && journal && active && index === selectedRow().sel) {
     selectedCoverQuad = quad;
   }
-  if (journal && active && index === selectedRow().sel && clear > .6 && inspection.time === 0) {
+  if (journal && active && index === selectedRow().sel && clear > .6 && frame.time === 0) {
     ctx.fillStyle = ORANGE; quad.forEach(([x, y]) => ctx.fillRect(x - 2.5, y - 2.5, 5, 5));
     const [x, y] = quad[1], lx = x + 22, ly = y - 27;
     ctx.strokeStyle = INK; ctx.lineWidth = .8; ctx.beginPath(); ctx.moveTo(x + 4, y - 4); ctx.lineTo(lx, ly); ctx.lineTo(lx + 24, ly); ctx.stroke();
@@ -293,9 +300,11 @@ function arrayCase(group, index, track) {
     ctx.fillStyle = BG; ctx.fillText(label, lx + 31, ly + 3);
   }
   // Original resting hit polygon avoids moving the target under the pointer.
-  const target = journal ? caseTargets(index, rows[group], active, shelves[group], -1) : { lift: 0, gap: c.gap.x };
-  const rest = projection(group, index, target.lift, target.gap, position);
-  if (active && journal) hitAreas.push({ group, track, index, empty: false, quad: transformedQuad(casePoly(), rest[0] - m.origin[0] * g.k, rest[1] - m.origin[1] * g.k, g.k) });
+  if (frame===inspection && active && journal) {
+    const target = caseTargets(index, rows[group], active, shelves[group], -1);
+    const rest = projection(group, index, target.lift, target.gap, position);
+    hitAreas.push({ group, track, index, empty: false, quad: transformedQuad(casePoly(), rest[0] - m.origin[0] * g.k, rest[1] - m.origin[1] * g.k, g.k) });
+  }
 }
 const rowAlpha = position => clamp(1 + position);
 const rowTint = position => Math.round(clamp(.38 * clamp(position) + .14 * Math.max(0, position), 0, .8) * 10) / 10;
@@ -338,10 +347,11 @@ function segmentLabel(segment) {
 }
 function draw() {
   if(!inboxActive())return;
+  const frame=inspectionReplay??inspection;
   ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
   ctx.clearRect(0, 0, stageWidth, H);
-  hitAreas.length = 0;
-  selectedCoverQuad = [];
+  // Replay draws transient poses without replacing the live hit geometry.
+  if(frame===inspection){hitAreas.length=0;selectedCoverQuad=[];}
   if (!journalMeta || !shelves.length || W <= 0 || H <= 0) return;
   // Preserve the original shelf viewport while inspection can cross the full stage.
   ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, H); ctx.clip();
@@ -363,7 +373,7 @@ function draw() {
     items.sort((a, b) => a.close - b.close);
     for (const item of items) {
       if (item.rail) drawRail(group, item.i, slots, pos);
-      else arrayCase(group, item.i, track);
+      else arrayCase(group, item.i, track, frame);
     }
     ctx.restore();
   }
@@ -373,10 +383,10 @@ function draw() {
   fade.addColorStop(0, '#eeede700'); fade.addColorStop(1, BG);
   ctx.fillStyle = fade; ctx.fillRect(0, fadeStart, W, H-fadeStart);
   ctx.restore();
-  if (inspection.time > liftDuration()) {
-    const progress = phaseTurn();
+  if (frame.time > liftDuration(frame)) {
+    const progress = phaseTurn(frame);
     ctx.save(); ctx.globalAlpha = progress * .82; ctx.fillStyle = BG; ctx.fillRect(0, 0, stageWidth, H); ctx.restore();
-    drawInspection();
+    drawInspection(frame);
     ctx.save();ctx.globalAlpha=progress;
     drawPaneEdge(inspectionWidth,rightWidth);
     ctx.restore();
@@ -439,6 +449,7 @@ function layoutArchiveControls(metrics = archiveControlMetrics()) {
     style.left=`${box.left}px`;style.top=`${box.top}px`;
     if (selector==='.journal-navigation') style.width=`${box.width}px`;
   }
+  window.dispatchEvent(new Event('archive-layout-change'));
 }
 
 function caseState(group, index) {
@@ -465,7 +476,11 @@ function tick(now) {
   const dt = lastTime ? Math.min(.05, (now - lastTime) / 1000) : .016;
   lastTime = now;
   let more = false;
-  if(inboxActive()) {more=stepInspection(dt);syncInspectionPanel();}
+  if(inboxActive()) {
+    more=stepInspection(dt);
+    more=stepInspectionReplay(dt) || more;
+    syncInspectionPanel(inspectionReplay??inspection);
+  }
   if (inboxActive() && !shelves.length && !readerContext) { draw(); running = false; lastTime = 0; return; }
   if (inboxActive() && state.view === 'selected') {
     more = updateRuler(dt) || more;
@@ -534,12 +549,17 @@ function resizeArchive({preserveDirectory=true}={}) {
   hideTickLabel();
   if (!preserveDirectory && state.view === 'journal' && shelves.length) resetDirectory(true);
   if (state.view === 'journal' || readerContext) fillAbstractPlaceholder();
+  refreshInspectionReplay();
+  window.dispatchEvent(new Event('archive-layout-change'));
   wake();
 }
 const archiveResizeObserver=new ResizeObserver(()=>resizeArchive());
 archiveResizeObserver.observe($('selected-view').parentElement);
 archiveResizeObserver.observe(canvas);
-window.addEventListener('resize',()=>resizeArchive());
+window.addEventListener('resize',()=>{
+  stopInspectionReplay();
+  resizeArchive();
+});
 
 function applyInspectionTiming() {
   const {totalDurationMs,liftEndMs,panelShift}=archiveDebug.values;
@@ -563,6 +583,7 @@ function settleArchiveParameters() {
   }
 }
 window.visualDebug.subscribe('archive',({ids,phase,changed})=>{
+  refreshInspectionReplay();
   let shelvesChanged=false;
   if(phase!=='input' && ids.includes('archive.shelfCapacity')){
     shelfReallocationPending=true;
@@ -925,20 +946,99 @@ function patchPaperRow(row,paper) {
   else {date.removeAttribute('datetime');date.setAttribute('aria-label','Publication date unavailable');}
 }
 
+function replayUnavailableReason() {
+  if(!replayInspectorAvailable || !window.visualDebug.enabled || window.allfoldLayout.overlayActive())
+    return 'Open the Developer Inspector to replay.';
+  if(!inboxActive() || state.view!=='journal' || readerContext)
+    return 'Open a Journal Inspection to replay.';
+  if(!archiveDebug.editable || !inspection.target || inspectionMoving() || inspection.removeAfter)
+    return 'Wait for the current Inspection to settle.';
+  const journal=selectedJournal(),location=paperLocations.get(state.pendingPaper);
+  if(!journal || location?.status!=='candidates' || location.journal!==journal || !currentPaper())
+    return 'The open Journal and Paper must still be available.';
+  if(!state.ready || W<=0 || H<=0 || inspectionWidth<=0 || !covers.has(journal.key) || inspectionFrames.length!==60)
+    return 'Wait for the Archive artwork to load.';
+  return REDUCE_MOTION?'Replay skipped while reduced motion is enabled.':'';
+}
+function inspectionReplayStatus() {
+  const active=Boolean(inspectionReplay),reason=active?'':replayUnavailableReason();
+  return {active,available:!active && !reason,reason};
+}
+function publishInspectionReplayStatus() {
+  const status=inspectionReplayStatus(),previous=publishedReplayStatus;
+  if(previous?.active===status.active && previous.reason===status.reason)return;
+  publishedReplayStatus=status;
+  for(const callback of replaySubscribers)callback(status);
+}
+function startInspectionReplay() {
+  if(inspectionReplay || replayUnavailableReason())return false;
+  window.visualDebug.finish();
+  if(replayUnavailableReason())return false;
+  const {duration,liftEndMs,panelShift}=inspection;
+  const focus=document.activeElement;
+  inspectionReplay={time:duration,duration,liftEndMs,panelShift,returning:true,
+    journal:selectedJournal(),paperId:state.pendingPaper,revision:window.visualDebug.revision,
+    focus:focus===canvas || journalView.contains(focus)?focus:null};
+  archiveStage.classList.add('inspection-replaying');
+  canvas.inert=true;
+  syncInspectionPanel(inspectionReplay);
+  publishInspectionReplayStatus();
+  wake();
+  return true;
+}
+function stopInspectionReplay() {
+  if(!inspectionReplay)return;
+  const {focus,journal,paperId}=inspectionReplay;
+  inspectionReplay=null;
+  archiveStage.classList.remove('inspection-replaying');
+  canvas.inert=false;
+  if(!journalView.hidden)syncInspectionPanel();
+  if(focus?.isConnected && document.activeElement===document.body && selectedJournal()===journal && state.pendingPaper===paperId &&
+      paperLocations.get(paperId)?.journal===journal && currentPaper() &&
+      inboxActive() && !window.allfoldLayout.overlayActive() && !focus.closest('[hidden],[inert]'))focus.focus({preventScroll:true});
+  publishInspectionReplayStatus();
+  wake();
+}
+function refreshInspectionReplay() {
+  if(inspectionReplay && (inspectionReplay.revision!==window.visualDebug.revision || replayUnavailableReason() ||
+      inspectionReplay.journal!==selectedJournal() || inspectionReplay.paperId!==state.pendingPaper))stopInspectionReplay();
+  else publishInspectionReplayStatus();
+}
+function stepInspectionReplay(dt) {
+  const frame=inspectionReplay;
+  if(!frame)return false;
+  if(frame.returning){
+    frame.time=Math.max(0,frame.time-dt);
+    if(frame.time===0)frame.returning=false;
+  }else{
+    frame.time=Math.min(frame.duration,frame.time+dt);
+    if(frame.time===frame.duration)stopInspectionReplay();
+  }
+  return Boolean(inspectionReplay);
+}
+window.archiveInspectionReplay=Object.freeze({
+  status:inspectionReplayStatus,start:startInspectionReplay,stop:stopInspectionReplay,
+  subscribe(callback){replaySubscribers.add(callback);return ()=>replaySubscribers.delete(callback);},
+  setInspectorAvailable(available){replayInspectorAvailable=available;refreshInspectionReplay();},
+});
+window.visualDebug.subscribe('status',refreshInspectionReplay);
+window.addEventListener('workbench-overlay-change',refreshInspectionReplay);
+window.addEventListener('workspace-data-changed',refreshInspectionReplay);
+
 // RhinE lift / 60-frame Inspection driven by the shared stage durations.
 function inspectionScale() {
   const crop = journalMeta.inspect.at(-1).crop;
   const k0 = geometry().baseK * journalMeta.array_ppu / journalMeta.inspect_ppu;
   return Math.max(Number.EPSILON, Math.min(k0 * 2.05, inspectionWidth * .9 / crop[2], Math.max(1,H - 190) / crop[3]));
 }
-function inspectionPose() {
-  const turning = phaseTurn();
+function inspectionPose(frame=inspection) {
+  const turning = phaseTurn(frame);
   if (!turning) return null;
   const g = geometry(), c = caseState(state.shelf,selectedRow().sel);
-  const [sx, sy] = projection(state.shelf, selectedRow().sel, c.lift.x + 2.2 * phaseLift(), c.gap.x);
+  const [sx, sy] = projection(state.shelf, selectedRow().sel, c.lift.x + 2.2 * phaseLift(frame), c.gap.x);
   const start = [sx + (journalMeta.array.center[0] - journalMeta.array.origin[0]) * g.k,
                  sy + (journalMeta.array.center[1] - journalMeta.array.origin[1]) * g.k];
-  const frame = turning * 59, i = Math.min(58, Math.floor(frame)), f = frame - i;
+  const index = turning * 59, i = Math.min(58, Math.floor(index)), f = index - i;
   const a = journalMeta.inspect[i], b = journalMeta.inspect[i + 1], crop = journalMeta.inspect[59].crop;
   const k0 = g.k * journalMeta.array_ppu / journalMeta.inspect_ppu;
   const frontK = inspectionScale();
@@ -965,26 +1065,28 @@ function journalControlGeometry(width,height,bounds,metrics,positions={}) {
   };
 }
 function layoutJournalControls(bounds) {
-  const area=document.querySelector('#journal-view .review-left');
+  const area=inspectionControls;
   if(!bounds || area.dataset.ready!=='true')return;
   const widgets=[...area.querySelectorAll('[data-journal-widget]')];
   const [heading,back,actions]=widgets.map(widget=>widget.getBoundingClientRect());
   const boxes=journalControlGeometry(area.clientWidth,area.clientHeight,bounds,
     {headingWidth:heading.width,headingHeight:heading.height,backWidth:back.width,backHeight:back.height,
       actionsWidth:actions.width,actionsHeight:actions.height},archiveDebug.values.positions);
+  let changed=false;
   for(const widget of widgets){
-    const box=boxes[widget.dataset.journalWidget];widget.style.left=`${box.left}px`;widget.style.top=`${box.top}px`;
+    const box=boxes[widget.dataset.journalWidget],{left,top}=widget.style;
+    widget.style.left=`${box.left}px`;widget.style.top=`${box.top}px`;
+    changed ||= widget.style.left!==left || widget.style.top!==top;
   }
+  if(changed)window.dispatchEvent(new Event('archive-layout-change'));
 }
-function drawInspection() {
-  const pose = inspectionPose();
+function drawInspection(frame) {
+  const pose = inspectionPose(frame);
   if (!pose) return;
   const {ox, oy, k, i, f, a, b, q} = pose, journal = selectedJournal();
-  const controls = document.querySelector('#journal-view .review-left');
-  controls.dataset.ready = String(inspection.time === inspection.duration && Boolean(inspection.target));
   layoutJournalControls(pose.bounds);
-  const revealDuration = Math.min(liftDuration(),inspection.duration - liftDuration());
-  const reveal = clamp((inspection.time - (inspection.duration - revealDuration)) / revealDuration);
+  const lift=liftDuration(frame),revealDuration = Math.min(lift,frame.duration - lift);
+  const reveal = clamp((frame.time - (frame.duration - revealDuration)) / revealDuration);
   quadImage(covers.get(journal.key).image, q('cover'), ox, oy, k);
   if (reveal) quadImage(directoryCanvas, q('cover'), ox, oy, k, reveal);
   const sprite = (image, meta, alpha) => {
@@ -995,18 +1097,24 @@ function drawInspection() {
   sprite(inspectionFrames[i], a, 1);
   if (f > .001) sprite(inspectionFrames[i + 1], b, f);
   const identity=sourceIdentity(journal);spine(q('label'), ox, oy, k, identity.value,identity.label);
-  selectedCoverQuad = transformedQuad(q('cover'), ox, oy, k);
+  const coverQuad = transformedQuad(q('cover'), ox, oy, k);
+  if(frame===inspection)selectedCoverQuad=coverQuad;
   ctx.fillStyle = ORANGE;
-  selectedCoverQuad.forEach(([x,y]) => ctx.fillRect(x - 2, y - 2, 4, 4));
+  coverQuad.forEach(([x,y]) => ctx.fillRect(x - 2, y - 2, 4, 4));
 }
-function syncInspectionPanel() {
+function syncInspectionPanel(frame=inspection) {
   if (readerContext || state.view !== 'journal') return;
-  filePanel.style.opacity = String(1 - phaseLift());
-  const progress = phaseTurn(),{panelShift} = inspection;
-  $('journal-view').style.setProperty('--journal-reveal-progress',String(progress));
+  filePanel.style.opacity = String(1 - phaseLift(frame));
+  const progress = phaseTurn(frame),{panelShift} = frame;
+  journalView.style.setProperty('--journal-reveal-progress',String(progress));
   $('paper-detail').style.opacity = String(progress);
   $('paper-detail').style.transform = `translateX(${panelShift * (1 - progress)}px)`;
-  $('journal-view').inert = !(inspection.target === 1 && inspection.time === inspection.duration);
+  const ready=!inspectionReplay && inspection.target===1 && inspection.time===inspection.duration;
+  journalView.inert=!ready;
+  if(inspectionControls.dataset.ready!==String(ready)){
+    inspectionControls.dataset.ready=String(ready);
+    window.dispatchEvent(new Event('archive-layout-change'));
+  }
 }
 function clearInspectionPanel() {
   filePanel.style.removeProperty('opacity');
@@ -1188,7 +1296,7 @@ function paintDirectory() {
 }
 
 function directoryPoint(event) {
-  if (selectedCoverQuad.length !== 4 || inspection.time !== inspection.duration) return null;
+  if (inspectionReplay || selectedCoverQuad.length !== 4 || inspection.time !== inspection.duration) return null;
   const rect=canvas.getBoundingClientRect(), x=event.clientX-rect.left, y=event.clientY-rect.top;
   if (!contains(selectedCoverQuad,x,y)) return null;
   const [p,a,,b]=selectedCoverQuad, ax=a[0]-p[0], ay=a[1]-p[1], bx=b[0]-p[0], by=b[1]-p[1];
@@ -1605,6 +1713,10 @@ $('next-group').addEventListener('click', () => moveShelf(1));
 document.addEventListener('keydown', event => {
   if (event.defaultPrevented || $('selected-view').closest('[inert]') || !inboxActive() || !state.ready || event.altKey || event.metaKey || event.ctrlKey) return;
   if(document.querySelector('dialog[open]'))return;
+  if(inspectionReplay){
+    if(event.key==='Escape'){stopInspectionReplay();event.preventDefault();}
+    return;
+  }
   if (event.key === 'Escape' && state.view === 'journal') { back(); event.preventDefault(); }
   else if (state.view === 'journal' && ['ArrowUp','ArrowDown'].includes(event.key)) {
     if (event.shiftKey || !inspection.target || inspection.time !== inspection.duration || inspection.removeAfter ||
@@ -1669,6 +1781,7 @@ canvas.addEventListener('click', event => {
 });
 mediaQuery.addEventListener('change', event => {
   REDUCE_MOTION = event.matches;
+  refreshInspectionReplay();
   if (REDUCE_MOTION && state.view === 'journal') { stepInspection(0); syncInspectionPanel(); }
   wake();
 });
@@ -2170,7 +2283,10 @@ window.uiWorkspace={
   },
   ready:()=>state.ready,
 };
-window.addEventListener('pagehide',event=>{if(!event.persisted)paragraphLayout?.destroy();});
+window.addEventListener('pagehide',event=>{
+  stopInspectionReplay();
+  if(!event.persisted)paragraphLayout?.destroy();
+});
 window.workspaceNavigation.register('workspace',{
   canNavigate:()=>!navigationBusy(),
   canEnter:()=>state.ready,

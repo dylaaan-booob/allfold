@@ -54,6 +54,27 @@ test('export captures the last accepted preview without saving or creating anoth
   assert.equal(visual.status().canUndo,false);
 });
 
+test('Content dimensions are optional exchange environment entries with no effect on overrides',()=>{
+  const {visual,storage}=visualFixture();
+  const stored=[...storage],status=json(visual.status());
+  const viewport={viewportWidth:600,viewportHeight:480,devicePixelRatio:2,visualViewportScale:1};
+  const first=json(visual.exportParameters({...viewport,contentWidth:504,contentHeight:312.5,sidebarMode:'overlay'}));
+  const second=json(visual.exportParameters({...viewport,contentWidth:0,contentHeight:undefined}));
+  assert.deepEqual(first.environment,{...viewport,contentWidth:504,contentHeight:312.5});
+  assert.deepEqual(second.environment,viewport);
+  assert.deepEqual(first.overrides,{});
+  assert.deepEqual(first.changes,{});
+  assert.equal(first.dirty,false);
+  first.environment[sidebar]=560;
+  first.environment['archive.height']=312.5;
+  const preview=visual.previewImport(JSON.stringify(first));
+  assert.deepEqual(json(preview.applied),[]);
+  assert.equal(visual.applyImport(preview),true);
+  assert.deepEqual(json(visual.exportParameters().overrides),{});
+  assert.deepEqual(json(visual.status()),status);
+  assert.deepEqual([...storage],stored);
+});
+
 test('an older source baseline previews replacement, skipped IDs and known default changes',()=>{
   const {visual,storage}=visualFixture();
   visual.update({[sidebar]:480,'archive.height':275.5});
