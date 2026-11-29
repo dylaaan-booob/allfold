@@ -54,8 +54,10 @@ class RunWorkspaceSnapshot:
     def close(self) -> None:
         if not self._closed:
             self._closed = True
-            os.close(self._database_fd)
-            os.close(self._workspace_fd)
+            try:
+                os.close(self._database_fd)
+            finally:
+                os.close(self._workspace_fd)
 
     def __enter__(self) -> RunWorkspaceSnapshot:
         return self

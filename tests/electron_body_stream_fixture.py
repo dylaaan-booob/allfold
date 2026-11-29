@@ -8,6 +8,7 @@ import threading
 
 import httpx
 from fastapi import WebSocketDisconnect
+from library_application_helpers import download_qualification
 from allfold.web.electron_bridge import ElectronBridge
 from allfold.web.app import create_app
 from allfold.application.body_downloads import submit_body_download, BodyResult
@@ -110,7 +111,7 @@ async def main():
         state = (await client.get('/api/ui-next/workspace')).json()
         public_projection = next(paper for group in state['subjects'] for journal in group['journals'] for paper in journal['papers'] if paper['id']==str(public.id))
         public_request = dict(csrf_token=state['csrf_token'], workspace_id=str(public.workspace_id),
-            qualification=public_projection['download']['qualification'])
+            qualification=download_qualification(public_projection['download']))
         accepted = await client.post(f'/api/papers/{public.id}/body/download', json=public_request)
         assert accepted.status_code == 200, accepted.text
         current = host.current()
@@ -123,12 +124,13 @@ async def main():
         observations=projected['download']['source_observations']
         assert any(item['pdf_reason']=='access-challenge' and item['subsequent_attempted'] for item in observations)
         assert projected['body_present'] and projection['counts']['downloaded'] == 1
-        assert not projected['download']['active'] and not projected['cleanup_pending']
+        assert not projected['download']['active'] and not projected['occupancy']['download']
         print(json.dumps({'type':'fixture_public','status':'completed','paper':str(public.id)}), flush=True)
         local_request = dict(csrf_token=state['csrf_token'], workspace_id=str(public.workspace_id),
             body_generation=projected['download']['qualification']['body_generation'])
         # Existing-body Download uses local authority before discovery or Prepare.
-        opened = await client.post(f'/api/papers/{public.id}/body/download', json={key:value for key,value in local_request.items() if key != 'body_generation'})
+        opened = await client.post(f'/api/papers/{public.id}/body/download', json=dict(csrf_token=state['csrf_token'], workspace_id=str(public.workspace_id),
+            qualification=download_qualification(projected['download'])))
         assert opened.status_code == 200 and opened.json()['outcome'] == 'opened', opened.text
         located = await client.post(f'/api/papers/{public.id}/body/locate', json=local_request)
         assert located.status_code == 200 and located.json()['outcome'] == 'locate_requested', located.text
@@ -141,17 +143,17 @@ async def main():
         assert isinstance(collected,PaperRecord) and collected.collection_status=='completed'
         reading = await client.post(f'/api/papers/{public.id}/body/open', json=local_request)
         assert reading.status_code == 200 and reading.json()['outcome'] == 'opened', reading.text
-        rejected = await client.post(f'/api/ui-next/papers/{public.id}/reject', json={key:value for key,value in local_request.items() if key != 'body_generation'})
+        rejected = await client.post(f'/api/ui-next/papers/{public.id}/reject', json=dict(csrf_token=state['csrf_token'], workspace_id=str(public.workspace_id)))
         assert rejected.status_code == 200, rejected.text
         deleted = await client.post(f'/api/papers/{public.id}/body/delete', json=local_request)
         assert deleted.status_code == 200 and deleted.json()['outcome'] == 'deleted', deleted.text
         assert not (workspace/'Documents'/f'{public.id}.pdf').exists()
-        restored = await client.post(f'/api/ui-next/papers/{public.id}/restore', json={key:value for key,value in local_request.items() if key != 'body_generation'})
+        restored = await client.post(f'/api/ui-next/papers/{public.id}/restore', json=dict(csrf_token=state['csrf_token'], workspace_id=str(public.workspace_id)))
         assert restored.status_code == 200 and restored.json()['paper']['download']['available'], restored.text
         # A historical completed record is not a new-download gate.
         retried = await client.post(f'/api/papers/{public.id}/body/download', json=dict(
             csrf_token=state['csrf_token'], workspace_id=str(public.workspace_id),
-            qualification=restored.json()['paper']['download']['qualification']))
+            qualification=download_qualification(restored.json()['paper']['download'])))
         assert retried.status_code == 200, retried.text
         with current.paper_gate():
             retry_task = current._reservations[public.id]
@@ -316,7 +318,7 @@ async def main():
             for paper in journal['papers'] if paper['id'] == str(licensed.id))
         accepted = await client.post(f'/api/papers/{licensed.id}/body/download', json=dict(
             csrf_token=state['csrf_token'], workspace_id=str(licensed.workspace_id),
-            qualification=licensed_projection['download']['qualification']))
+            qualification=download_qualification(licensed_projection['download'])))
         assert accepted.status_code == 200, accepted.text
         with current.paper_gate():
             licensed_task = current._reservations[licensed.id]

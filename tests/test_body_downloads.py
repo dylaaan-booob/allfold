@@ -2,6 +2,8 @@
 from uuid import uuid4
 from dataclasses import replace
 import pytest
+from allfold.application.paper_projection import PaperProjection
+from library_application_helpers import download_qualification
 from allfold.models import ExternalIds
 from allfold.persistence.paper_repository import PaperRepository, PaperMetadata, BodyReference, StaleWriteError
 from allfold.persistence.body_files import ManagedBodyFiles
@@ -120,6 +122,10 @@ def test_valid_prior_format_preserves_content_and_schema_failure_rolls_back(tmp_
         if version == 3:
             conn.execute('DROP TABLE paper_download')
         conn.execute(f'PRAGMA user_version={version}')
+    with PaperRepository.open(tmp_path, read_only=True) as projected:
+        assert projected.paper_snapshot(paper.id) == (revision, saved)
+    with sqlite3.connect(tmp_path/'papers.sqlite') as conn:
+        assert conn.execute('PRAGMA user_version').fetchone()[0] == version
     original=db.BODY_SOURCE_SCHEMA
     with monkeypatch.context() as patch:
         patch.setattr(db,'BODY_SOURCE_SCHEMA',original+('CREATE TABLE broken syntax',))
@@ -371,7 +377,7 @@ def test_public_download_tries_prepared_ebsco_before_other_sources(
     try:
         service = BodyDownloadService(host, http_options={'resolver': lambda *_: ('8.8.8.8',),
             'transport': httpx.MockTransport(lambda _: httpx.Response(404))})
-        qualification = service.projection(paper)['qualification']
+        qualification = download_qualification(PaperProjection(host).single(paper.id, paper.workspace_id)['paper']['download'])
         task = service.start(paper.id, paper.workspace_id, qualification=qualification)
         result = task.future.result(3)
         assert result.status == 'completed'
@@ -457,7 +463,7 @@ def test_service_change_stops_only_active_access_and_releases_scope_before_oa(tm
         bridge.finish()
         result = task.future.result(3)
         assert result.status == 'completed' and result.paper.body.pdf_source == 'P5' and result.paper.body.fallback_used
-        sources = BodyDownloadService(host).projection(result.paper)['source_observations']
+        sources = PaperProjection(host).single(result.paper.id, result.paper.workspace_id)['paper']['download']['source_observations']
         assert any(item['pdf_reason'] == 'service-invalidated' and item['service_id'] == bound.access.service_id for item in sources)
         assert task.access_operation is None and not task.cancel_event.is_set() and not host.browser_lock.owners
         assert (workspace/result.paper.body.relative_path).read_bytes() == b'body'
@@ -523,7 +529,7 @@ def test_current_ieee_reader_response_finishes_the_same_body_attempt(tmp_path):
         assert (workspace/result.paper.body.relative_path).read_bytes()==b'body'
         assert result.paper.collection_status=='not_started'
         from allfold.application.body_downloads import BodyDownloadService
-        observations=BodyDownloadService(host).projection(result.paper)['source_observations']
+        observations=PaperProjection(host).single(result.paper.id, result.paper.workspace_id)['paper']['download']['source_observations']
         assert {item['pdf_attempt'] for item in observations}=={1}
         assert not any(item['subsequent_attempted'] for item in observations)
     finally:

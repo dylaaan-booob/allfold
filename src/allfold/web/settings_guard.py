@@ -1,6 +1,5 @@
 """Accept saved configuration and settle affected owners before reopening admission."""
 from allfold.application.browser_services import browser_scope_id
-from allfold.application.coordinators.run_coordinator import CoordinatorStatus
 from allfold.application.settings import SettingsSaveResult, save_settings
 from allfold.application.workspace_reset import workspace_target_identity
 from allfold.integrations.openalex_credentials import CREDENTIAL_PROVIDERS
@@ -10,12 +9,6 @@ from allfold.persistence.safe_write import ContentChangedError
 
 class ConfigurationBusy(ValueError):
     """A conflicting maintenance operation still owns admission."""
-
-
-def settings_task_active(app) -> bool:
-    return (bool(app.state.browser_task_lock.owners) or app.state.workspace_tasks.active
-            or app.state.workspace_tasks.changing
-            or app.state.run_coordinator.snapshot().status is CoordinatorStatus.RUNNING)
 
 
 def settings_input_active(app) -> bool:

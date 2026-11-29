@@ -45,6 +45,7 @@ from allfold.application.settings import (
 )
 from allfold.application.workspace import WorkspaceSnapshot, load_workspace
 from allfold.application.workspace_tasks import WorkspaceTaskHost
+from allfold.application.paper_projection import PaperProjection
 from allfold.application.task_clients import new_provider_pacing
 from allfold.config import ConfigurationError, LoadedConfig, load_config, parse_settings_list_text
 from allfold.application.full_markdown_import import (
@@ -84,10 +85,8 @@ class _UIStaticFiles(StaticFiles):
         return response
 
 
-from allfold.application.paper_fields import read_paper_fields, edit_paper_fields
-from allfold.application.workspace import WorkspacePaper
+from allfold.application.paper_fields import edit_paper_fields
 from allfold.persistence.paper_repository import LibraryError
-from allfold.web.ui_next import paper_payload
 
 
 class _PaperFieldEdit(BaseModel):
@@ -250,6 +249,7 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
     app.state.login.workspace_tasks = app.state.workspace_tasks
     app.state.journal_cover_search.workspace_tasks = app.state.workspace_tasks
     app.state.workspace_tasks.initialize()
+    app.state.paper_projection = PaperProjection(app.state.workspace_tasks)
     from allfold.application.collection_planner import ProductionCollectionService
     app.state.collection_service = ProductionCollectionService(app.state.workspace_tasks)
     from allfold.application.body_downloads import BodyDownloadService
@@ -277,7 +277,9 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
 
     def login_state():
         from allfold.application.browser_services import BrowserServiceSnapshot
-        saved = BrowserServiceSnapshot.read(resolved_config_path)
+        accepted = app.state.workspace_tasks.accepted
+        saved = (accepted.browser if accepted is not None else BrowserServiceSnapshot.read(
+            resolved_config_path, config=load_config(resolved_config_path, read_only=True)))
         return JSONResponse(jsonable_encoder(app.state.login.snapshot(saved)))
 
     @app.get("/api/login/state")
@@ -315,7 +317,6 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
         if not _csrf_valid(body.csrf_token, csrf_token):
             return settings_error("Invalid or missing CSRF token.", 403)
         control = change = None
-        run = app.state.run_coordinator
         try:
             with admission_lock:
                 if not electron_bridge.connected:
@@ -324,7 +325,6 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
                 if control is None:
                     raise ValueError('Another Browser control is active')
                 change = app.state.workspace_tasks.begin_change(browser=True)
-                run.prepare_browser_reset()
             app.state.workspace_tasks.drain_change(change)
             result = electron_bridge.execute('browser_session_reset', {}).result()
             if result.get('ok') is not True:
@@ -352,8 +352,7 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
     @app.get('/api/papers/{paper_id}/fields')
     def paper_field_snapshot(paper_id: UUID, workspace_id: UUID | None = None):
         try:
-            workspace = load_config(resolved_config_path).output_dir
-            return JSONResponse(read_paper_fields(workspace, paper_id, workspace_id=workspace_id),
+            return JSONResponse(app.state.paper_projection.fields(paper_id, workspace_id),
                                 headers={'Cache-Control': 'no-store'})
         except (ConfigurationError, LibraryError, ValueError, OSError, ContentChangedError) as error:
             return JSONResponse({'error': str(error)}, status_code=409)
@@ -366,12 +365,9 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
             with app.state.settings_write_lock, app.state.reset_lock:
                 registry = app.state.workspace_tasks.current()
                 with registry.paper_gate():
-                    paper, revision, fields = edit_paper_fields(registry.workspace, body.workspace_id, paper_id, body.revision, **changes)
-                    cleanup = app.state.workspace_tasks.cleanup_pending(paper.id, paper.workspace_id)
-                payload = paper_payload(WorkspacePaper(paper), cleanup_pending=cleanup,
-                    collection_service=app.state.collection_service, body_downloads=app.state.body_downloads)
-            return JSONResponse(jsonable_encoder(dict(saved=True, workspace_id=paper.workspace_id,
-                revision=revision, paper=payload, fields=fields)))
+                    edit_paper_fields(registry.workspace, body.workspace_id, paper_id, body.revision, **changes)
+                    payload = app.state.paper_projection.single(paper_id, body.workspace_id, fields=True)
+            return JSONResponse(jsonable_encoder(dict(saved=True, **payload)))
         except (ConfigurationError, LibraryError, ValueError, OSError, RuntimeError) as error:
             return JSONResponse({'error': str(error)}, status_code=409)
 
@@ -804,5 +800,5 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
     install_settings_api(app, resolved_config_path, csrf_token,
                          workspace_health=_workspace_health_context,
                          reset_preview=reset_preview_context)
-    install_ui_next(app, resolved_config_path, csrf_token)
+    install_ui_next(app, csrf_token)
     return app

@@ -6,8 +6,7 @@
   }
   function proofRow(item) {
     const row=document.createElement('li'),description=document.createElement('span');
-    const date=item.date || (item.year?String(item.year).padStart(4,'0')+(item.month?'-'+String(item.month).padStart(2,'0'):'')+(item.day?'-'+String(item.day).padStart(2,'0'):''):null);
-    description.textContent=[date,item.provider,item.identifier || item.record_id,
+    description.textContent=[item.date,item.provider,item.identifier || item.record_id,
       item.version && 'Version '+item.version,item.version_family && 'Family '+item.version_family,
       typeof item.first_version==='boolean' && 'First version: '+item.first_version].filter(Boolean).join(' · ');
     row.append(description);
@@ -20,9 +19,7 @@
       const dates=[...new Set(paper?.ordinary_dates || [])].sort();
       for(const field of summary.querySelectorAll('[data-date-set]'))
         field.textContent=(field.dataset.dateSet==='ordinary'?dates.join(' · '):paper?.first_public_at) || '—';
-      const facts=[...(paper?.preprints || []),...(paper?.preprint_evidence || [])];
-      const unique=new Map(facts.map(item=>[JSON.stringify(item),item]));
-      preprintList.replaceChildren(...[...unique.values()].map(proofRow));
+      preprintList.replaceChildren(...(paper?.preprints ?? []).map(proofRow));
     },
   };
 })();

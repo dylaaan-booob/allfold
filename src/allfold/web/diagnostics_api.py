@@ -1,6 +1,5 @@
 """HTTP projection for bounded local evidence and guarded Logs Reset."""
 from concurrent.futures import TimeoutError
-from contextlib import nullcontext
 import hmac
 import os
 import secrets
@@ -11,9 +10,9 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict
 from starlette.concurrency import run_in_threadpool
 
-from allfold.application.coordinators.run_coordinator import CoordinatorStatus
 from allfold.diagnostics import DiagnosticRefused
 from allfold.browser_diagnostics import format_browser_diagnostic
+from allfold.persistence.paper_repository import LibraryError
 from allfold.persistence.safe_write import _open_directory_nofollow
 
 
@@ -122,20 +121,13 @@ def install_diagnostics_api(app, *, run_slot):
                         or not isinstance(token, str) or not token.isascii()
                         or not secrets.compare_digest(token, saved[0])):
                     raise DiagnosticRefused('Logs confirmation is stale or already used. Reopen Reset.')
-                registry = app.state.workspace_tasks.peek()
-                with registry.paper_gate() if registry else nullcontext():
-                    from allfold.web.settings_guard import settings_task_active
-                    if settings_task_active(app):
-                        raise DiagnosticRefused('A workflow is active; Logs Reset refused.')
-                    slot = run_slot.acquire(blocking=False)
-                    if not slot:
-                        raise DiagnosticRefused('A Run is active; Logs Reset refused.')
-                    owner = app.state.browser_task_lock.acquire('logs-reset')
-                    if owner is None:
-                        raise DiagnosticRefused('A Browser control is active; Logs Reset refused.')
-                    # Freeze the idle lifetime under the same Paper gate used by
-                    # late admissions. Logs never interrupts existing business work.
-                    change = app.state.workspace_tasks.begin_change(whole=True)
+                slot = run_slot.acquire(blocking=False)
+                if not slot:
+                    raise DiagnosticRefused('A Run is active; Logs Reset refused.')
+                owner = app.state.browser_task_lock.acquire('logs-reset')
+                if owner is None:
+                    raise DiagnosticRefused('A Browser control is active; Logs Reset refused.')
+                change = app.state.workspace_tasks.begin_change(whole=True, require_idle=True)
             app.state.workspace_tasks.drain_change(change)
             # Neither settings nor reset admission is held across native Futures.
             with store.reset_guard():
@@ -155,7 +147,7 @@ def install_diagnostics_api(app, *, run_slot):
                 status = 200 if python_result['success'] else 409
                 message = ('Logs cleared for this configuration.' if status == 200 else
                            'Logs Reset incomplete; some diagnostic files remain. Reopen Reset to inspect the current target.')
-        except (OSError, ValueError, RuntimeError, TimeoutError) as error:
+        except (OSError, ValueError, RuntimeError, TimeoutError, LibraryError) as error:
             message = (('Logs Reset could not complete. Some files may have been deleted; '
                         'the result is unconfirmed. No automatic retry was performed.') if result else str(error))
         finally:

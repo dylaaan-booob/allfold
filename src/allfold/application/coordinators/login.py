@@ -2,6 +2,7 @@
 
 from concurrent.futures import CancelledError, as_completed, wait
 from contextlib import nullcontext
+from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 import threading
@@ -10,6 +11,7 @@ from uuid import uuid4
 from allfold.application.browser_runtime import ElectronDisconnected
 from allfold.application.browser_services import BrowserServiceSnapshot
 from allfold.application.carsi_entry import service_entry
+from allfold.application.coordinators.foreground import ForegroundExecution
 from allfold.application.history import observe
 from allfold.browser_diagnostics import normalize_browser_diagnostic
 from allfold.persistence.paper_repository import InvalidPaperState
@@ -49,10 +51,8 @@ class LoginCoordinator:
         self.bridge, self.browser_lock, self.diagnostics = bridge, browser_lock, diagnostics
         self.workspace_tasks = workspace_tasks
         self._mutex = threading.RLock()
-        self._worker = None
-        self._stop = threading.Event()
+        self._execution = ForegroundExecution(self._mutex)
         self._scope_id = None
-        self._workflow_id = None
         self._results = {}
         self._phase = 'idle'
         self._closed_pages = set()
@@ -60,17 +60,22 @@ class LoginCoordinator:
 
     @property
     def running(self):
-        return self._worker is not None and self._worker.is_alive()
+        return self._execution.occupied
 
     def snapshot(self, saved):
         with self._mutex:
+            task = self._execution.snapshot() if self._phase != 'idle' else None
             return {
-                'active': self.running, 'workflow_id': self._workflow_id,
+                'active': self.running, 'workflow_id': task.task_id if task else None,
+                'started_at': task.started_at if task else None,
+                'finished_at': task.finished_at if task else None,
+                'cancel_requested': bool(task and task.cancel_requested),
+                'resources_released': task is None or task.resources_released,
                 'phase': self._phase, 'scope': saved.scope,
                 'services': [
                     {'id': service.id, 'name': service.name, 'access_method': service.access_method,
                      'access_url': service.access_url,
-                     'preparation': self._result(saved, service.id) or ServicePreparation()}
+                     'preparation': deepcopy(self._result(saved, service.id)) or ServicePreparation()}
                     for service in saved.services
                 ],
             }
@@ -83,7 +88,7 @@ class LoginCoordinator:
     def prepared_authority(self, saved, service_id):
         with self._mutex:
             result = self._result(saved, service_id)
-            return result if result is not None and result.status == 'Opened' else None
+            return deepcopy(result) if result is not None and result.status == 'Opened' else None
 
     def prepared_page(self, saved, service_id):
         binding = self.prepared_authority(saved, service_id)
@@ -112,7 +117,6 @@ class LoginCoordinator:
             self._results.clear()
             self._invalidated_services.clear()
             self._phase = 'idle'
-            self._workflow_id = None
 
     def start(self, config_path: Path, *, manual_service_id=None, service_ids=None, inputs=None):
         if inputs is None and self.workspace_tasks is not None:
@@ -134,29 +138,24 @@ class LoginCoordinator:
             entries = {s.id: service_entry(s, saved.institution) for s in services}
         admission = self.workspace_tasks.settings_lock if self.workspace_tasks else nullcontext()
         with admission, self._mutex:
-            if self.running:
-                raise ValueError('Login is already active')
-            workflow_id = uuid4().hex
+            if self._execution.closed or self.running:
+                raise ValueError('Login is already active or admission is closed')
+            accesses = {}
+            batch = self._execution.begin(cancel_native=lambda workflow_id: self.bridge.cancel_workflow(workflow_id),
+                release_resources=lambda _: not any(access.cleanup_failed for access in accesses.values()))
+            workflow_id = batch.task_id
             results = {}
             for service in services:
                 reason = (entries.get(service.id) or {}).get('unavailable_reason')
                 results[service.id] = ServicePreparation(
                     status='Unavailable' if reason else 'Not prepared', reason=reason,
                     task_id=uuid4().hex, workflow_id=workflow_id)
-            accesses, batch = {}, None
 
-            def run():
-                try:
-                    self._run(saved, services, entries, accesses, inputs)
-                finally:
-                    if batch is not None:
-                        batch.release()
+            def release_accesses():
+                for access in accesses.values():
+                    self._finish_access(access)
 
-            worker = threading.Thread(target=run, name='allfold-login', daemon=False)
             try:
-                if self.workspace_tasks is not None:
-                    batch = self.workspace_tasks.register_foreground(inputs, browser=True, workspace=False,
-                        cancel=lambda: self.cancel(workflow_id), wait=worker.join)
                 for service in services:
                     if results[service.id].status == 'Unavailable':
                         continue
@@ -171,9 +170,7 @@ class LoginCoordinator:
                         access.registration = self.workspace_tasks.register_foreground(inputs, **access.scope,
                             cancel=lambda access=access: self._revoke(access),
                             wait=access.finished.wait, browser_owner=owner)
-                self._stop = threading.Event()
                 self._closed_pages.clear()
-                self._workflow_id = workflow_id
                 if self._scope_id != saved.scope_id:
                     self._results.clear()
                     self._invalidated_services.clear()
@@ -182,22 +179,29 @@ class LoginCoordinator:
                 self._results.update(results)
                 self._phase = 'preparing'
                 observe(self.diagnostics, 'begin', 'login', workflow_id)
-                self._worker = worker
-                worker.start()
             except BaseException:
-                for access in accesses.values():
-                    self._finish_access(access)
-                if batch is not None:
-                    batch.release()
-                if self._workflow_id == workflow_id:
-                    self._phase = 'failed'
-                    observe(self.diagnostics, 'finish', workflow_id, 'failed')
+                try:
+                    release_accesses()
+                finally:
+                    self._execution.finish(batch)
+                self._phase = 'failed'
+                raise
+
+            try:
+                self._execution.launch(batch, lambda: self._run(batch, saved, services, entries, accesses, inputs),
+                    name='allfold-login', host=self.workspace_tasks, inputs=inputs,
+                    browser=True, workspace=False, rollback=release_accesses)
+            except BaseException:
+                self._phase = 'failed'
+                observe(self.diagnostics, 'finish', workflow_id, 'failed')
                 raise
             return self.snapshot(saved)
 
     def _progress(self, access, data):
         with self._mutex:
-            if self._stop.is_set() or access.revoked or access.finished.is_set():
+            task = self._execution.snapshot()
+            if (task.task_id != access.workflow_id or task.cancel_requested or access.revoked
+                    or access.finished.is_set()):
                 return
             service_id = access.service_id
             current = self._results[service_id]
@@ -219,22 +223,26 @@ class LoginCoordinator:
 
     def _revoke(self, access):
         with self._mutex:
-            if access.finished.is_set():
+            if access.finished.is_set() or access.revoked:
                 return
             access.revoked = True
-            self._results[access.service_id] = replace(self._results[access.service_id],
-                status='Canceled', reason='cancelled', waiting_for_user=False, page_id=None)
+            current = self._results.get(access.service_id)
+            if current is not None and current.task_id == access.task_id:
+                self._results[access.service_id] = replace(current, status='Canceled',
+                    reason='cancelled', waiting_for_user=False, page_id=None)
             if access.pending is None:
                 self._finish_access(access)
-            elif not access.pending.done():
-                self.bridge.cancel_task(access.workflow_id, access.task_id)
+                return
+            notify = not access.pending.done()
+        if notify:
+            self.bridge.cancel_task(access.workflow_id, access.task_id)
 
-    def _dispatch(self, saved, service, entry, access, inputs, *, first):
-        with self._mutex:
-            if self._stop.is_set() or access.revoked:
-                return None
-            self.browser_lock.require(access.owner)
-            try:
+    def _dispatch(self, batch, saved, service, entry, access, inputs, *, first):
+        try:
+            with self._mutex:
+                if batch.stop.is_set() or access.revoked:
+                    return None
+                self.browser_lock.require(access.owner)
                 with inputs.dispatch(**access.scope) if inputs is not None else nullcontext():
                     self._results[service.id] = replace(self._results[service.id], status='Preparing')
                     access.pending = self.bridge.execute('prepare_service' if entry is not None else 'visit_manual_service', {
@@ -242,11 +250,12 @@ class LoginCoordinator:
                         'workflow_id': access.workflow_id, 'task_id': access.task_id,
                         'access_url': service.access_url, 'service_entry': entry, 'first_entry': first,
                     }, lambda progress: self._progress(access, progress))
-            except InvalidPaperState:
-                self._revoke(access)
-            return access.pending
+                    return access.pending
+        except InvalidPaperState:
+            self._revoke(access)
+            return None
 
-    def _settle(self, access, inputs):
+    def _settle(self, batch, access, inputs):
         try:
             data = access.pending.result()
         except ElectronDisconnected:
@@ -267,7 +276,7 @@ class LoginCoordinator:
             diagnostic = normalize_browser_diagnostic(data.get('diagnostic'))
             target = data.get('target_page_id')
             opened = data.get('outcome') == 'Opened' and type(target) is int and target > 0
-            stopped = self._stop.is_set() or access.revoked
+            stopped = batch.stop.is_set() or access.revoked
             status = ('Failed' if access.cleanup_failed else 'Canceled' if stopped else 'Opened' if opened else
                       'Needs attention' if data.get('outcome') in {'Opened', 'Needs attention'} else 'Failed')
             self._results[access.service_id] = replace(self._results[access.service_id], status=status,
@@ -279,23 +288,23 @@ class LoginCoordinator:
             self._finish_access(access)
             return opened and not stopped
 
-    def _run(self, saved, services, entries, accesses, inputs):
+    def _run(self, batch, saved, services, entries, accesses, inputs):
         phase = 'completed'
         try:
             eligible = iter(s for s in services if s.id in accesses)
             for first in eligible:
                 access = accesses[first.id]
-                if self._dispatch(saved, first, entries.get(first.id), access, inputs, first=True) is not None:
-                    if self._settle(access, inputs):
+                if self._dispatch(batch, saved, first, entries.get(first.id), access, inputs, first=True) is not None:
+                    if self._settle(batch, access, inputs):
                         break
-                    if not access.revoked or self._stop.is_set():
+                    if not access.revoked or batch.stop.is_set():
                         phase = 'completed' if self._results[first.id].status == 'Needs attention' else 'failed'
                         return
             pending = {}
             try:
                 for service in eligible:
                     access = accesses[service.id]
-                    future = self._dispatch(saved, service, entries.get(service.id), access, inputs, first=False)
+                    future = self._dispatch(batch, saved, service, entries.get(service.id), access, inputs, first=False)
                     if future is not None:
                         pending[future] = access
             finally:
@@ -303,7 +312,7 @@ class LoginCoordinator:
                 # Each submitted operation keeps its owner through native settlement.
                 try:
                     for future in as_completed(pending):
-                        self._settle(pending[future], inputs)
+                        self._settle(batch, pending[future], inputs)
                 finally:
                     wait(pending)
         except ElectronDisconnected:
@@ -313,7 +322,7 @@ class LoginCoordinator:
         finally:
             try:
                 with self._mutex:
-                    stopped = self._stop.is_set()
+                    stopped = batch.stop.is_set()
                     self._phase = 'canceled' if stopped else phase
                     for service in services:
                         current = self._results[service.id]
@@ -327,7 +336,7 @@ class LoginCoordinator:
                         'partial' if counts['opened'] and (counts['failed'] or counts['needs_attention']) else
                         'failed' if counts['failed'] else 'needs_attention' if counts['needs_attention'] else
                         'opened' if counts['opened'] else 'no_effect')
-                    observe(self.diagnostics, 'finish', self._workflow_id, outcome, statistics={'services': len(services), **counts},
+                    observe(self.diagnostics, 'finish', batch.task_id, outcome, statistics={'services': len(services), **counts},
                         details={'results': [{'service_id': s.id,
                             'outcome': self._results[s.id].status.lower().replace(' ', '_').replace('canceled', 'cancelled'),
                             'reason': self._results[s.id].reason, 'diagnostic': self._results[s.id].diagnostic,
@@ -341,16 +350,10 @@ class LoginCoordinator:
                     self._invalidated_services.clear()
 
     def cancel(self, workflow_id):
-        with self._mutex:
-            if not self.running or self._workflow_id != workflow_id:
-                return False
-            self._stop.set()
-            self.bridge.cancel_workflow(workflow_id)
-            return True
+        return self._execution.cancel(workflow_id)
 
     def shutdown(self):
-        self.cancel(self._workflow_id)
+        self._execution.shutdown()
 
     def join(self):
-        if self._worker is not None:
-            self._worker.join()
+        self._execution.join()

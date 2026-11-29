@@ -13,7 +13,7 @@ from allfold.pdf_discovery import CandidateResult, CurrentResponse, PdfDiscovery
 from allfold.pdf_rules import PdfCandidate, PdfTarget, PdfRuleInputs
 from allfold.pdf_responses import access_limited, parse_current_response, reader_context
 from allfold.persistence.body_files import ManagedBodyFiles
-from allfold.persistence.paper_repository import PaperRecord, StaleWriteError, InvalidPaperState, LibraryError
+from allfold.persistence.paper_repository import PaperRecord, PaperRepository, StaleWriteError, InvalidPaperState, LibraryError
 from allfold.providers.provider_http import Cancelled, ProviderBudgetExceeded
 
 
@@ -65,6 +65,8 @@ def complete_attempt(reservation, repository, files, output, *, source_url=None,
 def _source_projection(url):
     # Signed/session request spelling stays operation-local, never in provenance.
     parsed = urlsplit(url)
+    if parsed.username is not None or parsed.password is not None:
+        return None
     return urlunsplit((parsed.scheme, parsed.netloc, '/', '', ''))[:2048]
 
 
@@ -78,13 +80,11 @@ def _record_source(reservation, stage, rule, reason, attempt, *, origin=None, fa
         value['service_id'] = service_id
     if fallback is not None:
         value['fallback_used'] = fallback
-    if origin:
-        value['source_origin'] = _source_projection(origin)
+    if origin and (public_origin := _source_projection(origin)):
+        value['source_origin'] = public_origin
     registry = reservation.registry
     record = dict(value, paper_id=str(reservation.paper_id), attempt=reservation.download_token.attempt)
-    with registry.paper_gate():
-        registry.body_observations.append(record)
-        del registry.body_observations[:-64]
+    registry.record_body_source(reservation, value)
     observe(registry.diagnostics, 'record_pdf_source', dict(record,
         workflow_id=reservation.workflow_id, task_id=reservation.task_id,
         workspace_id=str(reservation.workspace_id)))
@@ -585,15 +585,14 @@ def _settled(reservation, actual):
     else:
         failure = None
     finally:
-        reservation.cleanup_ended = True
-        if not reservation.cleanup_failed:
-            try:
-                registry.release(reservation)
-            except Exception as error:
-                registry._fault(reservation, 'body-owner-cleanup', error)
-        else:
-            with registry._settled_condition:
-                registry._settled_condition.notify_all()
+        with registry._settled_condition:
+            if not reservation.cleanup_failed:
+                try:
+                    registry.release(reservation)
+                except Exception as error:
+                    registry._fault(reservation, 'body-owner-cleanup', error)
+            reservation.cleanup_ended = True
+            registry._settled_condition.notify_all()
     if failure is not None:
         reservation.future.set_exception(failure)
     else:
@@ -619,9 +618,6 @@ def submit_body_download(host, paper, *, candidates=None, service_id=None, deadl
             current = repository.get(paper.id)
             if current.body is not None:
                 return BodyResult('completed', current)
-        existing = registry._reservations.get(paper.id)
-        if existing is not None and existing.kind == 'body':
-            return existing
     primary = paper.primary_identity
     direct = tuple((item.namespace, item.value) for item in paper.identities)
     if candidates is not None:
@@ -660,7 +656,8 @@ def submit_body_download(host, paper, *, candidates=None, service_id=None, deadl
             if not isinstance(value, dict):
                 return
             with registry.paper_gate():
-                if registry._reservations.get(paper.id) is not reservation or reservation.future.done():
+                if (registry._reservations.get(paper.id) is not reservation
+                        or reservation.cancel_event.is_set() or reservation.cleanup_ended):
                     return
                 received, total = value.get('received_bytes'), value.get('total_bytes')
                 if type(received) is int and 0 <= received <= 9007199254740991:
@@ -746,54 +743,6 @@ class BodyDownloadService:
             if journal.access_service_id}))
         return service_id, {'ambiguous': 'service-ambiguous', 'unassigned': 'service-unassigned'}.get(assignment), related
 
-    def projection(self, paper, *, cleanup_pending=False):
-        registry = self.host.peek()
-        owner = None
-        if registry is not None and registry.workspace_id == paper.workspace_id:
-            with registry.paper_gate():
-                item = registry._reservations.get(paper.id)
-                if item is not None and item.kind == 'body' and paper.download is not None and item.download_token == paper.download.token:
-                    owner = item
-        access = registry is not None and not registry.stopped
-        ended = registry.ended_kind(paper) if registry else None
-        permitted, reason = body_qualification(paper, occupied=cleanup_pending, ended=ended,
-            connected=bool(self.host.bridge and self.host.bridge.connected), available=access)
-        saved = paper.download
-        active = owner is not None
-        warning = None
-        if registry is not None and saved and not active:
-            messages = {'body-file-cleanup':'下载已结束，但临时文件清理失败。',
-                'body-native-cleanup':'下载已结束，但辅助页面清理失败。',
-                'discovery-client-cleanup':'下载已结束，但客户端关闭时发生错误。',
-                'body-owner-cleanup':'下载已结束，但浏览器占用释放通知失败。'}
-            warning = next((messages[fault['phase']] for fault in reversed(registry.faults)
-                if fault['paper_id'] == str(paper.id) and fault['attempt'] == saved.token.attempt
-                and fault['phase'] in messages), None)
-        progress = dict(getattr(owner, 'progress', {})) if owner else {}
-        observations = []
-        if registry is not None and saved:
-            with registry.paper_gate():
-                records = [item for item in registry.body_observations
-                    if item['paper_id'] == str(paper.id) and item['attempt'] == saved.token.attempt]
-            for index, item in enumerate(records):
-                observations.append({key: value for key, value in item.items() if key not in {'paper_id','attempt'}} | {
-                    'subsequent_attempted': any(later['pdf_attempt'] > item['pdf_attempt'] for later in records[index+1:])})
-        return dict(status='failed' if ended == 'body' else saved.status if saved else 'not_started',
-            attempt=saved.token.attempt if saved else 0, reason='storage-error' if ended == 'body' else saved.reason if saved else None,
-            warning=warning, source_observations=observations,
-            active=active, cleaning_up=bool(active and (owner.cancel_event.is_set() or saved and not saved.active)),
-            available=permitted, unavailable_reason=reason,
-            task_id=owner.task_id if owner else None,
-            deadline_ms=getattr(owner, 'deadline_ms', None) if owner else None,
-            cancel_available=bool(active and not owner.cancel_event.is_set() and not owner.cleanup_failed),
-            received_bytes=progress.get('received_bytes', 0), total_bytes=progress.get('total_bytes'),
-            progress_sequence=progress.get('sequence', 0),
-            pdf_source=paper.body.pdf_source if paper.body else None,
-            fallback_used=paper.body.fallback_used if paper.body else None,
-            qualification=dict(metadata_generation=paper.metadata_generation,
-                operation_generation=paper.operation_generation, body_generation=paper.body_generation,
-                attempt=saved.token.attempt if saved else 0))
-
     def start(self, paper_id, workspace_id, *, qualification=None):
         from uuid import UUID
         inputs = self.host.capture_inputs()
@@ -801,27 +750,33 @@ class BodyDownloadService:
         if registry.workspace_id != UUID(str(workspace_id)):
             raise StaleWriteError('Different Workspace')
         with registry.paper_gate():
-            registry.settle_ended(paper_id)
             with registry._repository() as repository:
                 paper = repository.get(paper_id)
+            expected = dict(metadata_generation=paper.metadata_generation,
+                operation_generation=paper.operation_generation, body_generation=paper.body_generation,
+                attempt=paper.download.token.attempt if paper.download else 0)
             if paper.body is not None:
-                if qualification is not None and qualification.get('body_generation') != paper.body_generation:
+                if qualification != expected:
                     raise StaleWriteError('Original local body changed')
                 local = True
             else:
                 local = False
                 existing = registry._reservations.get(paper.id)
                 if existing is not None and existing.kind == 'body':
-                    return existing
-                permitted, _ = body_qualification(paper, occupied=registry.busy(paper.id),
-                    connected=bool(registry.bridge and registry.bridge.connected), available=not registry.stopped)
-                if not permitted:
-                    raise InvalidPaperState('Paper is unavailable for Download')
-                expected = dict(metadata_generation=paper.metadata_generation,
-                    operation_generation=paper.operation_generation, body_generation=paper.body_generation,
-                    attempt=paper.download.token.attempt if paper.download else 0)
+                    original = dict(expected, attempt=existing.body_request.prior_attempt)
+                    if (qualification in (expected, original) and paper.download is not None
+                            and existing.download_token == paper.download.token
+                            and PaperRepository._body_key(existing.token) == PaperRepository._body_key(paper.token)):
+                        return existing
+                    raise StaleWriteError('Original Download qualification changed')
                 if qualification != expected:
                     raise StaleWriteError('Original Download qualification changed')
+                permitted, _ = body_qualification(paper, occupied=registry.busy(paper.id),
+                    connected=bool(registry.bridge and registry.bridge.connected), available=not registry.stopped,
+                    ended=registry.ended_kind(paper))
+                if not permitted:
+                    raise InvalidPaperState('Paper is unavailable for Download')
+                registry.settle_ended(paper_id)
         if local:
             return self.local_body(paper, action='open') if self.local_body is not None else BodyResult('local-body', paper)
         service_id, service_reason, service_ids = self._service(paper, inputs.config.journals)

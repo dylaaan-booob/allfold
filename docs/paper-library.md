@@ -13,7 +13,10 @@ No Paper Markdown migration, dual write, mixed read or backend switch exists.
 `PaperRepository.create(workspace)` exclusively creates `workspace/papers.sqlite`
 in an existing directory. It refuses an existing file or orphan SQLite sidecars.
 `open(workspace, expected_workspace_id=...)` never creates a missing library.
-Both return a context manager; `close()` is explicit and idempotent. Reopening
+Status projections use `open(..., read_only=True)` against the accepted Workspace
+and check the physical database before attaching live observations.
+Supported v3/v4 files can be read without migration. The repository is a context
+manager with explicit, idempotent `close()`. Reopening
 preserves the Workspace UUID and all Paper UUIDs, including excluded and cleared
 records. Neither function reads or changes configuration, UserState, Journals,
 Services, credentials, Markdown, Run snapshots or actual PDFs.

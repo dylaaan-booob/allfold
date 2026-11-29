@@ -454,14 +454,14 @@ def test_http_run_hands_off_real_branches_and_next_run_cancel_preserves_them(tmp
             app.state.run_coordinator.join()
             first=client.get('/api/ui-next/run').json()
             assert first['snapshot']['status'] == 'FINISHED'
-            assert first['result_summary']['created_papers'] == 1
+            assert first['current_result']['created_papers'] == 1
             assert any(provider == 'pubmed' for provider,_ in closed)
             projection=client.get('/api/ui-next/workspace').json()
             papers=[paper for subject in projection['subjects'] for journal in subject['journals'] for paper in journal['papers']]
             assert len(papers) == 1
             paper=papers[0]
             assert paper['title'] == 'Native causal title'
-            assert paper['collection_status'] in {'queued','running'}
+            assert paper['collection']['status'] in {'queued','running'}
             base_id=paper['id']
             first_snapshot=read_last_run_snapshot(tmp_path/'workspace')
             if next_provider == 'wos':
@@ -699,9 +699,7 @@ def test_public_retry_service_checks_exact_attempt_and_only_pending_api_access(t
             'document':'completed','necessary-api':'failed'}
         login.available=False;capture_count=login.captures
         with pytest.raises(StaleWriteError):
-            service.check_retry(failed.id,workspace_id=failed.workspace_id,expected_token=failed.token,expected_attempt=2)
-        assert service.check_retry(failed.id,workspace_id=failed.workspace_id,
-            expected_token=failed.token,expected_attempt=1) == failed
+            service.retry(failed.id,workspace_id=failed.workspace_id,expected_token=failed.token,expected_attempt=2)
         with PaperRepository.open(tmp_path/'workspace') as repository:
             assert repository.get(failed.id)==failed
         fail_api[0]=False

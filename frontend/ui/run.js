@@ -58,29 +58,30 @@ function disableRunStart(disabled) {
 function report(text,details=[]) {
   window.uiRunPage?.report(text,details,pending!==null);
 }
-function resultDetails(snapshot) {
-  const result=snapshot.result;
-  if(!result)return snapshot.unexpected_error?[snapshot.unexpected_error.message]:[];
-  return [...(result.warnings||[]),...(result.errors||[])].map(item=>item.message);
-}
 function showState(data) {
   const {snapshot,progress}=data;
   $('run-title').textContent='Run';
-  if(data.providers)window.dispatchEvent(new CustomEvent('run-state',{detail:data}));
+  window.dispatchEvent(new CustomEvent('run-state',{detail:data}));
   $('run-elapsed').textContent=progress.elapsed_text || '0s';
   $('run-stage').textContent=progress.stage_label || snapshot.status;
-  $('run-description').textContent=progress.announcement_message || (snapshot.inactivity_warning?'暂未收到新的活动。':'');
+  $('run-description').textContent=progress.announcement_message;
+  const inputs=snapshot.inputs;
+  $('run-inputs').hidden=!inputs;
+  $('run-inputs').textContent=inputs?`${inputs.enabled_providers.join(' / ')} · ${inputs.from_month}–${inputs.to_month} · ${inputs.keyword_expression}`:'';
   dialog.dataset.waitingForUser=String(!!snapshot.waiting_for_user);
   taskPageButton.hidden=!snapshot.browser_active || snapshot.status!=='RUNNING';
   $('run-cancel').hidden=snapshot.status!=='RUNNING';
+  $('run-cancel').disabled=snapshot.cancel_requested;
   $('run-minimize').hidden=active?.inline || snapshot.status!=='RUNNING';
 }
-async function finish(run,data) {
+async function finish(run,data,{changed=false}={}) {
   if(active!==run || run.ended)return;
-  run.ended=true;clearTimeout(run.timer);run.visual?.stop();showState(data);
-  const summary=resultHeadline(data.result_summary);
+  run.ended=true;clearTimeout(run.timer);run.visual?.stop();
+  if(!changed)showState(data);
+  const summary=changed?'当前 Run 已变化':resultHeadline(data.current_result);
   $('run-stage').textContent='RUN FINISHED';$('run-description').textContent=summary;
-  const details=resultMessages(data.result_summary);
+  const details=changed?[]:resultMessages(data.current_result);
+  if(!changed && !data.snapshot.resources_released)details.push('仍在等待 Run 资源释放。');
   try {await window.inboxRun.prepare(null,run.selection);pending=null;}
   catch(error){pending=run.selection;details.push(`Inbox 刷新失败：${error.message}`);}
   report(`Run · ${summary}`,details);
@@ -97,12 +98,16 @@ async function finish(run,data) {
     try {await window.uiRunPage.refresh();} finally {disableRunStart(false);}
   }
   const focus=run.trigger?.isConnected && !run.trigger.disabled?run.trigger:document.querySelector('[data-run-start]:not([hidden])');if(!run.inline)focus?.focus({preventScroll:true});
+  if(changed)void restore();
 }
 async function poll(run) {
   if(active!==run || run.ended)return;
   try {
-    const data=await uiNext.request(runEndpoint);showState(data);
+    const data=await uiNext.request(runEndpoint);
+    if(active!==run || run.ended)return;
+    if(data.snapshot.task_id!==run.taskID){await finish(run,data,{changed:true});return;}
     if(data.snapshot.status!=='RUNNING'){await finish(run,data);return;}
+    showState(data);
   }catch(error){$('run-description').textContent=`连接中断：${error.message}；正在等待状态恢复。`;}
   if(active===run && !run.ended)run.timer=setTimeout(()=>void poll(run),750);
 }
@@ -129,7 +134,11 @@ async function start(trigger=null) {
     if(!window.uiRunPage?.canRun())return;
     open(await uiNext.request(runEndpoint,{enabled_providers:window.uiRunPage.selectedProviders()}),trigger);
   }
-  catch(error){report('Run 启动失败',resultDetails(error.state?.snapshot || {}).concat(error.message));}
+  catch(error){
+    const state=error.state;
+    const details=state?.start_outcome==='START_FAILED'?resultMessages(state.current_result):[];
+    report('Run 启动失败',details.length?details:[state?.next_run?.message || error.message]);
+  }
   finally {starting=false;if(!active){try{await window.uiRunPage.refresh();}finally{disableRunStart(false);}}}
 }
 $('run-cancel').addEventListener('click',async()=>{

@@ -211,9 +211,20 @@ generic missing-field workflow.
 
 ## Local task cancellation and configuration writes
 
-The loopback `GET /api/ui-next/run` reads the current Run state.
-`POST /api/ui-next/run` starts the configured Discovery selection and requires
-CSRF. `POST /api/ui-next/run/cancel` requires CSRF and a nonempty captured `task_id`.
+The loopback `GET /api/ui-next/run` returns four independent views.
+
+| Field | Source |
+| --- | --- |
+| `snapshot` and `progress` | The current process execution, with exact task ID, captured inputs, cancellation, resource release and progress. |
+| `current_result` | This process's completed result, including startup and execution failures or a recent-result save warning. It is null while the Run is active. |
+| `latest_result` | The accepted Workspace's saved result, with availability `available`, `not_found`, `invalid` or `unsupported`. |
+| `next_run` | Saved input preview and current start availability. The next independent admission checks the actual inputs and authority again. |
+
+Current and saved results use the same summary with real Discovery Provider facts.
+`POST /api/ui-next/run-expression` compiles the supplied draft for PubMed,
+OpenAlex and WoS and reports shared expression errors. `POST /api/ui-next/run`
+starts the saved Discovery selection and requires CSRF. The optional
+`enabled_providers` must match the accepted selection. `POST /api/ui-next/run/cancel` requires CSRF and a nonempty captured `task_id`.
 Missing identity is a validation error; a stale/nonrunning identity returns 409
 with `accepted: false`. The coordinator compares and sets cancellation under one
 lock and forwards the captured same ID to WoS after releasing it. Shutdown has its
@@ -273,13 +284,21 @@ The standalone Info Preprint state/start/cancel routes are removed. Old paths
 receive the ordinary unmatched-API response. Necessary background evidence and
 existing read-only history remain; see [Providers](providers.md#preprint-evidence).
 
-Workspace Paper responses project durable `collection_status` and runtime
-`cleanup_pending`, with library revisions ordering collection and occupancy
-changes. The safe `collection` projection adds attempt, branch states, cleanup,
-retry qualification and captured generations; it omits lifecycle/authority,
-transport errors and private PDF facts. Status reads do not supersede newer Paper
-operation responses. Read-only qualification uses the already bound host lifetime;
-a GET never binds or interrupts a later-appearing library. Exclusion persists
+Workspace, Paper operations and field writes use one application Paper response.
+The primary DOI appears at `external_ids.doi` when present.
+`collection.status` holds the saved state or an exact ended-attempt storage
+failure. `collection.active` and `collection.cleaning_up` describe the matching
+live attempt. The command uses `collection.attempt` and `collection.retry.token`
+from the same Paper response. `occupancy` contains the real Paper's
+`collection` and `download` reservations and `local` (`read`, `delete`,
+`cleaning_up` or null). It includes older owners still releasing resources.
+The Retry button uses saved eligibility and conflicting occupancy. The command
+checks current access and the pending branch plan.
+
+The application matches live observations to the accepted Workspace, physical
+library and original attempt. Reading a later-appearing library leaves its
+records intact and creates no registry. The library revision orders saved data;
+same-revision live changes use response ordering. Exclusion persists
 before precise cancellation; Restore cannot revive old work.
 Workspace switching and confirmed Workspace Reset stop and drain the old
 lifecycle before save/deletion, then bind only the actually saved path. Invalid
@@ -300,13 +319,15 @@ admission closes. They grant no new navigation or credential authority.
 `POST /api/papers/{paper_uuid}/body/download` accepts CSRF, Workspace identity and
 finite `qualification` containing captured metadata/operation/body generations
 and observed download attempt. It accepts no URL, path, header, cookie or script.
-An existing body takes the local-file path first; an active request reuses its
-task/attempt and deadline. A genuinely new attempt rechecks the original
-qualification without abstract generation. `body/cancel` additionally requires
-the exact task ID and attempt, so an old cancel cannot target a replacement.
+An existing body takes the local-file path with its captured qualification.
+Duplicate requests for the same active attempt can reuse that task and deadline.
+A new attempt checks the original qualification without abstract generation.
+`body/cancel` requires the exact task ID and attempt.
 
-Workspace/operation responses project bounded download state, used task/attempt,
-throttled byte progress, cleanup, current qualification and successful provenance.
+In the Paper response, `download.attempt` and the generation fields in
+`download.qualification` supply the command qualification. `download.status`
+reports the saved or known ended result. `download.active`, `cleaning_up`
+and byte progress report only the matching live owner.
 Progress itself does not create an entire-library revision or expose output
 proof. Workspace epoch, record revision, response order and progress sequence
 prevent late snapshots from restoring a spinner or body association.

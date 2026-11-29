@@ -158,7 +158,7 @@ def _sqlite_error(error: sqlite3.Error) -> LibraryError:
 class LibraryDatabase:
     """One thread-confined connection. Concurrent workers open separate repositories."""
 
-    def __init__(self, workspace: Path, *, create: bool, timeout: float):
+    def __init__(self, workspace: Path, *, create: bool, timeout: float, read_only=False):
         if not 0 <= timeout <= 5:
             raise ValueError("SQLite timeout must be between zero and five seconds")
         workspace = Path(workspace).absolute()
@@ -180,11 +180,13 @@ class LibraryDatabase:
                 raise LibraryMissingError("Paper library is missing; creation must be explicit")
             _validate_paths(workspace)  # Before SQLite can recover or touch any sidecar.
             self._file_identity = self._identity()
-            self.connection = sqlite3.connect(self.path.as_uri() + "?mode=rw", uri=True,
+            mode = "ro" if read_only else "rw"
+            self.connection = sqlite3.connect(self.path.as_uri() + f"?mode={mode}", uri=True,
                                               timeout=timeout, isolation_level=None)
             self.connection.row_factory = sqlite3.Row
             self.connection.execute("PRAGMA foreign_keys = ON")
             self.connection.execute("PRAGMA synchronous = FULL")
+            self.schema_version = SCHEMA_VERSION
             if create:
                 with self.transaction(write=True) as connection:
                     for statement in SCHEMA:
@@ -198,7 +200,10 @@ class LibraryDatabase:
                 with self.transaction() as connection:
                     version = self._schema_version(connection)
                     self.workspace_id = self._workspace_identity(connection)
-                if version in {3, 4}:
+                    if read_only and version != SCHEMA_VERSION:
+                        self._validate_legacy_schema(connection, version)
+                        self.schema_version = version
+                if not read_only and version in {3, 4}:
                     # Revalidate the supported old format after obtaining the
                     # short migration write transaction, never upgrade on a read.
                     with self.transaction(write=True) as connection:
@@ -211,6 +216,10 @@ class LibraryDatabase:
 
     def _identity(self):
         return tuple((info.st_dev, info.st_ino) for info in (self.workspace.stat(), self.path.stat()))
+
+    @property
+    def identity(self):
+        return self._file_identity
 
     def _schema_version(self, connection):
         if connection.execute("PRAGMA application_id").fetchone()[0] != APPLICATION_ID:
@@ -229,15 +238,19 @@ class LibraryDatabase:
         except (ValueError, sqlite3.Error) as error:
             raise LibraryCorruptError("Invalid library schema or Workspace identity") from error
 
+    @staticmethod
+    def _validate_legacy_schema(connection, version):
+        if _schema_definitions(connection) != _expected_schema(V3_SCHEMA if version == 3 else V4_SCHEMA):
+            raise LibraryCorruptError("Library schema does not match its recorded version")
+        if connection.execute("PRAGMA quick_check").fetchone()[0] != "ok" or connection.execute("PRAGMA foreign_key_check").fetchone():
+            raise LibraryCorruptError("Library integrity check failed")
+
     def _validate_schema(self, connection):
         version = self._schema_version(connection)
         if version in {3, 4}:
             # Only the exact formerly-current structure is eligible. The owning
             # BEGIN IMMEDIATE includes validation, DDL and version update.
-            if _schema_definitions(connection) != _expected_schema(V3_SCHEMA if version == 3 else V4_SCHEMA):
-                raise LibraryCorruptError("Library schema does not match its recorded version")
-            if connection.execute("PRAGMA quick_check").fetchone()[0] != "ok" or connection.execute("PRAGMA foreign_key_check").fetchone():
-                raise LibraryCorruptError("Library integrity check failed")
+            self._validate_legacy_schema(connection, version)
             for statement in (*(DOWNLOAD_SCHEMA if version == 3 else ()), *BODY_SOURCE_SCHEMA):
                 connection.execute(statement)
             connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")

@@ -741,7 +741,7 @@ def validate_runtime_config(
     return resolve_runtime_date(config, today=today)
 
 
-def load_config(path: Path, *, contents: str | None = None) -> LoadedConfig:
+def load_config(path: Path, *, contents: str | None = None, read_only: bool = False) -> LoadedConfig:
     path = path.resolve()
     if contents is None:
         contents = _read_text(path)
@@ -762,8 +762,8 @@ def load_config(path: Path, *, contents: str | None = None) -> LoadedConfig:
         whitelist = path.parent / whitelist
     try:
         # Normal Runs read only the local authoritative state, without Resolver/network work.
-        from allfold.persistence.user_state import load_user_state
-        snapshot = load_user_state(path, whitelist)
+        from allfold.persistence.user_state import load_user_state, read_user_state
+        snapshot = read_user_state(path) if read_only else load_user_state(path, whitelist)
         journals = snapshot.state.journals
     except ConfigurationError as error:
         raise ConfigurationError(

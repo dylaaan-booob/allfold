@@ -27,7 +27,7 @@ Main starts one Python process. The HTTP origin remains loopback-only on port 18
 | `src/allfold/providers/` | Provider retrieval, queries and source-specific formats |
 | `src/allfold/persistence/` | Production SQLite Paper library and projections, safe file operations, Registry and local state |
 | `src/allfold/integrations/` | Credential and Pydoll adapters |
-| `src/allfold/web/` | HTTP projection, validation, composition and Electron WebSocket transport |
+| `src/allfold/web/` | HTTP adaptation, display formatting, validation, composition and Electron WebSocket transport |
 | `src/allfold/http_client.py` | Shared synchronous Python HTTP client, proxy parsing, bypass rules and per-request transport routing; independent of Chromium Session |
 | `electron/src/main.cjs` | Application lifecycle, trusted IPC and native dispatch |
 | `electron/src/browser/` | Native pages, main-window presentation, document identity, navigation and shared Session |
@@ -301,8 +301,13 @@ results remain. See [Providers](providers.md#preprint-evidence).
 ## Workspace collection runtime
 
 FastAPI composes one `WorkspaceTaskHost`, its shared Provider pacing/factory and
-the current Workspace registry. The host also registers Run and Login. Login can
-capture access and register before the Paper library exists. Workspace switching/Reset first reserves admission,
+the current Workspace registry. Run, Login batches and Cover search compose the
+same foreground execution mechanism for identity, worker startup, rollback,
+cancellation and completion. The Host registers their exact cancellation and
+wait targets. Login can register before the Paper library exists, with separately
+registered Service operations. Run retains the slot used by Logs Reset. Each owner
+determines when its actual resources have settled. Workspace switching/Reset
+first reserves admission,
 revokes the old lifecycle and drains outside short configuration/Paper/SQLite
 locks, then revalidates the save/deletion target. Ordinary input edits do not stop
 independent collection; sensitive access changes drain only affected scopes.
@@ -323,6 +328,11 @@ original Paper lifetime and failed attempt at admission. Necessary API work bind
 each Provider's already captured credential when used; revocation of an active
 Provider request group leaves independent sources running.
 Finished work releases occupancy even when terminal storage or diagnostics fail.
+The application assembles the shared Paper response from read-only SQLite facts
+and finite runtime observations. The registry matches attempts to the same
+physical library and keeps real occupancy independent of write qualification.
+Run separately projects current execution and result, accepted Workspace history
+and next saved inputs. Existing polls use these views.
 See [runtime interfaces](collection-runtime.md).
 
 ## Physical Browser resource lifetime

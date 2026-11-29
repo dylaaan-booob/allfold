@@ -27,8 +27,8 @@ Admission uses the current host, Paper gate and bounded scheduler:
 
 | Current facts | Result |
 | --- | --- |
-| A current body exists | Capture its local-file qualification before candidate construction, Prepare or new-download checks. Existing identity-only and Trash bodies can be read locally. |
-| A real body owner is queued, running or still cleaning up | Return its original task/attempt, progress and deadline; do not change sources, Service or writer. |
+| A current body exists | Check the caller's observed qualification before local Open. Existing identity-only and Trash bodies can be read locally. |
+| A matching body owner is queued, running or still cleaning up | Return its original task/attempt, progress and deadline. A request from an older Paper lifetime or another attempt is refused. |
 | Full unexcluded metadata, no body and no conflicting work or cleanup | Recheck the captured generations/observed attempt, resolve actual access and admit one body attempt. A complete idle `not_started` collection needs no invented completed-history prerequisite. |
 | Queued/running work, read-only discovery or genuinely unsettled resources | Refuse new body work until actual settlement. A missing owner alone is not an eligibility shortcut; a known ended attempt with a failed terminal write is settled precisely on the next explicit operation. |
 | Failed/cancelled/interrupted download explicitly retried | Attempt cleanup of its recorded temporary output, then use the next attempt's distinct path. Failed temporary unlink alone does not block admission; an existing permanent target still causes a real no-clobber conflict. Completed metadata is not recollected. |
@@ -454,6 +454,13 @@ epoch, Paper revision, response order and task/attempt/progress sequence reject
 late updates; old progress cannot revive a spinner or deleted association.
 Same-Paper selection, reader position, filters and editing drafts are retained
 or the existing safe navigation exit applies.
+
+The shared Paper response exposes the saved `download.status` and the matching
+owner's `download.active` and `download.cleaning_up`. `occupancy.download`
+accounts for retained resources from earlier attempts. Display reads copy finite
+progress, source observations and cleanup warnings under the Paper gate.
+The Download command uses the same response's `download.attempt` and
+`download.qualification` generations. Local actions use its body generation.
 
 Schema v5 adds only finite successful provenance. Exactly valid v4 and the
 existing valid v3 entry path are validated and advanced transactionally without

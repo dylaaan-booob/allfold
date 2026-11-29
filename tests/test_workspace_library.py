@@ -75,10 +75,10 @@ def test_http_run_initializes_single_library_then_reopens_local_read_and_trash(t
         assert started.status_code == 200
         app.state.run_coordinator.join()
         result = client.get('/api/ui-next/run').json()
-        assert result['snapshot']['result']['facts']['created_papers'] == 1
+        assert result['current_result']['created_papers'] == 1
         snapshot = client.get('/api/ui-next/workspace').json()
         item = snapshot['subjects'][0]['journals'][0]['papers'][0]
-        assert item['metadata_present'] and item['doi'] is None and item['external_ids']['pmid'] == '42'
+        assert item['metadata_present'] and 'doi' not in item and 'doi' not in item['external_ids'] and item['external_ids']['pmid'] == '42'
         assert item['ordinary_dates'] == ['2026-04-02', '2026-09-12', '2026-10-03']
         assert not (workspace / 'Papers').exists() and not (workspace / 'Inbox.base').exists()
         workspace_id, paper_id = snapshot['workspace_id'], item['id']
@@ -163,7 +163,8 @@ def test_corrupt_library_get_returns_error_without_overwrite(tmp_path):
 
 def test_workspace_projection_uses_saved_primary_doi_with_multiple_direct_aliases(tmp_path):
     from allfold.persistence.library_models import DirectIdentity
-    from allfold.web.ui_next import paper_payload
+    from allfold.application.paper_projection import paper_payload
+    from allfold.application.paper_task_state import PaperTaskState
     workspace = tmp_path / 'workspace'
     workspace.mkdir()
     with PaperRepository.create(workspace) as repository:
@@ -173,7 +174,8 @@ def test_workspace_projection_uses_saved_primary_doi_with_multiple_direct_aliase
     projected, = load_workspace(workspace).inbox
     assert projected.paper_id == paper.id and projected.external_ids.doi == '10.5555/zzz'
     assert projected.identity_label == 'doi:10.5555/zzz'
-    assert paper_payload(projected)['doi'] == '10.5555/zzz'
+    payload = paper_payload(projected, PaperTaskState(), collection_open=False, download_open=False, connected=False)
+    assert 'doi' not in payload and payload['external_ids']['doi'] == '10.5555/zzz'
 
 
 def test_saved_preprint_proof_reopens_without_queries_and_old_routes_are_unmatched(tmp_path, monkeypatch):

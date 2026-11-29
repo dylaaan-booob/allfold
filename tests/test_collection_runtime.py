@@ -122,7 +122,7 @@ def test_final_diagnostic_write_does_not_retain_finished_paper_or_scheduler_slot
         completed = task.future.result(.5)
         with PaperRepository.open(path) as repository:
             assert repository.get(task.paper_id).collection_status == 'completed'
-        assert not registry.active and not registry.cleanup_pending(task.paper_id, registry.workspace_id)
+        assert not registry.active and not registry.busy(task.paper_id, registry.workspace_id)
         assert task.future.done()
         reservation = registry.reserve(task.paper_id)
         registry.release(reservation)
@@ -249,7 +249,7 @@ def test_failure_retains_incremental_results_and_occupancy_until_cleanup_then_re
             assert paper.collection_status == 'running'
             assert {b.name: b.state for b in paper.collection.branches} == {
                 'success': 'completed', 'failure': 'failed', 'cleanup': 'queued'}
-        assert registry.cleanup_pending(task.paper_id, registry.workspace_id)
+        assert registry.busy(task.paper_id, registry.workspace_id)
         with pytest.raises(InvalidPaperState):
             registry.reserve(task.paper_id)
         with pytest.raises(InvalidPaperState):
@@ -1148,14 +1148,12 @@ def test_retry_checks_only_pending_branch_dependencies_before_creating_attempt(t
         captures.clear()
         revoked.add('publisher')
         retry_plan = [plan[0], BranchSpec('api', lambda _: MetadataDelta(abstract='Retried API'), service_id=None)]
-        qualified = registry.check_retry(task.paper_id, branches=retry_plan, expected_attempt=1)
-        assert qualified.collection.attempt == 1
-        assert captures == [(None, ())]
         retried = registry.retry(task.paper_id, branches=retry_plan, expected_attempt=1)
-        assert retried.future.result(3).metadata.abstract == 'Retried API'
-        assert all(service is None for service, _ in captures)
+        result = retried.future.result(3)
+        assert result.metadata.abstract == 'Retried API' and result.collection.attempt == 2
+        assert captures == [(None, ())]
         with pytest.raises(InvalidPaperState):
-            registry.check_retry(task.paper_id, branches=retry_plan, expected_attempt=2)
+            registry.retry(task.paper_id, branches=retry_plan, expected_attempt=2)
         # A currently unavailable pending dependency refuses without creating attempt 2.
         other = submit(registry, 'retry-denied', [BranchSpec('document', failed, service_id='other')])
         assert other.future.result(3).collection_status == 'failed'

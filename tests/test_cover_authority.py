@@ -55,11 +55,39 @@ def test_cancel_cover_uses_its_captured_identity_and_retains_admission_until_nat
     assert bridge.dispatched.wait(2)
     assert not search.cancel('old')
     assert search.cancel(current['request_id'])
-    assert lock.owner and search.state()['busy']
+    assert search.cancel(current['request_id'])
+    assert lock.owner and search.state()['busy'] and not search.state()['resources_released']
+    late_progress = bridge.progress
     bridge.future.set_result({})
     search.join()
     assert bridge.cancelled_tasks == [(current['request_id'], current['request_id'])]
     assert search.state()['phase'] == 'Cancelled' and lock.owner is None
+    bridge.dispatched.clear()
+    replacement = search.start(path, (journal,), journal.key, config_path=config)
+    try:
+        assert bridge.dispatched.wait(2)
+        assert not search.cancel(current['request_id'])
+        late_progress({'waiting_for_user': True})
+        assert search.state()['request_id'] == replacement['request_id']
+        assert not search.state()['waiting_for_user']
+    finally:
+        bridge.future.set_result({})
+        search.join()
+
+
+def test_cover_terminal_without_resource_confirmation_keeps_its_owner(tmp_path):
+    config, path, journal, _ = current_mapping_document(tmp_path)
+    bridge, lock = PendingBridge(), BrowserTaskLock()
+    search = JournalCoverSearch(bridge, lock)
+    search.start(path, (journal,), journal.key, config_path=config)
+    assert bridge.dispatched.wait(2)
+    bridge.future.set_result({'resource_closed': False})
+    search.join()
+    state = search.state()
+    assert state['phase'] == 'Failed' and state['finished_at'] is not None
+    assert state['busy'] and not state['resources_released'] and lock.owner is not None
+    with pytest.raises(ValueError, match='busy'):
+        search.start(path, (journal,), journal.key, config_path=config)
 
 
 @pytest.mark.parametrize('during_search', ['missing', 'restored', 'replaced', 'symlink'])

@@ -2,7 +2,12 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {taskUI}=require('./task-ui-fixture.cjs');
-function runData(status='RUNNING',browser=false) {return {snapshot:{status,provider:'integrated',task_id:'run-1',browser_active:browser,waiting_for_user:browser},progress:{stage_label:'Retrieving papers',elapsed_text:'2s',announcement_message:'Waiting for source'},result_summary:{status:'completed'},providers:{integrated:{enabled:true}}};}
+function runData(status='RUNNING',browser=false) {
+  return {snapshot:{status,task_id:'run-1',browser_active:browser,waiting_for_user:browser,
+    cancel_requested:false,resources_released:status!=='RUNNING',inputs:null},
+    progress:{stage_label:'Retrieving papers',elapsed_text:'2s',announcement_message:'Waiting for source'},
+    current_result:null,latest_result:{availability:'not_found'},next_run:{available:true,message:null,inputs:null}};
+}
 for(const browser of [false,true])test(`unified Run cancels the same parent task with browser=${browser}`,async()=>{
   const ui=await taskUI('run.js',{request:async()=>runData('RUNNING',browser)});
   await ui.window.uiRun.start();await ui.settle();

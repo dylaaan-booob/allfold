@@ -100,6 +100,7 @@ class WorkspaceSnapshot:
     workspace_id: UUID | None = None
     revision: int = 0
     initialized: bool = False
+    library_identity: tuple | None = None
 
     def sections_for(self, status):
         groups = dict.fromkeys(journal.group for journal in self.journals if journal.group is not None)
@@ -154,13 +155,13 @@ def paper_service_assignment(paper, journals):
 def load_workspace(output_dir: Path, journals: Sequence[JournalConfig] = ()) -> WorkspaceSnapshot:
     """An absent library is a read-only empty state; invalid libraries raise."""
     try:
-        with PaperRepository.open(output_dir) as repository:
+        with PaperRepository.open(output_dir, read_only=True) as repository:
             revision, records = repository.snapshot()
             papers = [WorkspacePaper(record) for record in records]
             papers.sort(key=lambda paper: paper.title or paper.identity_label)
             papers.sort(key=lambda paper: paper.publication_date or '', reverse=True)
             papers.sort(key=lambda paper: paper.discovered_at.isoformat() if paper.discovered_at else '', reverse=True)
             return WorkspaceSnapshot(tuple(papers), journals=tuple(journals), workspace_id=repository.workspace_id,
-                                     revision=revision, initialized=True)
+                                     revision=revision, initialized=True, library_identity=repository.library_identity)
     except LibraryMissingError:
         return WorkspaceSnapshot((), journals=tuple(journals))

@@ -32,8 +32,7 @@ def test_integrated_summary_uses_current_facts(retrieval, outcome, issues, expec
 
 
 def test_unexpected_run_error_is_failed_with_unknown_counts():
-    summary = build_run_result_summary({'provider': 'integrated', 'result': None,
-        'unexpected_error': {'message': 'Run stopped unexpectedly'}})
+    summary = build_run_result_summary(None, failure='The monitor failed')
     assert summary['status'] == 'failed' and summary['coverage_status'] == 'unknown'
     assert summary['created_papers'] is None and summary['existing_papers'] is None
-    assert summary['issues'] == [{'category': 'runtime', 'severity': 'error', 'message': 'Run stopped unexpectedly'}]
+    assert summary['issues'] == [{'category': 'runtime', 'severity': 'error', 'message': 'The monitor failed'}]

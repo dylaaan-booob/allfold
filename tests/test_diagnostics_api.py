@@ -163,83 +163,53 @@ def test_workspace_confirmation_survives_wait_and_remains_single_use(tmp_path, m
         assert client.post('/settings/workspace-reset', data=data).status_code == 409
 
 
-def test_logs_reset_and_run_start_finish_without_a_diagnostic_lock_deadlock(tmp_path):
-    # A subprocess bounds failure even if both real request threads deadlock.
-    import subprocess
-    import sys
-    import textwrap
+def test_logs_reset_and_run_start_keep_the_slot_through_actual_work(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
 
-    probe = textwrap.dedent('''
-        import os
-        import sys
-        import threading
-        import time
-        from pathlib import Path
-        sys.path.insert(0, sys.argv[2])
-        from fastapi.testclient import TestClient
-        from allfold.web.app import create_app
-        import allfold.application.coordinators.run_coordinator as runs
-        from electron_test_helpers import OfflineBridge
+    from allfold.application.coordinators import run_coordinator
+    from electron_test_helpers import OfflineBridge
+    from test_web_app import write_valid_config
 
-        root = Path(sys.argv[1])
-        from test_web_app import write_valid_config
-        config, _ = write_valid_config(root)
-        app = create_app(config, electron_bridge=OfflineBridge(), diagnostics_root=root / 'logs')
-        coordinator = app.state.run_coordinator
-        beginning = threading.Event()
-        checking = threading.Event()
-        monitor_started = threading.Event()
-        monitor_release = threading.Event()
-        observe = runs.observe
-        snapshot = coordinator.snapshot
+    config, _ = write_valid_config(tmp_path)
+    app = create_app(config, electron_bridge=OfflineBridge(), diagnostics_root=tmp_path / 'logs')
+    run_entered, run_release = Event(), Event()
+    reset_entered, reset_release = Event(), Event()
+    reset_logs = app.state.diagnostics.reset
 
-        def held_begin(store, method, *args, **kwargs):
-            if method == 'begin':
-                beginning.set()
-                assert checking.wait(3), 'Reset did not reach the Run gate'
-            return observe(store, method, *args, **kwargs)
+    def monitor(*args, **kwargs):
+        run_entered.set()
+        assert run_release.wait(5)
 
-        def checked_snapshot():
-            checking.set()
-            return snapshot()
+    def delayed_reset(preview):
+        reset_entered.set()
+        assert reset_release.wait(5)
+        return reset_logs(preview)
 
-        def monitor(*args, **kwargs):
-            monitor_started.set()
-            assert monitor_release.wait(3), 'Run was not released'
+    monkeypatch.setattr(run_coordinator, 'run_integrated', monitor)
+    monkeypatch.setattr(app.state.diagnostics, 'reset', delayed_reset)
+    with TestClient(app, base_url='http://localhost') as client, ThreadPoolExecutor(max_workers=2) as pool:
+        csrf = app.state.csrf_token
 
-        runs.observe = held_begin
-        runs.run_integrated = monitor
-        coordinator.snapshot = checked_snapshot
-        with TestClient(app, base_url='http://localhost') as client:
+        def reset_request():
             preview = client.get('/api/ui-next/settings/reset-preview?scope=logs').json()
-            results = {}
-            def start():
-                results['start'] = coordinator.start().outcome.value
-            def reset():
-                response = client.post('/settings/logs-reset', data={
-                    'csrf_token': app.state.csrf_token, 'reset_token': preview['reset_token']})
-                results['reset'] = response.status_code
-            starter = threading.Thread(target=start, daemon=True)
-            resetter = threading.Thread(target=reset, daemon=True)
-            starter.start()
-            assert beginning.wait(3)
-            resetter.start()
-            starter.join(3)
-            resetter.join(3)
-            if starter.is_alive() or resetter.is_alive():
-                print('Run start / Logs Reset deadlocked', flush=True)
-                os._exit(1)
-            assert results == {'start': 'STARTED', 'reset': 409}, results
-            assert monitor_started.wait(3)
-            monitor_release.set()
-            deadline = time.monotonic() + 3
-            while snapshot().status.value == 'RUNNING' and time.monotonic() < deadline:
-                time.sleep(0.01)
-            assert snapshot().status.value == 'FINISHED'
-            assert app.state.diagnostics.history()['records'][0]['outcome'] == 'failed'
-        print('Run started and Logs Reset refused without blocking', flush=True)
-    ''')
-    from pathlib import Path
-    result = subprocess.run([sys.executable, '-c', probe, str(tmp_path), str(Path(__file__).parent)],
-                            capture_output=True, text=True, timeout=12)
-    assert result.returncode == 0, result.stdout + result.stderr
+            return client.post('/settings/logs-reset', data={
+                'csrf_token': csrf, 'reset_token': preview['reset_token']})
+
+        assert client.post('/api/ui-next/run', json={'csrf_token': csrf}).status_code == 200
+        try:
+            assert run_entered.wait(2)
+            refused = pool.submit(reset_request).result(3)
+            assert refused.status_code == 409 and not reset_entered.is_set()
+        finally:
+            run_release.set()
+            app.state.run_coordinator.join()
+
+        reset = pool.submit(reset_request)
+        try:
+            assert reset_entered.wait(2)
+            assert client.post('/api/ui-next/run', json={'csrf_token': csrf}).status_code == 409
+            assert not reset.done()
+        finally:
+            reset_release.set()
+        assert reset.result(3).status_code == 200

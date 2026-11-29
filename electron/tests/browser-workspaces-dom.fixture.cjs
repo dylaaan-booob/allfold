@@ -17,12 +17,20 @@ const settings={csrf_token:'fixture',issues:[],covers:{},cover_search,saved_work
   zotero_target:{server_id:'SyntheticServer',library_type:'user',library_id:'0',collection_key:null},
   provider_aliases:{},provider_order:['pubmed','openalex','europe_pmc','crossref','arxiv','biorxiv','medrxiv','wos'],enabled_providers:['pubmed','openalex'],groups:['Synthetic Group'],custom_labels:[],journals,access_services:services,
 }};
-const paper={id:'paper-1',title:'Synthetic downloaded paper',doi:'10.5555/presentation',publication_date:'2026-10-01',status:'downloaded',metadata_present:true,excluded:false,identities:[],ordinary_dates:[],preprints:[],abstract:'Synthetic fixture only',authors:[]};
+const paper={id:'paper-1',title:'Synthetic downloaded paper',workspace_id:'fixture-library',external_ids:{doi:'10.5555/presentation'},
+  occupancy:{collection:false,download:false,local:null},collection:{status:'completed',active:false},
+  download:{status:'completed',active:false,qualification:{metadata_generation:1,operation_generation:1,body_generation:2}},
+  body_present:true,publication_date:'2026-10-01',status:'downloaded',metadata_present:true,excluded:false,identities:[],ordinary_dates:[],preprints:[],abstract:'Synthetic fixture only',authors:[]};
 const record={key:'0000-0001',...journals[0],labels:[],papers:[]};
 const workspace={workspace_id:'fixture-library',revision:0,initialized:true,csrf_token:'fixture',issues:[],counts:{candidates:0,active_journals:1},subjects:[{name:'Synthetic Group',journals:[record]}],trash:{papers:[]},downloaded:{papers:[{paper,journal:record}],journals:[record],services,settings:{},titles:{'paper-1':paper.title}}};
-let loginState={active:false,phase:'idle',scope,services:services.map(service=>({...service,preparation:{status:'Not prepared'}}))};
+let loginState={active:false,phase:'idle',resources_released:true,cancel_requested:false,finished_at:null,scope,services:services.map(service=>({...service,preparation:{status:'Not prepared'}}))};
 let runActive=false;
-const runData=()=>({active:runActive,snapshot:{status:runActive?'RUNNING':'IDLE',provider:'integrated',task_id:'run-a',browser_active:runActive,waiting_for_user:runActive},progress:{stage_label:'Waiting for synthetic challenge',elapsed_text:'2s',announcement_message:'Local fixture only'},providers:Object.fromEntries(['integrated','wos'].map(id=>[id,{enabled:true,message:'',snapshot:{status:id==='wos'&&runActive?'RUNNING':'IDLE'},result_summary:null}]))});
+const runInputs={keyword_expression:'causal',enabled_providers:['pubmed','wos'],from_month:'2026-01',to_month:'2026-01',journal_count:1};
+const runData=()=>({snapshot:{status:runActive?'RUNNING':'FINISHED',task_id:'run-a',inputs:runInputs,
+  browser_active:runActive,waiting_for_user:runActive,cancel_requested:false,resources_released:!runActive},
+  progress:{stage_label:'Waiting for synthetic challenge',elapsed_text:'2s',announcement_message:'Local fixture only'},
+  current_result:null,latest_result:{availability:'not_found'},
+  next_run:{available:!runActive,message:null,inputs:{...runInputs,keyword_expression:settings.values.keyword_expression}}});
 const requests=[],workspaceReads={started:0,inFlight:0,lastCandidateIds:[]};
 const challenge=`<!doctype html><html><head><meta charset="utf-8"><style>*{box-sizing:border-box}body{margin:0;padding:10px;font:16px/1.4 sans-serif;background:#f2f5fb;color:#192942}h1{font-size:18px;margin:0 0 8px}.box{border:2px solid #4a68a0;background:white;padding:8px}label{display:block;margin:4px 0}input,button{font:inherit;min-height:30px;max-width:100%}#result{font-weight:bold}#long{height:700px;background:linear-gradient(#edf2fa,#c5d3e8)}</style></head><body><h1>Local synthetic challenge</h1><form class="box"><label><input id="human" type="checkbox"> Check square</label><label>Code <input id="code" size="5"></label><button id="verify">Verify code</button><output id="result">Waiting</output></form><div id="long">Scroll to final control</div><button id="bottom">Final control</button><p id="bottom-result"></p><script>window.fixtureLoad=crypto.randomUUID();document.cookie='synthetic_session=preserved; SameSite=Lax';document.querySelector('form').onsubmit=event=>{event.preventDefault();result.textContent=human.checked&&code.value==='42'?'Synthetic challenge complete':'Try code 42'};bottom.onclick=()=>document.getElementById('bottom-result').textContent='Clicked';</script></body></html>`;
 const mimes={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.woff2':'font/woff2','.ttf':'font/ttf','.otf':'font/otf','.png':'image/png','.mp4':'video/mp4'};
@@ -49,7 +57,7 @@ const server=http.createServer(async(req,res)=>{
     }
     const data=route.startsWith('/api/login/')?loginState:route==='/api/ui-next/workspace'?workspace:route==='/api/ui-next/settings'?settings:
       route==='/api/ui-next/browser-services'?{scope,services}:route.startsWith('/api/ui-next/run')&&!route.endsWith('expression')?runData():
-      route==='/api/ui-next/run-expression'?{providers:Object.fromEntries([...settings.values.provider_order,'integrated'].map(id=>[id,{expression:'causal',error:null}]))}:
+      route==='/api/ui-next/run-expression'?{error:null,expressions:Object.fromEntries(['pubmed','openalex','wos'].map(id=>[id,{expression:'causal',error:null}]))}:
 route==='/settings/covers/search'?cover_search:
       route.includes('/history')?{records:[]}:route.includes('/institutions')?{institutions:[]}:{};
     if(route==='/api/ui-next/workspace'){workspaceReads.started++;workspaceReads.inFlight++;workspaceReads.lastCandidateIds=record.papers.map(paper=>paper.id);res.once('finish',()=>{workspaceReads.inFlight--;});}
@@ -170,6 +178,7 @@ app.whenReady().then(async()=>{
       await ready(()=>settings.values.keyword_expression.includes('model')&&
         host("uiRun.active()&&allfoldAutosave.status==='Saved'"),'Settings save while Run is active');
       assert(settings.values.keyword_expression.includes('model'),'Active Run blocked saving the new expression');
+      assert(await host("document.getElementById('run-inputs').textContent.endsWith('causal')"),'Saved next inputs changed current Run display');
       assert(!requests.some(request=>request.route==='/api/ui-next/run/cancel'),'Minimizing sent Run cancellation');
       runActive=false;await ready(()=>host('!uiRun.active()'),'Run terminal state');
     });

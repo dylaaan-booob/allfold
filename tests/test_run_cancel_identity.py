@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from fastapi.testclient import TestClient
 
 from allfold.application.coordinators.run_coordinator import RunCoordinator
+from allfold.progress import ActivityKind, ActivityUpdate, ProgressEvent
 from allfold.web.app import create_app
 from electron_test_helpers import OfflineBridge
 from safety_config_helpers import current_mapping_document
@@ -36,6 +37,8 @@ def test_old_cancel_cannot_cancel_replacement_run_or_retarget_wos(tmp_path, monk
             return False, False
         def take_observations(self, task_id):
             return None, None
+        def has_unreleased_resources(self, task_id):
+            return False
         def cancel(self, task_id):
             forwarded.set()
             assert continue_cancel.wait(3)
@@ -51,6 +54,7 @@ def test_old_cancel_cannot_cancel_replacement_run_or_retarget_wos(tmp_path, monk
         with ThreadPoolExecutor(max_workers=1) as pool:
             cancelled = pool.submit(coordinator.cancel, first)
             assert forwarded.wait(2)
+            assert coordinator.cancel(first)
             release.set()
             coordinator.join()
             entered.clear(); release.clear()
@@ -103,3 +107,29 @@ def test_shutdown_stops_new_run_admission(tmp_path, monkeypatch):
     assert coordinator.start().outcome.value == 'START_FAILED'
     coordinator.join()
     assert not dispatched
+
+
+def test_late_progress_cannot_update_a_replacement_run(tmp_path, monkeypatch):
+    path, _, _, _ = current_mapping_document(tmp_path)
+    callbacks = []
+    entered, release = threading.Event(), threading.Event()
+
+    def isolated_run(*args, progress_callback, **kwargs):
+        callbacks.append(progress_callback)
+        if len(callbacks) == 2:
+            entered.set()
+            assert release.wait(3)
+
+    monkeypatch.setattr('allfold.application.coordinators.run_coordinator.run_integrated', isolated_run)
+    coordinator = RunCoordinator(path)
+    coordinator.start()
+    coordinator.join()
+    coordinator.start()
+    try:
+        assert entered.wait(2)
+        callbacks[0](ProgressEvent(activity=ActivityUpdate(
+            kind=ActivityKind.WORKING, operation='old', label='Late first Run')))
+        assert not coordinator.snapshot().activities
+    finally:
+        release.set()
+        coordinator.join()

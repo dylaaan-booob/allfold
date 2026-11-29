@@ -1,23 +1,9 @@
 """Provider-independent Run result semantics shared by UI and durable history."""
-from dataclasses import asdict, is_dataclass
-from datetime import date, datetime
-from enum import Enum
+from dataclasses import asdict
+from datetime import datetime
 
-
-def _encode(value):
-    if hasattr(value, 'model_dump'):
-        return value.model_dump(mode='json')
-    if is_dataclass(value):
-        return _encode(asdict(value))
-    if isinstance(value, Enum):
-        return value.value
-    if isinstance(value, (date, datetime)):
-        return value.isoformat()
-    if isinstance(value, dict):
-        return {key:_encode(item) for key,item in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_encode(item) for item in value]
-    return value
+from allfold.application.monitor import RunResult
+from allfold.application.run_state import LastRunReadResult, LastRunReadStatus, LastRunSnapshot
 
 
 def _visible_journals(facts: dict) -> list:
@@ -36,31 +22,34 @@ def _visible_journals(facts: dict) -> list:
     return journals
 
 
-def build_run_result_summary(record: object) -> dict[str, object] | None:
-    """Project current or saved facts through one Provider-independent interface."""
+def build_run_result_summary(record: RunResult | LastRunSnapshot | LastRunReadResult | None,
+                             *, failure: str | None = None, finished_at: datetime | None = None):
+    """Project current and saved Run facts through the same contract."""
+    if isinstance(record, LastRunReadResult):
+        if record.status is not LastRunReadStatus.AVAILABLE:
+            return dict(availability=record.status.value, error=record.error)
+        record = record.snapshot
     if record is None:
-        return None
-    raw = _encode(record)
-    if raw.get("status") in ("not_found", "invalid", "unsupported"):
-        return {"availability": raw["status"], "error": raw.get("error")}
-    if "snapshot" in raw:
-        return build_run_result_summary(raw["snapshot"])
-    result = raw.get("result") if "result" in raw else raw
-    if result is None:
-        error = raw.get("unexpected_error")
-        if not error:
+        if failure is None:
             return None
-        return dict(availability="available", provider=raw.get("provider"), status="failed",
-            outcome="FAILED", coverage_status="unknown", created_papers=None, existing_papers=None,
-            finished_at=raw.get("finished_at"), resolved_date_range=None, journals=[], statistics={},
-            details={}, issues=[dict(category="runtime", severity="error", message=error["message"])])
-    facts = result.get("facts") or {}
-    outcome = result.get("outcome")
-    provider = result.get("provider", raw.get("provider"))
+        return dict(availability="available", status="failed", outcome="FAILED",
+            coverage_status="unknown", created_papers=None, existing_papers=None,
+            finished_at=finished_at.isoformat() if finished_at else None,
+            resolved_date_range=None, journals=[], statistics={}, details={},
+            issues=[dict(category="runtime", severity="error", message=failure)])
+    facts = record.facts.model_dump(mode='json')
+    outcome = record.outcome.value
     journals = _visible_journals(facts)
-    issues = facts.get("issues", [])
-    details = facts.get("details", {})
-    coverage_status = details.get('discovery_status', 'unknown')
+    issues = facts['issues']
+    if isinstance(record, RunResult):
+        presented = {(issue['category'], issue['severity'], issue['message']) for issue in issues}
+        for issue in (*record.warnings, *record.errors):
+            key = (issue.stage, issue.severity.value, issue.message)
+            if key not in presented:
+                issues.append(dict(zip(('category', 'severity', 'message'), key)))
+                presented.add(key)
+    details = facts['details']
+    coverage_status = details.pop('discovery_status', 'unknown')
     if outcome == "CANCELLED":
         status = "cancelled"
     elif outcome == "FAILED" or coverage_status == "failed":
@@ -77,11 +66,10 @@ def build_run_result_summary(record: object) -> dict[str, object] | None:
         status = "completed_with_notices"
     else:
         status = "completed"
-    return dict(availability="available", provider=provider, status=status, outcome=outcome,
-        finished_at=facts.get("finished_at") or raw.get("finished_at"),
-        resolved_date_range=result.get("resolved_date_range", raw.get("resolved_date_range")),
-        created_papers=facts.get("created_papers"), existing_papers=facts.get("existing_papers"),
+    date_range = (dict((key, value.isoformat()) for key, value in asdict(record.resolved_date_range).items())
+                  if record.resolved_date_range is not None else None)
+    return dict(availability="available", status=status, outcome=outcome,
+        finished_at=facts['finished_at'], resolved_date_range=date_range,
+        created_papers=facts['created_papers'], existing_papers=facts['existing_papers'],
         coverage_status=coverage_status, journals=journals,
-        issues=issues, statistics=facts.get("statistics", {}), details=details)
-
-
+        issues=issues, statistics=facts['statistics'], details=details)

@@ -26,8 +26,9 @@ def fields_payload(paper, revision):
 
 
 def read_paper_fields(workspace, paper_id: UUID, *, workspace_id: UUID | None = None):
-    with PaperRepository.open(workspace, expected_workspace_id=workspace_id) as repository:
-        return fields_payload(repository.get(paper_id), repository.revision)
+    with PaperRepository.open(workspace, expected_workspace_id=workspace_id, read_only=True) as repository:
+        revision, paper = repository.paper_snapshot(paper_id)
+        return fields_payload(paper, revision)
 
 
 def edit_paper_fields(workspace, workspace_id, paper_id, revision, *, reset_fields=None, abstract=None):

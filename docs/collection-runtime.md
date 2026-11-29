@@ -133,16 +133,14 @@ deferred collection intent or scheduler readiness gate remains.
 
 ## Explicit retry
 
-`registry.check_retry` projects eligibility; `registry.retry` admits the explicit
-attempt. Both retain the caller's original Workspace/Paper UUIDs, failed attempt,
-metadata generation and operation generation, with `retry` also receiving its
-deadline. Eligible work has full unexcluded metadata, a settled failed/cancelled
-collection, no competing owner and available pending dependencies.
-Completed/skipped branch facts and saved increments survive. Public requests keep
-CSRF and exact Workspace/Paper/attempt association. Retry grants no body authority.
-
-The production projection uses `host.peek()`; read-only queries cannot bind or
-normalize a library that appeared later. Explicit retry may bind through `current()`.
+The application shows Retry for full unexcluded metadata with a settled
+failed/cancelled collection, including a known terminal-write failure, when
+occupancy and maintenance permit a try. A read creates no registry or plan,
+normalizes no queued records and captures no authority. Explicit `registry.retry`
+checks the original Workspace/Paper lifetime, attempt and deadline, then plans
+and qualifies pending dependencies. Completed/skipped branch facts and saved
+increments survive. Public requests keep CSRF and exact Workspace/Paper/attempt
+association.
 The public route is `POST /api/papers/{paper_id}/collection/retry`; its request
 carries `workspace_id`, `attempt` and a token containing only `metadata_generation`
 and `operation_generation`, alongside CSRF. Notes, abstract/body edits and Paper
@@ -160,9 +158,13 @@ Retry. A manual abstract edit or clear during the new attempt protects that fiel
 while valid independent date/source increments can continue. Retry does not change
 ordinary Download qualification.
 
-The public collection projection contains status, attempt, cleanup, branch states
-and retry qualification. Raw failures, clients, lifecycle authority and private
-PDF context are omitted. Actual resources still drain before conflicting work.
+The read interface copies finite observations under the Paper gate. The public
+Paper projection exposes saved branch states, matching attempt activity and
+cleanup, and a separate occupancy summary. Occupancy covers any still-owned
+work on the same physical Paper, including an attempt with revoked write authority.
+Ordinary local reads allow Retry. Downloads and destructive operations check the
+occupancy they conflict with. An ended attempt's warning or terminal failure is
+matched to its original attempt and lifecycle.
 
 ## Independent body and local-file work
 

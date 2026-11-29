@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 
 from allfold.persistence.paper_repository import BodyReference, PaperRepository
 from allfold.web.app import create_app
-from library_application_helpers import create_paper, read_paper
+from library_application_helpers import retry_qualification, create_paper, read_paper
 
 
 class LocalBridge:
@@ -95,7 +95,7 @@ def test_successful_shell_result_survives_projection_storage_failure(tmp_path, m
                 result = execute(*args, **kwargs)
                 def unavailable(*args, **kwargs):
                     raise LibraryError('private storage failure')
-                patch.setattr(PaperRepository, 'get', unavailable)
+                patch.setattr(PaperRepository, 'paper_snapshot', unavailable)
                 return result
             patch.setattr(bridge, 'execute', native)
             response = client.post(f'/api/papers/{paper.id}/body/{action}', json=request)
@@ -259,7 +259,7 @@ def test_first_real_run_collects_saved_body_while_local_native_read_is_pending(t
         try:
             assert bridge.started.wait(2)
             host = app.state.workspace_tasks
-            assert host.active and host.cleanup_pending(paper.id, paper.workspace_id)
+            assert host.active and host.peek().busy(paper.id, paper.workspace_id)
             assert read_paper(workspace, paper.id).collection_status == 'not_started'
             result = run_integrated(config, client_factory=client_for((evidence(doi='10.5555/decision'),)),
                 lookup_factory=EmptyLookup, workspace_tasks=host)
@@ -273,7 +273,7 @@ def test_first_real_run_collects_saved_body_while_local_native_read_is_pending(t
             bridge.document.set_result(envelope())
             completed = task.future.result(3)
             assert completed.id == paper.id and completed.collection_status == 'completed'
-            assert not pending.done() and host.cleanup_pending(paper.id, paper.workspace_id)
+            assert not pending.done() and host.peek().busy(paper.id, paper.workspace_id)
         finally:
             if not bridge.document.done(): bridge.document.set_result(envelope())
             if not bridge.future.done(): bridge.future.set_result(dict(outcome=outcome, resource_closed=True))
@@ -304,12 +304,10 @@ def test_public_collection_retry_remains_available_while_native_read_is_pending(
             assert bridge.started.wait(2)
             snapshot = client.get('/api/ui-next/workspace').json()
             item = snapshot['downloaded']['papers'][0]['paper']
-            assert item['cleanup_pending'] and not item['collection']['cleaning_up']
+            assert item['occupancy']['local'] == 'read' and not item['collection']['cleaning_up']
             assert item['collection']['retry_available']
-            assert registry.check_retry(paper.id, branches=plan, expected_token=failed.token,
-                expected_attempt=1) == failed
             response = client.post(f'/api/papers/{paper.id}/collection/retry', json=dict(
-                csrf_token=snapshot['csrf_token'], workspace_id=snapshot['workspace_id'], **item['collection']['retry']))
+                csrf_token=snapshot['csrf_token'], workspace_id=snapshot['workspace_id'], **retry_qualification(item)))
             assert response.status_code == 200, response.text
             assert bridge.document_started.wait(2) and not bridge.future.done()
             task = registry.admit(direct_ids=ExternalIds(doi='10.5555/decision'), metadata=paper.metadata, branches=plan)
@@ -355,13 +353,12 @@ def test_unconfirmed_local_terminal_keeps_collection_blocked(tmp_path, terminal,
             blocked = registry.submit(direct_ids=ExternalIds(doi='10.5555/decision'), metadata=paper.metadata,
                 branches=(BranchSpec('must-not-start', lambda _: pytest.fail('Unconfirmed cleanup admitted collection')),))
             assert blocked == paper and read_paper(workspace, paper.id).collection_status == collection_state
-            assert app.state.workspace_tasks.active and registry.cleanup_pending(paper.id)
+            assert app.state.workspace_tasks.active and registry.busy(paper.id)
             if collection_state == 'failed':
                 from allfold.persistence.paper_repository import InvalidPaperState
                 plan = (BranchSpec('controlled', lambda _: pytest.fail('Unconfirmed cleanup admitted Retry')),)
-                for retry in (registry.check_retry, registry.retry):
-                    with pytest.raises(InvalidPaperState, match='resources have not settled'):
-                        retry(paper.id, branches=plan, expected_token=paper.token, expected_attempt=1)
+                with pytest.raises(InvalidPaperState, match='resources have not settled'):
+                    registry.retry(paper.id, branches=plan, expected_token=paper.token, expected_attempt=1)
     finally:
         # Assert shutdown separately so its expected error cannot hide a failed
         # collection/occupancy assertion above.
@@ -398,11 +395,10 @@ def test_destructive_local_lease_still_blocks_collection_after_restore(tmp_path,
             if collection_state == 'failed':
                 from allfold.persistence.paper_repository import InvalidPaperState
                 plan = (BranchSpec('controlled', lambda _: pytest.fail('Deletion admitted Retry')),)
-                for retry in (registry.check_retry, registry.retry):
-                    with pytest.raises(InvalidPaperState, match='resources have not settled'):
-                        retry(paper.id, branches=plan, expected_token=current.token, expected_attempt=1)
+                with pytest.raises(InvalidPaperState, match='resources have not settled'):
+                    registry.retry(paper.id, branches=plan, expected_token=current.token, expected_attempt=1)
             assert client.post(f'/api/papers/{paper.id}/body/open', json=request).status_code == 409
-            assert host.active and host.cleanup_pending(paper.id, paper.workspace_id)
+            assert host.active and host.peek().busy(paper.id, paper.workspace_id)
         assert not host.active and path.read_bytes() == b'normal transfer bytes'
 
 
@@ -480,7 +476,7 @@ def test_local_native_terminal_is_host_visible_and_drain_waits_outside_settings_
         pending = threads.submit(client.post, f'/api/papers/{paper.id}/body/open', json=request_for(client, paper))
         assert bridge.started.wait(2)
         host = app.state.workspace_tasks
-        assert host.active and host.cleanup_pending(paper.id, paper.workspace_id)
+        assert host.active and host.peek().busy(paper.id, paper.workspace_id)
         # A separate HTTP thread can acquire both locks while shell awaits.
         def locks_available():
             with app.state.settings_write_lock, app.state.reset_lock:
@@ -597,7 +593,7 @@ def test_reject_is_immediate_but_delete_waits_for_actual_collection_exit(tmp_pat
         try:
             rejected = client.post(f'/api/ui-next/papers/{paper.id}/reject', json={key:value for key,value in request.items() if key != 'body_generation'})
             assert rejected.status_code == 200 and rejected.json()['paper']['excluded']
-            assert rejected.json()['paper']['cleanup_pending'] and not task.future.done()
+            assert rejected.json()['paper']['occupancy']['collection'] and not task.future.done()
             denied = client.post(f'/api/papers/{paper.id}/body/delete', json=request)
             assert denied.status_code == 409 and path.exists()
         finally:

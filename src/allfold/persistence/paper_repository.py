@@ -79,12 +79,16 @@ class PaperRepository:
 
     @classmethod
     def open(cls, workspace: Path, *, expected_workspace_id: UUID | None = None,
-             timeout: float = 2) -> PaperRepository:
-        repository = cls(LibraryDatabase(workspace, create=False, timeout=timeout))
+             timeout: float = 2, read_only=False) -> PaperRepository:
+        repository = cls(LibraryDatabase(workspace, create=False, timeout=timeout, read_only=read_only))
         if expected_workspace_id is not None and repository.workspace_id != expected_workspace_id:
             repository.close()
             raise StaleWriteError("Different Workspace identity")
         return repository
+
+    @property
+    def library_identity(self):
+        return self._database.identity
 
     def __enter__(self):
         return self
@@ -110,8 +114,8 @@ class PaperRepository:
                                       (str(paper_id),)).fetchone()
         body = connection.execute("SELECT relative_path, source_url, size_bytes FROM paper_body WHERE paper_id = ?",
                                   (str(paper_id),)).fetchone()
-        body_source = connection.execute("SELECT pdf_source, fallback_used FROM paper_body_source WHERE paper_id = ?",
-                                        (str(paper_id),)).fetchone()
+        body_source = (connection.execute("SELECT pdf_source, fallback_used FROM paper_body_source WHERE paper_id = ?",
+                                        (str(paper_id),)).fetchone() if self._database.schema_version >= 5 else None)
         projection = connection.execute("SELECT primary_namespace, primary_value, revision FROM paper_projection WHERE paper_id = ?",
                                         (str(paper_id),)).fetchone()
         if projection is None:
@@ -131,7 +135,8 @@ class PaperRepository:
                                                      WriteToken(self.workspace_id, paper_id, collection["metadata_generation"],
                                                                 collection["operation_generation"], collection["abstract_generation"],
                                                                 collection["body_generation"]))
-            download = connection.execute("SELECT * FROM paper_download WHERE paper_id = ?", (str(paper_id),)).fetchone()
+            download = (connection.execute("SELECT * FROM paper_download WHERE paper_id = ?", (str(paper_id),)).fetchone()
+                        if self._database.schema_version >= 4 else None)
             download_record = None
             if download is not None:
                 captured = WriteToken(self.workspace_id, paper_id, download["metadata_generation"],
@@ -154,6 +159,11 @@ class PaperRepository:
     def get(self, paper_id: UUID) -> PaperRecord:
         with self._database.transaction() as connection:
             return self._read(connection, paper_id)
+
+    def paper_snapshot(self, paper_id: UUID) -> tuple[int, PaperRecord]:
+        with self._database.transaction() as connection:
+            revision = connection.execute("SELECT revision FROM library_state WHERE singleton = 1").fetchone()[0]
+            return revision, self._read(connection, paper_id)
 
     @property
     def revision(self) -> int:

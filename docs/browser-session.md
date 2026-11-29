@@ -17,6 +17,8 @@ Browser work after reset settlement.
 Reset cancels the current Run if it selected native WoS and waits for its
 export and page loan to settle before clearing the Session. A running API-only
 Run can continue, and a new Run can start after Reset completes.
+When a WoS page loan survives its last request at disconnect, Python holds its
+original owner until the existing native drain confirmation.
 
 One `SharedSessionEvents` lifetime installs the native request/header/redirect/error,
 completion and `will-download` listeners. BrowserRuntime and Browser identity

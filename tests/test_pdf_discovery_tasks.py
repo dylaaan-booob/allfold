@@ -106,7 +106,7 @@ def test_completed_collection_uses_real_discovery_without_changing_collection_or
             after = repository.get(paper.id)
         assert after.collection == completed.collection and after.token == completed.token
         assert after.metadata == completed.metadata and after.body is None
-        assert not host.cleanup_pending(paper.id, paper.workspace_id)
+        assert not host.peek().busy(paper.id, paper.workspace_id)
     finally:
         host.shutdown(); host.join()
 
@@ -440,7 +440,7 @@ def test_scoped_maintenance_sees_api_only_reservation_and_waits_outside_write_lo
             drained = pool.submit(host.drain_change, change)
             assert task.cancel_event.wait(2)
             response.set(); assert transport.cleaning.wait(2)
-            assert not drained.done() and host.cleanup_pending(paper.id, paper.workspace_id)
+            assert not drained.done() and host.peek().busy(paper.id, paper.workspace_id)
             assert host.settings_lock.acquire(timeout=1)
             host.settings_lock.release()
             assert registry.paper_gate().acquire(timeout=1)

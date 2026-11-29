@@ -70,7 +70,7 @@ def test_retired_configuration_reports_explicit_new_config_guidance(tmp_path, le
 def test_provider_defaults_and_all_nonempty_discovery_combinations(tmp_path):
     from itertools import combinations
     from allfold.config import DEFAULT_PROVIDER_ORDER, ENABLED_PROVIDERS
-    from allfold.web.ui_next import provider_expressions
+    from allfold.application.run_projection import preview_run_queries
     assert ENABLED_PROVIDERS == ('pubmed','openalex')
     assert DEFAULT_PROVIDER_ORDER[0] == 'pubmed' and 'europe_pmc' in DEFAULT_PROVIDER_ORDER
     for size in range(1,4):
@@ -81,9 +81,9 @@ def test_provider_defaults_and_all_nonempty_discovery_combinations(tmp_path):
     with pytest.raises(ConfigurationError, match='one or more'):
         parse_monitor_definition(tmp_path/'monitor.yaml', {'keyword_expression':'causal',
             'from_month':'2026-01','to_month':'2026-12','enabled_providers':[]})
-    preview = provider_expressions('causal AND statist*')
+    preview = preview_run_queries('causal AND statist*')['expressions']
     assert preview['pubmed']['expression'] == '(causal[Title/Abstract] AND statist*[Title/Abstract])'
-    assert preview['europe_pmc']['expression'] is None
+    assert set(preview) == {'pubmed', 'openalex', 'wos'}
 
 
 def test_pubmed_secret_never_enters_settings_json_or_ordinary_autosave(tmp_path):

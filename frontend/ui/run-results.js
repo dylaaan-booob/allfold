@@ -30,7 +30,8 @@ const identifierProblem=item=>!['resolved','complete','empty','unknown'].include
 const journalProblem=journal=>!['complete','empty','observed','unknown'].includes(journal.status) || journal.identifiers.some(identifierProblem);
 
 export function resultHeadline(result) {
-  if(!result || result.availability!=='available')return '暂无已保存结果';
+  if(!result || result.availability!=='available')return '暂无当前运行结果';
+  if(result.created_papers===null && result.existing_papers===null)return label(result.status);
   return `${label(result.status)} · ${count(result.created_papers)} new papers · ${count(result.existing_papers)} already saved`;
 }
 
@@ -99,7 +100,7 @@ export function renderRunResult(result) {
     .filter(item=>item.reasons.length).map(item=>`<li>Record ${count(item.record_number)} · ${esc(item.doi || item.ut || '')} · ${item.reasons.map(reason=>esc(label(reason))).join(' · ')}</li>`).join('');
   const issues=result.issues.filter(i=>i.category!=='exclusion').map(issue=>`<li><strong>${esc(label(issue.category))}</strong> · ${esc(issue.message)}${issue.issn?` · ${esc(issue.issn)}`:''}</li>`).join('');
   const providerRuns=(details.provider_runs || []).map(run=>`<li><strong>${esc(run.provider)} · ${esc(run.source)}</strong> · ${esc(label(run.status))} · ${count(run.candidates)} candidates / ${count(run.retained)} retained · ${count(run.created)} new / ${count(run.existing)} existing${run.limitations?.length?`<p>${run.limitations.map(esc).join(' · ')}</p>`:''}</li>`).join('');
-  const phases=`<p class="s-run-phases">Discovery · ${esc(label(details.discovery_status || 'unknown'))} / Paper collection · 已登记后独立执行</p>`;
+  const phases=`<p class="s-run-phases">Discovery · ${esc(label(result.coverage_status))} / Paper collection · 已登记后独立执行</p>`;
   return header+impact+phases+coverage+`<details class="s-run-provider-details" data-result-detail="provider-details"><summary>Provider Details</summary>${metrics(stats,['integrated_candidates','integrated_deduplicated','returned_records','eligible_records','search_total','conflicts'])}
     ${providerRuns?`<ul>${providerRuns}</ul>`:''}
     ${metricSection('正常排除',details.skipped)}

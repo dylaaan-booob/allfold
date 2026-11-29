@@ -28,6 +28,7 @@ class BrowserServiceSnapshot:
     journals: tuple[JournalConfig, ...]
     services: tuple[AccessService, ...]
     institution: InstitutionConfig | None
+    groups: tuple[str, ...] = ()
 
     @classmethod
     def read(cls, config_path: Path, *, config=None, contents=None):
@@ -42,7 +43,7 @@ class BrowserServiceSnapshot:
         if read_text_exact(config_path) != contents:
             raise ContentChangedError('Saved configuration changed while reading browser Services')
         snapshot = cls(config_path, contents, saved.revision,
-                       saved.state.journals, saved.state.access_services, config.institution)
+                       saved.state.journals, saved.state.access_services, config.institution, saved.state.groups)
         return snapshot
 
     @property

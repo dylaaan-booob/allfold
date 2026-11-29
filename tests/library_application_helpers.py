@@ -20,3 +20,12 @@ def create_paper(tmp_path, **metadata):
 def read_paper(workspace, paper_id):
     with PaperRepository.open(workspace) as repository:
         return repository.get(paper_id)
+
+
+def retry_qualification(paper):
+    collection = paper['collection']
+    return dict(collection['retry'], attempt=collection['attempt'])
+
+
+def download_qualification(download):
+    return dict(download['qualification'], attempt=download['attempt'])
