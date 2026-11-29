@@ -1822,6 +1822,43 @@ for(const mode of ['cancellation','caller deadline'])test(`page admission settle
   assert.equal(browser.tabs.has(oldest.id),false);assert.equal(browser.tabs.get(other.id),other);
 });
 
+for(const mode of ['page deadline','reservation deadline','reservation cancellation'])test(`page admission rechecks ${mode} after the capacity grant`,async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:1000});
+  const {BrowserRuntime}=fixture(t),browser=new BrowserRuntime({pageLimits:{global_limit:4,service_limit:3}});
+  t.after(()=>browser.close());await browser.ready;
+  const signal=new AbortController().signal,controller=new AbortController();
+  const data={service_scope:serviceScope,service_id:serviceId};
+  const {promise:occupied,resolve:holdCapacity}=Promise.withResolvers();
+  const {promise:release,resolve:finish}=Promise.withResolvers();
+  const holder=browser.runTask(signal,{...data,request_id:'capacity-holder'},async()=>{
+    holdCapacity(await browser.reserveTaskPages(3,{signal}));await release;
+  });
+  const heldTicket=await occupied;
+  const pages=[];
+  browser.events.on('tab-created',(_event,tab)=>pages.push(tab.id));
+  const waiting=browser.runTask(controller.signal,{...data,request_id:'capacity-waiter'},async()=>{
+    const options={signal:controller.signal,deadline:2000};
+    try {
+      if(mode==='page deadline')await browser.newTaskPage(options);
+      else await browser.reserveTaskPages(3,options);
+    } catch(error) {
+      // Check before operation-wide cleanup can return a leaked, unused ticket.
+      assert.equal(browser.pageBudget.usage('unused').total,0);
+      throw error;
+    }
+  });
+  const canceled=mode==='reservation cancellation';
+  const rejected=assert.rejects(waiting,error=>error.diagnostic?.code===(canceled?'canceled':'timeout')
+    && (canceled || error.diagnostic.step==='page_admission'));
+  try {
+    await new Promise(setImmediate);
+    assert.equal(browser.pageBudget.queue.length,1);
+    heldTicket.release();
+    if(canceled)controller.abort();else t.mock.timers.setTime(2001);
+    await rejected;assert.deepEqual(pages,[]);
+  } finally {finish();await holder;}
+});
+
 
 test('failed native WebContents adoption retains its slot and cleanup until actual destruction',{timeout:3000},async t=>{
   const {BrowserRuntime,failNextCreation,nativeContents}=fixture(t),browser=new BrowserRuntime({pageLimits:{global_limit:4,service_limit:3}});

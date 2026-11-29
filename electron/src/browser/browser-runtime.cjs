@@ -1223,9 +1223,14 @@ class BrowserRuntime {
     const association=owner?.association;
     return (association?.service_scope?.scope_id || 'session')+':'+(association?.service_id || 'public');
   }
+  checkPageAdmission(owner,signal,deadline) {
+    checkCanceled(signal);
+    if(this.destroying || this.resetting || !this.operations.has(owner))throw new BrowserFailure('navigation','canceled');
+    if(Date.now()>=deadline)throw timeoutFailure('navigation','page_admission');
+  }
   async newTaskPage({signal=this.operation?.signal,deadline=Infinity,...options}={}) {
     const owner=this.operation;
-    const validate=()=>{checkCanceled(signal);if(this.destroying || this.resetting || !this.operations.has(owner))throw new BrowserFailure('navigation','canceled');};
+    const validate=()=>this.checkPageAdmission(owner,signal,deadline);
     await waitFor(()=>this.ready,signal,deadline);validate();
     if(!this.reservedTicket(owner))await this.evictFor(owner,1,{signal,deadline});
     const ticket=this.reservedTicket(owner) || await this.pageBudget.acquire(owner,this.pageBucket(owner),{signal,deadline,validate});
@@ -1235,10 +1240,12 @@ class BrowserRuntime {
   reservedTicket(owner) {return owner && [...(owner.pageTickets || [])].find(ticket=>!ticket.revoked && ticket.remaining>0);}
   async reserveTaskPages(count,{signal=this.operation?.signal,deadline=Infinity}={}) {
     const owner=this.operation;
-    const validate=()=>{checkCanceled(signal);if(this.destroying || this.resetting || !this.operations.has(owner))throw new BrowserFailure('navigation','canceled');};
+    const validate=()=>this.checkPageAdmission(owner,signal,deadline);
     validate();
-    await this.evictFor(owner,count,{signal,deadline});validate();
+    await this.evictFor(owner,count,{signal,deadline});
     const ticket=await this.pageBudget.acquire(owner,this.pageBucket(owner),{count,signal,deadline,validate});
+    try {validate();}
+    catch(error){ticket.release();throw error;}
     owner.pageTickets ??= new Set();owner.pageTickets.add(ticket);return ticket;
   }
   async reserveChildPage({signal=this.operation?.signal,deadline=Infinity}={}) {
