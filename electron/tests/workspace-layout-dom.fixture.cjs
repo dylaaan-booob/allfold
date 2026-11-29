@@ -62,7 +62,7 @@ const carsiResources=[
 ];
 let gokbUnavailable=false,holdGokbResponse,holdServiceAutosave;
 const collectionRetries=[],fieldWrites=[],bodyActions=[];
-let holdFieldResponse,localRefreshFailure=false,retryAccessAvailable=false;
+let holdFieldResponse,localRefreshFailure=false,retryAccessAvailable=false,failCoverDetailOnce=false;
 const server=http.createServer((req,res)=>{
   const route=new URL(req.url,'http://fixture').pathname;
   if(route.startsWith('/api/'))apiRequests.push(route);
@@ -72,6 +72,7 @@ const server=http.createServer((req,res)=>{
     const [,id,type]=cover;
     if(type==='detail'){
       coverReads.push(id);
+      if(failCoverDetailOnce){failCoverDetailOnce=false;res.writeHead(503);res.end('Synthetic transfer error');return;}
       res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify({cover:settings.covers[id]}));
     }else {
       res.writeHead(200,{'Content-Type':'image/png'});fs.createReadStream(path.join(ui,'assets/journal/array-clear.png')).pipe(res);
@@ -320,9 +321,10 @@ app.whenReady().then(async()=>{
     await ready("!!document.querySelector('#s-journal-detail .s-journal-cover')");
     const coverWorkspaceReads=apiRequests.filter(route=>route==='/api/ui-next/workspace').length;
     settings.covers[updatedCoverKey]={state:'Uploaded',width:600,height:600,sha256:'f'.repeat(64)};
+    failCoverDetailOnce=true;
     businessSocket.change({domain:'cover-image',resource:updatedCoverKey});
     await ready("document.querySelector('#s-journal-detail img.s-cover')?.complete && document.querySelector('#s-journal-detail img.s-cover').naturalWidth>0");
-    if(coverReads.join(',')!==updatedCoverKey || apiRequests.filter(route=>route==='/api/ui-next/workspace').length!==coverWorkspaceReads)
+    if(coverReads.length!==2 || coverReads.some(key=>key!==updatedCoverKey) || apiRequests.filter(route=>route==='/api/ui-next/workspace').length!==coverWorkspaceReads)
       throw Error('Cover resource invalidation queried unrelated Covers or refreshed the Workspace');
     await ready("window.inboxRun.available()");
     const firstWorkspaceResponse=new Promise(resolve=>{holdWorkspaceResponse=resolve;});

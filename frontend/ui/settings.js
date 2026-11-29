@@ -1409,12 +1409,18 @@ function refreshCoverImage(id) {
   const read={dirty:true,controller:new AbortController()},context=window.businessState.currentContext();
   coverReads.set(id,read);
   void (async()=>{
+    let retried=false;
     while(read.dirty && context===window.businessState.currentContext() && coverReads.get(id)===read) {
       read.dirty=false;
       try {
         const data=await uiNext.request('/settings/covers/'+encodeURIComponent(id)+'/detail',undefined,{businessSnapshot:true,signal:read.controller.signal});
+        retried=false;
         if(context===window.businessState.currentContext() && coverReads.get(id)===read && !read.dirty)setCoverDetail(id,data.cover);
-      } catch(error){if(coverReads.get(id)===read && !read.dirty && !error.stale)coverChanges.delete(id);}
+      } catch(error){
+        if(coverReads.get(id)!==read || read.dirty || error.stale)continue;
+        if(error.retryable && !retried){retried=true;read.dirty=true;}
+        else coverChanges.delete(id);
+      }
     }
   })().finally(()=>{if(coverReads.get(id)===read)coverReads.delete(id);});
 }
