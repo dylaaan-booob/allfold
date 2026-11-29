@@ -1,3 +1,5 @@
+import pytest
+
 from allfold.application.workspace import load_workspace
 from allfold.persistence.paper_repository import PaperRepository
 from allfold.persistence.library_models import PaperMetadata, BodyReference
@@ -436,6 +438,65 @@ def test_admitted_paper_request_cannot_retarget_a_workspace_copy_while_queued(tm
             assert not repository.get(paper.id).excluded
 
 
+@pytest.mark.parametrize('initialized', [False, True])
+def test_workspace_reads_stay_on_old_path_until_context_advances(tmp_path, monkeypatch, initialized):
+    from concurrent.futures import ThreadPoolExecutor
+    from shutil import copyfile
+    from threading import Event
+    from fastapi.testclient import TestClient
+    from allfold.web.app import create_app
+    from allfold.web import settings_guard
+    from electron_test_helpers import OfflineBridge
+    from library_application_helpers import create_paper
+
+    config, workspace, paper = create_paper(tmp_path)
+    replacement = tmp_path / 'replacement'
+    if initialized:
+        replacement.mkdir()
+        copyfile(workspace / 'papers.sqlite', replacement / 'papers.sqlite')
+    else:
+        workspace.rename(replacement)
+    with PaperRepository.open(replacement) as repository:
+        repository.edit_metadata(paper.token, {'title': 'Replacement Paper'})
+    app = create_app(config, electron_bridge=OfflineBridge(), diagnostics_root=tmp_path / 'logs')
+    published, finish = Event(), Event()
+    settle = settings_guard.settle_settings_effects
+
+    def delay_publication(application, effects):
+        if effects.get('workspace_changed'):
+            published.set()
+            assert finish.wait(5)
+        return settle(application, effects)
+
+    monkeypatch.setattr(settings_guard, 'settle_settings_effects', delay_publication)
+    with TestClient(app, base_url='http://localhost') as client, ThreadPoolExecutor() as pool:
+        stamp = app.state.business_changes.context_stamp
+        headers = {'X-Allfold-State-Context': stamp}
+        params = dict(workspace_id=str(paper.workspace_id), paper_id=str(paper.id))
+        original = client.get('/api/ui-next/workspace', headers=headers).json()
+        assert original['initialized'] is initialized
+        config.write_text(config.read_text().replace('output_dir: workspace', 'output_dir: replacement'))
+        switching = pool.submit(settings_guard.accept_task_configuration, app)
+        try:
+            assert published.wait(5)
+            assert app.state.business_changes.context_stamp == stamp
+            current = client.get('/api/ui-next/workspace', headers=headers)
+            assert current.status_code == 200, current.text
+            assert current.json()['workspace_id'] == original['workspace_id']
+            assert [item['title'] for item in current.json()['papers']] == [item['title'] for item in original['papers']]
+            batch = client.get('/api/papers', params=params, headers=headers)
+            if initialized:
+                assert batch.status_code == 200 and batch.json()['papers'][0]['title'] == paper.metadata.title
+            else:
+                assert batch.status_code == 409 and 'papers' not in batch.json()
+        finally:
+            finish.set()
+        switching.result(5)
+        assert client.get('/api/ui-next/workspace', headers=headers).status_code == 409
+        assert client.get('/api/ui-next/workspace').json()['papers'][0]['title'] == 'Replacement Paper'
+        assert client.get('/api/papers', params=params).json()['papers'][0]['title'] == 'Replacement Paper'
+
+
 def test_decision_receipt_survives_its_follow_up_projection_failure(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
     from allfold.persistence.paper_repository import LibraryBusyError
@@ -473,7 +534,8 @@ def test_workspace_projection_uses_saved_primary_doi_with_multiple_direct_aliase
     projected, = load_workspace(workspace).inbox
     assert projected.paper_id == paper.id and projected.external_ids.doi == '10.5555/zzz'
     assert projected.identity_label == 'doi:10.5555/zzz'
-    payload = paper_payload(projected, PaperTaskState(), workspace_open=False, collection_open=False, download_open=False, connected=False)
+    payload = paper_payload(projected, PaperTaskState(), workspace_open=False, retry_reason='workspace-maintenance',
+                            download_open=False, connected=False)
     assert 'doi' not in payload and payload['external_ids']['doi'] == '10.5555/zzz'
 
 

@@ -122,3 +122,14 @@ test('an unreadable complete or incomplete batch response does not confirm Works
   assert.equal(store.get('a').id,'a');
   assert.equal(store.get('b').id,'b');
 });
+
+test('the Service index follows accepted membership and drops confirmed missing Papers',()=>{
+  const {store}=fixture();
+  store.acceptSnapshot(batch(1,1,[paper('a',1,1,{collection:{retry_service_id:'manual'}}),paper('b',1,1)]));
+  assert.deepEqual([...store.idsForService('manual')],['a']);
+  store.accept(batch(2,2,[paper('a',2,2,{collection:{retry_service_id:'other'}})]));
+  assert.deepEqual([...store.idsForService('manual')],[]);
+  assert.deepEqual([...store.idsForService('other')],['a']);
+  store.accept(batch(3,3,[],['a']));
+  assert.deepEqual([...store.idsForService('other')],[]);
+});

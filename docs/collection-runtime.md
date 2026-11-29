@@ -162,6 +162,12 @@ replacement and actual unfinished resources still refuse Retry. Only pending
 branches qualify access. Public failures distinguish stale/ineligible, access and
 storage conditions without exposing raw exception text.
 
+A pending Document branch assigned to a Manual Service requires a successful
+Visit. The Paper projection reads that Session readiness from Login. A Visit
+result, replacement or revocation invalidates Retry availability for the
+affected Service. Closing its retained page drops the handle and preserves
+the Session readiness. Independent branches keep their existing admission.
+
 Each new attempt captures the current abstract/body field generations for its own
 increments. Older attempts retain their old tokens and cannot write through a
 Retry. A manual abstract edit or clear during the new attempt protects that field

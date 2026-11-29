@@ -497,7 +497,7 @@ function tick(now) {
   else { running = false; lastTime = 0; }
 }
 function wake() { if (!configurationActive() && !running && state.ready) { running = true; lastTime = 0; requestAnimationFrame(tick); } }
-function resize() {
+function resize({preserveDirectory=false}={}) {
   syncNavigation();
   if(!inboxActive() || !archiveLayout){
     if(readerContext && arrayActive()){fillAbstractPlaceholder();}
@@ -532,11 +532,11 @@ function resize() {
     layoutSelectionDecoration();
   }
   hideTickLabel();
-  if (state.view === 'journal' && shelves.length) resetDirectory(true);
+  if (!preserveDirectory && state.view === 'journal' && shelves.length) resetDirectory(true);
   if (state.view === 'journal' || readerContext) fillAbstractPlaceholder();
   wake();
 }
-new ResizeObserver(resize).observe(canvas);
+new ResizeObserver(()=>resize()).observe(canvas);
 window.addEventListener('archive-debug-change',()=>{
   const fullyOpen=state.view==='journal' && inspection.target===1 && inspection.time===inspection.duration;
   inspection.duration=archiveDebug.values.totalDurationMs/1000;
@@ -616,20 +616,37 @@ function updateJournal() {
     AR.ticks.clear();
     AR.rulerStart.x = AR.rulerStart.to = rulerStartTarget(); AR.rulerStart.v = 0;
     $('journal-ticks').dataset.group = state.shelf;
-    $('journal-ticks').replaceChildren(...slots.map(i => {
-      const journal = group.journals[i];
-      // Pointer selection commits on release; native keyboard clicks have detail 0.
-      const tick = button('', `选择 ${journal.name}`, event => {
-        if (event.detail === 0 && rulerEnabled()) selectJournal(state.shelf, i);
-      });
-      tick.addEventListener('focus', () => { AR.focusTick = i; wake(); });
-      tick.addEventListener('blur', () => { AR.focusTick = -1; wake(); });
-      return tick;
-    }));
+    updateJournalTicks(group,slots);
   }
   layoutArchiveControls();layoutRuler();
   $('previous-journal').disabled = selectedRow().sel === slots[0];
   $('next-journal').disabled = selectedRow().sel === slots.at(-1);
+}
+function updateJournalTicks(group,slots) {
+  const ticks=$('journal-ticks'),focused=document.activeElement;
+  const existing=new Map([...ticks.children].map(tick=>[tick.dataset.journal,tick]));
+  slots.forEach((slot,index)=>{
+    const journal=group.journals[slot],label=`选择 ${journal.name}`;
+    let tick=existing.get(journal.key);
+    existing.delete(journal.key);
+    if(!tick){
+      // Pointer selection commits on release. Keyboard clicks have detail 0.
+      tick=button('',label,event=>{
+        if(event.detail===0 && rulerEnabled())selectJournal(state.shelf,Number(tick.dataset.slot));
+      });
+      tick.addEventListener('focus',()=>{AR.focusTick=Number(tick.dataset.slot);wake();});
+      tick.addEventListener('blur',()=>{AR.focusTick=-1;wake();});
+      tick.dataset.journal=journal.key;
+    }
+    tick.dataset.slot=slot;
+    if(tick.getAttribute('aria-label')!==label)tick.setAttribute('aria-label',label);
+    if(ticks.children[index]!==tick)ticks.insertBefore(tick,ticks.children[index] || null);
+  });
+  for(const tick of existing.values())tick.remove();
+  if(focused?.parentElement===ticks){
+    if(document.activeElement!==focused)focused.focus({preventScroll:true});
+    AR.focusTick=Number(focused.dataset.slot);
+  }
 }
 function renderJournalService() {
   const serviceId=catalog.get(filePanel.dataset.journal)?.service_id;
@@ -1276,7 +1293,8 @@ function renderReadingControls({background=false}={}) {
   $('paper-collection-status').textContent=collectionStatus;
   $('paper-collection-retry').hidden=paper.excluded || !['failed','cancelled'].includes(collection.status);
   $('paper-collection-retry').disabled=busy || !collection.retry_available;
-  const retryReasons={'paper-busy':'Paper 资源尚未结束','workspace-maintenance':'Workspace 暂时无法接受任务'};
+  const retryReasons={'paper-busy':'Paper 资源尚未结束','workspace-maintenance':'Workspace 暂时无法接受任务',
+    'service-unprepared':'请先在 Login 中打开此 Manual Service','service-missing':'此 Paper 的 Service 已不存在'};
   $('paper-collection-retry').title=retryReasons[collection.retry_reason] || '';
   renderBodyControls(paper);
   if(!background)fillAbstractPlaceholder();
@@ -1760,6 +1778,7 @@ function insertMembership(paper,{status,journal}) {
   return lo;
 }
 function syncArchiveShelves(selection) {
+  const priorJournal=selectedJournal()?.key;
   const groups=new Map();
   for(const journal of sortedJournals('candidates')){
     if(!groups.has(journal.logicalGroupId))groups.set(journal.logicalGroupId,{id:journal.logicalGroupId,name:journal.logicalGroupName,journals:[]});
@@ -1779,7 +1798,7 @@ function syncArchiveShelves(selection) {
   filePanel.inert=state.view==='journal' || arrayActive();
   if(shelves.length)updateJournal();
   if(inboxActive() && state.view!=='journal')$('mode-label').textContent='ARCHIVE / '+(shelves.length?'BROWSE':'COMPLETE');
-  resize();wake();
+  resize({preserveDirectory:priorJournal===selectedJournal()?.key});wake();
 }
 function synchronizeReader(previous,priorJournal,orderingChanged) {
   if(!state.pendingPaper)return;

@@ -239,7 +239,8 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
         on_change=lambda: changes.publish('cover'),
         on_cover_change=lambda journal_key: changes.publish('cover-image', journal_key))
     app.state.login = LoginCoordinator(electron_bridge, app.state.browser_task_lock, diagnostics=app.state.diagnostics,
-                                      on_change=lambda: changes.publish('login'))
+        on_change=lambda: changes.publish('login'),
+        on_manual_preparation_change=lambda services: changes.publish_resources('paper-availability', services))
     app.state.workspace_tasks = WorkspaceTaskHost(resolved_config_path,
         browser_lock=app.state.browser_task_lock, bridge=electron_bridge,
         diagnostics=app.state.diagnostics, login=app.state.login, pacing_state=pacing,
@@ -263,7 +264,7 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
                                     workspace_tasks=app.state.workspace_tasks, on_change=lambda: changes.publish('run')))
     def workspace_context_changed():
         app.state.run_coordinator.clear_released()
-        changes.advance_context()
+        app.state.workspace_tasks.publish_workspace_context(changes.advance_context)
         return changes.context_stamp
     app.state.workspace_context_changed = workspace_context_changed
     electron_bridge.access_pages_closed = app.state.login.invalidate_pages

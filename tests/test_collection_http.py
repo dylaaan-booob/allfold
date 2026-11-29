@@ -76,6 +76,72 @@ def test_retry_during_scoped_maintenance_blocks_only_a_pending_document_with_tha
         assert papers()[str(requested.id)]['collection']['retry_available']
 
 
+def test_manual_visit_and_revocation_invalidate_only_retry_for_that_service(tmp_path, monkeypatch):
+    from dataclasses import replace
+    from allfold.config import AccessService
+    from allfold.persistence.user_state import compare_write_user_state, load_user_state
+    from electron_test_helpers import PendingBridge
+
+    config, _, paper = create_paper(tmp_path)
+    saved = load_user_state(config)
+    service = AccessService.create('Manual Session', 'https://service.example/', access_method='manual')
+    journal, = saved.state.journals
+    compare_write_user_state(config, replace(saved.state, access_services=(service,),
+        journals=(journal.model_copy(update={'access_service_id': service.id}),)), saved.revision)
+    bridge = PendingBridge()
+    app = create_app(config, electron_bridge=bridge, diagnostics_root=tmp_path / 'logs')
+    changes = app.state.business_changes
+    publish = changes.publish_resources
+    hints = []
+
+    def watch_availability(domain, resources):
+        ids = tuple(resources)
+        if domain == 'paper-availability':
+            hints.append(ids)
+        publish(domain, ids)
+
+    monkeypatch.setattr(changes, 'publish_resources', watch_availability)
+    with TestClient(app, base_url='http://localhost') as client:
+        host = app.state.workspace_tasks
+        registry = host.current()
+        document = registry.submit(direct_ids=ExternalIds(doi='10.5555/decision'), metadata=paper.metadata,
+            branches=(BranchSpec('document'), BranchSpec('necessary-api', skip_reason='fixture'))).future.result(3)
+        independent = registry.submit(direct_ids=ExternalIds(doi='10.5555/api-only'), metadata=paper.metadata,
+            branches=(BranchSpec('document', skip_reason='fixture'), BranchSpec('necessary-api'))).future.result(3)
+
+        def projection():
+            response = client.get('/api/papers', params=[
+                ('workspace_id', str(paper.workspace_id)), ('paper_id', str(document.id)), ('paper_id', str(independent.id))])
+            assert response.status_code == 200, response.text
+            snapshot = response.json()
+            items = {item['id']: item['collection'] for item in snapshot['papers']}
+            assert items[str(independent.id)]['retry_available'] and items[str(independent.id)]['retry_service_id'] is None
+            requested = items[str(document.id)]
+            assert requested['retry_service_id'] == service.id
+            return snapshot['revision'], snapshot['observation'], requested['retry_reason']
+
+        revision, before, reason = projection()
+        assert reason == 'service-unprepared'
+        login = app.state.login
+        login.start(config, manual_service_id=service.id)
+        assert bridge.dispatched.wait(2)
+        try:
+            bridge.progress({'page_id': 29, 'waiting_for_user': True})
+            assert hints == []
+        finally:
+            bridge.future.set_result({'outcome': 'Opened', 'target_page_id': 29})
+            login.join()
+        assert hints == [(service.id,)]
+        after_revision, after, reason = projection()
+        assert after_revision == revision and after > before and reason is None
+        login.invalidate_pages((29,))
+        assert hints == [(service.id,)] and projection()[2] is None
+        login.forget_services(host.accepted.browser.scope_id, (service.id,))
+        assert hints == [(service.id,)] * 2
+        revoked_revision, revoked, reason = projection()
+        assert revoked_revision == revision and revoked > after and reason == 'service-unprepared'
+
+
 @pytest.mark.parametrize('edit', ['notes', 'abstract', 'body', 'abstract-clear-during'])
 def test_retry_projection_and_http_retain_original_qualification_after_unrelated_edits(tmp_path, monkeypatch, edit):
     config, workspace, paper = create_paper(tmp_path)

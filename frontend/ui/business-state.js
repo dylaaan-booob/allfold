@@ -181,9 +181,9 @@
       uiNext.csrf_token = current.token;
       clearTimeout(current.timer);
       retryDelay = retryMin;
-      connectionState(true);
       if (reconnect) resync('reconnect', {clear});
       else for (const domain of domains.keys()) schedule(domain);
+      connectionState(true);
       readyOnce();
       return;
     }

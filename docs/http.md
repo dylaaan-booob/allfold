@@ -282,8 +282,10 @@ is already obsolete. Field editing keeps its own compare-and-write digest.
 
 The `paper` domain carries the changed UUID as `resource`. The
 `paper-availability` domain asks the renderer to recheck applicable Paper
-operations in bounded batches without a full Workspace read. Change hints are
-coalesced and an ID received during an active read remains queued.
+operations in bounded batches without a full Workspace read. A Manual Service
+readiness hint carries its Service ID and rechecks the Papers whose Retry depends
+on that Service. Change hints are coalesced and an ID received during an active
+read remains queued. A fresh hint can recover a failed read with capped backoff.
 
 ## Local task cancellation and configuration writes
 

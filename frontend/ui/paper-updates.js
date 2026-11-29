@@ -2,14 +2,15 @@
 window.createPaperUpdates = ({sync, apply, report}) => {
   const business = window.businessState;
   const store = window.paperStore;
-  const batchSize = 64, pendingLimit = 256;
+  const batchSize = 64, pendingLimit = 256, firstRecoveryDelay = 250, maxRecoveryDelay = 8000;
   let active, scheduled = false, enabled = false, failure;
+  let recoveryTimer, recoveryDelay = firstRecoveryDelay;
   let full = true, initializationHint = false, selection;
-  let pending = new Set(), availabilityPending = false, availability;
+  let pending = new Set(), availabilityPending = false, serviceChanges = new Set(), availability;
 
   function hasWork() {
     return full || (!uiNext.libraryIdentity && initializationHint) ||
-      (uiNext.libraryIdentity && (pending.size || availabilityPending || availability));
+      (uiNext.libraryIdentity && (pending.size || availabilityPending || serviceChanges.size || availability));
   }
 
   function schedule() {
@@ -34,11 +35,26 @@ window.createPaperUpdates = ({sync, apply, report}) => {
   function invalidate(id) {
     queueIds([id]);
     if (!uiNext.libraryIdentity) initializationHint = true;
-    schedule();
+    scheduleChange();
+  }
+
+  function scheduleChange() {
+    if (!failure) {schedule();return;}
+    if (!enabled || !business.connected() || recoveryTimer !== undefined) return;
+    // A new invalidation can recover a failed read without a focus change.
+    // Failed attempts themselves schedule no work.
+    recoveryTimer = setTimeout(() => {
+      recoveryTimer = undefined;
+      failure = undefined;
+      schedule();
+    }, recoveryDelay);
+    recoveryDelay = Math.min(maxRecoveryDelay, recoveryDelay * 2);
   }
 
   function recover() {
-    failure = undefined;
+    clearTimeout(recoveryTimer);
+    recoveryTimer = failure = undefined;
+    recoveryDelay = firstRecoveryDelay;
     schedule();
   }
 
@@ -48,6 +64,10 @@ window.createPaperUpdates = ({sync, apply, report}) => {
       if (!error.retryable || active !== request || request.controller.signal.aborted || !business.connected()) throw error;
       return operation();
     }
+  }
+
+  function* affectedServicePapers(services) {
+    for (const service of services) yield* store.idsForService(service);
   }
 
   async function flush(request) {
@@ -69,9 +89,10 @@ window.createPaperUpdates = ({sync, apply, report}) => {
     pending = new Set();
     let ids = new Set();
     try {
-      if (availabilityPending && !availability) {
+      if (!availability && (availabilityPending || serviceChanges.size)) {
+        availability = availabilityPending ? store.ids() : affectedServicePapers(serviceChanges);
         availabilityPending = false;
-        availability = store.ids();
+        serviceChanges = new Set();
       }
       // Read one window of shared availability per cycle. Targeted hints keep
       // their own queue so a large library cannot delay newer Paper progress.
@@ -112,7 +133,10 @@ window.createPaperUpdates = ({sync, apply, report}) => {
     if (!enabled || !business.connected() || !hasWork()) return Promise.resolve();
     const request = {controller: new AbortController()};
     active = request;
-    request.promise = Promise.resolve().then(() => flush(request)).catch(error => {
+    request.promise = Promise.resolve().then(async () => {
+      await flush(request);
+      if (!request.controller.signal.aborted) recoveryDelay = firstRecoveryDelay;
+    }).catch(error => {
       if (request.controller.signal.aborted) return;
       failure = error;
       if (!error.stale) report(error);
@@ -128,7 +152,8 @@ window.createPaperUpdates = ({sync, apply, report}) => {
     const request = active;
     active = undefined;
     request?.controller.abort();
-    availability = undefined;
+    clearTimeout(recoveryTimer);
+    recoveryTimer = availability = undefined;
   }
 
   business.onChange('paper', ({resources, resync, reason}) => {
@@ -136,12 +161,18 @@ window.createPaperUpdates = ({sync, apply, report}) => {
     if (resync) full = true;
     queueIds(resources);
     if (resources.length && !uiNext.libraryIdentity) initializationHint = true;
-    schedule();
+    scheduleChange();
   });
-  business.onChange('paper-availability', ({reason}) => {
+  business.onChange('paper-availability', ({resources, resync, reason}) => {
     if (reason !== 'change') return;
-    availabilityPending = true;
-    schedule();
+    if (!availabilityPending) {
+      for (const service of resources) serviceChanges.add(service);
+      if (resync || serviceChanges.size > batchSize) {
+        availabilityPending = true;
+        serviceChanges.clear();
+      }
+    }
+    scheduleChange();
   });
   business.onChange('workspace-structure', ({resources, resync, reason}) => {
     if (reason !== 'change') {
@@ -155,11 +186,12 @@ window.createPaperUpdates = ({sync, apply, report}) => {
     } else {
       full = true;
     }
-    schedule();
+    scheduleChange();
   });
   window.addEventListener('business-workspace-context', () => {
     stop();
     pending.clear();
+    serviceChanges.clear();
     availabilityPending = initializationHint = false;
     selection = undefined;
     full = true;
@@ -167,7 +199,7 @@ window.createPaperUpdates = ({sync, apply, report}) => {
   });
   window.addEventListener('business-connection', event => {
     if (event.detail.connected) recover();
-    else stop();
+    else {stop();full = true;}
   });
   window.addEventListener('focus', recover);
   store.onConflict(invalidate);
@@ -192,16 +224,17 @@ window.createPaperUpdates = ({sync, apply, report}) => {
     async synchronize(nextSelection) {
       if (nextSelection !== undefined) selection = nextSelection;
       if (!active?.syncing) full = true;
-      failure = undefined;
+      recover();
       await drive();
       if (full) await drive();
     },
     async drain() {
-      failure = undefined;
+      recover();
       await drive();
       // Confirm hints that arrived during the already active read. More changes
       // remain subscribed and do not hold the foreground Run open.
       if (hasWork()) await drive();
+      if (!business.connected() || full) throw new Error('Paper 更新等待 Workspace 重新同步。');
     },
   };
 };

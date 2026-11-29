@@ -201,6 +201,7 @@ class WorkspaceTaskHost:
         self._paper_observation = 0
         self._paper_read_identity = None
         self._accepted = None
+        self._paper_configuration = None
         self._foreground = set()
         self._change = None
         self._closed = False
@@ -290,14 +291,35 @@ class WorkspaceTaskHost:
             raise ContentChangedError('Saved configuration changed while capturing task inputs')
         return AcceptedConfiguration(config, browser, target, credentials, unavailable)
 
-    def publish_configuration(self, accepted, *, notify=True):
-        # Callers publish only after the exact change has drained, holding
-        # settings admission across publication and transition completion.
+    def publish_configuration(self, accepted, *, defer_workspace=False):
+        # A switched path cannot become visible to Paper reads under the
+        # previous renderer context, while the old path remains readable.
         with self._lock:
             before = self._accepted
             self._accepted = accepted
-            if notify and self._publish_change is not None and before != accepted:
-                self._configuration_changed(before, accepted)
+            if not defer_workspace:
+                # A subsequent ordinary save cannot expose a pending switch.
+                if self._paper_configuration is before:
+                    self._paper_configuration = accepted
+                if self._publish_change is not None and before != accepted:
+                    self._configuration_changed(before, accepted)
+
+    def publish_workspace_context(self, advance_context):
+        with self._lock:
+            self._paper_configuration = self._accepted
+            advance_context()
+
+    def _paper_read_epoch(self):
+        change = self._change
+        return change.previous_epochs[0] if change and change.whole else self._epoch
+
+    def capture_paper_configuration(self):
+        with self.settings_lock, self._lock:
+            return self._paper_configuration, self._paper_read_epoch()
+
+    def _require_paper_configuration(self, accepted, epoch):
+        if self._paper_configuration is not accepted or self._paper_read_epoch() != epoch:
+            raise ContentChangedError('Workspace settings changed while reading Paper state')
 
     def _configuration_changed(self, before, actual):
         self._publish_change('settings')
@@ -319,7 +341,10 @@ class WorkspaceTaskHost:
         with self._lock:
             try:
                 inputs.verify()
-                if self._publish_change is not None and library_identity == WorkspaceRegistry.path_identity(inputs.config.output_dir):
+                accepted = self._paper_configuration
+                if (self._publish_change is not None and accepted is not None
+                        and accepted.config.output_dir == inputs.config.output_dir
+                        and library_identity == WorkspaceRegistry.path_identity(inputs.config.output_dir)):
                     self._publish_change('workspace-structure', 'library-initialized')
             except Exception:
                 # Creating the library succeeded irrespective of the wake.
@@ -329,9 +354,9 @@ class WorkspaceTaskHost:
         with self._lock:
             if self._registry_binding is not binding or self._closed or self._publish_paper_changes is None:
                 return
-            if self._accepted is None or self._accepted.config.output_dir.absolute() != registry.workspace:
+            if self._paper_configuration is None or self._paper_configuration.config.output_dir.absolute() != registry.workspace:
                 return
-            if registry._path_identity() == registry._identity:
+            if registry.library_is_current():
                 self._publish_paper_changes('paper', map(str, paper_ids))
 
     def _initialize_configuration(self):
@@ -419,8 +444,9 @@ class WorkspaceTaskHost:
             self._foreground.add(owner)
         return owner
 
-    def read_papers(self, config, repository, *, browser, paper_id=None, paper_ids=None):
+    def read_papers(self, accepted, epoch, repository, *, paper_id=None, paper_ids=None):
         """Capture saved facts and live observations from one library lifetime."""
+        config, browser = accepted.config, accepted.browser
         read = (partial(repository.snapshot, paper_id=paper_id) if paper_ids is None
                 else partial(repository.snapshot_many, paper_ids))
         revision, papers = read()
@@ -435,12 +461,10 @@ class WorkspaceTaskHost:
             if registry is not None and registry.workspace == config.output_dir and registry.workspace_id == repository.workspace_id:
                 snapshot = registry.paper_states(repository.library_identity, papers)
             with self._lock:
-                accepted = self._accepted
-                if (self._registry is not registry or
-                        accepted is not None and (accepted.config is not config or accepted.browser is not browser)):
-                    raise ContentChangedError('Workspace settings changed while reading Paper state')
+                self._require_paper_configuration(accepted, epoch)
+                if self._registry is not registry:
+                    raise ContentChangedError('Workspace task state changed while reading Paper state')
                 change = self._change
-                epoch = change.previous_epochs[0] if change and change.whole else self._epoch
                 identity = (epoch, repository.workspace_id, repository.library_identity)
                 known = self._paper_read_identity
                 if known is not None and known[0] == epoch and known != identity:
@@ -456,17 +480,17 @@ class WorkspaceTaskHost:
                     if stopped:
                         admission = PaperAdmission(False, False)
                 connected = bool(self.bridge and self.bridge.connected)
+                opened_manual_services = self.login.opened_manual_services(browser) if self.login else frozenset()
                 self._paper_read_identity = identity
                 self._paper_observation += 1
-                return PaperRead(revision, self._paper_observation, papers, admission, connected, states)
+                return PaperRead(revision, self._paper_observation, papers, admission, connected, states,
+                                 opened_manual_services)
 
-    def has_observed_library(self, config):
+    def has_observed_library(self, accepted, epoch):
         with self._lock:
-            if self._accepted is None or self._accepted.config is not config:
-                return False
-            change = self._change
-            epoch = change.previous_epochs[0] if change and change.whole else self._epoch
-            return self._paper_read_identity is not None and self._paper_read_identity[0] == epoch
+            self._require_paper_configuration(accepted, epoch)
+            return ((self._registry is not None and self._registry.workspace == accepted.config.output_dir) or
+                    (self._paper_read_identity is not None and self._paper_read_identity[0] == epoch))
 
     @contextmanager
     def local_operation(self, paper, *, destructive=False, inputs=None):

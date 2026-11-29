@@ -446,15 +446,18 @@ class WorkspaceRegistry:
     def _path_identity(self):
         return self.path_identity(self.workspace)
 
+    def library_is_current(self):
+        return self._path_identity() == self._identity
+
     @contextmanager
     def _repository(self, *, expected_workspace_id=None):
         if expected_workspace_id is not None and expected_workspace_id != self.workspace_id:
             raise StaleWriteError('Different Workspace identity')
-        if self._identity != self._path_identity():
+        if not self.library_is_current():
             raise StaleWriteError('Workspace path or database was replaced')
         with PaperRepository.open(self.workspace, expected_workspace_id=self.workspace_id,
                                   on_paper_commit=self._paper_committed) as repository:
-            if self._identity != repository.library_identity or self._identity != self._path_identity():
+            if self._identity != repository.library_identity or not self.library_is_current():
                 raise StaleWriteError('Workspace path or database was replaced')
             yield repository
 

@@ -3,14 +3,15 @@ const test=require('node:test'), assert=require('node:assert/strict');
 const {readFileSync}=require('node:fs'), vm=require('node:vm');
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
 const root=new URL('../../frontend/ui/','file://'+__filename);
-function renderer({workspace='library',paperIds=[]}={}) {
-  const window=new EventTarget(), listeners=new Map(), calls=[], reports=[], applied=[];
+function renderer({workspace='library',paperIds=[],servicePaperIds={}}={}) {
+  const window=new EventTarget(), listeners=new Map(), calls=[], reports=[], applied=[], timers=new Map();
+  let timerId=0;
   let connected=true;
   window.businessState={
     whenReady:()=>Promise.resolve(), connected:()=>connected,
     onChange(name,callback){listeners.set(name,callback);},
   };
-  window.paperStore={*ids(){yield* paperIds;},onConflict(){}};
+  window.paperStore={*ids(){yield* paperIds;},*idsForService(id){yield* servicePaperIds[id] || [];},onConflict(){}};
   const uiNext={libraryIdentity:undefined,request(path,body,{signal}) {
     assert.equal(body,undefined);
     const query=new URL(path,'http://127.0.0.1').searchParams;
@@ -19,7 +20,10 @@ function renderer({workspace='library',paperIds=[]}={}) {
   function deferred(values) {
     return new Promise((resolve,reject)=>calls.push({...values,resolve,reject}));
   }
-  vm.runInNewContext(readFileSync(new URL('paper-updates.js',root),'utf8'),{window,uiNext,URLSearchParams,AbortController,queueMicrotask});
+  vm.runInNewContext(readFileSync(new URL('paper-updates.js',root),'utf8'),{window,uiNext,URLSearchParams,AbortController,queueMicrotask,
+    setTimeout(callback,delay){timers.set(++timerId,{callback,delay});return timerId;},
+    clearTimeout(id){timers.delete(id);},
+  });
   const updates=window.createPaperUpdates({
     async sync(_selection,signal){
       const value=await deferred({full:true,signal});
@@ -27,7 +31,8 @@ function renderer({workspace='library',paperIds=[]}={}) {
     },
     apply:value=>applied.push(value),report:error=>reports.push(error.message),
   });
-  return {updates,window,uiNext,calls,applied,reports,
+  return {updates,window,uiNext,calls,applied,reports,timers,
+    wakeRecovery(){const [id,timer]=[...timers][0];timers.delete(id);timer.callback();return timer.delay;},
     async initialized(){const start=updates.initialize();await flush();calls.shift().resolve(workspace);await start;},
     notify:(name,resources=[],reason='change')=>listeners.get(name)({resources,reason,resync:reason!=='change' || !resources.length}),
     connected(value){connected=value;window.dispatchEvent(new CustomEvent('business-connection',{detail:{connected}}));},
@@ -110,4 +115,33 @@ test('a disconnected initial read stays unready until the new connection establi
   page.connected(true);page.notify('workspace-structure',[],'reconnect');await flush();
   assert.equal(calls.length,1);calls.shift().resolve('current');await initialized;
   assert.equal(page.uiNext.libraryIdentity,'current');
+});
+
+test('fresh hints recover a healthy but still focused connection with no periodic retries',async()=>{
+  const page=renderer(),{calls,applied,timers}=page;await page.initialized();page.notify('paper',['a']);
+  await flush();calls.shift().reject(new Error('temporarily unavailable'));await flush();
+  assert.equal(timers.size,0);
+  page.notify('paper',['a']);page.notify('paper',['b']);await flush();
+  assert.equal(timers.size,1);assert.equal(calls.length,0);
+  assert.ok(page.wakeRecovery()>0);await flush();
+  const recovered=calls.shift();assert.deepEqual(recovered.ids,['a','b']);recovered.resolve('recovered');
+  await page.updates.drain();assert.deepEqual(applied,['recovered']);assert.equal(timers.size,0);
+});
+
+test('disconnecting during Run confirmation keeps the handoff pending until a new snapshot',async()=>{
+  const page=renderer(),{calls,updates,applied}=page;await page.initialized();page.notify('paper',['a']);await flush();
+  const read=calls.shift(),pending=updates.drain();
+  page.connected(false);read.resolve('old connection');
+  await assert.rejects(pending,/重新同步/);assert.equal(read.signal.aborted,true);assert.deepEqual(applied,[]);
+  page.connected(true);page.notify('workspace-structure',[],'reconnect');await flush();
+  const resync=calls.shift();assert.equal(resync.full,true);
+  const confirmed=updates.drain();resync.resolve('library');await confirmed;
+  assert.equal(calls.length,0);
+});
+
+test('a Service readiness change reads only the Papers that depend on that Service',async()=>{
+  const page=renderer({paperIds:['a','b','c'],servicePaperIds:{manual:['b']}}),{calls}=page;
+  await page.initialized();page.notify('paper-availability',['manual']);await flush();
+  const batch=calls.shift();assert.deepEqual(batch.ids,['b']);batch.resolve('eligible');
+  await page.updates.drain();assert.equal(calls.length,0);
 });

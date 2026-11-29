@@ -62,3 +62,4 @@ class PaperRead:
     admission: PaperAdmission
     connected: bool
     states: dict[UUID, PaperTaskState]
+    opened_manual_services: frozenset[str]

@@ -63,7 +63,8 @@ def test_selected_services_wait_for_first_real_completion_then_dispatch_independ
     path, services = login_fixture(tmp_path, count=9)
     saved = BrowserServiceSnapshot.read(path)
     native, lock = Native(), BrowserTaskLock()
-    login = LoginCoordinator(native, lock)
+    manual_changes = []
+    login = LoginCoordinator(native, lock, on_manual_preparation_change=manual_changes.append)
     selected = services[1:-1]
     login.start(path, service_ids=[service.id for service in reversed(selected)])
     action, data, first = native.operations.get(timeout=2)
@@ -85,6 +86,7 @@ def test_selected_services_wait_for_first_real_completion_then_dispatch_independ
             future.set_result(opened(index))
         login.join()
     assert not lock.owners and login.prepared_page(saved, services[1].id) == 17
+    assert manual_changes == []
     assert login.prepared_authority(saved, services[0].id) is None
     assert login.prepared_authority(saved, services[-1].id) is None
 

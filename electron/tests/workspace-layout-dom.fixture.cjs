@@ -331,6 +331,26 @@ app.whenReady().then(async()=>{
     settings.values.access_services[0].name='Synthetic Service';
     businessSocket.change('browser-services');
     await ready("document.getElementById('profile-service').textContent==='Synthetic Service'");
+    await js(`(()=>{
+      window.allfoldUIPreferences.setArchiveDisabled(false);
+      if(!window.inboxKept.setLayout('archive'))throw Error('Unable to enter Archive for focus check');
+      const key=document.querySelector('.file-panel').dataset.journal;
+      const tick=document.querySelector('#journal-ticks [data-journal="'+key+'"]');
+      tick.focus();window.incrementalArchiveTick=tick;
+      if(document.activeElement!==tick)throw Error('Could not focus the active Archive Journal');
+    })()`);
+    const archiveArrival=paper('archive-arrival');
+    emptyJournal.papers.push(archiveArrival);workspace.revision++;
+    businessSocket.change({domain:'paper',resource:archiveArrival.id});
+    await ready(`window.inboxKept.entry('${archiveArrival.id}')`);
+    if(!await js('document.activeElement===incrementalArchiveTick && incrementalArchiveTick.isConnected'))
+      throw Error('An unpublished Journal becoming nonempty displaced the active Archive tick');
+    emptyJournal.papers.pop();workspace.revision++;
+    businessSocket.change({domain:'paper',resource:archiveArrival.id});
+    await ready(`!paperStore.get('${archiveArrival.id}')`);
+    if(!await js('document.activeElement===incrementalArchiveTick && incrementalArchiveTick.isConnected'))
+      throw Error('Removing an unrelated Journal displaced the active Archive tick');
+    await js("(window.inboxKept.setLayout('array'),window.allfoldUIPreferences.setArchiveDisabled(true))");
     for(const actual of extractedPapers) {
       await navigate('workspace');
       await js(`window.workspaceArray.openPaper(${JSON.stringify(actual.id)})`);
@@ -658,6 +678,9 @@ app.whenReady().then(async()=>{
     records[0].papers[0].publication_date=originalInputDate;records[0].papers[0].revision++;workspace.revision++;
     await js('window.uiWorkspace.refresh()');
     await ready("!document.getElementById('paper-abstract-input').disabled");
+    businessSocket.disconnect();
+    await ready("!businessState.connected()");
+    await ready("businessState.connected() && !document.getElementById('paper-abstract-input').disabled");
     await js(`(()=>{document.getElementById('paper-abstract-input').click();const input=document.getElementById('paper-input-text');input.value='Unsubmitted WF08 draft';input.dispatchEvent(new Event('input'));window.wf08Draft=input;})()`);
     businessSocket.disconnect();
     await ready("!businessState.connected()");

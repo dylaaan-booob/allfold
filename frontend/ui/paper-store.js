@@ -1,6 +1,6 @@
 'use strict';
 (() => {
-  const entries = new Map();
+  const entries = new Map(), services = new Map();
   let workspaceId, complete, conflict;
 
   function validStamp(stamp) {
@@ -15,6 +15,21 @@
   function strictlyNewer(incoming, previous) {
     return notOlder(incoming, previous) &&
       (incoming.revision > previous.revision || incoming.observation > previous.observation);
+  }
+
+  function indexService(id, previous, paper) {
+    const oldService = previous?.collection?.retry_service_id;
+    const service = paper?.collection?.retry_service_id;
+    if (oldService === service) return;
+    if (oldService) {
+      const oldIds = services.get(oldService);
+      oldIds.delete(id);
+      if (!oldIds.size) services.delete(oldService);
+    }
+    if (service) {
+      if (!services.has(service)) services.set(service, new Set());
+      services.get(service).add(id);
+    }
   }
 
   function acceptPaper(raw, scope, changes) {
@@ -35,7 +50,10 @@
     const same = previous?.paper && JSON.stringify(previous.paper) === JSON.stringify(paper);
     entries.set(raw.id, {paper: same ? previous.paper : paper, revision: paper.revision,
       observation, libraryRevision: scope.revision});
-    if (!same) changes.push({id: raw.id, previous: previous?.paper ?? null, paper});
+    if (!same) {
+      indexService(raw.id, previous?.paper, paper);
+      changes.push({id: raw.id, previous: previous?.paper ?? null, paper});
+    }
   }
 
   function acceptMissing(id, scope, changes) {
@@ -45,7 +63,10 @@
     if (!notOlder(scope, known)) return;
     if (!previous?.paper && previous && !strictlyNewer(scope, known)) return;
     entries.set(id, {paper: null, libraryRevision: scope.revision, revision: scope.revision, observation: scope.observation});
-    if (previous?.paper) changes.push({id, previous: previous.paper, paper: null});
+    if (previous?.paper) {
+      indexService(id, previous.paper, null);
+      changes.push({id, previous: previous.paper, paper: null});
+    }
   }
 
   function accept(scope, full) {
@@ -73,10 +94,11 @@
   window.paperStore = {
     get(id) {return entries.get(id)?.paper ?? undefined;},
     *ids() {for (const [id, entry] of entries) if (entry.paper) yield id;},
+    *idsForService(id) {yield* services.get(id) || [];},
     *values() {for (const entry of entries.values()) if (entry.paper) yield entry.paper;},
     accept(result) {return accept(result, false);},
     acceptSnapshot(snapshot) {return accept(snapshot, true);},
     onConflict(callback) {conflict = callback;},
-    clear() {entries.clear();workspaceId = complete = undefined;},
+    clear() {entries.clear();services.clear();workspaceId = complete = undefined;},
   };
 })();
