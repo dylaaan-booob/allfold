@@ -50,7 +50,13 @@ function fixture(preferences={}) {
     getBoundingClientRect(){return {width};}
     querySelector(selector){return this.queries?.[selector] || null;}
     querySelectorAll(selector){return this.queries?.[selector] || [];}
-    setPointerCapture(){}
+    setPointerCapture(pointer){this.capturedPointer=pointer;}
+    hasPointerCapture(pointer){return this.capturedPointer===pointer;}
+    releasePointerCapture(pointer){
+      if(!this.hasPointerCapture(pointer))return;
+      this.capturedPointer=undefined;
+      this.emit('lostpointercapture',{pointerId:pointer});
+    }
   }
   const get=id=>{if(!elements.has(id))elements.set(id,new Element(id));return elements.get(id);};
   const window=new Element(),document=new Element();document.activeElement=null;document.getElementById=get;
@@ -120,6 +126,30 @@ test('ordinary Sidebar adjustments persist preferred width; development gestures
   debug.setEnabled(false);
   assert.equal(f.host.geometry.sidebarEffectiveWidth,420);
   assert.deepEqual(JSON.parse(f.storage.get(layoutKey)),{sidebarPreferredWidth:420});
+});
+test('navigating away from a developer Sidebar drag settles one edit and releases the old gesture',()=>{
+  const f=fixture({[layoutKey]:'{"sidebarPreferredWidth":420}'});
+  const debug=f.window.visualDebug,preferred=()=>debug.values('workbench').sidebarPreferredWidth;
+  f.info.emit('click');
+  f.resize.emit('keydown',{key:'ArrowLeft'});
+  assert.equal(preferred(),440);
+  assert.equal(debug.status().canUndo,false);
+  debug.setEnabled(true);
+  f.resize.emit('pointerdown',{button:0,pointerId:1,clientX:400});
+  f.resize.emit('pointermove',{pointerId:1,clientX:380});
+  f.resize.emit('pointermove',{pointerId:1,clientX:355});
+  assert.equal(f.host.geometry.sidebarEffectiveWidth,485);
+  f.navigate('settings');
+  assert.equal(f.resize.hasPointerCapture(1),false);
+  f.resize.emit('pointermove',{pointerId:1,clientX:320});
+  f.resize.emit('pointerup',{pointerId:1});
+  assert.equal(preferred(),485);
+  assert.equal(debug.undo(),true);
+  assert.equal(preferred(),440);
+  assert.equal(debug.status().canUndo,false);
+  assert.equal(debug.redo(),true);
+  assert.equal(preferred(),485);
+  assert.deepEqual(JSON.parse(f.storage.get(layoutKey)),{sidebarPreferredWidth:440});
 });
 test('mode changes preserve working overrides in session; Defaults previews source values and Inherit restores the Sidebar preference',()=>{
   const storage=new Map([[layoutKey,'{"sidebarPreferredWidth":420}']]);
@@ -273,4 +303,114 @@ test('Archive timing updates publish one consistent value per input and a separa
   debug.update({'archive.height':null,'archive.positions.ruler':null});
   assert.equal(archive().height,null);
   assert.equal(archive().positions.ruler,null);
+});
+test('one continuous timing edit restores the whole sparse pair through one Undo and Redo',()=>{
+  const debug=visualFixture();
+  debug.setEnabled(true);
+  const archive=()=>debug.values('archive'),lift='archive.liftEndMs',total='archive.totalDurationMs';
+  const finished=[];
+  debug.subscribe('archive',({ids,phase,changed})=>{
+    if(phase==='finish')finished.push({ids:[...ids],changed,values:[archive().liftEndMs,archive().totalDurationMs]});
+  });
+  const edit=debug.begin();
+  for(const value of [550,650,720])assert.equal(debug.update({[lift]:value},'input',edit),true);
+  assert.deepEqual([archive().liftEndMs,archive().totalDurationMs],[720,721]);
+  assert.equal(debug.status().canUndo,true);
+  debug.finish([lift],edit);
+  debug.finish([lift],edit);
+  assert.deepEqual(finished,[{ids:[lift,total],changed:false,values:[720,721]}]);
+  assert.equal(debug.undo(),true);
+  assert.equal(debug.hasOverride(lift),false);
+  assert.equal(debug.hasOverride(total),false);
+  assert.deepEqual(finished.at(-1),{ids:[lift,total],changed:true,values:[180,600]});
+  assert.equal(debug.status().canUndo,false);
+  assert.equal(debug.status().canRedo,true);
+  assert.equal(debug.redo(),true);
+  assert.equal(debug.hasOverride(lift),true);
+  assert.equal(debug.hasOverride(total),true);
+  assert.deepEqual(finished.at(-1),{ids:[lift,total],changed:true,values:[720,721]});
+});
+test('Save leaves visual history intact and Undo restores explicit defaults, Auto, positions and inheritance',()=>{
+  const storage=new Map([[layoutKey,'{"sidebarPreferredWidth":420}'],[modeKey,'true']]);
+  const debug=visualFixture(storage),sidebar='workbench.sidebarPreferredWidth',count='archive.positions.count',height='archive.height';
+  debug.update({[sidebar]:320,[count]:{x:0.25,y:0.75},[height]:480});
+  assert.equal(debug.save(),true);
+  const baseline=storage.get(snapshotKey);
+  debug.defaults();
+  assert.equal(debug.hasOverride(count),true);
+  assert.equal(debug.values('archive').positions.count,null);
+  assert.equal(debug.hasOverride(height),true);
+  assert.equal(debug.values('archive').height,null);
+  assert.equal(debug.undo(),true);
+  assert.deepEqual({...debug.values('archive').positions.count},{x:0.25,y:0.75});
+  assert.equal(debug.values('archive').height,480);
+  assert.equal(debug.status().dirty,false);
+  assert.equal(debug.redo(),true);
+  debug.inherit(sidebar);
+  assert.equal(debug.hasOverride(sidebar),false);
+  assert.equal(debug.values('workbench').sidebarPreferredWidth,420);
+  assert.equal(debug.undo(),true);
+  assert.equal(debug.hasOverride(sidebar),true);
+  assert.equal(debug.values('workbench').sidebarPreferredWidth,320);
+  debug.revert();
+  assert.equal(debug.status().dirty,false);
+  assert.equal(debug.undo(),true);
+  assert.equal(debug.values('archive').positions.count,null);
+  assert.equal(debug.status().dirty,true);
+  assert.equal(storage.get(snapshotKey),baseline);
+  assert.equal(storage.get(layoutKey),'{"sidebarPreferredWidth":420}');
+  const reloaded=visualFixture(storage);
+  assert.equal(reloaded.values('workbench').sidebarPreferredWidth,320);
+  assert.deepEqual({...reloaded.values('archive').positions.count},{x:0.25,y:0.75});
+  assert.equal(reloaded.status().canUndo,false);
+  assert.equal(reloaded.status().canRedo,false);
+});
+test('only a new sparse change branches history and interruption ends the active edit',()=>{
+  const panelShift='archive.panelShift',height='archive.height',debug=visualFixture();
+  debug.setEnabled(true);
+  debug.update({[panelShift]:12});
+  debug.update({[panelShift]:25});
+  debug.undo();
+  assert.equal(debug.update({[panelShift]:-1}),false);
+  assert.equal(debug.update({[panelShift]:12}),true);
+  assert.equal(debug.update({}),true);
+  const noChange=debug.begin();
+  debug.update({[panelShift]:20},'input',noChange);
+  assert.equal(debug.status().canRedo,false);
+  debug.update({[panelShift]:12},'input',noChange);
+  debug.finish([panelShift],noChange);
+  assert.equal(debug.status().canRedo,true);
+  const interrupted=debug.begin();
+  debug.update({[height]:null},'input',interrupted);
+  debug.setEnabled(false);
+  assert.equal(debug.setSidebarPreference(410),true);
+  debug.setEnabled(true);
+  assert.equal(debug.hasOverride(height),true);
+  assert.equal(debug.values('workbench').sidebarPreferredWidth,410);
+  assert.equal(debug.status().canRedo,false);
+  assert.equal(debug.update({[height]:460},'input',interrupted),false);
+  assert.equal(debug.undo(),true);
+  assert.equal(debug.hasOverride(height),false);
+  assert.equal(debug.undo(),true);
+  assert.equal(debug.hasOverride(panelShift),false);
+  assert.equal(debug.status().canUndo,false);
+});
+test('Shelf capacity finishes once even when a later operation interrupted its preview',()=>{
+  const cap='archive.shelfCapacity',debug=visualFixture();
+  debug.setEnabled(true);
+  const finished=[];
+  debug.subscribe('archive',({phase,ids})=>{
+    if(phase==='finish' && ids.includes(cap))finished.push(debug.values('archive').shelfCapacity);
+  });
+  const first=debug.begin();
+  debug.update({[cap]:16},'input',first);
+  const later=debug.begin();
+  assert.equal(debug.update({[cap]:0},'input',later),false);
+  assert.deepEqual(finished,[]);
+  debug.update({[cap]:17},'input',later);
+  debug.finish([cap],first);
+  debug.finish([cap],later);
+  assert.deepEqual(finished,[16,17]);
+  debug.undo();
+  assert.deepEqual(finished,[16,17,16]);
 });

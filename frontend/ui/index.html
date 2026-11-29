@@ -75,15 +75,30 @@
           <button id="developer-inspector-edit" type="button" aria-pressed="false">Edit Layout</button>
         </div>
       </div>
-      <div id="developer-inspector-groups"></div>
-      <div class="inspector-actions" role="group" aria-labelledby="developer-inspector-scope">
-        <span id="developer-inspector-scope">All visual debug settings</span>
-        <div>
+      <div id="developer-inspector-groups">
+        <section id="developer-inspector-import-preview" aria-labelledby="developer-inspector-import-title" hidden>
+          <h3 id="developer-inspector-import-title" tabindex="-1">Import visual parameters</h3>
+          <p id="developer-inspector-import-summary"></p>
+          <dl id="developer-inspector-import-differences"></dl>
+        </section>
+      </div>
+      <div class="inspector-actions" role="group" aria-label="All visual debug settings">
+        <span id="developer-inspector-status" role="status"></span>
+        <p id="developer-inspector-feedback" role="status"></p>
+        <div id="developer-inspector-import-actions" hidden>
+          <button id="developer-inspector-import-confirm" type="button">Apply Import</button>
+          <button id="developer-inspector-import-cancel" type="button">Cancel</button>
+        </div>
+        <div id="developer-inspector-controls">
+          <button id="developer-inspector-undo" type="button">Undo</button>
+          <button id="developer-inspector-redo" type="button">Redo</button>
           <button id="developer-inspector-save" type="button">Save</button>
           <button id="developer-inspector-revert" type="button">Revert</button>
           <button id="developer-inspector-defaults" type="button">Defaults</button>
+          <button id="developer-inspector-export" type="button">Export</button>
+          <button id="developer-inspector-import" type="button">Import</button>
         </div>
-        <span id="developer-inspector-status" role="status"></span>
+        <input id="developer-inspector-import-file" type="file" accept=".json,application/json" hidden>
       </div>
     </div>
   </aside>

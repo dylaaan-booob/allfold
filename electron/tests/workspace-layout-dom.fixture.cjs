@@ -1,6 +1,7 @@
 'use strict';
 // Real Chromium DOM, isolated HTTP responses; optional actual disk→HTTP Paper input.
 const {app,BrowserWindow,ipcMain}=require('electron'),http=require('node:http'),fs=require('node:fs'),path=require('node:path'),os=require('node:os');
+const assert=require('node:assert/strict');
 const {attachBusinessSocket}=require('./business-socket.fixture.cjs');
 const temp=fs.mkdtempSync(path.join(os.tmpdir(),'allfold-layout-dom-'));
 app.setPath('userData',temp);app.commandLine.appendSwitch('force-prefers-reduced-motion','reduce');
@@ -325,6 +326,188 @@ function dragInRenderer(target,from,to) {
   }finally{delete target.setPointerCapture;}
 }
 async function check(fn){return js(`(${fn.toString()})(${navigateInRenderer.toString()},${dragInRenderer.toString()})`);}
+async function withChromiumInput(callback) {
+  const debuggerSession=win.webContents.debugger;
+  debuggerSession.attach('1.3');
+  try{return await callback(debuggerSession);}
+  finally{debuggerSession.detach();}
+}
+const inspector=id=>`#developer-inspector-${id}`;
+const clickInspector=id=>js(`document.querySelector(${JSON.stringify(inspector(id))}).click()`);
+const canHistory=action=>js(`!document.querySelector(${JSON.stringify(inspector(action))}).disabled`);
+const visualInput=id=>`[data-visual-value="${id}"]`;
+const visualValue=id=>`document.querySelector(${JSON.stringify(visualInput(id))}).value`;
+async function pointerPoint(selector) {
+  return js(`(()=>{
+    const target=document.querySelector(${JSON.stringify(selector)}),box=target.getBoundingClientRect();
+    for(const row of [.5,.1,.9])for(const col of [.5,.1,.9]){
+      const x=Math.round(box.left+col*box.width),y=Math.round(box.top+row*box.height);
+      if(target.contains(document.elementFromPoint(x,y)))return {x,y};
+    }
+    throw Error('Control is not reachable: '+${JSON.stringify(selector)});
+  })()`);
+}
+function mouse(cdp,type,{x,y},held=type!=='mouseReleased') {
+  const button=type==='mouseMoved' && !held?'none':'left';
+  return cdp.sendCommand('Input.dispatchMouseEvent',{type,x,y,button,buttons:held?1:0,clickCount:1});
+}
+async function realDrag(cdp,selector,move) {
+  const start=await pointerPoint(selector);
+  let point=start;
+  // Enter the control before pressing and retain the left button in CDP moves.
+  await mouse(cdp,'mouseMoved',start,false);
+  await mouse(cdp,'mousePressed',start);
+  try{
+    await move(async (x,y)=>{
+      point={x:start.x+x,y:start.y+y};
+      await mouse(cdp,'mouseMoved',point);
+    },start);
+  }finally{await mouse(cdp,'mouseReleased',point);}
+}
+async function inspectorNumber(cdp,id,text) {
+  await js(`(()=>{const input=document.querySelector(${JSON.stringify(visualInput(id))});input.focus();input.select();})()`);
+  await cdp.sendCommand('Input.insertText',{text});
+}
+async function selectVisualFile(cdp,file) {
+  const point=await pointerPoint(inspector('import'));
+  let listener,timeout;
+  const selected=new Promise((resolve,reject)=>{
+    listener=(_event,method,params)=>{if(method==='Page.fileChooserOpened')resolve(params.backendNodeId);};
+    cdp.on('message',listener);
+    timeout=setTimeout(()=>reject(Error('Inspector did not open its local file chooser')),2000);
+  });
+  try{
+    await mouse(cdp,'mousePressed',point);await mouse(cdp,'mouseReleased',point);
+    const backendNodeId=await selected;
+    assert.ok(backendNodeId,'File chooser did not identify a native input');
+    await cdp.sendCommand('DOM.setFileInputFiles',{backendNodeId,files:[file]});
+  }finally{clearTimeout(timeout);cdp.removeListener('message',listener);}
+}
+
+async function exportVisualFile(cdp,file) {
+  const point=await pointerPoint(inspector('export')),session=win.webContents.session;
+  let listener,timeout;
+  const downloaded=new Promise((resolve,reject)=>{
+    listener=(event,item,contents)=>{
+      if(contents!==win.webContents || !item.getURL().startsWith('blob:') || item.getFilename()!==path.basename(file)){
+        event.preventDefault();reject(Error('Visual export did not use the expected local Blob download'));return;
+      }
+      item.setSavePath(file);
+      item.once('done',(_event,state)=>state==='completed'?resolve():reject(Error('Visual export '+state)));
+    };
+    session.once('will-download',listener);
+    timeout=setTimeout(()=>reject(Error('Visual export did not produce a local file')),2000);
+  });
+  try{
+    await mouse(cdp,'mousePressed',point);await mouse(cdp,'mouseReleased',point);
+    await downloaded;
+  }finally{clearTimeout(timeout);session.removeListener('will-download',listener);}
+  return JSON.parse(fs.readFileSync(file,'utf8'));
+}
+async function verifyVisualExchange() {
+  const sidebarId='workbench.sidebarPreferredWidth',panelShift='archive.panelShift',positionId='archive.positions.count';
+  const sidebar=visualValue(sidebarId),overridden=id=>js(`window.visualDebug.hasOverride(${JSON.stringify(id)})`);
+  const apply=patch=>js(`window.visualDebug.update(${JSON.stringify(patch)})`);
+  const persistence=()=>js(`({snapshot:localStorage.getItem('allfold.developer-snapshot'),preference:localStorage.getItem('allfold.workbench-layout')})`);
+  const bounds=()=>js("document.getElementById('kept-view').getBoundingClientRect().toJSON()");
+  const preview=`document.querySelector('${inspector('import-preview')}')`;
+  const feedback=`document.querySelector('${inspector('feedback')}')`;
+  const exportedFile=path.join(temp,'allfold-visual-parameters.json');
+  const writeFixture=(name,record)=>{
+    const file=path.join(temp,`${name}.json`);
+    fs.writeFileSync(file,JSON.stringify(record));return file;
+  };
+  const requestCount=apiRequests.length,before=await persistence(),beforeBounds=await bounds();
+  const lastSaved=JSON.parse(before.snapshot).overrides;
+  await apply({[sidebarId]:320,'archive.paneWidth':null,'archive.liftEndMs':740});
+  await withChromiumInput(async cdp=>{
+    const dirty="document.getElementById('developer-inspector-status').dataset.dirty==='true'";
+    assert.equal(await js(dirty),true);
+    const undoBefore=await canHistory('undo'),redoBefore=await canHistory('redo');
+    const archivePosition=await js("window.visualDebug.values('archive').positions.count");
+    assert.ok(archivePosition);
+    const payload=await exportVisualFile(cdp,exportedFile);
+    assert.deepEqual(Object.keys(payload).sort(),['baseline','changes','dirty','environment','overrides','schemaVersion']);
+    assert.equal(payload.schemaVersion,1);assert.equal(payload.dirty,true);
+    assert.equal(payload.overrides[sidebarId],320);
+    assert.equal(payload.overrides['archive.paneWidth'],null);
+    assert.deepEqual(payload.overrides[positionId],archivePosition);
+    assert.equal(payload.baseline.defaults[sidebarId],320);
+    assert.ok(!Object.hasOwn(payload.changes,sidebarId) && !Object.hasOwn(payload.changes,'archive.paneWidth'));
+    assert.deepEqual(payload.changes['archive.liftEndMs'],{defaultValue:180,suggestedValue:740});
+    assert.deepEqual(payload.changes['archive.totalDurationMs'],{defaultValue:600,suggestedValue:741});
+    const viewport=await js('({viewportWidth:innerWidth,viewportHeight:innerHeight,devicePixelRatio})');
+    assert.equal(viewport.viewportWidth,600);
+    for(const [key,value] of Object.entries(viewport))assert.equal(payload.environment[key],value);
+    assert.deepEqual(await persistence(),before,'Export changed the last saved Snapshot or the ordinary Sidebar preference');
+    assert.deepEqual([await canHistory('undo'),await canHistory('redo')],[undoBefore,redoBefore]);
+    assert.equal(await js(sidebar),'320');assert.equal(await js(dirty),true);
+
+    await apply({[sidebarId]:480,[panelShift]:25});
+    await cdp.sendCommand('Page.enable');
+    await cdp.sendCommand('Page.setInterceptFileChooserDialog',{enabled:true});
+    const choose=async file=>{await selectVisualFile(cdp,file);await ready(`!${preview}.hidden`);};
+    await choose(exportedFile);
+    const explanation=await js(`${preview}.textContent`);
+    assert.ok(explanation.includes(sidebarId) && explanation.includes(panelShift),'Import preview omitted a changed or removed override');
+    assert.deepEqual(await bounds(),beforeBounds,'Import preview displaced ARRAY');
+    assert.equal(await js(sidebar),'480','Preview changed the working Sidebar before confirmation');
+    assert.deepEqual(await persistence(),before);
+    await capture('inspector-import-small');
+    await clickInspector('import-cancel');
+    assert.equal(await js(sidebar),'480','Cancellation changed the working Sidebar');
+    assert.equal(await overridden(panelShift),true);
+
+    await choose(exportedFile);
+    await apply({[sidebarId]:500});
+    if(!await js(`${preview}.hidden`))await clickInspector('import-confirm');
+    assert.equal(await js(sidebar),'500','A stale confirmation overwrote a newer working value');
+    await choose(exportedFile);
+    await clickInspector('import-confirm');
+    assert.equal(await js(sidebar),'320');
+    assert.equal(await overridden(panelShift),false,'Import merged instead of removing an override absent from the file');
+    assert.deepEqual(await persistence(),before,'Import wrote to persistent state before Save');
+    await clickInspector('undo');
+    assert.equal(await js(sidebar),'500');assert.equal(await overridden(panelShift),true);
+    await clickInspector('redo');
+    assert.equal(await js(sidebar),'320');assert.equal(await overridden(panelShift),false);
+    await clickInspector('save');
+    const savedImport=await persistence();
+    assert.deepEqual(JSON.parse(savedImport.snapshot).overrides,payload.overrides);
+    assert.equal(savedImport.preference,before.preference);
+
+    const empty=writeFixture('empty-visual-overrides',{schemaVersion:1,overrides:{}});
+    await choose(empty);
+    assert.ok((await js(`${preview}.textContent`)).includes(sidebarId),'Empty Import preview did not describe cleared overrides');
+    await clickInspector('import-confirm');
+    assert.equal(await js(sidebar),'340');assert.equal(await overridden(sidebarId),false);
+    await clickInspector('undo');
+    assert.equal(await js(sidebar),'320');
+    const availableBefore=[await canHistory('undo'),await canHistory('redo')];
+    const previousFeedback=await js(`${feedback}.textContent`);
+    await selectVisualFile(cdp,writeFixture('invalid-visual-overrides',{schemaVersion:1,overrides:{[sidebarId]:99999}}));
+    await ready(`${feedback}.textContent!==${JSON.stringify(previousFeedback)} && ${preview}.hidden`);
+    assert.ok((await js(`${feedback}.textContent`)).includes(sidebarId),'Rejected Import did not identify the invalid visual parameter');
+    assert.equal(await js(sidebar),'320');assert.deepEqual(await persistence(),savedImport);
+    assert.deepEqual([await canHistory('undo'),await canHistory('redo')],availableBefore,'Rejected Import changed history');
+
+    const old=writeFixture('older-visual-baseline',{
+      schemaVersion:1,baseline:{...payload.baseline,defaults:{[sidebarId]:300}},
+      overrides:{...lastSaved,'archive.retiredFixtureId':1},
+      changes:{[panelShift]:{defaultValue:12,suggestedValue:77}},environment:{fixturePath:'/fixture/ignored'},
+    });
+    await choose(old);
+    const oldExplanation=await js(`${preview}.textContent`);
+    assert.ok(oldExplanation.includes('archive.retiredFixtureId') && oldExplanation.includes('300'),'Skipped parameter or previous source default was missing from preview');
+    await clickInspector('import-confirm');
+    assert.equal(await overridden(panelShift),false,'Untrusted change advice supplied an extra override');
+    assert.equal(await js(sidebar),'440');
+    await clickInspector('save');
+    assert.deepEqual(JSON.parse((await persistence()).snapshot).overrides,lastSaved);
+    assert.equal((await persistence()).preference,before.preference);
+  });
+  assert.equal(apiRequests.length,requestCount,'Visual exchange made a business request: '+apiRequests.slice(requestCount).join(', '));
+}
 app.whenReady().then(async()=>{
   try {
     await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -868,7 +1051,7 @@ app.whenReady().then(async()=>{
     });
     await capture('journals-overlay');
     await size(1200,800,"document.getElementById('s-journals-page').dataset.sidebarMode==='docked'");
-    await check(async (navigate,drag)=>{
+    await check((_navigate,drag)=>{
       const $=id=>document.getElementById(id),input=$('s-entity-description').querySelector('[data-service-field=url]');
       if(input!==window.layoutDraft || input.parentElement!==window.layoutDraftParent || input.value!=='https://synthetic.test/draft' || document.activeElement!==input)throw Error('resize lost Service draft/focus');
       if($('s-journals-page').dataset.sidebarMode!=='docked')throw Error('wide Journals must dock');
@@ -897,13 +1080,40 @@ app.whenReady().then(async()=>{
       $('developer-inspector-close').click();
       if(!panel.hidden || launcher.hidden || !sameBounds())throw Error('Hidden Inspector displaced content or lost the opener');
       launcher.click();
+    });
+    const sidebarId='workbench.sidebarPreferredWidth',sidebarValue=visualValue(sidebarId);
+    assert.equal(await canHistory('undo'),false,'Ordinary Sidebar resizing entered Developer history');
+    await withChromiumInput(async cdp=>{
+      await inspectorNumber(cdp,sidebarId,'400');
+      await ready("document.querySelector('#journal-sidebar .sidebar-resize').getAttribute('aria-valuenow')==='400'");
+      await inspectorNumber(cdp,sidebarId,'420');
+      await ready("document.querySelector('#journal-sidebar .sidebar-resize').getAttribute('aria-valuenow')==='420'");
+      await check(()=>{
+        const input=document.querySelector('[data-visual-value="workbench.sidebarPreferredWidth"]');
+        input.blur();input.dispatchEvent(new Event('change'));input.dispatchEvent(new Event('blur'));
+      });
+      await clickInspector('undo');
+      assert.equal(await js(sidebarValue),'340','One Undo did not restore the Sidebar before a continuous number edit');
+      assert.equal(await canHistory('undo'),false,'Duplicate change/blur created an extra operation');
+      await clickInspector('redo');
+      assert.equal(await js(sidebarValue),'420');
+    });
+    await check(()=>{
+      const $=id=>document.getElementById(id),panel=$('developer-inspector'),launcher=$('developer-inspector-open');
+      const target=document.querySelector('[data-visual-value="workbench.sidebarPreferredWidth"]');
+      const resize=document.querySelector('#journal-sidebar .sidebar-resize');
+      const growSidebar=()=>resize.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true,cancelable:true}));
+      const preference=()=>JSON.parse(localStorage.getItem('allfold.workbench-layout'))?.sidebarPreferredWidth;
       const setWidth=value=>{target.value=String(value);target.dispatchEvent(new Event('input'));target.dispatchEvent(new Event('change'));};
       const measure=name=>document.querySelector(`[data-visual-measurement="${name}"]`).textContent;
-      setWidth(420);
       if(resize.getAttribute('aria-valuenow')!=='420' || measure('sidebarEffectiveWidth')!=='420 px')throw Error('Inspector width did not update the mounted Sidebar');
       growSidebar();
       if(target.value!=='440' || preference()!==340 || !$('developer-inspector-status').textContent.includes('Unsaved'))throw Error('Developer Sidebar sizing did not update Inspector or changed ordinary preference');
       $('developer-inspector-save').click();
+      $('developer-inspector-undo').click();
+      if(target.value!=='420' || !$('developer-inspector-status').textContent.includes('Unsaved'))throw Error('Save cleared Undo or used the wrong dirty baseline');
+      $('developer-inspector-redo').click();
+      if(target.value!=='440' || $('developer-inspector-status').textContent!=='Saved')throw Error('Redo did not restore the saved keyboard change');
       $('developer-inspector-defaults').click();
       if(target.value!=='320' || preference()!==340)throw Error('Defaults did not preview the source width independently of user preference');
       $('developer-inspector-inherit-sidebar').click();
@@ -916,8 +1126,30 @@ app.whenReady().then(async()=>{
       $('s-developer-mode').click();
       if(panel.hidden)launcher.click();
       if(target.value!=='560' || !$('developer-inspector-status').textContent.includes('Unsaved'))throw Error('Reopening Developer Mode lost working width or dirty status');
-      if(input!==$('s-entity-description').querySelector('[data-service-field=url]') || input.parentElement!==window.layoutDraftParent || input.value!=='https://synthetic.test/draft')throw Error('Inspector changes lost the Service draft');
+      const input=$('s-entity-description').querySelector('[data-service-field=url]');
+      if(input!==window.layoutDraft || input.parentElement!==window.layoutDraftParent || input.value!=='https://synthetic.test/draft')throw Error('Inspector changes lost the Service draft');
+    });
+    await withChromiumInput(async cdp=>{
+      const toggleMode="document.getElementById('s-developer-mode').click()";
+      const startWidth=await js('window.allfoldLayout.geometry().sidebarEffectiveWidth');
+      const finalWidth=String(startWidth-40);
+      await realDrag(cdp,'#journal-sidebar .sidebar-resize',async move=>{
+        await move(20,0);await ready(`${sidebarValue}==='${startWidth-20}'`);
+        await move(40,0);await ready(`${sidebarValue}==='${finalWidth}'`);
+        await js(toggleMode);
+      });
+      await js(toggleMode);
+      assert.equal(await js(sidebarValue),finalWidth,'Mode switch lost the last accepted Sidebar drag value');
+      await clickInspector('undo');
+      assert.equal(await js(sidebarValue),'560','A Sidebar drag interrupted by mode switch did not settle as one history entry');
+      await clickInspector('redo');
+      assert.equal(await js(sidebarValue),finalWidth);
+      await clickInspector('undo');
+      assert.equal(await js("JSON.parse(localStorage.getItem('allfold.workbench-layout')).sidebarPreferredWidth"),340,'Interrupted developer drag changed the normal Sidebar preference');
+    });
+    await check(async navigate=>{
       await navigate('workspace');
+      const $=id=>document.getElementById(id);
       window.layoutReader=$('paper-detail');window.layoutParent=layoutReader.parentElement;
       layoutReader.scrollTop=180;
       window.layoutPaper=layoutReader.dataset.paperId;window.layoutScroll=layoutReader.scrollTop;
@@ -939,9 +1171,9 @@ app.whenReady().then(async()=>{
       const titlebar=$('developer-inspector-titlebar'),start=titlebar.getBoundingClientRect();
       drag(titlebar,{x:start.x+10,y:start.y+10},{x:start.x-55,y:start.y-10});
       if(titlebar.getBoundingClientRect().x===start.x || JSON.stringify(main.getBoundingClientRect())!==before)throw Error('Moving the narrow Inspector changed ARRAY content bounds');
-      for(const id of ['developer-inspector-titlebar','developer-inspector-close']){
+      for(const id of ['developer-inspector-titlebar','developer-inspector-close','developer-inspector-undo','developer-inspector-redo','developer-inspector-export','developer-inspector-import']){
         const box=$(id).getBoundingClientRect();
-        if(!box.width || !box.height || box.left<0 || box.top<0 || box.right>innerWidth+1 || box.bottom>innerHeight+1)throw Error('Inspector lost a reachable title or close control at 600 × 480');
+        if(!box.width || !box.height || box.left<0 || box.top<0 || box.right>innerWidth+1 || box.bottom>innerHeight+1)throw Error(`${id} is not reachable at 600 × 480`);
       }
       const groups=$('developer-inspector-groups');
       groups.scrollTop=groups.scrollHeight;
@@ -1013,6 +1245,36 @@ app.whenReady().then(async()=>{
     await ready("window.allfoldAutosave.status==='Saved'");
     const beforeArchiveTuning=apiMutations.length;
     const archiveWorkspaceReads=apiRequests.filter(route=>route==='/api/ui-next/workspace').length;
+    const archiveHeight="Math.round(document.getElementById('selected-view').getBoundingClientRect().height)";
+    const autoHeight=await js(archiveHeight);
+    await clickInspector('edit');
+    await withChromiumInput(async cdp=>{
+      const stageTop=await js("document.getElementById('selected-view').getBoundingClientRect().top");
+      let finalHeight;
+      await realDrag(cdp,'#debug-bottom',async (move,start)=>{
+        const from=Math.round(start.y-stageTop);
+        await move(0,-18);await ready(`${archiveHeight}===${from-18}`);
+        finalHeight=from-36;
+        await move(0,-36);await ready(`${archiveHeight}===${finalHeight}`);
+      });
+      await clickInspector('undo');
+      assert.equal(await js(visualValue('archive.height')),'Auto','One Undo did not clear the entire Archive divider drag');
+      assert.equal(await js(archiveHeight),autoHeight);
+      await clickInspector('redo');
+      assert.equal(await js(archiveHeight),finalHeight,'Redo did not restore the dragged Archive height');
+      await clickInspector('undo');
+      const capacityId='archive.shelfCapacity';
+      const currentShelf="document.getElementById('group-number').textContent";
+      const before=await js(currentShelf);
+      await js(`document.querySelector(${JSON.stringify(visualInput(capacityId))}).scrollIntoView({block:'nearest'})`);
+      await inspectorNumber(cdp,capacityId,'1');
+      assert.equal(await js(currentShelf),before,'Archive reallocated its shelves during a continuous edit');
+      await js(`document.querySelector(${JSON.stringify(visualInput(capacityId))}).blur()`);
+      assert.notEqual(await js(currentShelf),before,'Archive did not reallocate its shelves when the edit finished');
+      await clickInspector('undo');
+      assert.equal(await js(currentShelf),before,'Undo did not restore the prior shelf allocation');
+    });
+    await clickInspector('preview');
     const savedArchiveHeight=await check(async (_navigate,drag)=>{
       const $=id=>document.getElementById(id),frame=()=>new Promise(requestAnimationFrame);
       const stage=$('selected-view'),handle=$('debug-bottom');
@@ -1048,7 +1310,7 @@ app.whenReady().then(async()=>{
       if(!handle.getClientRects().length)$('developer-inspector-edit').click();
       const revert=$('developer-inspector-revert'),defaults=$('developer-inspector-defaults');
       let guarded=false;
-      const guard=()=>{guarded||=revert.disabled && defaults.disabled;};
+      const guard=()=>{guarded||=revert.disabled && defaults.disabled && ['undo','redo','import'].every(action=>$(`developer-inspector-${action}`).disabled);};
       window.addEventListener('archive-editability-change',guard);
       $('open-journal-more').click();await frame();
       window.removeEventListener('archive-editability-change',guard);
@@ -1070,6 +1332,7 @@ app.whenReady().then(async()=>{
     });
     if(apiMutations.length!==beforeArchiveTuning)throw Error('Archive visual actions sent a business write: '+apiMutations.slice(beforeArchiveTuning).join(', '));
     if(apiRequests.filter(route=>route==='/api/ui-next/workspace').length!==archiveWorkspaceReads)throw Error('Archive visual actions reread business Workspace data');
+    await verifyVisualExchange();
     await navigate('run');
     await js("document.getElementById('s-run-overview-open').click()");
     await capture('run-small');
@@ -1305,6 +1568,7 @@ $('s-run-overview-open').click();
       if(!window.visualDebug.enabled || window.visualDebug.values('archive').height!==${savedArchiveHeight})throw Error('Reload restored an unsaved Archive height or lost Developer Mode');
       if(panel.hidden)$('developer-inspector-open').click();
       if(document.querySelector('[data-visual-value="workbench.sidebarPreferredWidth"]').value!=='440' || $('developer-inspector-status').textContent!=='Saved')throw Error('Reload lost the saved visual snapshot');
+      if(!$('developer-inspector-undo').disabled || !$('developer-inspector-redo').disabled)throw Error('Reload retained history from the previous session');
       $('run-view').show();
     })()`);
     const inspectorSuspended="document.getElementById('developer-inspector').hidden && document.getElementById('developer-inspector-open').disabled";

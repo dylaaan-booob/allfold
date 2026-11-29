@@ -5,13 +5,14 @@ window.allfoldLayout=(()=>{
   const sidebarId='workbench.sidebarPreferredWidth';
   const hosts=new Set(),subscribers=new Set();let active=null;
   const targets=()=>visual.values('workbench');
+  const modalOpen=()=>Boolean(document.querySelector('dialog:modal,#run-view[open]'));
   function notify() {for(const callback of subscribers)callback();}
   function sync() {for(const host of hosts)host.sync();}
-  function resizeSidebar(value,phase) {
+  function finishDeveloperResizes() {for(const host of hosts)host.finishDeveloperResize();}
+  function resizeSidebar(value,phase,owner) {
     const [min,max]=model.limits.sidebarPreferredWidth;
     const width=Math.max(min,Math.min(max,value));
-    if(visual.enabled)visual.update({[sidebarId]:width},phase);
-    else visual.setSidebarPreference(width,phase);
+    return visual.enabled?visual.update({[sidebarId]:width},phase,owner):visual.setSidebarPreference(width,phase);
   }
   function create({root,workspace,minContentWidth,preview=()=>{},visible=()=>window.workspaceNavigation.current()===workspace}) {
     const flyout=root.querySelector('.navigation-flyout'),sidebar=root.querySelector('.functional-sidebar');
@@ -63,6 +64,7 @@ window.allfoldLayout=(()=>{
     }
     const host={geometry:null,sync(){
       const visible=shown();
+      if(drag?.developer && (!visible || !expanded))finishResize();
       const width=visible?root.getBoundingClientRect().width:0;
       if(!width){
         if(active===host){active=null;host.geometry=null;notify();}
@@ -82,7 +84,9 @@ window.allfoldLayout=(()=>{
         button.setAttribute('aria-pressed',String(expanded && button.dataset.sidebarView===view));
       }
       resize?.setAttribute('aria-valuenow',String(preferred.sidebarPreferredWidth));notify();
-    },openSidebar,closeSidebar,closeFlyout};
+    },openSidebar,closeSidebar,closeFlyout,
+    finishDeveloperResize(){if(drag?.developer)finishResize();},
+    finishResizeOnModeChange(){if(drag && drag.developer!==visual.enabled)finishResize();}};
     for(const button of triggers){
       button.setAttribute('aria-controls',flyout.id);button.setAttribute('aria-expanded','false');
       button.addEventListener('pointerenter',event=>{
@@ -135,23 +139,25 @@ window.allfoldLayout=(()=>{
     resize?.addEventListener('pointerdown',event=>{
       if(event.button!==0 || drag || !expanded || !host.geometry)return;
       event.preventDefault();
-      drag={pointer:event.pointerId,x:event.clientX,width:host.geometry.sidebarEffectiveWidth,developer:visual.enabled,moved:false};
+      const developer=visual.enabled,owner=developer?visual.begin():undefined;
+      drag={pointer:event.pointerId,x:event.clientX,width:host.geometry.sidebarEffectiveWidth,developer,owner,moved:false};
       resize.setPointerCapture(event.pointerId);
     });
     resize?.addEventListener('pointermove',event=>{
-      if(!drag || drag.pointer!==event.pointerId || drag.developer!==visual.enabled)return;
+      if(!drag || drag.pointer!==event.pointerId)return;
+      if(drag.developer!==visual.enabled){finishResize();return;}
       if(!drag.moved && drag.x===event.clientX)return;
       drag.moved=true;
-      resizeSidebar(drag.width+drag.x-event.clientX,'input');
+      if(!resizeSidebar(drag.width+drag.x-event.clientX,'input',drag.owner))finishResize();
     });
-    function finish(event) {
-      if(drag?.pointer!==event.pointerId)return;
-      const {developer,moved}=drag;drag=null;
-      if(!moved || developer!==visual.enabled)return;
-      if(developer)visual.finish([sidebarId]);
-      else visual.setSidebarPreference(targets().sidebarPreferredWidth,'finish');
+    function finishResize(event) {
+      if(!drag || (event && drag.pointer!==event.pointerId))return;
+      const {developer,moved,pointer,owner}=drag;drag=null;
+      if(resize.hasPointerCapture(pointer))resize.releasePointerCapture(pointer);
+      if(developer)visual.finish([sidebarId],owner);
+      else if(moved && !visual.enabled)visual.setSidebarPreference(targets().sidebarPreferredWidth,'finish');
     }
-    for(const event of ['pointerup','pointercancel','lostpointercapture'])resize?.addEventListener(event,finish);
+    for(const event of ['pointerup','pointercancel','lostpointercapture'])resize?.addEventListener(event,finishResize);
     resize?.addEventListener('keydown',event=>{
       if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
       event.preventDefault();event.stopPropagation();const [min,max]=model.limits.sidebarPreferredWidth;
@@ -161,10 +167,15 @@ window.allfoldLayout=(()=>{
   }
   visual.subscribe('workbench',({changed})=>{if(changed)sync();});
   window.addEventListener('workspace-navigation-state',sync);
+  window.addEventListener('developer-mode-change',()=>{for(const host of hosts)host.finishResizeOnModeChange();});
   // Returning from Browser can reveal the previous host at the same size.
   new MutationObserver(()=>{
     if(document.body.dataset.workbench==='allfold')sync();
+    else finishDeveloperResizes();
   }).observe(document.body,{attributes:true,attributeFilter:['data-workbench']});
+  new MutationObserver(records=>{
+    if(records.some(({target})=>target.tagName==='DIALOG') && modalOpen())finishDeveloperResizes();
+  }).observe(document.body,{subtree:true,attributes:true,attributeFilter:['open']});
   return Object.freeze({create,geometry:()=>active?.geometry??null,
     subscribe(callback){subscribers.add(callback);return ()=>subscribers.delete(callback);}});
 })();
