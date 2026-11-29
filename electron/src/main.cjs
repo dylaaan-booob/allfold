@@ -56,11 +56,13 @@ function waitForOperations() {
 let pythonShutdownReady=false,disconnectedDrain;
 function drainDisconnectedPython() {
   // Socket loss may happen after an orderly quit has already sent shutdown.
-  // Only request Python teardown once every active native operation has settled.
-  disconnectedDrain ??= waitForOperations().then(()=>{
+  // A completed request may have left a workflow's results page on loan.
+  disconnectedDrain ??= waitForOperations().then(async()=>{
+    await browser?.close();
     if(python && python.exitCode===null && python.signalCode===null)python.kill('SIGUSR1');
     else {readyToExit=true;app.quit();}
   });
+  return disconnectedDrain;
 }
 const {createCloudflareSolver}=require('./browser/cloudflare-dispatch.cjs');
 const dispatchCloudflare=createCloudflareSolver({getBrowser:()=>browser,send,isBridgeReady:()=>bridgeReady});

@@ -13,7 +13,7 @@ from allfold.pdf_discovery import CandidateResult, CurrentResponse, PdfDiscovery
 from allfold.pdf_rules import PdfCandidate, PdfTarget, PdfRuleInputs
 from allfold.pdf_responses import access_limited, parse_current_response, reader_context
 from allfold.persistence.body_files import ManagedBodyFiles
-from allfold.persistence.paper_repository import PaperRecord, PaperRepository, StaleWriteError, InvalidPaperState, LibraryError
+from allfold.persistence.paper_repository import PaperRecord, StaleWriteError, InvalidPaperState, LibraryError
 from allfold.providers.provider_http import Cancelled, ProviderBudgetExceeded
 
 
@@ -704,6 +704,11 @@ def body_qualification(paper, *, occupied=False, connected=False, available=True
     return True, None
 
 
+def body_generations(paper):
+    return dict(metadata_generation=paper.metadata_generation, operation_generation=paper.operation_generation,
+                body_generation=paper.body_generation)
+
+
 def saved_pdf_target(paper):
     """Only direct identities and target-qualified source facts may route a body."""
     from allfold.pdf_facts import discovery_target_matches
@@ -752,24 +757,20 @@ class BodyDownloadService:
         with registry.paper_gate():
             with registry._repository() as repository:
                 paper = repository.get(paper_id)
-            expected = dict(metadata_generation=paper.metadata_generation,
-                operation_generation=paper.operation_generation, body_generation=paper.body_generation,
-                attempt=paper.download.token.attempt if paper.download else 0)
+            qualification = dict(qualification or {})
+            attempt = qualification.pop('attempt', None)
+            if qualification != body_generations(paper) or type(attempt) is not int:
+                raise StaleWriteError('Original Download qualification changed')
+            saved_attempt = paper.download.token.attempt if paper.download else 0
             if paper.body is not None:
-                if qualification != expected:
+                if attempt != saved_attempt:
                     raise StaleWriteError('Original local body changed')
                 local = True
             else:
                 local = False
-                existing = registry._reservations.get(paper.id)
-                if existing is not None and existing.kind == 'body':
-                    original = dict(expected, attempt=existing.body_request.prior_attempt)
-                    if (qualification in (expected, original) and paper.download is not None
-                            and existing.download_token == paper.download.token
-                            and PaperRepository._body_key(existing.token) == PaperRepository._body_key(paper.token)):
-                        return existing
-                    raise StaleWriteError('Original Download qualification changed')
-                if qualification != expected:
+                if (existing := registry.reuse_body_attempt(paper, attempt)) is not None:
+                    return existing
+                if attempt != saved_attempt:
                     raise StaleWriteError('Original Download qualification changed')
                 permitted, _ = body_qualification(paper, occupied=registry.busy(paper.id),
                     connected=bool(registry.bridge and registry.bridge.connected), available=not registry.stopped,

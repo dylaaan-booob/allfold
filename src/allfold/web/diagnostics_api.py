@@ -127,7 +127,7 @@ def install_diagnostics_api(app, *, run_slot):
                 owner = app.state.browser_task_lock.acquire('logs-reset')
                 if owner is None:
                     raise DiagnosticRefused('A Browser control is active; Logs Reset refused.')
-                change = app.state.workspace_tasks.begin_change(whole=True, require_idle=True)
+                change = app.state.workspace_tasks.begin_change(require_idle=True)
             app.state.workspace_tasks.drain_change(change)
             # Neither settings nor reset admission is held across native Futures.
             with store.reset_guard():

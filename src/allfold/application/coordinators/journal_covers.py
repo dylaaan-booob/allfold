@@ -83,7 +83,8 @@ class JournalCoverSearch:
             try:
                 self._execution.launch(execution, lambda: self._run(execution, task, journal, inputs),
                     name='electron-cover-search', host=self.workspace_tasks, inputs=inputs,
-                    browser=True, workspace=False, browser_owner=owner)
+                    browser=True, workspace=False, browser_owner=owner,
+                    on_finished=lambda _: self._record_completion(execution.task_id, task))
             except BaseException:
                 task.update(phase='Failed', message='The cover worker could not be started')
                 observe(self.diagnostics, "finish", execution.task_id, "failed", details={"reason":"failed"})
@@ -106,7 +107,9 @@ class JournalCoverSearch:
                         {'journal_key': journal.key, 'name': journal.name, 'task_id':execution.task_id, 'workflow_id':execution.task_id}, lambda data: self._progress(execution, task, data))
             try:
                 result = pending.result()
-            except CancelledError:
+            except ElectronDisconnected:
+                raise
+            except (CancelledError, OSError, RuntimeError, ValueError):
                 result = {'resource_closed': False}
             if not isinstance(result, dict) or result.get('resource_closed') is False:
                 with self._lock:
@@ -154,11 +157,13 @@ class JournalCoverSearch:
         finally:
             with self._lock:
                 task['waiting_for_user'] = False
-            observe(self.diagnostics, 'finish', execution.task_id,
-                'interrupted' if task.get('history_interrupted') else task['phase'].lower(),
-                statistics={'downloaded': int(task['phase'] == 'Completed')}, diagnostic=task.get('diagnostic'),
-                details={'recovery': task.get('recovery'), 'reason': 'connection_lost' if task.get('history_interrupted') else
-                    'cancelled' if task['phase'] == 'Cancelled' else 'failed' if task['phase'] == 'Failed' else None})
+
+    def _record_completion(self, task_id, task):
+        observe(self.diagnostics, 'finish', task_id,
+            'interrupted' if task.get('history_interrupted') else task['phase'].lower(),
+            statistics={'downloaded': int(task['phase'] == 'Completed')}, diagnostic=task.get('diagnostic'),
+            details={'recovery': task.get('recovery'), 'reason': 'connection_lost' if task.get('history_interrupted') else
+                'cancelled' if task['phase'] == 'Cancelled' else 'failed' if task['phase'] == 'Failed' else None})
 
     def _progress(self, execution, task, data):
         with self._lock:

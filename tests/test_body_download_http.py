@@ -307,6 +307,8 @@ def test_public_download_reuses_exact_attempt_and_projects_durable_completion(tm
         task = started.json()['paper']['download']
         duplicate = client.post(endpoint, json=body).json()['paper']['download']
         assert (duplicate['task_id'], duplicate['attempt'], duplicate['deadline_ms']) == (task['task_id'],task['attempt'],task['deadline_ms'])
+        active_qualification = dict(body, qualification=download_qualification(task))
+        assert client.post(endpoint, json=active_qualification).status_code == 409
         assert len(bridge.calls) == 1
         assert bridge.calls[0][0] == 'stream_paper_body'
         data = bridge.calls[0][1]

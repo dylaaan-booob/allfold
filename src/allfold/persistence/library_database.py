@@ -167,6 +167,7 @@ class LibraryDatabase:
         self.workspace = workspace
         self.path = _validate_paths(workspace)
         self.connection = None
+        self._read_only = read_only
         try:
             if create:
                 if any(self.path.with_name(self.path.name + suffix).exists() for suffix in ("-journal", "-wal", "-shm")):
@@ -278,6 +279,11 @@ class LibraryDatabase:
         try:
             self.connection.execute("BEGIN IMMEDIATE" if write else "BEGIN")
             try:
+                if self._read_only and self.schema_version != SCHEMA_VERSION:
+                    version = self._schema_version(self.connection)
+                    if version != self.schema_version and version != SCHEMA_VERSION:
+                        self._validate_legacy_schema(self.connection, version)
+                    self.schema_version = version
                 yield self.connection
                 # A replacement during the short operation must roll back the
                 # original handle rather than committing into a retired library.

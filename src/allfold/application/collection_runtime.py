@@ -833,6 +833,19 @@ class WorkspaceRegistry:
         self._observe(handle, 'queued', 'workflow_started')
         return self.register(handle)
 
+    def reuse_body_attempt(self, paper, prior_attempt):
+        """Only the original start request can reuse an occupied Download."""
+        with self._gate:
+            owner = self._reservations.get(paper.id)
+            if owner is None or owner.kind != 'body':
+                return None
+            original = owner.download_token
+            if (paper.download is not None and paper.download.token == original
+                    and prior_attempt == owner.body_request.prior_attempt
+                    and paper.token.body_identity == original.write.body_identity):
+                return owner
+            raise StaleWriteError('Captured Download attempt changed')
+
     def reserve(self, paper_id, *, kind='download', expected_token=None,
                 service_id=None, providers=(), deadline=None, body_request=None, inputs=None):
         if kind not in {'download', 'body'}:
@@ -862,13 +875,9 @@ class WorkspaceRegistry:
                     return existing
                 with self._repository() as repository:
                     current = repository.get(paper_id)
-                if (expected_token is not None and current.download is not None
-                        and current.download.token == existing.download_token
-                        and PaperRepository._body_key(current.token) == PaperRepository._body_key(expected_token)
-                        and PaperRepository._body_key(current.token) == PaperRepository._body_key(existing.token)
-                        and body_request.prior_attempt in {existing.body_request.prior_attempt, existing.download_token.attempt}):
-                    return existing
-                raise StaleWriteError('Captured Download attempt changed')
+                if expected_token is None or current.token.body_identity != expected_token.body_identity:
+                    raise StaleWriteError('Captured Download lifetime changed')
+                return self.reuse_body_attempt(current, body_request.prior_attempt)
             if self.busy(paper_id):
                 raise InvalidPaperState('Another operation owns this Paper')
             self.settle_ended(paper_id)
@@ -878,7 +887,7 @@ class WorkspaceRegistry:
                     raise InvalidPaperState('Paper is not eligible while excluded, empty or collecting')
                 if kind == 'body' and paper.body is not None:
                     return paper
-                if expected_token is not None and (repository._body_key(paper.token) != repository._body_key(expected_token)
+                if expected_token is not None and (paper.token.body_identity != expected_token.body_identity
                         if kind == 'body' else paper.token != expected_token):
                     raise StaleWriteError('Captured Paper authority changed')
                 download_token = None

@@ -133,6 +133,11 @@ class WorkspaceChange:
     targets: tuple = ()
     foreground: tuple = ()
     drained: bool = False
+    idle_only: bool = False
+
+    @property
+    def blocks_workspace(self):
+        return self.whole or self.idle_only
 
 
 @dataclass(eq=False)
@@ -229,10 +234,16 @@ class WorkspaceTaskHost:
     def accepted(self):
         return self._accepted
 
+    def read_browser_services(self):
+        accepted = self._accepted
+        if accepted is not None:
+            return accepted.browser
+        return BrowserServiceSnapshot.read(self.config_path, config=load_config(self.config_path, read_only=True))
+
     def admission_open(self, *, browser=False):
         with self._lock:
             change = self._change
-            return not self._closed and not (change and (change.whole or browser and change.browser))
+            return not self._closed and not (change and (change.blocks_workspace or browser and change.browser))
 
     def _read_credentials(self, allow_unavailable):
         captured, unavailable = [], set()
@@ -296,7 +307,7 @@ class WorkspaceTaskHost:
             inputs.verify()
             workspace = inputs.config.output_dir.absolute()
             with self._lock:
-                if self._closed or self._change is not None and self._change.whole:
+                if self._closed or self._change is not None and self._change.blocks_workspace:
                     raise InvalidPaperState('Workspace task admission is closed for maintenance')
                 registry = self._registry
                 if registry is None:
@@ -324,7 +335,7 @@ class WorkspaceTaskHost:
                 or authentication and epochs[3] != captured[3]
                 or any(epochs[4].get(key, 0) != captured[4].get(key, 0) for key in service_ids)
                 or any(epochs[5].get(key, 0) != captured[5].get(key, 0) for key in providers)
-                or change is not None and (change.whole and workspace or change.browser and browser
+                or change is not None and (change.blocks_workspace and workspace or change.browser and browser
                     or change.authentication and authentication or change.all_access and service_ids
                     or not change.services.isdisjoint(service_ids) or not change.providers.isdisjoint(providers))):
             raise InvalidPaperState('Captured Workspace/Service/Provider authority was revoked')
@@ -347,21 +358,28 @@ class WorkspaceTaskHost:
             self._foreground.add(owner)
         return owner
 
-    def paper_states(self, workspace, library_identity, papers):
-        """Read observations and known admission barriers without binding a registry."""
-        with self._lock:
-            registry = self._registry
-            accepted = self._accepted
-            collection_open, download_open = self.admission_open(), self.admission_open(browser=True)
-        if accepted is not None and workspace != accepted.config.output_dir:
-            raise StaleWriteError('Workspace changed while reading Paper state')
-        if registry is None:
-            return collection_open, download_open, {}
-        snapshot = registry.paper_states(library_identity, papers) if registry.workspace == workspace else None
-        if snapshot is None:
-            return False, False, {}
-        stopped, states = snapshot
-        return collection_open and not stopped, download_open and not stopped, states
+    def read_papers(self, workspace, repository, *, paper_id=None):
+        """Read saved facts and observations at one Paper gate boundary."""
+        revision, papers = repository.snapshot(paper_id=paper_id)
+        registry = self.peek()
+        with registry.paper_gate() if registry else nullcontext():
+            with self._lock:
+                accepted = self._accepted
+                if self._registry is not registry or accepted is not None and workspace != accepted.config.output_dir:
+                    raise StaleWriteError('Workspace changed while reading Paper state')
+                collection_open, download_open = self.admission_open(), self.admission_open(browser=True)
+            if registry is None:
+                return revision, papers, collection_open, download_open, {}
+            # A stable SQLite revision avoids scanning the library under the
+            # gate. If a commit intervened, read it again before capturing work.
+            if repository.revision != revision:
+                revision, papers = repository.snapshot(paper_id=paper_id)
+            snapshot = (registry.paper_states(repository.library_identity, papers)
+                        if registry.workspace == workspace else None)
+            if snapshot is None:
+                return revision, papers, False, False, {}
+            stopped, states = snapshot
+            return revision, papers, collection_open and not stopped, download_open and not stopped, states
 
     @contextmanager
     def local_operation(self, paper, *, destructive=False):
@@ -417,7 +435,8 @@ class WorkspaceTaskHost:
                     if require_idle and (self._foreground or registry is not None and registry.active):
                         raise InvalidPaperState('A workflow is active; idle Workspace maintenance refused.')
                     change = WorkspaceChange(registry, whole, frozenset(services), frozenset(providers),
-                                             all_access, browser, authentication, self._authority_state[1])
+                                             all_access, browser, authentication, self._authority_state[1],
+                                             idle_only=require_idle)
                     self._change = change
                     if whole:
                         self._epoch += 1
@@ -516,4 +535,6 @@ class WorkspaceTaskHost:
             owner.wait_released()
         if registry is not None and registry.active:
             raise RuntimeError('Workspace task resources or state could not be settled')
+        if self.browser_lock is not None:
+            self.browser_lock.wait_for_idle()
         self.factory.close()

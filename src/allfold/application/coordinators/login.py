@@ -1,6 +1,6 @@
 """Prepare the selected Services in the shared Browser Session."""
 
-from concurrent.futures import CancelledError, as_completed, wait
+from concurrent.futures import CancelledError, as_completed
 from contextlib import nullcontext
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
@@ -43,6 +43,7 @@ class _ServiceAccess:
     registration: object = None
     pending: object = None
     revoked: bool = False
+    native_confirmed: bool = False
     cleanup_failed: bool = False
 
 
@@ -187,10 +188,12 @@ class LoginCoordinator:
                 self._phase = 'failed'
                 raise
 
+            history = {}
             try:
-                self._execution.launch(batch, lambda: self._run(batch, saved, services, entries, accesses, inputs),
+                self._execution.launch(batch, lambda: self._run(batch, saved, services, entries, accesses, inputs, history),
                     name='allfold-login', host=self.workspace_tasks, inputs=inputs,
-                    browser=True, workspace=False, rollback=release_accesses)
+                    browser=True, workspace=False, rollback=release_accesses,
+                    on_finished=lambda _: observe(self.diagnostics, 'finish', batch.task_id, **history))
             except BaseException:
                 self._phase = 'failed'
                 observe(self.diagnostics, 'finish', workflow_id, 'failed')
@@ -215,6 +218,7 @@ class LoginCoordinator:
 
     def _finish_access(self, access):
         if not access.finished.is_set():
+            access.cleanup_failed |= access.pending is not None and not access.native_confirmed
             if not access.cleanup_failed:
                 self.browser_lock.release(access.owner)
                 if access.registration is not None:
@@ -260,12 +264,11 @@ class LoginCoordinator:
             data = access.pending.result()
         except ElectronDisconnected:
             data = {'reason': 'connection_lost'}
-        except CancelledError:
+        except (CancelledError, OSError, RuntimeError, ValueError):
             data = {'resource_closed': False}
-        except (OSError, RuntimeError, ValueError):
-            data = {'reason': 'failed'}
         with self._mutex:
             access.cleanup_failed = not isinstance(data, dict) or data.get('resource_closed') is False
+            access.native_confirmed = not access.cleanup_failed
             if access.cleanup_failed:
                 data = {'reason': 'cleanup_unconfirmed'}
             if inputs is not None:
@@ -288,7 +291,7 @@ class LoginCoordinator:
             self._finish_access(access)
             return opened and not stopped
 
-    def _run(self, batch, saved, services, entries, accesses, inputs):
+    def _run(self, batch, saved, services, entries, accesses, inputs, history):
         phase = 'completed'
         try:
             eligible = iter(s for s in services if s.id in accesses)
@@ -310,11 +313,11 @@ class LoginCoordinator:
             finally:
                 # Registration and cancellation both use the coordinator mutex.
                 # Each submitted operation keeps its owner through native settlement.
-                try:
-                    for future in as_completed(pending):
+                for future in as_completed(pending):
+                    try:
                         self._settle(batch, pending[future], inputs)
-                finally:
-                    wait(pending)
+                    except Exception:
+                        phase = 'failed'
         except ElectronDisconnected:
             phase = 'interrupted'
         except (OSError, RuntimeError, ValueError):
@@ -336,7 +339,7 @@ class LoginCoordinator:
                         'partial' if counts['opened'] and (counts['failed'] or counts['needs_attention']) else
                         'failed' if counts['failed'] else 'needs_attention' if counts['needs_attention'] else
                         'opened' if counts['opened'] else 'no_effect')
-                    observe(self.diagnostics, 'finish', batch.task_id, outcome, statistics={'services': len(services), **counts},
+                    history.update(outcome=outcome, statistics={'services': len(services), **counts},
                         details={'results': [{'service_id': s.id,
                             'outcome': self._results[s.id].status.lower().replace(' ', '_').replace('canceled', 'cancelled'),
                             'reason': self._results[s.id].reason, 'diagnostic': self._results[s.id].diagnostic,

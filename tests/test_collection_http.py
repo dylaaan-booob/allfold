@@ -162,6 +162,10 @@ def test_known_ended_collection_projects_storage_error_and_explicit_retry_recove
             with pytest.raises(LibraryError):
                 task.future.result(3)
         assert not registry.active
+        preview = client.get('/api/ui-next/settings/reset-preview?scope=logs').json()
+        reset = client.post('/settings/logs-reset', data={
+            'csrf_token': app.state.csrf_token, 'reset_token': preview['reset_token']})
+        assert reset.status_code == 200
         snapshot = client.get('/api/ui-next/workspace').json()
         item = snapshot['subjects'][0]['journals'][0]['papers'][0]
         assert item['collection']['status'] == 'failed' and item['collection']['reason'] == 'storage-error'
@@ -178,6 +182,49 @@ def test_known_ended_collection_projects_storage_error_and_explicit_retry_recove
         assert saved.metadata.abstract == 'Recovered explicitly' and saved.metadata.ordinary_dates == ('2026-11-15',)
         assert len(attempts) == 2
         assert client.post(f'/api/papers/{paper.id}/collection/retry', json=request).status_code == 409
+
+
+def test_workspace_snapshot_crossing_retry_admission_uses_one_attempt(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    config, _, paper = create_paper(tmp_path)
+    app = create_app(config, electron_bridge=OfflineBridge(), diagnostics_root=tmp_path / 'logs')
+    first_read, retry_running, show_snapshot, finish = Event(), Event(), Event(), Event()
+    read = PaperRepository.snapshot
+
+    def hold_earlier_facts(repository, *, paper_id=None):
+        snapshot = read(repository, paper_id=paper_id)
+        if paper_id is None and not first_read.is_set():
+            first_read.set()
+            assert show_snapshot.wait(5)
+        return snapshot
+
+    def collect(_):
+        retry_running.set()
+        assert finish.wait(5)
+
+    with TestClient(app, base_url='http://localhost') as client, ThreadPoolExecutor() as pool:
+        registry = app.state.workspace_tasks.current()
+        failed = registry.submit(direct_ids=ExternalIds(doi='10.5555/decision'), metadata=paper.metadata,
+            branches=(BranchSpec('document', skip_reason='fixture'), BranchSpec('necessary-api'))).future.result(3)
+        assert failed.collection_status == 'failed'
+        prior = client.get('/api/ui-next/workspace').json()['subjects'][0]['journals'][0]['papers'][0]
+        monkeypatch.setattr(PaperRepository, 'snapshot', hold_earlier_facts)
+        monkeypatch.setattr(app.state.collection_service, 'plan', lambda **_: (
+            BranchSpec('document', skip_reason='fixture'), BranchSpec('necessary-api', collect)))
+        reading = pool.submit(client.get, '/api/ui-next/workspace')
+        try:
+            assert first_read.wait(2)
+            accepted = client.post(f'/api/papers/{paper.id}/collection/retry', json=dict(
+                csrf_token=app.state.csrf_token, workspace_id=str(paper.workspace_id), **retry_qualification(prior)))
+            assert accepted.status_code == 200 and retry_running.wait(2)
+            show_snapshot.set()
+            response = reading.result(3).json()['subjects'][0]['journals'][0]['papers'][0]
+            assert response['collection']['attempt'] == 2 and response['collection']['active']
+            assert response['occupancy']['collection'] and not response['collection']['cleaning_up']
+        finally:
+            show_snapshot.set()
+            finish.set()
 
 
 def test_projection_of_a_later_external_library_never_binds_or_normalizes_it(tmp_path):

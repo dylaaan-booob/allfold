@@ -43,7 +43,6 @@ from allfold.application.settings import (
     prepare_settings_save,
     validate_settings,
 )
-from allfold.application.workspace import WorkspaceSnapshot, load_workspace
 from allfold.application.workspace_tasks import WorkspaceTaskHost
 from allfold.application.paper_projection import PaperProjection
 from allfold.application.task_clients import new_provider_pacing
@@ -126,21 +125,6 @@ class _LoginWorkflowAction(BaseModel):
 def _csrf_valid(submitted_csrf: str | None, csrf_token: str) -> bool:
     submitted = (submitted_csrf or "").encode("utf-8")
     return secrets.compare_digest(submitted, csrf_token.encode("ascii"))
-
-
-def _workspace_state(
-    config_path: Path,
-) -> tuple[WorkspaceSnapshot | None, str | None]:
-    try:
-        config = load_config(config_path)
-        return load_workspace(config.output_dir, journals=config.journals), None
-    except (ConfigurationError, LibraryError, OSError) as error:
-        return None, str(error)
-
-
-def _workspace_health_context(config_path: Path) -> dict[str, object]:
-    workspace, config_error = _workspace_state(config_path)
-    return {"health_workspace": workspace, "health_config_error": config_error}
 
 
 def _settings_result_context(
@@ -276,10 +260,7 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
     admission_lock = app.state.settings_write_lock
 
     def login_state():
-        from allfold.application.browser_services import BrowserServiceSnapshot
-        accepted = app.state.workspace_tasks.accepted
-        saved = (accepted.browser if accepted is not None else BrowserServiceSnapshot.read(
-            resolved_config_path, config=load_config(resolved_config_path, read_only=True)))
+        saved = app.state.workspace_tasks.read_browser_services()
         return JSONResponse(jsonable_encoder(app.state.login.snapshot(saved)))
 
     @app.get("/api/login/state")
@@ -798,7 +779,6 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
         )
 
     install_settings_api(app, resolved_config_path, csrf_token,
-                         workspace_health=_workspace_health_context,
                          reset_preview=reset_preview_context)
     install_ui_next(app, csrf_token)
     return app

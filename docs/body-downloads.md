@@ -28,7 +28,7 @@ Admission uses the current host, Paper gate and bounded scheduler:
 | Current facts | Result |
 | --- | --- |
 | A current body exists | Check the caller's observed qualification before local Open. Existing identity-only and Trash bodies can be read locally. |
-| A matching body owner is queued, running or still cleaning up | Return its original task/attempt, progress and deadline. A request from an older Paper lifetime or another attempt is refused. |
+| A matching body owner is queued, running or still cleaning up | A duplicate of the original admission request returns the existing task/attempt, progress and deadline. |
 | Full unexcluded metadata, no body and no conflicting work or cleanup | Recheck the captured generations/observed attempt, resolve actual access and admit one body attempt. A complete idle `not_started` collection needs no invented completed-history prerequisite. |
 | Queued/running work, read-only discovery or genuinely unsettled resources | Refuse new body work until actual settlement. A missing owner alone is not an eligibility shortcut; a known ended attempt with a failed terminal write is settled precisely on the next explicit operation. |
 | Failed/cancelled/interrupted download explicitly retried | Attempt cleanup of its recorded temporary output, then use the next attempt's distinct path. Failed temporary unlink alone does not block admission; an existing permanent target still causes a real no-clobber conflict. Completed metadata is not recollected. |
@@ -461,6 +461,8 @@ accounts for retained resources from earlier attempts. Display reads copy finite
 progress, source observations and cleanup warnings under the Paper gate.
 The Download command uses the same response's `download.attempt` and
 `download.qualification` generations. Local actions use its body generation.
+A successful Open or Locate can carry a warning if descriptor closure is
+unconfirmed. That operation remains in the Paper occupancy summary.
 
 Schema v5 adds only finite successful provenance. Exactly valid v4 and the
 existing valid v3 entry path are validated and advanced transactionally without

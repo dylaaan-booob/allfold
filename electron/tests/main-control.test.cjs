@@ -21,7 +21,7 @@ function fixture(){
   operationAssociation:require('../src/browser/page-association.cjs').operationAssociation,
   log:(level,event,details)=>logs.push({level,event,...details}),AbortController,BrowserFailure,diagnosticFor,readerDiagnosticFields,
   send:message=>{messages.push(JSON.parse(JSON.stringify(message)));context.onSend?.(message);},
-  browser:{tabs:new Map(),documentCurrent:()=>true,publish(){},async revokeAuthentication(){},stopAdmission(){},
+  browser:{tabs:new Map(),documentCurrent:()=>true,publish(){},async revokeAuthentication(){},stopAdmission(){},async close(){},
    get operation(){return taskContext.getStore();},get taskTab(){return this.operation?.taskTab;},
    async runTask(signal,association,run){try{return await taskContext.run({signal,association,taskTab:{id:++pageId}},run);}finally{calls.end++;}},
    async navigate(){return {pageId:this.taskTab.id,url:'https://example.test/preparation'};}},
@@ -163,8 +163,22 @@ test('shutdown revokes native operations and drains their real settlement before
  quitHandler({preventDefault(){}});
  assert.equal(f.context.operations.get('current').controller.signal.aborted,true);assert.equal(quitCalls,0);
  await f.run('late');assert.equal(f.messages.find(item=>item.id==='late').data.diagnostic.code,'canceled');
- settled.resolve({outcome:'Opened'});await pending;await Promise.resolve();
+ settled.resolve({outcome:'Opened'});await pending;await f.context.drainDisconnectedPython();
  assert.equal(f.context.operations.size,0);assert.equal(quitCalls,1);
+});
+
+test('disconnect confirms native drain only after closing pages retained between requests',async()=>{
+  const f=fixture(),closing=deferred(),releasePage=deferred(),signals=[];
+  f.context.python={exitCode:null,signalCode:null,kill:signal=>signals.push(signal)};
+  f.context.browser.close=async()=>{closing.resolve();await releasePage.promise;};
+  const drain=f.context.drainDisconnectedPython();
+  await closing.promise;
+  assert.equal(f.context.operations.size,0);
+  assert.deepEqual(signals,[]);
+  assert.equal(f.context.drainDisconnectedPython(),drain);
+  releasePage.resolve();
+  await drain;
+  assert.deepEqual(signals,['SIGUSR1']);
 });
 
 test('scoped access cleanup and old workflow release dispatch without creating a Browser task',async()=>{

@@ -133,3 +133,34 @@ def test_late_progress_cannot_update_a_replacement_run(tmp_path, monkeypatch):
     finally:
         release.set()
         coordinator.join()
+
+
+def test_run_releases_its_slot_before_a_delayed_history_observer(tmp_path, monkeypatch):
+    path, _, _, _ = current_mapping_document(tmp_path)
+    observing, release_observer, observed = threading.Event(), threading.Event(), threading.Event()
+
+    class History:
+        def begin(self, *args, **kwargs):
+            pass
+
+        def finish(self, *args, **kwargs):
+            if not observing.is_set():
+                observing.set()
+                assert release_observer.wait(5)
+                observed.set()
+                raise OSError('Isolated diagnostic sink failure')
+
+    monkeypatch.setattr('allfold.application.coordinators.run_coordinator.run_integrated', lambda *a, **k: None)
+    slot = threading.Lock()
+    run = RunCoordinator(path, diagnostics=History(), run_slot=slot)
+    run.start()
+    try:
+        assert observing.wait(2)
+        first = run.snapshot()
+        assert first.resources_released and not slot.locked() and not observed.is_set()
+        assert run.start().outcome.value == 'STARTED'
+        assert run.snapshot().task_id != first.task_id
+    finally:
+        release_observer.set()
+        run.join()
+    assert observed.wait(2)

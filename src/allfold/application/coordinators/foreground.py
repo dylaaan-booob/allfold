@@ -59,13 +59,18 @@ class ForegroundExecution:
             task = self._current = _Execution(uuid4().hex, cancel_native, release_resources)
             return task
 
-    def launch(self, task, work, *, name, host, inputs, rollback=None, **scope):
+    def launch(self, task, work, *, name, host, inputs, rollback=None, on_finished=None, **scope):
         """Caller publishes initial business state and holds admission until launch."""
         def execute():
             try:
-                work()
+                result = work()
             finally:
                 self.finish(task)
+            if on_finished is not None:
+                try:
+                    on_finished(result)
+                except Exception:
+                    LOGGER.exception('Could not record foreground task completion')
 
         try:
             worker = Thread(target=execute, name=name)

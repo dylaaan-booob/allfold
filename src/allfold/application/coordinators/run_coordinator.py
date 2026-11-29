@@ -149,7 +149,8 @@ class RunCoordinator:
             try:
                 self._execution.launch(task, lambda: self._run_worker(task, workspace),
                     name='allfold-run', host=self.workspace_tasks, inputs=inputs,
-                    browser=self._uses_browser, rollback=workspace.close)
+                    browser=self._uses_browser, rollback=workspace.close,
+                    on_finished=lambda result: self._record_completion(task.task_id, result))
             except Exception as error:
                 self._unexpected_error = UnexpectedRunError(type(error).__name__,
                     "The monitor worker could not be started.")
@@ -219,10 +220,11 @@ class RunCoordinator:
             if current.task_id == task.task_id and current.finished_at is None and not current.cancel_requested:
                 self._progress_state.apply(event, at=datetime.now(timezone.utc))
 
-    def _run_worker(self, task, workspace: RunWorkspaceSnapshot) -> None:
+    def _run_worker(self, task, workspace: RunWorkspaceSnapshot):
         task_id, cancel_event = task.task_id, task.stop
         result: RunResult | None = None
         unexpected_error: UnexpectedRunError | None = None
+        failure = None
         recovery = RecoverySummary()
         stage = self._wos_stage if workspace.wos_access is not None else None
 
@@ -238,7 +240,7 @@ class RunCoordinator:
                     recovery_observer=observe_recovery, pacing_state=self.pacing_state,
                     workspace_tasks=self.workspace_tasks, collection_service=self.collection_service)
         except BaseException as error:
-            LOGGER.exception("Unexpected exception during monitor run")
+            failure = (type(error), error, error.__traceback__)
             unexpected_error = UnexpectedRunError(
                 category=type(error).__name__,
                 message="The monitor run stopped because of an unexpected internal error.",
@@ -247,9 +249,11 @@ class RunCoordinator:
             with self._lock:
                 self._result = result if unexpected_error is None else None
                 self._unexpected_error = unexpected_error
-            try:
-                diagnostic, native_recovery = stage.take_observations(task_id) if stage is not None else (None, None)
-                finish_run(self.diagnostics, task_id, self._result, diagnostic=diagnostic,
-                           recovery=merge_recovery(recovery.snapshot(), native_recovery))
-            except Exception:
-                LOGGER.exception("Could not record Run completion")
+        diagnostic, native_recovery = stage.take_observations(task_id) if stage is not None else (None, None)
+        return self._result, diagnostic, merge_recovery(recovery.snapshot(), native_recovery), failure
+
+    def _record_completion(self, task_id, completion):
+        result, diagnostic, recovery, failure = completion
+        if failure is not None:
+            LOGGER.error("Unexpected exception during monitor run", exc_info=failure)
+        finish_run(self.diagnostics, task_id, result, diagnostic=diagnostic, recovery=recovery)

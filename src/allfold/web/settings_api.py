@@ -74,8 +74,7 @@ def logging_state(app):
             'restart_required': True}
 
 
-def install_settings_api(app, config_path, csrf_token, *, workspace_health,
-                         reset_preview):
+def install_settings_api(app, config_path, csrf_token, *, reset_preview):
     install_resource_api(app, config_path, csrf_token)
     install_autosave_api(app, config_path, csrf_token)
     install_credential_api(app, csrf_token)
@@ -91,10 +90,9 @@ def install_settings_api(app, config_path, csrf_token, *, workspace_health,
 
     @app.get('/api/ui-next/browser-services')
     def browser_services():
-        from allfold.application.browser_services import BrowserServiceSnapshot
         from allfold.persistence.safe_write import ContentChangedError
         try:
-            snapshot = BrowserServiceSnapshot.read(config_path)
+            snapshot = app.state.workspace_tasks.read_browser_services()
             return json_response({'scope': snapshot.scope, 'services': [
                 {'id': service.id, 'name': service.name,
                  'access_method': service.access_method, 'access_url': service.access_url}
@@ -114,7 +112,7 @@ def install_settings_api(app, config_path, csrf_token, *, workspace_health,
     @app.get("/api/ui-next/settings/diagnostics/{kind}")
     def diagnostics(kind: str):
         if kind == "health":
-            return json_response(workspace_health(config_path))
+            return json_response(app.state.paper_projection.health())
         return json_response({"message": "Unknown diagnostic"}, 404)
 
     @app.get("/api/ui-next/settings/reset-preview")

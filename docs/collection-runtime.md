@@ -131,6 +131,9 @@ cancellation cannot target a later owner. Shutdown closes admission and drains p
 reservations before shared factory closure. No standalone Preprint reservation,
 deferred collection intent or scheduler readiness gate remains.
 
+Logs Reset reserves idle admission and the Run slot through completion. The
+Workspace binding and known ended-attempt diagnostics remain available afterward.
+
 ## Explicit retry
 
 The application shows Retry for full unexcluded metadata with a settled

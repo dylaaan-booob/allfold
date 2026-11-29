@@ -1306,9 +1306,9 @@ class BrowserRuntime {
       await Promise.all([...this.failedCreations,...this.closedPages]);
       await this.sessionEvents.waitForDownloads();
       await this.ready.catch(()=>{});
-      this.presentation.dispose();this.selected=null;
-      this.documents.dispose();this.bodyActions.dispose();this.identity?.dispose();this.identity=null;
-      this.sessionEvents.dispose();this.closed=true;
+      for(const resource of [this.presentation,this.documents,this.bodyActions,this.identity,this.sessionEvents])
+        this.cleanupStep(()=>resource?.dispose());
+      this.selected=null;this.identity=null;this.closed=true;
     })();
     return this.closing;
   }

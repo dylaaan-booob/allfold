@@ -95,7 +95,7 @@ def test_successful_shell_result_survives_projection_storage_failure(tmp_path, m
                 result = execute(*args, **kwargs)
                 def unavailable(*args, **kwargs):
                     raise LibraryError('private storage failure')
-                patch.setattr(PaperRepository, 'paper_snapshot', unavailable)
+                patch.setattr(PaperRepository, 'snapshot', unavailable)
                 return result
             patch.setattr(bridge, 'execute', native)
             response = client.post(f'/api/papers/{paper.id}/body/{action}', json=request)
@@ -123,6 +123,33 @@ def test_successful_local_action_survives_closed_descriptor_cleanup_fault(tmp_pa
         assert response.status_code == 200 and response.json()['outcome'] == 'opened'
         assert response.json()['warning'] and not app.state.workspace_tasks.active
         assert read_paper(workspace, paper.id) == paper and path.exists()
+
+
+def test_successful_open_with_unconfirmed_native_close_preserves_occupancy(tmp_path):
+    from concurrent.futures import Future
+
+    class OpenedBridge(LocalBridge):
+        def execute(self, *args, verify_recovery=None, **kwargs):
+            verify_recovery()
+            result = Future()
+            result.set_result(dict(outcome='opened', resource_closed=False))
+            return result
+
+    config, workspace, paper, path = saved_body(tmp_path, trash=True)
+    app = create_app(config, electron_bridge=OpenedBridge(), diagnostics_root=tmp_path / 'logs')
+    client = TestClient(app, base_url='http://localhost')
+    client.__enter__()
+    try:
+        request = request_for(client, paper)
+        opened = client.post(f'/api/papers/{paper.id}/body/open', json=request)
+        assert opened.status_code == 200 and opened.json()['outcome'] == 'opened'
+        assert opened.json()['warning']
+        assert opened.json()['paper']['occupancy']['local'] == 'cleaning_up'
+        assert client.post(f'/api/papers/{paper.id}/body/delete', json=request).status_code == 409
+        assert read_paper(workspace, paper.id) == paper and path.exists()
+    finally:
+        with pytest.raises(RuntimeError, match='resources or state could not be settled'):
+            client.__exit__(None, None, None)
 
 
 @pytest.mark.parametrize('identity_only', [False, True])

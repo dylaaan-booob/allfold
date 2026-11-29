@@ -190,6 +190,11 @@ class WriteToken:
     abstract_generation: int | None
     body_generation: int
 
+    @property
+    def body_identity(self):
+        return (self.workspace_id, self.paper_id, self.metadata_generation,
+                self.operation_generation, self.body_generation)
+
 
 @dataclass(frozen=True)
 class RetryToken:

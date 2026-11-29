@@ -5,7 +5,7 @@ from uuid import UUID
 from allfold.application.collection_runtime import BranchSpec
 from allfold.application.document_metadata import document_metadata_branch
 from allfold.application.necessary_metadata import necessary_metadata_branch, necessary_requests, necessary_work_requests
-from allfold.persistence.paper_repository import StaleWriteError
+from allfold.persistence.paper_repository import InvalidPaperState, StaleWriteError
 from allfold.providers.integrated import PROVIDERS
 
 

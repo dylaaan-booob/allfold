@@ -29,10 +29,6 @@ async def drain_application(application):
     await asyncio.to_thread(host.shutdown)
     await asyncio.to_thread(host.join)
 
-    # Credential and scoped-access cleanup Futures keep their captured owner
-    # until real native settlement. They wait without holding configuration locks.
-    await asyncio.to_thread(application.state.browser_task_lock.wait_for_idle)
-
 
 def main():
     root = Path(__file__).resolve().parents[3]

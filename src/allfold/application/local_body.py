@@ -90,12 +90,12 @@ class LocalBodyService:
         outcome = result.get('outcome') if isinstance(result, dict) else None
         warning = None
         if isinstance(result, dict) and result.get('resource_closed') is False:
+            with registry.paper_gate():
+                owner.cleanup_failed = True
             registry._fault(owner, 'local-body-native-cleanup', RuntimeError('Native descriptor close failed'))
             if outcome not in {'opened', 'locate_requested'}:
-                with registry.paper_gate():
-                    owner.cleanup_failed = True
                 return LocalBodyResult('local_failure')
-            warning = 'PDF 操作已完成，但辅助文件清理失败。'
+            warning = 'PDF 操作已完成，仍未确认原生文件资源已释放。'
         if outcome == ('opened' if action == 'open' else 'locate_requested'):
             return LocalBodyResult(outcome, warning)
         if outcome == 'missing':
