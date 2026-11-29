@@ -231,6 +231,12 @@ container bounds; targets and measured widths stay separate. Business Controller
 own selection, drafts and shared Reader lifecycle. See [workspace layout](workspace-layout.md)
 for size constraints, preference behavior and acceptance boundaries.
 
+The Developer Inspector is a renderer-only floating panel. Visual parameter state
+loads before the layout consumers and resolves normal preferences and session overrides
+through shared validation. Archive owns its local Canvas geometry and transition boundaries.
+Workbench owns mounted host geometry. The Inspector reads both and keeps its own
+position and visibility independent of snapshot storage, business state and Browser control.
+
 BrowserRuntime owns physical pages, task associations and their shared Session. Browser Presentation owns attaching, showing, hiding, sizing and explicitly focusing a selected WebContentsView on the main window. The trusted renderer reports its measured webpage body in CSS pixels through a restricted, sequenced IPC. Main converts with the host's actual Zoom Factor to Electron logical pixels, independently of display DPR, and validates sender, main frame, command, Page ID and rectangle against the host content bounds. Hiding Browser or suspending it for a trusted dialog does not destroy pages or cancel operations. Fullscreen task surfaces can be suspended for explicit Browser interaction and resumed without restarting their player or changing task state.
 
 One Tabs flyout groups Page IDs under CARSI, a scoped saved Service, or Other.

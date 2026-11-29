@@ -1,34 +1,17 @@
 'use strict';
 // Presentation only. Workspace Controllers own selections, drafts and Reader lifecycle.
 window.allfoldLayout=(()=>{
-  const model=window.allfoldLayoutModel,$=id=>document.getElementById(id),key='allfold.workbench-layout';
-  const hosts=new Set(),subscribers=new Set();let active=null,saved=model.targets(),values,storageError='';
-  try {
-    const raw=localStorage.getItem(key);
-    if(raw!==null)saved=model.targets(JSON.parse(raw));
-  }catch {storageError='本地保存不可用';}
-  values={...saved};
-  function debug() {
-    const panel=$('layout-debug');
-    panel.hidden=!document.documentElement.classList.contains('developer-mode');
-    for(const name of Object.keys(model.defaults)){
-      const input=$('layout-'+name);if(document.activeElement!==input)input.value=values[name];
-    }
-    for(const name of ['sidebarEffectiveWidth','contentWidth','sidebarMode'])
-      $('layout-'+name).textContent=active?.geometry?.[name]??'—';
-    $('layout-status').textContent=storageError || (JSON.stringify(values)===JSON.stringify(saved)?'SAVED':'UNSAVED');
-  }
+  const model=window.allfoldLayoutModel,visual=window.visualDebug;
+  const sidebarId='workbench.sidebarPreferredWidth';
+  const hosts=new Set(),subscribers=new Set();let active=null;
+  const targets=()=>visual.values('workbench');
   function notify() {for(const callback of subscribers)callback();}
-  function sync() {for(const host of hosts)host.sync();debug();notify();}
-  function persist(next) {
-    try {localStorage.setItem(key,JSON.stringify(next));saved={...next};storageError='';}
-    catch {storageError='保存失败';}
-    debug();
-  }
-  function target(name,value) {
-    const [min,max]=model.limits[name];
-    if(!Number.isFinite(value) || value<min || value>max)return;
-    values[name]=Math.round(value);storageError='';sync();
+  function sync() {for(const host of hosts)host.sync();}
+  function resizeSidebar(value,phase) {
+    const [min,max]=model.limits.sidebarPreferredWidth;
+    const width=Math.max(min,Math.min(max,value));
+    if(visual.enabled)visual.update({[sidebarId]:width},phase);
+    else visual.setSidebarPreference(width,phase);
   }
   function create({root,workspace,minContentWidth,preview=()=>{},visible=()=>window.workspaceNavigation.current()===workspace}) {
     const flyout=root.querySelector('.navigation-flyout'),sidebar=root.querySelector('.functional-sidebar');
@@ -79,11 +62,17 @@ window.allfoldLayout=(()=>{
       view=next;expanded=true;host.sync();
     }
     const host={geometry:null,sync(){
-      if(!shown()){closeFlyout({restoreFocus:false});if(active===host)active=null;return;}
-      const width=root.getBoundingClientRect().width;if(!width)return;
-      active=host;host.geometry=model.measure(width,values,minContentWidth,expanded);
+      const visible=shown();
+      const width=visible?root.getBoundingClientRect().width:0;
+      if(!width){
+        if(active===host){active=null;host.geometry=null;notify();}
+        if(!visible)closeFlyout({restoreFocus:false});
+        return;
+      }
+      const preferred=targets();
+      active=host;host.geometry=Object.freeze(model.measure(width,preferred,minContentWidth,expanded));
       const g=host.geometry;root.dataset.sidebarMode=g.sidebarMode;root.dataset.sidebarView=view;
-      root.style.setProperty('--rail-width',values.railWidth+'px');
+      root.style.setProperty('--rail-width',preferred.railWidth+'px');
       root.style.setProperty('--sidebar-width',g.sidebarEffectiveWidth+'px');
       root.style.setProperty('--flyout-width',g.flyoutEffectiveWidth+'px');
       if(sidebar)sidebar.hidden=!expanded;
@@ -92,7 +81,7 @@ window.allfoldLayout=(()=>{
         button.setAttribute('aria-expanded',String(expanded && button.dataset.sidebarView===view));
         button.setAttribute('aria-pressed',String(expanded && button.dataset.sidebarView===view));
       }
-      resize?.setAttribute('aria-valuenow',String(values.sidebarPreferredWidth));debug();notify();
+      resize?.setAttribute('aria-valuenow',String(preferred.sidebarPreferredWidth));notify();
     },openSidebar,closeSidebar,closeFlyout};
     for(const button of triggers){
       button.setAttribute('aria-controls',flyout.id);button.setAttribute('aria-expanded','false');
@@ -144,34 +133,34 @@ window.allfoldLayout=(()=>{
     resize?.setAttribute('aria-valuemin',model.limits.sidebarPreferredWidth[0]);
     resize?.setAttribute('aria-valuemax',model.limits.sidebarPreferredWidth[1]);
     resize?.addEventListener('pointerdown',event=>{
-      if(event.button!==0)return;event.preventDefault();
-      drag={pointer:event.pointerId,x:event.clientX,width:host.geometry.sidebarEffectiveWidth};
+      if(event.button!==0 || drag || !expanded || !host.geometry)return;
+      event.preventDefault();
+      drag={pointer:event.pointerId,x:event.clientX,width:host.geometry.sidebarEffectiveWidth,developer:visual.enabled,moved:false};
       resize.setPointerCapture(event.pointerId);
     });
     resize?.addEventListener('pointermove',event=>{
-      if(!drag || drag.pointer!==event.pointerId)return;
-      const [min,max]=model.limits.sidebarPreferredWidth;
-      target('sidebarPreferredWidth',Math.max(min,Math.min(max,drag.width+drag.x-event.clientX)));
+      if(!drag || drag.pointer!==event.pointerId || drag.developer!==visual.enabled)return;
+      if(!drag.moved && drag.x===event.clientX)return;
+      drag.moved=true;
+      resizeSidebar(drag.width+drag.x-event.clientX,'input');
     });
-    function finish() {if(!drag)return;drag=null;persist({...saved,sidebarPreferredWidth:values.sidebarPreferredWidth});}
+    function finish(event) {
+      if(drag?.pointer!==event.pointerId)return;
+      const {developer,moved}=drag;drag=null;
+      if(!moved || developer!==visual.enabled)return;
+      if(developer)visual.finish([sidebarId]);
+      else visual.setSidebarPreference(targets().sidebarPreferredWidth,'finish');
+    }
     for(const event of ['pointerup','pointercancel','lostpointercapture'])resize?.addEventListener(event,finish);
     resize?.addEventListener('keydown',event=>{
       if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
       event.preventDefault();event.stopPropagation();const [min,max]=model.limits.sidebarPreferredWidth;
-      target('sidebarPreferredWidth',event.key==='Home'?min:event.key==='End'?max:
-        Math.max(min,Math.min(max,values.sidebarPreferredWidth+(event.key==='ArrowLeft'?20:-20))));
-      persist({...saved,sidebarPreferredWidth:values.sidebarPreferredWidth});
+      resizeSidebar(event.key==='Home'?min:event.key==='End'?max:targets().sidebarPreferredWidth+(event.key==='ArrowLeft'?20:-20),'finish');
     });
     new ResizeObserver(()=>host.sync()).observe(root);hosts.add(host);host.sync();return host;
   }
-  for(const name of Object.keys(model.defaults)){
-    const input=$('layout-'+name),[min,max]=model.limits[name];input.min=min;input.max=max;
-    input.addEventListener('input',()=>{if(input.value.trim())target(name,input.valueAsNumber);});
-    input.addEventListener('change',()=>{input.value=values[name];});
-  }
-  $('layout-save').addEventListener('click',()=>persist(values));
-  $('layout-reset').addEventListener('click',()=>{values={...saved};storageError='';sync();});
-  $('layout-origin').addEventListener('click',()=>{values=model.targets();storageError='';sync();});
-  for(const event of ['workspace-navigation-state','developer-mode-change'])window.addEventListener(event,sync);
-  debug();return Object.freeze({create,targets:()=>({...values}),subscribe(callback){subscribers.add(callback);return ()=>subscribers.delete(callback);}});
+  visual.subscribe('workbench',({changed})=>{if(changed)sync();});
+  window.addEventListener('workspace-navigation-state',sync);
+  return Object.freeze({create,geometry:()=>active?.geometry??null,
+    subscribe(callback){subscribers.add(callback);return ()=>subscribers.delete(callback);}});
 })();

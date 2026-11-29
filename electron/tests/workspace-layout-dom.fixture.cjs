@@ -73,7 +73,7 @@ const run={snapshot:{status:'IDLE',task_id:null,inputs:null,resources_released:t
 let loginState={active:false,phase:'idle',resources_released:true,cancel_requested:false,finished_at:null,services:[]};
 const mimes={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.woff2':'font/woff2','.ttf':'font/ttf','.otf':'font/otf','.png':'image/png','.mp4':'video/mp4'};
 let initialWorkspaceFailures=2,rejectAutosave=false,holdWorkspaceResponse,holdPaperActionResponse,resolveInitialCAS,credentialState={ok:false,error:'cas_store_unreadable',configured:false,username:'',revision:'d'.repeat(64)};
-const credentialWrites=[],apiRequests=[],rendererErrors=[];
+const credentialWrites=[],apiRequests=[],apiMutations=[],rendererErrors=[];
 const carsiResources=[
   {production:'First Catalog Product',url:'https://first.example/'},
   {production:'Matched Catalog Product',url:'https://matched.example/'},
@@ -83,7 +83,10 @@ const collectionRetries=[],fieldWrites=[],bodyActions=[],paperQueries=[];
 let holdFieldResponse,holdFieldRead,holdPaperBatchResponse,localRefreshFailure=false,retryAccessAvailable=false,failCoverDetailOnce=false;
 const server=http.createServer((req,res)=>{
   const url=new URL(req.url,'http://fixture'),route=url.pathname;
-  if(route.startsWith('/api/'))apiRequests.push(route);
+  if(route.startsWith('/api/')){
+    apiRequests.push(route);
+    if(!['GET','HEAD'].includes(req.method))apiMutations.push(route);
+  }
   if(route==='/api/business/bootstrap'){businessSocket.bootstrap(res);return;}
   const cover=route.match(/^\/settings\/covers\/([^/]+)\/(detail|image)$/);
   if(cover){
@@ -311,7 +314,17 @@ async function navigateInRenderer(view,buttonId=null) {
   throw Error('Navigation did not reach '+view+' from '+window.workspaceNavigation.current());
 }
 async function navigate(view){await js(`(${navigateInRenderer.toString()})(${JSON.stringify(view)})`);}
-async function check(fn){await js(`(${fn.toString()})(${navigateInRenderer.toString()})`);}
+function dragInRenderer(target,from,to) {
+  // The hidden fixture has no system pointer. Chromium still handles the DOM events and geometry.
+  target.setPointerCapture=()=>{};
+  try {
+    for(const [type,{x,y}] of [['pointerdown',from],['pointermove',to],['pointerup',to]]){
+      target.dispatchEvent(new PointerEvent(type,{bubbles:true,cancelable:true,isPrimary:true,button:0,
+        buttons:type==='pointerup'?0:1,pointerId:1,pointerType:'mouse',clientX:x,clientY:y}));
+    }
+  }finally{delete target.setPointerCapture;}
+}
+async function check(fn){return js(`(${fn.toString()})(${navigateInRenderer.toString()},${dragInRenderer.toString()})`);}
 app.whenReady().then(async()=>{
   try {
     await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -458,7 +471,7 @@ app.whenReady().then(async()=>{
     await capture('paper-identity');
     // Resetting the last Paper keeps list membership stable and must patch its existing row.
     const originalPublicationDate=records[0].papers[1].publication_date;
-    await js(`(()=>{window.workspaceArray.openPaper('paper-1');document.documentElement.classList.add('developer-mode');window.dispatchEvent(new Event('workspace-navigation-state'));})()`);
+    await js(`(()=>{window.workspaceArray.openPaper('paper-1');const toggle=document.getElementById('s-developer-mode');toggle.checked=true;toggle.dispatchEvent(new Event('change'));})()`);
     await ready("!document.querySelector('[data-paper-reset=publication_date]').disabled");
     await js(`(()=>{
       window.dateRow=document.querySelector('.paper-row[data-paper-id="paper-1"]');window.dateTime=dateRow.querySelector('time');
@@ -482,7 +495,7 @@ app.whenReady().then(async()=>{
     records[0].papers[1].publication_date=originalPublicationDate;records[0].papers[1].revision++;workspace.revision++;
     businessSocket.change({domain:'paper',resource:'paper-1'});
     await ready("window.paperStore.get('paper-1').publication_date==='2026-10'");
-    await js(`(()=>{if(dateRow.querySelector('time')!==dateTime || dateTime.textContent!=='2026-10' || dateTime.dateTime!=='2026-10' || dateTime.hasAttribute('aria-label'))throw Error('Background date did not patch the existing Archive row');document.documentElement.classList.remove('developer-mode');window.dispatchEvent(new Event('workspace-navigation-state'));window.workspaceArray.openPaper('paper-0');})()`);
+    await js(`(()=>{if(dateRow.querySelector('time')!==dateTime || dateTime.textContent!=='2026-10' || dateTime.dateTime!=='2026-10' || dateTime.hasAttribute('aria-label'))throw Error('Background date did not patch the existing Archive row');const toggle=document.getElementById('s-developer-mode');toggle.checked=false;toggle.dispatchEvent(new Event('change'));window.workspaceArray.openPaper('paper-0');})()`);
     // Same membership/revision increments retain actual Reader DOM, selection and Infos state.
     await js(`(()=>{
       const $=id=>document.getElementById(id);window.wf08Index=$('array-index').firstElementChild;
@@ -667,7 +680,7 @@ app.whenReady().then(async()=>{
     // Background fields/status cannot replace an open Abstract draft or a pending save.
     const originalAbstract=records[0].papers[0].abstract,originalDates=[...records[0].papers[0].ordinary_dates];
     records[0].papers[0].abstract=null;records[0].papers[0].revision++;workspace.revision++;
-    await js(`window.uiWorkspace.refresh().then(()=>{document.documentElement.classList.add('developer-mode');window.dispatchEvent(new Event('workspace-navigation-state'));})`);
+    await js(`window.uiWorkspace.refresh().then(()=>{const toggle=document.getElementById('s-developer-mode');toggle.checked=true;toggle.dispatchEvent(new Event('change'));})`);
     await ready("!document.getElementById('paper-abstract-input').disabled");
     const originalInputDate=records[0].papers[0].publication_date;
     Object.assign(records[0].papers[0],{abstract:'Background supplied Abstract',publication_date:'2027-03'});
@@ -705,7 +718,7 @@ app.whenReady().then(async()=>{
     deliverField();
     await ready("!document.getElementById('paper-tools-dialog').open && document.getElementById('paper-abstract').textContent.includes('Unsubmitted WF08 draft')");
     records[0].papers[0].abstract=originalAbstract;records[0].papers[0].ordinary_dates=originalDates;records[0].papers[0].revision++;workspace.revision++;
-    await js("window.uiWorkspace.refresh().then(()=>{document.documentElement.classList.remove('developer-mode');window.dispatchEvent(new Event('workspace-navigation-state'));})");
+    await js("window.uiWorkspace.refresh().then(()=>{const toggle=document.getElementById('s-developer-mode');toggle.checked=false;toggle.dispatchEvent(new Event('change'));})");
     records[0].papers[0].revision++;workspace.revision++;
     Object.assign(records[0].papers[0],{occupancy:{...idleOccupancy(),collection:true},
       collection:collectionState({status:'failed',attempt:1,active:true,cleaning_up:true})});
@@ -855,17 +868,60 @@ app.whenReady().then(async()=>{
     });
     await capture('journals-overlay');
     await size(1200,800,"document.getElementById('s-journals-page').dataset.sidebarMode==='docked'");
-    await check(async navigate=>{
+    await check(async (navigate,drag)=>{
       const $=id=>document.getElementById(id),input=$('s-entity-description').querySelector('[data-service-field=url]');
       if(input!==window.layoutDraft || input.parentElement!==window.layoutDraftParent || input.value!=='https://synthetic.test/draft' || document.activeElement!==input)throw Error('resize lost Service draft/focus');
       if($('s-journals-page').dataset.sidebarMode!=='docked')throw Error('wide Journals must dock');
-      const resize=document.querySelector('#journal-sidebar .sidebar-resize');resize.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true,cancelable:true}));
+      const resize=document.querySelector('#journal-sidebar .sidebar-resize');
+      const growSidebar=()=>resize.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true,cancelable:true}));
+      const preference=()=>JSON.parse(localStorage.getItem('allfold.workbench-layout'))?.sidebarPreferredWidth;
+      growSidebar();
       if(input!==window.layoutDraft || document.activeElement!==input)throw Error('sidebar sizing rebuilt editor');
+      if(preference()!==340)throw Error('Ordinary Sidebar sizing did not persist its preferred width');
       $('s-developer-mode').checked=true;$('s-developer-mode').dispatchEvent(new Event('change'));
-      const target=$('layout-sidebarPreferredWidth');target.value='420';target.dispatchEvent(new Event('input'));$('layout-save').click();$('layout-origin').click();
-      if(target.value!=='320')throw Error('ORIGIN did not restore defaults');$('layout-reset').click();if(target.value!=='420')throw Error('RESET lost saved target');
-      if(document.querySelector('footer').getBoundingClientRect().height>86)throw Error('developer footer unbounded');
+      const panel=$('developer-inspector'),launcher=$('developer-inspector-open'),titlebar=$('developer-inspector-titlebar');
+      const target=document.querySelector('[data-visual-value="workbench.sidebarPreferredWidth"]');
+      const content=$('s-journals-page').querySelector('.workspace-content');
+      const before=JSON.stringify(content.getBoundingClientRect());
+      const sameBounds=()=>JSON.stringify(content.getBoundingClientRect())===before;
+      launcher.click();
+      if(panel.hidden || !target.getClientRects().length || content.closest('[inert]') || !sameBounds())throw Error('Opening Inspector displaced or blocked Journals content');
+      if(document.querySelector('#layout-debug, #archive-debug, #layout-save, #debug-save'))throw Error('Replaced footer debug controls remain mounted');
+      $('developer-inspector-collapse').click();
+      if(target.getClientRects().length || !sameBounds())throw Error('Collapsing Inspector did not preserve content bounds');
+      $('developer-inspector-collapse').click();
+      const start=titlebar.getBoundingClientRect();
+      drag(titlebar,{x:start.x+10,y:start.y+10},{x:innerWidth-10,y:innerHeight-10});
+      const moved=titlebar.getBoundingClientRect();
+      if((moved.x===start.x && moved.y===start.y) || !sameBounds())throw Error('Moving Inspector did not preserve content bounds');
+      $('developer-inspector-close').click();
+      if(!panel.hidden || launcher.hidden || !sameBounds())throw Error('Hidden Inspector displaced content or lost the opener');
+      launcher.click();
+      const setWidth=value=>{target.value=String(value);target.dispatchEvent(new Event('input'));target.dispatchEvent(new Event('change'));};
+      const measure=name=>document.querySelector(`[data-visual-measurement="${name}"]`).textContent;
+      setWidth(420);
+      if(resize.getAttribute('aria-valuenow')!=='420' || measure('sidebarEffectiveWidth')!=='420 px')throw Error('Inspector width did not update the mounted Sidebar');
+      growSidebar();
+      if(target.value!=='440' || preference()!==340 || !$('developer-inspector-status').textContent.includes('Unsaved'))throw Error('Developer Sidebar sizing did not update Inspector or changed ordinary preference');
+      $('developer-inspector-save').click();
+      $('developer-inspector-defaults').click();
+      if(target.value!=='320' || preference()!==340)throw Error('Defaults did not preview the source width independently of user preference');
+      $('developer-inspector-inherit-sidebar').click();
+      if(target.value!=='340')throw Error('Inheritance did not restore the ordinary preferred width');
+      $('developer-inspector-revert').click();
+      if(target.value!=='440')throw Error('Revert did not restore the saved developer width');
+      setWidth(560);
+      $('s-developer-mode').click();
+      if(!panel.hidden || !launcher.hidden || resize.getAttribute('aria-valuenow')!=='340')throw Error('Developer Mode off still applies the development width');
+      $('s-developer-mode').click();
+      if(panel.hidden)launcher.click();
+      if(target.value!=='560' || !$('developer-inspector-status').textContent.includes('Unsaved'))throw Error('Reopening Developer Mode lost working width or dirty status');
+      if(input!==$('s-entity-description').querySelector('[data-service-field=url]') || input.parentElement!==window.layoutDraftParent || input.value!=='https://synthetic.test/draft')throw Error('Inspector changes lost the Service draft');
       await navigate('workspace');
+      window.layoutReader=$('paper-detail');window.layoutParent=layoutReader.parentElement;
+      layoutReader.scrollTop=180;
+      window.layoutPaper=layoutReader.dataset.paperId;window.layoutScroll=layoutReader.scrollTop;
+      if(!layoutPaper || layoutScroll!==180)throw Error('Could not establish the Reader position before the Inspector check');
     });
     await capture('array-developer');
     await size(600,480,"document.getElementById('kept-view').dataset.sidebarMode==='overlay'");
@@ -875,6 +931,32 @@ app.whenReady().then(async()=>{
       if(tools.getBoundingClientRect().right>root.getBoundingClientRect().right+1 || main.clientWidth<360)throw Error('rails/content overflow');
       if($('reject-paper').getBoundingClientRect().bottom>main.getBoundingClientRect().bottom)throw Error('low-height primary decision unreachable');
       if(document.querySelector('.masthead').getBoundingClientRect().bottom>root.getBoundingClientRect().top+1 || document.querySelector('footer').getBoundingClientRect().top<root.getBoundingClientRect().bottom-1)throw Error('Chrome or Status overlaps content');
+      const panel=$('developer-inspector'),launcher=$('developer-inspector-open');
+      const target=document.querySelector('[data-visual-value="workbench.sidebarPreferredWidth"]');
+      const effective=document.querySelector('[data-visual-measurement="sidebarEffectiveWidth"]');
+      if(target.value!=='560' || parseFloat(effective.textContent)>=560)throw Error('Narrow Sidebar wrote effective width back to the preferred width');
+      const before=JSON.stringify(main.getBoundingClientRect());
+      for(const id of ['developer-inspector-titlebar','developer-inspector-close']){
+        const box=$(id).getBoundingClientRect();
+        if(!box.width || !box.height || box.left<0 || box.top<0 || box.right>innerWidth+1 || box.bottom>innerHeight+1)throw Error('Inspector lost a reachable title or close control at 600 × 480');
+      }
+      $('developer-inspector-collapse').click();
+      if(target.getClientRects().length || JSON.stringify(main.getBoundingClientRect())!==before)throw Error('Collapsed narrow Inspector changed ARRAY content bounds');
+      $('developer-inspector-collapse').click();
+      $('developer-inspector-close').click();
+      if(!panel.hidden || launcher.hidden || JSON.stringify(main.getBoundingClientRect())!==before)throw Error('Hidden narrow Inspector changed ARRAY content bounds');
+      launcher.click();
+      if(panel.hidden || JSON.stringify(main.getBoundingClientRect())!==before)throw Error('Reopened narrow Inspector changed ARRAY content bounds');
+      if($('paper-detail')!==window.layoutReader || layoutReader.parentElement!==layoutParent || layoutReader.scrollTop!==layoutScroll || layoutReader.dataset.paperId!==layoutPaper)throw Error('Inspector or resizing displaced the Reader or changed its selection');
+    });
+    await size(1200,800,"document.getElementById('kept-view').dataset.sidebarMode==='docked'");
+    await check(()=>{
+      const measure=document.querySelector('[data-visual-measurement="sidebarEffectiveWidth"]');
+      if(measure.textContent!=='560 px')throw Error('Widening the window lost the working preferred width');
+      document.getElementById('developer-inspector-revert').click();
+    });
+    await size(600,480,"document.getElementById('kept-view').dataset.sidebarMode==='overlay'");
+    await check(async navigate=>{
       await navigate('journals');
     });
     await wait(100);
@@ -920,13 +1002,54 @@ app.whenReady().then(async()=>{
       await navigate('workspace');
       window.allfoldUIPreferences.setArchiveDisabled(false);$('array-index-toggle').click();$('array-index').scrollTop=200;$('workspace-archive').click();
       if($('selected-view').dataset.workspaceLayout!=='archive' || !$('kept-view').hidden)throw Error('Archive restoration failed');
-      archiveDebug.values.height=200;window.dispatchEvent(new Event('archive-debug-change'));
-      if(Math.abs($('selected-view').getBoundingClientRect().height-200)>1)throw Error('Archive tuned height is overridden by flexible fill');
+    });
+    await capture('inspector-archive');
+    const beforeArchiveTuning=apiMutations.length;
+    const archiveWorkspaceReads=apiRequests.filter(route=>route==='/api/ui-next/workspace').length;
+    const savedArchiveHeight=await check(async (_navigate,drag)=>{
+      const $=id=>document.getElementById(id),frame=()=>new Promise(requestAnimationFrame);
+      const stage=$('selected-view'),handle=$('debug-bottom');
+      const height=document.querySelector('[data-visual-value="archive.height"]');
+      const position=document.querySelector('[data-visual-value="archive.positions.count"]');
+      const current=()=>Math.round(stage.getBoundingClientRect().height);
+      const shiftHeight=()=>handle.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowUp',shiftKey:true,bubbles:true,cancelable:true}));
+      const journal=document.querySelector('.file-panel').dataset.journal;
+      const autoHeight=current();
+      if(height.textContent!=='Auto' || handle.getClientRects().length || document.querySelector('[data-visual-group="workbench"]').getClientRects().length)throw Error('Archive Preview exposed a handle or unrelated group');
+      if(document.querySelector('[data-visual-measurement="contentWidth"]').textContent!=='Unavailable')throw Error('Inspector kept a stale Workbench content measurement in Archive');
+      $('developer-inspector-edit').click();await frame();
+      if(!handle.getClientRects().length)throw Error('Edit Layout did not reveal the Archive resize handle');
+      shiftHeight();await frame();
+      const adjusted=current();
+      if(adjusted!==autoHeight-40 || parseFloat(height.textContent)!==adjusted || !$('developer-inspector-status').textContent.includes('Unsaved'))throw Error('Archive keyboard sizing did not update both layout and Inspector');
+      const widget=document.querySelector('.archive-widget-handle[data-widget="count"]'),point=widget.getBoundingClientRect();
+      drag(widget,{x:point.x+5,y:point.y+5},{x:point.x+25,y:point.y-15});await frame();
+      const positionText=position.textContent;
+      if(positionText==='Auto' || positionText==='')throw Error('Archive pointer change did not reach Inspector');
+      $('developer-inspector-save').click();
+      if($('developer-inspector-status').textContent!=='Saved')throw Error('Archive visual Save did not report persistence');
+      $('developer-inspector-defaults').click();await frame();
+      if(current()!==autoHeight || height.textContent!=='Auto' || position.textContent!=='Auto')throw Error('Archive Defaults did not restore auto dimensions and positions');
+      $('developer-inspector-revert').click();await frame();
+      if(current()!==adjusted || position.textContent!==positionText)throw Error('Archive Revert did not restore the saved geometry');
+      $('s-developer-mode').click();await frame();
+      if(current()!==autoHeight || handle.getClientRects().length)throw Error('Developer Mode off still affected Archive geometry or handles');
+      $('s-developer-mode').click();await frame();
+      if(current()!==adjusted || document.querySelector('.file-panel').dataset.journal!==journal)throw Error('Resuming Archive tuning lost height or selected Journal');
+      if($('developer-inspector').hidden)$('developer-inspector-open').click();
+      if(!handle.getClientRects().length)$('developer-inspector-edit').click();
+      shiftHeight();await frame();
+      if(current()!==adjusted-40)throw Error('Archive working height did not change after the saved baseline');
       $('workspace-array').click();
       if($('selected-view').getBoundingClientRect().height!==$('allfold-pane').getBoundingClientRect().height)throw Error('Archive height leaked into ARRAY');
+      const sidebar=document.querySelector('[data-visual-value="workbench.sidebarPreferredWidth"]');
+      if(sidebar.value!=='440')throw Error('Archive Save/Revert lost an off-view Workbench override');
       $('array-index-toggle').click();if($('array-index').scrollTop!==200)throw Error('Index scroll lost through Archive entry');
       document.querySelector('#array-flyout [data-flyout-close]').click();
+      return adjusted;
     });
+    if(apiMutations.length!==beforeArchiveTuning)throw Error('Archive visual actions sent a business write: '+apiMutations.slice(beforeArchiveTuning).join(', '));
+    if(apiRequests.filter(route=>route==='/api/ui-next/workspace').length!==archiveWorkspaceReads)throw Error('Archive visual actions reread business Workspace data');
     await navigate('run');
     await js("document.getElementById('s-run-overview-open').click()");
     await capture('run-small');
@@ -1157,14 +1280,31 @@ $('s-run-overview-open').click();
     await ready("window.uiWorkspace?.ready() && !document.getElementById('array-candidates').disabled");
     await navigate('workspace');
     await js("document.getElementById('workspace-array').click(),document.querySelector('#kept-view [data-sidebar-view]').click()");
+    await js(`(()=>{
+      const $=id=>document.getElementById(id),panel=$('developer-inspector');
+      if(!window.visualDebug.enabled || window.visualDebug.values('archive').height!==${savedArchiveHeight})throw Error('Reload restored an unsaved Archive height or lost Developer Mode');
+      if(panel.hidden)$('developer-inspector-open').click();
+      if(document.querySelector('[data-visual-value="workbench.sidebarPreferredWidth"]').value!=='440' || $('developer-inspector-status').textContent!=='Saved')throw Error('Reload lost the saved visual snapshot');
+      $('run-view').show();
+    })()`);
+    const inspectorSuspended="document.getElementById('developer-inspector').hidden && document.getElementById('developer-inspector-open').disabled";
+    await ready(inspectorSuspended);
+    await js("document.getElementById('run-view').close()");
+    await ready("!document.getElementById('developer-inspector').hidden");
+    await js("document.getElementById('history-dialog').showModal()");
+    await ready(inspectorSuspended);
+    await js("document.getElementById('history-dialog').close()");
+    await ready("!document.getElementById('developer-inspector').hidden");
     // Browser is a separate full view; this fixture has no native page Session.
     await js("window.allfoldWorkbench.show()");
+    await ready(inspectorSuspended);
     await check(()=>{
       const $=id=>document.getElementById(id),bounds=$('browser-body').getBoundingClientRect();
       if(document.body.dataset.workbench!=='browser' || !$('allfold-pane').inert || bounds.width<240 || bounds.height<120)throw Error('600x480 Browser body is not operable');
       window.allfoldWorkbench.hide();
       if($('allfold-pane').inert || $('kept-view').dataset.sidebarMode!=='overlay')throw Error('Browser return lost Array presentation '+JSON.stringify({inert:$('allfold-pane').inert,mode:$('kept-view').dataset.sidebarMode,layout:$('selected-view').dataset.workspaceLayout,sidebar:$('array-sidebar').hidden}));
     });
+    await ready("!document.getElementById('developer-inspector').hidden");
     await navigate('workspace');
     await js("window.workspaceArray.openPaper('paper-1')");
     await ready("document.getElementById('paper-detail').dataset.paperId==='paper-1'");

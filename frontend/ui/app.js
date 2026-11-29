@@ -108,7 +108,9 @@ const state = { shelf: 0, track: 0, ready: false, view: 'selected', pendingPaper
 // Bounded shelf positions move as one strip; each row owns its Journal scroll.
 const strip = Spring(0, 9);
 let selectedCoverQuad = [], stageWidth = 0, inspectionWidth = 0, inspectionFrames = [];
-const inspection = { time: 0, target: 0, duration: archiveDebug.values.totalDurationMs / 1000, removeAfter: false, completionPending: false };
+const inspection = {time:0,target:0, duration:archiveDebug.values.totalDurationMs / 1000,
+  liftEndMs:archiveDebug.values.liftEndMs,panelShift:archiveDebug.values.panelShift,removeAfter:false,completionPending:false};
+let shelfReallocationPending=false;
 const directoryScroll = Spring(0, 12);
 const directoryCanvas = document.createElement('canvas');
 directoryCanvas.width = directoryCanvas.height = 768;
@@ -118,7 +120,7 @@ const paragraphLayout = window.ParagraphLayout?.create($('paper-abstract'), {
   scrollRoot:$('paper-detail'),
 });
 const filePanel = document.querySelector('.file-panel');
-const completionSurface = new SurfaceTransition($('empty-inbox'), undefined, archiveDebug.values.liftEndMs, 180);
+const completionSurface = new SurfaceTransition($('empty-inbox'), undefined, inspection.liftEndMs, 180);
 const catalog = new Map(), paperLocations = new Map(), paperRows = new Map();
 const memberJournals = {candidates:new Set(),downloaded:new Set(),trash:new Set()};
 const memberCounts = {candidates:0,downloaded:0,trash:0};
@@ -139,26 +141,23 @@ const currentPaper = () => state.pendingPaper && paperLocations.has(state.pendin
 const configurationActive=()=>['journals','login','run','settings'].includes(window.workspaceNavigation.current());
 const inboxActive=()=>window.workspaceNavigation.current()==='workspace' && $('selected-view').dataset.workspaceLayout==='archive';
 const arrayActive=()=>window.workspaceNavigation.current()==='workspace' && $('selected-view').dataset.workspaceLayout==='array';
-const navigationBusy=()=>decisionPending || Boolean(explicitSync) || paperToolsBusy() ||
-  (inspection.target ? inspection.time!==inspection.duration : inspection.time!==0);
+const inspectionMoving=()=>inspection.target ? inspection.time!==inspection.duration : inspection.time!==0;
+const navigationBusy=()=>decisionPending || Boolean(explicitSync) || paperToolsBusy() || inspectionMoving();
 function syncNavigation() {window.workspaceNavigation.refresh();}
 function refreshInboxControls() {
   const busy=navigationBusy(),previewOpen=$('s-file-preview')?.hidden===false;
   const settingsBusy=$('configuration-workspace').dataset.busy==='true';
   $('open-journal-more').disabled=!state.ready || state.view!=='selected' || busy || previewOpen || settingsBusy ||
     !inboxActive() || $('run-view').open;
-  const debugView=arrayActive()?'array':inboxActive()?(state.view==='journal'?'journal':'selected'):'none';
-  const showArchiveDebug=inboxActive() && document.documentElement.classList.contains('developer-mode');
-  $('archive-debug').hidden=!showArchiveDebug;
-  document.documentElement.classList.toggle('archive-debug-active',showArchiveDebug);
-  archiveDebug.setContext(debugView,showArchiveDebug,state.ready && !busy && !previewOpen && !settingsBusy && !$('run-view').open &&
-    (debugView!=='journal' || (inspection.target && inspection.time===inspection.duration)));
+  const debugView=inboxActive()?(state.view==='journal'?'journal':'selected'):'none';
+  archiveDebug.setContext(debugView,debugView!=='none' && state.ready && !busy && !previewOpen && !settingsBusy && !$('run-view').open &&
+    (debugView!=='journal' || Boolean(inspection.target)));
   renderPaperTools();
 }
 window.addEventListener('workspace-navigation-state',refreshInboxControls);
 window.addEventListener('developer-mode-change',syncNavigation);
 const activeSlots = group => shelves[group].journals.flatMap((j, i) => j ? [i] : []);
-const liftDuration = () => archiveDebug.values.liftEndMs / 1000;
+const liftDuration = () => inspection.liftEndMs / 1000;
 const phaseTurn = () => easeInOut(clamp((inspection.time - liftDuration()) / (inspection.duration - liftDuration())));
 const phaseLift = () => easeInOut(clamp(inspection.time / liftDuration()));
 const AR = { hover: -1, hoverTick: -1, focusTick: -1, rulerDrag: null, rulerStart: Spring(0, 14), ticks: new Map() };
@@ -498,11 +497,11 @@ function tick(now) {
 function wake() { if (!configurationActive() && !running && state.ready) { running = true; lastTime = 0; requestAnimationFrame(tick); } }
 function resize({preserveDirectory=false}={}) {
   syncNavigation();
-  if(!inboxActive() || !archiveLayout){
-    if(readerContext && arrayActive()){fillAbstractPlaceholder();}
-    return;
-  }
-  const metrics=archiveControlMetrics();
+  if(readerContext && arrayActive())fillAbstractPlaceholder();
+  resizeArchive({preserveDirectory});
+}
+function resizeArchive({preserveDirectory=true}={}) {
+  if(!inboxActive() || !archiveLayout)return;
   const dimensions=archiveDebug.layout(dp(archiveLayout.infoWidth+archiveLayout.rightMargin)+dp(archiveLayout.gap),
     clamp($('selected-view').clientWidth*.48,640,900));
   const r = canvas.getBoundingClientRect();
@@ -517,9 +516,11 @@ function resize({preserveDirectory=false}={}) {
   W=document.querySelector('.collection').clientWidth;inspectionWidth=stageWidth-readerPane;
   cancelRulerDrag();
   ratio = Math.min(devicePixelRatio || 1, 2);
-  canvas.width = Math.round(stageWidth * ratio); canvas.height = Math.round(H * ratio);
+  const pixelWidth=Math.round(stageWidth * ratio),pixelHeight=Math.round(H * ratio);
+  if(canvas.width!==pixelWidth)canvas.width=pixelWidth;
+  if(canvas.height!==pixelHeight)canvas.height=pixelHeight;
   if (journalMeta) rows.forEach((row,i)=>{row.scroll.x=row.scroll.to=scrollTarget(row.sel,shelves[i]);row.scroll.v=0;});
-  if (shelves.length) {layoutArchiveControls(metrics);layoutRuler();}
+  if (shelves.length) {layoutArchiveControls();layoutRuler();}
   if (state.ready && shelves.length && W > 0 && state.view === 'selected') {
     layoutJournalTitle();
     layoutPaperPreview();
@@ -535,22 +536,50 @@ function resize({preserveDirectory=false}={}) {
   if (state.view === 'journal' || readerContext) fillAbstractPlaceholder();
   wake();
 }
-new ResizeObserver(()=>resize()).observe(canvas);
-window.addEventListener('archive-debug-change',()=>{
-  const fullyOpen=state.view==='journal' && inspection.target===1 && inspection.time===inspection.duration;
-  inspection.duration=archiveDebug.values.totalDurationMs/1000;
-  if(fullyOpen)inspection.time=inspection.duration;
-  else if(state.view==='selected')inspection.time=0;
-  if(shelfCapacity!==archiveDebug.values.shelfCapacity){
-    shelfCapacity=archiveDebug.values.shelfCapacity;
-    if(state.ready){rebuildShelves();if(shelves.length)updateJournal();}
+const archiveResizeObserver=new ResizeObserver(()=>resizeArchive());
+archiveResizeObserver.observe($('selected-view').parentElement);
+archiveResizeObserver.observe(canvas);
+window.addEventListener('resize',()=>resizeArchive());
+
+function applyInspectionTiming() {
+  const {totalDurationMs,liftEndMs,panelShift}=archiveDebug.values;
+  inspection.duration=totalDurationMs/1000;
+  inspection.liftEndMs=liftEndMs;inspection.panelShift=panelShift;
+  inspection.time=inspection.target?inspection.duration:0;
+}
+function applyShelfCapacity() {
+  shelfReallocationPending=false;
+  const next=archiveDebug.values.shelfCapacity;
+  if(shelfCapacity===next)return false;
+  shelfCapacity=next;
+  if(state.ready)rebuildShelves();
+  return true;
+}
+function settleArchiveParameters() {
+  applyInspectionTiming();
+  if(shelfReallocationPending && applyShelfCapacity()){
+    if(shelves.length)updateJournal();
+    resizeArchive();
   }
-  syncInspectionPanel();resize();
-});
-window.addEventListener('archive-controls-change',()=>{
-  if(!inboxActive())return;
-  if(state.view==='journal')layoutJournalControls(inspectionPose()?.bounds);
-  else {layoutArchiveControls();layoutRuler();}
+}
+window.visualDebug.subscribe('archive',({ids,phase,changed})=>{
+  let shelvesChanged=false;
+  if(phase!=='input' && ids.includes('archive.shelfCapacity')){
+    shelfReallocationPending=true;
+    if(!inspectionMoving())shelvesChanged=applyShelfCapacity();
+  }
+  if(!changed && !shelvesChanged)return;
+  if(shelvesChanged && shelves.length)updateJournal();
+  const timingChanged=ids.some(id=>['archive.liftEndMs','archive.totalDurationMs','archive.panelShift'].includes(id));
+  if(timingChanged && !inspectionMoving()){
+    applyInspectionTiming();
+    if(inboxActive())syncInspectionPanel();
+  }
+  if(shelvesChanged || ids.some(id=>['archive.paneWidth','archive.readerPaneWidth','archive.height'].includes(id)))resizeArchive();
+  else if(inboxActive() && ids.some(id=>id.startsWith('archive.positions.'))){
+    if(state.view==='journal')layoutJournalControls(inspectionPose()?.bounds);
+    else {layoutArchiveControls();layoutRuler();}
+  }
 });
 
 function visibleSlots() {
@@ -973,7 +1002,7 @@ function drawInspection() {
 function syncInspectionPanel() {
   if (readerContext || state.view !== 'journal') return;
   filePanel.style.opacity = String(1 - phaseLift());
-  const progress = phaseTurn(),{panelShift} = archiveDebug.values;
+  const progress = phaseTurn(),{panelShift} = inspection;
   $('journal-view').style.setProperty('--journal-reveal-progress',String(progress));
   $('paper-detail').style.opacity = String(progress);
   $('paper-detail').style.transform = `translateX(${panelShift * (1 - progress)}px)`;
@@ -989,7 +1018,7 @@ function revealCompletionSurface(immediate = false) {
   if (!inspection.completionPending) return;
   syncInspectionPanel();
   inspection.completionPending = false;
-  completionSurface.enterDuration = archiveDebug.values.liftEndMs;
+  completionSurface.enterDuration = inspection.liftEndMs;
   completionSurface.show(immediate || REDUCE_MOTION);
 }
 function stepInspection(dt) {
@@ -1000,9 +1029,13 @@ function stepInspection(dt) {
   // Give the completion fade the whole lift phase, even when a frame crosses its boundary.
   inspection.time = !REDUCE_MOTION && !inspection.target && inspection.completionPending && inspection.time > lift && nextTime <= lift ? lift : nextTime;
   if (!inspection.target && inspection.time <= lift) revealCompletionSurface(inspection.time === 0);
-  if (inspection.time === inspection.duration) { $('mode-label').textContent = 'ARCHIVE / JOURNAL'; renderReadingControls(); }
+  if (inspection.time === inspection.duration) {
+    // Keep the in-flight timeline coherent if Developer Mode changed during it.
+    settleArchiveParameters();
+    $('mode-label').textContent = 'ARCHIVE / JOURNAL'; renderReadingControls();
+  }
   if (inspection.time === 0) finishReturn();
-  return inspection.time !== target;
+  return inspectionMoving();
 }
 function openView(paperId = null, source = canvas) {
   if(window.allfoldUIPreferences.archiveDisabled()){
@@ -1073,6 +1106,8 @@ function finishReturn() {
   state.pendingPaper = null;
   document.querySelector('.collection-bottom').inert = false;
   $('selected-view').classList.remove('inspecting', 'returning-complete');
+  applyInspectionTiming();
+  if(shelfReallocationPending)applyShelfCapacity();
 
   syncNavigation();
   if (!shelves.length) {
@@ -1388,7 +1423,7 @@ $('paper-collection-retry').addEventListener('click',async()=>{
 function renderPaperTools(reload=false) {
   const paper=currentPaper(), reading=readerContext ? arrayActive() : inboxActive() && state.view==='journal' &&
     inspection.target && inspection.time===inspection.duration && !inspection.removeAfter;
-  const visible=Boolean(state.ready && reading && paper?.metadata_present && !paper.excluded && document.documentElement.classList.contains('developer-mode'));
+  const visible=Boolean(state.ready && reading && paper?.metadata_present && !paper.excluded && window.visualDebug.enabled);
   $('paper-dev-tools').hidden=!visible;
   document.documentElement.classList.toggle('paper-tools-active',visible);
   const paperId=visible?paper.id:null;
@@ -1784,7 +1819,6 @@ function syncArchiveShelves(selection) {
     }
   }
   logicalGroups=[...groups.values()].sort((a,b)=>a.id-b.id);
-  shelfCapacity=archiveDebug.values.shelfCapacity;
   rebuildShelves(selection);
   document.querySelector('.collection').hidden=!shelves.length;
   $('empty-inbox').hidden=Boolean(shelves.length);
@@ -1817,6 +1851,7 @@ function synchronizeReader(previous,priorJournal,orderingChanged) {
     filePanel.inert=false;filePanel.hidden=!shelves.length;
     completionSurface.dispose();
     state.view=shelves.length?'selected':'empty';
+    settleArchiveParameters();
     $('mode-label').textContent='ARCHIVE / '+(shelves.length?'BROWSE':'COMPLETE');
     syncNavigation();return;
   }
@@ -1994,6 +2029,8 @@ window.addEventListener('business-workspace-context',()=>{
   for(const status of Object.keys(memberJournals)){memberJournals[status].clear();memberCounts[status]=0;}
   logicalGroups=[];shelves=[];rows=[];
   inspection.time=inspection.target=0;inspection.completionPending=false;state.pendingPaper=null;state.view='empty';
+  applyInspectionTiming();
+  if(shelfReallocationPending)applyShelfCapacity();
   for(const list of lists.values())list.remove();lists.clear();
   $('journal-view').hidden=true;$('journal-view').inert=true;
   $('selected-view').classList.remove('inspecting');
@@ -2145,7 +2182,7 @@ window.workspaceNavigation.register('workspace',{
   enter:()=>{
     if(arrayActive()){window.workspaceArray?.enter();return;}
     $('mode-label').textContent='ARCHIVE / '+(state.view==='journal'?'JOURNAL':shelves.length?'BROWSE':'COMPLETE');
-    resize();const list=lists.get(selectedJournal()?.key);
+    resize({preserveDirectory:true});const list=lists.get(selectedJournal()?.key);
     if(list)list.scrollTop=inboxScrollPosition;
     wake();
   },

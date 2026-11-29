@@ -103,7 +103,7 @@ markup.innerHTML=`<header class="s-header">
 <input id="s-developer-mode" type="checkbox">
 <span class="s-setting-label">Developer Mode</span>
 </label>
-<p class="s-help">Developer Mode 默认关闭，控制 Layout、Archive 和 Paper 调试工具；关闭后，已保存的布局目标仍然生效。此开关独立保存在本浏览器，独立于 YAML 配置。</p>
+<p class="s-help">开启后从顶部 INSPECTOR 调节界面。开发模式下拖动 Sidebar 只修改开发覆盖，关闭后恢复普通偏好。Paper 工具仍在底栏。</p>
 <label class="s-setting-row s-check s-field-wide">
 <input id="s-disable-archive" type="checkbox">
 <span class="s-setting-label">禁用 Archive 视图</span>
@@ -1767,20 +1767,13 @@ async function loadSettings() {
     if(data && saved){adoptState(data);await loadCASStatus();}
   }catch(error){message(error.message,'error');}
 }
-const developerModeKey='inbox-rhine.developer-mode';
-function savedDeveloperMode() {
-  try{return localStorage.getItem(developerModeKey)==='true';}catch{return false;}
-}
 const developerModeToggle=$('s-developer-mode');
-function applyDeveloperMode(enabled) {
-  document.documentElement.classList.toggle('developer-mode',enabled);
-  window.dispatchEvent(new Event('developer-mode-change'));
-}
-developerModeToggle.checked=savedDeveloperMode();
-applyDeveloperMode(developerModeToggle.checked);
+developerModeToggle.checked=window.visualDebug.enabled;
 developerModeToggle.addEventListener('change',()=>{
-  applyDeveloperMode(developerModeToggle.checked);
-  try{localStorage.setItem(developerModeKey,String(developerModeToggle.checked));}
+  const enabled=developerModeToggle.checked;
+  window.visualDebug.setEnabled(enabled);
+  window.dispatchEvent(new Event('developer-mode-change'));
+  try{localStorage.setItem(window.visualDebug.developerModeKey,String(enabled));}
   catch{message('Developer Mode 已切换，但浏览器不允许保存该设置。','error');}
 });
 const presentationPreferences=[
