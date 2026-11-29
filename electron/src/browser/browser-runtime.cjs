@@ -780,7 +780,8 @@ class BrowserRuntime {
       this.endAuthentication(context);
     }
   }
-  async resumeServiceStep(data,{signal,deadline,onWaiting,closeBlockedPage=false},step) {
+  async resumeServiceStep(data,options,step) {
+    const {signal,onWaiting,closeBlockedPage=false}=options;
     const previous=this.serviceContext(data);
     try {return await step();}
     catch(error) {
@@ -791,7 +792,7 @@ class BrowserRuntime {
         && tab.resourceOwner===previous && !previous.pins.size && !previous.loan))await this.closePage(tab,'service_recovery');
       previous?.pins.delete(owner);
       this.pageBudget.releaseUnused(owner);
-      await recoverService(this,data,{signal,deadline,
+      await recoverService(this,data,{signal,deadline:options.deadline,
         progress:value=>{if(value.waiting_for_user)onWaiting?.(undefined,undefined);}},previous);
       checkCanceled(signal);
       return step();

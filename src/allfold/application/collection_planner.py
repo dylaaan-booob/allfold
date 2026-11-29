@@ -56,7 +56,7 @@ class ProductionCollectionService:
             facts=facts, required=purposes)
         return metadata_from_run(canonical, records=records, first_public_complete=complete)
 
-    def retry(self, paper_id, *, workspace_id, expected_token, expected_attempt, deadline=None):
+    def retry(self, paper_id, *, workspace_id, expected_token, expected_attempt, caller_deadline=None):
         if expected_token is None or type(expected_attempt) is not int or expected_attempt < 1:
             raise StaleWriteError('Retry requires the exact Paper token and collection attempt')
         inputs = self.host.capture_inputs()
@@ -64,4 +64,4 @@ class ProductionCollectionService:
         if UUID(str(workspace_id)) != registry.workspace_id:
             raise StaleWriteError('Retry belongs to another Workspace')
         return registry.retry(paper_id, branches=lambda paper: self.plan(paper=paper, config=inputs.config),
-            expected_token=expected_token, expected_attempt=expected_attempt, deadline=deadline, inputs=inputs)
+            expected_token=expected_token, expected_attempt=expected_attempt, caller_deadline=caller_deadline, inputs=inputs)

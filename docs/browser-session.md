@@ -55,6 +55,11 @@ or a private Electron Response field. Terminal native events remove request-ID
 references; cancellation and failed dispatch remove unused marker registrations.
 No URL, selected tab, Service label or request ordering supplies ownership.
 
+Cover's origin cooldown uses the parent deadline and cancellation signal. After
+cooldown, Main rechecks both before sending the request. The request and its
+response read have up to 20 seconds from dispatch, capped by the remaining parent
+deadline. Retries and recovery continue under the original parent deadline.
+
 Ordinary body streams can use a qualified native Page in the same Session as
 their partition context. The Page can have a valid context while the HTTP
 request omits Referer. `Network.getCookies` queries the requested URL with that

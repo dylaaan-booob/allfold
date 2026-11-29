@@ -2,11 +2,11 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const {EventEmitter}=require('node:events');
 const {sharedSessionEvents}=require('../src/browser/session-events.cjs');
-function fixture() {
+function fixture(timing) {
   const session=new EventEmitter(),hooks={};
   session.webRequest=Object.fromEntries(['onBeforeRequest','onBeforeSendHeaders','onHeadersReceived',
     'onBeforeRedirect','onCompleted','onErrorOccurred'].map(name=>[name,(filter,fn)=>{hooks[name]=filter===null?null:fn;}]));
-  return {session,hooks,events:sharedSessionEvents(session)};
+  return {session,hooks,events:sharedSessionEvents(session,{timing})};
 }
 test('controlled partition cookies supplement the native jar without escaping cookie scope',async()=>{
   const {session,hooks,events}=fixture(),sent=[];
@@ -47,6 +47,31 @@ test('a controlled response drains its body when authority changes at response d
       validate(){if(!authorized)throw Error('authority changed');}}),/authority changed/);
   assert.equal(drained,true);
   events.dispose();
+});
+test('a controlled request aborts the response body at the parent time left after cooldown',async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:1000});
+  t.mock.method(AbortSignal,'timeout',ms=>{
+    const stop=new AbortController();
+    setTimeout(()=>stop.abort(new DOMException('Fixture timeout','TimeoutError')),ms);
+    return stop.signal;
+  });
+  const {session,events}=fixture({pause:async(_signal,ms)=>t.mock.timers.tick(ms)});
+  t.after(()=>events.dispose());
+  const url='https://publisher.example/cover';
+  events.cooldown.observe(url,429,'21');
+  let transportSignal;
+  session.fetch=async(_url,{signal})=>{
+    transportSignal=signal;
+    return new Response(new ReadableStream({start(controller){
+      signal.addEventListener('abort',()=>controller.error(signal.reason),{once:true});
+    }}));
+  };
+  const {response}=await events.fetch(url,{credentials:'omit'},
+    {owner:{task_id:'cover'},attemptId:'cover',deadline:23500,requestTimeoutMs:20000});
+  assert.equal(Date.now(),22000);
+  const aborted=assert.rejects(response.body.getReader().read(),{name:'TimeoutError'});
+  t.mock.timers.tick(1499);assert.equal(transportSignal.aborted,false);
+  t.mock.timers.tick(1);await aborted;
 });
 test('scoped header handlers compose once and ending one leaves the shared native entry live',()=>{
   const {session,hooks,events}=fixture();

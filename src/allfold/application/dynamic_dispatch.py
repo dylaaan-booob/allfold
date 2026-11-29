@@ -1,4 +1,4 @@
-"""A long-lived, bounded, round-robin scheduler; pages keep their native budget."""
+"""Round-robin dispatch with bounded execution and cancellable pending work."""
 from collections import Counter, deque
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
@@ -26,7 +26,8 @@ class _Queued:
 class DynamicScheduler:
     """Count executing jobs, including their finally/cleanup, by Service.
 
-    None is the single public/API group. Queueing never creates pages or clients.
+    None is the single public/API group. The pending queue has no count limit and
+    never creates pages or clients. Its optional deadline comes from the caller.
     Discard callbacks must perform only bounded local settlement without network.
     """
 

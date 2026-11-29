@@ -1,6 +1,6 @@
 'use strict';
 const {BrowserFailure}=require('./browser-errors.cjs');
-const {checkCanceled,timeoutFailure}=require('./browser-task.cjs');
+const {checkCanceled,scheduleDeadline,timeoutFailure}=require('./browser-task.cjs');
 const USER_PAGE_LIMIT=16;
 function pageLimits(value={global_limit:16,service_limit:4}) {
   if(!value || !Number.isInteger(value.global_limit) || value.global_limit<4 || value.global_limit>64
@@ -50,10 +50,10 @@ class PageBudget {
     const ticket=this.tryAcquire(owner,bucket,count,user);if(ticket)return Promise.resolve(ticket);
     return new Promise((resolve,reject)=>{
       const entry={owner,bucket,count,user,validate,signal,deadline,resolve,reject};
-      const remove=()=>{const index=this.queue.indexOf(entry);if(index>=0)this.queue.splice(index,1);clearTimeout(entry.timer);signal?.removeEventListener('abort',entry.abort);};
+      const remove=()=>{const index=this.queue.indexOf(entry);if(index>=0)this.queue.splice(index,1);entry.clearDeadline();signal?.removeEventListener('abort',entry.abort);};
       entry.finish=(error,ticket)=>{remove();error?reject(error):resolve(ticket);};
       entry.abort=()=>{try{checkCanceled(signal);}catch(error){entry.finish(error);}};
-      if(Number.isFinite(deadline))entry.timer=setTimeout(()=>entry.finish(timeoutFailure('navigation','page_admission')),Math.max(1,deadline-Date.now()));
+      entry.clearDeadline=scheduleDeadline(deadline,()=>entry.finish(timeoutFailure('navigation','page_admission')));
       signal?.addEventListener('abort',entry.abort,{once:true});this.queue.push(entry);this.onBlocked?.();
       if(signal?.aborted)entry.abort();
     });

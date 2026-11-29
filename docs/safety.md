@@ -166,7 +166,7 @@ unaffected work. Page capacity follows actual resource ownership; see
 [Browser pages](browser-pages.md) and [Session events](browser-session.md).
 
 Business notifications record lightweight invalidations under existing locks.
-Network work uses independent bounded queues, and a slow or disconnected client
+Delivery uses independent bounded queues. A slow or disconnected subscriber
 cannot extend resource ownership. Overflow and reconnect recover through current
 snapshots. Closing business subscriptions leaves the native receive channel
 available for existing settlement. Workspace Switch and confirmed Reset

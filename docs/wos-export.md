@@ -47,7 +47,10 @@ Changing result sets or replacing the Document still fails; Export is dispatched
 once. Native save and URL attribution remain tied to that original Document.
 Cancellation/expiry cancels the original DownloadItem and awaits its actual
 terminal before releasing ownership; cleanup remains scoped to the captured
-Document. The eight fields and URL-chain attribution above are unchanged.
+Document. Native success requires the completed item, original attribution and
+the necessary post-download checks. Once confirmed, elapsed time during cleanup
+cannot change the result to a timeout. Cleanup still settles before returning,
+and actual cleanup errors retain their existing handling.
 
 WoS now registers its attempt with the [shared Session download router](browser-session.md)
 before the action; it does not install or remove a per-export native Session

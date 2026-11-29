@@ -45,7 +45,7 @@ function domFixture(pathname,{challenge=false,hidden=false,emptyHost=false,notic
 const preparedIdentity={service_id:'svc_'+'1'.repeat(32),service_scope:{
   scope_id:'a'.repeat(64),config_revision:'b'.repeat(64),user_state_revision:'c'.repeat(64)}};
 const advanced='https://www.webofscience.com/wos/woscc/advanced-search';
-function fixture(t,{attributable=true,hold=false,challenge=false,domError=null,query=false,verification=false,cancelVerification=false,deferExportMenu=false,dialogInitiallyClosed=false,batchLimit=1000,customFields=SELECTORS.customFields,overlayRouting=false,replaceAfterExport=false,otherResultsAfterExport=false,resultPage=null,staleEmpty=false}={}) {
+function fixture(t,{attributable=true,hold=false,challenge=false,domError=null,query=false,verification=false,cancelVerification=false,deferExportMenu=false,dialogInitiallyClosed=false,batchLimit=1000,customFields=SELECTORS.customFields,overlayRouting=false,replaceAfterExport=false,otherResultsAfterExport=false,resultPage=null,staleEmpty=false,onCleanup}={}) {
   const root=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'allfold-wos-test-')));
   t.after(()=>fs.rmSync(root,{force:true,recursive:true}));
   const filename=path.join(root,'allfold-wos','a'.repeat(32),'b'.repeat(32)+'.txt');
@@ -80,7 +80,7 @@ function fixture(t,{attributable=true,hold=false,challenge=false,domError=null,q
     if(op==='plainText'){dialogOpen=true;authentication?.open(verification);if(overlayRouting){currentURL='https://www.webofscience.com/wos/woscc/summary/test(overlay:export/exp)';generation++;}}
     if(op==='verification')return {ready:!challengeActive};
     if(op==='arm'){if(armedTokens.size)return {error:'download_observer_busy'};armedTokens.add(args.token);}
-    if(op==='cleanup')armedTokens.delete(args.token);
+    if(op==='cleanup'){await onCleanup?.();armedTokens.delete(args.token);}
     if(op==='export' && domError)return {error:domError};
     if(op==='dialog')return {ready:dialogOpen,limit:batchLimit};
     if(op==='verifyCustom')return {verified:true,fields:customFields};
@@ -312,6 +312,26 @@ test('WoS Export expiry cancels native save but retains ownership until actual t
   assert.equal(f.item.cancelled,true);assert.equal(settled,false);
   f.settle();await rejected;
   assert.equal(f.browser.partition.listenerCount('will-download'),1);
+});
+
+test('WoS Export preserves a verified download while its observer is still cleaning up',async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:1000});
+  const {promise:cleaning,resolve:cleanupStarted}=Promise.withResolvers();
+  const {promise:release,resolve:finishCleanup}=Promise.withResolvers();
+  const f=fixture(t,{hold:true,onCleanup:()=>{cleanupStarted();return release;}});
+  let settled=false;
+  const pending=f.run().finally(()=>{settled=true;});
+  await f.ready;
+  await new Promise(setImmediate);
+  t.mock.timers.setTime(600500);f.settle();
+  await cleaning;
+  try {
+    t.mock.timers.tick(1000);await new Promise(setImmediate);
+    assert.equal(settled,false);assert.equal(f.armedTokens.size,1);
+  } finally {finishCleanup();}
+  const result=await pending;
+  assert.equal(result.filename,f.filename);assert.equal(result.page_id,71);
+  assert.equal(f.armedTokens.size,0);
 });
 
 for(const dialogInitiallyClosed of [false,true])test(`WoS export retains the native results Document through known overlay routing (${dialogInitiallyClosed?'reopened':'already open'})`,async t=>{

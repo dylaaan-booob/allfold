@@ -34,10 +34,10 @@ Cancellation and joins occur outside configuration admission, and cleanup releas
 only its captured reservation. Global reservations also protect Workspace/Logs
 controls; scoped access replacement leaves unrelated Service users independent.
 
-The task scheduler counts executing tasks, while this native ledger counts
-physical WebContents and reservations. These are independent bounds. Shared
-Python admission creates no pages or registry-private page pool, and never
-removes the native limits below.
+The [task schedulers](collection-runtime.md#queueing-and-execution-deadlines)
+count executing tasks. The native ledger counts physical WebContents and
+reservations. Network connections are a separate resource. Shared Python
+admission creates no pages or registry-private page pool.
 
 | Resource | Ownership and counting | End of use |
 | --- | --- | --- |
@@ -66,6 +66,14 @@ queued admission; failure before WebContents exists returns its unused reservati
 Failed adoption of an already created native WebContents retains the slot and task
 cleanup until that contents is actually destroyed. Background
 pages retain a nonzero viewport and do not select, present or focus Browser.
+
+For standalone operations that need a page, the default 600-second execution
+budget starts after the first reservation or necessary page claim succeeds and
+cancellation is checked. An explicit caller deadline still applies during that
+first wait. A page request inside an already running Collection, Download or
+other operation uses the remaining parent deadline. Later reservations, page
+borrows and recovery inside a running operation share its established deadline.
+The separate page-load protection starts with the load it protects.
 
 Prepare reserves capacity for its entry and possible native popups. Portal flows
 also use their own detail page. Resource acquisition finishes before entry jitter.

@@ -2,11 +2,13 @@
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from threading import Event, Thread
+from types import SimpleNamespace
 import time
 import sqlite3
 
 import pytest
 
+from allfold.application import collection_runtime, dynamic_dispatch
 from allfold.application.collection_runtime import BranchSpec, WorkspaceRegistry
 from allfold.application.task_clients import IndependentClientFactory
 from allfold.application.browser_runtime import BrowserTaskLock
@@ -264,6 +266,7 @@ def test_failure_retains_incremental_results_and_occupancy_until_cleanup_then_re
         paper = retried.future.result(3)
         assert paper.collection_status == 'completed'
         assert paper.collection.attempt == 2
+        assert retried.caller_deadline is None and retried.deadline > task.deadline
         assert paper.metadata.abstract == 'Kept after failure'
         assert paper.metadata.ordinary_dates == ('2026-11-13',)
     finally:
@@ -314,13 +317,55 @@ def test_queued_cancel_and_expiry_never_create_clients_or_native_pages(tmp_path)
         assert entered.wait(2)
         cancelled = submit(registry, 'cancelled', [BranchSpec('late', lambda _: pytest.fail('cancelled started'))])
         expired = submit(registry, 'expired', [BranchSpec('late', lambda _: pytest.fail('expired started'))],
-                         deadline=time.monotonic() + .03)
+                         caller_deadline=time.monotonic() + .03)
         assert registry.cancel_paper(cancelled.paper_id, cancelled.workspace_id)
-        assert cancelled.future.result(2).collection_status == 'cancelled'
-        assert expired.future.result(2).collection_status == 'cancelled'
+        cancelled_collection = cancelled.future.result(2).collection
+        expired_collection = expired.future.result(2).collection
+        assert (cancelled_collection.status, cancelled_collection.reason) == ('cancelled', 'cancelled')
+        assert (expired_collection.status, expired_collection.reason) == ('cancelled', 'expired')
         assert not first.future.done()
         release.set()
         assert first.future.result(3).collection_status == 'completed'
+    finally:
+        release.set()
+        registry.shutdown()
+        registry.join()
+
+
+def test_queued_collection_starts_one_budget_after_claiming_execution(tmp_path, monkeypatch):
+    now = [time.monotonic()]
+    clock = SimpleNamespace(monotonic=lambda: now[0], time=time.time)
+    monkeypatch.setattr(collection_runtime, 'time', clock)
+    monkeypatch.setattr(dynamic_dispatch, 'time', clock)
+    registry = WorkspaceRegistry(workspace(tmp_path), factory=IndependentClientFactory(tmp_path / 'config.yaml'),
+        limit=1, group_limit=1)
+    entered, release = Event(), Event()
+    observed = []
+
+    def hold(_):
+        entered.set()
+        assert release.wait(3)
+
+    def document(context):
+        observed.append(context.deadline - now[0])
+        now[0] += 90
+
+    def api(context):
+        observed.append(context.deadline - now[0])
+
+    try:
+        first = submit(registry, 'holds-slot', [BranchSpec('held', hold)])
+        assert entered.wait(2)
+        plan = [BranchSpec('document', document), BranchSpec('api', api)]
+        waiting = submit(registry, 'queued', plan)
+        now[0] += 601
+        assert submit(registry, 'queued', plan) is waiting
+        assert waiting.deadline is None
+        assert not waiting.future.done()
+        assert not first.future.done()
+        release.set()
+        assert waiting.future.result(3).collection_status == 'completed'
+        assert observed == [600, 510]
     finally:
         release.set()
         registry.shutdown()
@@ -625,21 +670,30 @@ def test_service_change_refuses_completed_branch_with_unconfirmed_native_release
             host.join()
 
 
-def test_parent_deadline_cancels_exact_native_task_but_waits_actual_request_terminal(tmp_path):
+@pytest.mark.parametrize('caller_capped', [False, True])
+def test_parent_deadline_cancels_exact_native_task_but_waits_actual_request_terminal(tmp_path, monkeypatch, caller_capped):
     path = workspace(tmp_path)
     bridge, lock = NativeBridge(), BrowserTaskLock()
     registry = WorkspaceRegistry(path, factory=IndependentClientFactory(tmp_path / 'config.yaml'),
         bridge=bridge, browser_lock=lock, authority_capture=lambda service_id, providers: Authority(service_id))
     protected = []
+    observed_deadlines = []
 
     def collect(context):
+        observed_deadlines.append(context.deadline)
         protected.append(context.execute_native('controlled-probe', {}))
 
     join_finished = Event()
+    caller_deadline = time.monotonic() + .3 if caller_capped else None
+    if not caller_capped:
+        monkeypatch.setattr(collection_runtime, '_EXECUTION_SECONDS', .3)
     try:
         task = submit(registry, 'native', [BranchSpec('native', collect)],
-                      service_id='a', deadline=time.monotonic() + .15)
+                      service_id='a', caller_deadline=caller_deadline)
         assert bridge.started.wait(2)
+        assert observed_deadlines == [task.deadline]
+        if caller_capped:
+            assert task.deadline == caller_deadline
         assert protected[0].cancel() is False
         assert bridge.cancelled.wait(2)
         assert task.cancel_event.is_set()
@@ -654,7 +708,8 @@ def test_parent_deadline_cancels_exact_native_task_but_waits_actual_request_term
         bridge.operation.set_result({'ok': True})
         waiter.join(3)
         assert join_finished.is_set()
-        assert task.future.result(3).collection_status == 'cancelled'
+        settled = task.future.result(3).collection
+        assert (settled.status, settled.reason) == ('cancelled', 'expired')
         assert all(workflow == task.workflow_id and native_task == task.task_id
                    for _, workflow, native_task in bridge.identities)
         assert not lock.owners

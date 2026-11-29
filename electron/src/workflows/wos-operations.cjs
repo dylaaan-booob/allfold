@@ -127,20 +127,21 @@ async function configureCustom(run) {
   return run('dialog');
 }
 async function wosQuery(browser,data,{signal,progress}) {
-  return withTaskDeadline(signal,'wos_dom',(bounded,deadline)=>
-    wosQueryWithinDeadline(browser,data,{signal:bounded,progress},deadline));
+  return withTaskDeadline(signal,'wos_dom',budget=>wosQueryWithinBudget(browser,data,budget,progress),data.deadline_ms);
 }
-async function wosQueryWithinDeadline(browser,data,{signal,progress},deadline) {
-  const tab=await browser.resumeServiceStep(data,{signal,deadline,closeBlockedPage:true,
+async function wosQueryWithinBudget(browser,data,budget,progress) {
+  const {signal}=budget;
+  const tab=await browser.resumeServiceStep(data,{signal,get deadline(){return budget.deadline;},closeBlockedPage:true,
     onWaiting:()=>progress({waiting_for_user:true})},async()=>{
     let page=browser.serviceContext(data)?.tab;
+    if(page)browser.associatePage(page,{role:'wos-query'});
+    else await browser.reserveTaskPages(3,budget);
+    const deadline=budget.startExecution();
     const onWaiting=()=>progress({waiting_for_user:true});
     if(page) {
-      browser.associatePage(page,{role:'wos-query'});
       browser.beginPageLoad(page,signal,deadline);
       await browser.waitForServiceTarget(data,{tab:page,signal,deadline,onWaiting});
     } else {
-      await browser.reserveTaskPages(3,{signal,deadline});
       page=await newTaskPage(browser,signal,{role:'wos-query',managed:true,deadline});
     }
     if(page.view.webContents.getURL()!==ADVANCED_SEARCH)
@@ -159,6 +160,7 @@ async function wosQueryWithinDeadline(browser,data,{signal,progress},deadline) {
     }
     return page;
   });
+  const {deadline}=budget;
   tab.wosWorkflowId=browser.operation?.association.workflow_id;
   progress({waiting_for_user:false});
   const run=querySteps(browser,data,tab,{signal,deadline,progress});
@@ -248,9 +250,10 @@ async function recoverExportResults(browser,data,tab,{signal,deadline,progress},
   });
 }
 async function wosExport(browser,data,{signal,progress}) {
-  return withTaskDeadline(signal,'wos_download',(bounded,deadline)=>wosExportWithinDeadline(browser,data,{signal:bounded,progress},deadline));
+  return withTaskDeadline(signal,'wos_download',budget=>wosExportWithinBudget(browser,data,budget,progress),data.deadline_ms);
 }
-async function wosExportWithinDeadline(browser,data,{signal,progress},deadline) {
+async function wosExportWithinBudget(browser,data,budget,progress) {
+  const {signal}=budget;
   let tab=taskPage(browser,data,signal);
   if(browser.sessionEvents.downloadSourceUnsafe(tab.view.webContents))throw new BrowserFailure('wos_download','download_not_attributable');
   let doc=tab.wosDocument;
@@ -268,6 +271,7 @@ async function wosExportWithinDeadline(browser,data,{signal,progress},deadline) 
     if(current===root)break;
   }
   if(fs.existsSync(filename))throw Error('export_already_exists');
+  const deadline=budget.startExecution();
   const prepareExport=async()=>{
     while(tab.view.webContents.isLoadingMainFrame())await waitFor(()=>pause(signal),signal,deadline);
     checkCanceled(signal);
@@ -352,6 +356,7 @@ async function wosExportWithinDeadline(browser,data,{signal,progress},deadline) 
     if(!browser.documentCurrent(doc))doc=await refreshResultsBinding(browser,tab,doc,{signal,deadline});
     const observed=await step(browser,tab,'links',{token},signal,progress,10000,deadline);
     if(!item.getURLChain().some(url=>observed.urls.includes(url)))throw new BrowserFailure('wos_download','download_not_attributable');
+    budget.confirmResult();
     return {filename,page_id:tab.id};
   } finally {
     clearTimeout(timer);signal.removeEventListener('abort',cancel);

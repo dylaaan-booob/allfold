@@ -2,12 +2,14 @@
 import threading
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import replace
+from types import SimpleNamespace
 import time
 import shutil
 
 import httpx
 import pytest
 
+from allfold.application import collection_runtime, dynamic_dispatch, pdf_discovery
 from allfold.application.collection_runtime import BranchSpec
 from allfold.application.pdf_discovery import submit_pdf_discovery
 from allfold.application.task_clients import IndependentClientFactory
@@ -453,9 +455,13 @@ def test_scoped_maintenance_sees_api_only_reservation_and_waits_outside_write_lo
         response.set(); transport.finish.set(); host.shutdown(); host.join()
 
 
-def test_provider_maintenance_revokes_optional_key_of_queued_discovery(tmp_path):
+def test_queued_discovery_survives_execution_budget_and_optional_provider_change(tmp_path, monkeypatch):
     entered, finish = [threading.Event(), threading.Event()], threading.Event()
     requests = []
+    now = [time.monotonic()]
+    clock = SimpleNamespace(monotonic=lambda: now[0], time=time.time)
+    for module in (collection_runtime, dynamic_dispatch, pdf_discovery):
+        monkeypatch.setattr(module, 'time', clock)
     def handler(request):
         requests.append(str(request.url))
         return httpx.Response(404)
@@ -477,6 +483,7 @@ def test_provider_maintenance_revokes_optional_key_of_queued_discovery(tmp_path)
         assert not task.future.done() and requests == []
         assert all(not other.future.done() and not other.cancel_event.is_set() for other in others)
         host.finish_change(change)
+        now[0] += 601
         finish.set()
         result = task.future.result(3)
         assert result.status == 'exhausted' and ('P5', 'OPENALEX', 'provider-unavailable') in result.diagnostics
