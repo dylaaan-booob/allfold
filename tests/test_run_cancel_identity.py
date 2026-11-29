@@ -9,27 +9,39 @@ from electron_test_helpers import OfflineBridge
 from safety_config_helpers import current_mapping_document
 
 
+def test_retired_wos_routes_are_unavailable(tmp_path):
+    path, _, _, _ = current_mapping_document(tmp_path)
+    app = create_app(path, electron_bridge=OfflineBridge())
+    with TestClient(app, base_url='http://localhost') as client:
+        csrf = {'csrf_token': app.state.csrf_token}
+        assert client.get('/api/ui-next/run-wos').status_code == 404
+        assert client.post('/api/ui-next/run-wos', json=csrf).status_code == 404
+        assert client.post('/api/ui-next/run-wos/cancel', json={**csrf, 'task_id': 'old'}).status_code == 404
+
+
 def test_old_cancel_cannot_cancel_replacement_run_or_retarget_wos(tmp_path, monkeypatch):
     path, _, _, _ = current_mapping_document(tmp_path)
+    path.write_text(path.read_text() + '\nenabled_providers: [wos]\n')
     entered, release = threading.Event(), threading.Event()
     signals = []
     def isolated_run(*args, **kwargs):
         signals.append(kwargs['cancel_event'])
         entered.set()
         assert release.wait(3)
-    monkeypatch.setattr('allfold.application.coordinators.run_coordinator.run_monitor', isolated_run)
-    coordinator = RunCoordinator(path)
+    monkeypatch.setattr('allfold.application.coordinators.run_coordinator.run_integrated', isolated_run)
     forwarded, continue_cancel = threading.Event(), threading.Event()
     class NativeStage:
-        running = True
-        task = None
         execute_stage = None
+        def activity(self, task_id):
+            return False, False
+        def take_observations(self, task_id):
+            return None, None
         def cancel(self, task_id):
             forwarded.set()
             assert continue_cancel.wait(3)
             self.cancelled = task_id
     stage = NativeStage()
-    coordinator.wos_stage = stage
+    coordinator = RunCoordinator(path, wos_stage=stage)
     coordinator.start()
     assert entered.wait(2)
     first = coordinator.snapshot().task_id
@@ -62,7 +74,7 @@ def test_public_run_cancel_requires_captured_task_id(tmp_path, monkeypatch):
     def isolated_run(*args, **kwargs):
         entered.set()
         assert release.wait(3)
-    monkeypatch.setattr('allfold.application.coordinators.run_coordinator.run_monitor', isolated_run)
+    monkeypatch.setattr('allfold.application.coordinators.run_coordinator.run_integrated', isolated_run)
     app = create_app(path, electron_bridge=OfflineBridge())
     with TestClient(app, base_url='http://localhost') as client:
         csrf = {'csrf_token': app.state.csrf_token}
@@ -70,16 +82,21 @@ def test_public_run_cancel_requires_captured_task_id(tmp_path, monkeypatch):
         assert entered.wait(2)
         try:
             assert client.post('/api/ui-next/run/cancel', json=csrf).status_code == 422
+            assert client.post('/api/ui-next/run/cancel', json={'csrf_token': 'wrong',
+                'task_id': started['snapshot']['task_id']}).status_code == 403
             assert client.post('/api/ui-next/run/cancel', json={**csrf, 'task_id': 'old'}).status_code == 409
             assert client.post('/api/ui-next/run/cancel', json={**csrf, 'task_id': started['snapshot']['task_id']}).json()['accepted']
         finally:
             release.set()
+        app.state.run_coordinator.join()
+        assert client.post('/api/ui-next/run/cancel',
+            json={**csrf, 'task_id': started['snapshot']['task_id']}).status_code == 409
 
 
 def test_shutdown_stops_new_run_admission(tmp_path, monkeypatch):
     path, _, _, _ = current_mapping_document(tmp_path)
     dispatched = []
-    monkeypatch.setattr('allfold.application.coordinators.run_coordinator.run_monitor',
+    monkeypatch.setattr('allfold.application.coordinators.run_coordinator.run_integrated',
         lambda *args, **kwargs: dispatched.append(True))
     coordinator = RunCoordinator(path)
     coordinator.shutdown()

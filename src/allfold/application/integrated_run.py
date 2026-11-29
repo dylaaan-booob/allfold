@@ -211,7 +211,7 @@ def run_integrated(config_path, *, loaded_config=None, workspace_snapshot=None, 
                    workspace_tasks=None, collection_service=None):
     from allfold.application.run_commit import capture_run_workspace, commit_run_workspace
     from allfold.application.monitor import RunResult, RunOutcome, MonitorIssue, MonitorIssueSeverity, MonitorIssueComponent
-    from allfold.application.run_state import RunProvider, RunFacts, RunIssueFact, LastRunSnapshot, RecordedRunOutcome, INTEGRATED_RUN_SCHEMA_VERSION, LastRunSnapshotWriteError, write_last_run_snapshot
+    from allfold.application.run_state import RunFacts, RunIssueFact, LastRunSnapshot, RecordedRunOutcome, INTEGRATED_RUN_SCHEMA_VERSION, LastRunSnapshotWriteError, write_last_run_snapshot
     from allfold.application.provider_lookup import (
         LookupSettlement, bind_records, provider_client,
     )
@@ -305,11 +305,18 @@ def run_integrated(config_path, *, loaded_config=None, workspace_snapshot=None, 
                 result = wos_stage(snapshot,cancel_event=cancel,workflow_id=workflow_id,
                     progress_callback=progress_callback,records_callback=work.submit)
                 work.submit(result.records)
-                return result
             except Exception as error:
                 source=SourceScope('journal','Web of Science')
-                return IntegratedDiscovery((),(DiscoveryResult('wos',source,'cancelled' if cancel.is_set() else 'failed',
-                    limitations=(str(error),)),),'cancelled' if cancel.is_set() else 'failed')
+                status = 'cancelled' if cancel.is_set() else 'failed'
+                result = IntegratedDiscovery((), (DiscoveryResult('wos', source, status,
+                    limitations=(str(error),)),), status)
+            if progress_callback:
+                count = len(result.records)
+                status = 'cancelled' if cancel.is_set() else result.status
+                progress_callback(ProgressEvent(activity=ActivityUpdate(kind=ActivityKind.WORKING,
+                    operation='wos', source='wos', label=f'WoS journal discovery: {status}',
+                    current=count, total=count, unit='work')))
+            return result
         with ThreadPoolExecutor(max_workers=3,thread_name_prefix='integrated-run') as pool:
             locating = pool.submit(work.run)
             browser_future = pool.submit(native) if 'wos' in config.enabled_providers else None
@@ -384,7 +391,7 @@ def run_integrated(config_path, *, loaded_config=None, workspace_snapshot=None, 
                 details={**discovery.details,**({'provider_totals':provider_totals} if provider_totals is not None else {}),
                     'discovery_status':'cancelled' if cancel.is_set() else discovery.status,
                     'paper_ids':list(paper_ids),'provider_runs':[r.fact() for r in discovery.providers]})
-            return RunResult(provider=RunProvider.INTEGRATED,resolved_date_range=dates,
+            return RunResult(resolved_date_range=dates,
                 warnings=warnings,errors=errors,outcome=outcome,facts=facts)
         if cancel.is_set():
             return result()
@@ -569,7 +576,7 @@ def run_integrated(config_path, *, loaded_config=None, workspace_snapshot=None, 
             try:
                 with registry.paper_gate(), commit_run_workspace(snapshot,cancel_event=cancel) as lock:
                     write_last_run_snapshot(config.output_dir,LastRunSnapshot(schema_version=INTEGRATED_RUN_SCHEMA_VERSION,resolved_date_range=dates,
-                        outcome=RecordedRunOutcome(final.outcome.value),provider=RunProvider.INTEGRATED,facts=final.facts),operation_lock=lock)
+                        outcome=RecordedRunOutcome(final.outcome.value),facts=final.facts),operation_lock=lock)
             except LastRunSnapshotWriteError as error:
                 issues.append(MonitorIssue(MonitorIssueSeverity.WARNING,MonitorIssueComponent.SNAPSHOT,
                     'snapshot_write',f'Latest Run result could not be saved: {error}'))

@@ -79,7 +79,7 @@ def test_ordinary_run_defers_autosave_until_worker_settles(tmp_path, monkeypatch
         entered.set()
         assert release.wait(5)
         return None
-    monkeypatch.setattr(run_module, 'run_monitor', isolated_run)
+    monkeypatch.setattr(run_module, 'run_integrated', isolated_run)
     config, _, _, _ = current_mapping_document(tmp_path)
     app = create_app(config, electron_bridge=OfflineBridge())
     with TestClient(app, base_url='http://localhost') as client:

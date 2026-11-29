@@ -212,8 +212,9 @@ generic missing-field workflow.
 
 ## Local task cancellation and configuration writes
 
-The loopback `POST /api/ui-next/run/cancel` and legacy
-`POST /api/ui-next/run-wos/cancel` require CSRF plus a nonempty captured `task_id`.
+The loopback `GET /api/ui-next/run` reads the current Run state.
+`POST /api/ui-next/run` starts the configured Discovery selection and requires
+CSRF. `POST /api/ui-next/run/cancel` requires CSRF and a nonempty captured `task_id`.
 Missing identity is a validation error; a stale/nonrunning identity returns 409
 with `accepted: false`. The coordinator compares and sets cancellation under one
 lock and forwards the captured same ID to WoS after releasing it. Shutdown has its
@@ -222,15 +223,16 @@ Login and Covers continue to require their captured workflow/request identities.
 
 Ordinary settings autosave preserves revision checks and retained drafts. An
 independent Browser owner no longer blocks unrelated patches. Foreground
-Run/WoS snapshot writers and conflicting controls return `TASK_ACTIVE`.
+Run snapshot writers and conflicting controls return `TASK_ACTIVE`.
 Background collection permits unrelated ordinary input edits.
 An accepted registry-only access change reserves its affected scope, revokes old
 attempt authority and drains those captured tasks outside configuration locks
 before revalidating and saving; unrelated tasks continue. Saved access edits close affected native targets under scoped admission. The
 HTTP worker awaits cleanup outside configuration and SQLite locks.
 Authenticated `access_pages_closed` notifications retire exact Page handles.
-`release_workflow_pages` releases only the captured WoS workflow's results loan
-before Python releases its owner.
+`release_workflow_pages` confirms release of the captured WoS results loan
+before Python releases its owner. A missing release confirmation uses the
+existing disconnect drain.
 
 ## Browser resource configuration and native maintenance
 
@@ -243,8 +245,10 @@ preserve the existing saved values and draft/conflict behavior.
 Authenticated native `invalidate_access` takes a scope and affected Service UUIDs
 after their uses drain. `release_workflow_pages` takes the exact workflow/task
 identity. `POST /api/browser/session/reset` requires CSRF and explicit confirmation
-for the fixed business Session. It reserves admission through native cleanup
-and returns after the site-data APIs finish. [Browser pages](browser-pages.md)
+for the fixed business Session. For a current Run that selected WoS, it cancels
+the captured task and waits for its native stage and parent to settle. It
+reserves Browser admission through cleanup and returns after the site-data APIs
+finish. Active API-only Runs can continue. [Browser pages](browser-pages.md)
 
 ## Workspace collection and explicit Paper operations
 

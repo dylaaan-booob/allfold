@@ -179,7 +179,6 @@ def test_logs_reset_and_run_start_finish_without_a_diagnostic_lock_deadlock(tmp_
         from fastapi.testclient import TestClient
         from allfold.web.app import create_app
         import allfold.application.coordinators.run_coordinator as runs
-        from allfold.application.run_state import RunProvider
         from electron_test_helpers import OfflineBridge
 
         root = Path(sys.argv[1])
@@ -209,13 +208,13 @@ def test_logs_reset_and_run_start_finish_without_a_diagnostic_lock_deadlock(tmp_
             assert monitor_release.wait(3), 'Run was not released'
 
         runs.observe = held_begin
-        runs.run_monitor = monitor
+        runs.run_integrated = monitor
         coordinator.snapshot = checked_snapshot
         with TestClient(app, base_url='http://localhost') as client:
             preview = client.get('/api/ui-next/settings/reset-preview?scope=logs').json()
             results = {}
             def start():
-                results['start'] = coordinator.start(RunProvider.INTEGRATED).outcome.value
+                results['start'] = coordinator.start().outcome.value
             def reset():
                 response = client.post('/settings/logs-reset', data={
                     'csrf_token': app.state.csrf_token, 'reset_token': preview['reset_token']})

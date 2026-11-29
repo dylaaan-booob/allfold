@@ -78,7 +78,7 @@ function journalRow(journal,id) {
     ${journal.identifiers.length?`<details data-result-detail="${esc(id)}"><summary>ISSN / eISSN</summary><ul>${journal.identifiers.map(item=>`<li><span>${esc(item.issn)} · ${esc(label(item.status))}${item.records===null?'':` · ${count(item.records)} records`}${item.source_id?` · ${esc(item.source_id)}`:''}</span>${item.message?`<p>${esc(item.message)}</p>`:''}</li>`).join('')}</ul></details>`:''}</li>`;
 }
 
-export function renderRunResult(result,{compact=false,id='' }={}) {
+export function renderRunResult(result) {
   if(!result || result.availability==='not_found')return '<p class="s-help">尚无已保存的运行结果。</p>';
   if(result.availability==='unsupported')return '<p class="s-help">旧版运行记录，请重新运行生成结果。</p>';
   if(result.availability==='invalid')return `<p class="s-field-error">无法读取最近结果：${esc(result.error)}</p>`;
@@ -88,20 +88,19 @@ export function renderRunResult(result,{compact=false,id='' }={}) {
     <p class="s-help s-run-timing"><span>${esc(finished)}</span>${dates?`<span class="s-run-date-range"><span>${esc(dates.from_date)}</span><span>至 ${esc(dates.to_date)}</span></span>`:''}</p>`;
   const messages=resultMessages(result);
   const impact=messages.length?`<ul class="s-run-impact">${messages.map(message=>`<li>${esc(message)}</li>`).join('')}</ul>`:'';
-  if(compact && result.provider!=='integrated')return header+impact;
   const problems=result.journals.filter(journalProblem),normal=result.journals.filter(j=>!journalProblem(j));
   const coverage=result.journals.length?`<div class="s-run-coverage"><h4>Journal Coverage</h4><p class="s-help">${esc(label(result.coverage_status))}</p>
-    <ul class="s-run-journals">${problems.map(j=>journalRow(j,`${id}:journal:${j.key}`)).join('')}</ul>
-    ${normal.length?`<details data-result-detail="${esc(id)}:normal"><summary>${normal.some(j=>j.status==='unknown')?'其他期刊证据':'正常覆盖 / 当前范围无记录'} (${normal.length})</summary><ul class="s-run-journals">${normal.map(j=>journalRow(j,`${id}:journal:${j.key}`)).join('')}</ul></details>`:''}</div>`:'';
+    <ul class="s-run-journals">${problems.map(j=>journalRow(j,`journal:${j.key}`)).join('')}</ul>
+    ${normal.length?`<details data-result-detail="normal-journals"><summary>${normal.some(j=>j.status==='unknown')?'其他期刊证据':'正常覆盖 / 当前范围无记录'} (${normal.length})</summary><ul class="s-run-journals">${normal.map(j=>journalRow(j,`journal:${j.key}`)).join('')}</ul></details>`:''}</div>`:'';
   const details=result.details,stats={...result.statistics};
   if('search_total' in details)stats.search_total=details.search_total;
   const batches=(details.batches || []).map(batch=>`<li>Export ${count(batch.first)}–${count(batch.last)} · Expected ${count(batch.expected)} / Exported ${count(batch.exported)} / Eligible ${count(batch.eligible)} · ${batch.complete?'完整':'不完整'}${batch.issues?.length?`<p>${batch.issues.map(message=>esc(wosDiagnostic(message))).join(' · ')}</p>`:''}</li>`).join('');
   const warnings=(details.date_warnings || []).map(item=>({...item,reasons:(item.reasons || []).filter(reason=>!['EA_fallback','year_only'].includes(reason))}))
     .filter(item=>item.reasons.length).map(item=>`<li>Record ${count(item.record_number)} · ${esc(item.doi || item.ut || '')} · ${item.reasons.map(reason=>esc(label(reason))).join(' · ')}</li>`).join('');
-  const issues=result.issues.filter(i=>i.category!=='exclusion').map(issue=>`<li><strong>${esc(label(issue.category))}</strong> · ${esc(result.provider==='wos'?wosDiagnostic(issue.message):issue.message)}${issue.issn?` · ${esc(issue.issn)}`:''}</li>`).join('');
+  const issues=result.issues.filter(i=>i.category!=='exclusion').map(issue=>`<li><strong>${esc(label(issue.category))}</strong> · ${esc(issue.message)}${issue.issn?` · ${esc(issue.issn)}`:''}</li>`).join('');
   const providerRuns=(details.provider_runs || []).map(run=>`<li><strong>${esc(run.provider)} · ${esc(run.source)}</strong> · ${esc(label(run.status))} · ${count(run.candidates)} candidates / ${count(run.retained)} retained · ${count(run.created)} new / ${count(run.existing)} existing${run.limitations?.length?`<p>${run.limitations.map(esc).join(' · ')}</p>`:''}</li>`).join('');
-  const phases=result.provider==='integrated'?`<p class="s-run-phases">Discovery · ${esc(label(details.discovery_status || 'unknown'))} / Paper collection · 已登记后独立执行</p>`:'';
-  return header+impact+phases+coverage+`<details class="s-run-provider-details" data-result-detail="${esc(id)}:provider"><summary>Provider Details</summary>${metrics(stats,['integrated_candidates','integrated_deduplicated','returned_records','eligible_records','search_total','conflicts'])}
+  const phases=`<p class="s-run-phases">Discovery · ${esc(label(details.discovery_status || 'unknown'))} / Paper collection · 已登记后独立执行</p>`;
+  return header+impact+phases+coverage+`<details class="s-run-provider-details" data-result-detail="provider-details"><summary>Provider Details</summary>${metrics(stats,['integrated_candidates','integrated_deduplicated','returned_records','eligible_records','search_total','conflicts'])}
     ${providerRuns?`<ul>${providerRuns}</ul>`:''}
     ${metricSection('正常排除',details.skipped)}
     ${metricSection('记录诊断',details.exclusions)}

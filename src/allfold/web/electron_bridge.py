@@ -91,6 +91,11 @@ class ElectronBridge:
     def connected(self) -> bool:
         return self._socket is not None and not self.closing
 
+    @property
+    def can_settle_resources(self) -> bool:
+        """The current socket still carries cleanup during orderly shutdown."""
+        return self._socket is not None
+
     async def _send(self, socket: WebSocket, message: dict) -> None:
         async with self._send_lock:
             await socket.send_json(message)
@@ -201,6 +206,10 @@ class ElectronBridge:
                     # the completed native Future and its Paper occupied.
                     if pending.action not in _PAPER_ACTIONS:
                         self._observe_result(pending, data)
+                    if pending.action == 'release_workflow_pages' and type(data.get('released')) is not bool:
+                        # Keep the captured Future pending for the existing
+                        # disconnect drain when Main cannot confirm loan release.
+                        raise ValueError("WoS page release was not confirmed")
                     pending.stop_callbacks()
                     pending.result.set_result(data)
                 else:

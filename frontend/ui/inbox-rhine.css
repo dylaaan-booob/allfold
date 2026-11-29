@@ -118,7 +118,7 @@
   .s-help,.s-field-error,.s-message,.s-empty,.s-cover-status,.s-diagnostic p,
   .s-diagnostic-summary,.s-preview-summary,#s-dialog-title,#s-dialog-body p,
   #s-dialog-body li,
-  .s-run-operation strong,.s-run-operation p,.s-run-record h3,.s-run-record p,
+  .s-run-operation strong,.s-run-operation p,.s-run-record p,
   .s-run-impact li,.s-run-journals>li>strong,.s-run-journals>li>span){font-family:var(--font-reading)}
 /* The first two Journal context values are ISSN/eISSN, not reading copy. */
 #configuration-workspace #s-journal-detail dl>div:nth-child(n+3)>dd{font-family:var(--font-reading)}

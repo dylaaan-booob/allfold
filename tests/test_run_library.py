@@ -138,9 +138,8 @@ def test_library_open_failure_releases_run_admission_and_valid_retry_works(tmp_p
     with PaperRepository.create(workspace):
         pass
     def isolated_run(config_path, **kwargs):
-        kwargs.pop('provider')
         return production_run(config_path, client_factory=client_for(()), lookup_factory=EmptyLookup, **kwargs)
-    monkeypatch.setattr('allfold.application.coordinators.run_coordinator.run_monitor', isolated_run)
+    monkeypatch.setattr('allfold.application.coordinators.run_coordinator.run_integrated', isolated_run)
     assert coordinator.start().outcome is StartOutcome.STARTED
     coordinator.join()
     assert not slot.locked() and coordinator.snapshot().unexpected_error is None

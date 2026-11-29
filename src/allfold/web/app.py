@@ -55,8 +55,8 @@ from allfold.application.coordinators.journal_covers import JournalCoverSearch
 from allfold.providers.openalex import OpenAlexError
 from allfold.persistence.safe_write import CompareReadError
 from allfold.persistence.safe_write import ContentChangedError, WorkspaceOperationLock, TextWriteCommittedError
-from allfold.application.coordinators.wos_coordinator import WoSCoordinator
 from allfold.application.coordinators.run_coordinator import CoordinatorStatus, RunCoordinator
+from allfold.application.wos_discovery import WoSDiscoveryStage
 from allfold.web.settings_api import install_settings_api, settings_response, settings_error
 from allfold.web.settings_form import (
     SettingsFormValues,
@@ -236,7 +236,6 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
     run_slot = threading.Lock()
     app.state.run_slot = run_slot
     pacing = new_provider_pacing()
-    app.state.run_coordinator = RunCoordinator(resolved_config_path, run_slot=run_slot, diagnostics=app.state.diagnostics, pacing_state=pacing)
     app.state.journal_cover_search = JournalCoverSearch(electron_bridge, app.state.browser_task_lock,
         diagnostics=app.state.diagnostics, settings_lock=app.state.settings_write_lock)
     app.state.login = LoginCoordinator(electron_bridge, app.state.browser_task_lock, diagnostics=app.state.diagnostics)
@@ -251,8 +250,10 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
     from allfold.application.local_body import LocalBodyService
     app.state.local_body = LocalBodyService(app.state.workspace_tasks)
     app.state.body_downloads = BodyDownloadService(app.state.workspace_tasks, local_body=app.state.local_body)
-    app.state.run_coordinator.workspace_tasks = app.state.workspace_tasks
-    app.state.run_coordinator.collection_service = app.state.collection_service
+    app.state.run_coordinator = RunCoordinator(resolved_config_path, run_slot=run_slot,
+        diagnostics=app.state.diagnostics, pacing_state=pacing,
+        workspace_tasks=app.state.workspace_tasks, collection_service=app.state.collection_service,
+        wos_stage=WoSDiscoveryStage(app.state.login, bridge=electron_bridge, browser_lock=app.state.browser_task_lock))
     electron_bridge.access_pages_closed = app.state.login.invalidate_pages
     def page_limits():
         from allfold.config import WorkflowConfig
@@ -263,9 +264,6 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
         return {'global_limit': workflow.managed_page_global_limit,
                 'service_limit': workflow.managed_page_service_limit}
     electron_bridge.page_limits = page_limits
-    app.state.wos_coordinator = WoSCoordinator(resolved_config_path, app.state.login, run_slot,
-        bridge=electron_bridge, browser_lock=app.state.browser_task_lock, diagnostics=app.state.diagnostics)
-    app.state.run_coordinator.wos_stage = app.state.wos_coordinator
     app.state.reset_confirmation = None
     app.state.reset_lock = threading.Lock()
     admission_lock = app.state.settings_write_lock
@@ -311,6 +309,7 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
         if not _csrf_valid(body.csrf_token, csrf_token):
             return settings_error("Invalid or missing CSRF token.", 403)
         control = change = None
+        run = app.state.run_coordinator
         try:
             with admission_lock:
                 if not electron_bridge.connected:
@@ -319,12 +318,16 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
                 if control is None:
                     raise ValueError('Another Browser control is active')
                 change = app.state.workspace_tasks.begin_change(browser=True)
+                browser_run = run.prepare_browser_reset()
+            if browser_run is not None:
+                task_id, worker = browser_run
+                run.cancel(task_id)
             app.state.login.shutdown()
-            app.state.wos_coordinator.shutdown()
             app.state.journal_cover_search.shutdown()
             app.state.workspace_tasks.drain_change(change)
             app.state.login.join()
-            app.state.wos_coordinator.join()
+            if browser_run is not None:
+                worker.join()
             app.state.journal_cover_search.join()
             result = electron_bridge.execute('browser_session_reset', {}).result()
             if result.get('ok') is not True:
@@ -434,7 +437,7 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
                     raise ResetRefused('Reset confirmation is stale or already used. Reload Settings.')
                 if app.state.workspace_tasks.changing:
                     raise ResetRefused('Workspace maintenance is already in progress.')
-                if app.state.run_coordinator.snapshot().status is CoordinatorStatus.RUNNING or app.state.wos_coordinator.running:
+                if app.state.run_coordinator.snapshot().status is CoordinatorStatus.RUNNING:
                     raise ResetRefused('A Run is active; Reset refused.')
                 owned = app.state.workspace_tasks.browser_owner_ids
                 if any(current.id not in owned for current in app.state.browser_task_lock.owners):

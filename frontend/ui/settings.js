@@ -163,7 +163,6 @@ markup.innerHTML=`<header class="s-header">
 <div class="s-browser">
 <div class="s-browser-head s-run-head">
 <h2 id="s-run-title">Overview</h2>
-<button id="s-provider-run" class="s-button" disabled hidden>RUN ↗</button>
 </div>
 <div class="s-run-body">
 <div id="s-run-overview">
@@ -747,7 +746,7 @@ function syncKey(provider) {
     (draft.monitor[provider+'KeyAction']==='clear'?'待清除 API Key。':configured?'已配置本地 Key；输入新值替换，清空以删除。':'未配置本地 API Key。')+' 使用下方按钮明确确认替换或清除。';
 }
 const providerOrder=()=>draft?.monitor.providerOrder || Object.keys(providerDefaults);
-const providerName=id=>id==='integrated'?'Integrated Run':draft?.monitor.aliases[id] || providerDefaults[id];
+const providerName=id=>draft?.monitor.aliases[id] || providerDefaults[id];
 function runBlockReason() {
   return loading?'正在加载配置。':operationPending?'正在提交明确确认的修改。':preview?'请先结束文件 Preview。':reconcileRequired || ['Conflict','Partial'].includes(autosaveStatus.status)?'保存存在冲突，请核对磁盘状态。':explicitDirty()?'凭据或 Workspace 修改需要独立确认。':'';
 }
@@ -775,36 +774,29 @@ function renderRun() {
   $('s-provider-alias').closest('label').hidden=overview;
   $('s-run-title').textContent=overview?'Overview':providerName(selectedProvider);
   $('s-run-overview').hidden=!overview;$('s-run-provider').hidden=overview;
-  $('s-provider-run').hidden=true;
   $('s-run-provider').querySelector('.s-run-query').hidden=!['pubmed','openalex','wos'].includes(selectedProvider);
   if(!overview){
-    $('s-provider-run').dataset.runProvider=selectedProvider;
     $('s-run-expression').textContent=expressions[selectedProvider]?.expression || (!expressions[selectedProvider]?'正在生成表达式…':'');
     $('s-run-expression-error').textContent=expressions[selectedProvider]?.error || '';
   }
   for(const group of root.querySelectorAll('[data-provider-settings]'))group.hidden=group.dataset.providerSettings!==selectedProvider;
   const discovery=new Set(['pubmed','wos','openalex']);
   const choices=ids=>ids.map(id=>`<label class="s-setting-row s-check"><span class="s-setting-label">${esc(providerName(id))}</span><input type="checkbox" data-discovery-provider="${id}" ${draft.monitor.enabledProviders.includes(id)?'checked':''}></label>`).join('');
-  $('s-run-operations').innerHTML=`<fieldset class="s-setting-group"><legend>Journal Discovery</legend>${choices(providerOrder().filter(id=>discovery.has(id)))}</fieldset><div class="s-run-operation"><button class="s-button" data-run-provider="integrated" disabled>Run ↗</button><p class="s-help" data-run-reason="integrated"></p></div><p class="s-help">Run 完成检索、必要身份确认与基础 Paper 登记后结束；日期、摘要、PDF 线索与必要预印本查询由 Workspace 独立采集。</p>`;
+  $('s-run-operations').innerHTML=`<fieldset class="s-setting-group"><legend>Journal Discovery</legend>${choices(providerOrder().filter(id=>discovery.has(id)))}</fieldset><div class="s-run-operation"><button class="s-button" data-run-start disabled>Run ↗</button><p class="s-help" id="s-run-reason"></p></div><p class="s-help">Run 完成检索、必要身份确认与基础 Paper 登记后结束；日期、摘要、PDF 线索与必要预印本查询由 Workspace 独立采集。</p>`;
   updateRunButtons();renderRunRecords();
 }
 function updateRunButtons() {
-  for(const button of root.querySelectorAll('[data-run-provider]')){
-    const id=button.dataset.runProvider,entry=runState?.providers[id];
-    const reason=runBlockReason() || (window.uiRun?.active()?'已有 Run 正在运行。':'') || expressions[id]?.error ||
-      (!expressions[id]?'正在生成表达式…':'') || (!window.inboxRun?.available()?'Workspace 或当前操作尚未就绪。':'') || (!entry?.enabled?entry?.message || '正在读取运行状态。':'');
-    button.disabled=!!reason;button.title=reason || 'Run '+providerName(id);button.dataset.blockReason=reason;
-    const hint=root.querySelector(`[data-run-reason="${id}"]`);if(hint){hint.textContent=reason;hint.hidden=!reason;}
-  }
+  const button=root.querySelector('[data-run-start]'),entry=runState?.providers.integrated;
+  if(!button)return;
+  const reason=runBlockReason() || (window.uiRun?.active()?'已有 Run 正在运行。':'') || expressions.integrated?.error ||
+    (!expressions.integrated?'正在生成表达式…':'') || (!window.inboxRun?.available()?'Workspace 或当前操作尚未就绪。':'') || (!entry?.enabled?entry?.message || '正在读取运行状态。':'');
+  button.disabled=!!reason;button.title=reason || 'Run';button.dataset.blockReason=reason;
+  const hint=$('s-run-reason');hint.textContent=reason;hint.hidden=!reason;
 }
 function renderRunRecords() {
   if(!runState){$('s-run-records').innerHTML='<p class="s-help">正在读取最近运行结果…</p>';return;}
   const expanded=new Set([...$('s-run-records').querySelectorAll('details[open]')].map(node=>node.dataset.resultDetail));
-  const ids=['integrated'];
-  $('s-run-records').innerHTML=ids.map(id=>{
-    const entry=runState?.providers[id];
-    return `<section class="s-run-record"><h3>${esc(providerName(id))}</h3>${renderRunResult(entry?.result_summary,{compact:selectedProvider==='overview',id})}</section>`;
-  }).join('');
+  $('s-run-records').innerHTML=`<section class="s-run-record">${renderRunResult(runState.providers.integrated?.result_summary)}</section>`;
   for(const node of $('s-run-records').querySelectorAll('details'))node.open=expanded.has(node.dataset.resultDetail);
 }
 async function refreshRun() {
@@ -837,10 +829,10 @@ $('s-provider-up').addEventListener('click',()=>moveProvider(-1));
 $('s-provider-down').addEventListener('click',()=>moveProvider(1));
 $('s-run-refresh').addEventListener('click',()=>void refreshRun());
 $('s-run-retry').addEventListener('click',()=>void window.uiRun?.retry());
-root.addEventListener('click',event=>{const button=event.target.closest('[data-run-provider]');if(button && !button.disabled)void window.uiRun?.start(button.dataset.runProvider,button);});
+root.addEventListener('click',event=>{const button=event.target.closest('[data-run-start]');if(button && !button.disabled)void window.uiRun?.start(button);});
 window.uiRunPage={
-  canRun:id=>!runBlockReason() && !!expressions[id]?.expression && !expressions[id]?.error,
-  providerName,selectedProviders:()=>[...draft.monitor.enabledProviders],refresh:refreshRun,updateButtons:updateRunButtons,
+  canRun:()=>!runBlockReason() && !!expressions.integrated?.expression && !expressions.integrated?.error,
+  selectedProviders:()=>[...draft.monitor.enabledProviders],refresh:refreshRun,updateButtons:updateRunButtons,
   open:()=>openSettings('run',true),
   report:(text,details=[],retry=false)=>{$('s-run-feedback').textContent=[text,...details].join('\n');$('s-run-retry').hidden=!retry;},
 };

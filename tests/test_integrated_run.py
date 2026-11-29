@@ -68,7 +68,7 @@ def test_production_integrated_run_creates_doi_free_native_hit_and_preserves_sav
     import httpx
     from allfold.providers.integrated import DiscoveryClient
     from allfold.application.run_summary import build_run_result_summary
-    from allfold.application.run_state import read_last_run_snapshot,RunProvider
+    from allfold.application.run_state import read_last_run_snapshot
     from test_pubmed_discovery import article
     path,_=config(tmp_path)
     path.write_text(path.read_text()+'enabled_providers: [pubmed]\n')
@@ -86,7 +86,7 @@ def test_production_integrated_run_creates_doi_free_native_hit_and_preserves_sav
     saved, = read_papers(tmp_path/'workspace'); original=saved
     calls.clear();second=run_integrated(path,client_factory=factory)
     assert second.facts.existing_papers==1 and read_paper(tmp_path/'workspace', saved.id)==original and len(calls)==2
-    latest=read_last_run_snapshot(tmp_path/'workspace',RunProvider.INTEGRATED)
+    latest=read_last_run_snapshot(tmp_path/'workspace')
     assert latest.snapshot.schema_version==6
     assert build_run_result_summary(latest)==build_run_result_summary(second)
 
@@ -144,23 +144,23 @@ def test_saved_provider_selection_reaches_request_coordinator_and_retired_entrie
     from allfold.web.app import create_app
     from electron_test_helpers import OfflineBridge
     from allfold.application.monitor import RunResult,RunOutcome
-    from allfold.application.run_state import RunProvider,RunFacts
+    from allfold.application.run_state import RunFacts
     path,_=config(tmp_path);path.write_text(path.read_text()+'enabled_providers: [pubmed]\n')
     observed=[]
     def monitor(config_path,**kwargs):
         observed.append((config_path,kwargs))
-        return RunResult(RunProvider.INTEGRATED,None,(),(),RunOutcome.COMPLETED,facts=RunFacts(created_papers=0,existing_papers=0,details={'discovery_status':'empty'}))
-    monkeypatch.setattr('allfold.application.coordinators.run_coordinator.run_monitor',monitor)
+        return RunResult(None,(),(),RunOutcome.COMPLETED,facts=RunFacts(created_papers=0,existing_papers=0,details={'discovery_status':'empty'}))
+    monkeypatch.setattr('allfold.application.coordinators.run_coordinator.run_integrated',monitor)
     app=create_app(path,electron_bridge=OfflineBridge())
     with TestClient(app,base_url='http://localhost') as client:
         csrf=client.get('/api/ui-next/settings').json()['csrf_token']
         assert set(client.get('/api/ui-next/run').json()['providers'])=={'integrated'}
-        for old in ('openalex','crossref','pubmed'):
+        for old in ('openalex','crossref','pubmed','wos'):
             assert client.post('/api/ui-next/run',json={'csrf_token':csrf,'provider':old}).status_code==422
         assert client.post('/api/ui-next/run',json={'csrf_token':csrf,'enabled_providers':['openalex']}).status_code==409
         assert client.post('/api/ui-next/run',json={'csrf_token':csrf,'enabled_providers':['pubmed']}).status_code==200
         app.state.run_coordinator._worker.join(2)
-        assert observed[0][1]['loaded_config'].enabled_providers==('pubmed',)
+        assert observed[0][1]['workspace_snapshot'].config.enabled_providers==('pubmed',)
         assert observed[0][1]['workspace_snapshot'] is not None and observed[0][1]['cancel_event'] is not None
 
 

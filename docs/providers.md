@@ -18,7 +18,7 @@ Enrich and Import are retired.
 | arXiv | None | Known arXiv IDs through batched `id_list`; Atom `published` establishes the first-version date |
 | bioRxiv / medRxiv | None | Native `details` for a known platform and preprint DOI |
 
-Run's `enabled_providers` accepts PubMed, WoS and OpenAlex in any nonempty combination and defaults to PubMed + OpenAlex. WoS never enables institutional Browser access automatically. Discovery selection governs journal searches. Necessary identity and relationship purposes have independent eligibility; no Paper blindly probes all services. OpenAlex collection credentials are captured only when an explicit Work purpose uses that Provider. Provider aliases, ordering, Settings forms, expression previews and runtime dispatch use the same IDs.
+Run's `enabled_providers` accepts PubMed, WoS and OpenAlex in any nonempty combination and defaults to PubMed + OpenAlex. WoS never enables institutional Browser access automatically. Discovery selection governs journal searches. A WoS-only Run can still confirm a formal PMID through PubMed, locate a Work through OpenAlex and register necessary collection. OpenAlex collection credentials are captured only when an explicit Work purpose uses that Provider. Provider aliases, ordering, Settings forms, expression previews and runtime dispatch use the same IDs.
 
 PubMed and OpenAlex keys are optional, explicitly submitted to revision-checked local 0600 secret files beside the YAML; ordinary autosave, draft recovery, snapshots and diagnostics contain no keys. PubMed anonymous pacing is at least 0.35 seconds and keyed pacing at least 0.11 seconds. Keyed Entrez requests use form POST so the key does not enter request URLs. Crossref contact/mailto remains optional. Obsolete PubMed query fields, Europe PMC Discovery selections and old Provider orders are rejected with `config.template.yaml` reconstruction guidance; no startup or validation deletes user data.
 
@@ -58,25 +58,27 @@ The requested publication range belongs to discovery. Later preprint, Accepted, 
 ## Run results and snapshots
 
 `RunFacts` is the shared source of Paper counts, statistics, issues and completion
-time for results and History. Integrated Run records retrieval completeness in
+time for results and History. Run records retrieval completeness in
 `details.discovery_status` and per-source observations in `provider_runs`.
 PubMed and OpenAlex failures use the common Discovery category while their
 messages and source rows retain the actual provider and Journal. WoS retains its
 query completion, Journal Coverage, export batches, date hints and diagnostics.
 Cancelled, failed, partial retrieval, capture issues and successful empty results
-remain distinct. The old OpenAlex Coverage and standalone discovery contracts
-have no production role and are removed.
+remain distinct. Each Run has one History entry, including selected-source
+statistics and any native WoS diagnostics.
 
 The selected-source Run has one current snapshot contract:
 
-- Integrated Run writes schema **v6** to `Workspace/.allfold/last-integrated-run.json`.
+- Run writes schema **v6** to `Workspace/.allfold/last-integrated-run.json`.
   Its only top-level fields are `schema_version`, `provider`,
   `resolved_date_range`, `outcome` and `facts`; there is no `coverage` array.
 - An old Integrated Run **v4/v5** snapshot returns `unsupported` with a rerun prompt.
   Reading leaves it untouched. A new explicit Run writes the current result;
   no migration, Workspace Reset or configuration reconstruction is needed for
   this snapshot-only change.
-- Legacy WoS **v4** files in `Workspace/.allfold/last-wos-run.json` remain untouched. They are not reconstructed into the unified Run result; run again with the desired selected sources.
+- Generate a current result with a new Run using the desired sources. The legacy
+  `Workspace/.allfold/last-wos-run.json` file stays in place. Earlier WoS entries
+  remain available in History.
 
 Malformed or mismatched records and unsafe paths remain invalid; missing files
 remain not found, and I/O failures retain their error. Snapshot writes retain

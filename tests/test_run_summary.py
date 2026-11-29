@@ -2,7 +2,7 @@
 import pytest
 
 from allfold.application.monitor import RunOutcome, RunResult
-from allfold.application.run_state import RunFacts, RunIssueFact, RunProvider
+from allfold.application.run_state import RunFacts, RunIssueFact
 from allfold.application.run_summary import build_run_result_summary
 
 
@@ -23,34 +23,12 @@ def test_integrated_summary_uses_current_facts(retrieval, outcome, issues, expec
     facts = RunFacts(created_papers=0, existing_papers=1, statistics={
         'integrated_candidates': 1, 'integrated_deduplicated': 1}, issues=issues,
         details={'discovery_status': retrieval, 'provider_runs': []})
-    result = RunResult(RunProvider.INTEGRATED, None, (), (), outcome, facts)
+    result = RunResult(None, (), (), outcome, facts)
     summary = build_run_result_summary(result)
     assert summary['status'] == expected and summary['coverage_status'] == retrieval
     assert summary['created_papers'] == 0 and summary['existing_papers'] == 1
     assert summary['statistics'] == {'integrated_candidates': 1, 'integrated_deduplicated': 1}
     assert 'coverage' not in summary
-
-
-@pytest.mark.parametrize('finished,batches,returned,outcome,expected,coverage', [
-    (True, [], 0, 'Completed', 'completed', 'complete'),
-    (True, [{'complete': True}], 2, 'Completed', 'completed', 'complete'),
-    (False, [{'complete': True}], 2, 'Partial', 'incomplete', 'partial'),
-    (True, [{'complete': False}], 2, 'Partial', 'incomplete', 'partial'),
-    (False, [], 0, 'Failed', 'failed', 'failed'),
-    (False, [], 0, 'Cancelled', 'cancelled', 'failed'),
-    (True, [{'complete': True}], 2, 'Partial', 'capture_issues', 'complete'),
-])
-def test_wos_summary_keeps_query_and_batch_completeness(finished, batches, returned, outcome, expected, coverage):
-    batches = [dict(first=1, last=2, expected=2, exported=returned, eligible=returned, issues=[], **batch)
-               for batch in batches]
-    result = {'provider': 'wos', 'result': {'outcome': outcome, 'returned_records': returned,
-        'facts': RunFacts(created_papers=returned, existing_papers=0,
-            statistics={'returned_records': returned},
-            details={'query_finished': finished, 'batches': batches}).model_dump(mode='json')}}
-    summary = build_run_result_summary(result)
-    assert summary['status'] == expected and summary['coverage_status'] == coverage
-    assert summary['details']['batches'] == batches
-    assert summary['statistics']['returned_records'] == returned
 
 
 def test_unexpected_run_error_is_failed_with_unknown_counts():

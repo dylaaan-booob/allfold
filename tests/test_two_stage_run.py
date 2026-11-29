@@ -1,6 +1,7 @@
 from dataclasses import replace
 from datetime import datetime, timezone
 from threading import Event, Thread
+from electron_test_helpers import OfflineBridge
 
 import pytest
 
@@ -17,6 +18,48 @@ def record(provider, doi, **fields):
     return ProviderWorkEvidence(title='Formal '+doi, abstract='Abstract', authors=({'name':'Author'},), journal='Test',
         publication_type='journal', monitor_journal_issns=('0006-341X',), external_ids=ExternalIds(doi=doi),
         provenance=MetadataSource(provider=provider, record_id=doi, retrieved_at=datetime.now(timezone.utc)), **fields)
+
+
+def test_wos_reports_settled_failure_while_api_discovery_is_active(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from allfold.progress import ActivityKind, ActivityUpdate, ProgressEvent
+    from test_integrated_run import client_for
+
+    path, _ = config(tmp_path)
+    path.write_text(path.read_text() + 'enabled_providers: [wos,pubmed]\n')
+    api_started, release_api, wos_settled = Event(), Event(), Event()
+    native_activity = []
+
+    def rows():
+        api_started.set()
+        assert release_api.wait(3)
+        return ()
+
+    def wos(_snapshot, *, progress_callback, **kwargs):
+        progress_callback(ProgressEvent(activity=ActivityUpdate(kind=ActivityKind.WAITING,
+            operation='wos', source='wos', label='WoS Query', detail='Complete login or verification')))
+        assert api_started.wait(3)
+        raise ValueError('WoS verification failed')
+
+    def progress(event):
+        activity = event.activity
+        if activity and activity.source == 'wos':
+            native_activity.append(activity)
+            if activity.label == 'WoS journal discovery: failed':
+                wos_settled.set()
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        running = pool.submit(run_integrated, path, wos_stage=wos,
+            client_factory=client_for(rows), progress_callback=progress)
+        try:
+            assert wos_settled.wait(2)
+            assert not running.done()
+            first, last = native_activity
+            assert first.kind is ActivityKind.WAITING
+            assert last.kind is ActivityKind.WORKING and last.detail is None
+        finally:
+            release_api.set()
+        assert running.result(timeout=3).facts.details['discovery_status'] == 'partial'
 
 
 @pytest.mark.parametrize('outcome', ['complete', 'empty', 'partial', 'exception'])
@@ -138,14 +181,13 @@ def test_config_revocation_stops_all_later_helper_dispatch(tmp_path):
 def test_selected_native_disconnect_revokes_http_but_waits_native_settlement(tmp_path):
     import threading
     from concurrent.futures import Future
-    from types import SimpleNamespace
     import httpx
     from safety_config_helpers import current_mapping_document
     from allfold.config import AccessService
     from allfold.persistence.user_state import load_user_state, compare_write_user_state
     from allfold.application.browser_runtime import BrowserTaskLock
     from allfold.application.coordinators.login import ServicePreparation
-    from allfold.application.coordinators.wos_coordinator import WoSCoordinator
+    from allfold.application.wos_discovery import WoSDiscoveryStage
     from allfold.providers.integrated import DiscoveryClient
     from allfold.web.electron_bridge import ElectronDisconnected
     path,_,_,_=current_mapping_document(tmp_path)
@@ -162,18 +204,18 @@ def test_selected_native_disconnect_revokes_http_but_waits_native_settlement(tmp
             return ServicePreparation(status='Opened', page_id=self.prepared_page(saved, service_id))
 
     query_started, disconnected=Event(),Event()
-    class Bridge:
+    class Bridge(OfflineBridge):
         connected=True
         pending=Future()
         def execute(self,action,data,progress=None,**kwargs):
             if action == 'release_workflow_pages':
-                done = Future(); done.set_result({'ok': True}); return done
+                done = Future(); done.set_result({'released': True}); return done
             assert action=='wos_query'
             self.progress=progress
             query_started.set()
             return self.pending
     bridge=Bridge();browser=BrowserTaskLock();slot=threading.Lock();slot.acquire()
-    stage=WoSCoordinator(path,Login(),slot,bridge=bridge,browser_lock=browser)
+    stage=WoSDiscoveryStage(Login(),bridge=bridge,browser_lock=browser)
     calls=[]
     def response(request):
         calls.append(request.url.path)
@@ -202,14 +244,13 @@ def test_selected_native_disconnect_revokes_http_but_waits_native_settlement(tmp
 def test_work_guard_settles_native_before_parent_cancel_or_authority_error(tmp_path, monkeypatch, revocation):
     import threading
     from concurrent.futures import Future
-    from types import SimpleNamespace
     import httpx
     from safety_config_helpers import current_mapping_document
     from allfold.config import AccessService
     from allfold.persistence.user_state import load_user_state, compare_write_user_state
     from allfold.application.browser_runtime import BrowserTaskLock
     from allfold.application.coordinators.login import ServicePreparation
-    from allfold.application.coordinators.wos_coordinator import WoSCoordinator
+    from allfold.application.wos_discovery import WoSDiscoveryStage
     from allfold.application.coordinators.run_coordinator import RunCoordinator
     from allfold.providers.integrated import DiscoveryClient
     from allfold.web.electron_bridge import ElectronDisconnected
@@ -229,18 +270,18 @@ def test_work_guard_settles_native_before_parent_cancel_or_authority_error(tmp_p
             return ServicePreparation(status='Opened', page_id=self.prepared_page(saved, service_id))
 
     query_started, revoked, guard_entered = Event(), Event(), Event()
-    class Bridge:
+    class Bridge(OfflineBridge):
         connected = True
         pending = Future()
         def execute(self, action, data, progress=None, **kwargs):
             if action == 'release_workflow_pages':
-                done = Future(); done.set_result({'ok': True}); return done
+                done = Future(); done.set_result({'released': True}); return done
             assert action == 'wos_query'
             query_started.set()
             return self.pending
     bridge, browser, slot = Bridge(), BrowserTaskLock(), threading.Lock()
     store = DiagnosticStore(path, root=tmp_path / 'logs')
-    native = WoSCoordinator(path, Login(), slot, bridge=bridge, browser_lock=browser, diagnostics=store)
+    native = WoSDiscoveryStage(Login(), bridge=bridge, browser_lock=browser)
     authority_checks = []
     check_authority = native.check_dispatch_authority
     def check(cancel):
@@ -274,11 +315,9 @@ def test_work_guard_settles_native_before_parent_cancel_or_authority_error(tmp_p
     def factory(provider, **kwargs):
         return Discovery(provider, transport=httpx.MockTransport(response), interval=0, **kwargs)
     def monitor(config_path, **kwargs):
-        kwargs.pop('provider')
         return run_integrated(config_path, client_factory=factory, lookup_factory=EmptyLookup, **kwargs)
-    monkeypatch.setattr('allfold.application.coordinators.run_coordinator.run_monitor', monitor)
-    coordinator = RunCoordinator(path, run_slot=slot, diagnostics=store)
-    coordinator.wos_stage = native
+    monkeypatch.setattr('allfold.application.coordinators.run_coordinator.run_integrated', monitor)
+    coordinator = RunCoordinator(path, run_slot=slot, diagnostics=store, wos_stage=native)
     coordinator.start()
     try:
         assert guard_entered.wait(3)
@@ -311,7 +350,7 @@ def test_work_guard_settles_native_before_parent_cancel_or_authority_error(tmp_p
 def test_parent_shutdown_keeps_slot_until_run_worker_settles(tmp_path,monkeypatch):
     from allfold.application.coordinators.run_coordinator import RunCoordinator
     from allfold.application.monitor import RunResult,RunOutcome
-    from allfold.application.run_state import RunProvider,RunFacts
+    from allfold.application.run_state import RunFacts
     path,_=config(tmp_path)
     entered,release=Event(),Event()
     events=[]
@@ -320,8 +359,8 @@ def test_parent_shutdown_keeps_slot_until_run_worker_settles(tmp_path,monkeypatc
         assert release.wait(3)
         assert kwargs['cancel_event'].is_set()
         events.append('settled')
-        return RunResult(RunProvider.INTEGRATED,None,(),(),RunOutcome.CANCELLED,RunFacts())
-    monkeypatch.setattr('allfold.application.coordinators.run_coordinator.run_monitor',monitor)
+        return RunResult(None,(),(),RunOutcome.CANCELLED,RunFacts())
+    monkeypatch.setattr('allfold.application.coordinators.run_coordinator.run_integrated',monitor)
     import threading
     slot=threading.Lock();coordinator=RunCoordinator(path,run_slot=slot)
     coordinator.start();assert entered.wait(3)

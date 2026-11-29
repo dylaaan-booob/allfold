@@ -1,6 +1,6 @@
 # SQLite Paper library
 
-`Workspace/papers.sqlite` is the only production Paper store. Current Run/WoS,
+`Workspace/papers.sqlite` is the only production Paper store. Run,
 Workspace/Reader/search, local fields, background evidence and Trash share
 `PaperRepository`.
 Uninitialized read-only Workspace views remain empty without creating a database;

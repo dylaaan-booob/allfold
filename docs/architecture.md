@@ -35,7 +35,18 @@ Main starts one Python process. The HTTP origin remains loopback-only on port 18
 | `electron/src/workflows/` | Login, Service preparation, Covers and WoS native page operations |
 | `electron/src/preload/`, `native-ui/` | Restricted capabilities and local native-window UI |
 
-Models, configuration definitions, identifiers and query primitives remain shared Python modules. Application code does not depend on Web adapters; its BrowserGateway exposes connected/execute and exact cancel_workflow/cancel_task interfaces. ElectronBridge adapts it to transport. Each Request ID owns its operation context, progress, cancellation, page claims and terminal result. BrowserTaskLock admits explicit shared saved-Service data use while keeping overlapping controls and exact physical Page claims exclusive. Login, Covers and WoS each retain one active coordinator state; Browser admission is separate from the Workspace collection registry. Native operations settle before their Futures release ownership. WoS keeps its captured workflow/task loan across Query→Export gaps; a finally-issued release_workflow_pages maintenance request releases that same loan only after native settlement, including cancellation and input loss. Shutdown stops admission and drains Run, WoS, Login, Covers and the Workspace host before closing common client resources.
+Models, configuration definitions, identifiers and query primitives remain shared
+Python modules. Application code uses `BrowserGateway` for native admission,
+resource settlement, execution and exact workflow/task cancellation.
+`ElectronBridge` implements that interface. Each request ID owns its operation
+context, progress, cancellation, page claims and terminal result.
+`BrowserTaskLock` admits shared saved-Service use while keeping overlapping
+controls and exact physical Page claims exclusive. Browser admission is
+independent of the Workspace collection registry. WoS retains the parent Run's
+exact workflow/task loan across Query and Export. Its final
+`release_workflow_pages` request follows native settlement, including
+cancellation or input loss. Shutdown stops admission and drains Run and its
+native stage, Login, Covers and the Workspace host before closing shared resources.
 
 Journal lookup and remote fallback belong to the application layer; persistence only reads the local Registry. WoS export parsing continues to reuse safe file-reading helpers.
 
@@ -121,7 +132,7 @@ Workflows, Journals and Settings. A shared scheduler serializes safe field patch
 responses acknowledge the submitted snapshot without replacing later edits.
 Server-side admission coordinates writes with task starts, retaining the existing
 Compare-and-Write and Workspace lock protections. Active tasks continue using
-their captured inputs. Foreground Run/WoS snapshot writers currently keep ordinary
+their captured inputs. Foreground Run keeps ordinary
 edits Pending until settlement; independent Browser owners allow unrelated input,
 Journal and Service edits. A change overlapping an executing Service waits for its
 owner to settle. Saved Service edits close affected idle targets under scoped
@@ -220,7 +231,18 @@ request/response caches and mutable client state remain operation-local.
 
 Provider adapters emit operation-local `ProviderWorkEvidence`; canonicalization groups
 explicit strong identities and selects missing metadata in a fixed order.
-One Integrated Run overlaps selected PubMed/WoS/OpenAlex journal Discovery under the parent slot and workflow identity. PubMed batches ESearch History/EFetch; OpenAlex merges native source-ISSN filters. Verified pages/native export batches stream DOI targets to shared exact Work lookup. Provider clients share operation-local capability caches, in-flight full Work details and host pacing. A bounded producer/consumer queue coalesces DOI inputs while sources remain active, then drains the final short batch after every producer settles. Work lookup responses enrich discovered roots and never add Discovery candidates. Formal PubMed identity remains separate from a merged Work’s potentially preprint PMID. The Browser worker retains the same captured configuration/Workspace/cancellation authority and never writes a separate Run snapshot or History result.
+`RunCoordinator` owns admission and calls `run_integrated()` for every Run.
+Selected PubMed, WoS and OpenAlex journal Discovery overlap under the parent
+slot and workflow identity. PubMed batches ESearch History/EFetch. OpenAlex
+merges native source-ISSN filters. Verified API pages and native WoS batches
+feed DOI targets into shared exact Work lookup. Provider clients share
+operation-local capability caches, in-flight full Work details and host pacing.
+A bounded queue coalesces DOI inputs while sources remain active and drains the
+final short batch after every producer settles. Work responses enrich discovered
+roots. Formal PubMed identity remains separate from a merged Work’s potentially
+preprint PMID. The native WoS stage uses the parent's configuration, Workspace
+and cancellation signal. It returns source facts to the parent, which owns
+Paper writes, the latest result and History.
 
 After Discovery and Work lookup settle, Run deduplicates and excludes saved Papers
 including Rejected. Necessary batched PubMed article-ID lookup confirms missing
@@ -231,9 +253,8 @@ helpers live in `application/provider_lookup.py`.
 Native publication-date filters determine its range; subsequent evidence never
 rejudges inclusion. Commit rechecks the captured query AST, publication months,
 enabled Discovery source sequence, Journal ISSN scope/Service allocation, request
-contact and output Workspace. The selected WoS Service remains captured through the parent stage. YAML bytes, log level, display metadata,
-page quotas and unrelated UserState revisions are not Run authority. Standalone
-WoS checks only its consumed query/date/ISSN/access/output inputs. Workspace/database
+contact and output Workspace. The selected WoS Service remains captured through the native stage. YAML bytes, log level, display metadata,
+page quotas and unrelated UserState revisions are not Run authority. Workspace/database
 identity and the complete identity index remain checked before atomic creates.
 Existing full matches preserve their metadata and acquire any new verified direct
 aliases. Excluded matches stop avoidable follow-up

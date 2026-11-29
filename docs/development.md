@@ -41,8 +41,9 @@ The local origin is `http://127.0.0.1:18767`. An occupied port is an error; clos
 
 Pass an absolute `--config` path. The example expands `$PWD` from the project root before npm runs the Electron package script from `electron/`; a relative configuration argument would otherwise resolve under that directory.
 
-Normal exit stops admission and waits for foreground Run, Workspace branches
-and native operations to settle. Main then closes the Browser pages and drains
+Normal exit stops admission and waits for foreground Run, including its WoS
+stage, Workspace branches and native operations to settle. The connected Bridge
+can receive the WoS page release while new work is closed. Main then closes the Browser pages and drains
 the shared Session's work. Restart fails interrupted attempts without replaying
 the queue or opening old pages. Chromium reopens the stable business Session.
 See [Shared Browser Session](browser-session.md).
@@ -299,7 +300,8 @@ related verification without turning every row into a requirement for every PR.
 | --- | --- |
 | CI scope | `tests/test_ci_scope.py`: disposable Git histories and workflow-command outputs, including full PR/push, docs, mixed, deletion/rename and unavailable diff |
 | Paper storage / Run admission | `test_paper_repository.py`, `test_paper_repository_safety.py`, `test_run_commit.py`, `test_run_library.py`; actual temporary SQLite reopen and ownership |
-| Run / WoS inputs | `test_run_commit.py`, `test_two_stage_run.py`, `test_wos.py`; captured search semantics, unrelated settings edits, actual input revocation and Workspace replacement |
+| Run / WoS inputs | `test_run_commit.py`, `test_two_stage_run.py`, `test_incremental_discovery.py` and `test_wos.py` cover selected sources, verified batches, captured inputs and Workspace replacement. |
+| Run cancellation and maintenance | `test_run_cancel_identity.py`, `test_electron_shutdown.py` and `test_electron_bridge_solver.py` cover task identity, Session Reset readmission, native export settlement and page release. |
 | Collection / retry / lifecycle | `test_collection_repository.py`, `test_collection_runtime.py`, `test_collection_planner.py`, `test_collection_http.py`, `test_task_clients.py`, `test_task_authority.py`; real workers with isolated transports |
 | Provider queries / HTTP | `test_necessary_metadata.py`, `test_integrated_discovery.py`, `test_http_client.py`, `test_provider_resilience.py`; independent clients and synthetic responses |
 | Page limits / settings effects | `test_page_limits.py` and `browser-runtime.test.cjs`; unchanged limits, granted tickets across decreases, queue wakeup and actual cancellation |

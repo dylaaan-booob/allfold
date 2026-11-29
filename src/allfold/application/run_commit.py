@@ -26,7 +26,6 @@ class RunWorkspaceSnapshot:
     config_path: Path
     config: LoadedConfig
     wos_access: BrowserServiceSnapshot | None
-    wos_only: bool
     workspace_identity: tuple[int, int]
     database_identity: tuple[int, int]
     workspace_id: UUID
@@ -37,7 +36,7 @@ class RunWorkspaceSnapshot:
     _closed: bool = False
 
     def verify_configuration(self) -> None:
-        _verify_configuration(self.config_path, self.config, self.wos_access, self.wos_only)
+        _verify_configuration(self.config_path, self.config, self.wos_access)
 
     def close(self) -> None:
         if not self._closed:
@@ -54,7 +53,6 @@ class RunWorkspaceSnapshot:
 
 def capture_run_workspace(
     config_path: Path, loaded_config: LoadedConfig | None = None, *, create: bool = True,
-    wos_only: bool = False,
 ) -> RunWorkspaceSnapshot:
     """Only a new explicit Run may initialize its Workspace.
 
@@ -63,9 +61,9 @@ def capture_run_workspace(
     """
     path = config_path.resolve()
     config = loaded_config or load_config(path)
-    wos_access = _wos_access(path, config, wos_only)
+    wos_access = _wos_access(path, config)
     with workspace_operation_lock(config.output_dir, create=create) as lock:
-        _verify_configuration(path, config, wos_access, wos_only)
+        _verify_configuration(path, config, wos_access)
         try:
             repository = PaperRepository.open(config.output_dir)
         except LibraryMissingError:
@@ -82,48 +80,45 @@ def capture_run_workspace(
         except BaseException:
             os.close(workspace_fd)
             raise
-        return RunWorkspaceSnapshot(path, config, wos_access, wos_only, lock.identity,
+        return RunWorkspaceSnapshot(path, config, wos_access, lock.identity,
             (info.st_dev, info.st_ino), workspace_id, initial_papers,
             lock.lock_identity, workspace_fd, database_fd)
 
 
-def _journal_inputs(journals, wos_only: bool):
+def _journal_inputs(journals):
     # Names, Groups and Labels only present the captured result. Retrieval and
     # Journal matching use ISSNs; collection additionally consumes allocations.
-    return tuple((journal.issn, journal.eissn,
-        None if wos_only else journal.access_service_id) for journal in journals)
+    return tuple((journal.issn, journal.eissn, journal.access_service_id) for journal in journals)
 
 
-def _run_inputs(config: LoadedConfig, wos_only: bool):
+def _run_inputs(config: LoadedConfig):
     return (config.keyword_ast, config.date_spec, config.output_dir,
-        _journal_inputs(config.journals, wos_only),
-        () if wos_only else config.enabled_providers,
-        '' if wos_only else config.crossref_mailto)
+        _journal_inputs(config.journals), config.enabled_providers, config.crossref_mailto)
 
 
-def _wos_access(path: Path, config: LoadedConfig, wos_only: bool):
-    if not wos_only and 'wos' not in config.enabled_providers:
+def _wos_access(path: Path, config: LoadedConfig):
+    if 'wos' not in config.enabled_providers:
         return None
-    saved = _wos_state(path, config, wos_only)
+    saved = _wos_state(path, config)
     # Revisions are diagnostic association data, never the access gate. Only the
     # selected WoS record/institution and prepared binding authorize this stage.
     return BrowserServiceSnapshot(path, read_text_exact(path), saved.revision,
         saved.state.journals, saved.state.access_services, config.institution)
 
 
-def _wos_state(path: Path, config: LoadedConfig, wos_only: bool):
+def _wos_state(path: Path, config: LoadedConfig):
     saved = read_user_state(path)
-    if _journal_inputs(saved.state.journals, wos_only) != _journal_inputs(config.journals, wos_only):
+    if _journal_inputs(saved.state.journals) != _journal_inputs(config.journals):
         raise ContentChangedError('Run Journal scope changed while reading WoS access')
     return saved
 
 
-def _verify_configuration(path: Path, captured: LoadedConfig, wos_access, wos_only: bool):
+def _verify_configuration(path: Path, captured: LoadedConfig, wos_access):
     current = load_config(path)
-    if _run_inputs(current, wos_only) != _run_inputs(captured, wos_only):
+    if _run_inputs(current) != _run_inputs(captured):
         raise ContentChangedError('Run configuration changed (including source scope)')
     if wos_access is not None:
-        state = _wos_state(path, current, wos_only)
+        state = _wos_state(path, current)
         selected = tuple(s for s in state.state.access_services if s.name == 'Web of Science')
         original = tuple(s for s in wos_access.services if s.name == 'Web of Science')
         if selected != original or (original and current.institution != captured.institution):

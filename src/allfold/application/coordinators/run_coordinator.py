@@ -1,21 +1,21 @@
-"""Process-local coordination for one synchronous production monitor run."""
+"""Admission, cancellation and settlement of the foreground Run."""
 
 from __future__ import annotations
 
 import logging
-import threading
 import secrets
-from allfold.application.history import observe, finish_run
-from allfold.recovery_diagnostics import RecoverySummary, merge_recovery
+import threading
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
 
-from allfold.application.monitor import RunResult, run_monitor
-from allfold.application.run_state import RunProvider, discovery_provider
-from allfold.config import ConfigurationError, load_config
-from allfold.application.run_commit import capture_run_workspace
+from allfold.application.history import observe, finish_run
+from allfold.application.integrated_run import run_integrated, validate_selection
+from allfold.application.monitor import RunResult
+from allfold.application.run_commit import RunWorkspaceSnapshot, capture_run_workspace
+from allfold.application.wos_discovery import WoSDiscoveryStage
+from allfold.config import load_config
 from allfold.persistence.paper_repository import LibraryError
 from allfold.persistence.safe_write import CompareReadError, ContentChangedError
 from allfold.progress import (
@@ -25,6 +25,7 @@ from allfold.progress import (
     ProgressStage,
     ProgressState,
 )
+from allfold.recovery_diagnostics import RecoverySummary, merge_recovery
 
 LOGGER = logging.getLogger(__name__)
 
@@ -69,7 +70,7 @@ class CoordinatorSnapshot:
     finished_at: datetime | None
     result: RunResult | None
     unexpected_error: UnexpectedRunError | None
-    provider: RunProvider | None = None
+    provider: str | None = None
     stage_index: int | None = None
     stage_total: int = len(PROGRESS_STAGES)
     activities: tuple[ActivitySnapshot, ...] = ()
@@ -89,10 +90,12 @@ class CoordinatorSnapshot:
 class RunCoordinator:
     """Coordinate one transient production run without persisting run state."""
 
-    def __init__(self, config_path: Path, *, run_slot=None, diagnostics=None, pacing_state=None, workspace_tasks=None, collection_service=None) -> None:
+    def __init__(self, config_path: Path, *, run_slot=None, diagnostics=None, pacing_state=None,
+                 workspace_tasks=None, collection_service=None, wos_stage: WoSDiscoveryStage | None = None) -> None:
         self.diagnostics = diagnostics
         self.workspace_tasks, self.collection_service = workspace_tasks, collection_service
-        self.wos_stage = None
+        self._wos_stage = wos_stage
+        self._uses_browser = False
         self._task_id = None
         self._config_path = config_path
         self.pacing_state = pacing_state if pacing_state is not None else {}
@@ -100,22 +103,18 @@ class RunCoordinator:
         self._slot_owned = False
         self._lock = threading.Lock()
         self._status = CoordinatorStatus.IDLE
-        self._provider: RunProvider | None = None
         self._progress_state = ProgressState()
         self._started_at: datetime | None = None
         self._finished_at: datetime | None = None
         self._result: RunResult | None = None
         self._unexpected_error: UnexpectedRunError | None = None
         self._worker: threading.Thread | None = None
-        self._config_snapshot = None
-        self._workspace_snapshot = None
         self._cancel_event = threading.Event()
         self._closed = False
 
-    def start(self, provider: RunProvider = RunProvider.INTEGRATED) -> StartResult:
+    def start(self) -> StartResult:
         """Start a production run on a dedicated worker if none is active."""
 
-        provider = discovery_provider(provider)
         with self._lock:
             if self._closed:
                 return StartResult(StartOutcome.START_FAILED)
@@ -126,8 +125,7 @@ class RunCoordinator:
                 return StartResult(StartOutcome.ALREADY_RUNNING)
             self._slot_owned = True
             self._task_id = secrets.token_hex(16)
-            observe(self.diagnostics, "begin", "run", self._task_id, provider=provider.value)
-            self._provider = provider
+            observe(self.diagnostics, "begin", "run", self._task_id, provider="integrated")
             self._status = CoordinatorStatus.RUNNING
             self._progress_state = ProgressState()
             self._started_at = datetime.now(timezone.utc)
@@ -137,10 +135,8 @@ class RunCoordinator:
             self._cancel_event = threading.Event()
             try:
                 config = load_config(self._config_path)
-                from allfold.application.integrated_run import validate_selection
                 validate_selection(config)
-                self._config_snapshot = config
-                self._workspace_snapshot = capture_run_workspace(self._config_path,config)
+                workspace = capture_run_workspace(self._config_path, config)
             except (LibraryError, ValueError, CompareReadError, ContentChangedError, OSError) as error:
                 self._status = CoordinatorStatus.FINISHED
                 self._finished_at = datetime.now(timezone.utc)
@@ -148,17 +144,18 @@ class RunCoordinator:
                 self._release_slot()
                 observe(self.diagnostics, "finish", self._task_id, "failed", details={"reason":"workspace_changed"})
                 return StartResult(StartOutcome.START_FAILED)
+            self._uses_browser = workspace.wos_access is not None and self._wos_stage is not None
             worker = threading.Thread(
                 target=self._run_worker,
-                name=f"allfold-{provider.value}-run",
+                args=(self._task_id, workspace, self._cancel_event),
+                name="allfold-run",
             )
             self._worker = worker
             try:
                 # 在线程启动成功前保持锁，避免暴露 RUNNING + 尚未启动 worker 的瞬时状态。
                 worker.start()
             except Exception as error:
-                if self._workspace_snapshot is not None:
-                    self._workspace_snapshot.close()
+                workspace.close()
                 self._status = CoordinatorStatus.FINISHED
                 self._finished_at = datetime.now(timezone.utc)
                 self._result = None
@@ -190,10 +187,19 @@ class RunCoordinator:
             if self._status is not CoordinatorStatus.RUNNING or self._task_id != task_id:
                 return False
             self._cancel_event.set()
-            target, stage = self._task_id, self.wos_stage
+            stage = self._wos_stage if self._uses_browser else None
         if stage is not None:
-            stage.cancel(target)
+            stage.cancel(task_id)
         return True
+
+    def prepare_browser_reset(self) -> tuple[str, threading.Thread] | None:
+        """Latch cancellation before the reset reservation can obstruct the native stage."""
+        with self._lock:
+            if self._status is not CoordinatorStatus.RUNNING or not self._uses_browser:
+                return None
+            assert self._task_id is not None and self._worker is not None
+            self._cancel_event.set()
+            return self._task_id, self._worker
 
     def shutdown(self):
         with self._lock:
@@ -226,11 +232,13 @@ class RunCoordinator:
                 at=now,
                 active=self._status is CoordinatorStatus.RUNNING and worker_alive,
             )
+            browser_active, waiting_for_user = (self._wos_stage.activity(self._task_id)
+                if self._uses_browser and self._status is CoordinatorStatus.RUNNING else (False, False))
             return CoordinatorSnapshot(
                 task_id=self._task_id,
-                browser_active=bool(self.wos_stage and self.wos_stage.task and self.wos_stage.task["status"] == "RUNNING"),
-                waiting_for_user=bool(self.wos_stage and self.wos_stage.task and self.wos_stage.task.get("waiting_for_user")),
-                provider=self._provider,
+                browser_active=browser_active,
+                waiting_for_user=waiting_for_user,
+                provider="integrated" if self._task_id is not None else None,
                 status=self._status,
                 progress_stage=progress.progress_stage,
                 started_at=self._started_at,
@@ -254,23 +262,23 @@ class RunCoordinator:
                     at=datetime.now(timezone.utc),
                 )
 
-    def _run_worker(self) -> None:
+    def _run_worker(self, task_id: str, workspace: RunWorkspaceSnapshot, cancel_event: threading.Event) -> None:
         result: RunResult | None = None
         unexpected_error: UnexpectedRunError | None = None
         recovery = RecoverySummary()
-        task_id = self._task_id
+        stage = self._wos_stage if workspace.wos_access is not None else None
 
         def observe_recovery(event, details):
             recovery.record(event, details)
             observe(self.diagnostics, 'event', event, {**details, 'task_id': task_id, 'workflow_id': task_id})
 
         try:
-            result = run_monitor(self._config_path, provider=self._provider,
-                progress_callback=self._update_progress, loaded_config=self._config_snapshot,
-                workspace_snapshot=self._workspace_snapshot, cancel_event=self._cancel_event,
-                wos_stage=self.wos_stage.execute_stage if self.wos_stage else None, workflow_id=task_id,
-                recovery_observer=observe_recovery, pacing_state=self.pacing_state,
-                workspace_tasks=self.workspace_tasks, collection_service=self.collection_service)
+            with workspace:
+                result = run_integrated(self._config_path, progress_callback=self._update_progress,
+                    workspace_snapshot=workspace, cancel_event=cancel_event,
+                    wos_stage=stage.execute_stage if stage is not None else None, workflow_id=task_id,
+                    recovery_observer=observe_recovery, pacing_state=self.pacing_state,
+                    workspace_tasks=self.workspace_tasks, collection_service=self.collection_service)
         except BaseException as error:
             LOGGER.exception("Unexpected exception during monitor run")
             unexpected_error = UnexpectedRunError(
@@ -278,17 +286,12 @@ class RunCoordinator:
                 message="The monitor run stopped because of an unexpected internal error.",
             )
         finally:
-            if self._workspace_snapshot is not None:
-                self._workspace_snapshot.close()
-                self._workspace_snapshot = None
+            diagnostic, native_recovery = stage.take_observations(task_id) if stage is not None else (None, None)
             with self._lock:
                 self._result = result if unexpected_error is None else None
                 self._unexpected_error = unexpected_error
                 self._finished_at = datetime.now(timezone.utc)
                 self._status = CoordinatorStatus.FINISHED
                 self._release_slot()
-                native = self.wos_stage.task if self.wos_stage is not None else None
-                native = native if native and native['id'] == task_id else {}
-                finish_run(self.diagnostics, task_id, self._result, provider=self._provider.value,
-                           diagnostic=native.get('diagnostic'),
-                           recovery=merge_recovery(recovery.snapshot(), native.get('recovery')))
+                finish_run(self.diagnostics, task_id, self._result, diagnostic=diagnostic,
+                           recovery=merge_recovery(recovery.snapshot(), native_recovery))

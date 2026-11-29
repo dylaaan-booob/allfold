@@ -1,6 +1,7 @@
 from datetime import date
 import httpx
 import pytest
+from electron_test_helpers import OfflineBridge
 from library_helpers import capture_papers, read_papers, read_paper
 
 from allfold.keywords import parse_keyword_expression
@@ -15,7 +16,6 @@ from allfold.providers.integrated import DiscoveryClient, SourceScope
 def test_native_stage_reuses_parent_slot_and_retains_first_batch_after_later_failure(tmp_path,invalid_batch):
     import threading
     from concurrent.futures import Future
-    from types import SimpleNamespace
     from dataclasses import replace
     from pathlib import Path
     from safety_config_helpers import current_mapping_document
@@ -23,7 +23,7 @@ def test_native_stage_reuses_parent_slot_and_retains_first_batch_after_later_fai
     from allfold.persistence.user_state import load_user_state, compare_write_user_state
     from allfold.application.browser_runtime import BrowserTaskLock
     from allfold.application.coordinators.login import ServicePreparation
-    from allfold.application.coordinators.wos_coordinator import WoSCoordinator
+    from allfold.application.wos_discovery import WoSDiscoveryStage
     from integrated_run_helpers import run_integrated
     from allfold.application.run_commit import capture_run_workspace
     from allfold.diagnostics import DiagnosticStore
@@ -42,13 +42,13 @@ def test_native_stage_reuses_parent_slot_and_retains_first_batch_after_later_fai
             return ServicePreparation(status='Opened', page_id=self.prepared_page(saved, service_id))
 
     calls = []
-    class Bridge:
+    class Bridge(OfflineBridge):
         connected = True
         def execute(self, action, data, progress=None, **kwargs):
             calls.append(action)
             assert data['task_id'] == data['workflow_id'] == 'parent-run'
             future = Future()
-            if action == 'release_workflow_pages': value = {'ok': True}
+            if action == 'release_workflow_pages': value = {'released': True}
             elif action == 'wos_query': value = dict(page_id=71,total=3 if invalid_batch=='duplicate_ut' else 2,batch_limit=2 if invalid_batch=='duplicate_ut' else 1)
             elif data['first'] == 1:
                 rows=[record(doi='10.5555/safe',ut='WOS:1')]
@@ -63,7 +63,7 @@ def test_native_stage_reuses_parent_slot_and_retains_first_batch_after_later_fai
     slot, browser = threading.Lock(), BrowserTaskLock()
     slot.acquire()
     store = DiagnosticStore(path, root=tmp_path / 'logs')
-    stage = WoSCoordinator(path, Login(), slot, bridge=Bridge(), browser_lock=browser, diagnostics=store)
+    stage = WoSDiscoveryStage(Login(), bridge=Bridge(), browser_lock=browser)
     native_batches=[]
     def execute(snapshot,**kwargs):
         callback=kwargs.pop('records_callback')
@@ -77,6 +77,7 @@ def test_native_stage_reuses_parent_slot_and_retains_first_batch_after_later_fai
     assert result.facts.details['discovery_status'] == ('failed' if invalid_batch else 'partial')
     assert len(native_batches)==(0 if invalid_batch else 1)
     assert len(result.facts.details['batches']) == (1 if invalid_batch else 2)
+    assert not result.facts.details['query_finished']
     assert len(store.history()['records']) == 0  # only the parent coordinator owns Run history
     workspace = load_config(path).output_dir
     assert (workspace / '.allfold' / 'last-integrated-run.json').exists()
@@ -149,20 +150,20 @@ def test_unified_history_retains_sanitized_source_and_native_hints(tmp_path):
     from datetime import datetime, timezone
     from allfold.application.history import finish_run
     from allfold.application.monitor import RunResult, RunOutcome
-    from allfold.application.run_state import RunProvider, RunFacts
+    from allfold.application.run_state import RunFacts
     from allfold.diagnostics import DiagnosticStore
     path = tmp_path/'monitor.yaml'
     path.write_text('')
     store = DiagnosticStore(path, root=tmp_path/'logs')
     store.begin('run', 'run-history', provider='integrated')
-    result = RunResult(RunProvider.INTEGRATED, None, (), (), RunOutcome.COMPLETED_WITH_WARNINGS,
+    result = RunResult(None, (), (), RunOutcome.COMPLETED_WITH_WARNINGS,
         RunFacts(finished_at=datetime.now(timezone.utc), created_papers=1, existing_papers=2,
             statistics={'integrated_candidates':3, 'unmatched_journal_records':1},
             details={'discovery_status':'partial', 'provider_runs':[
                 {'provider':'wos','source':'PRIVATE_JOURNAL','status':'partial','candidates':2,'created':0,'existing':2,'limitations':['PRIVATE_FAILURE']},
                 {'provider':'openalex','source':'PRIVATE_JOURNAL','status':'complete','candidates':1,'created':1,'existing':0,'limitations':[]}],
                 'batches':[{'first':1,'last':2,'complete':True},{'first':3,'last':4,'complete':False}], 'date_warnings':[{'PD':'PRIVATE_DATE'}]}))
-    finish_run(store, 'run-history', result, provider='integrated')
+    finish_run(store, 'run-history', result)
     item, = store.history()['records']
     assert item['details']['run_sources'][0] == {'provider':'wos','status':'partial','candidates':2,'created':0,'existing':2,'problems':1}
     assert item['details']['wos_checks'] == {'batches':2,'completed_batches':1,'journal_hints':0,'date_hints':1,'unmatched_records':1}
@@ -225,9 +226,7 @@ def test_openalex_journal_issue_is_excluded_before_creation_detail_lookup(tmp_pa
 @pytest.mark.parametrize('existing_owner',[False,True])
 @pytest.mark.parametrize('split_batches',[False,True])
 def test_unified_wos_quarantines_conflicting_ut_before_creation(tmp_path,existing_owner,split_batches):
-    import threading
     from concurrent.futures import Future
-    from types import SimpleNamespace
     from dataclasses import replace
     from pathlib import Path
     from safety_config_helpers import current_mapping_document
@@ -235,7 +234,7 @@ def test_unified_wos_quarantines_conflicting_ut_before_creation(tmp_path,existin
     from allfold.persistence.user_state import load_user_state, compare_write_user_state
     from allfold.application.browser_runtime import BrowserTaskLock
     from allfold.application.coordinators.login import ServicePreparation
-    from allfold.application.coordinators.wos_coordinator import WoSCoordinator
+    from allfold.application.wos_discovery import WoSDiscoveryStage
     from integrated_run_helpers import run_integrated
     from allfold.application.workspace import load_workspace
     from allfold.providers.wos import record_paper
@@ -261,12 +260,12 @@ def test_unified_wos_quarantines_conflicting_ut_before_creation(tmp_path,existin
         def prepared_authority(self, saved, service_id):
             return ServicePreparation(status='Opened', page_id=self.prepared_page(saved, service_id))
 
-    class Bridge:
+    class Bridge(OfflineBridge):
         connected = True
         def execute(self, action, data, progress=None, **kwargs):
             future = Future()
             if action == 'release_workflow_pages':
-                value = {'ok': True}
+                value = {'released': True}
             elif action == 'wos_query':
                 value = dict(page_id=71,total=3,batch_limit=1 if split_batches else 500)
             else:
@@ -275,11 +274,11 @@ def test_unified_wos_quarantines_conflicting_ut_before_creation(tmp_path,existin
                 value = dict(filename=data['filename'], page_id=data['page_id'])
             future.set_result(value)
             return future
-    stage = WoSCoordinator(path, Login(), threading.Lock(), bridge=Bridge(), browser_lock=BrowserTaskLock())
+    stage = WoSDiscoveryStage(Login(), bridge=Bridge(), browser_lock=BrowserTaskLock())
     result = run_integrated(path, wos_stage=stage.execute_stage, workflow_id='parent-run')
     assert result.facts.created_papers == 1
     assert result.facts.details['discovery_status'] == 'partial'
-    assert stage.task['writes'].conflicts == 2
+    assert result.facts.statistics['conflicts'] == 2
     papers = load_workspace(workspace).papers
     assert {paper.external_ids.doi for paper in papers} == ({'10.5555/a', '10.5555/safe'} if existing_owner else {'10.5555/safe'})
     safe = next(paper for paper in papers if paper.external_ids.doi == '10.5555/safe')

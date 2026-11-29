@@ -16,7 +16,7 @@ function rendererDiagnostics(expectedPaperId=null) {
     workspaceBusy:window.inboxKept?.busy(),workspaceAvailable:window.inboxKept?.available(),
     navigationBusy:window.workspaceArray?.navigationBusy(),workflowBusy:window.workspaceArray?.workflowBusy(),
     runActive:window.uiRun?.active(),runDialog:dialog('run-view'),
-    runCancelDisabled:element('run-wos-cancel')?.disabled,
+    runCancelDisabled:element('run-cancel')?.disabled,
     candidateIds:candidates,expectedPaperId,
     targetPaperLoaded:expectedPaperId===null?null:candidates.includes(expectedPaperId),
     readerPaperId:element('paper-detail')?.dataset.paperId,
