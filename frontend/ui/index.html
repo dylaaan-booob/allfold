@@ -70,10 +70,15 @@
     <div id="developer-inspector-body">
       <div class="inspector-context">
         <span id="developer-inspector-context"></span>
-        <div id="developer-inspector-modes" role="group" aria-label="Archive interaction">
+        <div id="developer-inspector-modes" role="group" aria-label="Layout observation">
           <button id="developer-inspector-preview" type="button" aria-pressed="true">Preview</button>
           <button id="developer-inspector-edit" type="button" aria-pressed="false">Edit Layout</button>
         </div>
+      </div>
+      <div id="developer-inspector-inspection" hidden>
+        <button id="developer-inspector-replay" type="button" aria-describedby="developer-inspector-replay-status" disabled>Replay Inspection</button>
+        <button id="developer-inspector-stop-replay" type="button" hidden>Stop Replay</button>
+        <span id="developer-inspector-replay-status" role="status"></span>
       </div>
       <div id="developer-inspector-groups">
         <section id="developer-inspector-import-preview" aria-labelledby="developer-inspector-import-title" hidden>

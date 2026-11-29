@@ -1,13 +1,18 @@
 'use strict';
 (() => {
-  const visual=window.visualDebug,layout=window.allfoldLayout;
+  const visual=window.visualDebug,layout=window.allfoldLayout,inspectionReplay=window.archiveInspectionReplay;
   const $=id=>document.getElementById(`developer-inspector${id?`-${id}`:''}`);
   const panel=$(),launcher=$('open'),titlebar=$('titlebar'),body=$('body');
   const collapse=$('collapse'),preview=$('preview'),edit=$('edit'),status=$('status');
   const undo=$('undo'),redo=$('redo'),save=$('save'),revert=$('revert'),defaults=$('defaults');
   const exportButton=$('export'),importButton=$('import'),fileInput=$('import-file');
   const feedback=$('feedback'),importPreview=$('import-preview'),importConfirm=$('import-confirm');
+  const replayPanel=$('inspection'),replay=$('replay'),stopReplay=$('stop-replay'),replayStatus=$('replay-status');
   const groups=new Map(),measurements=new Map();
+  const measurementPanel=document.createElement('details'),measurementHeading=document.createElement('summary');
+  const componentPicker=document.createElement('select'),highlight=document.createElement('div');
+  const measurementResize=new ResizeObserver(scheduleMeasurements);
+  let measurementContext,measurementFrame,observed=new Set(),selectedComponent='',componentOptions='';
   let shown=false,editingLayout=false,drag=null,typing=null,numberEdit=null,sidebarInherit;
   let presentation,importRequest=null;
 
@@ -67,12 +72,29 @@
     });
     groups.set(key,{details,fields});$('groups').append(details);
   }
-  for(const [name,labelText] of [['sidebarEffectiveWidth','Sidebar effective'],['contentWidth','Content width'],['sidebarMode','Sidebar mode']]){
-    const row=document.createElement('div'),label=document.createElement('label'),output=document.createElement('output');
-    row.className='inspector-field';output.id=`visual-${name}`;output.dataset.visualMeasurement=name;
-    label.htmlFor=output.id;label.textContent=labelText;
-    row.append(label,output);groups.get('workbench').details.append(row);measurements.set(name,output);
+  function measurementRow(labelText,field){
+    const row=document.createElement('div'),label=document.createElement('label');
+    row.className='inspector-field';label.htmlFor=field.id;label.textContent=labelText;
+    row.append(label,field);measurementPanel.append(row);
   }
+  function measurementRows(fields,context=''){
+    for(const [name,label] of Object.entries(fields)){
+      const output=document.createElement('output');
+      output.id=`visual-${name}`;output.dataset.visualMeasurement=name;
+      measurementRow(label,output);measurements.set(name,{output,context});
+    }
+  }
+  measurementPanel.id='developer-inspector-measurements';
+  measurementHeading.textContent='Measurements';measurementPanel.append(measurementHeading);
+  measurementRows({viewport:'Viewport',devicePixelRatio:'DPR',visualViewportScale:'Visual viewport scale',content:'Content'});
+  measurementRows({railWidth:'Rail effective',flyoutWidth:'Flyout',sidebarEffectiveWidth:'Sidebar effective',sidebarMode:'Sidebar mode'},'workbench');
+  measurementRows({stage:'Stage',paneWidth:'Pane effective',readerPaneWidth:'Reader pane effective',canvas:'Canvas (CSS size)'},'archive');
+  componentPicker.id='developer-inspector-component';componentPicker.append(new Option('None',''));
+  measurementRow('Component',componentPicker);
+  measurementRows({componentBounds:'Viewport bounds (CSS px)',componentOverflow:'Overflow'},'component');
+  $('groups').prepend(measurementPanel);
+  highlight.id='developer-inspector-highlight';highlight.hidden=true;highlight.setAttribute('aria-hidden','true');
+  document.body.append(highlight);
 
   function finishNumber(){
     if(!numberEdit)return;
@@ -83,7 +105,8 @@
   }
   const inArchive=()=>['selected','journal'].includes(archiveDebug.view);
   const canUse=()=>visual.enabled && shown && !body.hidden && !layout.overlayActive();
-  const canApply=()=>canUse() && (!inArchive() || archiveDebug.editable);
+  const canApply=()=>canUse() && !inspectionReplay.status().active && (!inArchive() || archiveDebug.editable);
+  const canSaveOrExport=()=>canUse() && !inspectionReplay.status().active;
   function canEditField(field,details){
     return canApply() && !field.disabled && details.open && !details.hidden && importPreview.hidden;
   }
@@ -100,13 +123,118 @@
       else field.value=`${value} ${parameter.unit}`;
     }
   }
-  function syncMeasurements(){
-    const geometry=layout.geometry();
-    for(const [name,output] of measurements){
-      const value=geometry?.[name];
-      const display=value==null?'Unavailable':typeof value==='number'?`${Math.round(value)} px`:value;
-      if(output.value!==display)output.value=display;
+  const measurementElements=()=>inArchive()?archiveDebug.measurementElements():layout.measurementElements();
+  const viewport=()=>({viewportWidth:window.innerWidth,viewportHeight:window.innerHeight,
+    devicePixelRatio:window.devicePixelRatio,visualViewportScale:window.visualViewport?.scale});
+  function layoutBox(node){
+    if(!node?.checkVisibility({opacityProperty:true,visibilityProperty:true}))return null;
+    const box=node.getBoundingClientRect();
+    return box.width>0 && box.height>0?box:null;
+  }
+  function measurementEnvironment(){
+    const content=layoutBox(measurementElements()?.content);
+    return {...viewport(),...(content?{contentWidth:content.width,contentHeight:content.height}:{})};
+  }
+  const rounded=value=>Math.round(value*100)/100;
+  const px=value=>`${rounded(value)} px`;
+  const size=box=>box && `${rounded(box.width)} × ${rounded(box.height)} px`;
+  const canMeasure=()=>canUse() && measurementPanel.open && !measurementPanel.hidden && importPreview.hidden;
+  function scheduleMeasurements(){
+    if(measurementFrame===undefined && canMeasure())measurementFrame=requestAnimationFrame(syncMeasurements);
+  }
+  function observeMeasurements(next){
+    for(const node of observed)if(!next.has(node))measurementResize.unobserve(node);
+    for(const node of next)if(!observed.has(node))measurementResize.observe(node);
+    observed=next;
+  }
+  function syncMeasurementsActivity(){
+    const context=inArchive()?archiveDebug.view:window.workspaceNavigation.current();
+    if(context!==measurementContext){
+      measurementContext=context;selectedComponent='';highlight.hidden=true;
+      observeMeasurements(new Set());
     }
+    measurementPanel.hidden=inspectionReplay.status().active;
+    if(!editingLayout)highlight.hidden=true;
+    if(canMeasure()){scheduleMeasurements();return;}
+    if(measurementFrame!==undefined){cancelAnimationFrame(measurementFrame);measurementFrame=undefined;}
+    measurementResize.disconnect();observed.clear();highlight.hidden=true;
+  }
+  function measureOverflow(node,box,container){
+    const style=getComputedStyle(node),values=[];
+    for(const [axis,overflow,value] of [['x',style.overflowX,node.scrollWidth-node.clientWidth],['y',style.overflowY,node.scrollHeight-node.clientHeight]]){
+      if(value<=0)continue;
+      const label={auto:'Scroll',scroll:'Scroll',hidden:'Clipped',clip:'Clipped'}[overflow]??'Overflow';
+      values.push(`${label} ${axis} ${px(value)}`);
+    }
+    if(container && (box.left<container.left-.5 || box.top<container.top-.5 || box.right>container.right+.5 || box.bottom>container.bottom+.5))
+      values.push('Outside container');
+    return values.join(' · ') || 'None';
+  }
+  function syncMeasurements(){
+    measurementFrame=undefined;
+    if(!canMeasure())return;
+    const archive=inArchive(),elements=measurementElements()??{},nodes=new Set(),boxes=new Map();
+    const read=node=>{
+      if(!node)return null;
+      nodes.add(node);
+      if(!boxes.has(node))boxes.set(node,layoutBox(node));
+      return boxes.get(node);
+    };
+    const content=read(elements.content),{viewportWidth,viewportHeight,devicePixelRatio,visualViewportScale}=viewport();
+    const values={viewport:size({width:viewportWidth,height:viewportHeight}),devicePixelRatio,visualViewportScale,content:size(content)};
+    if(archive){
+      const pane=read(elements.pane),readerPane=read(elements.readerPane);
+      Object.assign(values,{stage:size(read(elements.stage)),paneWidth:pane?px(pane.width):'Closed',
+        readerPaneWidth:readerPane?px(readerPane.width):'Closed',canvas:size(read(elements.canvas))});
+    }else if(elements.root){
+      const rail=read(elements.rail)??read(elements.toolRail),flyout=read(elements.flyout);
+      const sidebar=read(elements.sidebar),geometry=layout.geometry();
+      Object.assign(values,{railWidth:rail && px(rail.width),sidebarEffectiveWidth:sidebar?px(sidebar.width):'Closed',
+        sidebarMode:geometry?.sidebarMode});
+      if(elements.flyout)values.flyoutWidth=flyout?`${px(flyout.width)} shown`:
+        geometry?`Closed · ${px(geometry.flyoutEffectiveWidth)} available`:'Closed';
+    }
+    componentPicker.parentElement.hidden=!editingLayout;
+    if(editingLayout)Object.assign(values,syncComponentMeasurement(elements,read));
+    for(const [name,{output,context}] of measurements){
+      output.parentElement.hidden=context==='component'?!editingLayout:context!=='' && context!==(archive?'archive':'workbench');
+      const value=String(values[name]??'Unavailable');
+      if(output.value!==value)output.value=value;
+    }
+    observeMeasurements(nodes);
+  }
+  function syncComponentMeasurement(elements,read){
+    const {root,stage,pane,readerPane,content,rail,toolRail,flyout,sidebar,widgets}=elements;
+    const components=[['rail','Navigation Rail',rail],['toolRail','Tool Rail',toolRail],['flyout','Flyout when open',flyout],['sidebar','Sidebar',sidebar],['stage','Stage',stage],
+      ['content','Content',content],['pane','Pane',pane],['readerPane','Reader pane',readerPane]];
+    for(const {name,label} of visual.groups.archivePositions.parameters){
+      const widget=widgets?.[name];
+      if(widget)components.push([name,label,widget]);
+    }
+    // Select the Flyout before opening it, so its normal focus dismissal stays intact.
+    const choices=components.filter(([id, ,node])=>id==='flyout'?node:read(node));
+    const options=choices.map(([id])=>id).join('|');
+    if(options!==componentOptions){
+      componentOptions=options;
+      componentPicker.replaceChildren(new Option('None',''),...choices.map(([id,label])=>new Option(label,id)));
+    }
+    if(!choices.some(([id])=>id===selectedComponent))selectedComponent='';
+    const choice=selectedComponent;
+    componentPicker.value=choice;
+    const node=choices.find(([id])=>id===choice)?.[2];
+    const box=read(node);
+    highlight.hidden=!box;
+    if(!box)return {};
+    const container=read(widgets?.[choice]?content:choice==='stage'?null:root);
+    const scrollNode=choice==='sidebar'?sidebar.querySelector('.sidebar-scroll:not([hidden])'):
+      choice==='readerPane'?readerPane.querySelector('#paper-detail'):choice==='flyout'?flyout.querySelector('[data-flyout-list]'):null;
+    const scroll=read(scrollNode)?scrollNode:node;
+    if(choice==='readerPane')read(scroll.querySelector('#paper-abstract'));
+    if(choice==='pane')read(scroll.querySelector('#paper-lists'));
+    if(choice==='sidebar')read(scroll.firstElementChild);
+    Object.assign(highlight.style,{left:`${box.x}px`,top:`${box.y}px`,width:`${box.width}px`,height:`${box.height}px`});
+    return {componentBounds:`x ${rounded(box.x)} · y ${rounded(box.y)} · w ${rounded(box.width)} · h ${rounded(box.height)}`,
+      componentOverflow:measureOverflow(scroll,box,container)};
   }
   function syncPresentation(){
     const enabled=visual.enabled;
@@ -128,21 +256,35 @@
     }
     launcher.setAttribute('aria-expanded',String(!panel.hidden));
     $('context').textContent=context;
-    $('modes').hidden=!archive;
     groups.get('workbench').details.hidden=archive;
     for(const key of ['archive','archivePositions'])groups.get(key).details.hidden=!archive;
-    for(const field of groups.get('archive').fields.values())if(field.tagName==='INPUT')field.disabled=!archiveDebug.editable;
     preview.setAttribute('aria-pressed',String(!editingLayout));edit.setAttribute('aria-pressed',String(editingLayout));
     if(changed){
       finishNumber();
       if(importRequest)endImport('Import canceled because the Inspector context changed.');
     }
-    archiveDebug.setEditing(enabled && !blocked && editingLayout);
     syncStatus();
+    syncMeasurementsActivity();
+  }
+  function syncReplayControls(){
+    const visible=canUse() && archiveDebug.view==='journal' && !importRequest;
+    inspectionReplay.setInspectorAvailable(visible);
+    const {active,available,reason}=inspectionReplay.status();
+    const focus=document.activeElement;
+    replayPanel.hidden=!visible;
+    replay.hidden=active;replay.disabled=!available;
+    stopReplay.hidden=!active;
+    const message=active?'Development preview':reason || '';
+    if(replayStatus.textContent!==message)replayStatus.textContent=message;
+    if(visible && active && focus===replay)stopReplay.focus({preventScroll:true});
+    if(visible && !active && focus===stopReplay)(available?replay:preview).focus({preventScroll:true});
+    for(const field of groups.get('archive').fields.values())if(field.tagName==='INPUT')field.disabled=!archiveDebug.editable || active;
+    archiveDebug.setEditing(visual.enabled && !layout.overlayActive() && editingLayout && !active);
   }
   function syncStatus(){
     if(importRequest && importRequest.revision!==visual.revision)
       endImport('Import canceled because working overrides changed.');
+    syncReplayControls();
     const {dirty,error,canUndo,canRedo}=visual.status();
     const blocked=!canApply();
     sidebarInherit.disabled=blocked || !visual.hasOverride('workbench.sidebarPreferredWidth');
@@ -150,7 +292,7 @@
     revert.disabled=defaults.disabled=blocked;
     importButton.disabled=blocked || importRequest!==null;
     importConfirm.disabled=blocked || !importRequest?.preview;
-    save.disabled=exportButton.disabled=!canUse();
+    save.disabled=exportButton.disabled=!canSaveOrExport();
     status.dataset.dirty=String(dirty);
     status.textContent=error?(dirty?`Unsaved changes · ${error}`:error):dirty?'Unsaved changes':'Saved';
   }
@@ -162,10 +304,7 @@
     action();
   }
   function exportParameters(){
-    const exchange=visual.exportParameters({
-      viewportWidth:window.innerWidth,viewportHeight:window.innerHeight,devicePixelRatio:window.devicePixelRatio,
-      visualViewportScale:window.visualViewport?.scale,
-    });
+    const exchange=visual.exportParameters(measurementEnvironment());
     const blob=new Blob([JSON.stringify(exchange,null,2)+'\n'],{type:'application/json'});
     const url=URL.createObjectURL(blob),link=document.createElement('a');
     link.href=url;link.download='allfold-visual-parameters.json';
@@ -185,6 +324,7 @@
     $('import-summary').textContent='';
     feedback.textContent=message;
     syncStatus();
+    syncMeasurementsActivity();
     if(restoreFocus && !importButton.disabled)importButton.focus({preventScroll:true});
   }
   function showImport(result){
@@ -209,6 +349,7 @@
     importPreview.hidden=$('import-actions').hidden=false;
     $('controls').hidden=true;
     syncStatus();
+    syncMeasurementsActivity();
     $('import-title').focus({preventScroll:true});
     $('groups').scrollTop=0;
   }
@@ -223,19 +364,27 @@
       finishNumber();
       if(importRequest)endImport();
     }
-    syncStatus();
+    syncPresentation();
     collapse.textContent=body.hidden?'+':'−';
     collapse.setAttribute('aria-expanded',String(!body.hidden));
     collapse.setAttribute('aria-label',body.hidden?'Expand Inspector':'Collapse Inspector');
   });
   preview.addEventListener('click',()=>{editingLayout=false;syncPresentation();});
-  edit.addEventListener('click',()=>{editingLayout=true;syncPresentation();});
+  edit.addEventListener('click',()=>{editingLayout=true;measurementPanel.open=true;syncPresentation();});
+  measurementPanel.addEventListener('toggle',syncMeasurementsActivity);
+  componentPicker.addEventListener('change',()=>{selectedComponent=componentPicker.value;scheduleMeasurements();});
+  replay.addEventListener('click',()=>{
+    if(!canApply() || importRequest)return;
+    finishNumber();
+    inspectionReplay.start();
+  });
+  stopReplay.addEventListener('click',()=>inspectionReplay.stop());
   undo.addEventListener('click',()=>runAction(visual.undo));
   redo.addEventListener('click',()=>runAction(visual.redo));
-  save.addEventListener('click',()=>runAction(visual.save,canUse));
+  save.addEventListener('click',()=>runAction(visual.save,canSaveOrExport));
   revert.addEventListener('click',()=>runAction(visual.revert));
   defaults.addEventListener('click',()=>runAction(visual.defaults));
-  exportButton.addEventListener('click',()=>runAction(exportParameters,canUse));
+  exportButton.addEventListener('click',()=>runAction(exportParameters,canSaveOrExport));
   importButton.addEventListener('click',()=>{
     if(!canApply() || importRequest)return;
     feedback.textContent='';
@@ -290,11 +439,18 @@
   });
 
   visual.subscribe('workbench',()=>syncValues('workbench'));
-  visual.subscribe('archive',()=>{syncValues('archive');syncValues('archivePositions');});
+  visual.subscribe('archive',()=>{syncValues('archive');syncValues('archivePositions');scheduleMeasurements();});
   visual.subscribe('status',syncStatus);
-  layout.subscribe(syncMeasurements);
+  inspectionReplay.subscribe(()=>{
+    syncStatus();
+    syncMeasurementsActivity();
+  });
+  layout.subscribe(scheduleMeasurements);
+  for(const type of ['resize','inbox-ready','archive-layout-change','paper-reading-state','workspace-data-changed'])
+    window.addEventListener(type,scheduleMeasurements);
+  window.visualViewport?.addEventListener('resize',scheduleMeasurements);
   for(const type of ['workspace-navigation-state','workbench-overlay-change','developer-mode-change','archive-editability-change'])
     window.addEventListener(type,syncPresentation);
   for(const key of groups.keys())syncValues(key);
-  syncStatus();syncMeasurements();syncPresentation();
+  syncStatus();syncPresentation();
 })();

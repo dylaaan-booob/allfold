@@ -8,7 +8,7 @@ window.visualDebug=(()=>{
   const schemaVersion=1,maxExchangeBytes=64*1024;
   const layoutKey='allfold.workbench-layout',legacyArchiveKey='inbox-rhine.archive-debug';
   const sidebarId='workbench.sidebarPreferredWidth',liftId='archive.liftEndMs',totalId='archive.totalDurationMs';
-  const workbenchLabels={railWidth:'Rail width',flyoutPreferredWidth:'Flyout preferred width',sidebarPreferredWidth:'Sidebar preferred width'};
+  const workbenchLabels={railWidth:'Rail preferred width',flyoutPreferredWidth:'Flyout preferred width',sidebarPreferredWidth:'Sidebar preferred width'};
   const number=(name,label,defaultValue,unit,min,max)=>Object.freeze({
     id:'archive.'+name,name,label,defaultValue,type:'number',unit,min,max,step:1,
   });
@@ -89,7 +89,7 @@ window.visualDebug=(()=>{
       defaults[id]=defaultValue;
       if(!sameValue(defaultValue,suggestedValue))changes[id]={defaultValue,suggestedValue};
     }
-    for(const key of ['viewportWidth','viewportHeight','devicePixelRatio','visualViewportScale']){
+    for(const key of ['viewportWidth','viewportHeight','devicePixelRatio','visualViewportScale','contentWidth','contentHeight']){
       const value=measurements[key];
       if(Number.isFinite(value) && value>0)environment[key]=value;
     }

@@ -8,6 +8,9 @@ function archiveDebugDimensions(values,width,maxHeight,defaultPane,defaultReader
 // The handles edit the same visual parameters as the Inspector.
 const archiveDebug=(()=>{
   const $=id=>document.getElementById(id),stage=$('selected-view'),visual=window.visualDebug;
+  const collection=stage.querySelector('.collection'),pane=stage.querySelector('.file-panel');
+  const inspection=stage.querySelector('.review-left'),readerPane=stage.querySelector('.review-right');
+  const browseWidgets={},inspectionWidgets={};
   const clamp=(n,min,max)=>Math.max(min,Math.min(max,n));
   let view='none',editing=false,editable=false,dragging=null;
   const maxHeight=()=>Math.max(1,stage.parentElement.clientHeight);
@@ -57,9 +60,11 @@ const archiveDebug=(()=>{
   }
   for(const handle of document.querySelectorAll('.archive-widget-handle')){
     const widget=handle.parentElement,id='archive.positions.'+handle.dataset.widget;
-    const area=()=>widget.closest('.review-left') || document.querySelector('.collection');
+    const area=widget.closest('.review-left') || collection;
+    const widgets=area===inspection?inspectionWidgets:browseWidgets;
+    widgets[handle.dataset.widget]=widget;
     function place(x,y,phase,owner) {
-      const box=area().getBoundingClientRect(),rect=widget.getBoundingClientRect();
+      const box=area.getBoundingClientRect(),rect=widget.getBoundingClientRect();
       const left=clamp(x,0,Math.max(0,box.width-rect.width)),top=clamp(y,0,Math.max(0,box.height-rect.height));
       return visual.update({[id]:{x:(left+rect.width/2)/Math.max(1,box.width),y:(top+rect.height/2)/Math.max(1,box.height)}},phase,owner);
     }
@@ -67,7 +72,7 @@ const archiveDebug=(()=>{
       const rect=widget.getBoundingClientRect();
       return {dx:event.clientX-rect.left,dy:event.clientY-rect.top};
     },(event,drag)=>{
-      const box=area().getBoundingClientRect();
+      const box=area.getBoundingClientRect();
       return place(event.clientX-box.left-drag.dx,event.clientY-box.top-drag.dy,'input',drag.owner);
     });
     handle.addEventListener('keydown',event=>{
@@ -95,6 +100,12 @@ const archiveDebug=(()=>{
     get values(){return visual.values('archive');},
     get editable(){return editable;},
     get view(){return view;},
+    measurementElements() {
+      if(view==='none')return null;
+      const journal=view==='journal';
+      return {root:stage,stage,canvas:$('archive'),content:journal?inspection:collection.hidden?$('empty-inbox'):collection,
+        pane:journal?null:pane,readerPane:journal?readerPane:null,widgets:journal?inspectionWidgets:browseWidgets};
+    },
     layout,
     setEditing(next) {
       editing=next;

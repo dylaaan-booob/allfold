@@ -66,7 +66,7 @@ See [Research Scope and Services](docs/research-scope.md).
 
 ARRAY and Journals keep icon rails on both sides. Hover, focus or click Index/Directory to browse without shifting the content; choose a right-hand tool to open or collapse Info/Details. Journal selection opens Details; Directory filtering closes it. Resize the Sidebar from its left edge; narrow windows use an overlay and restore the preferred width when space returns. ARRAY's Reject/Restore and Trash metadata actions stay beside the Reader. Journals GRID columns adapt to the available content width.
 
-Enable **Developer Mode** in Settings to open **Inspector** from the header. It previews visual changes over the current workspace. Turning Developer Mode off restores the normal appearance and Sidebar preference. Paper Developer Tools stay in the status bar. See [Inspector controls and saving](docs/workspace-layout.md#developer-inspector).
+Enable **Developer Mode** in Settings to open **Inspector** from the header. It shows live layout measurements and can replay a settled Archive Journal Inspection while retaining the open Reader. Turning Developer Mode off restores the normal appearance and Sidebar preference. Paper Developer Tools stay in the status bar. See [Inspector controls and saving](docs/workspace-layout.md#developer-inspector).
 
 **HISTORY** shows recent task results across restarts and offers **导出本次诊断**.
 Settings also offers **导出最近诊断** for startup or connection problems, limited to
