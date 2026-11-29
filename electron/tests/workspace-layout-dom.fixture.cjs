@@ -692,6 +692,7 @@ async function verifyInspectionReplay() {
   await clickInspector('stop-replay');await ready(`!${replaying} && (${replayReady})`);
   await check(preservedReading);
   const clearInteraction="!document.getElementById('journal-view').inert && !document.getElementById('archive').inert";
+  const outlineHidden="document.getElementById('developer-inspector-highlight').hidden";
   assert.ok(await js(clearInteraction),'Stop left the Archive inert');
   await check(()=>{
     const start=document.getElementById('developer-inspector-replay'),stop=document.getElementById('developer-inspector-stop-replay');
@@ -700,12 +701,13 @@ async function verifyInspectionReplay() {
     stop.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
     if(!stop.hidden || document.activeElement!==start)throw Error('Escape from the focused Stop control did not end replay');
   });
-  assert.ok(await js(clearInteraction),'Escape left the Archive inert');
+  assert.ok(await js(`${clearInteraction} && ${outlineHidden}`),'Escape left an interaction restriction or outline');
+  // The directory has settled, so the Archive frame loop can stop after replay cancellation.
   await ready('!running');
   await clickInspector('edit');
   await highlightMatches('#journal-view .review-right');
   await clickInspector('replay');await ready(replaying);
-  await clickInspector('collapse');await ready(`!${replaying} && ${clearInteraction} && document.getElementById('developer-inspector-highlight').hidden`);
+  await clickInspector('collapse');await ready(`!${replaying} && ${clearInteraction} && ${outlineHidden}`);
   await clickInspector('collapse');await ready(replayReady);
   await clickInspector('preview');
   await check(preservedReading);
