@@ -18,7 +18,7 @@ function visualFixture(storage=new Map(),blocked={}){
   return window.visualDebug;
 }
 test('rails are allocated first; sidebar yields to the content minimum and overlays below its own minimum',()=>{
-  const m=model(),targets=m.targets();
+  const m=model(),targets=m.defaults;
   assert.deepEqual({...m.measure(1200,targets,360,true)},{sidebarMode:'docked',sidebarEffectiveWidth:320,contentWidth:784,flyoutEffectiveWidth:280});
   assert.deepEqual({...m.measure(740,targets,360,true)},{sidebarMode:'docked',sidebarEffectiveWidth:284,contentWidth:360,flyoutEffectiveWidth:280});
   assert.deepEqual({...m.measure(715,targets,360,true)},{sidebarMode:'overlay',sidebarEffectiveWidth:320,contentWidth:619,flyoutEffectiveWidth:280});
@@ -30,9 +30,12 @@ test('rails are allocated first; sidebar yields to the content minimum and overl
 });
 test('current targets validate dimensions independently',()=>{
   const m=model();
-  assert.deepEqual({...m.targets({railWidth:0,sidebarPreferredWidth:'400',flyoutPreferredWidth:Infinity})},{railWidth:48,flyoutPreferredWidth:280,sidebarPreferredWidth:320});
-  assert.deepEqual({...m.targets({railWidth:60,sidebarPreferredWidth:420})},{railWidth:60,flyoutPreferredWidth:280,sidebarPreferredWidth:420});
-  assert.deepEqual({...m.targets(null)},{railWidth:48,flyoutPreferredWidth:280,sidebarPreferredWidth:320});
+  assert.equal(m.validateTarget('railWidth',0),undefined);
+  assert.equal(m.validateTarget('sidebarPreferredWidth','400'),undefined);
+  assert.equal(m.validateTarget('flyoutPreferredWidth',Infinity),undefined);
+  assert.equal(m.validateTarget('railWidth',60),60);
+  assert.equal(m.validateTarget('sidebarPreferredWidth',420),420);
+  assert.equal(m.validateTarget('sidebarPreferredWidth',null),undefined);
 });
 function fixture(preferences={}) {
   const elements=new Map(),timers=new Map(),observers=[],storage=new Map(Object.entries(preferences)),previews=[];

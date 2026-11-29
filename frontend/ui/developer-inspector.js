@@ -419,6 +419,10 @@
     if(numberEdit && event.target!==numberEdit.field)finishNumber();
   },true);
   for(const surface of [panel,launcher])surface.addEventListener('keydown',event=>{
+    if(event.key==='Escape' && inspectionReplay.status().active){
+      event.preventDefault();
+      inspectionReplay.stop();
+    }
     if(event.key.startsWith('Arrow') || event.key==='Escape')event.stopPropagation();
   });
 

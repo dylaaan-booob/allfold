@@ -12,11 +12,6 @@ window.allfoldLayoutModel=(()=>{
     const [min,max]=limits[name];
     if(Number.isFinite(value) && value>=min && value<=max)return Math.round(value);
   }
-  function targets(stored) {
-    const value={...defaults};
-    for(const name of Object.keys(limits))value[name]=validateTarget(name,stored?.[name])??defaults[name];
-    return value;
-  }
   function measure(width,preferred,contentMinimum,expanded) {
     const available=Math.max(0,width-2*preferred.railWidth);
     const docked=available>=contentMinimum+minOperationalSize.sidebar;
@@ -25,5 +20,5 @@ window.allfoldLayoutModel=(()=>{
       contentWidth:available-(expanded && docked?sidebarEffectiveWidth:0),
       flyoutEffectiveWidth:Math.min(preferred.flyoutPreferredWidth,available)};
   }
-  return Object.freeze({defaults,limits,minOperationalSize,validateTarget,targets,measure});
+  return Object.freeze({defaults,limits,minOperationalSize,validateTarget,measure});
 })();
