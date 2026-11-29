@@ -30,6 +30,18 @@ def settings_error(message: str, status_code=403):
     return json_response({"message": message}, status_code)
 
 
+def saved_cover_path(app, journal_key: str) -> Path:
+    accepted = app.state.workspace_tasks.accepted
+    if accepted is not None:
+        journals, path = accepted.browser.journals, accepted.config.venue_whitelist
+    else:
+        disk = load_settings(app.state.config_path, read_only=True)
+        journals, path = disk.draft.journals, disk.journal_path
+    if not any(journal.key == journal_key for journal in journals):
+        raise ValueError('Saved Journal is unavailable.')
+    return path
+
+
 def settings_state(config_path: Path, csrf_token: str, *, disk=None, accepted=False):
     disk = disk or load_settings(config_path)
     draft = disk.draft
@@ -54,10 +66,10 @@ def settings_state(config_path: Path, csrf_token: str, *, disk=None, accepted=Fa
                         for j in disk.draft.journals})
 
 
-def settings_response(request: Request, context, *, status_code=200, saved=False):
+def settings_response(request: Request, context, *, status_code=200, saved=False, accepted=False):
     """Project the existing Settings result onto the UI Next JSON contract."""
     state = settings_state(request.app.state.config_path, context["csrf_token"],
-                           disk=context.get("settings_disk_state"))
+                           disk=context.get("settings_disk_state"), accepted=accepted)
     state['logging'] = logging_state(request.app)
     state.update(saved=saved, values=replace(context["settings_form"], openalex_api_key=None, pubmed_api_key=None), issues=tuple((*state["issues"], *context["settings_issues"])),
                  message=context["settings_message"], save=context["settings_save"],
@@ -98,10 +110,11 @@ def install_settings_api(app, config_path, csrf_token, *, reset_preview):
 
     @app.get('/settings/covers/{journal_key}/detail')
     def saved_cover_detail(journal_key: str):
-        accepted = app.state.workspace_tasks.accepted
-        if accepted is None or not any(journal.key == journal_key for journal in accepted.browser.journals):
-            return settings_error('Saved Journal is unavailable.', 404)
-        return json_response({'cover': cover_details(accepted.config.venue_whitelist, journal_key)})
+        try:
+            path = saved_cover_path(app, journal_key)
+        except (ValueError, OSError) as error:
+            return settings_error(str(error), 404)
+        return json_response({'cover': cover_details(path, journal_key)})
 
     @app.get('/api/ui-next/browser-services')
     def browser_services():

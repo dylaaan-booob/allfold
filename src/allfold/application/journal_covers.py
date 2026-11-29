@@ -302,7 +302,7 @@ def _manifest_lock(root: int):
         os.close(lock)
 
 
-def _write_manifest(root: int, records: dict) -> None:
+def _write_manifest(root: int, records: dict, journal_key: str, on_change) -> None:
     encoded = (json.dumps({"journals": records}, ensure_ascii=False, indent=2,
                           sort_keys=True, allow_nan=False) + "\n").encode("utf-8")
     if len(encoded) > MAX_MANIFEST_BYTES:
@@ -317,7 +317,13 @@ def _write_manifest(root: int, records: dict) -> None:
         except FileNotFoundError:
             pass
         os.replace(temporary, "manifest.json", src_dir_fd=root, dst_dir_fd=root)
-        os.fsync(root)
+        try:
+            os.fsync(root)
+        finally:
+            # Readers can see the completed replacement even if reporting its
+            # directory durability fails. Preserve the error in the receipt.
+            if on_change is not None:
+                on_change(journal_key)
     finally:
         try:
             os.unlink(temporary, dir_fd=root)
@@ -349,9 +355,7 @@ def save_crop(list_path: Path, journal_key: str, sha256: str, crop: dict, *, con
         _validate_crop(crop, record["width"], record["height"])
         if record.get("crop") != crop:
             record["crop"] = dict(crop)
-            _write_manifest(root, records)
-            if on_change is not None:
-                on_change(journal_key)
+            _write_manifest(root, records, journal_key, on_change)
         state = "Uploaded" if record["source_type"] == "uploaded" else "Downloaded"
         return {"state": state, "message": "", "has_record": True,
                 **{key: record[key] for key in ("sha256", "width", "height", "crop")}}
@@ -404,7 +408,5 @@ def _save_cover(list_path: Path, journal_key: str, data: bytes, *, source_type: 
                 on_change(journal_key)
             return "Unchanged"
         records[journal_key] = record
-        _write_manifest(root, records)
-        if on_change is not None:
-            on_change(journal_key)
+        _write_manifest(root, records, journal_key, on_change)
         return "Uploaded" if source_type == "uploaded" else "Downloaded"

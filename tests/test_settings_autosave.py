@@ -137,6 +137,44 @@ def test_saved_workspace_switch_advances_context_before_new_library_exists(tmp_p
             assert initial_path.is_dir()
 
 
+def test_delayed_save_receipt_keeps_the_context_that_produced_its_state(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    import allfold.web.app as web_app
+    from settings_api_helpers import form
+
+    config, _, _, _ = current_mapping_document(tmp_path)
+    original = web_app.run_in_threadpool
+    receipt_built, release_receipt = Event(), Event()
+
+    async def delay_first_save(func, *args, **kwargs):
+        response = await original(func, *args, **kwargs)
+        if func.__name__ == 'save_submitted_settings' and not receipt_built.is_set():
+            receipt_built.set()
+            assert await original(release_receipt.wait, 5)
+        return response
+
+    monkeypatch.setattr(web_app, 'run_in_threadpool', delay_first_save)
+    with TestClient(create_app(config, electron_bridge=OfflineBridge()), base_url='http://localhost') as client:
+        endpoint = '/api/ui-next/settings?accepted=true'
+        before = client.get(endpoint)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            old_save = pool.submit(client.post, '/settings/save', data=form(before.json()) | {'name': 'First Save'})
+            try:
+                assert receipt_built.wait(5)
+                current = client.get(endpoint)
+                switched = client.post('/settings/save', data=form(current.json()) | {'output_dir': 'new-workspace'})
+                assert switched.json()['saved']
+            finally:
+                release_receipt.set()
+            receipt = old_save.result(timeout=5)
+        assert receipt.json()['saved'] and receipt.json()['values']['name'] == 'First Save'
+        assert receipt.headers['x-allfold-state-context'] == before.headers['x-allfold-state-context']
+        assert switched.headers['x-allfold-state-context'] == client.get(endpoint).headers['x-allfold-state-context']
+        assert switched.headers['x-allfold-state-context'] != receipt.headers['x-allfold-state-context']
+
+
 def test_read_only_settings_recovery_leaves_first_user_state_write_to_save(tmp_path):
     from allfold.persistence.user_state import user_state_path
     from settings_api_helpers import form

@@ -211,7 +211,7 @@ def settle_settings_effects(app, effects):
                 elif workspace_changed:
                     host.initialize()
                 if workspace_changed and (changed := getattr(app.state, 'workspace_context_changed', None)):
-                    changed()
+                    effects['workspace_context_stamp'] = changed()
     if effects.get('accept_after'):
         try:
             accept_task_configuration(app)

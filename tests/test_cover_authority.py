@@ -75,6 +75,61 @@ def test_upload_and_crop_notify_after_the_saved_cover_changes(tmp_path):
     assert saved == [(journal.key, cropped)]
 
 
+def test_cover_http_resources_share_the_accepted_asset_root(tmp_path):
+    from hashlib import sha256
+
+    from fastapi.testclient import TestClient
+    from allfold.web.app import create_app
+    from electron_test_helpers import OfflineBridge
+
+    config, path, journal, _ = current_mapping_document(tmp_path)
+    other_list = tmp_path / 'other' / path.name
+    other_list.parent.mkdir()
+    other_list.write_bytes(path.read_bytes())
+    upload_cover(path, journal.key, image_data('red'), config_path=config)
+    upload_cover(other_list, journal.key, image_data('blue'), config_path=config)
+    with TestClient(create_app(config, electron_bridge=OfflineBridge()), base_url='http://localhost') as client:
+        config.write_text(config.read_text().replace(f'venue_whitelist: {path.name}',
+                                                     f'venue_whitelist: other/{path.name}'))
+        assert 'venue_whitelist: other/' in config.read_text()
+        route = f'/settings/covers/{journal.key}'
+        original = client.get(route + '/detail').json()['cover']
+        assert original == cover_details(path, journal.key)
+        image = client.get(route + '/image')
+        assert image.status_code == 200 and sha256(image.content).hexdigest() == original['sha256']
+        token = client.get('/api/ui-next/settings?accepted=true').json()['csrf_token']
+        assert client.post(route + '/crop', data={'csrf_token': token, 'sha256': original['sha256'],
+                                                  'x': 0, 'y': 0, 'size': .5}).json()['ok']
+        assert client.post(route + '/upload', data={'csrf_token': token},
+                           files={'file': ('synthetic.png', image_data('green'), 'image/png')}).json()['ok']
+        assert client.get(route + '/detail').json()['cover'] == cover_details(path, journal.key)
+        assert cover_details(other_list, journal.key)['sha256'] != cover_details(path, journal.key)['sha256']
+
+
+def test_cover_reports_durability_failure_and_notifies_the_visible_replacement(tmp_path, monkeypatch):
+    import os
+    import stat
+
+    config, path, journal, _ = current_mapping_document(tmp_path)
+    upload_cover(path, journal.key, image_data(), config_path=config)
+    uploaded = cover_details(path, journal.key)
+    saved = []
+    covers = JournalCoverSearch(on_cover_change=lambda key: saved.append(cover_details(path, key)))
+    crop = {'x': 0.0, 'y': 0.0, 'size': 0.5}
+    fsync = os.fsync
+
+    def fail_directory_sync(fd):
+        if stat.S_ISDIR(os.fstat(fd).st_mode):
+            raise OSError('synthetic durability error')
+        return fsync(fd)
+
+    monkeypatch.setattr(os, 'fsync', fail_directory_sync)
+    with pytest.raises(OSError, match='durability error'):
+        covers.crop(path, journal.key, uploaded['sha256'], crop, config_path=config)
+    assert len(saved) == 1 and saved[0]['crop'] == crop
+    assert not covers.state()['busy']
+
+
 def test_cancel_cover_uses_its_captured_identity_and_retains_admission_until_native_settles(tmp_path):
     config, path, journal, _ = current_mapping_document(tmp_path)
     bridge, lock = PendingBridge(), BrowserTaskLock()

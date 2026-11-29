@@ -74,7 +74,8 @@ test('one authenticated boundary shares Run reads, coalesces changes, and keeps 
   await flush();
   assert.deepEqual(run,['initial-run','current-run']);
   assert.deepEqual(settingsRun,run);
-  state.watch('run',value=>assert.equal(value,'current-run'))();
+  const late=[];state.watch('run',value=>late.push(value))();
+  assert.deepEqual(late,['current-run']);
   socket.changed(12,[{domain:'run'}]);
   await flush();
   assert.deepEqual(requests,[]);
@@ -131,5 +132,34 @@ test('hidden history, late reads, context receipts, and reconnect catch up witho
   fixture.lifecycle('pageshow',true);
   await flush();
   assert.equal(sockets.length,3);
+  fixture.lifecycle('pagehide',false);
+});
+
+test('a lost terminal read retries once and reopening can retry an earlier failed snapshot',async()=>{
+  const fixture=page(),{state,requests,sockets,next}=fixture;
+  let visible=true;
+  const run=[],history=[];
+  state.watch('run',(value,meta)=>run.push(meta?.error?.message || value));
+  state.watch('history',(value,meta)=>history.push(meta?.error?.message || value),{active:()=>visible});
+  await flush();
+  const socket=sockets[0];socket.ready();
+  await flush();
+  next('/api/ui-next/run').resolve('running');
+  next('/api/history').reject(new Error('History unavailable'));
+  await flush();
+  assert.deepEqual(history,['History unavailable']);
+  socket.changed(1,[{domain:'run'}]);
+  await flush();
+  next('/api/ui-next/run').reject(Object.assign(new Error('Lost HTTP request'),{retryable:true}));
+  await flush();
+  next('/api/ui-next/run').resolve('finished');
+  await flush();
+  assert.deepEqual(run,['running','finished']);
+  assert.deepEqual(requests,[]);
+  visible=false;state.activate('history');
+  await flush();assert.deepEqual(requests,[]);
+  visible=true;state.activate('history');
+  await flush();next('/api/history').resolve('current history');
+  await flush();assert.deepEqual(history,['History unavailable','current history']);
   fixture.lifecycle('pagehide',false);
 });

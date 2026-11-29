@@ -24,9 +24,12 @@ function fixture({preferences={},tabs=[],services={scope:{scope_id:'scope-a'},se
     querySelector:selector=>selector==='.masthead'?document.getElementById('masthead'):document.getElementById('footer'),
     querySelectorAll:selector=>selector==='dialog[open]'?[...elements.values()].filter(node=>node.open):[]};
   const window=new EventTarget();window.window=window;window.workspaceNavigation={current:()=>window.workspace || 'workspace'};
+  const searchProviders=new Map();
   window.allfoldLayout={create:()=>({sync(){},closeFlyout(){}}),subscribe(){}};
-  window.workspaceSearch={register(){},registerCommand(){},refresh(){}};
-  window.uiNext={notice:message=>calls.push({notice:message}),request:async()=>services};
+  window.workspaceSearch={register:(domain,provider)=>searchProviders.set(domain,provider),registerCommand(){},refresh(){}};
+  window.uiNext={notice:message=>calls.push({notice:message})};
+  let receiveServices;
+  window.businessState={watch(domain,listener){assert.equal(domain,'browser-services');receiveServices=listener;listener(services);}};
   let state={selected:null,tabs,taskPageId:null};
   window.allfoldDesktop={browserState:async()=>state,showBrowser:async()=>state,
     browserCommand:async command=>{calls.push(command);if(command.action==='select')state={...state,selected:command.id};return state;},
@@ -39,7 +42,8 @@ function fixture({preferences={},tabs=[],services={scope:{scope_id:'scope-a'},se
   });
   vm.runInContext(fs.readFileSync(path.join(__dirname,'../../frontend/ui/workbench.js'),'utf8'),context);
   const flush=()=>{while(frames.length)frames.shift()();};
-  return {window,document,calls,storage,flush,resize:()=>{for(const fn of resizers)fn();},mutate:()=>{for(const fn of observers)fn();},setState:value=>{state=value;window.receiveState(value);}};
+  return {window,document,calls,storage,flush,searchProviders,resize:()=>{for(const fn of resizers)fn();},mutate:()=>{for(const fn of observers)fn();},
+    setState:value=>{state=value;window.receiveState(value);},setServices:value=>receiveServices(value)};
 }
 test('Browser presentation preserves business DOM and suspends native content for trusted dialogs',async()=>{
   const f=fixture(),page=f.document.getElementById('selected-view'),input=f.document.createElement('input');
@@ -158,6 +162,22 @@ test('configured Service groups remain without retained pages and CARSI popups u
   assert.equal(list.children.find(group=>group.children[0].textContent==='Taylor').children[1].children[0],row);
   assert.equal(f.document.activeElement,row.children[0]);
   assert.equal(f.calls.some(call=>call.action && call.action!=='select'),false);
+});
+
+test('saved Browser Services update Browser groups and Quick Open without replacing native Pages',async()=>{
+  const scope={scope_id:'scope-a'},service={id:'service-a',name:'Original',access_url:'https://fixture.example/'};
+  const f=fixture({services:{scope,services:[service]}});
+  await f.window.allfoldWorkbench.show();
+  f.setState({selected:1,tabs:[{id:1,title:'Existing Page',association:{service_scope:scope,service_id:service.id}}]});
+  const list=f.document.getElementById('browser-tabs'),group=list.children[0],row=group.children[1].children[0];
+  row.children[0].focus();
+  f.setServices({scope,services:[{...service,name:'Renamed'}, {id:'service-b',name:'New Service'}]});
+  assert.equal(group.children[0].textContent,'Renamed');
+  assert.equal(group.children[1].children[0],row);
+  assert.equal(f.document.activeElement,row.children[0]);
+  assert.deepEqual(list.children.map(entry=>entry.children[0].textContent),['New Service','Renamed']);
+  assert.deepEqual(f.searchProviders.get('services').items().map(item=>item.name),['Renamed','New Service']);
+  assert.equal(f.calls.some(call=>call.action),false);
 });
 
 test('ambiguous configured origins do not infer a Service and recorded scoped associations take precedence',async()=>{

@@ -46,14 +46,15 @@ window.uiNext={
         ...(body!==undefined?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({csrf_token:this.csrf_token || this.data?.csrf_token,...body})}:{}),
       });
     } catch {
-      throw new Error('无法连接 Allfold 服务，请确认应用仍在运行，然后刷新页面重试。');
+      const error=new Error('无法连接 Allfold 服务，请确认应用仍在运行，然后刷新页面重试。');
+      error.retryable=true;throw error;
     }
     let data;
     try{data=await response.json();}catch{throw new Error(`服务响应异常 (${response.status})，请确认 Web 服务仍在运行。`);}
     try{
       const stamp=(workspaceRequest || businessSnapshot) && response.headers?.get('X-Allfold-State-Context');
       if(stamp && !window.businessState?.observeContext(stamp))throw this.staleResponse();
-      if(!response.ok){const error=new Error(data.message || data.error || `请求失败 (${response.status})`);error.state=data;throw error;}
+      if(!response.ok){const error=new Error(data.message || data.error || `请求失败 (${response.status})`);error.state=data;error.retryable=response.status>=500;throw error;}
       if(workspaceRequest)this.acceptEnvelope(data,epoch,order,path==='/api/ui-next/workspace' || Object.hasOwn(data || {},'paper'));
     }
     catch(error){

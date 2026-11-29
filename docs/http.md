@@ -239,7 +239,9 @@ These values are transport metadata, separate from stored Paper and History
 identities. Commands continue to return their own outcomes.
 
 The shared page cache serializes reads by domain and follows an overlapping
-invalidation with another read. Run is shared by Workflows and Settings. Login,
+invalidation with another read. A failed transfer can be retried once for that
+invalidation. Reopening a view can also recheck a failed snapshot. Run is shared
+by Workflows and Settings. Login,
 Cover, saved Settings, the Browser Service directory and History use their own
 snapshots. A closed History dialog may defer reads until reopening. Cover
 details can be read by known Journal key at `/settings/covers/{key}/detail`.

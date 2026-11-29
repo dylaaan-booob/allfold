@@ -92,6 +92,7 @@
     entry.request = request;
     // Start after this turn so simultaneous invalidations and explicit confirmations share the read.
     request.promise = Promise.resolve().then(async () => {
+      let retried = false;
       while (current === generation && entry.dirty) {
         entry.dirty = false;
         let value;
@@ -102,12 +103,21 @@
         } catch (error) {
           if (current !== generation) return undefined;
           if (entry.dirty) continue;
+          if (!retried && error.retryable && connection?.ready) {
+            // One confirmation for a failed transfer of this invalidation.
+            retried = true;
+            entry.dirty = true;
+            continue;
+          }
+          entry.failed = true;
           if (!error.stale) deliver(entry, entry.value, {error});
           throw error;
         }
         if (current !== generation) return undefined;
         // The previous read has already finished. Publish this same-context
         // snapshot even during continuous progress, and keep its queued reread.
+        retried = false;
+        entry.failed = false;
         entry.value = value;
         deliver(entry, value);
       }
@@ -121,6 +131,7 @@
 
   function activate(domain) {
     const entry = domains.get(domain);
+    if (entry.failed) entry.dirty = true;
     if (!entry.dirty && entry.value !== undefined) {
       for (const listener of entry.listeners) {
         if (listener.active() && listener.delivered !== entry.value) {
