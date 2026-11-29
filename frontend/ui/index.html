@@ -17,6 +17,7 @@
   <link rel="stylesheet" href="inbox-rhine.css">
   <link rel="stylesheet" href="workbench.css">
   <link rel="stylesheet" href="workspace-layout.css">
+  <link rel="stylesheet" href="developer-inspector.css">
   <script defer src="ui-preferences.js"></script>
   <script defer src="document-decryption.js"></script>
   <script defer src="ui-transitions.js"></script>
@@ -26,8 +27,9 @@
   <script defer src="paper-updates.js"></script>
   <script defer src="workspace-search.js"></script>
   <script defer src="workspace-navigation.js"></script>
-  <script defer src="archive-debug.js"></script>
   <script defer src="workspace-layout-model.js"></script>
+  <script defer src="visual-debug-state.js"></script>
+  <script defer src="archive-debug.js"></script>
   <script defer src="workspace-layout.js"></script>
   <script defer src="justice.js"></script>
   <script defer src="paragraph-layout.js"></script>
@@ -35,6 +37,7 @@
   <script defer src="paper-dates.js"></script>
   <script defer src="app.js"></script>
   <script defer src="workbench.js"></script>
+  <script defer src="developer-inspector.js"></script>
   <script type="module" src="run.js"></script>
   <script type="module" src="kept-app.js"></script>
   <script type="module" src="login.js"></script>
@@ -55,8 +58,35 @@
       <button id="browser-open" class="s-button" type="button" aria-pressed="false">BROWSER</button>
       <button id="search-open" class="s-button" type="button" aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K">SEARCH</button>
       <button id="history-open" class="s-button" type="button" aria-haspopup="dialog">HISTORY</button>
+      <button id="developer-inspector-open" class="s-button" type="button" aria-controls="developer-inspector" aria-expanded="false" hidden>INSPECTOR</button>
     </div>
   </header>
+  <aside id="developer-inspector" aria-labelledby="developer-inspector-title" hidden>
+    <header id="developer-inspector-titlebar">
+      <h2 id="developer-inspector-title">Developer Inspector</h2>
+      <button id="developer-inspector-collapse" type="button" aria-controls="developer-inspector-body" aria-expanded="true" aria-label="Collapse Inspector">−</button>
+      <button id="developer-inspector-close" type="button" aria-label="Hide Inspector">×</button>
+    </header>
+    <div id="developer-inspector-body">
+      <div class="inspector-context">
+        <span id="developer-inspector-context"></span>
+        <div id="developer-inspector-modes" role="group" aria-label="Archive interaction">
+          <button id="developer-inspector-preview" type="button" aria-pressed="true">Preview</button>
+          <button id="developer-inspector-edit" type="button" aria-pressed="false">Edit Layout</button>
+        </div>
+      </div>
+      <div id="developer-inspector-groups"></div>
+      <div class="inspector-actions" role="group" aria-labelledby="developer-inspector-scope">
+        <span id="developer-inspector-scope">All visual debug settings</span>
+        <div>
+          <button id="developer-inspector-save" type="button">Save</button>
+          <button id="developer-inspector-revert" type="button">Revert</button>
+          <button id="developer-inspector-defaults" type="button">Defaults</button>
+        </div>
+        <span id="developer-inspector-status" role="status"></span>
+      </div>
+    </div>
+  </aside>
   <div id="workbench-content">
   <div id="allfold-pane">
   <nav id="workflow-nav" aria-label="Workflows" hidden>
@@ -229,32 +259,7 @@
         <button id="message-close" type="button" aria-label="关闭消息">×</button>
       </section>
     </aside>
-    <div id="archive-debug" aria-label="Workspace 调试">
-      <div class="debug-parameters">
-        <label class="debug-archive-parameter">SLOTS / SHELF <input id="debug-shelf-capacity" type="number" min="1" step="1" value="15" inputmode="numeric" aria-label="每排货架容量"></label>
-        <label class="debug-toggle"><input id="debug-resize" type="checkbox"> RESIZE</label>
-        <label class="debug-panel-parameter">LIFT END (MS) <input id="debug-liftEndMs" type="number" min="50" max="1000" step="1" value="180" inputmode="numeric" aria-label="档案抬升结束时间，毫秒"></label>
-        <label class="debug-panel-parameter">TOTAL (MS) <input id="debug-totalDurationMs" type="number" min="181" max="3000" step="1" value="600" inputmode="numeric" aria-label="档案转场总时长，毫秒"></label>
-        <label class="debug-panel-parameter">SHIFT PX <input id="debug-panelShift" type="number" min="0" max="80" step="1" value="12" inputmode="numeric" aria-label="论文内容初始水平位移像素"></label>
-      </div>
-      <div class="debug-actions">
-        <button id="debug-save" type="button" title="保存为本浏览器的调试基线">SAVE</button>
-        <button id="debug-reset" type="button" title="恢复最近保存的调试参数">RESET</button>
-        <button id="debug-origin" type="button" title="恢复源码默认参数，不覆盖已保存基线">ORIGIN</button>
-        <span id="debug-status" role="status"></span>
-      </div>
-    </div>
     <div id="settings-shell" hidden></div>
-    <div id="layout-debug" hidden aria-label="Layout developer tools">
-      <span>LAYOUT</span>
-      <label>railWidth <input id="layout-railWidth" type="number" step="1" aria-label="railWidth"></label>
-      <label>flyoutPreferredWidth <input id="layout-flyoutPreferredWidth" type="number" step="1" aria-label="flyoutPreferredWidth"></label>
-      <label>sidebarPreferredWidth <input id="layout-sidebarPreferredWidth" type="number" step="1" aria-label="sidebarPreferredWidth"></label>
-      <span>sidebarEffectiveWidth <output id="layout-sidebarEffectiveWidth"></output></span>
-      <span>contentWidth <output id="layout-contentWidth"></output></span>
-      <span>sidebarMode <output id="layout-sidebarMode"></output></span>
-      <button id="layout-save" type="button">SAVE</button><button id="layout-reset" type="button">RESET</button><button id="layout-origin" type="button">ORIGIN</button><span id="layout-status" role="status"></span>
-    </div>
     <div id="paper-dev-tools" hidden role="group" aria-label="Paper developer tools">
       <span>PAPER</span>
       <label><input type="checkbox" data-paper-reset="abstract"> Abstract</label>

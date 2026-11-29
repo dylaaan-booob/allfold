@@ -64,7 +64,9 @@ Choose bundled CARSI products in Journals. **Discover GOKB** looks up a Journal
 on demand and preselects a unique reliable match for the ordinary Service save.
 See [Research Scope and Services](docs/research-scope.md).
 
-ARRAY and Journals keep icon rails on both sides. Hover, focus or click Index/Directory to browse without shifting the content; choose a right-hand tool to open or collapse Info/Details. Journal selection opens Details; Directory filtering closes it. Resize the Sidebar from its left edge; narrow windows use an overlay and restore the preferred width when space returns. ARRAY's Reject/Restore and Trash metadata actions stay beside the Reader. Developer Mode adds a horizontally scrolling Layout strip with independent SAVE/RESET/ORIGIN targets; Journals GRID columns always adapt to the available content width.
+ARRAY and Journals keep icon rails on both sides. Hover, focus or click Index/Directory to browse without shifting the content; choose a right-hand tool to open or collapse Info/Details. Journal selection opens Details; Directory filtering closes it. Resize the Sidebar from its left edge; narrow windows use an overlay and restore the preferred width when space returns. ARRAY's Reject/Restore and Trash metadata actions stay beside the Reader. Journals GRID columns adapt to the available content width.
+
+Enable **Developer Mode** in Settings to open **Inspector** from the header. It previews visual changes over the current workspace. Turning Developer Mode off restores the normal appearance and Sidebar preference. Paper Developer Tools stay in the status bar. See [Inspector controls and saving](docs/workspace-layout.md#developer-inspector).
 
 **HISTORY** shows recent task results across restarts and offers **导出本次诊断**.
 Settings also offers **导出最近诊断** for startup or connection problems, limited to

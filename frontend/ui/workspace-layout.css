@@ -36,9 +36,4 @@
 @media(max-height:600px){.navigation-rail,.tool-rail{padding-block:6px;gap:2px}.rail-group+.rail-group{margin-top:4px;padding-top:8px}.navigation-flyout,.functional-sidebar{padding-top:6px}.flyout-heading,.sidebar-heading{padding-bottom:4px}#s-journals-page>.workspace-content{padding-top:10px}}
 /* One bounded status/debug row; extra controls scroll horizontally. */
 body>footer{flex-wrap:nowrap;max-height:86px;overflow-x:auto;gap:8px 16px;scrollbar-width:thin}
-body>footer>:is(#settings-shell,#paper-dev-tools,#archive-debug,#layout-debug){flex:0 0 auto}
-#layout-debug{display:flex;align-items:center;gap:8px;font:10px/23px var(--font);white-space:nowrap}
-#layout-debug label{display:flex;align-items:center;gap:5px}
-#layout-debug input{width:56px;height:23px;border:1px solid var(--rule);background:transparent;color:var(--ink);font:11px var(--font);padding:2px 4px}
-#layout-debug button{height:23px;padding:0 6px;border:1px solid var(--rule);font-size:10px}
-#layout-debug output{color:var(--muted)}
+body>footer>:is(#settings-shell,#paper-dev-tools){flex:0 0 auto}

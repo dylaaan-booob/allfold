@@ -34,9 +34,29 @@ The Electron window minimum is 600 × 480 logical pixels. The Chromium fixtures 
 - Journals previews a `directoryScope` without changing the Controller's active scope/filter. Clicking a category activates it and restores its group. Choosing a group closes Details; **Edit** opens that group's existing editor. ARRAY/GRID changes only the list rendering, leaving the editor DOM intact.
 - Tool icons open on click, toggle the current view closed, or switch an open view. Journal selection opens Details. ARRAY selection updates Info without changing expansion. Each workspace retains its host and expansion while away. Browser presentation retains the mounted business DOM.
 - ARRAY Reject/Restore, single-Paper Download/Cancel, local open/locate and Trash PDF/metadata actions remain in Content. Workflows contains Login and Discover. Task-page handoff opens the shared Browser while workflow status and controls stay in their original surface.
-- Layout targets use the independent localStorage key `allfold.workbench-layout`. Developer inputs preview live; SAVE stores all targets, RESET restores that baseline, ORIGIN uses source defaults without replacing the baseline. Ordinary pointer/keyboard Sidebar resize persists only its new preferred width on completion. Shrinking and host Zoom never write effective dimensions back into preferences.
-- Invalid current values fall back independently to source defaults. The layout reads only `allfold.workbench-layout`; no historical preference migration is provided. Archive and other UI preferences keep their own keys.
-- The developer/status strip stays one row and scrolls horizontally. Messages have bounded internal scrolling. Window-level overlays and dialogs retain viewport bounds.
+- Ordinary pointer/keyboard Sidebar resizing stores the preferred width on completion. Shrinking and host Zoom preserve that preference. Messages and dialogs retain their existing overflow and viewport bounds.
+
+## Developer Inspector
+
+Enable **Developer Mode** in Settings and use **Inspector** in the header. The panel floats over the workspace. Drag its title bar, collapse individual groups or the whole panel, or hide it and reopen it from the same button. The panel retains its session position and collapsed groups. Native Browser presentation, fullscreen Run and modal dialogs temporarily hide the panel and the Archive handles. Returning restores their previous visibility and leaves the Page or task under its existing owner.
+
+- Workbench views show layout preferences and read-only effective geometry. Where there is no mounted layout host, those measurements show **Unavailable**. Ordinary Sidebar resizing in Developer Mode changes the developer override, including during Preview.
+- Archive shows its own sizes, timing and positions. **Preview** keeps normal interactions. **Edit Layout** exposes the existing pointer handles and arrow-key adjustments. Size and position readouts show **Auto** for source-driven layout. Positions stay normalized to their containers. Archive applies timing changes at a settled transition boundary and applies shelf-capacity changes when an input finishes.
+- **Save**, **Revert** and **Defaults** apply to all visual settings, including groups outside the displayed workspace. Paper Developer Tools retain their independent entry and permissions.
+
+Normal rendering resolves source defaults with the user's Sidebar preference. Developer Mode adds the session's sparse working overrides. Closing the panel or turning off Developer Mode keeps those overrides in memory. Only the last successful snapshot initializes the next session. Responsive allocation reads preferred sizes and produces effective widths, Sidebar mode and content width for display.
+
+**Save** writes the working overrides to the versioned `allfold.developer-snapshot` local record. **Revert** restores the last successful snapshot. **Defaults** sets explicit source defaults, including Archive's automatic dimensions and positions. **Inherit** clears the Sidebar override and resumes its normal user preference. The pending indicator compares the working overrides with the last successful snapshot. Storage failures leave working values and the successful baseline available.
+
+When the new snapshot is absent, the first load migrates valid non-default Archive values from `inbox-rhine.archive-debug` and Rail/Flyout values from `allfold.workbench-layout`. Sidebar preferred width remains an ordinary preference in `allfold.workbench-layout`, since the earlier record mixes the sources of Sidebar edits. A saved empty snapshot also completes migration. Failed migration writes leave the legacy values available for retry. Window geometry, the panel's presentation state, and business data stay outside the snapshot.
+
+### Connecting an existing parameter
+
+`frontend/ui/visual-debug-state.js` owns stable parameter IDs, Archive defaults and validation, effective values, and local snapshots. Workbench definitions use `workspace-layout-model.js` for defaults, limits and measurement. The scripts load before the Archive and Workbench consumers.
+
+For example, the Sidebar host subscribes to `visualDebug.subscribe('workbench', callback)`, reads `visualDebug.values('workbench').sidebarPreferredWidth`, and measures it against the mounted host. It reports an in-progress developer resize with `update({'workbench.sidebarPreferredWidth': width}, 'input')` and signals completion with `finish(['workbench.sidebarPreferredWidth'])`. Keyboard adjustment can publish the value and finish in one `update` call. Ordinary mode uses `setSidebarPreference` for this same control. Other consumers follow their own group subscription and update the affected layout or styles in place.
+
+UI00.1 covers the existing controls. UI00.2 covers undo/redo and import/export, UI00.3 additional measurements and animation preview, and UI00.4 consistency and cleanup.
 
 ## Workspace ownership and retained boundaries
 
@@ -71,17 +91,17 @@ initialization, explicit Sync, Reset/Switch, structural changes and resync.
 
 ## Verification boundaries
 
-`electron/tests/workspace-layout.test.cjs` covers allocation, validation, preferences and host interactions. `workspace-layout-dom.test.cjs` runs actual Electron/Chromium with a temporary profile and synthetic HTTP responses, checks real geometry and editor/Reader node identity, and dispatches hover, keyboard and resize events. It also checks Archive restoration and an empty synthetic Browser round trip. It performs no external calls or native saving. Build UI resources before running this test, as required by the normal source setup. Optional `ALLFOLD_LAYOUT_SCREENSHOTS=<directory>` saves local rendered fixtures; those outputs are not source artifacts.
+`electron/tests/workspace-layout.test.cjs` covers allocation, validation, preference isolation, snapshot migration, saving, and host interactions. `workspace-layout-dom.test.cjs` uses Electron/Chromium with a temporary profile and synthetic HTTP responses. It checks geometry, Inspector behavior, retained editor and Reader nodes, Archive restoration, and a synthetic Browser round trip. Build the UI before running the fixture. Optional `ALLFOLD_LAYOUT_SCREENSHOTS=<directory>` saves local rendered fixtures outside the source artifacts.
 
 Limited computer-use acceptance with synthetic data checked Index/Info, Journal selection across ARRAY/GRID, group filtering and Details collapse, Escape focus return, Service chooser cancellation, and empty synthetic Browser return. It did not establish native page Session behavior, pointer dragging, exact hover timing, touch or reliable independent scroll behavior.
 
 The following real-UI checks are a reference for changes affecting those behaviors, not requirements for every PR. Existing Electron/Chromium fixtures already establish the synthetic results described above and below. Select additional real-UI checks only for affected behavior the fixtures cannot cover. Browser control, external accounts, real user-data edits and system PDF operations require separate task-specific authorization:
 
 1. Real pointer hover across trigger/flyout boundaries, delayed dismissal, touch activation, Tab/Shift-Tab and Escape. Drag/keyboard-resize Sidebar at wide/narrow bounds; inspect clipping and focus with long Directory and Details content.
-2. At 600 × 480 and larger sizes, check Reader, list, flyout, forms and workflow scroll regions; vary host zoom, display scale, low height, messages and developer controls. Verify preferred width after repeated narrow/wide changes and restart.
+2. At 600 × 480 and a larger size, drag, collapse, hide and reopen the Inspector. Check title and controls remain reachable, the panel scrolls, and moving it leaves the workspace usable.
 3. Real-data Group/Service/Label edits, destructive confirmations and Cover upload/crop/search. Isolated tests cover ordinary autosave, error/conflict recovery and assignment Undo; real covers and user data are outside those fixtures.
 4. Native Browser pages and Session across Allfold return, tasks and dialog suspension; Login and Discover handoff, task-page association, subscription updates, Cancel and completion. Real publisher PDFs and OS default-app/file-manager effects remain separate acceptance; select only the affected [body workflow checks](body-downloads.md#scoped-manual-acceptance) for WF10.
-5. Re-enable Archive and verify actual Canvas inspection/return, shared Reader, Archive layout/debug preferences, and recovery from both enabled and disabled states. The DOM test proves restoration mechanics, not the full animated Archive experience.
+5. Enable Archive and use Edit Layout to drag the size and position handles, then compare arrow-key and Shift steps. Switch to Preview, inspect a Journal and return with normal animation. Turn Developer Mode off and check the normal Archive appearance and Sidebar width.
 
 ## Task Browser synthetic acceptance
 
