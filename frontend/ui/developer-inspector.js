@@ -81,9 +81,8 @@
     visual.finish([id],owner);
     syncValues(key);
   }
-  const overlayActive=()=>document.body.dataset.workbench==='browser' || Boolean(document.querySelector('dialog:modal,#run-view[open]'));
   const inArchive=()=>['selected','journal'].includes(archiveDebug.view);
-  const canUse=()=>visual.enabled && shown && !body.hidden && !overlayActive();
+  const canUse=()=>visual.enabled && shown && !body.hidden && !layout.overlayActive();
   const canApply=()=>canUse() && (!inArchive() || archiveDebug.editable);
   function canEditField(field,details){
     return canApply() && !field.disabled && details.open && !details.hidden && importPreview.hidden;
@@ -111,7 +110,7 @@
   }
   function syncPresentation(){
     const enabled=visual.enabled;
-    const blocked=overlayActive();
+    const blocked=layout.overlayActive();
     const archiveView=archiveDebug.view;
     const archive=inArchive();
     const view=window.workspaceNavigation.current();
@@ -294,11 +293,8 @@
   visual.subscribe('archive',()=>{syncValues('archive');syncValues('archivePositions');});
   visual.subscribe('status',syncStatus);
   layout.subscribe(syncMeasurements);
-  for(const type of ['workspace-navigation-state','developer-mode-change','archive-editability-change'])window.addEventListener(type,syncPresentation);
-  new MutationObserver(syncPresentation).observe(document.body,{attributes:true,attributeFilter:['data-workbench']});
-  new MutationObserver(records=>{
-    if(records.some(({target})=>target.tagName==='DIALOG'))syncPresentation();
-  }).observe(document.body,{subtree:true,attributes:true,attributeFilter:['open']});
+  for(const type of ['workspace-navigation-state','workbench-overlay-change','developer-mode-change','archive-editability-change'])
+    window.addEventListener(type,syncPresentation);
   for(const key of groups.keys())syncValues(key);
   syncStatus();syncMeasurements();syncPresentation();
 })();

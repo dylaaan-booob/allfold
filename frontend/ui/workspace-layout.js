@@ -5,7 +5,7 @@ window.allfoldLayout=(()=>{
   const sidebarId='workbench.sidebarPreferredWidth';
   const hosts=new Set(),subscribers=new Set();let active=null;
   const targets=()=>visual.values('workbench');
-  const modalOpen=()=>Boolean(document.querySelector('dialog:modal,#run-view[open]'));
+  const overlayActive=()=>document.body.dataset.workbench==='browser' || Boolean(document.querySelector('dialog:modal,#run-view[open]'));
   function notify() {for(const callback of subscribers)callback();}
   function sync() {for(const host of hosts)host.sync();}
   function finishDeveloperResizes() {for(const host of hosts)host.finishDeveloperResize();}
@@ -168,14 +168,14 @@ window.allfoldLayout=(()=>{
   visual.subscribe('workbench',({changed})=>{if(changed)sync();});
   window.addEventListener('workspace-navigation-state',sync);
   window.addEventListener('developer-mode-change',()=>{for(const host of hosts)host.finishResizeOnModeChange();});
-  // Returning from Browser can reveal the previous host at the same size.
-  new MutationObserver(()=>{
-    if(document.body.dataset.workbench==='allfold')sync();
-    else finishDeveloperResizes();
-  }).observe(document.body,{attributes:true,attributeFilter:['data-workbench']});
   new MutationObserver(records=>{
-    if(records.some(({target})=>target.tagName==='DIALOG') && modalOpen())finishDeveloperResizes();
-  }).observe(document.body,{subtree:true,attributes:true,attributeFilter:['open']});
-  return Object.freeze({create,geometry:()=>active?.geometry??null,
+    const browserChanged=records.some(({target,attributeName})=>target===document.body && attributeName==='data-workbench');
+    if(!browserChanged && !records.some(({target})=>target.tagName==='DIALOG'))return;
+    // Returning from Browser can reveal the previous host at the same size.
+    if(browserChanged && document.body.dataset.workbench==='allfold')sync();
+    if(overlayActive())finishDeveloperResizes();
+    window.dispatchEvent(new Event('workbench-overlay-change'));
+  }).observe(document.body,{subtree:true,attributes:true,attributeFilter:['data-workbench','open']});
+  return Object.freeze({create,overlayActive,geometry:()=>active?.geometry??null,
     subscribe(callback){subscribers.add(callback);return ()=>subscribers.delete(callback);}});
 })();
