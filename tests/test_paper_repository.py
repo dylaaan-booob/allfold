@@ -198,20 +198,20 @@ def test_date_arrival_order_and_duplicates_have_the_same_result(library, dates):
 
 @pytest.mark.parametrize("value", ["2026", "2026-00", "2026-13", "2026-02-29", "2024-04-31", "2026-2", "0000-01"])
 def test_invalid_or_year_only_ordinary_date_is_rejected_without_guessing(library, value):
-    paper = admit(library)
+    admission = admit(library)
     with pytest.raises(ValueError):
-        library.commit_collection_branch(paper.token, "api", sequence=1, delta={"ordinary_dates": (value,)})
-    assert library.get(paper.paper.id) == paper.paper
+        library.commit_collection_branch(admission.token, "api", sequence=1, delta={"ordinary_dates": (value,)})
+    assert library.get(admission.paper.id) == admission.paper
 
 
 @pytest.mark.parametrize('original_abstract', ['Methods: Results: Existing formal abstract', 'Abstract', 'No abstract available.', '…', '  Literal <T> &lt; notation\n\nMethods  '])
 def test_existing_abstract_and_user_fields_survive_all_automatic_candidates(library, original_abstract):
     metadata = PaperMetadata(title="  Title  ", abstract=original_abstract, notes="  Keep\nnotes\n ")
-    paper = admit(library, direct_ids=ExternalIds(pmid="123"), metadata=metadata)
+    admission = admit(library, direct_ids=ExternalIds(pmid="123"), metadata=metadata)
     for sequence, candidate in enumerate((None, "", " \n", "New automatic abstract"), 1):
-        result = library.commit_collection_branch(paper.token, "api", sequence=sequence,
+        result = library.commit_collection_branch(admission.token, "api", sequence=sequence,
             delta=MetadataDelta(abstract=candidate))
-        assert result.metadata == paper.paper.metadata
+        assert result.metadata == admission.paper.metadata
         assert result.metadata.abstract == original_abstract
 
 

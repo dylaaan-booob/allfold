@@ -598,21 +598,17 @@ def submit_body_download(host, paper, *, candidates=None, service_id=None, calle
             if current.body is not None:
                 return BodyResult('completed', current)
     primary = paper.primary_identity
+    primary_doi = primary.value if primary is not None and primary.namespace == 'doi' else None
     direct = tuple((item.namespace, item.value) for item in paper.identities)
     if candidates is not None:
         candidates = tuple(candidates)
-        if not candidates:
+        if not candidates or not isinstance(candidates[0], PdfCandidate):
             raise ValueError('Confirmed candidates are required')
         target = candidates[0].target
-        for candidate in candidates:
-            if (not isinstance(candidate, PdfCandidate) or candidate.target != target
-                    or candidate.target.paper_id != str(paper.id)
-                    or candidate.target.identity_doi != (primary.value if primary.namespace == 'doi' else None)
-                    or candidate.target.direct_identities != direct
-                    or candidate.target.content_type not in SUPPORTED_PDF_TARGET_TYPES):
-                raise ValueError('Candidate must bind the original saved Paper identity')
+        if any(not isinstance(candidate, PdfCandidate) or candidate.target != target for candidate in candidates):
+            raise ValueError('Candidates must share one original Paper target')
     if (not isinstance(target, PdfTarget) or target.paper_id != str(paper.id) or target.direct_identities != direct
-            or target.content_type not in SUPPORTED_PDF_TARGET_TYPES):
+            or target.identity_doi != primary_doi or target.content_type not in SUPPORTED_PDF_TARGET_TYPES):
         raise ValueError('Original saved Paper target is required')
     if registry.bridge is None or not registry.bridge.connected:
         raise InvalidPaperState('Selected Session bridge is unavailable')

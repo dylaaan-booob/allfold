@@ -32,8 +32,9 @@ through `application/collection_planner.py` and the Workspace registry.
 The core accepts canonical `journal-article`, `conference-paper` or `unknown`
 target types. Explicitly unsupported types return `not-applicable` without
 consuming a candidate or querying, including when cached clues exist. Download
-admission checks eligibility before reserving a Paper. The target Work's own
-repository/Preprint PDF locations remain eligible.
+admission checks the type, saved primary DOI and complete direct-identity
+closure before reserving a Paper. The target Work's own repository/Preprint PDF
+locations remain eligible.
 
 Only a downstream PDF-type result with normal transfer completion sets a
 successful `pdf_source`. A PDF response without that consumer remains pending;

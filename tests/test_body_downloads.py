@@ -1333,6 +1333,38 @@ def test_admission_binds_candidates_before_concurrent_registration(tmp_path,monk
     finally:host.shutdown();host.join()
 
 
+@pytest.mark.parametrize('changes', [
+    {'doi': '10.5555/alias'},
+    {'direct_identities': (('openalex', 'W999'),)},
+])
+def test_download_refuses_a_target_that_does_not_bind_the_saved_paper(tmp_path, changes):
+    import httpx
+    from allfold.application.body_downloads import submit_body_download
+    from allfold.persistence.library_models import DirectIdentity
+
+    host, workspace, paper, bridge, candidate = application_host(tmp_path,
+        additional_identities=(DirectIdentity('doi', '10.5555/alias'),))
+    requests = []
+
+    def respond(request):
+        requests.append(request.url)
+        return httpx.Response(404)
+
+    options = {'transport': httpx.MockTransport(respond), 'resolver': lambda *_: ('93.184.216.34',)}
+    try:
+        with PaperRepository.open(workspace, read_only=True) as repository:
+            before = repository.snapshot(paper_id=paper.id)
+        target = replace(candidate.target, **changes)
+        with pytest.raises(ValueError, match='Original saved Paper target'):
+            submit_body_download(host, paper, target=target, http_options=options)
+        assert not host.active and not bridge.calls and not requests
+        with PaperRepository.open(workspace, read_only=True) as repository:
+            assert repository.snapshot(paper_id=paper.id) == before
+    finally:
+        host.shutdown()
+        host.join()
+
+
 def test_old_candidate_cannot_borrow_a_primary_identity_changed_by_new_run(tmp_path):
     from allfold.application.body_downloads import submit_body_download
     from dataclasses import replace

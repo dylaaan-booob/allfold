@@ -185,7 +185,6 @@ def test_admitted_before_registration_is_atomic_against_download(tmp_path):
             assert registry.admit(**args).id == task.paper_id
         finally:
             end_body(owner)
-        registry.release(owner)
         assert not registry.active
         with PaperRepository.open(path) as repository:
             assert len(repository.list_papers()) == 1
