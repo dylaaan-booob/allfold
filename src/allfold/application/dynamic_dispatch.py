@@ -145,7 +145,8 @@ class DynamicScheduler:
                         break
                 done = self._closed and not self._active and not self._groups
                 if not discarded and not ready and not done:
-                    self._condition.wait(None if nearest is None else max(0, nearest - time.monotonic()))
+                    wait = None if nearest is None else min(threading.TIMEOUT_MAX, max(0, nearest - time.monotonic()))
+                    self._condition.wait(wait)
                     continue
             # No user callback, SQLite operation or finally runs under this lock.
             for item, reason in discarded:

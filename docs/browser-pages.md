@@ -63,6 +63,8 @@ use the saved Service identity and the native resource owner.
 The page ledger jointly reserves global and scoped capacity **before** creating
 WebContents. A queued task creates no page. Cancellation/deadline removes the
 queued admission; failure before WebContents exists returns its unused reservation.
+An admission can stop waiting for an idle page eviction. The evicted page retains
+its claim through actual destruction.
 Failed adoption of an already created native WebContents retains the slot and task
 cleanup until that contents is actually destroyed. Background
 pages retain a nonzero viewport and do not select, present or focus Browser.

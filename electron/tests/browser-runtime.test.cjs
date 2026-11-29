@@ -1792,6 +1792,36 @@ test('minimum global capacity evicts an idle completed target so the next queued
   assert.equal(admitted,true);assert.equal(old.view.webContents.isDestroyed(),true);assert.equal(browser.tabs.size,0);
 });
 
+for(const mode of ['cancellation','caller deadline'])test(`page admission settles on ${mode} during an idle page eviction`,async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:1000});
+  const {BrowserRuntime}=fixture(t),browser=new BrowserRuntime({pageLimits:{global_limit:4,service_limit:4}});
+  t.after(()=>browser.close());await browser.ready;
+  const signal=new AbortController().signal,controller=new AbortController();
+  const data=id=>({service_scope:serviceScope,service_id:'svc_'+id.repeat(32),request_id:id});
+  const retain=entry=>browser.runTask(signal,entry,async()=>{
+    const tab=await browser.newTaskPage({signal});browser.retainAccessPage(tab,entry);return tab;
+  });
+  const oldest=await retain(data('1')),other=await retain(data('2')),contents=oldest.view.webContents;
+  contents.deferClose=true;
+  let settled=false,created=false;
+  const pending=browser.runTask(controller.signal,data('3'),async()=>{
+    await browser.reserveTaskPages(4,{signal:controller.signal,deadline:2000});
+    await browser.newTaskPage({signal:controller.signal});created=true;
+  }).then(()=>null,error=>error).finally(()=>{settled=true;});
+  try {
+    await new Promise(setImmediate);assert.equal(contents.closeRequested,true);
+    if(mode==='cancellation')controller.abort();
+    else t.mock.timers.tick(1000);
+    await new Promise(setImmediate);
+    assert.equal(settled,true);assert.equal(created,false);assert.equal(browser.tabs.has(oldest.id),true);
+    assert.equal(browser.pageBudget.usage('unused').total,2);
+    assert.equal(other.view.webContents.closeRequested,undefined);
+  } finally {contents.destroy();await pending;}
+  assert.equal((await pending)?.diagnostic.code,mode==='cancellation'?'canceled':'timeout');
+  await new Promise(setImmediate);
+  assert.equal(browser.tabs.has(oldest.id),false);assert.equal(browser.tabs.get(other.id),other);
+});
+
 
 test('failed native WebContents adoption retains its slot and cleanup until actual destruction',{timeout:3000},async t=>{
   const {BrowserRuntime,failNextCreation,nativeContents}=fixture(t),browser=new BrowserRuntime({pageLimits:{global_limit:4,service_limit:3}});

@@ -140,8 +140,9 @@ After the scheduler grants a worker, the Paper gate checks the captured attempt,
 cancellation, any caller deadline and current authority. Successful execution
 claim starts the 600-second budget. The effective deadline is the earlier of
 claim time plus 600 seconds and the caller deadline, when supplied. Repeated
-admission keeps the original task and deadlines. Eligible explicit Retry creates
-a new attempt, which starts its own execution budget when claimed.
+Collection or Download admission keeps the original task and deadlines. Eligible
+explicit Retry creates a new attempt, which starts its own execution budget when
+claimed.
 
 Document and API branches, child queueing, cooldown, automatic retries and passive
 recovery all consume the same effective deadline. Native requests carry the
@@ -154,9 +155,10 @@ describe their own start points.
 ## Reservations and maintenance
 
 Read-only PDF discovery uses `download` reservations; public Download uses `body`.
-Both exclude competing collection admission on that Paper. Repeated admission of
-the same reservation kind reuses its current owner. A Run match during body work
-returns the saved Paper without registering a new collection intent.
+Both exclude competing collection admission on that Paper. A duplicate public
+Download reuses its current owner. A standalone discovery submission refuses an
+occupied reservation and leaves its deadlines intact. A Run match during body
+work returns the saved Paper without registering a new collection intent.
 
 Reject and whole-Workspace maintenance revoke the complete original Paper task
 and its exact reservation before signalling outside write locks. Service and fixed

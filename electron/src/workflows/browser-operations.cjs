@@ -288,7 +288,7 @@ async function prepareServiceWithinBudget(browser,data,budget,{progress,first=fa
     let tab,context;
     try {
       await browser.reserveTaskPages(3,options);
-      const deadline=options.deadline=budget.startExecution?.() ?? options.deadline;
+      const deadline=options.deadline=budget.startExecution();
       tab=await newTaskPage(browser,attempt.signal,{role:'service-resource',managed:true,pageAttempt:attempt,deadline});
       context=browser.beginAuthentication(tab,attempt.signal,entry,{preparing:true});
       options.signal=context.signal;
@@ -373,7 +373,7 @@ async function recoverService(browser,data,{signal,deadline,progress},previous) 
     const recovery={signal,deadline,settlement:(async()=>{
       while(browser.serviceContext(data)?.pins.size)
         await waitFor(()=>pause(signal),signal,deadline,'authentication','request');
-      const result=await prepareServiceWithinBudget(browser,data,{signal,deadline},{progress});
+      const result=await prepareServiceWithinBudget(browser,data,{signal,deadline,startExecution:()=>deadline},{progress});
       if(result.outcome!=='Opened')throw new BrowserFailure('authentication','service_authentication_required');
       return browser.serviceContext(data);
     })()};
