@@ -6,16 +6,17 @@ from uuid import UUID
 
 from allfold.application.body_downloads import body_generations, body_qualification
 from allfold.application.browser_services import BrowserServiceSnapshot
-from allfold.application.paper_fields import fields_payload, read_paper_fields
+from allfold.application.paper_fields import fields_payload
 from allfold.application.paper_task_state import PaperTaskState
 from allfold.application.workspace import (
-    WorkspacePaper, WorkspaceSnapshot, load_workspace, paper_service_assignment, workspace_snapshot,
+    WorkspacePaper, WorkspaceSnapshot, journal_for_paper, load_workspace, paper_service_assignment, workspace_snapshot,
 )
-from allfold.config import AccessService, ConfigurationError, load_config
+from allfold.config import ConfigurationError, load_config
 from allfold.models import EvidenceDate
 from allfold.paper_dates import date_value
 from allfold.pdf_facts import stable_discovery_url
-from allfold.persistence.paper_repository import LibraryError, LibraryMissingError, PaperRepository
+from allfold.persistence.library_database import UnsafeLibraryPath
+from allfold.persistence.paper_repository import LibraryError, LibraryMissingError, PaperRepository, StaleWriteError
 from allfold.url_safety import normalize_public_http_url
 
 
@@ -111,7 +112,7 @@ def download_payload(paper, tasks, *, available, connected):
         qualification=body_generations(paper) if permitted or paper.body is not None else None)
 
 
-def paper_payload(paper: WorkspacePaper, tasks: PaperTaskState, *, collection_open, download_open, connected) -> dict:
+def paper_payload(paper: WorkspacePaper, tasks: PaperTaskState, *, workspace_open, collection_open, download_open, connected) -> dict:
     metadata = paper.record.metadata
     proof_keys = {(item.provider, item.version, date_value(item)) for item in paper.preprint_evidence}
     preprints = [item.model_dump(mode='json', exclude_none=True) for item in paper.preprints
@@ -138,7 +139,7 @@ def paper_payload(paper: WorkspacePaper, tasks: PaperTaskState, *, collection_op
         collection=collection_payload(paper.record, tasks, available=collection_open),
         body_present=paper.record.body is not None,
         download=download_payload(paper.record, tasks, available=download_open, connected=connected),
-        occupancy=asdict(tasks.occupancy))
+        occupancy=asdict(tasks.occupancy), admission=dict(workspace=workspace_open, native=connected))
 
 
 @dataclass(frozen=True)
@@ -146,8 +147,8 @@ class WorkspaceView:
     library: WorkspaceSnapshot
     list_path: Path
     groups: tuple[str, ...]
-    services: tuple[AccessService, ...]
     papers: dict[UUID, dict]
+    observation: int
 
 
 class PaperProjection:
@@ -158,10 +159,12 @@ class PaperProjection:
         accepted = self._host.accepted
         return accepted.config if accepted is not None else load_config(self._host.config_path, read_only=True)
 
-    def _configuration_and_services(self):
+    def _configuration_and_services(self, *, require_accepted=False):
         accepted = self._host.accepted
         if accepted is not None:
             return accepted.config, accepted.browser
+        if require_accepted:
+            raise ConfigurationError('Workspace configuration has not been accepted')
         config = load_config(self._host.config_path, read_only=True)
         return config, BrowserServiceSnapshot.read(self._host.config_path, config=config)
 
@@ -169,26 +172,49 @@ class PaperProjection:
         config, saved = self._configuration_and_services()
         try:
             with PaperRepository.open(config.output_dir, read_only=True) as repository:
-                revision, records, admission, states = self._host.read_papers(config, repository)
-                workspace = workspace_snapshot(records, journals=saved.journals, workspace_id=repository.workspace_id,
-                                               revision=revision)
-            items = self._project(workspace.papers, admission, states, saved)
-        except LibraryMissingError:
+                read = self._host.read_papers(config, repository, browser=saved)
+                workspace = workspace_snapshot(read.papers, journals=saved.journals, workspace_id=repository.workspace_id,
+                                               revision=read.revision)
+            items = self._project(workspace.papers, read, saved)
+            observation = read.observation
+        except LibraryMissingError as error:
+            registry = self._host.peek()
+            if (registry is not None and registry.workspace == config.output_dir or
+                    self._host.has_observed_library(config)):
+                raise UnsafeLibraryPath('Bound Workspace database is missing') from error
             workspace, items = WorkspaceSnapshot((), journals=saved.journals), {}
-        return WorkspaceView(workspace, config.venue_whitelist, saved.groups, saved.services, items)
+            observation = 0
+        return WorkspaceView(workspace, config.venue_whitelist, saved.groups, items, observation)
 
     def single(self, paper_id, workspace_id, *, fields=False):
         config, saved = self._configuration_and_services()
         with PaperRepository.open(config.output_dir, expected_workspace_id=workspace_id, read_only=True) as repository:
-            revision, (paper,), admission, states = self._host.read_papers(config, repository, paper_id=paper_id)
-        payload = self._project((WorkspacePaper(paper),), admission, states, saved)[paper_id]
-        result = dict(workspace_id=paper.workspace_id, revision=revision, paper=payload)
+            read = self._host.read_papers(config, repository, browser=saved, paper_id=paper_id)
+        paper, = read.papers
+        payload = self._project((WorkspacePaper(paper),), read, saved)[paper_id]
+        result = dict(workspace_id=paper.workspace_id, revision=read.revision, observation=read.observation, paper=payload)
         if fields:
-            result['fields'] = fields_payload(paper, revision)
+            result['fields'] = fields_payload(paper, read.revision)
         return result
 
+    def batch(self, workspace_id, paper_ids):
+        config, saved = self._configuration_and_services(require_accepted=True)
+        try:
+            repository = PaperRepository.open(config.output_dir, expected_workspace_id=workspace_id, read_only=True)
+        except StaleWriteError as error:
+            raise UnsafeLibraryPath('Different Workspace identity') from error
+        with repository:
+            read = self._host.read_papers(config, repository, browser=saved, paper_ids=paper_ids)
+        items = self._project((WorkspacePaper(paper) for paper in read.papers), read, saved)
+        return dict(workspace_id=workspace_id, revision=read.revision, observation=read.observation,
+            papers=list(items.values()), missing=[paper_id for paper_id in paper_ids if paper_id not in items])
+
     def fields(self, paper_id, workspace_id):
-        return read_paper_fields(self._config().output_dir, paper_id, workspace_id=workspace_id)
+        config, saved = self._configuration_and_services()
+        with PaperRepository.open(config.output_dir, expected_workspace_id=workspace_id, read_only=True) as repository:
+            read = self._host.read_papers(config, repository, browser=saved, paper_id=paper_id)
+        paper, = read.papers
+        return fields_payload(paper, read.revision)
 
     def health(self):
         try:
@@ -198,11 +224,15 @@ class PaperProjection:
         return dict(health_workspace=dict(initialized=workspace.initialized, issues=workspace.issues),
                     health_config_error=None)
 
-    def _project(self, papers, admission, states, saved):
-        connected = bool(self._host.bridge and self._host.bridge.connected)
+    def _project(self, papers, read, saved):
         empty = PaperTaskState()
         authentication_services = {service.id for service in saved.services if service.access_method == 'carsi'}
-        return {paper.paper_id: paper_payload(paper, states.get(paper.paper_id, empty),
-                    collection_open=_retry_admission_open(paper.record, admission, saved.journals, authentication_services),
-                    download_open=admission.browser_open, connected=connected)
-                for paper in papers}
+        items = {}
+        for paper in papers:
+            journal = journal_for_paper(paper, saved.journals)
+            items[paper.paper_id] = dict(paper_payload(paper, read.states.get(paper.paper_id, empty),
+                workspace_open=read.admission.workspace_open,
+                collection_open=_retry_admission_open(paper.record, read.admission, saved.journals, authentication_services),
+                download_open=read.admission.browser_open, connected=read.connected),
+                journal_key=journal.key if journal else None, observation=read.observation)
+        return items

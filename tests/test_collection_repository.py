@@ -19,6 +19,25 @@ def admit(repository, lifecycle_id, *, pmid="123", branches=("api", "preprint"))
         direct_ids=ExternalIds(pmid=pmid), metadata=PaperMetadata(title="Article"))
 
 
+def test_commit_observer_sees_new_and_updated_papers_once_even_if_it_fails(tmp_path):
+    commits = []
+    def changed(event):
+        with PaperRepository.open(tmp_path, read_only=True) as reader:
+            records = tuple(reader.get(paper_id) for paper_id in event.paper_ids)
+            commits.append((event, records))
+        raise RuntimeError("Controlled notification failure")
+
+    with PaperRepository.create(tmp_path, on_paper_commit=changed) as repository:
+        # Admission first creates the Paper and then queues work in the same transaction.
+        admission = admit(repository, uuid4())
+        running = repository.mark_collection_running(admission.token)
+        assert [records for _, records in commits] == [(admission.paper,), (running,)]
+        for event, _ in commits:
+            assert event.paper_ids == {admission.paper.id}
+            assert event.workspace_id == repository.workspace_id
+            assert event.library_identity == repository.library_identity
+
+
 def test_concurrent_admission_commits_one_paper_and_one_queued_attempt(tmp_path):
     lifecycle_id = uuid4()
     with PaperRepository.create(tmp_path) as repository:

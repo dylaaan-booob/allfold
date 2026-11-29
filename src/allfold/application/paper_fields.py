@@ -31,9 +31,11 @@ def read_paper_fields(workspace, paper_id: UUID, *, workspace_id: UUID | None = 
         return fields_payload(paper, revision)
 
 
-def edit_paper_fields(workspace, workspace_id, paper_id, revision, *, reset_fields=None, abstract=None):
+def edit_paper_fields(workspace, workspace_id, paper_id, revision, *, reset_fields=None, abstract=None,
+                      workspace_registry=None):
     with workspace_operation_lock(workspace, create=False):
-        with PaperRepository.open(workspace, expected_workspace_id=workspace_id) as repository:
+        with (workspace_registry._repository(expected_workspace_id=workspace_id) if workspace_registry else
+                PaperRepository.open(workspace, expected_workspace_id=workspace_id)) as repository:
             paper = repository.get(paper_id)
             fields_payload(paper, repository.revision)
             if field_revision(paper) != revision:
@@ -46,5 +48,4 @@ def edit_paper_fields(workspace, workspace_id, paper_id, revision, *, reset_fiel
                 if not isinstance(abstract, str) or not abstract.strip():
                     raise ValueError('Enter a nonempty Abstract')
                 changes = {'abstract': abstract}
-            paper = repository.edit_metadata(paper.token, changes)
-            return paper, repository.revision, fields_payload(paper, repository.revision)
+            return repository.edit_metadata(paper.token, changes)

@@ -204,15 +204,18 @@ Lifecycle and status checks use the public Run, Login, Cover and Paper boundarie
 Controlled terminal Futures and barriers demonstrate actual release, stale
 attempt handling and stop-before-drain behavior. The rendered fixtures cover
 independent current and saved Run results, captured command qualifications,
-Retry admission errors and continued polling during field changes.
+Retry admission errors and incremental Paper updates during field changes.
 
 ARC04 changes use `tests/test_business_state.py`, `tests/test_web_app.py` and
 `electron/tests/business-state.test.cjs` with controlled transports. They cover
 bootstrap without a Workspace or native bridge, origin and frame validation,
 slow or failed subscribers, overlapping reads, reconnect and old contexts.
-Retired Run, Login, Cover and History status polling is intentionally absent.
-Display clocks, connection retry, explicit refresh, and the Paper background
-refresh have independent purposes.
+Run, Login, Cover, History and Paper background status use subscriptions.
+Display clocks and connection retry do not read Workspace. ARC05 coverage
+includes post-COMMIT delivery, failed writes, bounded ID queries, out-of-order
+projections, repeat invalidation during a read, and the isolated rendered
+Workspace fixtures. Run the Paper, Workspace and subscription checks together
+when changing this handoff.
 
 ### GitHub Actions scope
 
@@ -266,7 +269,7 @@ Use a disposable configuration and Workspace. Browser control, external accounts
 4. With an authorized task, check background page creation/navigation does not switch or focus the user's current page, while explicit **查看任务页面** reaches the existing task page. Check that a managed page rejects toolbar navigation and close, and allows reload when idle. Inspect popup and context-menu behavior in the main host.
 5. Open Search and History while Browser is visible; verify the native view is hidden while needed and restores the same page. During a Discover or Login manual handoff, Browser remains usable and returning restores the workflow controls.
 6. Test Archive disabled on fresh preferences, legacy Paper links, missing Papers, Workspace refresh and busy guards. Re-enable Archive and verify its existing layout/resources and ARRAY's shared reader remain usable.
-7. Run WoS-only, API-only and mixed selected-source Runs in both presentation modes, including cancellation and interrupted polling recovery. Verify inline mode allows safe navigation, records completion/history and refreshes results without forcing a workspace change.
+7. Run WoS-only, API-only and mixed selected-source Runs in both presentation modes, including cancellation and interrupted connection recovery. Verify inline mode allows safe navigation, records completion/history and refreshes results without forcing a workspace change.
 8. With authorized CARSI and Manual Services, check one login, independent
 preparation pages, partial results and the exact manual verification page.
 Synthetic fixtures cover recovery paths when real services do not reproduce them.

@@ -1,49 +1,54 @@
 'use strict';
+const workspaceEnvelopes = new WeakMap();
+function unreadableWorkspace() {
+  const error=new Error('Workspace 状态响应异常，请重试。');
+  error.retryable=true;
+  return error;
+}
+function validatePaperBatch(path,data) {
+  if(!Array.isArray(data?.papers) || !Array.isArray(data?.missing) ||
+      !Number.isSafeInteger(data.revision) || !Number.isSafeInteger(data.observation))throw unreadableWorkspace();
+  const params=new URLSearchParams(path.slice(path.indexOf('?')+1));
+  const expected=new Set(params.getAll('paper_id'));
+  if(data.workspace_id!==params.get('workspace_id'))throw unreadableWorkspace();
+  for(const paper of data.papers){
+    if(paper?.workspace_id!==data.workspace_id || !Number.isSafeInteger(paper.revision) ||
+        !Number.isSafeInteger(paper.observation) || !expected.delete(paper.id))throw unreadableWorkspace();
+  }
+  for(const id of data.missing)if(!expected.delete(id))throw unreadableWorkspace();
+  if(expected.size)throw unreadableWorkspace();
+}
 window.uiNext={
-  data:null,
   csrf_token:null,
   workspaceEpoch:0,
-  responseOrder:0,
-  acceptedOrder:0,
   libraryIdentity:undefined,
-  libraryRevision:-1,
   staleResponse() {const error=new Error('Workspace 响应已过期');error.stale=true;return error;},
   resetWorkspace() {
-    this.workspaceEpoch++;this.data=null;this.libraryIdentity=undefined;
-    this.libraryRevision=-1;this.acceptedOrder=0;
+    this.workspaceEpoch++;this.libraryIdentity=undefined;
   },
   isCurrentEnvelope(value) {
-    const revision=Number.isInteger(value?.revision)?value.revision:value?.snapshot_revision;
-    return value?.workspace_id===this.libraryIdentity && revision===this.libraryRevision &&
-      (!value.__allfoldResponseOrder || value.__allfoldResponseOrder>=this.acceptedOrder);
-  },
-  acceptEnvelope(value,epoch,order,projectsPapers=true) {
-    if(epoch!==this.workspaceEpoch)throw this.staleResponse();
-    const revision=Number.isInteger(value?.revision)?value.revision:value?.snapshot_revision;
-    if(!Object.hasOwn(value || {},'workspace_id') || !Number.isInteger(revision))return;
-    const identity=value.workspace_id;
-    if(this.libraryIdentity!==undefined && this.libraryIdentity!==null && identity!==this.libraryIdentity)
-      throw this.staleResponse();
-    if(revision<this.libraryRevision || (revision===this.libraryRevision && order<this.acceptedOrder))throw this.staleResponse();
-    this.libraryIdentity=identity;
-    // Status and field reads carry a revision but do not apply Paper content.
-    // Only a snapshot or Paper projection can supersede another projection.
-    if(projectsPapers){this.libraryRevision=revision;this.acceptedOrder=order;}
-    Object.defineProperty(value,'__allfoldResponseOrder',{value:order});
+    const capture=workspaceEnvelopes.get(value);
+    return value?.workspace_id===this.libraryIdentity && (!capture ||
+      (capture.epoch===this.workspaceEpoch && capture.generation===window.businessState?.currentGeneration?.()));
   },
   layout() {
     return this.layoutPromise ||= this.request(new URL('archive-layout.json', document.baseURI).href);
   },
   async request(path,body,options={}) {
-    const epoch=this.workspaceEpoch,order=++this.responseOrder;
+    const epoch=this.workspaceEpoch,business=window.businessState;
+    const generation=business?.currentGeneration?.();
     const {businessSnapshot=false,...fetchOptions}=options;
-    const workspaceRequest=path==='/api/ui-next/workspace' || /^\/api\/(ui-next\/)?papers\//.test(path);
-    if(body!==undefined && /^\/api\/(ui-next\/)?papers\//.test(path))body={workspace_id:this.libraryIdentity,...body};
+    const paperRequest=/^\/api\/(?:ui-next\/)?papers(?:[/?]|$)/.test(path);
+    const workspaceRequest=path==='/api/ui-next/workspace' || paperRequest;
+    const paperCommand=paperRequest && body!==undefined;
+    if(paperCommand)body={workspace_id:this.libraryIdentity,...body};
+    const headers={...fetchOptions.headers};
+    if(workspaceRequest && business?.currentContext?.())headers['X-Allfold-State-Context']=business.currentContext();
+    if(body!==undefined)headers['Content-Type']='application/json';
     let response;
     try {
-      response=await fetch(path,{
-        cache:'no-store',...fetchOptions,
-        ...(body!==undefined?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({csrf_token:this.csrf_token || this.data?.csrf_token,...body})}:{}),
+      response=await fetch(path,{cache:'no-store',...fetchOptions,headers,
+        ...(body!==undefined?{method:'POST',body:JSON.stringify({csrf_token:this.csrf_token,...body})}:{}),
       });
     } catch {
       const error=new Error('无法连接 Allfold 服务，请确认应用仍在运行，然后刷新页面重试。');
@@ -56,22 +61,39 @@ window.uiNext={
     }
     try{
       const stamp=(workspaceRequest || businessSnapshot) && response.headers?.get('X-Allfold-State-Context');
-      if(stamp && !window.businessState?.observeContext(stamp))throw this.staleResponse();
-      if(!response.ok){const error=new Error(data.message || data.error || `请求失败 (${response.status})`);error.state=data;error.retryable=response.status>=500;throw error;}
-      if(workspaceRequest)this.acceptEnvelope(data,epoch,order,path==='/api/ui-next/workspace' || Object.hasOwn(data || {},'paper'));
+      if(workspaceRequest && (epoch!==this.workspaceEpoch || generation!==business?.currentGeneration?.()))throw this.staleResponse();
+      if(stamp && !business?.observeContext(stamp))throw this.staleResponse();
+      if(workspaceRequest && epoch!==this.workspaceEpoch)throw this.staleResponse();
+      if(!response.ok){
+        if(workspaceRequest && this.libraryIdentity != null && data.workspace_invalidated)
+          business?.invalidateWorkspace();
+        const error=new Error(data.message || data.error || `请求失败 (${response.status})`);
+        error.state=data;error.retryable=response.status>=500;throw error;
+      }
+      if(path.startsWith('/api/papers?'))validatePaperBatch(path,data);
+      if(workspaceRequest && Object.hasOwn(data || {},'workspace_id')){
+        if(this.libraryIdentity!=null && data.workspace_id!==this.libraryIdentity)throw this.staleResponse();
+        workspaceEnvelopes.set(data,{epoch,generation});
+      }
     }
     catch(error){
-      if(error.stale && /^\/api\/papers\/[^/]+\/body\/(?:open|locate|download)$/.test(path)
-        && ['opened','locate_requested'].includes(data.outcome))
-        return {workspace_id:data.workspace_id,outcome:data.outcome};
+      if(error.stale && paperCommand && response.ok){
+        // A context switch invalidates the projection, never the command receipt.
+        const {paper,papers,fields,missing,revision,observation,...receipt}=data;
+        return receipt;
+      }
       error.state=data;error.workspaceEpoch=epoch;throw error;
     }
     return data;
   },
-  async workspace(){
-    const epoch=this.workspaceEpoch,data=await this.request('/api/ui-next/workspace');
+  async workspace(options){
+    const epoch=this.workspaceEpoch,data=await this.request('/api/ui-next/workspace',undefined,options);
     if(epoch!==this.workspaceEpoch)throw this.staleResponse();
-    this.data=data;this.csrf_token=data.csrf_token;return data;
+    if(!Object.hasOwn(data || {},'workspace_id') || (data.workspace_id!==null && typeof data.workspace_id!=='string'))
+      throw unreadableWorkspace();
+    this.libraryIdentity=data.workspace_id;
+    if(data.csrf_token)this.csrf_token=data.csrf_token;
+    return data;
   },
   notice(message,details=[]) {
     document.getElementById('app-notice-popover').hidePopover();

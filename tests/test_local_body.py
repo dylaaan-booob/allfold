@@ -330,7 +330,7 @@ def test_public_collection_retry_remains_available_while_native_read_is_pending(
         try:
             assert bridge.started.wait(2)
             snapshot = client.get('/api/ui-next/workspace').json()
-            item = snapshot['downloaded']['papers'][0]['paper']
+            item = snapshot['papers'][0]
             assert item['occupancy']['local'] == 'read' and not item['collection']['cleaning_up']
             assert item['collection']['retry_available']
             response = client.post(f'/api/papers/{paper.id}/collection/retry', json=dict(

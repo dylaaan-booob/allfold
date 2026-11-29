@@ -18,12 +18,13 @@ const settings={csrf_token:'fixture',issues:[],covers:{},cover_search,saved_work
   zotero_target:{server_id:'SyntheticServer',library_type:'user',library_id:'0',collection_key:null},
   provider_aliases:{},provider_order:['pubmed','openalex','europe_pmc','crossref','arxiv','biorxiv','medrxiv','wos'],enabled_providers:['pubmed','openalex'],groups:['Synthetic Group'],custom_labels:[],journals,access_services:services,
 }};
-const paper={id:'paper-1',title:'Synthetic downloaded paper',workspace_id:'fixture-library',external_ids:{doi:'10.5555/presentation'},
+const paper={id:'paper-1',revision:0,observation:0,admission:{workspace:true,native:true},journal_key:'0000-0001',title:'Synthetic downloaded paper',workspace_id:'fixture-library',external_ids:{doi:'10.5555/presentation'},
   occupancy:{collection:false,download:false,local:null},collection:{status:'completed',active:false},
   download:{status:'completed',active:false,qualification:{metadata_generation:1,operation_generation:1,body_generation:2}},
   body_present:true,publication_date:'2026-10-01',status:'downloaded',metadata_present:true,excluded:false,identities:[],ordinary_dates:[],preprints:[],abstract:'Synthetic fixture only',authors:[]};
-const record={key:'0000-0001',...journals[0],labels:[],papers:[]};
-const workspace={workspace_id:'fixture-library',revision:0,initialized:true,csrf_token:'fixture',issues:[],counts:{candidates:0,active_journals:1},subjects:[{name:'Synthetic Group',journals:[record]}],trash:{papers:[]},downloaded:{papers:[{paper,journal:record}],journals:[record],services,settings:{},titles:{'paper-1':paper.title}}};
+const record={key:'0000-0001',source_type:'journal',...journals[0],labels:[]};
+const workspace={workspace_id:'fixture-library',revision:0,observation:0,initialized:true,csrf_token:'fixture',issues:[],
+  groups:['Synthetic Group'],journals:[record],papers:[paper],services};
 let loginState={active:false,phase:'idle',resources_released:true,cancel_requested:false,finished_at:null,scope,services:services.map(service=>({...service,preparation:{status:'Not prepared'}}))};
 let runActive=false;
 const runInputs={keyword_expression:'causal',enabled_providers:['pubmed','wos'],from_month:'2026-01',to_month:'2026-01',journal_count:1};
@@ -64,7 +65,7 @@ const server=http.createServer(async(req,res)=>{
       route==='/api/ui-next/run-expression'?{error:null,expressions:Object.fromEntries(['pubmed','openalex','wos'].map(id=>[id,{expression:'causal',error:null}]))}:
 route==='/settings/covers/search'?cover_search:
       route.includes('/history')?{records:[]}:route.includes('/institutions')?{institutions:[]}:{};
-    if(route==='/api/ui-next/workspace'){workspaceReads.started++;workspaceReads.inFlight++;workspaceReads.lastCandidateIds=record.papers.map(paper=>paper.id);res.once('finish',()=>{workspaceReads.inFlight--;});}
+    if(route==='/api/ui-next/workspace'){workspaceReads.started++;workspaceReads.inFlight++;workspaceReads.lastCandidateIds=workspace.papers.filter(paper=>paper.status==='candidate').map(paper=>paper.id);res.once('finish',()=>{workspaceReads.inFlight--;});}
     res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(data));return;
   }
   const relative=route==='/'?'index.html':decodeURIComponent(route.replace(/^\/static\/ui_next\//,'')),file=path.resolve(ui,relative);

@@ -264,8 +264,10 @@
     refresh(domain) {return read(domain, true);},
     whenReady() {return initialReady;},
     connected() {return Boolean(connection?.ready);},
+    currentGeneration() {return generation;},
     currentContext() {return stream === undefined ? null : stream + '.' + context;},
     observeContext,
+    invalidateWorkspace() {resync('identity', {clear: true});},
   };
 
   window.addEventListener('pagehide', event => {

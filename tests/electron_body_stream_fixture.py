@@ -109,7 +109,7 @@ async def main():
         repeat=await asyncio.to_thread(run_integrated,config,**run_options)
         assert repeat.facts.existing_papers==1 and len(collection_calls)==1
         state = (await client.get('/api/ui-next/workspace')).json()
-        public_projection = next(paper for group in state['subjects'] for journal in group['journals'] for paper in journal['papers'] if paper['id']==str(public.id))
+        public_projection = next(paper for paper in state['papers'] if paper['id'] == str(public.id))
         public_request = dict(csrf_token=state['csrf_token'], workspace_id=str(public.workspace_id),
             qualification=download_qualification(public_projection['download']))
         accepted = await client.post(f'/api/papers/{public.id}/body/download', json=public_request)
@@ -119,7 +119,8 @@ async def main():
             public_task = current._reservations[public.id]
         assert (await asyncio.to_thread(public_task.future.result, 8)).status == 'completed'
         projection = (await client.get('/api/ui-next/workspace')).json()
-        projected = next(entry['paper'] for entry in projection['downloaded']['papers'] if entry['paper']['id'] == str(public.id))
+        projected = next(paper for paper in projection['papers'] if paper['id'] == str(public.id))
+        assert projected['status'] == 'downloaded'
         assert projected['download']['pdf_source'] == 'P4' and projected['download']['fallback_used'] is True
         observations=projected['download']['source_observations']
         assert any(item['pdf_reason']=='access-challenge' and item['subsequent_attempted'] for item in observations)
@@ -314,8 +315,7 @@ async def main():
                 metadata=PaperMetadata(title='Licensed fixture', journal='Biometrics', publication_type='journal',
                     journal_issns=(A,), discovery_facts=ebsco_facts)).paper
         state = (await client.get('/api/ui-next/workspace')).json()
-        licensed_projection = next(paper for group in state['subjects'] for journal in group['journals']
-            for paper in journal['papers'] if paper['id'] == str(licensed.id))
+        licensed_projection = next(paper for paper in state['papers'] if paper['id'] == str(licensed.id))
         accepted = await client.post(f'/api/papers/{licensed.id}/body/download', json=dict(
             csrf_token=state['csrf_token'], workspace_id=str(licensed.workspace_id),
             qualification=download_qualification(licensed_projection['download'])))

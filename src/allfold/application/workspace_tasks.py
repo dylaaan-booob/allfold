@@ -6,6 +6,7 @@ finite observations from the current binding when it matches the physical librar
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 from datetime import date
+from functools import partial
 from pathlib import Path
 import stat
 import threading
@@ -14,13 +15,14 @@ import yaml
 
 from allfold.application.browser_services import BrowserServiceSnapshot, service_access
 from allfold.application.collection_runtime import WorkspaceRegistry
-from allfold.application.paper_task_state import PaperAdmission
+from allfold.application.paper_task_state import PaperAdmission, PaperRead
 from allfold.application.task_authority import TaskAuthority
 from allfold.application.task_clients import IndependentClientFactory, new_provider_pacing
 from allfold.application.workspace_reset import workspace_target_identity
 from allfold.config import ConfigurationError, LoadedConfig, load_config, validate_runtime_config
 from allfold.integrations.openalex_credentials import CREDENTIAL_PROVIDERS, OpenAlexCredentialError, read_credential
 from allfold.persistence.paper_repository import InvalidPaperState, LibraryError, StaleWriteError
+from allfold.persistence.library_database import UnsafeLibraryPath
 from allfold.persistence.safe_write import ContentChangedError, read_text_exact
 from allfold.persistence.user_state import read_user_state
 
@@ -82,6 +84,9 @@ class CapturedTaskInputs:
             self.verify(**scope)
             yield
 
+    def library_initialized(self, library_identity):
+        self._host._library_initialized(self, library_identity)
+
 
 @dataclass(eq=False)
 class _LocalOperation:
@@ -111,7 +116,7 @@ class _LocalOperation:
     def guard(self):
         self.host._verify_authority((), (), self.epochs)
         with self.registry.paper_gate(), self.registry._repository() as repository:
-            if self.registry.stopped or self not in self.registry._local_operations:
+            if self.registry.stopped or self not in self.registry._local_operations.get(self.paper_id, ()):
                 raise StaleWriteError('Local body lifetime changed')
             current = repository.get(self.paper.id)
             if (current.body_generation != self.paper.body_generation or current.body != self.paper.body
@@ -180,16 +185,21 @@ class _ForegroundOperation:
 class WorkspaceTaskHost:
     def __init__(self, config_path, *, browser_lock=None, bridge=None, diagnostics=None,
                  login=None, factory=None, pacing_state=None, authority_capture=None, settings_lock=None,
-                 publish_change=None):
+                 publish_change=None, publish_paper_changes=None):
         self.config_path = Path(config_path).resolve()
         self.browser_lock, self.bridge, self.diagnostics, self.login = browser_lock, bridge, diagnostics, login
         self.pacing_state = pacing_state if pacing_state is not None else new_provider_pacing()
         self.factory = factory or IndependentClientFactory(self.config_path, pacing_state=self.pacing_state)
         self.authority_capture = authority_capture
         self._publish_change = publish_change
+        self._publish_paper_changes = publish_paper_changes
         self.settings_lock = settings_lock if settings_lock is not None else threading.RLock()
         self._lock = threading.RLock()
         self._registry = None
+        self._registry_binding = None
+        self._unbound_paper_gate = threading.Lock()
+        self._paper_observation = 0
+        self._paper_read_identity = None
         self._accepted = None
         self._foreground = set()
         self._change = None
@@ -299,11 +309,30 @@ class WorkspaceTaskHost:
         if before is None or (before.browser.services != actual.browser.services
                              or before.browser.institution != actual.browser.institution):
             self._publish_change('login')
+            self._publish_change('paper-availability')
         if (before is None or before.config.venue_whitelist != actual.config.venue_whitelist
                 or before.browser.journals != actual.browser.journals
-                or before.browser.groups != actual.browser.groups
-                or before.browser.services != actual.browser.services):
+                or before.browser.groups != actual.browser.groups):
             self._publish_change('workspace-structure')
+
+    def _library_initialized(self, inputs, library_identity):
+        with self._lock:
+            try:
+                inputs.verify()
+                if self._publish_change is not None and library_identity == WorkspaceRegistry.path_identity(inputs.config.output_dir):
+                    self._publish_change('workspace-structure', 'library-initialized')
+            except Exception:
+                # Creating the library succeeded irrespective of the wake.
+                pass
+
+    def _paper_changes(self, binding, registry, paper_ids):
+        with self._lock:
+            if self._registry_binding is not binding or self._closed or self._publish_paper_changes is None:
+                return
+            if self._accepted is None or self._accepted.config.output_dir.absolute() != registry.workspace:
+                return
+            if registry._path_identity() == registry._identity:
+                self._publish_paper_changes('paper', map(str, paper_ids))
 
     def _initialize_configuration(self):
         if self._accepted is None:
@@ -334,9 +363,18 @@ class WorkspaceTaskHost:
                     raise InvalidPaperState('Workspace task admission is closed for maintenance')
                 registry = self._registry
                 if registry is None:
-                    registry = self._registry = WorkspaceRegistry(workspace, factory=self.factory,
-                        browser_lock=self.browser_lock, bridge=self.bridge, diagnostics=self.diagnostics,
-                        authority_capture=self._capture_authority, inputs_capture=self.capture_inputs)
+                    binding = self._registry_binding = object()
+                    observed = self._paper_read_identity
+                    expected = observed[1:] if observed is not None and observed[0] == self._epoch else None
+                    try:
+                        registry = self._registry = WorkspaceRegistry(workspace, factory=self.factory,
+                            browser_lock=self.browser_lock, bridge=self.bridge, diagnostics=self.diagnostics,
+                            authority_capture=self._capture_authority, inputs_capture=self.capture_inputs,
+                            expected_library=expected,
+                            on_papers_changed=lambda source, ids: self._paper_changes(binding, source, ids))
+                    except BaseException:
+                        self._registry_binding = None
+                        raise
             # Never wait on an existing Paper gate while holding the host mutex.
             if registry.workspace != workspace or registry.stopped:
                 raise InvalidPaperState('Workspace lifetime changed; a fresh binding is required')
@@ -381,48 +419,71 @@ class WorkspaceTaskHost:
             self._foreground.add(owner)
         return owner
 
-    def read_papers(self, config, repository, *, paper_id=None):
-        """Read saved facts and observations at one Paper gate boundary."""
-        workspace = config.output_dir
-        revision, papers = repository.snapshot(paper_id=paper_id)
+    def read_papers(self, config, repository, *, browser, paper_id=None, paper_ids=None):
+        """Capture saved facts and live observations from one library lifetime."""
+        read = (partial(repository.snapshot, paper_id=paper_id) if paper_ids is None
+                else partial(repository.snapshot_many, paper_ids))
+        revision, papers = read()
         registry = self.peek()
-        with registry.paper_gate() if registry else nullcontext():
+        with registry.paper_gate() if registry else self._unbound_paper_gate:
+            # The optimistic snapshot avoids loading a full library under
+            # the gate. A Retry or any intervening commit requires fresh
+            # facts before matching its exact attempt to live operations.
+            if repository.revision != revision:
+                revision, papers = read()
+            snapshot = None
+            if registry is not None and registry.workspace == config.output_dir and registry.workspace_id == repository.workspace_id:
+                snapshot = registry.paper_states(repository.library_identity, papers)
             with self._lock:
                 accepted = self._accepted
-                if self._registry is not registry or accepted is not None and accepted.config is not config:
-                    raise StaleWriteError('Workspace changed while reading Paper state')
+                if (self._registry is not registry or
+                        accepted is not None and (accepted.config is not config or accepted.browser is not browser)):
+                    raise ContentChangedError('Workspace settings changed while reading Paper state')
                 change = self._change
+                epoch = change.previous_epochs[0] if change and change.whole else self._epoch
+                identity = (epoch, repository.workspace_id, repository.library_identity)
+                known = self._paper_read_identity
+                if known is not None and known[0] == epoch and known != identity:
+                    raise UnsafeLibraryPath('Observed Workspace database was replaced')
                 admission = PaperAdmission(self.admission_open(), self.admission_open(browser=True),
                     change.services if change else frozenset(), bool(change and change.authentication),
                     bool(change and change.all_access))
-            if registry is None:
-                return revision, papers, admission, {}
-            # A stable SQLite revision avoids scanning the library under the
-            # gate. If a commit intervened, read it again before capturing work.
-            if repository.revision != revision:
-                revision, papers = repository.snapshot(paper_id=paper_id)
-            snapshot = (registry.paper_states(repository.library_identity, papers)
-                        if registry.workspace == workspace else None)
-            if snapshot is None:
-                return revision, papers, PaperAdmission(False, False), {}
-            stopped, states = snapshot
-            return revision, papers, PaperAdmission(False, False) if stopped else admission, states
+                states = {}
+                if registry is not None:
+                    if snapshot is None:
+                        raise UnsafeLibraryPath('Workspace library changed while reading Paper state')
+                    stopped, states = snapshot
+                    if stopped:
+                        admission = PaperAdmission(False, False)
+                connected = bool(self.bridge and self.bridge.connected)
+                self._paper_read_identity = identity
+                self._paper_observation += 1
+                return PaperRead(revision, self._paper_observation, papers, admission, connected, states)
+
+    def has_observed_library(self, config):
+        with self._lock:
+            if self._accepted is None or self._accepted.config is not config:
+                return False
+            change = self._change
+            epoch = change.previous_epochs[0] if change and change.whole else self._epoch
+            return self._paper_read_identity is not None and self._paper_read_identity[0] == epoch
 
     @contextmanager
-    def local_operation(self, paper, *, destructive=False):
+    def local_operation(self, paper, *, destructive=False, inputs=None):
         """Host-visible synchronous work; no Session authority or executor.
 
         Only the short admission uses settings/Paper locks. Native terminal and
         filesystem work run outside them; maintenance sees this original owner.
         """
         with self.settings_lock:
-            registry = self.current()
+            inputs = inputs if inputs is not None else self.capture_inputs()
+            registry = self.current(inputs=inputs)
             with registry.paper_gate():
-                epochs = self.capture_inputs()._epochs
+                epochs = inputs._epochs
                 self._verify_authority((), (), epochs)
                 if paper.workspace_id != registry.workspace_id or registry.stopped:
                     raise StaleWriteError('Local body belongs to another lifetime')
-                if any(owner.paper_id == paper.id and owner.destructive for owner in registry._local_operations.values()):
+                if any(owner.destructive for owner in registry._local_operations.get(paper.id, ())):
                     raise InvalidPaperState('Body deletion is still active')
                 if destructive:
                     registry.settle_ended(paper.id)
@@ -433,12 +494,16 @@ class WorkspaceTaskHost:
                             or current.download is not None and current.download.active):
                         raise InvalidPaperState('Wait for this Paper actual cleanup before deleting its body')
                 owner = _LocalOperation(self, registry, paper, epochs, destructive)
-                registry._local_operations[owner] = owner
+                owners = registry._local_operations.setdefault(paper.id, set())
+                owners.add(owner)
                 try:
                     owner.guard()
                 except BaseException:
-                    del registry._local_operations[owner]
+                    owners.remove(owner)
+                    if not owners:
+                        del registry._local_operations[paper.id]
                     raise
+                registry.paper_changed(paper.id)
         try:
             yield owner
         finally:
@@ -447,7 +512,10 @@ class WorkspaceTaskHost:
                 if owner.cleanup_failed or owner.native_future is not None and (not owner.native_future.done() or owner.native_future.cancelled()):
                     registry._fault(owner, 'local-body-native-cleanup', RuntimeError('Native terminal is unconfirmed'))
                 else:
-                    del registry._local_operations[owner]
+                    owners.remove(owner)
+                    if not owners:
+                        del registry._local_operations[paper.id]
+                    registry.paper_changed(paper.id)
                 registry._settled_condition.notify_all()
 
     def begin_change(self, *, whole=False, services=(), providers=(), all_access=False, browser=False,
@@ -527,6 +595,7 @@ class WorkspaceTaskHost:
                 raise InvalidPaperState('Cannot finish another Workspace maintenance boundary')
             if change.whole and change.drained:
                 self._registry = None
+                self._registry_binding = None
             self._change = None
             self._publish_authority()
             if notify:
@@ -534,7 +603,7 @@ class WorkspaceTaskHost:
 
     def _maintenance_changed(self):
         if self._publish_change is not None:
-            for domain in ('settings', 'run', 'login', 'cover'):
+            for domain in ('settings', 'run', 'login', 'cover', 'paper-availability'):
                 self._publish_change(domain)
 
     def close_admission(self):

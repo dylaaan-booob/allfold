@@ -73,3 +73,21 @@ def test_slow_and_failed_clients_cannot_delay_other_clients_or_producers():
         await asyncio.gather(*tasks)
 
     asyncio.run(asyncio.wait_for(exercise(), timeout=5))
+
+
+def test_paper_changes_coalesce_known_ids_and_signal_overflow():
+    async def exercise():
+        changes = BusinessChanges(capacity=2)
+        changes.start()
+        socket = Socket()
+        task = await socket.open(changes)
+        await asyncio.to_thread(changes.publish_resources, "paper", ("A", "A", "B"))
+        assert (await socket.outbound.get())["changes"] == [
+            {"domain": "paper", "resource": "A"}, {"domain": "paper", "resource": "B"}]
+        await asyncio.to_thread(changes.publish_resources, "paper", ("A", "B", "C"))
+        frame = await socket.outbound.get()
+        assert frame["type"] == "resync" and frame["reason"] == "overflow" and "changes" not in frame
+        await changes.close()
+        await task
+
+    asyncio.run(asyncio.wait_for(exercise(), timeout=5))

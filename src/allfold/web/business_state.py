@@ -7,6 +7,7 @@ import hmac
 import json
 import re
 import threading
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from uuid import uuid4
 
@@ -14,10 +15,12 @@ from anyio import CancelScope
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 
+from allfold.persistence.paper_repository import StaleWriteError
+
 CONTEXT_HEADER = "X-Allfold-State-Context"
 _DOMAINS = {
     "run", "login", "cover", "cover-image", "settings", "history",
-    "browser-services", "credentials", "workspace-structure",
+    "browser-services", "credentials", "workspace-structure", "paper", "paper-availability",
 }
 _STATE_PATHS = {
     "/api/ui-next/run", "/api/login/state", "/settings/covers/search", "/api/ui-next/settings",
@@ -65,18 +68,27 @@ class BusinessChanges:
             return f"{self._stream}.{self._context}"
 
     def publish(self, domain: str, resource: str | None = None) -> None:
+        self.publish_resources(domain, (resource,))
+
+    def publish_resources(self, domain: str, resources: Iterable[str | None]) -> None:
         if domain not in _DOMAINS:
             return
-        # An unrepresentable resource still invalidates the view.
-        if resource is not None and (not isinstance(resource, str) or not _RESOURCE.fullmatch(resource)):
-            resource = None
+        batch = set()
+        for resource in resources:
+            # An unrepresentable resource still invalidates the view.
+            key = resource if isinstance(resource, str) and _RESOURCE.fullmatch(resource) else None
+            batch.add((domain, key))
+            if len(batch) > self._capacity:
+                break
+        if not batch:
+            return
         with self._lock:
             if self._closed:
                 return
             self._sequence += 1
             for subscriber in self._subscribers:
                 if subscriber.authenticated and subscriber.resync != "overflow":
-                    subscriber.pending.add((domain, resource))
+                    subscriber.pending.update(batch)
                     if len(subscriber.pending) > self._capacity:
                         subscriber.pending.clear()
                         subscriber.resync = "overflow"
@@ -218,6 +230,12 @@ class BusinessChanges:
                 subscriber.done.set()
 
 
+def require_paper_context(request: Request) -> None:
+    """Validate the request's captured context under the settings admission lock."""
+    if request.state.paper_context != request.app.state.business_changes.context_stamp:
+        raise StaleWriteError('Workspace context changed')
+
+
 def install_business_state(app: FastAPI, changes: BusinessChanges, *, authority: str, token: str) -> None:
     origin = f"http://{authority}"
 
@@ -240,10 +258,21 @@ def install_business_state(app: FastAPI, changes: BusinessChanges, *, authority:
     @app.middleware("http")
     async def business_read_context(request: Request, call_next):
         path = request.url.path
-        if request.method == "GET" and (path in _STATE_PATHS or
+        paper_path = path == "/api/papers" or path.startswith(("/api/papers/", "/api/ui-next/papers/"))
+        workspace_request = paper_path or path == "/api/ui-next/workspace"
+        if paper_path or request.method == "GET" and (path in _STATE_PATHS or
                 path.startswith("/settings/covers/") and path.endswith("/detail")):
             stamp = changes.context_stamp
+            expected = request.headers.get(CONTEXT_HEADER) if workspace_request else None
+            if expected is not None and expected != stamp:
+                return JSONResponse({"message": "Workspace context changed"}, status_code=409,
+                                    headers={"Cache-Control": "no-store", CONTEXT_HEADER: stamp})
+            if paper_path:
+                request.state.paper_context = stamp
             response = await call_next(request)
+            if workspace_request and request.method == "GET" and (current := changes.context_stamp) != stamp:
+                return JSONResponse({"message": "Workspace context changed"}, status_code=409,
+                                    headers={"Cache-Control": "no-store", CONTEXT_HEADER: current})
             response.headers[CONTEXT_HEADER] = stamp
             return response
         return await call_next(request)

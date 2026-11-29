@@ -23,7 +23,7 @@ window.workspaceSearch = (() => {
   function choose(index) {
     const row=rows[index];
     if(!row)return;
-    const item=Array.from(row.source.items()).find(item=>item.id===row.item.id);
+    const item=row.source.get?row.source.get(row.item.id):Array.from(row.source.items()).find(item=>item.id===row.item.id);
     if(!item){refresh();return;}
     dialog.close();
     Promise.resolve().then(()=>row.source.select(item)).then(result=>{

@@ -467,7 +467,7 @@ def test_http_run_hands_off_real_branches_and_next_run_cancel_preserves_them(tmp
             assert first['current_result']['created_papers'] == 1
             assert any(provider == 'pubmed' for provider,_ in closed)
             projection=client.get('/api/ui-next/workspace').json()
-            papers=[paper for subject in projection['subjects'] for journal in subject['journals'] for paper in journal['papers']]
+            papers=projection['papers']
             assert len(papers) == 1
             paper=papers[0]
             assert paper['title'] == 'Native causal title'
@@ -498,7 +498,7 @@ def test_http_run_hands_off_real_branches_and_next_run_cancel_preserves_them(tmp
                 dates=[{'value': '2026-10-04', 'precision': 'day'}]))
             finished = collection.future.result(timeout=5)
             assert finished.collection_status == 'completed'
-            late=client.get('/api/ui-next/workspace').json()['subjects'][0]['journals'][0]['papers'][0]
+            late=client.get('/api/ui-next/workspace').json()['papers'][0]
             assert late['id'] == base_id and late['abstract'] == 'METHODS: Study abstract'
             assert late['collection']['status'] == 'completed'
             assert late['collection']['attempt'] == paper['collection']['attempt']

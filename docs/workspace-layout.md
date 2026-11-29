@@ -75,7 +75,7 @@ The following real-UI checks are a reference for changes affecting those behavio
 1. Real pointer hover across trigger/flyout boundaries, delayed dismissal, touch activation, Tab/Shift-Tab and Escape. Drag/keyboard-resize Sidebar at wide/narrow bounds; inspect clipping and focus with long Directory and Details content.
 2. At 600 × 480 and larger sizes, check Reader, list, flyout, forms and workflow scroll regions; vary host zoom, display scale, low height, messages and developer controls. Verify preferred width after repeated narrow/wide changes and restart.
 3. Real-data Group/Service/Label edits, destructive confirmations and Cover upload/crop/search. Isolated tests cover ordinary autosave, error/conflict recovery and assignment Undo; real covers and user data are outside those fixtures.
-4. Native Browser pages and Session across Allfold return, tasks and dialog suspension; Login and Discover handoff, task-page association, polling, Cancel and completion. Real publisher PDFs and OS default-app/file-manager effects remain separate acceptance; select only the affected [body workflow checks](body-downloads.md#scoped-manual-acceptance) for WF10.
+4. Native Browser pages and Session across Allfold return, tasks and dialog suspension; Login and Discover handoff, task-page association, subscription updates, Cancel and completion. Real publisher PDFs and OS default-app/file-manager effects remain separate acceptance; select only the affected [body workflow checks](body-downloads.md#scoped-manual-acceptance) for WF10.
 5. Re-enable Archive and verify actual Canvas inspection/return, shared Reader, Archive layout/debug preferences, and recovery from both enabled and disabled states. The DOM test proves restoration mechanics, not the full animated Archive experience.
 
 ## Task Browser synthetic acceptance
@@ -144,11 +144,13 @@ Run result fixtures retain selected-source counts, failures and WoS batch/date
 hints. WF08 keeps foreground busy/Last Run separate from continuing Paper work.
 Collection status and single-Paper Retry use the shared Reader and server
 qualification.
-Login/Prepare state changes refresh Retry qualification even when Paper and
-Workspace content revisions stay unchanged.
-Background revision updates patch changed Paper fields without rebuilding the
-unchanged list/Reader, moving selection, resetting scroll/filter/Info expansion or
-overwriting editor drafts and pending saves. A successful field-save acknowledgement
+Shared maintenance and access changes refresh command availability at the same
+Paper revision. The Paper Store owns the Workspace's display records. ARRAY and
+Archive keep derived membership, ordering, search and row indexes. Reader
+resolves its selection by ID. Background updates patch the affected rows and
+fields while retaining selection, scroll anchors, filters, Info expansion, text
+selection and editor drafts. Progress updates leave unchanged abstract nodes
+and unrelated Paper rows in place. A successful field-save acknowledgement
 can settle its editor even if a newer projection has already arrived; its older
 Paper projection still cannot overwrite that newer state. Normal completed/empty
 work stops loading. Queued/running labels take precedence over conservative

@@ -85,13 +85,17 @@ def capture_run_workspace(
         config = inputs.config
         wos_access = inputs.browser if 'wos' in config.enabled_providers else None
     with workspace_operation_lock(config.output_dir, create=create) as lock:
+        initialized = False
         try:
             repository = PaperRepository.open(config.output_dir)
         except LibraryMissingError:
             if not create:
                 raise
             repository = PaperRepository.create(config.output_dir)
+            initialized = True
         with repository:
+            if initialized and inputs is not None:
+                inputs.library_initialized(repository.library_identity)
             initial_papers = {paper.id: paper for paper in repository.list_papers()}
             workspace_id = repository.workspace_id
         workspace_fd = os.dup(lock.directory)

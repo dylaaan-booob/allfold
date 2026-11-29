@@ -3,75 +3,122 @@ const test=require('node:test'),assert=require('node:assert/strict'),vm=require(
 function fixture(){
   const requests=[];
   const node={addEventListener(){}};
-  const context={window:{},document:{getElementById:()=>node},fetch:()=>new Promise(resolve=>requests.push(data=>resolve({ok:true,json:async()=>data}))),URL,Error};
-  vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../../frontend/ui/api.js'),'utf8'),context);
-  context.uiNext=context.window.uiNext;
-  return {api:context.uiNext,requests};
+  let generation=0;
+  const businessState={currentGeneration:()=>generation,observeContext:stamp=>stamp==='stream.0'};
+  const context={window:{businessState},document:{getElementById:()=>node},fetch:()=>new Promise(resolve=>requests.push((data,stamp='stream.0')=>resolve({ok:true,headers:{get:()=>stamp},json:async()=>data}))),URL,URLSearchParams,Error};
+  for(const script of ['api.js','paper-store.js'])
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../../frontend/ui',script),'utf8'),context);
+  return {api:context.window.uiNext,store:context.window.paperStore,requests,reconnect:()=>generation++};
 }
-test('a late snapshot cannot replace a newer persisted Paper action',async()=>{
-  const {api,requests}=fixture();
-  const first=api.workspace();requests.shift()({workspace_id:'library-a',revision:3,csrf_token:'csrf'});await first;
-  const old=api.workspace(),action=api.request('/api/ui-next/papers/paper/reject',{});
-  requests[1]({workspace_id:'library-a',revision:4,paper:{id:'paper',status:'trash'}});await action;
-  requests[0]({workspace_id:'library-a',revision:3,subjects:['old']});
-  await assert.rejects(old,error=>error.stale===true);
-  assert.equal(api.data.revision,3);
-  assert.equal(api.isCurrentEnvelope(api.data),false);
-});
-test('response ordering rejects same-revision older replies and previous Workspace replies',async()=>{
-  const {api,requests}=fixture();
-  const first=api.workspace(),second=api.workspace();requests[1]({workspace_id:'library-a',revision:5});await second;
-  requests[0]({workspace_id:'library-a',revision:5});await assert.rejects(first,error=>error.stale===true);
-  const old=api.workspace();api.resetWorkspace();const next=api.workspace();
-  requests[3]({workspace_id:'library-b',revision:0});await next;
-  requests[2]({workspace_id:'library-a',revision:99});await assert.rejects(old,error=>error.stale===true);
-  assert.equal(api.data.workspace_id,'library-b');
-});
-test('a later field read response cannot supersede the persisted Reject projection',async()=>{
-  const {api,requests}=fixture();
-  const initial=api.workspace();requests.shift()({workspace_id:'library-a',revision:3});await initial;
-  const action=api.request('/api/ui-next/papers/paper/reject',{}),read=api.request('/api/papers/paper/fields');
-  requests[1]({workspace_id:'library-a',revision:'field-digest',snapshot_revision:4,abstract:'Saved'});await read;
-  requests[0]({workspace_id:'library-a',revision:4,paper:{id:'paper',status:'trash'}});
-  const rejected=await action;
-  assert.equal(api.isCurrentEnvelope(rejected),true);
-  assert.equal(rejected.paper.status,'trash');
-});
-test('field reading after Reject preserves its projection and cannot admit an older snapshot',async()=>{
-  const {api,requests}=fixture();
-  const initial=api.workspace();requests.shift()({workspace_id:'library-a',revision:3});await initial;
-  const old=api.workspace(),action=api.request('/api/ui-next/papers/paper/reject',{}),read=api.request('/api/papers/paper/fields');
-  requests[1]({workspace_id:'library-a',revision:4,paper:{id:'paper',status:'trash'}});const rejected=await action;
-  requests[2]({workspace_id:'library-a',revision:'digest',snapshot_revision:4,abstract:'Saved'});await read;
-  assert.equal(api.isCurrentEnvelope(rejected),true);
-  requests[0]({workspace_id:'library-a',revision:3});await assert.rejects(old,error=>error.stale===true);
-});
-for(const revision of [4,5])test(`an applied revision ${revision} snapshot still supersedes an older Reject response`,async()=>{
-  const {api,requests}=fixture();
-  const initial=api.workspace();requests.shift()({workspace_id:'library-a',revision:3});await initial;
-  const action=api.request('/api/ui-next/papers/paper/reject',{}),snapshot=api.workspace();
-  requests[1]({workspace_id:'library-a',revision});await snapshot;
-  requests[0]({workspace_id:'library-a',revision:4,paper:{id:'paper',status:'trash'}});
-  await assert.rejects(action,error=>error.stale===true);
-  assert.equal(api.data.revision,revision);
-});
-test('a superseded successful field save retains only its acknowledgement and original Workspace epoch',async()=>{
-  const {api,requests}=fixture();
-  const initial=api.workspace();requests.shift()({workspace_id:'library-a',revision:3});await initial;
-  const save=api.request('/api/papers/paper/abstract/input',{abstract:'Human draft'}),snapshot=api.workspace();
-  requests[1]({workspace_id:'library-a',revision:4,subjects:['newer snapshot']});await snapshot;
-  requests[0]({saved:true,workspace_id:'library-a',revision:4,paper:{id:'paper',abstract:'Human draft'}});
-  await assert.rejects(save,error=>error.stale===true && error.state.saved===true && error.workspaceEpoch===api.workspaceEpoch);
-  assert.deepEqual(api.data.subjects,['newer snapshot']);
+const workspace_id='library-a';
+const paper=(id,revision,observation,fields={})=>({workspace_id,id,revision,observation,...fields});
+const batch=(revision,observation,papers=[],missing=[])=>({workspace_id,revision,observation,papers,missing});
+
+test('library revisions from concurrent requests do not order different Papers',async()=>{
+  const {api,store,requests}=fixture();
+  const initial=api.workspace();requests.shift()(batch(1,1,[paper('a',1,1),paper('b',1,1)]));
+  store.acceptSnapshot(await initial);
+  const a=api.request('/api/papers?workspace_id=library-a&paper_id=a');
+  const b=api.request('/api/papers?workspace_id=library-a&paper_id=b');
+  requests[0](batch(5,5,[paper('a',3,5,{title:'A changed'})]));store.accept(await a);
+  requests[1](batch(4,4,[paper('b',2,4,{title:'B changed'})]));store.accept(await b);
+  assert.equal(store.get('a').title,'A changed');
+  assert.equal(store.get('b').title,'B changed');
+  assert.equal(store.accept(batch(3,3,[paper('a',2,3,{title:'Old A'})])).length,0);
 });
 
-for(const outcome of ['opened','locate_requested'])test(`a late ${outcome} receipt keeps success without replacing newer Paper state`,async()=>{
+test('a delayed full read preserves changes and inserts newer than its snapshot',()=>{
+  const {store}=fixture();
+  store.acceptSnapshot(batch(1,1,[paper('a',1,1),paper('b',1,1)]));
+  const b=store.get('b');
+  store.accept(batch(7,7,[paper('a',2,7,{status:'trash'}),paper('new',1,7)]));
+  store.acceptSnapshot(batch(6,6,[paper('a',1,6,{status:'candidates'}),paper('b',1,6)]));
+  assert.equal(store.get('a').status,'trash');
+  assert.equal(store.get('new').id,'new');
+  assert.equal(store.get('b'),b);
+});
+
+test('observed release at the same persistent revision supersedes unfinished progress',()=>{
+  const {store}=fixture();
+  store.acceptSnapshot(batch(1,1,[paper('a',1,1)]));
+  for(const [observation,download] of [
+    [4,{task_id:'old',active:true,progress_sequence:6,cancel_available:true}],
+    [5,{task_id:'old',active:true,progress_sequence:6,cancel_available:false}],
+    [8,{task_id:null,active:false,progress_sequence:0,status:'failed',reason:'storage-error'}],
+    [6,{task_id:'old',active:true,progress_sequence:7}],
+  ])store.accept(batch(1,observation,[paper('a',1,observation,{download})]));
+  assert.equal(store.get('a').download.active,false);
+  assert.equal(store.get('a').download.reason,'storage-error');
+});
+
+test('incomparable persisted and live data retain the coherent view and request a confirmation',()=>{
+  const {store}=fixture(),conflicts=[];
+  store.onConflict(id=>conflicts.push(id));
+  store.acceptSnapshot(batch(8,8,[paper('a',3,8,{title:'New title'})]));
+  store.accept(batch(7,9,[paper('a',2,9,{title:'Old title',occupancy:{any:false}})]));
+  assert.equal(store.get('a').title,'New title');
+  assert.equal(store.get('a').occupancy,undefined);
+  assert.deepEqual(conflicts,['a']);
+});
+
+test('only explicit missing IDs are removed and an older result cannot put them back',()=>{
+  const {store}=fixture();
+  store.acceptSnapshot(batch(1,1,[paper('a',1,1),paper('hidden',1,1,{status:null})]));
+  store.accept(batch(3,3,[],['a','missing']));
+  store.accept(batch(2,2,[paper('a',1,2),paper('missing',1,2)]));
+  assert.equal(store.get('a'),undefined);
+  assert.equal(store.get('missing'),undefined);
+  assert.equal(store.get('hidden').status,null);
+});
+
+test('a field digest remains readable after other Paper updates and old-connection reads cannot enter the Store',async()=>{
+  const {api,store,requests,reconnect}=fixture();
+  const initial=api.workspace();requests.shift()(batch(3,3,[paper('a',1,3),paper('b',1,3)]));store.acceptSnapshot(await initial);
+  const fields=api.request('/api/papers/b/fields?workspace_id=library-a');
+  store.accept(batch(5,5,[paper('a',2,5)]));
+  requests.shift()({workspace_id,revision:'captured-digest',snapshot_revision:3});
+  assert.equal((await fields).revision,'captured-digest');
+  const stale=api.request('/api/papers?workspace_id=library-a&paper_id=b');
+  reconnect();requests.shift()(batch(6,6,[paper('b',3,6)]));
+  await assert.rejects(stale,error=>error.stale===true);
+  assert.equal(store.get('b').revision,1);
+});
+
+test('a late successful command acknowledges the original operation independently of its projection',async()=>{
+  const {api,store,requests,reconnect}=fixture();
+  const initial=api.workspace();requests.shift()(batch(3,3,[paper('a',1,3)]));store.acceptSnapshot(await initial);
+  const save=api.request('/api/papers/a/abstract/input',{abstract:'Human draft'});
+  store.accept(batch(5,5,[paper('a',3,5,{abstract:'New content'})]));
+  requests.shift()({workspace_id,revision:4,saved:true,paper:paper('a',2,4,{abstract:'Human draft'})});
+  const saved=await save;
+  assert.equal(saved.saved,true);
+  store.accept(saved);
+  assert.equal(store.get('a').abstract,'New content');
+  const open=api.request('/api/papers/a/body/open',{});
+  reconnect();requests.shift()({workspace_id,revision:6,outcome:'opened',paper:paper('a',3,6)});
+  const opened=await open;
+  assert.equal(opened.outcome,'opened');
+  assert.equal(opened.paper,undefined);
+});
+
+test('a prior Workspace read cannot replace the current identity',async()=>{
   const {api,requests}=fixture();
-  const initial=api.workspace();requests.shift()({workspace_id:'library-a',revision:3});await initial;
-  const action=api.request('/api/papers/paper/body/'+(outcome==='opened'?'open':'locate'),{}),snapshot=api.workspace();
-  requests[1]({workspace_id:'library-a',revision:4,subjects:['new body']});await snapshot;
-  requests[0]({workspace_id:'library-a',revision:3,outcome,paper:{id:'paper',body_generation:1}});
-  const receipt=await action;
-  assert.equal(receipt.outcome,outcome);assert.equal(receipt.paper,undefined);assert.equal(receipt.revision,undefined);
-  assert.deepEqual(api.data.subjects,['new body']);assert.equal(api.libraryRevision,4);
+  const old=api.workspace();api.resetWorkspace();const next=api.workspace();
+  requests[1]({workspace_id:'library-b',revision:0});await next;
+  requests[0]({workspace_id,revision:99});await assert.rejects(old,error=>error.stale===true);
+  assert.equal(api.libraryIdentity,'library-b');
+});
+
+test('an unreadable complete or incomplete batch response does not confirm Workspace or deletion',async()=>{
+  const {api,store,requests}=fixture();
+  const malformed=api.workspace();requests.shift()({revision:1,papers:[]});
+  await assert.rejects(malformed,error=>error.retryable===true);
+  assert.equal(api.libraryIdentity,undefined);
+  const initial=api.workspace();requests.shift()(batch(1,1,[paper('a',1,1),paper('b',1,1)]));
+  store.acceptSnapshot(await initial);
+  const incomplete=api.request('/api/papers?workspace_id=library-a&paper_id=a&paper_id=b');
+  requests.shift()(batch(2,2,[],['a']));
+  await assert.rejects(incomplete,error=>error.retryable===true);
+  assert.equal(store.get('a').id,'a');
+  assert.equal(store.get('b').id,'b');
 });

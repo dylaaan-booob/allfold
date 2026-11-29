@@ -58,12 +58,7 @@ class Socket:
 
 
 def paper_projection(state, paper_id):
-    for group in state['subjects']:
-        for journal in group['journals']:
-            for paper in journal['papers']:
-                if paper['id'] == str(paper_id):
-                    return paper
-    return next(item['paper'] for item in state['downloaded']['papers'] if item['paper']['id'] == str(paper_id))
+    return next(paper for paper in state['papers'] if paper['id'] == str(paper_id))
 
 
 async def main():

@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
 const {taskUI}=require('./task-ui-fixture.cjs');
-test('ARRAY retains Reader selection and identity-only Downloaded and Trash entries while the shared Reader owns body polling',async()=>{
+test('ARRAY retains Reader selection and identity-only Downloaded and Trash entries with no independent ARRAY reads or timers',async()=>{
  const f=await taskUI('kept.js',{page:'workspace',request:async()=>{throw Error('ARRAY has no workflow polling');}});
  const journal={key:'unassigned',name:'Unassigned'};
  f.window.inboxKept.entries=status=>[{paper:{id:status+'-identity',title:null,identity_label:'doi: 10.5555/identity'},journal}];
@@ -15,9 +15,11 @@ test('ARRAY retains Reader selection and identity-only Downloaded and Trash entr
 });
 test('an unchanged ARRAY Paper update preserves filter, selection and Reader scroll',async()=>{
  const f=await taskUI('kept.js',{page:'workspace',request:async()=>({})});
+ const row=f.get('array-index').children[0];
  f.get('paper-detail').scrollTop=240;
  await f.window.emit('workspace-data-changed');
  assert.equal(f.get('array-index').children[0].dataset.indexId,'journal-1');
+ assert.equal(f.get('array-index').children[0],row);
  assert.equal(f.get('paper-detail').scrollTop,240);
  assert.equal(f.get('kept-reader').hidden,false);
 });

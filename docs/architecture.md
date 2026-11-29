@@ -76,7 +76,9 @@ page invalidation and Session Reset. Cover publishes task and asset occupancy
 and identifies the Journal when an image or crop is saved. Accepted configuration,
 maintenance, native availability and visible History changes publish from
 their corresponding owners. History completion runs separately from foreground
-settlement.
+settlement. Paper transactions hand off the committed ID set from the bound
+library. The Workspace Registry and Host publish live Paper and shared
+availability invalidations at their own state changes.
 
 Each authorized connection owns a bounded set of pending invalidations. Repeated
 changes for a domain and resource merge, and producers share one scheduled
@@ -102,9 +104,13 @@ configuration owns next Run inputs, the saved Service directory and the
 configuration observed by subscriptions. The Workspace's last result, managed
 cover assets and bounded History remain in their existing stores. The renderer
 refreshes a Journal cover locally and coalesces full Workspace sync for context
-and structural changes. The Paper background status poll and existing Paper
-response ordering remain until ARC05 introduces resource-level Paper updates.
-See [HTTP and WebSocket](http.md) and [safety](safety.md).
+and structural changes. The Paper Store holds one canonical display record per
+Workspace Paper, with derived membership and presentation indexes. It receives
+complete snapshots, bounded ID reads and command projections through the same
+version checks. A queued ID can be invalidated again during its read. Reconnect
+or overflow coordinates a full sync once, while ordinary progress, field changes
+and Run discoveries use the affected IDs. See [HTTP and WebSocket](http.md) and
+[safety](safety.md).
 
 ## Browser Service associations
 
@@ -251,8 +257,10 @@ thread-confined connections. Read-only uninitialized views create nothing; Run
 performs explicit initialization. Paper storage supports only its current schema; corruption and
 unknown schemas fail without replacement. Current-attempt, branch and body-output facts are bounded. Schema v5 transactionally advances exactly valid v4 and the supported v3 entry path, preserving current content and unknown historical body provenance; retired/unknown formats and Markdown shadow/fallback remain refused.
 
-Workspace UI uses separate library revisions for response order. WriteToken
-remains captured asynchronous eligibility, with separate abstract generation.
+The library revision identifies a durable snapshot. Paper revisions order durable
+content for the same ID, and process-local observation order tracks the live
+projection independently. WriteToken remains captured asynchronous eligibility,
+with separate abstract generation.
 Reject persists exclusion before exact-Paper cancellation outside write locks;
 restoration cannot revive old work. Clearing metadata waits for actual cleanup.
 See [identity](paper-identity.md) and [Workspace runtime](collection-runtime.md).

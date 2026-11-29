@@ -73,14 +73,15 @@ class PaperRepository:
         self.workspace_id = database.workspace_id
 
     @classmethod
-    def create(cls, workspace: Path, *, timeout: float = 2) -> PaperRepository:
+    def create(cls, workspace: Path, *, timeout: float = 2, on_paper_commit=None) -> PaperRepository:
         """Create only in an existing directory and only when the library is absent."""
-        return cls(LibraryDatabase(workspace, create=True, timeout=timeout))
+        return cls(LibraryDatabase(workspace, create=True, timeout=timeout, on_paper_commit=on_paper_commit))
 
     @classmethod
     def open(cls, workspace: Path, *, expected_workspace_id: UUID | None = None,
-             timeout: float = 2, read_only=False) -> PaperRepository:
-        repository = cls(LibraryDatabase(workspace, create=False, timeout=timeout, read_only=read_only))
+             expected_library_identity=None, timeout: float = 2, read_only=False, on_paper_commit=None) -> PaperRepository:
+        repository = cls(LibraryDatabase(workspace, create=False, timeout=timeout, read_only=read_only,
+                                         on_paper_commit=on_paper_commit, expected_identity=expected_library_identity))
         if expected_workspace_id is not None and repository.workspace_id != expected_workspace_id:
             repository.close()
             raise StaleWriteError("Different Workspace identity")
@@ -178,12 +179,25 @@ class PaperRepository:
             papers = tuple(self._read(connection, key) for key in ids)
             return revision, papers
 
+    def snapshot_many(self, paper_ids: tuple[UUID, ...]) -> tuple[int, tuple[PaperRecord, ...]]:
+        """Read only requested records with their one SQLite snapshot revision."""
+        with self._database.transaction() as connection:
+            revision = connection.execute("SELECT revision FROM library_state WHERE singleton = 1").fetchone()[0]
+            papers = []
+            for key in paper_ids:
+                try:
+                    papers.append(self._read(connection, key))
+                except PaperNotFoundError:
+                    continue
+            return revision, tuple(papers)
+
     def list_papers(self) -> tuple[PaperRecord, ...]:
         return self.snapshot()[1]
 
     def _changed(self, connection, paper_id):
         connection.execute("UPDATE library_state SET revision = revision + 1 WHERE singleton = 1")
         connection.execute("UPDATE paper_projection SET revision = revision + 1 WHERE paper_id = ?", (str(paper_id),))
+        self._database.record_paper_change(paper_id)
 
     @staticmethod
     def _new_metadata(metadata):
@@ -243,6 +257,7 @@ class PaperRepository:
         connection.execute("UPDATE library_state SET revision = revision + 1 WHERE singleton = 1")
         connection.execute("INSERT INTO paper_metadata (paper_id, payload) VALUES (?, ?)",
                            (str(paper_id), metadata.model_dump_json()))
+        self._database.record_paper_change(paper_id)
         return CreationResult(self._read(connection, paper_id), True)
 
     @staticmethod

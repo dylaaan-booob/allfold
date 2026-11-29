@@ -144,7 +144,8 @@ def test_invalid_body_reference_does_not_write_or_touch_files(tmp_path, relative
 
 def test_sql_failure_rolls_back_new_core_identities_and_field_changes(tmp_path):
     path = tmp_path / DATABASE_NAME
-    with PaperRepository.create(tmp_path) as library:
+    commits = []
+    with PaperRepository.create(tmp_path, on_paper_commit=commits.append) as library:
         paper = library.create_or_match(library.workspace_id, direct_ids=ExternalIds(pmid="123"),
                                         metadata=PaperMetadata(title="Article")).paper
         with sqlite3.connect(path) as injector:
@@ -158,6 +159,7 @@ def test_sql_failure_rolls_back_new_core_identities_and_field_changes(tmp_path):
         with pytest.raises(LibraryError, match="injected update failure"):
             library.merge_metadata(paper.token, MetadataDelta(abstract="Must roll back"),
                                    direct_ids=ExternalIds(pmcid="PMC789"))
+        assert [event.paper_ids for event in commits] == [{paper.id}]
         assert library.list_papers() == (paper,)
         assert library.match(ExternalIds(wos="WOS:456")) is None
         assert library.match(ExternalIds(pmcid="PMC789")) is None
@@ -167,6 +169,23 @@ def test_sql_failure_rolls_back_new_core_identities_and_field_changes(tmp_path):
     with PaperRepository.open(tmp_path) as reopened:
         assert reopened.get(paper.id) == paper
         assert reopened.merge_metadata(paper.token, MetadataDelta(abstract="After rollback")).metadata.abstract == "After rollback"
+
+
+def test_commit_failure_does_not_publish_and_next_commit_remains_usable(tmp_path):
+    commits = []
+    with PaperRepository.create(tmp_path, timeout=0, on_paper_commit=commits.append) as library:
+        with sqlite3.connect(tmp_path / DATABASE_NAME, isolation_level=None) as reader:
+            reader.execute("BEGIN")
+            assert not reader.execute("SELECT paper_id FROM paper_core").fetchall()
+            with pytest.raises(LibraryBusyError):
+                library.create_or_match(library.workspace_id, direct_ids=ExternalIds(pmid="123"),
+                                        metadata=PaperMetadata(title="Commit blocked"))
+            assert not commits
+            reader.rollback()
+        assert library.list_papers() == ()
+        paper = library.create_or_match(library.workspace_id, direct_ids=ExternalIds(pmid="123"),
+                                        metadata=PaperMetadata(title="Committed")).paper
+        assert [event.paper_ids for event in commits] == [{paper.id}]
 
 
 def test_schema_enforces_identity_uniqueness_and_foreign_keys(tmp_path):

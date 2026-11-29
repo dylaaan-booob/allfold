@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+from dataclasses import dataclass
 import os
 from pathlib import Path
 import sqlite3
@@ -13,6 +14,13 @@ from uuid import UUID, uuid4
 DATABASE_NAME = "papers.sqlite"
 SCHEMA_VERSION = 5
 APPLICATION_ID = 0x41464C44  # AFLD; unrelated to configuration-level UserState.
+
+
+@dataclass(frozen=True)
+class PaperCommit:
+    workspace_id: UUID
+    library_identity: tuple[tuple[int, int], tuple[int, int]]
+    paper_ids: frozenset[UUID]
 
 
 class LibraryError(Exception):
@@ -158,7 +166,8 @@ def _sqlite_error(error: sqlite3.Error) -> LibraryError:
 class LibraryDatabase:
     """One thread-confined connection. Concurrent workers open separate repositories."""
 
-    def __init__(self, workspace: Path, *, create: bool, timeout: float, read_only=False):
+    def __init__(self, workspace: Path, *, create: bool, timeout: float, read_only=False, on_paper_commit=None,
+                 expected_identity=None):
         if not 0 <= timeout <= 5:
             raise ValueError("SQLite timeout must be between zero and five seconds")
         workspace = Path(workspace).absolute()
@@ -168,6 +177,8 @@ class LibraryDatabase:
         self.path = _validate_paths(workspace)
         self.connection = None
         self._read_only = read_only
+        self._on_paper_commit = on_paper_commit if not read_only else None
+        self._paper_changes = None
         try:
             if create:
                 if any(self.path.with_name(self.path.name + suffix).exists() for suffix in ("-journal", "-wal", "-shm")):
@@ -181,6 +192,8 @@ class LibraryDatabase:
                 raise LibraryMissingError("Paper library is missing; creation must be explicit")
             _validate_paths(workspace)  # Before SQLite can recover or touch any sidecar.
             self._file_identity = self._identity()
+            if expected_identity is not None and self._file_identity != expected_identity:
+                raise UnsafeLibraryPath("Workspace or database was replaced before opening")
             mode = "ro" if read_only else "rw"
             self.connection = sqlite3.connect(self.path.as_uri() + f"?mode={mode}", uri=True,
                                               timeout=timeout, isolation_level=None)
@@ -269,6 +282,10 @@ class LibraryDatabase:
             if self._validate_schema(connection) != self.workspace_id:
                 raise LibraryCorruptError("Workspace identity changed after opening")
 
+    def record_paper_change(self, paper_id: UUID) -> None:
+        if self._paper_changes is not None:
+            self._paper_changes.add(paper_id)
+
     @contextmanager
     def transaction(self, *, write=False):
         if self.connection is None:
@@ -278,6 +295,8 @@ class LibraryDatabase:
             raise UnsafeLibraryPath("Workspace or database was replaced after opening")
         try:
             self.connection.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+            changes = set() if write and self._on_paper_commit is not None else None
+            self._paper_changes = changes
             try:
                 if self._read_only and self.schema_version != SCHEMA_VERSION:
                     version = self._schema_version(self.connection)
@@ -294,8 +313,17 @@ class LibraryDatabase:
             except BaseException:
                 self.connection.rollback()
                 raise
+            finally:
+                self._paper_changes = None
         except sqlite3.Error as error:
             raise _sqlite_error(error) from error
+        if changes:
+            # Commit owns the result. A failed wake cannot turn it into a
+            # failed command or interfere with closing the connection.
+            try:
+                self._on_paper_commit(PaperCommit(self.workspace_id, self.identity, frozenset(changes)))
+            except Exception:
+                pass
 
     def close(self):
         if self.connection is not None:
