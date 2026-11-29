@@ -846,7 +846,7 @@ def test_known_reader_cancellation_retains_its_terminal_after_native_cleanup(tmp
     host,workspace,paper,bridge,candidate=application_host(tmp_path)
     reader='https://ieeexplore.ieee.org/stamp/stamp.jsp?arnumber=12345'
     try:
-        task=submit_body_download(host,paper,candidates=(replace(candidate,url=reader),),deadline=time.monotonic()+.5)
+        task=submit_body_download(host,paper,candidates=(replace(candidate,url=reader),),caller_deadline=time.monotonic()+.5)
         assert bridge.started.wait(2)
         bridge.result.set_result(dict(kind='response',outcome='response',response=dict(
             url=reader,content_type='text/html',status=200,
@@ -1046,7 +1046,7 @@ def test_completed_transfer_stops_network_timer_and_needs_no_post_commit_read(tm
     monkeypatch.setattr(ManagedBodyFiles, 'publish', held)
     monkeypatch.setattr(PaperRepository, 'complete_download', committed)
     try:
-        task = submit_body_download(host, paper, candidates=(candidate,), deadline=time.monotonic()+.3)
+        task = submit_body_download(host, paper, candidates=(candidate,), caller_deadline=time.monotonic()+.3)
         assert bridge.started.wait(2)
         bridge.finish()
         assert publishing.wait(2)
@@ -1291,6 +1291,7 @@ def test_recognized_login_recovers_only_with_the_original_service_authority(tmp_
             assert retry['recover_service'] is True and retry['service_id'] == service.id and retry['url'] == candidate.url
         assert retry['workflow_id'] == original['workflow_id'] == task.workflow_id
         assert retry['attempt'] == original['attempt'] == task.download_token.attempt
+        assert retry['deadline_ms'] == pytest.approx(original['deadline_ms'], abs=2)
     finally:
         if not first.done():
             first.set_result(dict(kind='cancelled', outcome='cancelled'))

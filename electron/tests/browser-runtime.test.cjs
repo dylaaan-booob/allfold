@@ -1421,6 +1421,36 @@ test('Covers manual waiting cannot renew the absolute parent deadline',async t=>
   assert.equal(browser.operations.size,0);
 });
 
+for(const [name,bodyReadMs] of [['can read after a longer cooldown',19999],['times out while reading',20001]])
+  test(`a Cover request ${name}`,async t=>{
+    t.mock.timers.enable({apis:['Date'],now:1000});
+    const {searchJournalCover}=require('../src/workflows/browser-operations.cjs');
+    const {BrowserRuntime,partition}=fixture(t),waits=[];
+    const browser=new BrowserRuntime({recoveryTiming:{pause:async(_signal,ms)=>{
+      waits.push(ms);t.mock.timers.setTime(Date.now()+ms);
+    }}});
+    await browser.ready;t.after(()=>browser.close());
+    const source='https://images.example/cover.png',image=Buffer.from('fixture image');
+    browser.cooldown.observe(source,429,'21');
+    browser.events.once('tab-created',(_event,tab)=>{
+      tab.view.webContents.access={markers:{},ready:true,source_url:source};
+    });
+    const requests=[];
+    partition.fetch=async (url,{credentials})=>{
+      requests.push({url,credentials,at:Date.now()});
+      return new Response(new ReadableStream({pull(controller){
+        t.mock.timers.setTime(Date.now()+bodyReadMs);controller.enqueue(image);controller.close();
+      }},{highWaterMark:0}));
+    };
+    const signal=new AbortController().signal;
+    const result=browser.runTask(signal,{request_id:'cover-request'},()=>searchJournalCover(browser,{name:'Fixture'},
+      {signal,progress(){}}));
+    if(bodyReadMs>20000)await assert.rejects(result,{diagnostic:{stage:'navigation',code:'timeout',step:'request'}});
+    else assert.deepEqual(await result,{source_url:source,image_base64:image.toString('base64')});
+    assert.deepEqual(waits,[21000]);
+    assert.deepEqual(requests,[{url:source,credentials:'omit',at:22000}]);
+  });
+
 test('readable content with an optional visible Turnstile does not start page-wide interaction',async t=>{
   const {BrowserRuntime}=fixture(t);let calls=0;
   const browser=new BrowserRuntime({solveCloudflare:async(_tab,{signal})=>{
@@ -1543,6 +1573,42 @@ test('Manual Prepare transfers its target to one bounded access context and repl
   assert.ok(current);assert.notEqual(current.id,old.id);assert.equal(old.view.webContents.isDestroyed(),true);assert.equal(browser.tabs.size,1);
   await browser.runTask(signal,{...data,request_id:'borrow'},()=>browser.bindTaskPage(current,signal));
   assert.equal(browser.tabs.get(current.id),current);assert.equal(current.taskOwner,null);
+});
+
+for(const mode of ['standalone','caller deadline','distant caller deadline','cancellation'])test(`Manual Visit page admission honors ${mode}`,async t=>{
+  const distant=mode==='distant caller deadline';
+  if(!distant)t.mock.timers.enable({apis:['Date','setTimeout'],now:1000});
+  const {BrowserRuntime}=fixture(t),browser=new BrowserRuntime({pageLimits:{global_limit:4,service_limit:3}});
+  const {visitManualService}=require('../src/workflows/browser-operations.cjs');
+  t.after(()=>browser.close());await browser.ready;
+  const signal=new AbortController().signal,controller=new AbortController();
+  const data={request_id:'queued-visit',service_scope:serviceScope,service_id:serviceId,access_url:'https://manual.example/'};
+  if(mode==='caller deadline')data.deadline_ms=2000;
+  if(distant)data.deadline_ms=Date.now()+30*86400000;
+  const {promise:held,resolve:hold}=Promise.withResolvers(),{promise:release,resolve:finish}=Promise.withResolvers();
+  const occupied=browser.runTask(signal,{...data,request_id:'occupied'},async()=>{
+    await browser.newTaskPage({signal});hold();await release;
+  });
+  await held;
+  const pages=[];
+  browser.events.on('tab-created',(_event,tab)=>pages.push(tab.id));
+  let settled=false;
+  const result=browser.runTask(controller.signal,data,()=>visitManualService(browser,data,{signal:controller.signal,progress(){}}))
+    .then(value=>({value}),error=>({error})).finally(()=>{settled=true;});
+  try {
+    await new Promise(setImmediate);assert.equal(settled,false);
+    if(mode==='cancellation')controller.abort();
+    else if(distant)await new Promise(resolve=>setTimeout(resolve,15));
+    else t.mock.timers.tick(mode==='caller deadline'?1000:600001);
+    await new Promise(setImmediate);
+    assert.equal(settled,mode!=='standalone' && !distant);assert.deepEqual(pages,[]);
+  } finally {finish();await occupied;}
+  const {value,error}=await result;
+  if(mode==='standalone' || distant) {
+    assert.equal(value?.outcome,'Opened');assert.deepEqual(pages,[value.target_page_id]);
+  } else {
+    assert.equal(error?.diagnostic.code,mode==='cancellation'?'canceled':'timeout');assert.deepEqual(pages,[]);
+  }
 });
 
 test('managed popup consumes reserved capacity and retained target survives temporary opener cleanup',async t=>{
@@ -1724,6 +1790,73 @@ test('minimum global capacity evicts an idle completed target so the next queued
   });
   await new Promise(setImmediate);assert.equal(admitted,false);finish();await first;await second;
   assert.equal(admitted,true);assert.equal(old.view.webContents.isDestroyed(),true);assert.equal(browser.tabs.size,0);
+});
+
+for(const mode of ['cancellation','caller deadline'])test(`page admission settles on ${mode} during an idle page eviction`,async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:1000});
+  const {BrowserRuntime}=fixture(t),browser=new BrowserRuntime({pageLimits:{global_limit:4,service_limit:4}});
+  t.after(()=>browser.close());await browser.ready;
+  const signal=new AbortController().signal,controller=new AbortController();
+  const data=id=>({service_scope:serviceScope,service_id:'svc_'+id.repeat(32),request_id:id});
+  const retain=entry=>browser.runTask(signal,entry,async()=>{
+    const tab=await browser.newTaskPage({signal});browser.retainAccessPage(tab,entry);return tab;
+  });
+  const oldest=await retain(data('1')),other=await retain(data('2')),contents=oldest.view.webContents;
+  contents.deferClose=true;
+  let settled=false,created=false;
+  const pending=browser.runTask(controller.signal,data('3'),async()=>{
+    await browser.reserveTaskPages(4,{signal:controller.signal,deadline:2000});
+    await browser.newTaskPage({signal:controller.signal});created=true;
+  }).then(()=>null,error=>error).finally(()=>{settled=true;});
+  try {
+    await new Promise(setImmediate);assert.equal(contents.closeRequested,true);
+    if(mode==='cancellation')controller.abort();
+    else t.mock.timers.tick(1000);
+    await new Promise(setImmediate);
+    assert.equal(settled,true);assert.equal(created,false);assert.equal(browser.tabs.has(oldest.id),true);
+    assert.equal(browser.pageBudget.usage('unused').total,2);
+    assert.equal(other.view.webContents.closeRequested,undefined);
+  } finally {contents.destroy();await pending;}
+  assert.equal((await pending)?.diagnostic.code,mode==='cancellation'?'canceled':'timeout');
+  await new Promise(setImmediate);
+  assert.equal(browser.tabs.has(oldest.id),false);assert.equal(browser.tabs.get(other.id),other);
+});
+
+for(const mode of ['page deadline','reservation deadline','reservation cancellation'])test(`page admission rechecks ${mode} after the capacity grant`,async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:1000});
+  const {BrowserRuntime}=fixture(t),browser=new BrowserRuntime({pageLimits:{global_limit:4,service_limit:3}});
+  t.after(()=>browser.close());await browser.ready;
+  const signal=new AbortController().signal,controller=new AbortController();
+  const data={service_scope:serviceScope,service_id:serviceId};
+  const {promise:occupied,resolve:holdCapacity}=Promise.withResolvers();
+  const {promise:release,resolve:finish}=Promise.withResolvers();
+  const holder=browser.runTask(signal,{...data,request_id:'capacity-holder'},async()=>{
+    holdCapacity(await browser.reserveTaskPages(3,{signal}));await release;
+  });
+  const heldTicket=await occupied;
+  const pages=[];
+  browser.events.on('tab-created',(_event,tab)=>pages.push(tab.id));
+  const waiting=browser.runTask(controller.signal,{...data,request_id:'capacity-waiter'},async()=>{
+    const options={signal:controller.signal,deadline:2000};
+    try {
+      if(mode==='page deadline')await browser.newTaskPage(options);
+      else await browser.reserveTaskPages(3,options);
+    } catch(error) {
+      // Check before operation-wide cleanup can return a leaked, unused ticket.
+      assert.equal(browser.pageBudget.usage('unused').total,0);
+      throw error;
+    }
+  });
+  const canceled=mode==='reservation cancellation';
+  const rejected=assert.rejects(waiting,error=>error.diagnostic?.code===(canceled?'canceled':'timeout')
+    && (canceled || error.diagnostic.step==='page_admission'));
+  try {
+    await new Promise(setImmediate);
+    assert.equal(browser.pageBudget.queue.length,1);
+    heldTicket.release();
+    if(canceled)controller.abort();else t.mock.timers.setTime(2001);
+    await rejected;assert.deepEqual(pages,[]);
+  } finally {finish();await holder;}
 });
 
 

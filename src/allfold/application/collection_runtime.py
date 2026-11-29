@@ -31,6 +31,7 @@ from allfold.providers.integrated import Cancelled, PROVIDERS
 
 
 _INHERIT_SERVICE = object()
+_EXECUTION_SECONDS = 600
 _WARNING_PHASES = frozenset({'client-cleanup', 'native-cleanup', 'owner-cleanup',
     'body-file-cleanup', 'body-native-cleanup', 'discovery-client-cleanup', 'body-owner-cleanup'})
 
@@ -81,7 +82,7 @@ class TaskHandle:
     token: CollectionToken
     branches: tuple[BranchSpec, ...]
     authority: object
-    deadline: float
+    caller_deadline: float | None
     service_id: str | None = None
     source_run_id: str | None = None
     workflow_id: str = field(default_factory=lambda: uuid4().hex)
@@ -94,6 +95,7 @@ class TaskHandle:
     cancel_pending: bool = False
     branch_tasks: tuple = ()
     inputs: object = field(default=None, repr=False)
+    deadline: float | None = field(default=None, init=False)
 
     @property
     def paper_id(self):
@@ -166,6 +168,7 @@ class PaperReservation:
     lifecycle_id: UUID
     kind: str
     cancel_event: threading.Event = field(default_factory=threading.Event)
+    cancel_reason: str | None = field(default=None, init=False)
     workflow_id: str = field(default_factory=lambda: uuid4().hex)
     task_id: str = field(default_factory=lambda: uuid4().hex)
     released: bool = False
@@ -175,7 +178,9 @@ class PaperReservation:
     authority: object = field(default_factory=lambda: _LocalAuthority())
     service_id: str | None = None
     providers: tuple[str, ...] = ()
-    deadline: float = float('inf')
+    caller_deadline: float | None = None
+    deadline: float | None = field(default=None, init=False)
+    deadline_ms: int | None = field(default=None, init=False)
     future: Future = field(default_factory=SettledFuture)
     scheduled: Future | None = None
     browser_owner: object = None
@@ -574,7 +579,7 @@ class WorkspaceRegistry:
                     stopping = (reservation.cancel_event.is_set() or reservation.cleanup_failed
                                 or reservation.cleanup_ended or not paper.download.active)
                     download = DownloadExecution(reservation.task_id, stopping, not stopping,
-                        getattr(reservation, 'deadline_ms', None), progress.get('received_bytes', 0),
+                        reservation.deadline_ms, progress.get('received_bytes', 0),
                         progress.get('total_bytes'), progress.get('sequence', 0))
                 states[paper.id] = PaperTaskState(occupancy, current_collection, cleaning, download, ended,
                     collection_warning if not current_collection else None,
@@ -656,11 +661,30 @@ class WorkspaceRegistry:
         return inputs
 
     @staticmethod
-    def _deadline(deadline):
-        value = time.monotonic() + 600 if deadline is None else float(deadline)
+    def _caller_deadline(deadline):
+        if deadline is None:
+            return None
+        value = float(deadline)
         if not 0 < value < float('inf'):
-            raise ValueError('A finite absolute parent deadline is required')
+            raise ValueError('Caller deadline must be a finite absolute time')
         return value
+
+    def _start_execution(self, handle):
+        """Arm the budget once under the Paper gate after the worker claims it."""
+        if handle.deadline is not None:
+            raise InvalidPaperState('Paper task already started')
+        started_at = time.monotonic()
+        deadline = started_at + _EXECUTION_SECONDS
+        if handle.caller_deadline is not None:
+            if handle.caller_deadline <= started_at:
+                raise TimeoutError('Paper task caller deadline expired')
+            deadline = min(deadline, handle.caller_deadline)
+        handle.deadline = deadline
+        timer = threading.Timer(max(0, deadline - time.monotonic()),
+                                lambda: self._cancel_target(handle, 'expired'))
+        timer.daemon = True
+        timer.start()
+        return timer
 
     def _require_open(self):
         if self._stopped:
@@ -691,7 +715,8 @@ class WorkspaceRegistry:
         if (owners.get(handle.paper_id) is not parent or handle.lifecycle_id != self.lifecycle_id
                 or handle.cancel_event.is_set() or parent.cancel_event.is_set()):
             raise StaleWriteError('Captured Paper task owner is no longer valid')
-        if check_deadline and time.monotonic() >= handle.deadline:
+        deadline = parent.caller_deadline if parent.deadline is None else parent.deadline
+        if check_deadline and deadline is not None and time.monotonic() >= deadline:
             raise TimeoutError('Paper task parent deadline expired')
         try:
             completed_access = isinstance(handle, _BranchTask) and handle.access_complete()
@@ -750,8 +775,8 @@ class WorkspaceRegistry:
             raise
         self.browser_lock.release(owner)
 
-    def _new_handle(self, admission, plan, deadline, service_id=None, source_run_id=None, *, inputs):
-        handle = TaskHandle(admission.token, plan, _LocalAuthority(), deadline, service_id, source_run_id, inputs=inputs)
+    def _new_handle(self, admission, plan, caller_deadline, service_id=None, source_run_id=None, *, inputs):
+        handle = TaskHandle(admission.token, plan, _LocalAuthority(), caller_deadline, service_id, source_run_id, inputs=inputs)
         handle.branch_tasks = tuple(_BranchTask(handle, branch) for branch in plan)
         if len(handle.branch_tasks) == 1:
             child = handle.branch_tasks[0]
@@ -761,10 +786,10 @@ class WorkspaceRegistry:
         return handle
 
     def admit(self, *, direct_ids, metadata, branches, service_id=None,
-              source_run_id=None, deadline=None, no_applicable=False,
+              source_run_id=None, caller_deadline=None, no_applicable=False,
               additional_identities=(), expected_token=None, allow_rebuild=False, inputs=None):
         plan = self._plan(branches, no_applicable, service_id)
-        deadline = self._deadline(deadline)
+        caller_deadline = self._caller_deadline(caller_deadline)
         inputs = self._capture_inputs(inputs)
         with self._gate:
             self._require_open()
@@ -790,7 +815,7 @@ class WorkspaceRegistry:
                     allow_rebuild=allow_rebuild)
                 if not admission.admitted:
                     return self._tasks.get(admission.paper.id, admission.paper)
-                handle = self._new_handle(admission, plan, deadline, service_id, source_run_id, inputs=inputs)
+                handle = self._new_handle(admission, plan, caller_deadline, service_id, source_run_id, inputs=inputs)
         self._observe(handle, 'queued', 'workflow_started')
         return handle
 
@@ -808,24 +833,25 @@ class WorkspaceRegistry:
                 raise InvalidPaperState('Registration requires this registry\'s current captured owner')
             if handle.registered:
                 return handle
-        try:
-            self._guard(handle)
-            with self._gate:
+            handle.registered = True
+            try:
                 self._require_live(handle)
-                if handle.registered:
+            except TimeoutError:
+                reason = 'expired'
+            except Exception as error:
+                reason = 'revoked' if isinstance(error, StaleWriteError) or self.stopped else 'registration_failed'
+            else:
+                try:
+                    scheduled = self._scheduler.submit(handle.service_id,
+                        lambda: self._run(handle), cancel_event=handle.cancel_event,
+                        deadline=handle.caller_deadline, discarded=lambda reason: self._discard(handle, reason))
+                except Exception:
+                    reason = 'submission_failed'
+                else:
+                    handle.scheduled = scheduled
+                    scheduled.add_done_callback(lambda done: self._settled(handle, done))
                     return handle
-                handle.registered = True
-                scheduled = self._scheduler.submit(handle.service_id,
-                    lambda: self._run(handle), cancel_event=handle.cancel_event,
-                    deadline=handle.deadline, discarded=lambda reason: self._discard(handle, reason))
-                handle.scheduled = scheduled
-                scheduled.add_done_callback(lambda done: self._settled(handle, done))
-        except Exception as error:
-            if not handle.registered:
-                self._settle_unscheduled(handle, 'revoked' if isinstance(error, (StaleWriteError, TimeoutError))
-                                         or self.stopped else 'registration_failed')
-            elif handle.scheduled is None:
-                self._settle_unscheduled(handle, 'submission_failed')
+        self._settle_unscheduled(handle, reason)
         return handle
 
     def _retry_qualification(self, paper_id, branches, service_id, expected_token, expected_attempt, *, inputs):
@@ -861,9 +887,9 @@ class WorkspaceRegistry:
                        for branch in pending if branch.skip_reason is None}
         return paper, plan, pending, authorities
 
-    def retry(self, paper_id, *, branches, service_id=None, deadline=None,
+    def retry(self, paper_id, *, branches, service_id=None, caller_deadline=None,
               expected_token=None, expected_attempt=None, inputs=None):
-        deadline = self._deadline(deadline)
+        caller_deadline = self._caller_deadline(caller_deadline)
         inputs = self._capture_inputs(inputs)
         paper, plan, pending, authorities = self._retry_qualification(
             paper_id, branches, service_id, expected_token, expected_attempt, inputs=inputs)
@@ -879,7 +905,7 @@ class WorkspaceRegistry:
                 admission = repository.retry_collection(expected_token if expected_token is not None else paper.token,
                     expected_attempt=expected_attempt if expected_attempt is not None else paper.collection.attempt,
                     lifecycle_id=self.lifecycle_id, branches=tuple(branch.name for branch in plan))
-            handle = self._new_handle(admission, pending, deadline, service_id, inputs=inputs)
+            handle = self._new_handle(admission, pending, caller_deadline, service_id, inputs=inputs)
             for child in handle.branch_tasks:
                 if child.branch.name in authorities:
                     child.authority = authorities[child.branch.name]
@@ -901,7 +927,8 @@ class WorkspaceRegistry:
             raise StaleWriteError('Captured Download attempt changed')
 
     def reserve(self, paper_id, *, kind='download', expected_token=None,
-                service_id=None, providers=(), deadline=None, body_request=None, inputs=None):
+                service_id=None, providers=(), caller_deadline=None, body_request=None, inputs=None,
+                reuse_existing=True):
         if kind not in {'download', 'body'}:
             raise ValueError('Unknown Paper reservation kind')
         if kind == 'body' and body_request is None:
@@ -917,14 +944,14 @@ class WorkspaceRegistry:
         inputs = self._capture_inputs(inputs)
         authority = (self._authority(service_id, providers, inputs=inputs)
                      if service_id is not None or providers or kind == 'body' else _LocalAuthority())
-        reservation_deadline = self._deadline(deadline) if deadline is not None else float('inf')
+        caller_deadline = self._caller_deadline(caller_deadline)
         with self._gate:
             self._require_open()
             if inputs is not None:
                 inputs.verify(browser=kind == 'body')
             self._check_admission(authority)
             existing = self._reservations.get(paper_id)
-            if existing is not None and kind == existing.kind:
+            if existing is not None and kind == existing.kind and reuse_existing:
                 if kind == 'download':
                     return existing
                 with self._repository() as repository:
@@ -968,7 +995,7 @@ class WorkspaceRegistry:
             reservation.browser_started = kind == 'body'
             reservation.authority, reservation.service_id = authority, service_id
             reservation.providers = providers
-            reservation.deadline = reservation_deadline
+            reservation.caller_deadline = caller_deadline
             self._reservations[paper_id] = reservation
             self.paper_changed(paper_id)
             return reservation
@@ -1055,8 +1082,6 @@ class WorkspaceRegistry:
         observe(self.diagnostics, 'event', event, details)
 
     def _settle_unscheduled(self, handle, reason):
-        with self._gate:
-            handle.registered = True
         try:
             self._discard(handle, reason)
         except Exception as error:
@@ -1102,14 +1127,12 @@ class WorkspaceRegistry:
             child.future.set_result(result)
 
     def _run(self, handle):
-        timer = threading.Timer(max(0, handle.deadline - time.monotonic()),
-                                lambda: self._cancel_target(handle, 'expired'))
-        timer.daemon = True
-        timer.start()
+        timer = None
         try:
             with self._gate, self._repository() as repository:
                 self._require_live(handle)
                 repository.mark_collection_running(handle.token)
+                timer = self._start_execution(handle)
             for child in handle.branch_tasks:
                 with self._gate:
                     if child.future.done():
@@ -1136,12 +1159,14 @@ class WorkspaceRegistry:
         except Exception as error:
             if any(child.future.done() and child.future.exception() is not None for child in handle.branch_tasks):
                 raise
-            self._discard(handle, 'revoked' if handle.cancel_event.is_set() or self.stopped
-                          or isinstance(error, (StaleWriteError, TimeoutError)) else 'execution_failed')
+            reason = ('expired' if isinstance(error, TimeoutError) else 'revoked' if handle.cancel_event.is_set()
+                      or self.stopped or isinstance(error, StaleWriteError) else 'execution_failed')
+            self._discard(handle, reason)
             return True
         finally:
-            timer.cancel()
-            timer.join()
+            if timer is not None:
+                timer.cancel()
+                timer.join()
 
     def _run_branch(self, child):
         native = []
@@ -1315,22 +1340,20 @@ class WorkspaceRegistry:
 
     def _signal(self, target):
         target.cancel_event.set()
-        try:
-            if isinstance(target, _ProviderOperation):
-                return
-            if isinstance(target, PaperReservation) and target.access_operation is not None:
-                self._signal(target.access_operation)
-            elif isinstance(target, TaskHandle):
-                for child in target.branch_tasks:
-                    self._signal(child)
-            else:
-                if isinstance(target, _BranchTask) and (operation := target.provider_operation) is not None:
-                    operation.cancel_event.set()
-                if self.bridge is not None and (not isinstance(target, PaperAccessOperation) or target.browser):
-                    self.bridge.cancel_task(target.workflow_id, target.task_id)
-        finally:
-            self._scheduler.wake()
-            self._branch_scheduler.wake()
+        self._scheduler.wake()
+        self._branch_scheduler.wake()
+        if isinstance(target, _ProviderOperation):
+            return
+        if isinstance(target, PaperReservation) and target.access_operation is not None:
+            self._signal(target.access_operation)
+        elif isinstance(target, TaskHandle):
+            for child in target.branch_tasks:
+                self._signal(child)
+        else:
+            if isinstance(target, _BranchTask) and (operation := target.provider_operation) is not None:
+                operation.cancel_event.set()
+            if self.bridge is not None and (not isinstance(target, PaperAccessOperation) or target.browser):
+                self.bridge.cancel_task(target.workflow_id, target.task_id)
 
     def _prepare_cancel_target(self, target, reason='cancelled'):
         with self._gate:
@@ -1354,6 +1377,8 @@ class WorkspaceRegistry:
                 except Exception as error:
                     self._fault(target, 'cancel-write', error)
             if not target.cancel_event.is_set():
+                if isinstance(target, PaperReservation):
+                    target.cancel_reason = reason
                 target.cancel_event.set()
                 self.paper_changed(target.paper_id)
             if isinstance(target, TaskHandle) and not target.registered:

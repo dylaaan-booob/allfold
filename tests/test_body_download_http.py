@@ -4,11 +4,14 @@ from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import Event
+from types import SimpleNamespace
+import time
 from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
 
+from allfold.application import body_downloads, collection_runtime, dynamic_dispatch
 from allfold.pdf_facts import PdfDiscoveryFacts
 from allfold.persistence.paper_repository import PaperRepository
 from allfold.web.app import create_app
@@ -285,13 +288,17 @@ def test_public_access_barrier_preserves_reason_and_continues_to_later_source(tm
         assert projection['counts']['candidates']==0 and projection['counts']['downloaded']==1
 
 
-def test_public_download_reuses_exact_attempt_and_projects_durable_completion(tmp_path):
+def test_public_download_reuses_exact_attempt_and_projects_durable_completion(tmp_path, monkeypatch):
     fact = PdfDiscoveryFacts(source='document', capability='document-pdf', status='complete',
         observed_at=datetime.now(timezone.utc), target_doi='10.5555/decision',
         landing_url='https://link.springer.com/article/10.5555/decision', platform='springer')
     config, workspace, paper = create_paper(tmp_path, discovery_facts=(fact,))
     bridge = PendingBridge()
     app = create_app(config, electron_bridge=bridge, diagnostics_root=tmp_path/'logs')
+    now = [time.monotonic()]
+    clock = SimpleNamespace(monotonic=lambda: now[0], time=time.time)
+    for module in (body_downloads, collection_runtime, dynamic_dispatch):
+        monkeypatch.setattr(module, 'time', clock)
     with TestClient(app, base_url='http://localhost') as client:
         snapshot = client.get('/api/ui-next/workspace').json()
         item = snapshot['papers'][0]
@@ -301,16 +308,37 @@ def test_public_download_reuses_exact_attempt_and_projects_durable_completion(tm
         assert client.post(endpoint, json={'workspace_id':snapshot['workspace_id']}).status_code == 403
         assert client.post(endpoint, json={**body, 'url':'https://attacker.example/file.pdf'}).status_code == 422
         assert client.post(endpoint, json={**body, 'workspace_id':str(uuid4())}).status_code == 409
-        started = client.post(endpoint, json=body)
-        assert started.status_code == 200, started.text
+        entered, release = [Event(), Event()], Event()
+        registry = app.state.workspace_tasks.current()
+
+        def hold(event):
+            event.set()
+            assert release.wait(3)
+
+        for event in entered:
+            registry._scheduler.submit(None, lambda event=event: hold(event))
+        try:
+            assert all(event.wait(2) for event in entered)
+            started = client.post(endpoint, json=body)
+            assert started.status_code == 200, started.text
+            task = started.json()['paper']['download']
+            duplicate = client.post(endpoint, json=body).json()['paper']['download']
+            assert (duplicate['task_id'], duplicate['attempt']) == (task['task_id'], task['attempt'])
+            assert task['deadline_ms'] is duplicate['deadline_ms'] is None
+            assert bridge.calls == [] and task['qualification'] is None
+            now[0] += 601
+        finally:
+            release.set()
         assert bridge.dispatched.wait(2)
-        task = started.json()['paper']['download']
         duplicate = client.post(endpoint, json=body).json()['paper']['download']
-        assert (duplicate['task_id'], duplicate['attempt'], duplicate['deadline_ms']) == (task['task_id'],task['attempt'],task['deadline_ms'])
-        assert task['qualification'] is None
+        current = client.get('/api/ui-next/workspace').json()['papers'][0]['download']
+        assert (duplicate['task_id'], duplicate['attempt']) == (task['task_id'], task['attempt'])
+        assert duplicate['deadline_ms'] == current['deadline_ms']
+        assert current['deadline_ms'] == pytest.approx((time.time() + 600) * 1000, abs=2000)
         assert len(bridge.calls) == 1
         assert bridge.calls[0][0] == 'stream_paper_body'
         data = bridge.calls[0][1]
+        assert data['deadline_ms'] == pytest.approx(current['deadline_ms'], abs=2000)
         assert data['url'] == 'https://link.springer.com/content/pdf/10.5555%2Fdecision.pdf'
         bridge.progress({'received_bytes':4, 'total_bytes':0, 'url':'private-secret'})
         current = client.get('/api/ui-next/workspace').json()['papers'][0]

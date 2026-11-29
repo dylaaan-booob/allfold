@@ -136,7 +136,13 @@ def component_race(path, native, order, *, mutation=None, empty_api=False):
                     return collect_document_metadata(context)
                 return collect_necessary_metadata(context, providers=('crossref',))
 
+    timer = None
     try:
+        # The fixture dispatches its own workers to reach the SQLite commit race.
+        # Give them the same running attempt and deadline as scheduler workers.
+        with registry._gate, PaperRepository.open(path) as repository:
+            repository.mark_collection_running(handle.token)
+            timer = registry._start_execution(handle)
         with ThreadPoolExecutor(max_workers=2) as pool:
             futures = [pool.submit(worker, child) for child in handle.branch_tasks]
             ready.wait(timeout=10)
@@ -199,6 +205,9 @@ def component_race(path, native, order, *, mutation=None, empty_api=False):
             assert repository.finish_collection(handle.token).collection_status == 'completed'
     finally:
         release.set()
+        if timer is not None:
+            timer.cancel()
+            timer.join()
         registry.shutdown()
         registry.join()
         factory.close()

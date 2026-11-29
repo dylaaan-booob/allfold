@@ -3,7 +3,6 @@ from concurrent.futures import Future
 from contextlib import ExitStack
 from dataclasses import dataclass, replace, field
 from hashlib import sha256
-import threading
 import time
 from types import SimpleNamespace
 from urllib.parse import urlsplit, urlunsplit
@@ -452,10 +451,7 @@ class _BodyDiscoveryIO:
 def _run(reservation, request, progress):
     registry = reservation.registry
     result = BodyResult('failed')
-    timer = threading.Timer(max(0, reservation.deadline-time.monotonic()),
-        lambda: registry._cancel_target(reservation, 'expired'))
-    timer.daemon = True
-    timer.start()
+    timer = None
     try:
         with registry._repository() as repository:
             try:
@@ -463,6 +459,9 @@ def _run(reservation, request, progress):
                     registry._require_live(reservation)
                     registry._require_reservation(reservation, repository)
                     repository.mark_download_running(reservation.download_token)
+                    timer = registry._start_execution(reservation)
+                    reservation.deadline_ms = int((time.time() + reservation.deadline - time.monotonic()) * 1000)
+                    registry.paper_changed(reservation.paper_id)
                 with ExitStack() as resources:
                     files = resources.enter_context(ManagedBodyFiles(registry.workspace, reservation.paper_id,
                         reservation.download_token.attempt, expected_workspace=registry._identity[0]))
@@ -516,7 +515,7 @@ def _run(reservation, request, progress):
             except (TimeoutError, ProviderBudgetExceeded):
                 result = BodyResult('expired')
             except Cancelled:
-                result = BodyResult('expired' if time.monotonic() >= reservation.deadline else 'cancelled')
+                result = BodyResult('cancelled')
             except StaleWriteError:
                 result = BodyResult('cancelled' if reservation.cancel_event.is_set() else 'stale')
             except InvalidPaperState:
@@ -538,6 +537,8 @@ def _run(reservation, request, progress):
                     registry.fail_reservation(reservation, phase='body-native-cleanup', error=error, unconfirmed=True)
                     raise error
                 if result.status != 'completed' and not reservation.cleanup_failed:
+                    if result.status in {'cancelled', 'stale'} and reservation.cancel_reason == 'expired':
+                        result = BodyResult('expired')
                     cleanup_reason = None
                     if reservation.output is not None:
                         try:
@@ -558,8 +559,9 @@ def _run(reservation, request, progress):
             raise
         registry._fault(reservation, 'body-owner-cleanup', error)
     finally:
-        timer.cancel()
-        timer.join()
+        if timer is not None:
+            timer.cancel()
+            timer.join()
         if reservation.browser_owner is not None and not reservation.cleanup_failed:
             try:
                 registry.browser_lock.release(reservation.browser_owner)
@@ -607,7 +609,7 @@ def _discard(reservation, reason):
     return BodyResult('expired' if reason == 'expired' else 'cancelled')
 
 
-def submit_body_download(host, paper, *, candidates=None, service_id=None, deadline=None, progress=None,
+def submit_body_download(host, paper, *, candidates=None, service_id=None, caller_deadline=None, progress=None,
                          target=None, facts=(), http_options=None, service_reason=None, service_ids=(), inputs=None):
     """Trusted composition entry; public callers supply identities through the service."""
     inputs = inputs if inputs is not None else host.capture_inputs()
@@ -640,7 +642,7 @@ def submit_body_download(host, paper, *, candidates=None, service_id=None, deadl
     if registry.bridge is None or not registry.bridge.connected:
         raise InvalidPaperState('Selected Session bridge is unavailable')
     reservation = registry.reserve(paper.id, kind='body', expected_token=paper.token,
-        service_id=service_id, deadline=registry._deadline(deadline), inputs=inputs,
+        service_id=service_id, caller_deadline=caller_deadline, inputs=inputs,
         body_request=_BodyRequest(primary, candidates, progress, target, tuple(facts), http_options, direct,
             paper.download.token.attempt if paper.download else 0, service_id,
             service_reason or ('service-unassigned' if service_id is None else None),
@@ -651,8 +653,6 @@ def submit_body_download(host, paper, *, candidates=None, service_id=None, deadl
         if reservation.scheduled is not None:
             return reservation
         reservation.progress = dict(received_bytes=0, total_bytes=None, sequence=0)
-        reservation.deadline_ms = int((time.time()+reservation.deadline-time.monotonic())*1000)
-        registry.paper_changed(reservation.paper_id)
         def report(value):
             # Only finite byte observations cross into public projection. Native
             # ownership facts, URLs and credentials remain inside the transport.
@@ -677,7 +677,7 @@ def submit_body_download(host, paper, *, candidates=None, service_id=None, deadl
         try:
             reservation.scheduled = registry._scheduler.submit(reservation.service_id,
                 lambda: _run(reservation, reservation.body_request, report), cancel_event=reservation.cancel_event,
-                deadline=reservation.deadline, discarded=lambda reason: _discard(reservation, reason))
+                deadline=reservation.caller_deadline, discarded=lambda reason: _discard(reservation, reason))
             reservation.scheduled.add_done_callback(lambda actual: _settled(reservation, actual))
         except BaseException:
             actual = Future()

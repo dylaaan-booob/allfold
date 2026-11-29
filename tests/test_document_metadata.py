@@ -84,7 +84,7 @@ def settle(registry, bridge):
 
 def test_real_registry_native_payload_and_normal_page_close_preserve_verified_result(tmp_path):
     bridge = Bridge()
-    path, registry, task = start(tmp_path, bridge, deadline=time.monotonic() + 6)
+    path, registry, task = start(tmp_path, bridge, caller_deadline=time.monotonic() + 6)
     try:
         assert bridge.started.wait(2)
         action, payload, options = bridge.calls[0]

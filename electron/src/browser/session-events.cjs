@@ -156,12 +156,14 @@ class SharedSessionEvents {
     return this.cookieKey(cookies);
   }
   async fetch(url,options={},context={}) {
-    const {owner,attemptId,document,deadline,validate=()=>{}}=context;
+    const {owner,attemptId,document,deadline,requestTimeoutMs,validate=()=>{}}=context;
     if(!owner || !attemptId || !Number.isFinite(deadline))throw Error('Controlled request owner, attempt and deadline required');
     const sourceSignals=[context.signal,options.signal].filter(Boolean);
     const signal=sourceSignals.length?AbortSignal.any(sourceSignals):undefined;
-    const check=()=>{if(this.closed)throw Error('Browser Session is closed');checkCanceled(signal);
-      if(Date.now()>=deadline)throw timeoutFailure('navigation','request');validate();};
+    let requestDeadline=deadline,bounded;
+    const checkDeadline=()=>{checkCanceled(signal);
+      if(Date.now()>=requestDeadline || bounded?.aborted)throw timeoutFailure('navigation','request');};
+    const check=()=>{if(this.closed)throw Error('Browser Session is closed');checkDeadline();validate();};
     check();await this.cooldown.wait(url,{signal,deadline,validate:check});check();
     let navigationCookies;
     if(typeof context.navigationCookie==='string' && !/[\r\n]/.test(context.navigationCookie)) {
@@ -176,7 +178,7 @@ class SharedSessionEvents {
       page_id:document?.pageId,document_id:document?.documentId});
     const controlled={identity,requests,initialURL:url,partitionCookies:context.partitionCookies,navigationCookies,
       observeCookies:context.observeCookies,
-      validate:details=>{check();context.validateRequest?.(details);}};this.fetches.set(token,controlled);
+      validate:details=>{check();context.validateRequest?.(details);}};
     const headers=new Headers(options.headers);headers.set(MARKER,token);
     // Electron's URLLoader uses Origin as its native initiator. Chromium
     // computes Sec-Fetch-Site from it using the real registry rules. Remove
@@ -184,18 +186,25 @@ class SharedSessionEvents {
     if(context.partitionCookies?.cookies.length && context.partitionCookies.origin && !headers.has('Origin')) {
       headers.set('Origin',context.partitionCookies.origin);controlled.partitionOrigin=true;
     }
-    // The deadline belongs to this physical request, including its response body.
-    const bounded=Number.isFinite(deadline)?AbortSignal.timeout(Math.max(1,Math.ceil(deadline-Date.now()))):null;
-    const signals=[signal,bounded].filter(Boolean);
-    const requestSignal=signals.length?AbortSignal.any(signals):undefined;
+    // Only the parent deadline governs cooldown and preparation. The request
+    // timeout begins at dispatch and covers the physical response body too.
+    const sentAt=Date.now();
+    requestDeadline=Math.min(deadline,sentAt+(requestTimeoutMs ?? Infinity));
+    bounded=AbortSignal.timeout(Math.max(1,Math.ceil(requestDeadline-sentAt)));
+    const requestSignal=signal?AbortSignal.any([signal,bounded]):bounded;
+    check();
+    this.fetches.set(token,controlled);
     try {
       const response=await this.session.fetch(url,{...options,headers,
-        ...(controlled.partitionOrigin && {mode:'no-cors'}),signal:requestSignal});
+        ...(controlled.partitionOrigin && {mode:'no-cors'}),signal:requestSignal}).catch(error=>{
+        if(requestTimeoutMs!==undefined)checkDeadline();
+        throw error;
+      });
       try{check();}catch(error) {
         try{await response.body?.cancel();}catch(_){}
         throw error;
       }
-      return {response,requests,signal:requestSignal};
+      return {response,requests,signal:requestSignal,checkDeadline};
     } finally {
       this.fetches.delete(token);
       // Request-ID facts live only until Chromium's completed/error event.

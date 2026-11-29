@@ -20,7 +20,7 @@ handle = registry.admit(
     allow_rebuild=(initial_paper is not None and initial_paper.metadata is None
                    and not initial_paper.excluded),
     source_run_id=run_id,
-    deadline=absolute_deadline,
+    caller_deadline=absolute_deadline,  # omit unless the caller has a deadline
     inputs=captured_inputs,
 )
 ```
@@ -67,8 +67,8 @@ The production necessary branch uses the captured `crossref_mailto` for its own
 client scope. Run-derived plans inherit that input from Run. Retry captures it at
 the independent Retry boundary.
 
-A bounded parent scheduler owns Paper lifetimes. A separate bounded scheduler
-runs leaf branches, so parents waiting for children cannot exhaust the children's
+A parent scheduler owns Paper lifetimes. A separate scheduler runs leaf
+branches, so parents waiting for children cannot exhaust the children's
 worker pool. Production admission groups each parent by its planned Document
 Service; the necessary API leaf remains independently grouped under `None`.
 Both retain Service fairness; only native operations consume the
@@ -121,12 +121,44 @@ Paper revision can show cleanup, loss of occupation or a terminal-write fault.
 The read leaves the exact ended token for explicit recovery. SQLite owns the
 durable collection terminal.
 
+## Queueing and execution deadlines
+
+Collection, public Download and internal read-only PDF discovery default to
+`caller_deadline=None`. An upstream absolute deadline stays fixed through queueing
+and execution. If a caller has a whole-operation requirement of `T` seconds, it
+passes the time of admission plus `T` on the process's monotonic clock. Ordinary
+Run completion, HTTP responses and business WebSocket disconnects impose no
+deadline on accepted Paper work. Public Retry starts with no caller deadline.
+
+Each scheduler defaults to `limit=4` executing jobs and `group_limit=2` per
+group, including work that is still cleaning up. The pending queues have no
+count limit or default age limit. Pending work is cancellable and can accumulate
+under sustained admission. Scheduler counts, physical page quotas and network
+connection counts measure separate resources.
+
+After the scheduler grants a worker, the Paper gate checks the captured attempt,
+cancellation, any caller deadline and current authority. Successful execution
+claim starts the 600-second budget. The effective deadline is the earlier of
+claim time plus 600 seconds and the caller deadline, when supplied. Repeated
+Collection or Download admission keeps the original task and deadlines. Eligible
+explicit Retry creates a new attempt, which starts its own execution budget when
+claimed.
+
+Document and API branches, child queueing, cooldown, automatic retries and passive
+recovery all consume the same effective deadline. Native requests carry the
+remaining budget converted to the existing wall-clock deadline format. HTTP
+phase timeouts, page-load limits and retry counts retain their existing policy
+within the parent deadline. These values are compatibility defaults. The
+[native page](browser-pages.md) and [Cover request](browser-session.md) guides
+describe their own start points.
+
 ## Reservations and maintenance
 
 Read-only PDF discovery uses `download` reservations; public Download uses `body`.
-Both exclude competing collection admission on that Paper. Repeated admission of
-the same reservation kind reuses its current owner. A Run match during body work
-returns the saved Paper without registering a new collection intent.
+Both exclude competing collection admission on that Paper. A duplicate public
+Download reuses its current owner. A standalone discovery submission refuses an
+occupied reservation and leaves its deadlines intact. A Run match during body
+work returns the saved Paper without registering a new collection intent.
 
 Reject and whole-Workspace maintenance revoke the complete original Paper task
 and its exact reservation before signalling outside write locks. Service and fixed
@@ -188,9 +220,10 @@ when it opens and closes.
 ## Independent body and local-file work
 
 `body` reservations own public Download on the same host, Paper gate
-and bounded scheduler. A queued attempt is persisted before dispatch and remains
+and execution scheduler. A queued attempt is persisted before dispatch and remains
 visible through lazy discovery, stream/writer, publication, completion and actual
-cleanup. Repeated clicks return the original task/attempt/deadline; durable
+cleanup. Repeated clicks reuse the original task/attempt and any established
+deadline. A queued Download exposes no execution deadline. Durable
 collection intent and actual unsettled resources block a second writer. Read-only
 `download` discovery retains its separate consumers, without nested admission. A Run match reuses the UUID/current facts without new
 collection intent; no foreground Run slot or reader selection owns the body.

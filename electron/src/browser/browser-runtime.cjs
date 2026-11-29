@@ -780,7 +780,8 @@ class BrowserRuntime {
       this.endAuthentication(context);
     }
   }
-  async resumeServiceStep(data,{signal,deadline,onWaiting,closeBlockedPage=false},step) {
+  async resumeServiceStep(data,options,step) {
+    const {signal,onWaiting,closeBlockedPage=false}=options;
     const previous=this.serviceContext(data);
     try {return await step();}
     catch(error) {
@@ -791,7 +792,7 @@ class BrowserRuntime {
         && tab.resourceOwner===previous && !previous.pins.size && !previous.loan))await this.closePage(tab,'service_recovery');
       previous?.pins.delete(owner);
       this.pageBudget.releaseUnused(owner);
-      await recoverService(this,data,{signal,deadline,
+      await recoverService(this,data,{signal,deadline:options.deadline,
         progress:value=>{if(value.waiting_for_user)onWaiting?.(undefined,undefined);}},previous);
       checkCanceled(signal);
       return step();
@@ -1130,9 +1131,9 @@ class BrowserRuntime {
     context.valid=false;
     await this.closePage(context.tab,'access_replaced');
   }
-  async evictFor(owner,count) {
+  async evictFor(owner,count,{signal,deadline,stillWaiting}={}) {
     const bucket=this.pageBucket(owner);
-    while(!this.destroying) {
+    while(!this.destroying && (stillWaiting?.() ?? true)) {
       const used=this.pageBudget.usage(bucket);
       if(used.total+count<=this.pageBudget.limits.global_limit && used.scoped+count<=this.pageBudget.limits.service_limit)return;
       const scoped=used.scoped+count>this.pageBudget.limits.service_limit;
@@ -1140,7 +1141,11 @@ class BrowserRuntime {
         && !this.pageBusy(context.tab) && !context.tab.closing && (!scoped || context.tab.resource.bucket===bucket))
         .sort((a,b)=>a.lastUsed-b.lastUsed)[0];
       if(!context)return;
-      context.valid=false;await this.closePage(context.tab,'access_evicted');
+      // The access page still owns its physical slot until close settles.
+      await waitFor(()=>{
+        context.valid=false;
+        return this.closePage(context.tab,'access_evicted');
+      },signal,deadline,'navigation','page_admission');
     }
   }
   reconsiderAdmission() {
@@ -1150,9 +1155,12 @@ class BrowserRuntime {
       do {
         this.capacityDirty=false;
         for(const entry of [...this.pageBudget.queue]) {
-          if(!this.pageBudget.queue.includes(entry))continue;
-          try {await this.evictFor(entry.owner,entry.count);this.pageBudget.drain();}
-          catch(error){if(this.pageBudget.queue.includes(entry))entry.finish(error);}
+          const stillWaiting=()=>this.pageBudget.queue.includes(entry);
+          if(!stillWaiting())continue;
+          try {
+            await this.evictFor(entry.owner,entry.count,{signal:entry.signal,deadline:entry.deadline,stillWaiting});
+            this.pageBudget.drain();
+          } catch(error){if(stillWaiting())entry.finish(error);}
         }
       }while(this.capacityDirty && !this.destroying);
     })().finally(()=>{this.capacityWork=null;});
@@ -1215,11 +1223,16 @@ class BrowserRuntime {
     const association=owner?.association;
     return (association?.service_scope?.scope_id || 'session')+':'+(association?.service_id || 'public');
   }
+  checkPageAdmission(owner,signal,deadline) {
+    checkCanceled(signal);
+    if(this.destroying || this.resetting || !this.operations.has(owner))throw new BrowserFailure('navigation','canceled');
+    if(Date.now()>=deadline)throw timeoutFailure('navigation','page_admission');
+  }
   async newTaskPage({signal=this.operation?.signal,deadline=Infinity,...options}={}) {
     const owner=this.operation;
-    const validate=()=>{checkCanceled(signal);if(this.destroying || this.resetting || !this.operations.has(owner))throw new BrowserFailure('navigation','canceled');};
+    const validate=()=>this.checkPageAdmission(owner,signal,deadline);
     await waitFor(()=>this.ready,signal,deadline);validate();
-    if(!this.reservedTicket(owner))await this.evictFor(owner,1);
+    if(!this.reservedTicket(owner))await this.evictFor(owner,1,{signal,deadline});
     const ticket=this.reservedTicket(owner) || await this.pageBudget.acquire(owner,this.pageBucket(owner),{signal,deadline,validate});
     try {validate();const tab=this.createTab({...options,present:false,pageTicket:ticket});this.bindTaskPage(tab,signal);return tab;}
     finally {if(!owner.pageTickets?.has(ticket))ticket.release();}
@@ -1227,10 +1240,12 @@ class BrowserRuntime {
   reservedTicket(owner) {return owner && [...(owner.pageTickets || [])].find(ticket=>!ticket.revoked && ticket.remaining>0);}
   async reserveTaskPages(count,{signal=this.operation?.signal,deadline=Infinity}={}) {
     const owner=this.operation;
-    const validate=()=>{checkCanceled(signal);if(this.destroying || this.resetting || !this.operations.has(owner))throw new BrowserFailure('navigation','canceled');};
+    const validate=()=>this.checkPageAdmission(owner,signal,deadline);
     validate();
-    await this.evictFor(owner,count);validate();
+    await this.evictFor(owner,count,{signal,deadline});
     const ticket=await this.pageBudget.acquire(owner,this.pageBucket(owner),{count,signal,deadline,validate});
+    try {validate();}
+    catch(error){ticket.release();throw error;}
     owner.pageTickets ??= new Set();owner.pageTickets.add(ticket);return ticket;
   }
   async reserveChildPage({signal=this.operation?.signal,deadline=Infinity}={}) {

@@ -3,12 +3,23 @@ const {setTimeout:delay}=require('node:timers/promises');
 const {BrowserFailure}=require('./browser-errors.cjs');
 const TASK_DEADLINE_MS=600000;
 const PAGE_LOAD_MS=85000;
+const MAX_TIMER_DELAY_MS=2147483647;
 
 function checkCanceled(signal) {
   if(signal?.aborted)throw signal.reason instanceof BrowserFailure?signal.reason:new BrowserFailure('navigation','canceled');
 }
 function timeoutFailure(stage,step) {
   const error=new BrowserFailure(stage,'timeout');error.diagnostic.step=step;return error;
+}
+function scheduleDeadline(deadline,expire) {
+  let timer;
+  const arm=()=>{
+    const remaining=deadline-Date.now();
+    // Node turns delays above its timer range into a one-millisecond delay.
+    timer=remaining>MAX_TIMER_DELAY_MS?setTimeout(arm,MAX_TIMER_DELAY_MS):setTimeout(expire,Math.max(0,remaining));
+  };
+  if(Number.isFinite(deadline))arm();
+  return ()=>clearTimeout(timer);
 }
 async function pause(signal,milliseconds=350) {
   checkCanceled(signal);
@@ -18,31 +29,51 @@ async function pause(signal,milliseconds=350) {
 async function waitFor(run,signal,deadline=Infinity,stage='navigation',step='page_load') {
   checkCanceled(signal);
   if(Date.now()>=deadline)throw timeoutFailure(stage,step);
-  let timer,abort;
+  let clearDeadline,abort;
   try {
     const stopped=new Promise((_,reject)=>{
       abort=()=>{try {checkCanceled(signal);}catch(error){reject(error);}};
       signal?.addEventListener('abort',abort,{once:true});
-      if(Number.isFinite(deadline))timer=setTimeout(()=>reject(timeoutFailure(stage,step)),Math.max(0,deadline-Date.now()));
+      clearDeadline=scheduleDeadline(deadline,()=>reject(timeoutFailure(stage,step)));
     });
     const result=await Promise.race([run(),stopped]);
     checkCanceled(signal);
     if(Date.now()>=deadline)throw timeoutFailure(stage,step);
     return result;
-  } finally {clearTimeout(timer);signal?.removeEventListener('abort',abort);}
+  } finally {clearDeadline?.();signal?.removeEventListener('abort',abort);}
 }
-async function withTaskDeadline(signal,stage,run) {
-  const controller=new AbortController(),deadline=Date.now()+TASK_DEADLINE_MS;
+async function withTaskDeadline(signal,stage,run,callerDeadline=Infinity) {
+  if(callerDeadline!==Infinity && !Number.isSafeInteger(callerDeadline))
+    throw new BrowserFailure(stage,'document_operation_failed');
+  const controller=new AbortController();
   const bounded=AbortSignal.any([controller.signal,...(signal?[signal]:[])]);
-  const timer=setTimeout(()=>controller.abort(timeoutFailure(stage,'request')),Math.max(0,deadline-Date.now()));
+  let deadline=callerDeadline,clearDeadline,started=false,confirmed=false;
+  const check=()=>{
+    checkCanceled(bounded);
+    if(!confirmed && Date.now()>=deadline)throw timeoutFailure(stage,'request');
+  };
+  const arm=()=>{
+    clearDeadline?.();
+    clearDeadline=scheduleDeadline(deadline,()=>controller.abort(timeoutFailure(stage,'request')));
+  };
+  const budget={signal:bounded,get deadline(){return deadline;},
+    // Reserve or claim the first page before starting the default budget.
+    startExecution(){
+      check();
+      if(!started){started=true;deadline=Math.min(deadline,Date.now()+TASK_DEADLINE_MS);arm();}
+      return deadline;
+    },
+    confirmResult(){
+      check();
+      confirmed=true;clearDeadline?.();
+    }};
   try {
-    checkCanceled(bounded);
-    const result=await run(bounded,deadline);
-    checkCanceled(bounded);
-    if(Date.now()>=deadline)throw timeoutFailure(stage,'request');
+    check();arm();
+    const result=await run(budget);
+    check();
     return result;
   }
-  finally {clearTimeout(timer);controller.abort();}
+  finally {clearDeadline?.();controller.abort();}
 }
 async function waitForLoad(tab,signal,deadline=Infinity,checkState) {
   const limit=Math.min(deadline,Date.now()+PAGE_LOAD_MS);
@@ -52,4 +83,4 @@ async function waitForLoad(tab,signal,deadline=Infinity,checkState) {
   }
   checkState?.();
 }
-module.exports={checkCanceled,timeoutFailure,pause,waitFor,withTaskDeadline,waitForLoad,TASK_DEADLINE_MS,PAGE_LOAD_MS};
+module.exports={checkCanceled,timeoutFailure,pause,waitFor,withTaskDeadline,waitForLoad,scheduleDeadline,TASK_DEADLINE_MS,PAGE_LOAD_MS};

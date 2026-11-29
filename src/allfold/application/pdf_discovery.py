@@ -7,7 +7,6 @@ No collection token, branch write, metadata emit or body association is involved
 from concurrent.futures import Future
 from contextlib import ExitStack
 from dataclasses import replace
-import threading
 import time
 
 from allfold.application.browser_services import browser_workspace_identity
@@ -148,19 +147,19 @@ class _ReadOnlyPdfIO(PdfDiscoveryIO):
 def _run(reservation, target, facts, inputs, transfer, http_options):
     registry = reservation.registry
     resources, context = ExitStack(), None
-    timer = threading.Timer(max(0, reservation.deadline - time.monotonic()),
-        lambda: registry._cancel_target(reservation, 'expired'))
-    timer.daemon = True
-    timer.start()
+    timer = None
     try:
         repository = resources.enter_context(registry._repository())
+        with registry.paper_gate():
+            registry._require_live(reservation)
+            current = registry._require_reservation(reservation, repository)
+            primary = current.primary_identity
+            current_doi = primary.value if primary is not None and primary.namespace == 'doi' else None
+            if (target.identity_doi != current_doi
+                    or target.direct_identities != tuple((item.namespace, item.value) for item in current.identities)):
+                raise StaleWriteError('Original Paper discovery target changed')
+            timer = registry._start_execution(reservation)
         context = PdfDiscoveryContext(reservation, repository)
-        current = context.read_paper()
-        primary = current.primary_identity
-        current_doi = primary.value if primary is not None and primary.namespace == 'doi' else None
-        if (target.identity_doi != current_doi
-                or target.direct_identities != tuple((item.namespace, item.value) for item in current.identities)):
-            raise StaleWriteError('Original Paper discovery target changed')
         if reservation.authority.service_scope is not None:
             registry._ensure_browser_owner(reservation)
             context.guard()
@@ -178,11 +177,11 @@ def _run(reservation, target, facts, inputs, transfer, http_options):
         context.read_paper()
         return result
     except Cancelled:
-        return DiscoveryResult('cancelled')
+        return DiscoveryResult('expired' if reservation.cancel_reason == 'expired' else 'cancelled')
     except (ProviderBudgetExceeded, TimeoutError):
         return DiscoveryResult('expired')
     except (StaleWriteError, UnsafeLibraryPath, FileNotFoundError):
-        return DiscoveryResult('stale')
+        return DiscoveryResult('expired' if reservation.cancel_reason == 'expired' else 'stale')
     except InvalidPaperState:
         if reservation.cancel_event.is_set() or registry.stopped:
             return DiscoveryResult('cancelled')
@@ -205,8 +204,9 @@ def _run(reservation, target, facts, inputs, transfer, http_options):
                 except BaseException as error:
                     registry.fail_reservation(reservation, phase='discovery-client-cleanup', error=error)
             finally:
-                timer.cancel()
-                timer.join()
+                if timer is not None:
+                    timer.cancel()
+                    timer.join()
                 if reservation.browser_owner is not None and not reservation.cleanup_failed:
                     try:
                         registry.browser_lock.release(reservation.browser_owner)
@@ -235,7 +235,7 @@ def _settled(reservation, actual):
         reservation.future.set_result(result)
 
 
-def submit_pdf_discovery(host, paper, *, target, service_id=None, deadline=None,
+def submit_pdf_discovery(host, paper, *, target, service_id=None, caller_deadline=None,
                          inputs=None, transfer=None, http_options=None):
     """Run the real discovery core for an already saved Paper, including completed.
 
@@ -264,20 +264,15 @@ def submit_pdf_discovery(host, paper, *, target, service_id=None, deadline=None,
     registry = host.current(inputs=task_inputs)
     if registry.workspace_id != paper.workspace_id:
         raise StaleWriteError('PDF discovery belongs to another Workspace')
-    deadline = registry._deadline(deadline)
     reservation = registry.reserve(paper.id, expected_token=paper.token, service_id=service_id,
-        deadline=deadline, inputs=task_inputs)
+        caller_deadline=caller_deadline, inputs=task_inputs, reuse_existing=False)
     with registry.paper_gate():
-        if reservation.scheduled is not None:
-            raise InvalidPaperState('Another discovery task already owns this Paper')
-        if reservation.token != paper.token or reservation.deadline != deadline:
-            raise InvalidPaperState('Another operation owns this Paper reservation')
         try:
             registry._require_live(reservation)
             facts = tuple(paper.metadata.discovery_facts) if paper.metadata else ()
             reservation.scheduled = registry._scheduler.submit(service_id,
                 lambda: _run(reservation, target, facts, inputs, transfer, http_options),
-                cancel_event=reservation.cancel_event, deadline=deadline,
+                cancel_event=reservation.cancel_event, deadline=reservation.caller_deadline,
                 discarded=lambda reason: DiscoveryResult('expired' if reason == 'expired' else 'cancelled'))
             reservation.scheduled.add_done_callback(lambda actual: _settled(reservation, actual))
         except BaseException:

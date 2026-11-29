@@ -23,12 +23,12 @@ deliberately absent. Cancel also carries the actual task ID and attempt. Rendere
 input cannot supply candidates, paths, headers, cookies, scripts or credentials.
 CSRF, trusted-origin checks and maintenance admission remain in force.
 
-Admission uses the current host, Paper gate and bounded scheduler:
+Admission uses the current host, Paper gate and execution scheduler:
 
 | Current facts | Result |
 | --- | --- |
 | A current body exists | Check the caller's observed qualification before local Open. Existing identity-only and Trash bodies can be read locally. |
-| A matching body owner is queued, running or still cleaning up | A duplicate of the original admission request returns the existing task/attempt, progress and deadline. |
+| A matching body owner is queued, running or still cleaning up | A duplicate of the original admission request returns the existing task/attempt, progress and any established execution deadline. |
 | Full unexcluded metadata, no body and no conflicting work or cleanup | Recheck the captured generations/observed attempt, resolve actual access and admit one body attempt. A complete idle `not_started` collection needs no invented completed-history prerequisite. |
 | Queued/running work, read-only discovery or genuinely unsettled resources | Refuse new body work until actual settlement. A missing owner alone is not an eligibility shortcut; a known ended attempt with a failed terminal write is settled precisely on the next explicit operation. |
 | Failed/cancelled/interrupted download explicitly retried | Attempt cleanup of its recorded temporary output, then use the next attempt's distinct path. Failed temporary unlink alone does not block admission; an existing permanent target still causes a real no-clobber conflict. Completed metadata is not recollected. |
@@ -511,7 +511,9 @@ The 64 KiB limit applies to the durable discovery snapshot. Excess durable
 fields become partial facts while current valid entries remain eligible.
 Discovery tracks compact request and response fingerprints, including access
 context. HTTPX keeps its own redirect limit and checks each actual destination.
-The captured parent deadline governs ordinary Download and its recovery.
+Download and its recovery share the effective deadline fixed at worker claim.
+The optional caller deadline also covers queueing. See
+[queueing and execution deadlines](collection-runtime.md#queueing-and-execution-deadlines).
 
 Reader/HTTP continuations use actual operation results, response observations and
 Cookie progress to stop unchanged loops. This does not authorize a form/POST replay

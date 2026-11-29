@@ -27,7 +27,7 @@ async function pageAction(browser,tab,fn,args=[],signal,allowNavigation=false,de
 async function newTaskPage(browser,signal,{managed=false,pageAttempt,deadline=Infinity,...association}={role:'auxiliary',service:false}) {
   await waitFor(()=>browser.ready,signal,deadline);
   const tab=await browser.newTaskPage({signal,deadline,managed,pageAttempt});
-  browser.associatePage(tab,association);browser.beginPageLoad(tab,signal);
+  browser.associatePage(tab,association);browser.beginPageLoad(tab,signal,deadline);
   return tab;
 }
 async function navigate(browser,tab,url,signal,progress,deadline) {
@@ -273,20 +273,22 @@ async function waitForServiceLanding(browser,tab,entry,{signal,progress,deadline
   }
 }
 
-async function prepareServiceWithinDeadline(browser,data,{signal,progress,first=false,deadline}) {
+async function prepareServiceWithinBudget(browser,data,budget,{progress,first=false}) {
+  const {signal}=budget;
   assertServiceScope(browser,data);
   const entry=data.service_entry;
   if(!entry || entry.unavailable_reason)throw new BrowserFailure('preparation','service_unavailable');
   await browser.replaceAccess(data);
   const open=async (wayfless,firstEntry)=>{
     const attempt=browser.pageAttempt(signal);
-    const options={signal:attempt.signal,progress,deadline};
+    const options={signal:attempt.signal,progress,deadline:budget.deadline};
     const closeTemporary=keep=>Promise.all([...browser.tabs.values()]
       .filter(page=>page!==keep && page.pageAttempt===attempt && page.resourceOwner===attempt.owner)
       .map(page=>browser.closePage(page)));
     let tab,context;
     try {
       await browser.reserveTaskPages(3,options);
+      const deadline=options.deadline=budget.startExecution();
       tab=await newTaskPage(browser,attempt.signal,{role:'service-resource',managed:true,pageAttempt:attempt,deadline});
       context=browser.beginAuthentication(tab,attempt.signal,entry,{preparing:true});
       options.signal=context.signal;
@@ -331,20 +333,21 @@ async function prepareServiceWithinDeadline(browser,data,{signal,progress,first=
 }
 
 async function prepareService(browser,data,{signal,progress}) {
-  return withTaskDeadline(signal,'preparation',(bounded,deadline)=>
-    prepareServiceWithinDeadline(browser,data,{signal:bounded,progress,deadline,first:data.first_entry===true}));
+  return withTaskDeadline(signal,'preparation',budget=>
+    prepareServiceWithinBudget(browser,data,budget,{progress,first:data.first_entry===true}),data.deadline_ms);
 }
 
 async function visitManualService(browser,data,{signal,progress}) {
   assertServiceScope(browser,data);
-  return withTaskDeadline(signal,'preparation',async(bounded,deadline)=>{
+  return withTaskDeadline(signal,'preparation',async budget=>{
     await browser.replaceAccess(data);
-    await browser.reserveTaskPages(3,{signal:bounded,deadline});
+    await browser.reserveTaskPages(3,budget);
+    const bounded=budget.signal,deadline=budget.startExecution();
     const tab=await newTaskPage(browser,bounded,{role:'service-target',managed:true,deadline});
     const document=await navigate(browser,tab,data.access_url,bounded,progress,deadline);
     if(!browser.documentCurrent(document))throw new BrowserFailure('navigation','document_changed');
     return retainService(browser,tab,data);
-  });
+  },data.deadline_ms);
 }
 
 async function recoverService(browser,data,{signal,deadline,progress},previous) {
@@ -370,7 +373,7 @@ async function recoverService(browser,data,{signal,deadline,progress},previous) 
     const recovery={signal,deadline,settlement:(async()=>{
       while(browser.serviceContext(data)?.pins.size)
         await waitFor(()=>pause(signal),signal,deadline,'authentication','request');
-      const result=await prepareServiceWithinDeadline(browser,data,{signal,deadline,progress});
+      const result=await prepareServiceWithinBudget(browser,data,{signal,deadline,startExecution:()=>deadline},{progress});
       if(result.outcome!=='Opened')throw new BrowserFailure('authentication','service_authentication_required');
       return browser.serviceContext(data);
     })()};
@@ -533,10 +536,13 @@ async function visitCARSIResource(browser,portal,data,{signal,progress,attempt},
 }
 
 async function searchJournalCover(browser,data,{signal,progress}) {
-  return withTaskDeadline(signal,'navigation',(bounded,deadline)=>searchJournalCoverWithinDeadline(browser,data,{signal:bounded,progress},deadline));
+  if(typeof data.name!=='string' || !data.name.trim())throw Error('Saved Journal name required');
+  return withTaskDeadline(signal,'navigation',async budget=>{
+    await browser.reserveTaskPages(1,budget);
+    return searchJournalCoverWithinDeadline(browser,data,{signal:budget.signal,progress},budget.startExecution());
+  },data.deadline_ms);
 }
 async function searchJournalCoverWithinDeadline(browser,data,{signal,progress},requestDeadline) {
-  if(typeof data.name!=='string' || !data.name.trim())throw Error('Saved Journal name required');
   const tab=await newTaskPage(browser,signal,{role:'auxiliary',service:false,deadline:requestDeadline});
   await navigate(browser,tab,'https://www.google.com/search?udm=2&q='+encodeURIComponent(data.name+' journal'),signal,progress,requestDeadline);
   let deadline=Date.now()+30000;
@@ -562,17 +568,31 @@ async function searchJournalCoverWithinDeadline(browser,data,{signal,progress},r
         || /^(localhost|127\.|0\.|10\.|192\.168\.|169\.254\.|\[)/i.test(source.hostname)
         || /\.(local|localhost)$/i.test(source.hostname))throw Error('Unsafe image target');
       // Reuse Chromium and its identity; public cover downloads omit credentials as before.
-      const {response}=await browser.sessionEvents.fetch(source.href,{redirect:'follow',credentials:'omit'},
+      const {response,signal:requestSignal,checkDeadline}=await browser.sessionEvents.fetch(source.href,{redirect:'follow',credentials:'omit'},
         {owner:browser.operation,attemptId:randomBytes(16).toString('hex'),document:doc,signal,
-          deadline:Math.min(requestDeadline,Date.now()+20000),validate:()=>{
+          deadline:requestDeadline,requestTimeoutMs:20000,validate:()=>{
             if(!browser.documentCurrent(doc))throw new BrowserFailure('navigation','document_changed');
           }});
-      if(!response.ok)throw Error('Image download failed');
-      checkCanceled(signal);
-      const reader=response.body.getReader();let size=0;const chunks=[];
-      try {while(true){const {done,value}=await reader.read();checkCanceled(signal);if(done)break;size+=value.length;
-        if(size>5*1024*1024)throw Error('Image too large');chunks.push(value);}}
-      finally {await reader.cancel();}
+      let size=0;const chunks=[];
+      try {
+        if(!response.ok) {
+          await response.body?.cancel();
+          throw Error('Image download failed');
+        }
+        const reader=response.body.getReader();
+        try {
+          while(true) {
+            const {done,value}=await reader.read();checkDeadline();
+            if(done)break;
+            size+=value.length;
+            if(size>5*1024*1024)throw Error('Image too large');
+            chunks.push(value);
+          }
+        } finally {await reader.cancel();}
+      } catch(error) {
+        if(requestSignal.aborted)checkDeadline();
+        throw error;
+      }
       return {source_url:source.href,image_base64:Buffer.concat(chunks).toString('base64')};
     }
     if(Date.now()>=Math.min(deadline,requestDeadline))throw new BrowserFailure('navigation','timeout');

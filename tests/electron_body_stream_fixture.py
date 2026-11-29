@@ -211,7 +211,7 @@ async def main():
                 if value.get('fixture_close_pending'):closing.set()
                 if value.get('waiting_for_user'):waiting.set()
             task = await asyncio.to_thread(submit_body_download, host, paper, candidates=(candidate,), service_id=service.id,
-                deadline=__import__('time').monotonic() + (.3 if path=='expiry' else 8),
+                caller_deadline=__import__('time').monotonic() + (.3 if path=='expiry' else 8),
                 progress=progress)
             if path in {'redirect?Signature=A%2FB','cancel','expiry'}:
                 assert await asyncio.to_thread(received.wait, 3)
