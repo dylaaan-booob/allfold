@@ -24,6 +24,7 @@ from allfold.models import ExternalIds
 from allfold.persistence.paper_repository import IdentityConflict, PaperMetadata, PaperRepository, StaleWriteError
 from allfold.web.app import create_app
 from electron_test_helpers import OfflineBridge
+from library_helpers import seed_paper
 from test_web_app import write_valid_config
 
 
@@ -188,8 +189,8 @@ def component_race(path, native, order, *, mutation=None, empty_api=False):
             delta = validate_document_metadata(native).delta
             assert repository.commit_collection_branch(handle.token, 'document', sequence=1, delta=delta) == saved
             # Identity conflict rolls back the whole actual native increment.
-            other = repository.create_or_match(repository.workspace_id, direct_ids=ExternalIds(pmid='999'),
-                metadata=PaperMetadata(title='Other')).paper
+            other = seed_paper(repository, direct_ids=ExternalIds(pmid='999'),
+                metadata=PaperMetadata(title='Other'))
             try:
                 repository.commit_collection_branch(handle.token, 'document', sequence=2, delta=delta,
                     direct_ids=ExternalIds(pmid='999'))

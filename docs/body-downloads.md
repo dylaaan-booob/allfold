@@ -30,14 +30,14 @@ Admission uses the current host, Paper gate and execution scheduler:
 | A current body exists | Check the caller's observed qualification before local Open. Existing identity-only and Trash bodies can be read locally. |
 | A matching body owner is queued, running or still cleaning up | A duplicate of the original admission request returns the existing task/attempt, progress and any established execution deadline. |
 | Full unexcluded metadata, no body and no conflicting work or cleanup | Recheck the captured generations/observed attempt, resolve actual access and admit one body attempt. A complete idle `not_started` collection needs no invented completed-history prerequisite. |
-| Queued/running work, read-only discovery or genuinely unsettled resources | Refuse new body work until actual settlement. A missing owner alone is not an eligibility shortcut; a known ended attempt with a failed terminal write is settled precisely on the next explicit operation. |
+| Queued/running Collection or genuinely unsettled resources | Refuse new body work until actual settlement. A missing owner alone is not an eligibility shortcut; a known ended attempt with a failed terminal write is settled precisely on the next explicit operation. |
 | Failed/cancelled/interrupted download explicitly retried | Attempt cleanup of its recorded temporary output, then use the next attempt's distinct path. Failed temporary unlink alone does not block admission; an existing permanent target still causes a real no-clobber conflict. Completed metadata is not recollected. |
 | Excluded or metadata-free Paper without a body | Do not start a new download, restore content or prepare access. |
 
-`body` reservations remain distinct from read-only discovery's `download`
-reservations. Production Download does not nest a read-only reservation inside its body owner. A matching new Run reuses the UUID
-and current facts without registering collection intent that revokes the body
-attempt. Foreground Run cancellation and reader selection do not own the body.
+One Download reservation owns discovery, transfer and cleanup. A matching new
+Run reuses the UUID and current facts without registering Collection intent
+that revokes the body attempt. Download owns the body independently of the
+foreground Run and Reader selection.
 
 Download admission does not require a mapped or prepared Service. Ordinary URLs,
 stable cached candidates and public Reader/native entries use the normal shared
@@ -391,8 +391,6 @@ ownership are checked at this transaction, without replaying network eligibility
 or a second publication verification. The returned committed record establishes
 success; no final reread, notification, diagnostic or owner-release write is
 required. Duplicate terminal delivery is idempotent.
-`complete_body` remains a logical repository fixture constructor and authorizes
-neither physical opening nor deletion.
 
 Reject winning the final transaction prevents old completion and permits only
 its own unassociated output cleanup. Completion winning first protects the body

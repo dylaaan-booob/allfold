@@ -38,7 +38,7 @@ class InvalidPaperState(LibraryError):
 
 
 __all__ = [
-    "BodyReference", "CreationResult", "DirectIdentity", "IdentityConflict", "InvalidPaperState",
+    "BodyReference", "DirectIdentity", "IdentityConflict", "InvalidPaperState",
     "CollectionAdmission", "CollectionBranch", "CollectionRecord", "CollectionToken",
     "LibraryBusyError", "LibraryCorruptError", "LibraryError", "LibraryExistsError", "LibraryMissingError",
     "MetadataDelta", "PaperMetadata", "PaperNotFoundError", "PaperRecord", "PaperRepository",
@@ -161,10 +161,6 @@ class PaperRepository:
         with self._database.transaction() as connection:
             return self._read(connection, paper_id)
 
-    def paper_snapshot(self, paper_id: UUID) -> tuple[int, PaperRecord]:
-        revision, (paper,) = self.snapshot(paper_id=paper_id)
-        return revision, paper
-
     @property
     def revision(self) -> int:
         with self._database.transaction() as connection:
@@ -233,15 +229,6 @@ class PaperRepository:
             raise IdentityConflict("A direct identity already belongs to another Paper")
         connection.executemany("INSERT OR IGNORE INTO paper_identities VALUES (?, ?, ?)",
                                [(identity.namespace, identity.value, str(paper_id)) for identity in identities])
-
-    def create_or_match(self, workspace_id: UUID, *, direct_ids: ExternalIds,
-                        metadata: PaperMetadata, additional_identities: tuple[DirectIdentity, ...] = ()) -> CreationResult:
-        identities = tuple(sorted(set(_identities(direct_ids) + _extra_identities(additional_identities))))
-        metadata = self._new_metadata(PaperMetadata.model_validate(metadata))
-        with self._database.transaction(write=True) as connection:
-            if workspace_id != self.workspace_id:
-                raise StaleWriteError("Different Workspace identity")
-            return self._create_or_match(connection, direct_ids, identities, metadata)
 
     def _create_or_match(self, connection, direct_ids, identities, metadata):
         owner = self._match(connection, identities)
@@ -484,16 +471,6 @@ class PaperRepository:
             raise StaleWriteError("Automatic writes require unexcluded, complete metadata")
         return paper
 
-    def merge_metadata(self, token: WriteToken, delta: MetadataDelta, *,
-                       direct_ids: ExternalIds | None = None) -> PaperRecord:
-        delta = MetadataDelta.model_validate(delta)
-        identities = _identities(direct_ids) if direct_ids is not None else ()
-        with self._database.transaction(write=True) as connection:
-            paper = self._require_token(connection, token, automatic=True)
-            self._merge_metadata(connection, paper, token, delta, identities)
-            self._changed(connection, paper.id)
-            return self._read(connection, paper.id)
-
     def _merge_metadata(self, connection, paper, token, delta, identities):
         self._require_discovery_targets(delta.discovery_facts, (*paper.identities, *identities))
         if identities:
@@ -585,15 +562,6 @@ class PaperRepository:
             self._changed(connection, paper.id)
             return self._read(connection, paper.id)
 
-    def rebuild_from_run(self, token: WriteToken, *, direct_ids: ExternalIds,
-                         metadata: PaperMetadata, additional_identities: tuple[DirectIdentity, ...] = ()) -> PaperRecord:
-        """Rebuild only a released placeholder from a caller-verified, new Run result."""
-        identities = tuple(sorted(set(_identities(direct_ids) + _extra_identities(additional_identities))))
-        metadata = self._new_metadata(PaperMetadata.model_validate(metadata))
-        with self._database.transaction(write=True) as connection:
-            paper = self._require_token(connection, token)
-            return self._rebuild(connection, paper, identities, metadata)
-
     def _rebuild(self, connection, paper, identities, metadata):
         if paper.excluded or paper.metadata is not None:
             raise InvalidPaperState("Rebuild requires cleared metadata and released exclusion")
@@ -607,40 +575,6 @@ class PaperRepository:
                            (str(paper.id),))
         self._changed(connection, paper.id)
         return self._read(connection, paper.id)
-
-    def complete_body(self, token: WriteToken, body: BodyReference) -> PaperRecord:
-        """Seed a logical association in repository fixtures; never replace a body.
-
-        Production transports use the attempt-qualified complete_download service.
-        This method grants no physical file authority.
-        """
-        body = BodyReference.model_validate(body)
-        with self._database.transaction(write=True) as connection:
-            paper = self._require_token(connection, token, automatic=True)
-            self._require_collection_idle(paper)
-            if token.body_generation != paper.body_generation:
-                raise StaleWriteError("Body association changed after this operation started")
-            if paper.body is not None:
-                return paper
-            connection.execute("INSERT INTO paper_body VALUES (?, ?, ?, ?)",
-                               (str(paper.id), body.relative_path, body.source_url, body.size_bytes))
-            connection.execute("UPDATE paper_core SET body_generation = body_generation + 1 WHERE paper_id = ?",
-                               (str(paper.id),))
-            self._changed(connection, paper.id)
-            return self._read(connection, paper.id)
-
-    def clear_body(self, token: WriteToken) -> PaperRecord:
-        """Explicit local unlink, allowed with excluded or absent metadata; touches no file."""
-        with self._database.transaction(write=True) as connection:
-            paper = self._require_token(connection, token)
-            if token.body_generation != paper.body_generation:
-                raise StaleWriteError("Body association changed after this local operation started")
-            connection.execute("DELETE FROM paper_body WHERE paper_id = ?", (str(paper.id),))
-            # Also revoke a pending result when there is currently no body.
-            connection.execute("UPDATE paper_core SET body_generation = body_generation + 1 WHERE paper_id = ?",
-                               (str(paper.id),))
-            self._changed(connection, paper.id)
-            return self._read(connection, paper.id)
 
     def clear_current_body(self, token: WriteToken, body: BodyReference, *, require_excluded=False) -> PaperRecord:
         """Clear only a captured association after a separately verified local operation.

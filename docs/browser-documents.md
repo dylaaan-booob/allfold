@@ -1,7 +1,7 @@
 # Controlled Documents and article access
 
 `BrowserRuntime` owns Page/WebContents, task claims and navigation.
-`DocumentRuntime` and its sandboxed, context-isolated preload currently expose
+`DocumentRuntime` and its sandboxed, context-isolated preload expose
 fixed `binding`/`access` observations and `extract`/`pdf` snapshot reads. Main checks
 reply/request, sender and native frame association. No site-facing host IPC,
 Node capability or caller-supplied evaluator is exposed. Selecting a tab does not
@@ -278,9 +278,9 @@ DOI and DOI-path comparisons consistent; public arguments cannot supply code or
 normalization data. PDF clues use the existing IPC byte capacity and local time budget. Oversized individual fields are skipped with a partial diagnostic while qualified earlier and later values survive; candidate/identifier counts are not separate whole-list gates. Article precollection reads candidates without fetching, probing, clicking
 or submitting them.
 
-`extract_paper_pdf_clues` and Python `read_document_pdf_clues()` provide an
-independent PDF-only refresh. They do not execute Date/Abstract or emit metadata,
-renew a collection token, reopen a completed collection or run necessary APIs.
+`extract_paper_pdf_clues` and Python `read_document_pdf_clues()` refresh PDF
+clues under the accepted [Download](body-downloads.md) attempt. This leaves
+Date/Abstract and Collection state untouched.
 A known reader has separate rule/Host/path/internal-ID/source-chain qualification
 bound to the original target. It uses the captured request/target, access context and cancellation even when
 article DOI/h1 proof is absent.

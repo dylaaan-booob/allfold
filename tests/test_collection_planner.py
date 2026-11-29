@@ -3,6 +3,7 @@ import pytest
 
 from allfold.models import ExternalIds
 from allfold.persistence.paper_repository import PaperMetadata, PaperRepository
+from library_helpers import seed_paper, seed_uncollected_paper
 
 
 def test_production_plan_has_independent_api_and_explicit_document_access(tmp_path):
@@ -12,8 +13,8 @@ def test_production_plan_has_independent_api_and_explicit_document_access(tmp_pa
     workspace = settings.output_dir
     workspace.mkdir()
     with PaperRepository.create(workspace) as repository:
-        paper = repository.create_or_match(repository.workspace_id, direct_ids=ExternalIds(doi='10.5555/formal'),
-            metadata=PaperMetadata(title='Base', journal='Test', publication_type='journal')).paper
+        paper = seed_paper(repository, direct_ids=ExternalIds(doi='10.5555/formal'),
+            metadata=PaperMetadata(title='Base', journal='Test', publication_type='journal'))
     branches = ProductionCollectionService(None).plan(paper=paper, config=settings)
     assert [branch.name for branch in branches] == ['document', 'necessary-api']
     assert all(branch.run is not None for branch in branches)
@@ -47,9 +48,9 @@ def test_run_first_collection_uses_new_verified_doi_without_replacing_saved_prim
     original_metadata = PaperMetadata(title='Saved title', abstract='Saved abstract',
         authors=({'name':'Saved author'},))
     with PaperRepository.open(tmp_path / 'workspace') as repository:
-        original = repository.create_or_match(repository.workspace_id,
+        original = seed_uncollected_paper(repository, tmp_path / 'workspace',
             direct_ids=ExternalIds(pmid='42', doi=saved_doi), metadata=original_metadata,
-            additional_identities=(DirectIdentity('pmid', '43'),)).paper
+            additional_identities=(DirectIdentity('pmid', '43'),))
 
     class Bridge:
         def __init__(self):
@@ -126,7 +127,7 @@ def test_doi_free_run_collects_saved_pmid_aliases_when_only_one_is_rediscovered(
     from allfold.application.run_commit import capture_run_workspace
     from allfold.application.task_clients import IndependentClientFactory
     from allfold.application.workspace_tasks import WorkspaceTaskHost
-    from allfold.persistence.library_models import DirectIdentity, MetadataDelta
+    from allfold.persistence.library_models import DirectIdentity
     from integrated_run_helpers import EmptyLookup
     from test_integrated_run import config, evidence, client_for
 
@@ -134,10 +135,9 @@ def test_doi_free_run_collects_saved_pmid_aliases_when_only_one_is_rediscovered(
     path.write_text(path.read_text() + 'enabled_providers: [pubmed]\n')
     with capture_run_workspace(path): pass
     with PaperRepository.open(tmp_path / 'workspace') as repository:
-        created = repository.create_or_match(repository.workspace_id, direct_ids=ExternalIds(pmid=primary_pmid),
-            metadata=PaperMetadata(title='Saved title', publication_type='journal')).paper
-        saved = repository.merge_metadata(created.token, MetadataDelta(),
-            direct_ids=ExternalIds(pmid='43' if primary_pmid == '42' else '42'))
+        saved = seed_uncollected_paper(repository, tmp_path / 'workspace', direct_ids=ExternalIds(pmid=primary_pmid),
+            metadata=PaperMetadata(title='Saved title', publication_type='journal'),
+            increment_ids=ExternalIds(pmid='43' if primary_pmid == '42' else '42'))
         assert saved.primary_identity == DirectIdentity('pmid', primary_pmid)
     calls = []
     def response(request):

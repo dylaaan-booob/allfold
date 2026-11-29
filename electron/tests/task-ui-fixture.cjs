@@ -31,31 +31,34 @@ class Element extends Target {
   scrollIntoView(){}
 }
 async function settle(){for(let i=0;i<35;i++)await Promise.resolve();}
-async function taskUI(script,{inline=true,request,ready=true,reduced=false,archiveDisabled=false,layout='array',page='run',initialLink=null,bridgeReady=true}={}){
+async function taskUI(script,{inline=true,request,ready=true,reduced=false,archiveDisabled=false,layout='array',page='run',initialLink=null,bridgeReady=true,
+  papers=[{paper:{id:'paper-1',title:'A synthetic paper',status:'candidate'},journal:{key:'journal-1',name:'Test Journal'}}]}={}){
   const elements=new Map(),get=id=>{const find=node=>node.id===id?node:node.children.map(find).find(Boolean);for(const node of elements.values()){const found=find(node);if(found)return found;}if(!elements.has(id)){const node=new Element();node.id=id;elements.set(id,node);}return elements.get(id);};
   get('allfold-pane').append(get('selected-view'));get('selected-view').append(get('kept-view'));
-  for(const id of ['array-journal-issn','array-journal-eissn','array-source-stream']){const row=new Element();row.append(get(id));get('array-journal-profile').append(row);}
   get('kept-view').hidden=get('kept-view').inert=layout!=='array';
   get('selected-view').dataset.workspaceLayout=layout;get('workspace-layout').parentElement=get('array-layout-controls');
   get('s-run').append(Object.assign(new Element(),{className:'s-run-body'}));get('run-view').querySelector=selector=>selector==='.run-status-area'?get('run-status-area'):new Element();get('run-stage-layer').append(get('run-title'));get('run-stage-layer').append(get('run-status-area'));get('run-view').append(get('run-stage-layer'));get('run-status-area').append(get('run-elapsed'),get('run-stage'),get('run-description'),get('run-cancel'));
   get('run-cancel').textContent='取消 Run';
   const window=new Target(),document=new Target(),timers=new Map(),intervals=new Map(),calls=[],presentations=[];
   document.getElementById=get;document.createElement=tag=>new Element(tag);document.querySelector=()=>null;document.querySelectorAll=()=>[];document.baseURI='http://allfold.test/static/ui_next/';document.activeElement=null;document.hidden=false;
-  let nextTimer=1,currentPage=page,prepares=0,refreshes=0,opens=0,visuals=0;
-  const entries=[{paper:{id:'paper-1',title:'A synthetic paper'},journal:{key:'journal-1',name:'Test Journal'}}];
-  window.allfoldUIPreferences={fullscreenDisabled:()=>inline,archiveDisabled:()=>archiveDisabled};window.uiWorkspace={ready:()=>ready,refresh:async()=>{refreshes++;}};
-  window.uiRunPage={selectedProviders:()=>['openalex'],open:()=>{opens++;currentPage='run';return true;},report:(...args)=>calls.push(['report',...args]),canRun:()=>true,updateButtons(){},refresh:async()=>{refreshes++;}};
+  let nextTimer=1,currentPage=page,prepares=0,opens=0,visuals=0;
+  window.allfoldUIPreferences={fullscreenDisabled:()=>inline,archiveDisabled:()=>archiveDisabled};window.uiWorkspace={ready:()=>ready};
+  window.uiRunPage={selectedProviders:()=>['openalex'],open:()=>{opens++;currentPage='run';return true;},report:(...args)=>calls.push(['report',...args]),canRun:()=>true,updateButtons(){}};
   window.inboxRun={available:()=>true,selection:()=>({}),prepare:async()=>{prepares++;}};
-  window.uiNextInitialLink=initialLink;window.inboxKept={available:()=>bridgeReady,busy:()=>false,entries:()=>entries,candidates:()=>entries,
-    candidateJournals:()=>[...new Map(window.inboxKept.candidates().map(({journal})=>[journal.key,journal])).values()].map(journal=>({...journal,members:{candidates:window.inboxKept.candidates().filter(entry=>entry.journal.key===journal.key).map(entry=>entry.paper.id)}})),
-    ids:(status,filter)=>(status==='candidates'?window.inboxKept.candidates().filter(entry=>entry.journal.key===filter):window.inboxKept.entries(status)).map(entry=>entry.paper.id),
-    entry:id=>{
-      for(const status of ['candidates','downloaded','trash']){
-        const found=(status==='candidates'?window.inboxKept.candidates():window.inboxKept.entries(status)).find(entry=>entry.paper.id===id);
-        if(found)return {...found,paper:{...found.paper,status:status==='candidates'?'candidate':status}};
+  window.uiNextInitialLink=initialLink;window.inboxKept={available:()=>bridgeReady,busy:()=>false,
+    candidateJournals(){
+      const journals=new Map();
+      for(const {paper,journal} of papers){
+        if(paper.status!=='candidate')continue;
+        if(!journals.has(journal.key))journals.set(journal.key,{...journal,members:{candidates:[]}});
+        journals.get(journal.key).members.candidates.push(paper.id);
       }
-      return null;
-    },ready:()=>bridgeReady,openReader:()=>true,closeReader:()=>true,openArchivePaper:id=>window.workspaceArray?.openPaper(id)||false,setLayout:value=>{get('selected-view').dataset.workspaceLayout=value;get('kept-view').hidden=get('kept-view').inert=value!=='array';return true;},suspend(){}};
+      return [...journals.values()];
+    },
+    ids:(status,filter)=>papers.filter(({paper,journal})=>status==='candidates'
+      ? paper.status==='candidate' && journal.key===filter : paper.status===status).map(({paper})=>paper.id),
+    entry:id=>papers.find(({paper})=>paper.id===id) || null,
+    ready:()=>bridgeReady,openReader:()=>true,closeReader:()=>true,setLayout:value=>{get('selected-view').dataset.workspaceLayout=value;get('kept-view').hidden=get('kept-view').inert=value!=='array';return true;},suspend(){}};
   window.workspaceNavigation={current:()=>currentPage,go:page=>{currentPage=page;return true;},register(){},refresh(){}};
   window.allfoldWorkbench={showTaskPage:async identity=>{presentations.push(identity);return true;}};
   window.allfoldLayoutModel={minOperationalSize:{array:360}};
@@ -91,10 +94,10 @@ async function taskUI(script,{inline=true,request,ready=true,reduced=false,archi
   vm.createContext(context);
   const source=fs.readFileSync(path.resolve(__dirname,'../../frontend/ui',script),'utf8').replace(/^import .*;\n/gm,'');
   vm.runInContext(source,context,{filename:script});await settle();
-  return {window,document,get,calls,presentations,entries,setInline:value=>{inline=value;},setArchiveDisabled:value=>{archiveDisabled=value;},setBridgeReady:value=>{bridgeReady=value;},setPage:page=>{currentPage=page;},page:()=>currentPage,
+  return {window,document,get,calls,presentations,setInline:value=>{inline=value;},setArchiveDisabled:value=>{archiveDisabled=value;},setBridgeReady:value=>{bridgeReady=value;},setPage:page=>{currentPage=page;},page:()=>currentPage,
     setReady:value=>{ready=value;},advanceClock:ms=>{now+=ms;},
     async changed(domain){if(subscriptions.get(domain)?.active())await refreshDomain(domain);else cached.delete(domain);await settle();},
     clearContext(){cached.clear();for(const {listener} of subscriptions.values())listener(null);},
-    stats:()=>({prepares,refreshes,opens,visuals}),async tick(){const pending=[...timers.values()];timers.clear();for(const fn of [...pending,...intervals.values()])fn();await settle();},settle};
+    stats:()=>({prepares,opens,visuals}),async tick(){const pending=[...timers.values()];timers.clear();for(const fn of [...pending,...intervals.values()])fn();await settle();},settle};
 }
 module.exports={taskUI,settle};

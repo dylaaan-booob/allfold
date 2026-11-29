@@ -279,11 +279,9 @@ def _document_candidates(reservation, repository, candidate, response=None):
 class _BodyDiscoveryIO:
     """Reuse scoped PDF/API IO and the established live reader under this owner."""
     def __init__(self, reservation, repository):
-        from allfold.application.pdf_discovery import PdfDiscoveryContext
         from allfold.pdf_http import PdfDiscoveryIO
         self.reservation, self.repository = reservation, repository
-        self.context = PdfDiscoveryContext(reservation, repository)
-        self.io = PdfDiscoveryIO(None, document_context=self.context)
+        self.io = PdfDiscoveryIO(None)
         self.resources = ExitStack()
         self.oce_authority = None
         self.recovered_challenges = set()
@@ -294,7 +292,7 @@ class _BodyDiscoveryIO:
     def _http(self):
         if self.io.http is None:
             http, _openalex = self.resources.enter_context(self.reservation.registry.factory.open_pdf_discovery(
-                cancel_event=self.reservation.cancel_event, request_guard=self.context.guard,
+                cancel_event=self.reservation.cancel_event, request_guard=self.reservation.guard,
                 deadline=self.reservation.deadline, http_options=self.reservation.body_request.http_options))
             self.io.http = http
         return self.io
@@ -432,18 +430,8 @@ class _BodyDiscoveryIO:
                 service_id=authority.service_id if authority else None) from None
 
     def close(self):
-        from allfold.application.collection_runtime import _CleanupUnconfirmed
         try:
-            self.context.close_native()
-        except BaseException as error:
-            self.reservation.registry.fail_reservation(self.reservation, phase='body-native-cleanup', error=error,
-                unconfirmed=isinstance(error, _CleanupUnconfirmed))
-        finally:
-            self._close_clients(self.resources)
-
-    def _close_clients(self, resources):
-        try:
-            resources.close()
+            self.resources.close()
         except BaseException as error:
             self.reservation.registry.fail_reservation(self.reservation, phase='discovery-client-cleanup', error=error)
 
@@ -529,13 +517,6 @@ def _run(reservation, request, progress):
                 if result.status != 'completed':
                     result = BodyResult('local_failure', candidate_result=CandidateResult('local_failure', diagnostic='local-completion'))
             finally:
-                # Native uncertainty is resource uncertainty, unlike a closed
-                # output whose unlink failed. Preserve occupancy in the former.
-                native = getattr(reservation, 'native_future', None)
-                if native is not None and (not native.done() or native.cancelled()):
-                    error = RuntimeError('Native body resource settlement is unconfirmed')
-                    registry.fail_reservation(reservation, phase='body-native-cleanup', error=error, unconfirmed=True)
-                    raise error
                 if result.status != 'completed' and not reservation.cleanup_failed:
                     if result.status in {'cancelled', 'stale'} and reservation.cancel_reason == 'expired':
                         result = BodyResult('expired')
@@ -562,12 +543,6 @@ def _run(reservation, request, progress):
         if timer is not None:
             timer.cancel()
             timer.join()
-        if reservation.browser_owner is not None and not reservation.cleanup_failed:
-            try:
-                registry.browser_lock.release(reservation.browser_owner)
-                reservation.browser_owner = None
-            except BaseException as error:
-                registry.fail_reservation(reservation, phase='body-owner-cleanup', error=error)
     return result
 
 
@@ -641,8 +616,8 @@ def submit_body_download(host, paper, *, candidates=None, service_id=None, calle
         raise ValueError('Original saved Paper target is required')
     if registry.bridge is None or not registry.bridge.connected:
         raise InvalidPaperState('Selected Session bridge is unavailable')
-    reservation = registry.reserve(paper.id, kind='body', expected_token=paper.token,
-        service_id=service_id, caller_deadline=caller_deadline, inputs=inputs,
+    reservation = registry.reserve_body_download(paper.id, expected_token=paper.token,
+        caller_deadline=caller_deadline, inputs=inputs,
         body_request=_BodyRequest(primary, candidates, progress, target, tuple(facts), http_options, direct,
             paper.download.token.attempt if paper.download else 0, service_id,
             service_reason or ('service-unassigned' if service_id is None else None),
@@ -675,7 +650,8 @@ def submit_body_download(host, paper, *, candidates=None, service_id=None, calle
             if progress is not None:
                 progress(value)
         try:
-            reservation.scheduled = registry._scheduler.submit(reservation.service_id,
+            # Access groups are captured by individual sources after admission.
+            reservation.scheduled = registry._scheduler.submit(None,
                 lambda: _run(reservation, reservation.body_request, report), cancel_event=reservation.cancel_event,
                 deadline=reservation.caller_deadline, discarded=lambda reason: _discard(reservation, reason))
             reservation.scheduled.add_done_callback(lambda actual: _settled(reservation, actual))
@@ -804,7 +780,7 @@ class BodyDownloadService:
                 return False
             with registry.paper_gate():
                 owner = registry._reservations.get(UUID(str(paper_id)))
-                if (owner is None or owner.kind != 'body' or owner.task_id != task_id
+                if (owner is None or owner.task_id != task_id
                         or owner.download_token.attempt != attempt):
                     return False
                 accepted = registry._prepare_cancel_target(owner)

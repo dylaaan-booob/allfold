@@ -15,6 +15,7 @@ from allfold.application.browser_runtime import BrowserTaskLock
 from allfold.models import ExternalIds
 from allfold.persistence.paper_repository import InvalidPaperState, MetadataDelta, PaperMetadata, PaperRepository, StaleWriteError
 from allfold.persistence.library_database import LibraryBusyError
+from body_reservation_helpers import end_body, reserve_body
 
 
 def workspace(tmp_path):
@@ -126,8 +127,6 @@ def test_final_diagnostic_write_does_not_retain_finished_paper_or_scheduler_slot
             assert repository.get(task.paper_id).collection_status == 'completed'
         assert not registry.active and not registry.busy(task.paper_id, registry.workspace_id)
         assert task.future.done()
-        reservation = registry.reserve(task.paper_id)
-        registry.release(reservation)
         next_task = submit(registry, 'after-diagnostic', [BranchSpec('empty', lambda _: None)])
         assert next_task.future.result(.5).collection_status == 'completed'
         finish_write.set()
@@ -179,13 +178,13 @@ def test_admitted_before_registration_is_atomic_against_download(tmp_path):
         assert all(handle is handles[0] for handle in handles)
         task = handles[0]
         with pytest.raises(InvalidPaperState):
-            registry.reserve(task.paper_id)
+            reserve_body(registry, task.paper_id)
         assert registry.register(task).future.result(3).collection.attempt == 1
-        owner = registry.reserve(task.paper_id)
-        assert registry.reserve(task.paper_id) is owner
-        with pytest.raises(InvalidPaperState):
-            registry.admit(**args)
-        registry.release(owner)
+        owner = reserve_body(registry, task.paper_id)
+        try:
+            assert registry.admit(**args).id == task.paper_id
+        finally:
+            end_body(owner)
         registry.release(owner)
         assert not registry.active
         with PaperRepository.open(path) as repository:
@@ -253,7 +252,7 @@ def test_failure_retains_incremental_results_and_occupancy_until_cleanup_then_re
                 'success': 'completed', 'failure': 'failed', 'cleanup': 'queued'}
         assert registry.busy(task.paper_id, registry.workspace_id)
         with pytest.raises(InvalidPaperState):
-            registry.reserve(task.paper_id)
+            reserve_body(registry, task.paper_id)
         with pytest.raises(InvalidPaperState):
             registry.retry(task.paper_id, branches=[BranchSpec('failure', lambda _: None)])
         release.set()
@@ -398,7 +397,7 @@ def test_reject_restore_blocks_old_writes_and_occupancy_until_actual_worker_exit
             with pytest.raises(InvalidPaperState):
                 repository.clear_metadata(paper.token)
         with pytest.raises(InvalidPaperState):
-            registry.reserve(task.paper_id)
+            reserve_body(registry, task.paper_id)
         # A separate Paper still writes while the first Paper cleans up.
         other = submit(registry, 'unrelated', [BranchSpec('metadata', lambda _: MetadataDelta(abstract='Other'))])
         assert other.future.result(3).metadata.abstract == 'Other'
@@ -816,17 +815,17 @@ def test_terminal_storage_fault_releases_work_and_explicit_operation_finishes_or
         assert not registry.busy(task.paper_id)
         assert registry.faults[-1]['phase'] == 'terminal-write'
         with pytest.raises(LibraryBusyError):
-            registry.reserve(task.paper_id)
+            reserve_body(registry, task.paper_id)
         locker.rollback()
         locker.close()
         locker = None
-        resumed = registry.reserve(task.paper_id)
+        resumed = reserve_body(registry, task.paper_id)
         with PaperRepository.open(path) as repository:
             saved = repository.get(task.paper_id)
             assert saved.collection_status == 'failed'
             assert saved.collection.reason == 'storage-error'
             assert saved.metadata.abstract == 'Committed first'
-        registry.release(resumed)
+        end_body(resumed)
         retried = registry.retry(task.paper_id,
             branches=(BranchSpec('metadata', lambda _: pytest.fail('Completed increment replayed')),),
             expected_token=saved.token, expected_attempt=saved.collection.attempt)
@@ -854,8 +853,8 @@ def test_finished_client_cleanup_exception_preserves_result_and_releases_occupan
             assert repository.get(task.paper_id).metadata.abstract == 'Committed'
         assert not registry.active
         assert any(fault['phase'] == 'client-cleanup' for fault in registry.faults)
-        next_owner = registry.reserve(task.paper_id)
-        registry.release(next_owner)
+        next_owner = reserve_body(registry, task.paper_id)
+        end_body(next_owner)
     finally:
         factory.release.set()
         registry.shutdown()
@@ -945,9 +944,9 @@ def test_shutdown_joins_download_actual_release_and_old_release_cannot_unseat_ne
     path = workspace(tmp_path)
     registry = WorkspaceRegistry(path, factory=IndependentClientFactory(tmp_path / 'config.yaml'))
     paper = submit(registry, 'reservation', [BranchSpec('empty', lambda _: None)]).future.result(3)
-    old = registry.reserve(paper.id)
-    registry.release(old)
-    current = registry.reserve(paper.id)
+    old = reserve_body(registry, paper.id)
+    end_body(old)
+    current = reserve_body(registry, paper.id)
     registry.release(old)
     assert registry.busy(paper.id)
     registry.shutdown()
@@ -957,12 +956,13 @@ def test_shutdown_joins_download_actual_release_and_old_release_cannot_unseat_ne
     thread.start()
     try:
         assert not joined.wait(.03)
-        registry.release(current)
+        end_body(current)
         thread.join(3)
         assert joined.is_set()
         assert not registry.active
     finally:
-        registry.release(current)
+        if not current.released:
+            end_body(current)
         thread.join(3)
 
 
@@ -1067,26 +1067,12 @@ def test_existing_terminal_paper_reuses_without_capturing_irrelevant_new_authori
         registry.join()
 
 
-def test_reservation_projection_and_prepare_cancel_are_atomic_without_native_callbacks(tmp_path):
+def test_prepare_cancel_is_atomic_without_native_callbacks(tmp_path):
     path = workspace(tmp_path)
     bridge = NativeBridge()
     registry = WorkspaceRegistry(path, factory=IndependentClientFactory(tmp_path / 'config.yaml'), bridge=bridge,
         authority_capture=lambda service_id, providers: Authority(service_id))
     try:
-        paper = submit(registry, 'projection', [BranchSpec('empty', lambda _: None)]).future.result(3)
-        with PaperRepository.open(path) as repository:
-            before = repository.revision
-        claim = registry.reserve(paper.id)
-        with PaperRepository.open(path) as repository:
-            assert repository.revision == before
-        assert registry.busy(paper.id)
-        registry.release(claim)
-        with PaperRepository.open(path) as repository:
-            assert repository.revision == before
-        assert not registry.busy(paper.id)
-        registry.release(claim)
-        with PaperRepository.open(path) as repository:
-            assert repository.revision == before
         task = registry.admit(direct_ids=ExternalIds(doi='10.1234/prepared-cancel'), metadata=PaperMetadata(title='Cancel'),
             service_id='a', branches=[BranchSpec('never', lambda _: pytest.fail('cancel preparation started'))])
         bridge.cancelled.clear()
@@ -1167,7 +1153,7 @@ def test_base_is_queued_before_branch_authority_failure_and_independent_branch_s
             assert paper.metadata.title == 'Paper authority-gap'
             assert paper.collection.active
         with pytest.raises(InvalidPaperState):
-            registry.reserve(task.paper_id)
+            reserve_body(registry, task.paper_id)
         assert registry.admit(direct_ids=ExternalIds(doi='10.1234/authority-gap'),
             metadata=PaperMetadata(title='Repeat'), branches=task.branches) is task
         finish_capture.set()
@@ -1257,7 +1243,7 @@ def test_same_paper_branches_overlap_with_thread_owned_client_cache_and_sqlite(t
         assert first_closed.wait(2) and second_closed.wait(2)
         assert not task.future.done() and registry.busy(task.paper_id)
         with pytest.raises(InvalidPaperState):
-            registry.reserve(task.paper_id)
+            reserve_body(registry, task.paper_id)
         finish_close.set()
         finished = task.future.result(3)
         assert finished.collection_status == 'completed'
@@ -1271,7 +1257,7 @@ def test_same_paper_branches_overlap_with_thread_owned_client_cache_and_sqlite(t
 @pytest.mark.parametrize('change', ['notes', 'abstract', 'body', 'reject_restore', 'clear', 'rebuild', 'attempt', 'workspace'])
 def test_retry_final_admission_uses_original_paper_and_attempt_after_access_capture(tmp_path, change):
     from uuid import uuid4
-    from allfold.persistence.paper_repository import BodyReference
+    from library_helpers import seed_body
 
     path = workspace(tmp_path)
     mutate = None
@@ -1299,8 +1285,8 @@ def test_retry_final_admission_uses_original_paper_and_attempt_after_access_capt
                 if change in {'notes', 'abstract'}:
                     repository.edit_metadata(original, {change: 'Manual value'})
                 elif change == 'body':
-                    associated = repository.complete_body(original, BodyReference(relative_path='Documents/existing.pdf'))
-                    repository.clear_body(associated.token)
+                    associated = seed_body(repository, original, 'Documents/existing.pdf')
+                    repository.clear_current_body(associated.token, associated.body)
                 elif change in {'reject_restore', 'clear', 'rebuild'}:
                     rejected = repository.exclude(original)
                     if change == 'reject_restore':
@@ -1309,8 +1295,10 @@ def test_retry_final_admission_uses_original_paper_and_attempt_after_access_capt
                         cleared = repository.clear_metadata(rejected.token)
                         released = repository.unexclude(cleared.token)
                         if change == 'rebuild':
-                            repository.rebuild_from_run(released.token, direct_ids=ExternalIds(doi='10.1234/retry-race'),
-                                metadata=PaperMetadata(title='Rebuilt metadata'))
+                            rebuilt = repository.admit_collection(repository.workspace_id, lifecycle_id=uuid4(), branches=(),
+                                direct_ids=ExternalIds(doi='10.1234/retry-race'), metadata=PaperMetadata(title='Rebuilt metadata'),
+                                expected_token=released.token, allow_rebuild=True)
+                            repository.finish_collection(rebuilt.token)
                 else:
                     other = repository.retry_collection(original, expected_attempt=1, lifecycle_id=uuid4(), branches=('api',))
                     repository.commit_collection_branch(other.token, 'api', sequence=1, outcome='failed')
@@ -1337,8 +1325,11 @@ def test_retry_final_admission_uses_original_paper_and_attempt_after_access_capt
                     assert repository.workspace_id != failed.workspace_id and repository.list_papers() == ()
                 else:
                     current = repository.get(failed.id)
-                    if change in {'clear', 'rebuild'}:
+                    if change == 'clear':
                         assert current.collection is None
+                    elif change == 'rebuild':
+                        assert current.metadata.title == 'Rebuilt metadata'
+                        assert current.collection_status == 'completed' and current.collection.attempt == 1
                     else:
                         assert current.collection.attempt == (2 if change == 'attempt' else 1)
     finally:

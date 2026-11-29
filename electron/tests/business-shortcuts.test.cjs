@@ -7,10 +7,11 @@ function keydown(document,target,key) {
   document.dispatchEvent(event);return event;
 }
 for(const status of ['candidates','downloaded','trash'])test(`Browser controls leave the hidden ${status} selection and keyboard defaults unchanged`,async()=>{
-  const f=await taskUI('kept.js',{page:'workspace',request:async url=>url.includes('/queue')?{services:[]}:idle});
-  const journal={key:'journal-2',name:'Second Journal'};
-  f.entries.push({paper:{id:'paper-2',title:'Second paper'},journal});
-  await f.window.emit('workspace-data-changed');
+  const papers=[1,2].map(number=>({
+    paper:{id:'paper-'+number,title:'Paper '+number,status:status==='candidates'?'candidate':status},
+    journal:{key:'journal-'+number,name:'Journal '+number},
+  }));
+  const f=await taskUI('kept.js',{page:'workspace',papers,request:async url=>url.includes('/queue')?{services:[]}:idle});
   if(status!=='candidates')await f.get('array-'+status).emit('click');
   const selected=()=>f.get('array-index').children.find(row=>row.getAttribute('aria-current')==='true')?.dataset.indexId;
   const first=status==='candidates'?'journal-1':'paper-1',second=status==='candidates'?'journal-2':'paper-2';

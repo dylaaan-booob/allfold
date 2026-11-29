@@ -4,15 +4,15 @@ from dataclasses import replace
 import pytest
 from allfold.application.paper_projection import PaperProjection
 from library_application_helpers import download_qualification
+from library_helpers import seed_body, seed_paper, seed_uncollected_paper
 from allfold.models import ExternalIds
-from allfold.persistence.paper_repository import PaperRepository, PaperMetadata, BodyReference, StaleWriteError
+from allfold.persistence.paper_repository import InvalidPaperState, PaperRepository, PaperMetadata, StaleWriteError
 from allfold.persistence.body_files import ManagedBodyFiles
 
 
 def test_download_completion_keeps_manual_edits_and_never_replaces(tmp_path):
     with PaperRepository.create(tmp_path) as repo:
-        paper = repo.create_or_match(repo.workspace_id, direct_ids=ExternalIds(doi='10.5555/body'),
-            metadata=PaperMetadata(title='Saved')).paper
+        paper = seed_paper(repo, direct_ids=ExternalIds(doi='10.5555/body'), metadata=PaperMetadata(title='Saved'))
         token = repo.begin_download(paper.token, lifecycle_id=uuid4())
         with ManagedBodyFiles(tmp_path, paper.id, token.attempt) as files:
             proof = files.prepare()
@@ -28,13 +28,15 @@ def test_download_completion_keeps_manual_edits_and_never_replaces(tmp_path):
             assert saved.body.relative_path == f'Documents/{paper.id}.pdf'
             assert saved.download.status == 'completed'
             assert repo.complete_download(token, size_bytes=size) == saved
-            assert repo.complete_body(saved.token, BodyReference(relative_path='Documents/replacement.pdf')) == saved
+            with pytest.raises(InvalidPaperState, match='already has a body'):
+                repo.begin_download(saved.token, lifecycle_id=uuid4())
+            assert repo.get(paper.id) == saved
             files.cleanup(proof, associated=True)
             assert (tmp_path / saved.body.relative_path).read_bytes() == b'synthetic body'
 
 
 def make_paper(repo, doi='10.5555/body'):
-    return repo.create_or_match(repo.workspace_id, direct_ids=ExternalIds(doi=doi), metadata=PaperMetadata(title='Same title')).paper
+    return seed_paper(repo, direct_ids=ExternalIds(doi=doi), metadata=PaperMetadata(title='Same title'))
 
 
 @pytest.mark.parametrize('race', ['before', 'after'])
@@ -114,16 +116,17 @@ def test_valid_prior_format_preserves_content_and_schema_failure_rolls_back(tmp_
     import allfold.persistence.library_database as db
     with PaperRepository.create(tmp_path) as repo:
         paper=make_paper(repo)
-        body=repo.complete_body(paper.token,BodyReference(relative_path='Documents/existing.pdf'))
+        body = seed_body(repo, paper.token, 'Documents/existing.pdf')
         saved=repo.exclude(body.token)
         revision=repo.revision
     with sqlite3.connect(tmp_path/'papers.sqlite') as conn:
         conn.execute('DROP TABLE paper_body_source')
         if version == 3:
             conn.execute('DROP TABLE paper_download')
+            saved = replace(saved, download=None)
         conn.execute(f'PRAGMA user_version={version}')
     with PaperRepository.open(tmp_path, read_only=True) as projected:
-        assert projected.paper_snapshot(paper.id) == (revision, saved)
+        assert projected.snapshot(paper_id=paper.id) == (revision, (saved,))
     with sqlite3.connect(tmp_path/'papers.sqlite') as conn:
         assert conn.execute('PRAGMA user_version').fetchone()[0] == version
     original=db.BODY_SOURCE_SCHEMA
@@ -185,12 +188,16 @@ class ControlledNative:
     connected = True
     def __init__(self):
         from threading import Event
-        self.started=Event();self.calls=[];self.cancels=[]
+        self.started=Event();self.clues_started=Event();self.calls=[];self.cancels=[]
     def execute(self,action,data,progress=None,**kwargs):
         from concurrent.futures import Future
         self.calls.append((action,data))
         assert action != 'release_workflow_pages'
-        self.result=Future();self.started.set();return self.result
+        self.result = Future()
+        self.started.set()
+        if action == 'extract_paper_pdf_clues':
+            self.clues_started.set()
+        return self.result
     def cancel_task(self,workflow,task):self.cancels.append((workflow,task))
     def finish(self,kind='pdf'):
         data=self.calls[-1][1]
@@ -202,15 +209,15 @@ class ControlledNative:
             output_file=output['file'],final_url=data['url']))
 
 
-def application_host(tmp_path, *, metadata=None, publish_paper_changes=None):
+def application_host(tmp_path, *, metadata=None, publish_paper_changes=None, additional_identities=()):
     from safety_config_helpers import current_mapping_document
     from allfold.application.workspace_tasks import WorkspaceTaskHost
     from allfold.pdf_rules import PdfCandidate,PdfTarget
     config,*_=current_mapping_document(tmp_path)
     workspace=tmp_path/'workspace';workspace.mkdir()
     with PaperRepository.create(workspace) as repo:
-        paper=repo.create_or_match(repo.workspace_id, direct_ids=ExternalIds(doi='10.5555/body'),
-            metadata=metadata or PaperMetadata(title='Same title')).paper
+        paper=seed_uncollected_paper(repo, workspace, direct_ids=ExternalIds(doi='10.5555/body'),
+            metadata=metadata or PaperMetadata(title='Same title'), additional_identities=additional_identities)
     bridge=ControlledNative();host=WorkspaceTaskHost(config,bridge=bridge,publish_paper_changes=publish_paper_changes)
     target=PdfTarget(str(paper.id),doi='10.5555/body',direct_identities=tuple((i.namespace,i.value) for i in paper.identities))
     candidate=PdfCandidate(target,'P1','GENERIC','generic','https://publisher.example.org/body')
@@ -431,7 +438,7 @@ def test_service_change_stops_only_active_access_and_releases_scope_before_oa(tm
         operation = task.access_operation
         data = bridge.calls[-1][1]
         assert data['service_id'] == bound.access.service_id
-        assert task.service_id is None and not task.authority.native_access().payload()
+        assert task.authority.service_id is None and not task.authority.native_access().payload()
         unrelated = host.begin_change(services=('svc_'+'f'*32,))
         assert not unrelated.targets
         host.drain_change(unrelated); host.finish_change(unrelated)
@@ -856,6 +863,7 @@ def test_known_reader_cancellation_retains_its_terminal_after_native_cleanup(tmp
         assert len(bridge.calls)==2 and bridge.calls[-1][0]=='extract_paper_pdf_clues'
         if reason=='cancelled':task.registry.cancel_paper(paper.id)
         else:assert task.cancel_event.wait(1)
+        assert host.active and not task.future.done() and not task.future.cancel()
         bridge.result.set_result(dict(diagnostic=dict(code='canceled' if reason=='cancelled' else 'timeout',stage='navigation')))
         result=task.future.result(2)
         assert result.status==reason
@@ -867,6 +875,112 @@ def test_known_reader_cancellation_retains_its_terminal_after_native_cleanup(tmp
     finally:
         if hasattr(bridge,'result') and not bridge.result.done():bridge.result.set_result(dict(kind='cancelled',outcome='cancelled'))
         host.shutdown();host.join()
+
+
+@pytest.mark.parametrize('operation', ['shutdown', 'reset', 'switch', 'unconfirmed', 'replaced-workspace'])
+def test_download_reader_retains_original_identity_and_waits_for_native_settlement(tmp_path, operation):
+    from concurrent.futures import ThreadPoolExecutor
+    from allfold.application.body_downloads import submit_body_download
+    from allfold.application.browser_runtime import BrowserTaskLock
+    from allfold.persistence.library_database import UnsafeLibraryPath
+    from allfold.persistence.library_models import DirectIdentity
+
+    host, workspace, paper, bridge, candidate = application_host(tmp_path,
+        additional_identities=(DirectIdentity('doi', '10.1111/alias'),))
+    host.browser_lock = BrowserTaskLock()
+    article = 'https://ieeexplore.ieee.org/document/12345'
+    reader = 'https://ieeexplore.ieee.org/stamp/stamp.jsp?arnumber=12345'
+    candidate = replace(candidate, target=replace(candidate.target, article_url=article), url=reader)
+    assert paper.identities[0].value == '10.1111/alias' and paper.primary_identity.value == '10.5555/body'
+    closed = {'diagnostic': {'code': 'canceled', 'stage': 'navigation'}, 'resource_closed': True}
+    task = submit_body_download(host, paper, candidates=(candidate,))
+    try:
+        assert bridge.started.wait(2)
+        bridge.result.set_result(dict(kind='response', outcome='response', response=dict(
+            url=reader, content_type='text/html', status=200,
+            body='<title>Just a moment...</title>', access='challenge')))
+        assert bridge.clues_started.wait(2)
+        action, data = bridge.calls[-1]
+        assert action == 'extract_paper_pdf_clues'
+        assert data['identity'] == {'doi': '10.5555/body', 'confirmed_article_url': article}
+        assert data['paper_id'] == str(paper.id) and len(data['workspace_identity']) == 64
+        assert data['workflow_id'] == task.workflow_id and data['parent_task_id'] == task.task_id
+        assert data['task_id'] != task.task_id and 'wantAbstract' not in data
+        assert host.browser_owner_ids and host.active and not task.future.done()
+
+        if operation == 'unconfirmed':
+            bridge.result.set_result(closed | {'resource_closed': False})
+            assert task.future.result(3).status == 'local_failure'
+            assert host.active and host.browser_owner_ids and task.cleanup_failed and not task.released
+            assert any(fault['phase'] == 'body-reader-cleanup' for fault in task.registry.faults)
+            with pytest.raises(InvalidPaperState, match='could not be confirmed'):
+                task.registry.release(task)
+            return
+
+        if operation == 'replaced-workspace':
+            workspace.rename(tmp_path / 'original-workspace')
+            workspace.mkdir()
+            with PaperRepository.create(workspace) as repository:
+                replacement_id = repository.workspace_id
+            bridge.result.set_result(closed)
+            with pytest.raises(UnsafeLibraryPath, match='replaced after opening'):
+                task.future.result(3)
+            assert not host.active and not host.browser_owner_ids and task.released
+            with PaperRepository.open(workspace) as repository:
+                assert repository.workspace_id == replacement_id and repository.list_papers() == ()
+            return
+
+        change = None
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            if operation == 'shutdown':
+                host.shutdown()
+                pending = pool.submit(host.join)
+            else:
+                change = host.begin_change(whole=True)
+                pending = pool.submit(host.drain_change, change)
+            try:
+                assert task.cancel_event.wait(2)
+                assert not pending.done() and host.browser_owner_ids and not task.future.done()
+                assert host.settings_lock.acquire(timeout=1)
+                host.settings_lock.release()
+                with PaperRepository.open(workspace) as repository:
+                    assert repository.get(paper.id).body is None
+            finally:
+                bridge.result.set_result(closed)
+            pending.result(3)
+        assert (data['workflow_id'], data['task_id']) in bridge.cancels
+        assert task.future.result(3).status == 'cancelled'
+        assert not host.active and not host.browser_owner_ids
+        assert [action for action, _ in bridge.calls] == ['stream_paper_body', 'extract_paper_pdf_clues']
+        with PaperRepository.open(workspace) as repository:
+            saved = repository.get(paper.id)
+            assert saved.metadata == paper.metadata and saved.collection == paper.collection and saved.body is None
+        if change is not None:
+            replacement = workspace if operation == 'reset' else tmp_path / 'other-workspace'
+            if operation == 'reset':
+                workspace.rename(tmp_path / 'reset-workspace')
+            else:
+                text = host.config_path.read_text()
+                host.config_path.write_text(text.replace('output_dir: workspace', 'output_dir: other-workspace'))
+            replacement.mkdir()
+            with PaperRepository.create(replacement) as repository:
+                new_workspace_id = repository.workspace_id
+            host.publish_configuration(host.read_configuration())
+            host.finish_change(change)
+            assert host.current().workspace_id == new_workspace_id != task.registry.workspace_id
+            with pytest.raises(StaleWriteError, match='Workspace'):
+                submit_body_download(host, paper, candidates=(candidate,))
+    finally:
+        if hasattr(bridge, 'result') and not bridge.result.done():
+            bridge.result.set_result(closed)
+        if host._change is not None:
+            host.finish_change(host._change)
+        host.shutdown()
+        if operation == 'unconfirmed' and task.cleanup_failed:
+            with pytest.raises(RuntimeError, match='could not be settled'):
+                host.join()
+        else:
+            host.join()
 
 
 @pytest.mark.parametrize('code',['content_access_blocked','site_restricted'])
@@ -1111,11 +1225,15 @@ def test_final_database_failure_cleans_output_without_fallback_or_success(tmp_pa
 
 def test_mutually_exclusive_reservations_and_submission_failure_settle_attempt(tmp_path,monkeypatch):
     from allfold.application.body_downloads import submit_body_download
+    from allfold.application.collection_runtime import BranchSpec
     host,workspace,paper,bridge,candidate=application_host(tmp_path)
     try:
-        registry=host.current();other=registry.reserve(paper.id)
-        with pytest.raises(Exception,match='owns'):submit_body_download(host,paper,candidates=(candidate,))
-        registry.release(other)
+        registry = host.current()
+        collecting = registry.admit(direct_ids=ExternalIds(doi='10.5555/body'), metadata=paper.metadata,
+            branches=(BranchSpec('document', lambda _: None),))
+        with pytest.raises(InvalidPaperState, match='owns'):
+            submit_body_download(host, paper, candidates=(candidate,))
+        paper = registry.register(collecting).future.result(3)
         with monkeypatch.context() as patch:
             patch.setattr(registry._scheduler,'submit',lambda *a,**k: (_ for _ in ()).throw(RuntimeError('controlled submit failure')))
             with pytest.raises(RuntimeError):submit_body_download(host,paper,candidates=(candidate,))
@@ -1131,7 +1249,7 @@ def test_existing_body_requires_no_new_access_capture_or_native_connection(tmp_p
     host,workspace,paper,bridge,candidate=application_host(tmp_path)
     try:
         with PaperRepository.open(workspace) as repo:
-            saved=repo.complete_body(paper.token,BodyReference(relative_path='Documents/fixture.pdf'))
+            saved=seed_body(repo, paper.token, 'Documents/fixture.pdf')
         bridge.connected=False
         result=submit_body_download(host,saved,candidates=(candidate,),service_id='no-longer-present')
         assert result.status=='completed' and result.paper.body==saved.body and bridge.calls==[]
@@ -1193,7 +1311,7 @@ def test_admission_binds_candidates_before_concurrent_registration(tmp_path,monk
     from threading import Barrier,Event
     from dataclasses import replace
     host,workspace,paper,bridge,candidate=application_host(tmp_path)
-    registry=host.current();original=registry.reserve
+    registry=host.current();original=registry.reserve_body_download
     both,created,reused=Barrier(2),Event(),Event()
     second=replace(candidate,url='https://publisher.example.org/SECOND')
     def reserve(*args,**kwargs):
@@ -1204,7 +1322,7 @@ def test_admission_binds_candidates_before_concurrent_registration(tmp_path,monk
         task=original(*args,**kwargs);reused.set();return task
     try:
         with monkeypatch.context() as patch,ThreadPoolExecutor(2) as pool:
-            patch.setattr(registry,'reserve',reserve)
+            patch.setattr(registry,'reserve_body_download',reserve)
             first=pool.submit(submit_body_download,host,paper,candidates=(candidate,))
             other=pool.submit(submit_body_download,host,paper,candidates=(second,))
             task=first.result(3);assert other.result(3) is task
@@ -1223,7 +1341,7 @@ def test_old_candidate_cannot_borrow_a_primary_identity_changed_by_new_run(tmp_p
     try:
         with PaperRepository.open(workspace) as repo:
             paper=make_paper(repo,'10.5555/unused')
-            paper=repo.create_or_match(repo.workspace_id,direct_ids=ExternalIds(pmid='456'),metadata=PaperMetadata(title='PubMed')).paper
+            paper = seed_uncollected_paper(repo, workspace, direct_ids=ExternalIds(pmid='456'), metadata=PaperMetadata(title='PubMed'))
         target=PdfTarget(str(paper.id),direct_identities=tuple((i.namespace,i.value) for i in paper.identities))
         from allfold.pdf_rules import PdfCandidate
         candidate=PdfCandidate(target,'P1','GENERIC','generic','https://publisher.example.org/old-target')

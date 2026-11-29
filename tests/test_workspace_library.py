@@ -1,9 +1,10 @@
 import pytest
 
-from allfold.application.workspace import load_workspace
+from allfold.application.workspace import PaperStatus, load_workspace
 from allfold.persistence.paper_repository import PaperRepository
-from allfold.persistence.library_models import PaperMetadata, BodyReference
+from allfold.persistence.library_models import PaperMetadata
 from allfold.models import ExternalIds
+from library_helpers import seed_body, seed_paper
 
 
 def test_workspace_reads_only_sqlite_and_keeps_identity_only_body(tmp_path):
@@ -12,17 +13,16 @@ def test_workspace_reads_only_sqlite_and_keeps_identity_only_body(tmp_path):
     assert not workspace.exists()
     workspace.mkdir()
     with PaperRepository.create(workspace) as repository:
-        paper = repository.create_or_match(repository.workspace_id, direct_ids=ExternalIds(doi='10.5555/paper'),
-            metadata=PaperMetadata(title='A real paper', abstract='Saved')).paper
-        paper = repository.complete_body(paper.token, BodyReference(relative_path='Documents/retained.pdf'))
+        paper = seed_paper(repository, direct_ids=ExternalIds(doi='10.5555/paper'),
+            metadata=PaperMetadata(title='A real paper', abstract='Saved'))
+        paper = seed_body(repository, paper.token, 'Documents/retained.pdf')
         paper = repository.exclude(paper.token)
         paper = repository.clear_metadata(paper.token)
         repository.unexclude(paper.token)
     snapshot = load_workspace(workspace)
     assert snapshot.initialized
-    assert not snapshot.inbox
-    assert len(snapshot.downloaded) == 1
-    projected = snapshot.downloaded[0]
+    projected, = snapshot.papers
+    assert projected.status == PaperStatus.DOWNLOADED
     assert projected.paper_id == paper.id
     assert projected.title is None and not projected.metadata_present
     assert projected.identity_label == 'doi:10.5555/paper'
@@ -215,13 +215,13 @@ def test_batch_paper_read_is_bounded_and_distinguishes_hidden_and_missing(tmp_pa
 
     config, workspace, paper = create_paper(tmp_path)
     with PaperRepository.open(workspace) as repository:
-        hidden = repository.create_or_match(repository.workspace_id, direct_ids=ExternalIds(pmid='47'),
-            metadata=PaperMetadata(title='Hidden')).paper
+        hidden = seed_paper(repository, direct_ids=ExternalIds(pmid='47'),
+            metadata=PaperMetadata(title='Hidden'))
         hidden = repository.exclude(hidden.token)
         hidden = repository.clear_metadata(hidden.token)
         repository.unexclude(hidden.token)
-        unrelated = repository.create_or_match(repository.workspace_id, direct_ids=ExternalIds(pmid='48'),
-            metadata=PaperMetadata(title='Unrelated')).paper
+        unrelated = seed_paper(repository, direct_ids=ExternalIds(pmid='48'),
+            metadata=PaperMetadata(title='Unrelated'))
         saved_revision = repository.revision
 
     app = create_app(config, electron_bridge=OfflineBridge(), diagnostics_root=tmp_path / 'logs')
@@ -302,8 +302,8 @@ def test_batch_rejects_an_observed_database_replaced_with_the_same_uuid(tmp_path
     app = create_app(config, electron_bridge=OfflineBridge(), diagnostics_root=tmp_path / 'logs')
     workspace.mkdir()
     with PaperRepository.create(workspace) as repository:
-        paper = repository.create_or_match(repository.workspace_id, direct_ids=ExternalIds(pmid='49'),
-            metadata=PaperMetadata(title='Observed')).paper
+        paper = seed_paper(repository, direct_ids=ExternalIds(pmid='49'),
+            metadata=PaperMetadata(title='Observed'))
     with TestClient(app, base_url='http://localhost') as client:
         assert app.state.workspace_tasks.peek() is None
         params = {'workspace_id': str(paper.workspace_id), 'paper_id': str(paper.id)}
@@ -528,10 +528,11 @@ def test_workspace_projection_uses_saved_primary_doi_with_multiple_direct_aliase
     workspace = tmp_path / 'workspace'
     workspace.mkdir()
     with PaperRepository.create(workspace) as repository:
-        paper = repository.create_or_match(repository.workspace_id, direct_ids=ExternalIds(doi='10.5555/zzz'),
+        paper = seed_paper(repository, direct_ids=ExternalIds(doi='10.5555/zzz'),
             additional_identities=(DirectIdentity('doi', '10.5555/aaa'),),
-            metadata=PaperMetadata(title='Article', publication_type='journal')).paper
-    projected, = load_workspace(workspace).inbox
+            metadata=PaperMetadata(title='Article', publication_type='journal'))
+    projected, = load_workspace(workspace).papers
+    assert projected.status == PaperStatus.CANDIDATE
     assert projected.paper_id == paper.id and projected.external_ids.doi == '10.5555/zzz'
     assert projected.identity_label == 'doi:10.5555/zzz'
     payload = paper_payload(projected, PaperTaskState(), workspace_open=False, retry_reason='workspace-maintenance',
@@ -564,7 +565,7 @@ def test_saved_preprint_proof_reopens_without_queries_and_old_routes_are_unmatch
     body.parent.mkdir()
     body.write_bytes(b'%PDF-isolated-saved-body')
     with PaperRepository.open(workspace) as repository:
-        paper = repository.complete_body(paper.token, BodyReference(relative_path='Documents/saved.pdf'))
+        paper = seed_body(repository, paper.token, 'Documents/saved.pdf')
     monkeypatch.setattr('allfold.providers.provider_http.create_http_client',
         lambda **_: pytest.fail('Reading saved evidence dispatched a Provider request'))
     for _ in range(2):

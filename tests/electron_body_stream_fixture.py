@@ -17,6 +17,7 @@ from allfold.models import ExternalIds
 from allfold.pdf_rules import PdfTarget, PdfCandidate
 from allfold.persistence.paper_repository import PaperRepository, PaperMetadata
 from allfold.persistence.user_state import load_user_state, compare_write_user_state
+from library_helpers import seed_body, seed_paper, seed_uncollected_paper
 from safety_config_helpers import A, current_mapping_document
 
 
@@ -162,13 +163,12 @@ async def main():
         assert retry_task.download_token.attempt == public_task.download_token.attempt + 1
         # Identity-only Trash has an actual legal nested current body, with zero
         # discovery/Session dependency. The fixture shell never opens a real app.
-        from allfold.persistence.paper_repository import BodyReference
         retained = workspace/'Documents'/'retained'/'nested.pdf'
         retained.parent.mkdir(); retained.write_bytes(b'local identity-only body')
         with PaperRepository.open(workspace) as repo:
-            identity_only = repo.create_or_match(repo.workspace_id, direct_ids=ExternalIds(openalex='W778'),
-                metadata=PaperMetadata(title='Local identity-only')).paper
-            identity_only = repo.complete_body(identity_only.token, BodyReference(relative_path='Documents/retained/nested.pdf'))
+            identity_only = seed_paper(repo, direct_ids=ExternalIds(openalex='W778'),
+                metadata=PaperMetadata(title='Local identity-only'))
+            identity_only = seed_body(repo, identity_only.token, 'Documents/retained/nested.pdf')
             identity_only = repo.exclude(identity_only.token)
             identity_only = repo.clear_metadata(identity_only.token)
         identity_request = dict(csrf_token=state['csrf_token'], workspace_id=str(public.workspace_id), body_generation=identity_only.body_generation)
@@ -198,8 +198,8 @@ async def main():
             if path == 'cookie-progress':
                 url += f'?doi=10.5555/body{index}'
             with PaperRepository.open(workspace) as repo:
-                paper = repo.create_or_match(repo.workspace_id, direct_ids=ExternalIds(doi=f'10.5555/body{index}'),
-                    metadata=PaperMetadata(title='Same title')).paper
+                paper = seed_uncollected_paper(repo, workspace, direct_ids=ExternalIds(doi=f'10.5555/body{index}'),
+                    metadata=PaperMetadata(title='Same title'))
             target = PdfTarget(str(paper.id), doi=f'10.5555/body{index}', article_url=article, direct_identities=tuple((i.namespace,i.value) for i in paper.identities))
             referer = secure_origin+'/article' if path.startswith('protected-cdn') else origin+'/article'
             if path=='cross-referer':
@@ -222,7 +222,8 @@ async def main():
                     await asyncio.sleep(.001)
                 assert any(item.stat().st_size>0 for item in parts) and not task.future.done()
                 before = (await client.get('/api/ui-next/workspace')).json()
-                assert 'Downloaded' not in str(before.get('downloaded',[]))
+                in_flight = next(item for item in before['papers'] if item['id'] == str(paper.id))
+                assert in_flight['status'] == 'candidate' and not in_flight['body_present']
                 duplicate = await asyncio.to_thread(submit_body_download, host, paper, candidates=(candidate,), service_id=service.id)
                 assert duplicate is task
                 if path=='redirect?Signature=A%2FB':
@@ -276,7 +277,7 @@ async def main():
         pair=[]
         for index in range(2):
             with PaperRepository.open(workspace) as repo:
-                paper=repo.create_or_match(repo.workspace_id,direct_ids=ExternalIds(doi=f'10.5555/same{index}'),metadata=PaperMetadata(title='Same')).paper
+                paper=seed_paper(repo,direct_ids=ExternalIds(doi=f'10.5555/same{index}'),metadata=PaperMetadata(title='Same'))
             target=PdfTarget(str(paper.id),doi=f'10.5555/same{index}',direct_identities=tuple((i.namespace,i.value) for i in paper.identities))
             candidate=PdfCandidate(target,'P1','GENERIC','generic',origin+'/same',referer=origin+'/article')
             received=threading.Event()
@@ -311,9 +312,9 @@ async def main():
                 candidates=(PdfCandidateFact(stage='P5', rule_id='OPENALEX', url=origin+'/fixture-preprint'),)),
         )
         with PaperRepository.open(workspace) as repo:
-            licensed = repo.create_or_match(repo.workspace_id, direct_ids=ExternalIds(doi=doi),
+            licensed = seed_paper(repo, direct_ids=ExternalIds(doi=doi),
                 metadata=PaperMetadata(title='Licensed fixture', journal='Biometrics', publication_type='journal',
-                    journal_issns=(A,), discovery_facts=ebsco_facts)).paper
+                    journal_issns=(A,), discovery_facts=ebsco_facts))
         state = (await client.get('/api/ui-next/workspace')).json()
         licensed_projection = next(paper for paper in state['papers'] if paper['id'] == str(licensed.id))
         accepted = await client.post(f'/api/papers/{licensed.id}/body/download', json=dict(
@@ -331,7 +332,7 @@ async def main():
         print(json.dumps({'type':'fixture_ebsco','status':'completed','paper':str(licensed.id)}),flush=True)
 
         with PaperRepository.open(workspace) as repo:
-            paper=repo.create_or_match(repo.workspace_id,direct_ids=ExternalIds(doi='10.5555/shutdown'),metadata=PaperMetadata(title='Shutdown')).paper
+            paper=seed_paper(repo,direct_ids=ExternalIds(doi='10.5555/shutdown'),metadata=PaperMetadata(title='Shutdown'))
         target=PdfTarget(str(paper.id),doi='10.5555/shutdown',direct_identities=tuple((i.namespace,i.value) for i in paper.identities))
         candidate=PdfCandidate(target,'P1','GENERIC','generic',origin+'/shutdown',referer=origin+'/article')
         received=threading.Event()

@@ -19,6 +19,7 @@ from allfold.persistence.body_files import ManagedBodyFiles
 from allfold.persistence.user_state import load_user_state, compare_write_user_state
 from allfold.application.browser_services import BrowserServiceSnapshot
 from safety_config_helpers import current_mapping_document
+from library_helpers import seed_uncollected_paper
 
 
 def trace_native_adoption(owner, name):
@@ -131,9 +132,9 @@ async def main():
                     observed_at=datetime.now(timezone.utc), target_openalex=identity,
                     candidates=(PdfCandidateFact(stage='P5', rule_id='OPENALEX', url=fallback_url),)),)
             with PaperRepository.open(workspace) as repo:
-                paper = repo.create_or_match(repo.workspace_id, direct_ids=ExternalIds(openalex=identity),
+                paper = seed_uncollected_paper(repo, workspace, direct_ids=ExternalIds(openalex=identity),
                     metadata=PaperMetadata(title='Public original body', publication_type='journal', journal='Biometrics',
-                        journal_issns=('0006-341X',), discovery_facts=facts)).paper
+                        journal_issns=('0006-341X',), discovery_facts=facts))
             state = (await client.get('/api/ui-next/workspace')).json()
             projected = paper_projection(state, paper.id)
             assert projected['download']['available'], kind

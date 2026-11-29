@@ -206,16 +206,22 @@ attempt handling and stop-before-drain behavior. The rendered fixtures cover
 independent current and saved Run results, captured command qualifications,
 Retry admission errors and incremental Paper updates during field changes.
 
-ARC04 changes use `tests/test_business_state.py`, `tests/test_web_app.py` and
+Subscription checks use `tests/test_business_state.py`, `tests/test_web_app.py` and
 `electron/tests/business-state.test.cjs` with controlled transports. They cover
 bootstrap without a Workspace or native bridge, origin and frame validation,
 slow or failed subscribers, overlapping reads, reconnect and old contexts.
 Run, Login, Cover, History and Paper background status use subscriptions.
-Display clocks and connection retry do not read Workspace. ARC05 coverage
-includes post-COMMIT delivery, failed writes, bounded ID queries, out-of-order
-projections, repeat invalidation during a read, and the isolated rendered
-Workspace fixtures. Run the Paper, Workspace and subscription checks together
-when changing this handoff.
+Display clocks and connection retry do not read Workspace. Paper update checks
+include post-COMMIT delivery, failed writes, bounded ID queries, out-of-order
+projections, and repeat invalidation during a read. Run the Paper, Workspace
+and subscription checks together when changing this handoff.
+
+Download's captured target, Provider scope and cleanup are exercised through
+the public Download service with controlled transports and native operations.
+Workspace runtime and Download tests use controlled clocks for scheduler queue
+and execution budgets. Electron BrowserRuntime, Session and WoS tests cover
+page-grant rechecks, the Cover cooldown and response deadline, and confirmed
+export followed by real resource settlement in the fixture.
 
 ### GitHub Actions scope
 

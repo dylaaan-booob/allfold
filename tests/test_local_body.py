@@ -13,9 +13,10 @@ import pytest
 
 from fastapi.testclient import TestClient
 
-from allfold.persistence.paper_repository import BodyReference, PaperRepository
+from allfold.persistence.paper_repository import PaperRepository
 from allfold.web.app import create_app
 from library_application_helpers import retry_qualification, create_paper, read_paper
+from library_helpers import seed_body
 
 
 class LocalBridge:
@@ -44,7 +45,7 @@ def saved_body(tmp_path, *, trash=False, identity_only=False):
     path.parent.mkdir(parents=True)
     path.write_bytes(b'normal transfer bytes')
     with PaperRepository.open(workspace) as repository:
-        paper = repository.complete_body(paper.token, BodyReference(relative_path='Documents/nested/retained.pdf'))
+        paper = seed_body(repository, paper.token, 'Documents/nested/retained.pdf')
         if trash or identity_only:
             paper = repository.exclude(paper.token)
         if identity_only:
@@ -488,8 +489,8 @@ def test_old_missing_native_result_cannot_clear_a_new_body(tmp_path):
         path.unlink()
         path.write_bytes(b'new current body')
         with PaperRepository.open(workspace) as repository:
-            cleared = repository.clear_body(paper.token)
-            replacement = repository.complete_body(cleared.token, BodyReference(relative_path=paper.body.relative_path))
+            cleared = repository.clear_current_body(paper.token, paper.body)
+            replacement = seed_body(repository, cleared.token, paper.body.relative_path)
         bridge.future.set_result(dict(outcome='missing', resource_closed=True))
         assert pending.result(3).status_code == 409
         assert read_paper(workspace, paper.id) == replacement and path.read_bytes() == b'new current body'

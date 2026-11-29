@@ -16,9 +16,7 @@ function queueArchivePreference() {
 }
 const arrayShown=()=>window.workspaceNavigation.current()==='workspace' && $('selected-view').dataset.workspaceLayout==='array';
 const layoutHost=window.allfoldLayout.create({root:$('kept-view'),workspace:'workspace',minContentWidth:window.allfoldLayoutModel.minOperationalSize.array});
-const workflowBusy=()=>false;
-const navigationBusy=()=>false;
-const switchBusy=()=>!initialized || !bridge.available() || bridge.busy() || navigationBusy() || $('run-view').open;
+const switchBusy=()=>!initialized || !bridge.available() || bridge.busy() || $('run-view').open;
 const currentIds=()=>bridge.ids(status,ui.filter);
 const journals=()=>status==='candidates'?bridge.candidateJournals():[];
 function indexRow(id,hasCount) {
@@ -199,7 +197,7 @@ function openPaper(id) {
   render();$('view-paper-title').focus({preventScroll:true});return true;
 }
 window.workspaceArray={
-  workflowBusy,navigationBusy,openPaper,
+  openPaper,
   followClassification(next,id,filter){
     if(!Object.hasOwn(states,next))return;
     saveScroll();const previous=ui;

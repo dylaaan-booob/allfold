@@ -1,7 +1,7 @@
 # Workspace collection runtime
 
 `WorkspaceTaskHost.current()` binds one verified Workspace lifecycle. Its registry
-owns collection attempts and discovery/body reservations independently of a
+owns collection attempts and body reservations independently of a
 foreground Run. Source Run IDs are diagnostic labels and never cancellation owners.
 
 ## Foreground admission
@@ -123,7 +123,7 @@ durable collection terminal.
 
 ## Queueing and execution deadlines
 
-Collection, public Download and internal read-only PDF discovery default to
+Collection and public Download default to
 `caller_deadline=None`. An upstream absolute deadline stays fixed through queueing
 and execution. If a caller has a whole-operation requirement of `T` seconds, it
 passes the time of admission plus `T` on the process's monotonic clock. Ordinary
@@ -154,11 +154,10 @@ describe their own start points.
 
 ## Reservations and maintenance
 
-Read-only PDF discovery uses `download` reservations; public Download uses `body`.
-Both exclude competing collection admission on that Paper. A duplicate public
-Download reuses its current owner. A standalone discovery submission refuses an
-occupied reservation and leaves its deadlines intact. A Run match during body
-work returns the saved Paper without registering a new collection intent.
+Public Download owns one body reservation that excludes competing Collection
+admission on that Paper. A duplicate public Download reuses its current owner
+and deadlines. A Run match during body work returns the saved Paper without
+registering a new Collection intent.
 
 Reject and whole-Workspace maintenance revoke the complete original Paper task
 and its exact reservation before signalling outside write locks. Service and fixed
@@ -219,14 +218,15 @@ when it opens and closes.
 
 ## Independent body and local-file work
 
-`body` reservations own public Download on the same host, Paper gate
+Body reservations own public Download on the same host, Paper gate
 and execution scheduler. A queued attempt is persisted before dispatch and remains
 visible through lazy discovery, stream/writer, publication, completion and actual
 cleanup. Repeated clicks reuse the original task/attempt and any established
 deadline. A queued Download exposes no execution deadline. Durable
-collection intent and actual unsettled resources block a second writer. Read-only
-`download` discovery retains its separate consumers, without nested admission. A Run match reuses the UUID/current facts without new
-collection intent; no foreground Run slot or reader selection owns the body.
+collection intent and actual unsettled resources block a second writer. The PDF
+Discovery Core runs under the accepted Download reservation. A Run match reuses
+the UUID/current facts without new Collection intent. Download owns the body
+independently of the foreground Run slot or Reader selection.
 
 New-download qualification omits abstract generation but retains original
 metadata/operation/body generations, observed attempt, reliable identity closure,

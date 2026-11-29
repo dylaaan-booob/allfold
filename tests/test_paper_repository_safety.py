@@ -3,6 +3,7 @@
 import os
 import sqlite3
 import time
+from uuid import uuid4
 
 import pytest
 
@@ -11,7 +12,8 @@ from allfold.persistence.library_database import (
     DATABASE_NAME, SCHEMA_VERSION, LibraryBusyError, LibraryCorruptError, LibraryError,
     LibraryExistsError, LibraryMissingError, UnsafeLibraryPath, UnsupportedLibrarySchema,
 )
-from allfold.persistence.paper_repository import BodyReference, MetadataDelta, PaperMetadata, PaperRepository
+from allfold.persistence.paper_repository import MetadataDelta, PaperMetadata, PaperRepository
+from library_helpers import seed_paper
 
 
 def test_missing_and_explicit_creation_never_touch_other_state(tmp_path):
@@ -134,11 +136,14 @@ def test_invalid_body_reference_does_not_write_or_touch_files(tmp_path, relative
     outside = tmp_path / "outside.pdf"
     outside.write_bytes(b"existing PDF")
     with PaperRepository.create(tmp_path) as library:
-        paper = library.create_or_match(library.workspace_id, direct_ids=ExternalIds(pmid="123"),
-                                        metadata=PaperMetadata(title="Article")).paper
-        with pytest.raises(ValueError):
-            library.complete_body(paper.token, {"relative_path": relative_path})
-        assert library.get(paper.id) == paper
+        paper = seed_paper(library, direct_ids=ExternalIds(pmid="123"), metadata=PaperMetadata(title="Article"))
+        token = library.begin_download(paper.token, lifecycle_id=uuid4())
+        queued = library.get(paper.id)
+        output = dict(temporary="Documents/.isolated.pdf", target=relative_path,
+            workspace=(0, 0), documents=(0, 0), staging=(0, 0), disposal=(0, 0))
+        with pytest.raises(ValueError, match="managed Documents/ relative path"):
+            library.record_download_output(token, output)
+        assert library.get(paper.id) == queued
     assert outside.read_bytes() == b"existing PDF"
 
 
@@ -146,19 +151,20 @@ def test_sql_failure_rolls_back_new_core_identities_and_field_changes(tmp_path):
     path = tmp_path / DATABASE_NAME
     commits = []
     with PaperRepository.create(tmp_path, on_paper_commit=commits.append) as library:
-        paper = library.create_or_match(library.workspace_id, direct_ids=ExternalIds(pmid="123"),
-                                        metadata=PaperMetadata(title="Article")).paper
+        admission = library.admit_collection(library.workspace_id, lifecycle_id=uuid4(), branches=("api",),
+            direct_ids=ExternalIds(pmid="123"), metadata=PaperMetadata(title="Article"))
+        paper, token = admission.paper, admission.token
         with sqlite3.connect(path) as injector:
             injector.execute("""CREATE TRIGGER fail_new_metadata BEFORE INSERT ON paper_metadata
                 BEGIN SELECT RAISE(ABORT, 'injected insert failure'); END""")
             injector.execute("""CREATE TRIGGER fail_changed_metadata BEFORE UPDATE ON paper_metadata
                 BEGIN SELECT RAISE(ABORT, 'injected update failure'); END""")
         with pytest.raises(LibraryError, match="injected insert failure"):
-            library.create_or_match(library.workspace_id, direct_ids=ExternalIds(wos="WOS:456"),
-                                    metadata=PaperMetadata(title="Must roll back"))
+            library.admit_collection(library.workspace_id, lifecycle_id=uuid4(), branches=(),
+                direct_ids=ExternalIds(wos="WOS:456"), metadata=PaperMetadata(title="Must roll back"))
         with pytest.raises(LibraryError, match="injected update failure"):
-            library.merge_metadata(paper.token, MetadataDelta(abstract="Must roll back"),
-                                   direct_ids=ExternalIds(pmcid="PMC789"))
+            library.commit_collection_branch(token, "api", sequence=1,
+                delta=MetadataDelta(abstract="Must roll back"), direct_ids=ExternalIds(pmcid="PMC789"))
         assert [event.paper_ids for event in commits] == [{paper.id}]
         assert library.list_papers() == (paper,)
         assert library.match(ExternalIds(wos="WOS:456")) is None
@@ -168,7 +174,10 @@ def test_sql_failure_rolls_back_new_core_identities_and_field_changes(tmp_path):
             injector.execute("DROP TRIGGER fail_changed_metadata")
     with PaperRepository.open(tmp_path) as reopened:
         assert reopened.get(paper.id) == paper
-        assert reopened.merge_metadata(paper.token, MetadataDelta(abstract="After rollback")).metadata.abstract == "After rollback"
+        saved = reopened.commit_collection_branch(token, "api", sequence=1,
+            delta=MetadataDelta(abstract="After rollback"), outcome="completed")
+        assert saved.metadata.abstract == "After rollback"
+        assert reopened.finish_collection(token).collection_status == "completed"
 
 
 def test_commit_failure_does_not_publish_and_next_commit_remains_usable(tmp_path):
@@ -178,22 +187,20 @@ def test_commit_failure_does_not_publish_and_next_commit_remains_usable(tmp_path
             reader.execute("BEGIN")
             assert not reader.execute("SELECT paper_id FROM paper_core").fetchall()
             with pytest.raises(LibraryBusyError):
-                library.create_or_match(library.workspace_id, direct_ids=ExternalIds(pmid="123"),
-                                        metadata=PaperMetadata(title="Commit blocked"))
+                library.admit_collection(library.workspace_id, lifecycle_id=uuid4(), branches=(),
+                    direct_ids=ExternalIds(pmid="123"), metadata=PaperMetadata(title="Commit blocked"))
             assert not commits
             reader.rollback()
         assert library.list_papers() == ()
-        paper = library.create_or_match(library.workspace_id, direct_ids=ExternalIds(pmid="123"),
-                                        metadata=PaperMetadata(title="Committed")).paper
+        paper = library.admit_collection(library.workspace_id, lifecycle_id=uuid4(), branches=(),
+            direct_ids=ExternalIds(pmid="123"), metadata=PaperMetadata(title="Committed")).paper
         assert [event.paper_ids for event in commits] == [{paper.id}]
 
 
 def test_schema_enforces_identity_uniqueness_and_foreign_keys(tmp_path):
     with PaperRepository.create(tmp_path) as library:
-        first = library.create_or_match(library.workspace_id, direct_ids=ExternalIds(pmid="123"),
-                                        metadata=PaperMetadata(title="First")).paper
-        second = library.create_or_match(library.workspace_id, direct_ids=ExternalIds(pmid="456"),
-                                         metadata=PaperMetadata(title="Second")).paper
+        first = seed_paper(library, direct_ids=ExternalIds(pmid="123"), metadata=PaperMetadata(title="First"))
+        second = seed_paper(library, direct_ids=ExternalIds(pmid="456"), metadata=PaperMetadata(title="Second"))
         with sqlite3.connect(tmp_path / DATABASE_NAME) as connection:
             connection.execute("PRAGMA foreign_keys = ON")
             with pytest.raises(sqlite3.IntegrityError):
@@ -211,13 +218,13 @@ def test_busy_wait_is_bounded_and_connection_remains_usable(tmp_path):
             blocker.execute("BEGIN IMMEDIATE")
             started = time.monotonic()
             with pytest.raises(LibraryBusyError):
-                library.create_or_match(library.workspace_id, direct_ids=ExternalIds(pmid="123"),
-                                        metadata=PaperMetadata(title="Wait is bounded"))
+                library.admit_collection(library.workspace_id, lifecycle_id=uuid4(), branches=(),
+                    direct_ids=ExternalIds(pmid="123"), metadata=PaperMetadata(title="Wait is bounded"))
             assert time.monotonic() - started < 2
             blocker.rollback()
         assert library.list_papers() == ()
-        assert library.create_or_match(library.workspace_id, direct_ids=ExternalIds(pmid="123"),
-                                       metadata=PaperMetadata(title="After busy")).created
+        assert library.admit_collection(library.workspace_id, lifecycle_id=uuid4(), branches=(),
+            direct_ids=ExternalIds(pmid="123"), metadata=PaperMetadata(title="After busy")).created
     with pytest.raises(LibraryError, match="closed"):
         library.list_papers()
     library.close()
@@ -237,8 +244,8 @@ def test_replaced_open_database_is_rejected(tmp_path):
 
 def test_open_and_reads_do_not_wait_for_another_connection_reserved_write_lock(tmp_path):
     with PaperRepository.create(tmp_path) as library:
-        paper = library.create_or_match(library.workspace_id, direct_ids=ExternalIds(pmid="123"),
-            metadata=PaperMetadata(title="Available while writer is reserved")).paper
+        paper = seed_paper(library, direct_ids=ExternalIds(pmid="123"),
+            metadata=PaperMetadata(title="Available while writer is reserved"))
     with sqlite3.connect(tmp_path / DATABASE_NAME) as blocker:
         blocker.execute("BEGIN IMMEDIATE")
         with PaperRepository.open(tmp_path, expected_workspace_id=paper.workspace_id, timeout=0) as reader:

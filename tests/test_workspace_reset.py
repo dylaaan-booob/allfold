@@ -18,6 +18,7 @@ from allfold.models import ExternalIds
 from allfold.persistence.paper_repository import PaperRepository
 from allfold.persistence.library_models import PaperMetadata
 from allfold.web.app import create_app
+from library_helpers import seed_paper
 
 
 @pytest.fixture
@@ -33,8 +34,8 @@ def dedicated(tmp_path: Path):
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     with PaperRepository.create(workspace) as repository:
-        paper = repository.create_or_match(repository.workspace_id, direct_ids=ExternalIds(doi='10.5555/synthetic'),
-            metadata=PaperMetadata(title='Synthetic Research', abstract='Abstract')).paper
+        paper = seed_paper(repository, direct_ids=ExternalIds(doi='10.5555/synthetic'),
+            metadata=PaperMetadata(title='Synthetic Research', abstract='Abstract'))
         repository.exclude(paper.token)
     (workspace / ".obsidian").mkdir()
     (workspace / ".obsidian" / "app.json").write_text('{"personal":true}', encoding="utf-8")

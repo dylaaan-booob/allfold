@@ -106,11 +106,12 @@ cover assets and bounded History remain in their existing stores. The renderer
 refreshes a Journal cover locally and coalesces full Workspace sync for context
 and structural changes. The Paper Store holds one canonical display record per
 Workspace Paper, with derived membership and presentation indexes. It receives
-complete snapshots, bounded ID reads and command projections through the same
-version checks. A queued ID can be invalidated again during its read. Reconnect
-or overflow coordinates a full sync once, while ordinary progress, field changes
-and Run discoveries use the affected IDs. See [HTTP and WebSocket](http.md) and
-[safety](safety.md).
+complete snapshots, bounded ID reads and command projections. Full reads cover
+initialization, explicit Sync, context or structural changes, reconnect and
+overflow. Ordinary progress, field changes and Run discoveries use affected IDs.
+The [Paper HTTP contract](http.md#workspace-paper-reads) defines version checks,
+command receipts and repeated invalidations. The [safety guide](safety.md)
+describes authority and resource boundaries.
 
 ## Browser Service associations
 
@@ -254,8 +255,10 @@ Local YAML owns monitor settings. The private `.allfold/user-data.sqlite` owns J
 identities, explicit primary identity, metadata, exclusions and one optional body
 association at `Workspace/papers.sqlite`. HTTP handlers and workers open separate
 thread-confined connections. Read-only uninitialized views create nothing; Run
-performs explicit initialization. Paper storage supports only its current schema; corruption and
-unknown schemas fail without replacement. Current-attempt, branch and body-output facts are bounded. Schema v5 transactionally advances exactly valid v4 and the supported v3 entry path, preserving current content and unknown historical body provenance; retired/unknown formats and Markdown shadow/fallback remain refused.
+performs explicit initialization. Current-attempt, branch and body-output facts
+are bounded. Writes use schema v5 and transactionally advance valid v4 and
+supported v3 libraries, preserving content and unknown historical body
+provenance. Corrupt, retired and unknown formats fail without replacement.
 
 The library revision identifies a durable snapshot. Paper revisions order durable
 content for the same ID, and process-local observation order tracks the live

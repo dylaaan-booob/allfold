@@ -77,17 +77,14 @@ and connection safety. These helpers are not alternate application writers.
 | `create`, `open`, `close`, `validate` | Explicit lifecycle; optional expected Workspace UUID on open; `validate` requests full diagnostics |
 | `get(paper_id)`, `list_papers()` | Immutable `PaperRecord` projections, including excluded and cleared records |
 | `match(direct_ids, additional_identities=...)` | Match saved direct identities; different owners raise `IdentityConflict` |
-| `create_or_match(workspace_id, direct_ids=..., metadata=...)` | `CreationResult(paper, created)`; a new full record requires title and reliable direct identity. Matches return the existing record unchanged in every state |
-| `merge_metadata(token, delta, direct_ids=...)` | Merge eligible automatic dates, Preprint/source/discovery facts and the first valid abstract; optionally add verified direct identities in the same transaction |
+| `snapshot()`, `snapshot_many(paper_ids)` | Read a coherent library revision and the complete or requested set of saved records |
 | `edit_metadata(token, changes)` | Apply only named local fields to the latest payload; no whole-record snapshot save |
 | `exclude(token)` | Mark excluded and revoke prior operation authority |
 | `restore(token)` | Restore a full record, advancing authority; old tokens stay invalid |
 | `clear_metadata(token)` | Only in the recycle bin; delete the payload and advance metadata/operation generations |
 | `unexclude(token)` | Release only a cleared identity placeholder; content remains absent |
-| `rebuild_from_run(token, direct_ids=..., metadata=...)` | Only a cleared, unexcluded placeholder accepts a new caller-verified Run result directly identifying it; retain UUID and establish new generations |
-| `complete_body(token, body)` | Logical fixture seeding only; preserves existing body, grants no file authority |
 | `begin_download`, `require_download`, `record_download_output`, `complete_download`, `finish_download`, `interrupt_downloads` | Captured current attempt, owned output, unique final body/terminal transaction and no-replay interruption; see [body lifecycle](body-downloads.md) |
-| `clear_body(token)` | Database association clearing only; also allowed when excluded or without metadata, but never authorizes or performs physical deletion |
+| `clear_current_body(token, body, require_excluded=...)` | Clear the exact current association under the captured token, with Trash qualification for a destructive action; the application verifies the file operation separately |
 | `admit_collection(workspace_id, lifecycle_id=..., branches=..., direct_ids=..., metadata=...)` | Atomically create/match and establish queued authority; rebuild additionally requires original `expected_token` and `allow_rebuild=True`; return `CollectionAdmission(paper, token, admitted, created)` |
 | `require_collection(token)`, `mark_collection_running(token)` | Recheck captured attempt/lifecycle and uncancelled execution authority; optionally mark dispatch |
 | `commit_collection_branch(token, branch, sequence=..., delta=..., outcome=..., reason=..., direct_ids=...)` | Atomically merge an increment and its branch fact; duplicate/older sequences never reapply content |
@@ -129,7 +126,7 @@ attempt after Reject/Restore, without renewing execution authority. These cannot
 write content or touch a later attempt/lifetime. Successful facts and committed
 fields survive failure, cancellation and explicit retry. Metadata clearing and
 body completion reject active collection in their own transaction. The application
-also serializes discovery/body occupation and admission under one Paper gate.
+also serializes body reservations and Collection admission under one Paper gate.
 
 `open()` never interrupts tasks. The Workspace lifecycle owner explicitly calls
 `interrupt_collections` before first admission; ordinary worker/reader connections
@@ -161,8 +158,10 @@ All direct identities remain indexed after exclusion and metadata deletion. The
 new library retains multiple verified values within a namespace across increments.
 The unique key prevents any normalized identity from belonging to two UUIDs.
 Matching/creation, conflict adjudication and identity additions occur under the
-same short write transaction. `create_or_match` never updates a matched full record
-or reconstructs a placeholder; use the guarded increment or rebuild API instead.
+same short write transaction. `admit_collection` preserves a matched full
+record's metadata. Its qualified placeholder rebuild keeps the UUID and
+establishes a new metadata lifetime. Automatic increments are committed by the
+qualified Collection branch.
 
 `PaperMetadata` contains title, bibliography, authors, keywords, sources, notes,
 optional abstract, `ordinary_dates` and separate Preprint results. `MetadataDelta`
@@ -291,9 +290,9 @@ Workspace owns branch resources after foreground completion. Public single-Paper
 retry uses the same eligibility service as its projection and preserves successful
 branch facts; public Download uses one independent body reservation and the same
 lazy discovery core. Local file services do not acquire download/Prepare authority. Application/API fixtures exercise
-production adoption, fields, saved Preprint evidence and recycling; Electron fixtures exercise
-projections, response ordering and the existing layout. None establishes real
-provider, institution, user-library or actual-PDF acceptance.
+production adoption, fields, saved Preprint evidence and recycling. Electron
+fixtures exercise per-Paper projection ordering, snapshot absence checks and
+the existing layout under synthetic data.
 
 A write transaction records each touched Paper once, including first creation.
 After SQLite commits, the owning connection hands those IDs and its captured

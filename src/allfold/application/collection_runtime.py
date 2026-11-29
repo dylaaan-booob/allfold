@@ -24,6 +24,7 @@ from allfold.application.task_authority import NativeAccessBinding, TaskAuthorit
 from allfold.integrations.openalex_credentials import CREDENTIAL_PROVIDERS
 from allfold.persistence.safe_write import ContentChangedError
 from allfold.persistence.library_database import DATABASE_NAME
+from allfold.persistence.library_models import DownloadToken
 from allfold.persistence.paper_repository import (
     CollectionToken, InvalidPaperState, LibraryError, MetadataDelta, PaperRecord, PaperRepository, StaleWriteError,
 )
@@ -164,9 +165,10 @@ class _BranchTask:
 @dataclass(eq=False)
 class PaperReservation:
     registry: object
-    token: object
-    lifecycle_id: UUID
-    kind: str
+    download_token: DownloadToken
+    body_request: object = field(repr=False)
+    authority: object
+    caller_deadline: float | None
     cancel_event: threading.Event = field(default_factory=threading.Event)
     cancel_reason: str | None = field(default=None, init=False)
     workflow_id: str = field(default_factory=lambda: uuid4().hex)
@@ -174,22 +176,14 @@ class PaperReservation:
     released: bool = False
     cleanup_ended: bool = False
     cleanup_failed: bool = False
-    # Public discovery reservations need no Service authority by default.
-    authority: object = field(default_factory=lambda: _LocalAuthority())
-    service_id: str | None = None
-    providers: tuple[str, ...] = ()
-    caller_deadline: float | None = None
     deadline: float | None = field(default=None, init=False)
     deadline_ms: int | None = field(default=None, init=False)
     future: Future = field(default_factory=SettledFuture)
     scheduled: Future | None = None
-    browser_owner: object = None
-    download_token: object = None
-    body_request: object = field(default=None, repr=False)
     output: object = field(default=None, repr=False)
     access_operation: object = field(default=None, repr=False)
     inputs: object = field(default=None, repr=False)
-    browser_started: bool = False
+    browser_started: bool = True
 
     def guard(self):
         """Verify this exact reservation without capturing a replacement token."""
@@ -197,11 +191,15 @@ class PaperReservation:
 
     @property
     def paper_id(self):
-        return self.token.paper_id
+        return self.download_token.paper_id
 
     @property
     def workspace_id(self):
-        return self.token.workspace_id
+        return self.download_token.workspace_id
+
+    @property
+    def lifecycle_id(self):
+        return self.download_token.lifecycle_id
 
 
 class _LocalAuthority:
@@ -504,7 +502,7 @@ class WorkspaceRegistry:
     def browser_owner_ids(self):
         with self._gate:
             accesses = tuple(item.access_operation for item in self._reservations.values() if item.access_operation is not None)
-            return frozenset(task.browser_owner.id for task in (*self._branch_tasks(), *self._reservations.values(), *accesses)
+            return frozenset(task.browser_owner.id for task in (*self._branch_tasks(), *accesses)
                              if task.browser_owner is not None)
 
     def _branch_tasks(self):
@@ -738,20 +736,13 @@ class WorkspaceRegistry:
         if isinstance(handle, PaperAccessOperation):
             handle = handle.parent
         paper = repository.get(handle.paper_id)
-        if handle.kind == 'body':
-            direct = getattr(handle.body_request, 'direct', ())
-            if direct and direct != tuple((identity.namespace, identity.value) for identity in paper.identities):
-                raise StaleWriteError('Original Paper identity closure changed')
-            return repository.require_download(handle.download_token)
-        if (paper.token != handle.token
-                or paper.excluded or paper.metadata is None
-                or paper.collection is not None and paper.collection.active):
-            raise StaleWriteError('Captured Paper authority changed')
-        return paper
+        if handle.body_request.direct != tuple((identity.namespace, identity.value) for identity in paper.identities):
+            raise StaleWriteError('Original Paper identity closure changed')
+        return repository.require_download(handle.download_token)
 
     def _ensure_browser_owner(self, handle):
         with self._gate:
-            if isinstance(handle, (_BranchTask, PaperReservation)):
+            if isinstance(handle, _BranchTask):
                 handle.browser_started = True
             self._require_live(handle)
             if handle.browser_owner is not None or self.browser_lock is None:
@@ -803,12 +794,10 @@ class WorkspaceRegistry:
                 if paper and self._local_blocks_collection(paper.id):
                     return paper
                 reservation = self._reservations.get(paper.id) if paper else None
-                if reservation is not None and reservation.kind == 'body':
+                if reservation is not None:
                     # A reliable match that is busy stays that same Paper. No
                     # collection intent may mutate the active body's authority.
                     return paper
-                if reservation is not None:
-                    raise InvalidPaperState('Another operation owns this Paper')
                 admission = repository.admit_collection(self.workspace_id, lifecycle_id=self.lifecycle_id,
                     branches=tuple(branch.name for branch in plan), direct_ids=direct_ids, metadata=metadata,
                     additional_identities=additional_identities, expected_token=expected_token,
@@ -917,7 +906,7 @@ class WorkspaceRegistry:
         """Only the original start request can reuse an occupied Download."""
         with self._gate:
             owner = self._reservations.get(paper.id)
-            if owner is None or owner.kind != 'body':
+            if owner is None:
                 return None
             original = owner.download_token
             if (paper.download is not None and paper.download.token == original
@@ -926,37 +915,21 @@ class WorkspaceRegistry:
                 return owner
             raise StaleWriteError('Captured Download attempt changed')
 
-    def reserve(self, paper_id, *, kind='download', expected_token=None,
-                service_id=None, providers=(), caller_deadline=None, body_request=None, inputs=None,
-                reuse_existing=True):
-        if kind not in {'download', 'body'}:
-            raise ValueError('Unknown Paper reservation kind')
-        if kind == 'body' and body_request is None:
-            raise ValueError('A captured body request is required')
+    def reserve_body_download(self, paper_id, *, expected_token, body_request, caller_deadline=None, inputs=None):
         paper_id = UUID(str(paper_id))
-        providers = tuple(sorted(set(providers)))
-        if not set(providers) <= set(PROVIDERS):
-            raise ValueError('Unknown reservation Provider')
-        # A body attempt binds only Workspace/Paper. Its actual access operations
-        # acquire Service authority separately; collection/read-only rules stay strict.
-        if kind == 'body':
-            service_id = None
+        # The parent binds Workspace/Paper. Each source captures its own access.
         inputs = self._capture_inputs(inputs)
-        authority = (self._authority(service_id, providers, inputs=inputs)
-                     if service_id is not None or providers or kind == 'body' else _LocalAuthority())
+        authority = self._authority(None, (), inputs=inputs)
         caller_deadline = self._caller_deadline(caller_deadline)
         with self._gate:
             self._require_open()
             if inputs is not None:
-                inputs.verify(browser=kind == 'body')
+                inputs.verify(browser=True)
             self._check_admission(authority)
-            existing = self._reservations.get(paper_id)
-            if existing is not None and kind == existing.kind and reuse_existing:
-                if kind == 'download':
-                    return existing
+            if paper_id in self._reservations:
                 with self._repository() as repository:
                     current = repository.get(paper_id)
-                if expected_token is None or current.token.body_identity != expected_token.body_identity:
+                if current.token.body_identity != expected_token.body_identity:
                     raise StaleWriteError('Captured Download lifetime changed')
                 return self.reuse_body_attempt(current, body_request.prior_attempt)
             if self.busy(paper_id):
@@ -966,36 +939,27 @@ class WorkspaceRegistry:
                 paper = repository.get(paper_id)
                 if paper.excluded or paper.metadata is None or paper.collection is not None and paper.collection.active:
                     raise InvalidPaperState('Paper is not eligible while excluded, empty or collecting')
-                if kind == 'body' and paper.body is not None:
+                if paper.body is not None:
                     return paper
-                if expected_token is not None and (paper.token.body_identity != expected_token.body_identity
-                        if kind == 'body' else paper.token != expected_token):
+                if paper.token.body_identity != expected_token.body_identity:
                     raise StaleWriteError('Captured Paper authority changed')
-                download_token = None
-                if kind == 'body':
-                    if paper.primary_identity != body_request.primary:
-                        raise StaleWriteError('Captured primary Paper identity changed')
-                    if (paper.download.token.attempt if paper.download else 0) != body_request.prior_attempt:
-                        raise StaleWriteError('Captured Download attempt changed')
-                    if getattr(body_request, 'direct', ()) != tuple((identity.namespace, identity.value) for identity in paper.identities):
-                        raise StaleWriteError('Captured Paper identity closure changed')
-                    if paper.download is not None and paper.download.output is not None:
-                        from allfold.persistence.body_files import ManagedBodyFiles
-                        try:
-                            with ManagedBodyFiles(self.workspace, paper.id, paper.download.token.attempt,
-                                    expected_workspace=self._identity[0]) as files:
-                                files.cleanup(paper.download.output, associated=True)
-                        except (OSError, ValueError, LibraryError) as error:
-                            self._fault(paper, 'body-file-cleanup', error)
-                    download_token = repository.begin_download(paper.token, lifecycle_id=self.lifecycle_id)
-            reservation = PaperReservation(self, paper.token, self.lifecycle_id, kind)
-            reservation.download_token = download_token
-            reservation.body_request = body_request
-            reservation.inputs = inputs
-            reservation.browser_started = kind == 'body'
-            reservation.authority, reservation.service_id = authority, service_id
-            reservation.providers = providers
-            reservation.caller_deadline = caller_deadline
+                if paper.primary_identity != body_request.primary:
+                    raise StaleWriteError('Captured primary Paper identity changed')
+                if (paper.download.token.attempt if paper.download else 0) != body_request.prior_attempt:
+                    raise StaleWriteError('Captured Download attempt changed')
+                if body_request.direct != tuple((identity.namespace, identity.value) for identity in paper.identities):
+                    raise StaleWriteError('Captured Paper identity closure changed')
+                if paper.download is not None and paper.download.output is not None:
+                    from allfold.persistence.body_files import ManagedBodyFiles
+                    try:
+                        with ManagedBodyFiles(self.workspace, paper.id, paper.download.token.attempt,
+                                expected_workspace=self._identity[0]) as files:
+                            files.cleanup(paper.download.output, associated=True)
+                    except (OSError, ValueError, LibraryError) as error:
+                        self._fault(paper, 'body-file-cleanup', error)
+                download_token = repository.begin_download(paper.token, lifecycle_id=self.lifecycle_id)
+            reservation = PaperReservation(self, download_token,
+                body_request, authority, caller_deadline, inputs=inputs)
             self._reservations[paper_id] = reservation
             self.paper_changed(paper_id)
             return reservation
@@ -1049,7 +1013,7 @@ class WorkspaceRegistry:
 
     def fail_reservation(self, reservation, *, phase, error, unconfirmed=False):
         """Record an auxiliary fault; only unknown native settlement retains work."""
-        if phase not in {'discovery-client-cleanup', 'discovery-native-cleanup', 'discovery-owner-cleanup',
+        if phase not in {'discovery-client-cleanup',
                          'body-native-cleanup', 'body-reader-cleanup', 'body-file-cleanup', 'body-owner-cleanup', 'body-terminal-write'}:
             raise ValueError('Unknown reservation cleanup phase')
         if isinstance(reservation, PaperAccessOperation):
@@ -1441,7 +1405,8 @@ class WorkspaceRegistry:
                 return (all_access and task.service_id is not None or task.service_id in selected
                         or bool(providers.intersection(task.providers))
                         or browser and needs_browser or authentication and auth)
-            targets = [reservation for reservation in self._reservations.values() if affected(reservation)]
+            targets = [reservation for reservation in self._reservations.values()
+                       if browser and reservation.browser_started]
             targets.extend(reservation.access_operation for reservation in self._reservations.values()
                 if reservation not in targets and reservation.access_operation is not None and affected(reservation.access_operation))
             for task in self._tasks.values():

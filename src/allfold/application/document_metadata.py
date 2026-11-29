@@ -239,7 +239,7 @@ def read_document_pdf_clues(context, *, confirmed_article_url=None, reader=None,
                            prepared_record=None, prepared_viewer=None):
     """Read current PDF inputs without emitting or reopening any collection state.
 
-    The caller owns a captured read-only task context with read_paper(),
+    The caller owns the Download access context with read_paper(),
     native_payload(), execute_native() and its normal authority/cleanup lifecycle.
     A reader is a trusted immutable candidate chain, never a webpage-supplied URL.
     """
