@@ -18,15 +18,15 @@ test('late autosave response preserves subsequent input and flush persists its n
   assert.equal(await first,true);assert.equal(autosave.status,'Saved');assert.equal(autosave.dirty,false);
   autosave.dispose();
 });
-test('active-task rejection stays Pending and restored draft survives a new saved revision',async()=>{
+test('a maintenance conflict stays Pending and restored draft survives a new saved revision',async()=>{
   const {createAutosave}=await load(),store=new Map(),storage={getItem:key=>store.get(key)||null,setItem:(key,value)=>store.set(key,value),removeItem:key=>store.delete(key)};
   const first=createAutosave({write:async()=>({saved:false,outcome:'TASK_ACTIVE'}),storage,key:'config-a',delay:100000,retryDelay:100000});
-  first.initialize({base:{revision:'a'},values:{name:'Initial'}});first.edit({name:'After task'});
+  first.initialize({base:{revision:'a'},values:{name:'Initial'}});first.edit({name:'Pending edit'});
   assert.equal(await first.flush(),false);assert.equal(first.status,'Pending');assert.equal(first.dirty,true);first.dispose();
   let restored;
-  const reopened=createAutosave({write:async()=>({saved:true,base:{revision:'c'},values:{name:'After task'}}),storage,key:'config-a',onRestore:values=>{restored=values;},delay:100000});
+  const reopened=createAutosave({write:async()=>({saved:true,base:{revision:'c'},values:{name:'Pending edit'}}),storage,key:'config-a',onRestore:values=>{restored=values;},delay:100000});
   reopened.initialize({base:{revision:'b'},values:{name:'Changed elsewhere'}});
-  assert.equal(restored.name,'After task');assert.equal(reopened.status,'Conflict');assert.equal(await reopened.flush(),false);
+  assert.equal(restored.name,'Pending edit');assert.equal(reopened.status,'Conflict');assert.equal(await reopened.flush(),false);
   reopened.rebase({base:{revision:'b'},values:{name:'Changed elsewhere'}});
   assert.equal(await reopened.flush(),true);assert.equal(store.size,0);reopened.dispose();
 });

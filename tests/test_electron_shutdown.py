@@ -17,8 +17,7 @@ from test_wos import PreparedWoS, wos_run_config
 
 
 @pytest.mark.parametrize('lifecycle', ['native_drain', 'lifespan'])
-@pytest.mark.parametrize('operation', ['credentials'])
-def test_shutdown_receives_native_result_while_settings_operation_owns_admission(tmp_path, lifecycle, operation):
+def test_shutdown_receives_native_result_while_credentials_own_admission(tmp_path, lifecycle):
     class NativeBridge(OfflineBridge):
         connected = True
 
@@ -27,8 +26,13 @@ def test_shutdown_receives_native_result_while_settings_operation_owns_admission
             self.dispatched = threading.Event()
 
         def execute(self, action, data, progress=None, *, verify_recovery=None):
-            self.dispatched.set()
-            return self.result
+            if action == 'cas_credentials' and data.get('authentication_paused'):
+                self.dispatched.set()
+                return self.result
+            assert action in {'cas_credentials', 'pause_authentication', 'resume_authentication'}
+            result = Future()
+            result.set_result({'ok': True})
+            return result
 
     async def scenario():
         config, _, _, _ = current_mapping_document(tmp_path)
@@ -44,10 +48,9 @@ def test_shutdown_receives_native_result_while_settings_operation_owns_admission
         lifespan = application.router.lifespan_context(application)
         await lifespan.__aenter__()
         async with httpx.AsyncClient(transport=transport, base_url='http://localhost') as client:
-            path = '/api/ui-next/settings/credentials' if operation == 'credentials' else '/api/ui-next/zotero'
-            body = {'csrf_token': application.state.csrf_token, 'operation': operation}
-            if operation == 'credentials':
-                body.update(operation='save', username='fixture', password='synthetic-only', expected_revision='missing')
+            path = '/api/ui-next/settings/credentials'
+            body = dict(csrf_token=application.state.csrf_token,
+                operation='save', username='fixture', password='synthetic-only', expected_revision='missing')
             request = asyncio.create_task(client.post(path, json=body))
             assert await asyncio.to_thread(bridge.dispatched.wait, 2)
             native_received = asyncio.Event()

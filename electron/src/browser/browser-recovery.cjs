@@ -78,10 +78,10 @@ class BrowserCooldown {
     for(const [entry,state] of this.origins)if(state.until<=now)this.origins.delete(entry);
     if(until>(this.origins.get(key)?.until ?? now))this.origins.set(key,{until,status});
   }
-  async wait(url,{signal,deadline=Infinity,validate=()=>{},authorize,report,stage='navigation',step,pageId}={}) {
+  async wait(url,{signal,deadline=Infinity,validate=()=>{},report,stage='navigation',step,pageId}={}) {
     const keys=[...new Set([].concat(url).map(origin).filter(Boolean))];
     const limit=deadline;
-    let waited=false,last,authorized=!authorize;
+    let waited=false,last;
     try {
       while(true) {
         checkCanceled(signal);
@@ -95,11 +95,6 @@ class BrowserCooldown {
           else if(!state || state.until<candidate.until)state=candidate;
         }
         if(!state) {
-          if(!authorized) {
-            await authorize(waited);
-            authorized=true;
-            continue;
-          }
           if(waited)reportRecovery(report,'service_cooldown_ended',{...last,waiting:false});
           return waited;
         }
@@ -114,7 +109,7 @@ class BrowserCooldown {
           throw error;
         }
         reportRecovery(report,'service_cooldown_started',{...last,waiting:true});
-        waited=true;authorized=!authorize;
+        waited=true;
         try {await this.pause(signal,Math.min(wait,2147483647));}
         catch(error){checkCanceled(signal);throw error;}
       }

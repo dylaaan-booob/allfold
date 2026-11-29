@@ -19,7 +19,7 @@ from allfold.application.document_metadata import collect_document_metadata, doc
 from allfold.application.provider_lookup import provider_client
 from allfold.application.necessary_metadata import collect_necessary_metadata, necessary_metadata_branch
 from allfold.application.task_clients import IndependentClientFactory
-from allfold.application.task_authority import TaskAuthority
+from allfold.application.workspace_tasks import WorkspaceTaskHost
 from allfold.models import ExternalIds
 from allfold.persistence.paper_repository import IdentityConflict, PaperMetadata, PaperRepository, StaleWriteError
 from allfold.web.app import create_app
@@ -95,8 +95,7 @@ def component_race(path, native, order, *, mutation=None, empty_api=False):
     events, bridge = [], NativeResult(native)
     factory = IndependentClientFactory(path.parent / 'missing.yaml',
         client_factory=client_factory(events, '<p> </p>' if empty_api else API_TEXT))
-    registry = TransactionRaceRegistry(path, factory=factory, bridge=bridge,
-        authority_capture=lambda service, providers: TaskAuthority.capture(factory.config_path, None, service, providers))
+    registry = TransactionRaceRegistry(path, factory=factory, bridge=bridge)
     branches = (document_metadata_branch(), necessary_metadata_branch(providers=('crossref',)))
     base = '  Original base.\n\nMethods: keep  ' if mutation == 'base' else None
     handle = registry.admit(direct_ids=ExternalIds(doi='10.5555/formal'),
@@ -125,20 +124,21 @@ def component_race(path, native, order, *, mutation=None, empty_api=False):
                 first_done.set()
             return result
 
-    def worker(branch):
+    def worker(child):
         # Construct and close every mutable execution resource in its own thread.
+        branch = child.branch
         with CompetingRepository.open(path) as repository:
-            with factory.open(cancel_event=handle.cancel_event, deadline=handle.deadline,
-                    request_guard=lambda: registry._guard(handle, repository), providers=branch.providers) as clients:
+            with factory.open(cancel_event=child.cancel_event, deadline=child.deadline,
+                    request_guard=lambda: registry._guard(child), providers=branch.providers) as clients:
                 owners.append((get_ident(), id(repository), id(clients)))
-                context = BranchContext(registry, handle, repository, clients, branch, [])
+                context = BranchContext(registry, child, repository, clients, branch, [])
                 if branch.name == 'document':
                     return collect_document_metadata(context)
                 return collect_necessary_metadata(context, providers=('crossref',))
 
     try:
         with ThreadPoolExecutor(max_workers=2) as pool:
-            futures = [pool.submit(worker, branch) for branch in branches]
+            futures = [pool.submit(worker, child) for child in handle.branch_tasks]
             ready.wait(timeout=10)
             with PaperRepository.open(path) as repository:
                 paper = repository.get(handle.paper_id)
@@ -212,8 +212,8 @@ def project_paper(path, native, *, api=False, with_dom=False):
         pass
     bridge, events = NativeResult(native), []
     factory = IndependentClientFactory(config, client_factory=client_factory(events))
-    registry = WorkspaceRegistry(workspace, factory=factory, bridge=bridge,
-        authority_capture=lambda service, providers: TaskAuthority.capture(config, None, service, providers))
+    host = WorkspaceTaskHost(config, factory=factory, bridge=bridge)
+    registry = host.current()
     try:
         branch = necessary_metadata_branch(providers=('crossref',)) if api else document_metadata_branch()
         branches = (branch, document_metadata_branch()) if with_dom else (branch,)
@@ -228,9 +228,8 @@ def project_paper(path, native, *, api=False, with_dom=False):
             reads = [data['wantAbstract'] for _, action, data in bridge.calls if action == 'extract_paper_metadata']
             assert len(reads) == 1 and type(reads[0]) is bool
     finally:
-        registry.shutdown()
-        registry.join()
-        factory.close()
+        host.shutdown()
+        host.join()
     with PaperRepository.open(workspace) as reopened:
         assert reopened.get(result.id).metadata.abstract == expected
     with TestClient(create_app(config, electron_bridge=OfflineBridge(), diagnostics_root=path / 'logs'), base_url='http://localhost') as client:

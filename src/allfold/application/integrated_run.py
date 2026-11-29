@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timezone
 from threading import Event, Condition, Lock
@@ -14,6 +14,7 @@ from allfold.application.provider_lookup import formal_records
 from allfold.application.necessary_metadata import confirm_formal_dois
 from allfold.identifiers import evidence_identifiers, related_identifiers, strong_identifiers
 from allfold.models import ExternalIds
+from allfold.persistence.paper_repository import InvalidPaperState
 from allfold.providers.integrated import (
     Cancelled, DISCOVERY_PROVIDERS, RUN_PROVIDERS, DiscoveryClient, DiscoveryError, DiscoveryResult,
     IdentityMismatch, SourceScope,
@@ -61,17 +62,20 @@ def discover_selected(config, config_path, *, client_factory=DiscoveryClient, cl
     scopes = validate_selection(config)
     dates = resolve_runtime_date(config, today=date.today())
     cancel = cancel_event or Event()
+    selected = tuple(p for p in DISCOVERY_PROVIDERS if p in config.enabled_providers)
+    credentials = {provider: read_credential(config_path, provider=provider)[0]
+                   for provider in selected} if clients is None else {}
+
     def execute(provider):
         with ExitStack() as stack:
             try:
                 if cancel.is_set():
                     return tuple(DiscoveryResult(provider,s,'cancelled') for s in scopes)
                 if clients is None:
-                    key = read_credential(config_path, provider=provider)[0]
-                    client = stack.enter_context(client_factory(provider, api_key=key,
+                    client = stack.enter_context(client_factory(provider, api_key=credentials[provider],
                         cancel_event=cancel, progress_callback=progress_callback))
                 else:
-                    client = clients[provider]
+                    client = stack.enter_context(clients[provider].use())
                 if progress_callback:
                     progress_callback(ProgressEvent(activity=ActivityUpdate(kind=ActivityKind.WORKING,
                         operation='discovery', label=provider + ' journal discovery', source=provider)))
@@ -90,7 +94,6 @@ def discover_selected(config, config_path, *, client_factory=DiscoveryClient, cl
                     operation='discovery', label=f'{provider} journal discovery: {status}', source=provider,
                     current=count, total=count, unit='work')))
             return results
-    selected = tuple(p for p in DISCOVERY_PROVIDERS if p in config.enabled_providers)
     if not selected:
         return IntegratedDiscovery((), (), 'empty')
     with ThreadPoolExecutor(max_workers=len(selected), thread_name_prefix='run-discovery') as pool:
@@ -100,6 +103,71 @@ def discover_selected(config, config_path, *, client_factory=DiscoveryClient, cl
 
 
 RUN_IDENTITY_PROVIDERS = ('pubmed', 'openalex')
+
+
+class _ProviderRevoked(DiscoveryError):
+    pass
+
+
+class _RunProvider:
+    """Own one Run client and drain only this Provider when its key is revoked."""
+
+    def __init__(self, name, snapshot, host, make_client, parent_guard):
+        self._name, self._inputs = name, snapshot.inputs
+        self._parent_guard = parent_guard
+        self._condition = Condition()
+        self._running = 0
+        self._stop = Event()
+        self._resources = ExitStack()
+        self._owner = None
+        self.client = None
+        with self._condition:
+            if host is not None and self._inputs is not None:
+                try:
+                    self._owner = host.register_foreground(self._inputs, providers=(name,),
+                        cancel=self._stop.set, wait=self.close)
+                except InvalidPaperState:
+                    self._stop.set()
+                    return
+            try:
+                self.client = self._resources.enter_context(make_client())
+                self.client.request_guard = self.guard
+            except BaseException:
+                self.close()
+                raise
+
+    def guard(self):
+        self._parent_guard()
+        if self._stop.is_set():
+            raise _ProviderRevoked(f'{self._name}: captured credentials were revoked')
+        if self._inputs is not None:
+            try:
+                self._inputs.verify(providers=(self._name,))
+            except InvalidPaperState as error:
+                raise _ProviderRevoked(f'{self._name}: captured credentials were revoked') from error
+
+    @contextmanager
+    def use(self):
+        with self._condition:
+            self.guard()
+            self._running += 1
+        try:
+            yield self.client
+        finally:
+            with self._condition:
+                self._running -= 1
+                self._condition.notify_all()
+
+    def close(self):
+        self._stop.set()
+        with self._condition:
+            self._condition.wait_for(lambda: not self._running)
+            try:
+                self._resources.close()
+            finally:
+                if self._owner is not None:
+                    self._owner.release()
+                    self._owner = None
 
 
 class _WorkQueue:
@@ -151,7 +219,12 @@ class _WorkQueue:
             batch = self.eligible_dois(batch)
             if not batch:
                 continue
-            cached = _batch_lookup(self.client,'openalex','doi',batch,None,self.cancel)
+            try:
+                with self.client.use() as client:
+                    cached = _batch_lookup(client,'openalex','doi',batch,None,self.cancel)
+            except _ProviderRevoked as error:
+                self.problems.append(str(error))
+                return
             self.responses.update(cached)
             self.problems.extend(f'OpenAlex Work location: {type(value).__name__}'
                 for value in cached.values() if isinstance(value,Exception))
@@ -224,7 +297,8 @@ def run_integrated(config_path, *, loaded_config=None, workspace_snapshot=None, 
     if progress_callback:
         progress_callback(ProgressEvent(stage=ProgressStage.CHECKING_MONITOR))
     with ExitStack() as stack:
-        snapshot = workspace_snapshot or stack.enter_context(capture_run_workspace(config_path,loaded_config))
+        inputs = workspace_tasks.capture_inputs() if workspace_tasks is not None and workspace_snapshot is None else None
+        snapshot = workspace_snapshot or stack.enter_context(capture_run_workspace(config_path, loaded_config, inputs=inputs))
         config = snapshot.config
         validate_selection(config)
         dates = resolve_runtime_date(config,today=date.today())
@@ -235,15 +309,7 @@ def run_integrated(config_path, *, loaded_config=None, workspace_snapshot=None, 
             native_owner = getattr(wos_stage, '__self__', None)
             if native_owner is not None and hasattr(native_owner, 'check_dispatch_authority'):
                 native_owner.check_dispatch_authority(cancel)
-            try:
-                with commit_run_workspace(snapshot,cancel_event=cancel):
-                    pass
-            except ContentChangedError as error:
-                with guard_lock:
-                    if not cancel.is_set():
-                        guard_errors.append(error)
-                    cancel.set()  # Revocation is global, even when an adapter catches its exception.
-                raise
+            snapshot.require_active(cancel)
         class UnavailableClient:
             def __init__(self, provider, message): self.provider,self.message=provider,message
             def discover_many(self, scopes, *args, **kwargs):
@@ -254,20 +320,26 @@ def run_integrated(config_path, *, loaded_config=None, workspace_snapshot=None, 
             def resolve_pubmed_dois(self, identifiers):
                 return dict.fromkeys(identifiers, DiscoveryError(self.message))
         # Necessary identity helpers are independent of selected Discovery sources.
+        @contextmanager
+        def open_provider(provider):
+            with ExitStack() as resources:
+                try:
+                    kwargs = dict(api_key=snapshot.credential(provider), cancel_event=cancel,
+                        pacing_state=pacing, progress_callback=progress_callback)
+                    factory = client_factory if provider in config.enabled_providers else lookup_factory
+                    if factory is lookup_factory:
+                        kwargs['mailto'] = config.crossref_mailto
+                    client = resources.enter_context(factory(provider, **kwargs))
+                    if isinstance(client, DiscoveryClient) and recovery_observer is not None:
+                        client.recovery_observer = recovery_observer
+                except (ValueError, OSError) as error:
+                    client = UnavailableClient(provider, str(error))
+                yield client
         for provider in RUN_IDENTITY_PROVIDERS:
-            try:
-                key = read_credential(config_path,provider=provider)[0] if provider in DISCOVERY_PROVIDERS else None
-                kwargs = dict(api_key=key,cancel_event=cancel,pacing_state=pacing,progress_callback=progress_callback)
-                factory = client_factory if provider in config.enabled_providers else lookup_factory
-                if factory is lookup_factory:
-                    kwargs['mailto'] = config.crossref_mailto
-                client = factory(provider,**kwargs)
-                client.request_guard = guard
-                if isinstance(client, DiscoveryClient) and recovery_observer is not None:
-                    client.recovery_observer = recovery_observer
-                clients[provider] = stack.enter_context(client)
-            except (ValueError,OSError) as error:
-                clients[provider] = UnavailableClient(provider,str(error))
+            access = _RunProvider(provider, snapshot, workspace_tasks,
+                lambda: open_provider(provider), guard)
+            stack.callback(access.close)
+            clients[provider] = access
         if progress_callback:
             progress_callback(ProgressEvent(stage=ProgressStage.DISCOVERING_PAPERS))
         def eligible_records(records):
@@ -397,12 +469,17 @@ def run_integrated(config_path, *, loaded_config=None, workspace_snapshot=None, 
             return result()
         # The unknown-only test suppresses helper queries; it never excludes a
         # complete saved not_started Paper from first collection admission.
-        with commit_run_workspace(snapshot,cancel_event=cancel):
-            with PaperRepository.open(config.output_dir, expected_workspace_id=snapshot.workspace_id) as repository:
-                current = RunIdentityIndex.read(repository)
-                targets = {index: group.evidence for index, group in enumerate(groups)
-                    if current.target({key for record in group.evidence for key in evidence_identifiers(record)},
-                        snapshot.initial_papers)}
+        try:
+            with commit_run_workspace(snapshot,cancel_event=cancel):
+                with PaperRepository.open(config.output_dir, expected_workspace_id=snapshot.workspace_id) as repository:
+                    current = RunIdentityIndex.read(repository)
+                    targets = {index: group.evidence for index, group in enumerate(groups)
+                        if current.target({key for record in group.evidence for key in evidence_identifiers(record)},
+                            snapshot.initial_papers)}
+        except ContentChangedError:
+            if cancel.is_set():
+                return result()
+            raise
         phase_statistics['identity_targets']=len(targets)
         if progress_callback:
             progress_callback(ProgressEvent(stage=ProgressStage.RESOLVING_IDENTITIES))
@@ -410,23 +487,31 @@ def run_integrated(config_path, *, loaded_config=None, workspace_snapshot=None, 
             for index, group in enumerate(groups)}
         prepared = {index: tuple(bind_records((*group.evidence, *all_work), ordinary_roots[index])[0])
             for index, group in enumerate(groups)}
-        before_requests=sum(getattr(client,'request_count',0) for client in clients.values())
-        pubmed = clients['pubmed']
+        before_requests=sum(getattr(access.client,'request_count',0) for access in clients.values())
+        pubmed_access = clients['pubmed']
+        pubmed = pubmed_access.client
         doi_targets = _pubmed_identity_targets({index: prepared[index] for index in targets}, ordinary_roots)
         settlement = LookupSettlement()
         matches = {}
-        if doi_targets and hasattr(pubmed, 'resolve_pubmed_dois'):
-            if hasattr(pubmed, 'begin_completion'):
-                pubmed.begin_completion()
+        if doi_targets:
             def lookup():
                 try:
-                    return confirm_formal_dois(pubmed, sorted(doi_targets), guard=guard)
+                    return confirm_formal_dois(pubmed, sorted(doi_targets), guard=pubmed_access.guard)
                 except ContentChangedError:
                     if guard_errors or not cancel.is_set():
                         raise
                     return {}
-            matches.update(settlement.capture(pubmed, lookup, matches.update))
-            settlement.settle(cancel)
+                except _ProviderRevoked as error:
+                    return dict.fromkeys(doi_targets, error)
+            try:
+                with pubmed_access.use():
+                    if hasattr(pubmed, 'resolve_pubmed_dois'):
+                        if hasattr(pubmed, 'begin_completion'):
+                            pubmed.begin_completion()
+                        matches.update(settlement.capture(pubmed, lookup, matches.update))
+                        settlement.settle(cancel)
+            except _ProviderRevoked as error:
+                matches.update(dict.fromkeys(doi_targets, error))
         prepared, resolutions = _bind_pubmed_identities(prepared, doi_targets, matches, groups, current)
         for doi, outcome in resolutions.values():
             status = ('cancelled' if isinstance(outcome, Cancelled) else
@@ -439,7 +524,7 @@ def run_integrated(config_path, *, loaded_config=None, workspace_snapshot=None, 
             if status in {'conflicts', 'failed'}:
                 issues.append(MonitorIssue(MonitorIssueSeverity.WARNING, MonitorIssueComponent.CANONICALIZATION,
                     'pmid_resolution', f'PubMed DOI {doi}: {outcome}'))
-        phase_statistics['identity_requests']=sum(getattr(client,'request_count',0) for client in clients.values())-before_requests
+        phase_statistics['identity_requests']=sum(getattr(access.client,'request_count',0) for access in clients.values())-before_requests
         from allfold.application.necessary_metadata import NecessaryRequest, VerifiedResponse
         # Only a verified complete capability can suppress a later request.
         # Discovery records alone carry no completeness promise.
@@ -475,7 +560,16 @@ def run_integrated(config_path, *, loaded_config=None, workspace_snapshot=None, 
         from allfold.application.collection_planner import ProductionCollectionService
         if workspace_tasks is None:
             raise ValueError('Production Run requires its application Workspace task host')
-        registry = workspace_tasks.current()
+        try:
+            registry = workspace_tasks.current(inputs=snapshot.inputs)
+        except InvalidPaperState:
+            try:
+                guard()
+            except ContentChangedError:
+                if cancel.is_set():
+                    return result()
+                raise
+            raise
         if registry.workspace_id != snapshot.workspace_id:
             raise ContentChangedError('Run collection host belongs to another Workspace')
         planner = collection_service or ProductionCollectionService(workspace_tasks)
@@ -529,6 +623,7 @@ def run_integrated(config_path, *, loaded_config=None, workspace_snapshot=None, 
                     admitted = registry.admit(direct_ids=base.external_ids,
                         additional_identities=tuple(DirectIdentity(*key) for key in keys), metadata=metadata,
                         branches=branches, service_id=branches[0].service_id, source_run_id=workflow_id,
+                        inputs=snapshot.inputs,
                         expected_token=initial.token if initial is not None else None,
                         allow_rebuild=bool(initial is not None and initial.metadata is None and not initial.excluded))
                 paper_id = admitted.paper_id if isinstance(admitted, TaskHandle) else admitted.id

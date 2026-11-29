@@ -1,12 +1,7 @@
 """Captured narrow access authority, independent of foreground Run inputs."""
 from dataclasses import dataclass, field
-from pathlib import Path
 
-from allfold.application.browser_services import BrowserServiceSnapshot
 from allfold.application.carsi_entry import service_entry
-from allfold.config import load_config
-from allfold.integrations.openalex_credentials import read_credential
-from allfold.persistence.safe_write import ContentChangedError
 from allfold.providers.integrated import PROVIDERS
 
 
@@ -32,56 +27,56 @@ class NativeAccessBinding:
 
 @dataclass(frozen=True)
 class TaskAuthority:
-    config_path: Path = field(repr=False)
+    inputs: object = field(repr=False)
     service_id: str | None
     service_scope: str | None
     providers: tuple[str, ...]
-    _credentials: tuple = field(repr=False)
-    _saved: object = field(default=None, repr=False)
-    _service: object = field(default=None, repr=False)
+    authentication: bool = False
+    _entry: dict | None = field(default=None, repr=False)
     _login: object = field(default=None, repr=False)
 
     @classmethod
-    def capture(cls, config_path, login, service_id, providers):
+    def from_inputs(cls, inputs, login, service_id, providers):
         providers = tuple(sorted(set(providers)))
         if not set(providers) <= set(PROVIDERS):
             raise ValueError('Unknown collection Provider')
-        config_path = Path(config_path).resolve()
-        credentials = tuple((name, read_credential(config_path, provider=name)[1])
-                            for name in providers if name in {'pubmed', 'openalex'})
-        saved = service = scope = None
+        entry, scope, authentication = None, None, False
         if service_id is not None:
-            saved = BrowserServiceSnapshot.read(config_path)
+            saved = inputs.browser
             service = next((row for row in saved.services if row.id == service_id), None)
             if service is None:
                 raise ServiceAccessUnavailable('Collection Service must be a saved Service', 'service-missing')
+            authentication = service.access_method == 'carsi'
+            inputs.verify(service_ids=(service_id,), providers=providers, authentication=authentication)
             if service.access_method == 'manual' and (not login or login.prepared_authority(saved, service_id) is None):
                 raise ServiceAccessUnavailable('Open the Manual Service with Visit', 'service-unprepared')
             entry = service_entry(service, saved.institution)
             if entry and entry.get('unavailable_reason'):
                 raise ServiceAccessUnavailable(entry['unavailable_reason'], 'service-unavailable')
             scope = saved.service_scope(service_id)
-        authority = cls(config_path, service_id, scope, providers, credentials, saved, service, login)
+        authority = cls(inputs, service_id, scope, providers, authentication, entry, login)
         authority.verify()
         return authority
 
-    def verify(self):
-        for provider, revision in self._credentials:
-            if read_credential(self.config_path, provider=provider)[1] != revision:
-                raise ContentChangedError('Collection Provider credentials changed')
-        if self._saved is not None:
-            self._saved.verify((self.service_id,))
+    def verify(self, *, browser=False):
+        self.inputs.verify(service_ids=(self.service_id,) if self.service_id is not None else (),
+            providers=self.providers, browser=browser, authentication=self.authentication)
+
+    def credential(self, name):
+        if name not in self.providers:
+            raise ValueError('Provider is outside the captured authority')
+        return self.inputs.credential(name)
 
     def native_access(self):
         if self.service_id is None:
             return NativeAccessBinding()
-        institution = load_config(self.config_path).institution
-        entry = service_entry(self._service, institution)
-        prepared = self._login.prepared_authority(self._saved, self.service_id) if self._login else None
+        saved = self.inputs.browser
+        entry = self._entry
+        prepared = self._login.prepared_authority(saved, self.service_id) if self._login else None
         kind = getattr(prepared, 'pdf_source', None)
-        if self._service.access_method == 'manual' and prepared and prepared.page_id is None:
+        if not self.authentication and prepared and prepared.page_id is None:
             kind = None
         if entry and set(entry.get('landing_hosts', ())) & {'search.ebscohost.com', 'research.ebsco.com', 'discovery.ebsco.com'}:
             kind = 'ebsco'
-        return NativeAccessBinding(tuple(self._saved.scope.items()), self.service_id,
+        return NativeAccessBinding(tuple(saved.scope.items()), self.service_id,
             kind, entry)

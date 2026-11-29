@@ -7,10 +7,10 @@ WoS runs as a native Discovery stage with the parent's workflow identity,
 cancellation signal, Workspace and captured Web of Science Service. Run
 captures the query AST, publication months, ISSN scope, selected Discovery source
 order, Journal Service allocations and collection request contact. Dispatch
-and writes recheck the relevant captured inputs. Native operations also check
-Service, institution, prepared binding, page and Document ownership. Comments,
-YAML formatting, log level, page quotas, Journal display names/Groups/Labels and
-unrelated Services or UserState revisions do not revoke captured results.
+uses the captured Service and institution and the host's current authorization
+for that work. Native operations check the live prepared binding, Page and
+Document ownership. Ordinary settings saves leave the current Run inputs in use.
+Workspace and SQLite identity are checked at actual writes.
 
 The export fields are fixed:
 

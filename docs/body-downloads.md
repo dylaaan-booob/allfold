@@ -45,11 +45,11 @@ Session and Chromium's Cookie lifecycle. A recognized authentication block on a
 qualified, Service-bound GET can recover that saved Service within the original
 attempt, then resume the blocked GET.
 
-Only an operation that actually consumes a retained institutional capability
-captures the Paper's unambiguous saved Service and prepared context. The OCE
-Reader capability check is one such operation. Missing, ambiguous, removed or
-unprepared mappings skip that path with a specific source reason; they never
-select another Service or reject independent sources. Observed descendants of a
+Download captures the Paper's unambiguous Service and access inputs when it
+starts. Operations that actually use institutional access qualify the live
+prepared context under that captured authorization. The OCE Reader capability
+check is one such operation. Missing, ambiguous, revoked or unprepared access
+skips that path with a specific source reason. Observed descendants of a
 bound Reader/form/request retain its captured binding, including HTTPS/CDN
 continuations. Independent sources start without it.
 
@@ -66,9 +66,10 @@ The captured Workspace root/UUID/lifecycle, direct identity closure and
 metadata/operation/body generations stay authoritative through completion.
 Reject invalidates the original token before exact cancellation outside write
 locks; Restore cannot renew it. Notes, Abstract edits, ordinary Run inputs and
-unrelated Services do not revoke the task. Optional Provider authority is
-captured without making P1 depend on unused credentials; it is checked and
-registered as a used dependency only when the corresponding query is reached.
+unrelated Services do not revoke the task. Optional OpenAlex credentials and
+authorization are captured at initialization. The corresponding query registers
+the dependency when reached. Revoked access fails that source and leaves
+independent candidates available under the original attempt.
 
 ## One lazy source coordinator
 
@@ -409,8 +410,10 @@ Prepare, network or collection gate. The host/Main ledger retains their actual
 terminal work so Workspace maintenance, exit and Logs activity protection can
 see them; no settings/SQLite lock spans native waiting.
 
-Open uses the system default and handles a non-empty `shell.openPath` error.
-Locate verifies the same file before `showItemInFolder`; it does not claim a
+Before calling the shell, Main verifies the captured file and asks Python to
+check that its current Paper body association and generation still match. Open
+uses the system default and handles a non-empty `shell.openPath` error. Locate
+verifies the same file before `showItemInFolder`; it does not claim a
 system completion result that API does not provide. Empty `openPath` error text
 means `opened`; a normally issued Locate means `locate_requested`. Main and Python
 do not recheck the file or Paper to decide whether that action happened. A later

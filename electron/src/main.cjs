@@ -6,7 +6,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const {BrowserRuntime} = require('./browser/browser-runtime.cjs');
 const {installBrowserIPC}=require('./browser/browser-ipc.cjs');
-const {validateRecovery,settleRecoveryAuthority}=require('./workflows/recovery-authority.cjs');
+const {verifyLocalBodyAssociation,settleLocalBodyAssociation}=require('./workflows/recovery-authority.cjs');
 const {invocationRecovery}=require('./shared/recovery-summary.cjs');
 const {BrowserFailure,diagnosticFor}=require('./browser/browser-errors.cjs');
 const {readerDiagnosticFields}=require('./browser/pdf-clues.cjs');
@@ -17,7 +17,7 @@ const {executeBodyStream}=require('./workflows/body-stream.cjs');
 const {executeBodyNative}=require('./workflows/body-native.cjs');
 const {executeLocalBody}=require('./workflows/local-body.cjs');
 const {wosQuery,wosExport}=require('./workflows/wos-operations.cjs');
-const {readCASCredentials,casStatus,saveCASCredentials,clearCASCredentials,casErrorCode}=require('./auth/cas-credentials.cjs');
+const {readCASCredentials,casStatus,preflightCASCredentials,saveCASCredentials,clearCASCredentials,casErrorCode}=require('./auth/cas-credentials.cjs');
 const {confirmConfigurationExit,confirmBlockedUnload}=require('./shared/configuration-exit.cjs');
 const {ELECTRON_ROOT,PROJECT_ROOT:ROOT,PRELOAD_DIR}=require('./shared/paths.cjs');
 const cdpStartedAt=Date.now();
@@ -70,15 +70,22 @@ async function executeControl(message,signal) {
   const value=message.data;
   if(message.action==='diagnostics_reset')return diagnosticsReset(value);
   if(message.action==='cas_credentials') {
-    if(browser.authenticationPaused)return {ok:false,error:'cas_store_busy'};
-    browser.authenticationPaused=true;
+    const preflight=value?.validate_only===true,pausedByHost=value?.authentication_paused===true;
+    if(Boolean(browser.authenticationPaused)!==pausedByHost || preflight && pausedByHost)
+      return {ok:false,error:'cas_store_busy'};
+    const ownsPause=!preflight && !pausedByHost;
     try {
       if(!value || !['save','clear'].includes(value.operation))throw Error('Invalid credential operation');
       if(value.operation==='save' && !matchesXmuSchool(value))return {ok:false,error:'cas_school_unsupported'};
-      const revoke=()=>browser.revokeAuthentication();
+      if(preflight) {
+        await preflightCASCredentials(value);
+        return {ok:true};
+      }
+      if(ownsPause)browser.authenticationPaused=true;
+      const revoke=ownsPause?()=>browser.revokeAuthentication():undefined;
       return await (value.operation==='save'?saveCASCredentials(value,revoke):clearCASCredentials(value,revoke));
     }catch(error){return {ok:false,error:casErrorCode(error)};}
-    finally {browser.authenticationPaused=false;}
+    finally {if(ownsPause)browser.authenticationPaused=false;}
   }
   if(message.action==='browser_session_reset') {
     browser.resetting=true;
@@ -161,11 +168,11 @@ async function executeOperation(message,current) {
   let stage='navigation';
   let data,resultPageId,streamTiming,readerNavigation;
   const recovery=invocationRecovery();
-  const verifyRecovery=options=>validateRecovery(current,send,options);
   try {
     if(message.action==='local_paper_body'){
       stage='attachment';
-      data=await executeLocalBody(message.data,{signal:controller.signal,shell,verifyAuthority:verifyRecovery});
+      data=await executeLocalBody(message.data,{signal:controller.signal,shell,
+        verifyAuthority:options=>verifyLocalBodyAssociation(current,send,options)});
     }else data=await browser.runTask(controller.signal,{...message.data,request_id:message.id},async()=>{
       browser.operation.action=message.action;
       try {
@@ -196,9 +203,6 @@ async function executeOperation(message,current) {
           catch (_) {}
         };
         browser.operation.recordRecovery=recordRecovery;
-        if(['prepare_service','wos_query','wos_export','extract_paper_metadata','extract_paper_pdf_clues','native_paper_body'].includes(message.action)
-          || message.action==='stream_paper_body' && (message.data?.recover_access===true || message.data?.service_entry))
-          browser.operation.validateRecovery=verifyRecovery;
         if(message.action === 'native_paper_body') {
           return await executeBodyNative(browser,message.data,{signal:controller.signal,progress});
         } else if(message.action === 'stream_paper_body') {
@@ -296,7 +300,7 @@ async function connect() {
           pendingOperation(message)?.controller.abort();
         }
         else if(['solve_cloudflare_result','cloudflare_progress'].includes(message.type))dispatchCloudflare.receive(message);
-        else if(message.type === 'verify_recovery_authority_result')settleRecoveryAuthority(pendingOperation(message),message);
+        else if(message.type === 'verify_recovery_authority_result')settleLocalBodyAssociation(pendingOperation(message),message);
         else if(message.type === 'shutdown_ready') {
           // Python has processed the final result and can now exit gracefully.
           pythonShutdownReady=true;

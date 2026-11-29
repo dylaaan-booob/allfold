@@ -218,18 +218,20 @@ def test_covers_use_saved_db_journal_identifiers_without_markdown(tmp_path):
 
 @pytest.mark.parametrize(("change_state", "expected_outcome"), [
     (None, "empty"), ("groups", "empty"), ("journal_display", "empty"),
-    ("journal_scope", "cancelled"), ("access_services", "cancelled"),
+    ("journal_scope", "empty"), ("access_services", "failed"),
 ])
-def test_wos_uses_independent_sqlite_service_and_detects_changes(tmp_path, monkeypatch, change_state, expected_outcome):
+def test_wos_uses_independent_sqlite_service_and_latches_accepted_access_changes(tmp_path, monkeypatch, change_state, expected_outcome):
+    from concurrent.futures import ThreadPoolExecutor
     import threading
     from allfold.config import AccessService
     from allfold.application.browser_runtime import BrowserTaskLock
     from allfold.application.coordinators.login import ServicePreparation
     from allfold.application.coordinators.run_coordinator import RunCoordinator
+    from allfold.application.workspace_tasks import WorkspaceTaskHost
     from allfold.application.wos_discovery import WoSDiscoveryStage
     from allfold.persistence.paper_repository import PaperRepository
     from electron_test_helpers import PendingBridge
-    from integrated_run_helpers import run_integrated
+    from integrated_run_helpers import EmptyLookup, run_integrated
 
     class Login:
         def prepared_page(self, saved, service_id):
@@ -246,10 +248,20 @@ def test_wos_uses_independent_sqlite_service_and_detects_changes(tmp_path, monke
     saved = compare_write_user_state(config, replace(original.state, access_services=(service, wos)), original.revision)
     legacy.unlink()
     bridge = PendingBridge()
+    cancelled = threading.Event()
+    cancel = bridge.cancel_workflow
+
+    def cancel_native(workflow_id):
+        cancel(workflow_id)
+        cancelled.set()
+
+    bridge.cancel_workflow = cancel_native
     slot, browser_lock = threading.Lock(), BrowserTaskLock()
-    stage = WoSDiscoveryStage(Login(), bridge=bridge, browser_lock=browser_lock)
-    coordinator = RunCoordinator(config, run_slot=slot, wos_stage=stage)
-    monkeypatch.setattr('allfold.application.coordinators.run_coordinator.run_integrated', run_integrated)
+    host = WorkspaceTaskHost(config, browser_lock=browser_lock, bridge=bridge)
+    stage = WoSDiscoveryStage(Login(), bridge=bridge, browser_lock=browser_lock, workspace_tasks=host)
+    coordinator = RunCoordinator(config, run_slot=slot, wos_stage=stage, workspace_tasks=host)
+    monkeypatch.setattr('allfold.application.coordinators.run_coordinator.run_integrated',
+        lambda path, **kwargs: run_integrated(path, lookup_factory=EmptyLookup, **kwargs))
     coordinator.start()
     assert bridge.dispatched.wait(2)
     if change_state:
@@ -261,17 +273,32 @@ def test_wos_uses_independent_sqlite_service_and_detects_changes(tmp_path, monke
                 service, wos.model_copy(update={"access_url": "https://www.webofscience.com/"}))},
         }
         compare_write_user_state(config, replace(saved.state, **changes[change_state]), saved.revision)
-    bridge.future.set_result({"page_id": 71, "total": 0, "batch_limit": 100})
+    if change_state == 'access_services':
+        change = host.begin_change(services=(wos.id,))
+        with ThreadPoolExecutor(max_workers=1) as workers:
+            drain = workers.submit(host.drain_change, change)
+            try:
+                assert cancelled.wait(2)
+            finally:
+                bridge.future.set_result({'diagnostic': {'stage': 'navigation', 'code': 'canceled'}})
+            drain.result(timeout=2)
+        host.publish_configuration(host.read_configuration())
+        host.finish_change(change)
+    else:
+        host.publish_configuration(host.read_configuration())
+        bridge.future.set_result({"page_id": 71, "total": 0, "batch_limit": 100})
     coordinator.join()
     result = coordinator.snapshot().result
     assert result.facts.details['discovery_status'] == expected_outcome
-    if expected_outcome == 'cancelled':
-        assert result.outcome.value == 'CANCELLED'
-        assert any('changed' in issue.message for issue in result.facts.issues)
+    if expected_outcome == 'failed':
+        assert result.outcome.value == 'FAILED'
+        assert bridge.cancelled_workflows == [coordinator.snapshot().task_id]
     assert [action for action, _ in bridge.calls] == ["wos_query", "release_workflow_pages"]
     assert not slot.locked() and browser_lock.owner is None
     with PaperRepository.open(tmp_path / "workspace") as repository:
         assert repository.list_papers() == ()
+    host.shutdown()
+    host.join()
 
 
 def test_load_config_rejects_symlink_legacy_source_before_migration(tmp_path):

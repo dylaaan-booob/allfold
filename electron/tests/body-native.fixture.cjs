@@ -10,7 +10,6 @@ const {visitManualService}=require('../src/workflows/browser-operations.cjs');
 const {NativeOutput}=require('../src/workflows/native-output.cjs');
 const {BrowserFailure,diagnosticFor}=require('../src/browser/browser-errors.cjs');
 const {invocationRecovery}=require('../src/shared/recovery-summary.cjs');
-const {validateRecovery,settleRecoveryAuthority}=require('../src/workflows/recovery-authority.cjs');
 const profile=process.argv[2],root=path.resolve(__dirname,'../..');
 const caseNames=(process.argv[3]||'attachment,inline,iframe,popup,cancel,interrupted,no-item,replace').split(',');
 const reservations=new Map();
@@ -230,7 +229,7 @@ app.whenReady().then(async()=>{
     if(message.type==='progress')progresses.get(message.id)?.(message.data);
     if(message.type==='result')messages.get(message.id)?.(message.data);
   };
-  const context=vm.createContext({browser,send,executeBodyNative,executeBodyStream,visitManualService,validateRecovery,operations:new Map(),exiting:false,AbortController,WebSocket,
+  const context=vm.createContext({browser,send,executeBodyNative,executeBodyStream,visitManualService,operations:new Map(),exiting:false,AbortController,WebSocket,
     CONTROL_ACTIONS:new Set(['cas_credentials','diagnostics_reset']),RESOURCE_ACTIONS:new Set(['invalidate_access','release_workflow_pages']),
     BrowserFailure,diagnosticFor,invocationRecovery,Date,Number,Promise,
     readerDiagnosticFields:require('../src/browser/pdf-clues.cjs').readerDiagnosticFields,
@@ -372,7 +371,6 @@ app.whenReady().then(async()=>{
             void context.execute(message).catch(error=>{dispatchError=error;python.kill();});
           }
           else if(message.type==='cancel')context.operations.get(message.id)?.controller.abort();
-          else if(message.type==='verify_recovery_authority_result')settleRecoveryAuthority(context.operations.get(message.id),message);
           else if(message.type==='fixture_public_native') {publicCases.push(message);console.log('PUBLIC NATIVE CASE '+JSON.stringify(message));}
           else if(message.type==='fixture_release_body') {
             const response=bodyResponses.get(message.path+':'+message.case);

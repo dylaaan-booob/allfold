@@ -1,6 +1,6 @@
 """One Paper owner coordinates lazy discovery, Session transport and completion."""
 from concurrent.futures import Future
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack
 from dataclasses import dataclass, replace, field
 from hashlib import sha256
 import threading
@@ -26,7 +26,6 @@ class _BodyRequest:
     facts: tuple = ()
     http_options: object = field(default=None, repr=False)
     direct: tuple = ()
-    provider_authority: object = field(default=None, repr=False)
     prior_attempt: int = 0
     service_id: str | None = None
     service_reason: str | None = None
@@ -47,10 +46,14 @@ def complete_attempt(reservation, repository, files, output, *, source_url=None,
     No SQLite write transaction surrounds filesystem publication.
     """
     registry = reservation.registry
+    with registry.paper_gate():
+        registry._require_live(reservation, check_deadline=False)
+        registry._require_reservation(reservation, repository)
     size_bytes = files.publish(output)
     for error in files.cleanup_errors:
         registry._fault(reservation, 'body-file-cleanup', error)
     with registry.paper_gate():
+        registry._require_live(reservation, check_deadline=False)
         # Filesystem/SQLite are separate operations. Check the original library
         # identity here; the transaction owns Paper/attempt eligibility.
         if registry._identity != registry._path_identity():
@@ -87,81 +90,46 @@ def _record_source(reservation, stage, rule, reason, attempt, *, origin=None, fa
         workspace_id=str(reservation.workspace_id)))
 
 
-@contextmanager
-def _access_operation(reservation, repository, authority=None):
-    """Release one access binding only after its original native resources end."""
-    from allfold.application.collection_runtime import BodyAccessOperation, _CleanupUnconfirmed
-    registry = reservation.registry
-    registry._guard(reservation, repository)
-    operation = BodyAccessOperation(reservation, authority or reservation.authority)
-    with registry.paper_gate():
-        registry._require_live(reservation)
-        if reservation.access_operation is not None:
-            raise InvalidPaperState('Another access operation owns this Download')
-        reservation.access_operation = operation
+def _consume_access(reservation, repository, files, candidate, progress, *, recover_service=False):
+    from allfold.application.collection_runtime import PaperAccessBusy, PaperAccessRevoked
     try:
-        registry._guard(operation, repository)
-        yield operation
-    finally:
-        native = operation.native_future
-        if native is not None and (not native.done() or native.cancelled()):
-            error = _CleanupUnconfirmed('Download access resource settlement is unconfirmed')
-            registry.fail_reservation(reservation, phase='body-native-cleanup', error=error, unconfirmed=True)
-        if not reservation.cleanup_failed:
-            if operation.browser_owner is not None:
-                try:
-                    registry.browser_lock.release(operation.browser_owner)
-                    operation.browser_owner = None
-                except BaseException as error:
-                    registry.fail_reservation(reservation, phase='body-owner-cleanup', error=error)
-            with registry.paper_gate():
-                reservation.access_operation = None
-            operation.future.set_result(None)
-        else:
-            error = _CleanupUnconfirmed('Download access cleanup is unconfirmed')
-            operation.future.set_exception(error)
-            raise error
-
-
-def _consume_access(reservation, repository, files, candidate, progress):
-    from allfold.application.collection_runtime import BodyAccessBusy, BodyAccessRevoked
-    try:
-        with _access_operation(reservation, repository, candidate.access) as operation:
-            value = _consume(operation, repository, files, candidate, progress)
-            if not (value[0].pdf_type and value[0].transfer_complete) and value[0].kind != 'local_failure':
-                reservation.registry._guard(operation, repository)
+        with reservation.registry.access_operation(reservation, candidate.access) as operation:
+            value = _consume(operation, repository, files, candidate, progress, recover_service=recover_service)
+            operation.transfer_complete = value[0].pdf_type and value[0].transfer_complete
+            if not operation.transfer_complete and value[0].kind != 'local_failure':
+                reservation.registry._guard(operation)
             return value
-    except (BodyAccessBusy, BodyAccessRevoked) as error:
+    except (PaperAccessBusy, PaperAccessRevoked) as error:
         # Recheck only the parent: user cancel/expiry/stale Paper must still end
         # the whole attempt. Service loss ends just this already settled access.
-        reservation.registry._guard(reservation, repository)
+        reservation.registry._guard(reservation)
         if reservation.output is not None:
             files.cleanup(reservation.output)
             repository.record_download_output(reservation.download_token, None)
             reservation.output = None
-        if isinstance(error, BodyAccessBusy):
+        if isinstance(error, PaperAccessBusy):
             return CandidateResult('skipped', diagnostic='condition-unavailable'), None, ''
         return CandidateResult.failed('service-invalidated'), None, ''
 
 
 def _resume_body_access(reservation, repository, files, candidate, progress, *, fallback):
     """Retry an affected Session GET before any output can be associated."""
-    from allfold.application.collection_runtime import BodyAccessBusy, BodyAccessRevoked
     from allfold.application.task_authority import ServiceAccessUnavailable
     try:
-        authority = candidate.access or reservation.registry._authority(reservation.body_request.service_id, ())
+        authority = candidate.access or reservation.registry._authority(reservation.body_request.service_id, (),
+            inputs=reservation.inputs)
         if not authority.native_access().service_entry:
             return fallback
-        with _access_operation(reservation, repository, authority) as operation:
-            return _consume(operation, repository, files, candidate, progress, recover_service=True)
-    except (ServiceAccessUnavailable, BodyAccessBusy, BodyAccessRevoked):
-        reservation.registry._guard(reservation, repository)
+        return _consume_access(reservation, repository, files, replace(candidate, access=authority), progress,
+            recover_service=True)
+    except (ServiceAccessUnavailable, InvalidPaperState):
+        reservation.registry._guard(reservation)
         return fallback
 
 
 def _consume(reservation, repository, files, candidate, progress, *, recover_service=False):
     registry = reservation.registry
-    registry._guard(reservation, repository)
+    registry._guard(reservation)
     from allfold.application.native_body_downloads import native_applicable, transfer_native
     if native_applicable(candidate):
         native = transfer_native(reservation, repository, files, candidate, progress)
@@ -188,11 +156,13 @@ def _consume(reservation, repository, files, candidate, progress, *, recover_ser
     output = files.prepare()
     reservation.output = output
     try:
-        repository.record_download_output(reservation.download_token, output)
+        with registry.paper_gate():
+            registry._require_live(reservation)
+            repository.record_download_output(reservation.download_token, output)
     except BaseException:
         files.cleanup(output)
         raise
-    registry._guard(reservation, repository)
+    registry._guard(reservation)
     registry._ensure_browser_owner(reservation)
     remaining = reservation.deadline - time.monotonic()
     payload = reservation.authority.native_access().payload() | dict(
@@ -213,9 +183,7 @@ def _consume(reservation, repository, files, candidate, progress, *, recover_ser
         payload['recover_service'] = True
     with registry.paper_gate():
         registry._require_live(reservation)
-        repository.require_download(reservation.download_token)
-        future = registry.bridge.execute('stream_paper_body', payload, progress,
-            verify_recovery=lambda: registry._guard(reservation))
+        future = registry.bridge.execute('stream_paper_body', payload, progress)
         if not isinstance(future, Future):
             raise TypeError('Body transport requires a real native Future')
         reservation.native_future = future
@@ -326,35 +294,18 @@ class _BodyDiscoveryIO:
 
     def _http(self):
         if self.io.http is None:
-            http, openalex = self.resources.enter_context(self.reservation.registry.factory.open_pdf_discovery(
+            http, _openalex = self.resources.enter_context(self.reservation.registry.factory.open_pdf_discovery(
                 cancel_event=self.reservation.cancel_event, request_guard=self.context.guard,
                 deadline=self.reservation.deadline, http_options=self.reservation.body_request.http_options))
-            self.io.http, self.io._openalex = http, openalex
+            self.io.http = http
         return self.io
 
     def query_missing(self, *args):
         yield from self._http().query_missing(*args)
 
     def openalex(self, doi):
-        from allfold.application.collection_runtime import BodyAccessRevoked
-        authority = self.reservation.body_request.provider_authority
-        if isinstance(authority, Exception):
-            raise PdfSourceReadError('Optional PDF Provider is unavailable', diagnostic='provider-unavailable') from None
-        try:
-            with _access_operation(self.reservation, self.repository, authority) as operation:
-                clients = ExitStack()
-                try:
-                    _http, openalex = clients.enter_context(self.reservation.registry.factory.open_pdf_discovery(cancel_event=operation.cancel_event,
-                        request_guard=operation.guard, deadline=operation.deadline,
-                        http_options=self.reservation.body_request.http_options))
-                    raw = openalex.get_work_by_doi(doi)
-                    operation.guard()
-                    return raw
-                finally:
-                    self._close_clients(clients)
-        except (BodyAccessRevoked, Cancelled):
-            self.reservation.registry._guard(self.reservation, self.repository)
-            raise PdfSourceReadError('Optional PDF Provider is unavailable', diagnostic='provider-unavailable') from None
+        from allfold.application.pdf_discovery import query_captured_openalex
+        return query_captured_openalex(self.reservation, doi, self.reservation.body_request.http_options)
 
     def document(self, target):
         return self._read(lambda operation, io: io.document(target))
@@ -365,10 +316,10 @@ class _BodyDiscoveryIO:
             return None
         from allfold.application.task_authority import ServiceAccessUnavailable
         try:
-            authority = self.reservation.registry._authority(request.service_id, ())
+            authority = self.reservation.registry._authority(request.service_id, (), inputs=self.reservation.inputs)
         except ServiceAccessUnavailable:
             return None
-        except (OSError, ValueError, RuntimeError):
+        except (OSError, ValueError, RuntimeError, InvalidPaperState):
             raise PdfSourceReadError('EBSCO access changed', diagnostic='service-invalidated',
                 service_id=request.service_id) from None
         binding = authority.native_access()
@@ -423,11 +374,11 @@ class _BodyDiscoveryIO:
                 diagnostic=request.service_reason, service_id=request.service_id, service_ids=request.service_ids)
         if self.oce_authority is None:
             try:
-                self.oce_authority = self.reservation.registry._authority(request.service_id, ())
+                self.oce_authority = self.reservation.registry._authority(request.service_id, (), inputs=self.reservation.inputs)
             except ServiceAccessUnavailable as error:
                 raise PdfSourceReadError('Institutional Reader access is unavailable',
                     diagnostic=error.diagnostic, service_id=request.service_id) from None
-            except (OSError, ValueError, RuntimeError):
+            except (OSError, ValueError, RuntimeError, InvalidPaperState):
                 raise PdfSourceReadError('Institutional Reader access changed',
                     diagnostic='service-invalidated', service_id=request.service_id) from None
         return self._read(lambda operation, io: io.oce_access(candidate, response), self.oce_authority)
@@ -448,11 +399,11 @@ class _BodyDiscoveryIO:
         return parsed
 
     def _read(self, read, authority=None):
-        from allfold.application.collection_runtime import BodyAccessBusy, BodyAccessRevoked, _CleanupUnconfirmed
+        from allfold.application.collection_runtime import PaperAccessBusy, PaperAccessRevoked, _CleanupUnconfirmed
         from allfold.application.pdf_discovery import PdfDiscoveryContext
         from allfold.pdf_http import PdfDiscoveryIO
         try:
-            with _access_operation(self.reservation, self.repository, authority) as operation:
+            with self.reservation.registry.access_operation(self.reservation, authority) as operation:
                 context = PdfDiscoveryContext(operation, self.repository)
                 try:
                     try:
@@ -475,9 +426,9 @@ class _BodyDiscoveryIO:
                         self.reservation.registry.fail_reservation(self.reservation, phase='body-reader-cleanup', error=error,
                             unconfirmed=isinstance(error, _CleanupUnconfirmed))
                         raise
-        except (BodyAccessBusy, BodyAccessRevoked) as error:
-            self.reservation.registry._guard(self.reservation, self.repository)
-            diagnostic = 'condition-unavailable' if isinstance(error, BodyAccessBusy) else 'service-invalidated'
+        except (PaperAccessBusy, PaperAccessRevoked) as error:
+            self.reservation.registry._guard(self.reservation)
+            diagnostic = 'condition-unavailable' if isinstance(error, PaperAccessBusy) else 'service-invalidated'
             raise PdfSourceReadError('Institutional Reader access is unavailable', diagnostic=diagnostic,
                 service_id=authority.service_id if authority else None) from None
 
@@ -508,8 +459,10 @@ def _run(reservation, request, progress):
     try:
         with registry._repository() as repository:
             try:
-                registry._guard(reservation, repository)
-                repository.mark_download_running(reservation.download_token)
+                with registry.paper_gate():
+                    registry._require_live(reservation)
+                    registry._require_reservation(reservation, repository)
+                    repository.mark_download_running(reservation.download_token)
                 with ExitStack() as resources:
                     files = resources.enter_context(ManagedBodyFiles(registry.workspace, reservation.paper_id,
                         reservation.download_token.attempt, expected_workspace=registry._identity[0]))
@@ -536,7 +489,7 @@ def _run(reservation, request, progress):
                             timer.join()
                         return candidate_result
                     coordinator = PdfDiscovery(request.target, facts=request.facts, inputs=selected, io=io,
-                        candidates=request.candidates, guard=lambda: registry._guard(reservation, repository),
+                        candidates=request.candidates, guard=lambda: registry._guard(reservation),
                         cancel_event=reservation.cancel_event, deadline=reservation.deadline,
                         observe=lambda value: _record_source(reservation, value['stage'], value['rule'], value['reason'],
                             value['attempt'], origin=value['origin'], fallback=value['fallback'], service_id=value.get('service_id')))
@@ -654,9 +607,10 @@ def _discard(reservation, reason):
 
 
 def submit_body_download(host, paper, *, candidates=None, service_id=None, deadline=None, progress=None,
-                         target=None, facts=(), http_options=None, provider_authority=None, service_reason=None, service_ids=()):
+                         target=None, facts=(), http_options=None, service_reason=None, service_ids=(), inputs=None):
     """Trusted composition entry; public callers supply identities through the service."""
-    registry = host.current()
+    inputs = inputs if inputs is not None else host.capture_inputs()
+    registry = host.current(inputs=inputs)
     if registry.workspace_id != paper.workspace_id:
         raise StaleWriteError('Download belongs to another Workspace')
     # Local content and accepted work win before target validation, access or gate.
@@ -688,8 +642,8 @@ def submit_body_download(host, paper, *, candidates=None, service_id=None, deadl
     if registry.bridge is None or not registry.bridge.connected:
         raise InvalidPaperState('Selected Session bridge is unavailable')
     reservation = registry.reserve(paper.id, kind='body', expected_token=paper.token,
-        service_id=service_id, deadline=registry._deadline(deadline),
-        body_request=_BodyRequest(primary, candidates, progress, target, tuple(facts), http_options, direct, provider_authority,
+        service_id=service_id, deadline=registry._deadline(deadline), inputs=inputs,
+        body_request=_BodyRequest(primary, candidates, progress, target, tuple(facts), http_options, direct,
             paper.download.token.attempt if paper.download else 0, service_id,
             service_reason or ('service-unassigned' if service_id is None else None),
             tuple(service_ids or ((service_id,) if service_id else ()))))
@@ -785,11 +739,8 @@ class BodyDownloadService:
     def __init__(self, host, *, local_body=None, http_options=None):
         self.host, self.local_body, self.http_options = host, local_body, http_options
 
-    def _service(self, paper):
+    def _service(self, paper, journals):
         from allfold.application.workspace import paper_service_assignment, journals_for_paper
-        from allfold.persistence.user_state import read_user_state
-        saved = read_user_state(self.host.config_path).state
-        journals = saved.journals
         service_id, assignment = paper_service_assignment(paper.metadata, journals)
         related = tuple(sorted({journal.access_service_id for journal in journals_for_paper(paper.metadata, journals)
             if journal.access_service_id}))
@@ -803,7 +754,7 @@ class BodyDownloadService:
                 item = registry._reservations.get(paper.id)
                 if item is not None and item.kind == 'body' and paper.download is not None and item.download_token == paper.download.token:
                     owner = item
-        access = not self.host.changing and registry is not None and not registry.stopped
+        access = registry is not None and not registry.stopped
         ended = registry.ended_kind(paper) if registry else None
         permitted, reason = body_qualification(paper, occupied=cleanup_pending, ended=ended,
             connected=bool(self.host.bridge and self.host.bridge.connected), available=access)
@@ -845,7 +796,8 @@ class BodyDownloadService:
 
     def start(self, paper_id, workspace_id, *, qualification=None):
         from uuid import UUID
-        registry = self.host.current()
+        inputs = self.host.capture_inputs()
+        registry = self.host.current(inputs=inputs)
         if registry.workspace_id != UUID(str(workspace_id)):
             raise StaleWriteError('Different Workspace')
         with registry.paper_gate():
@@ -862,7 +814,7 @@ class BodyDownloadService:
                 if existing is not None and existing.kind == 'body':
                     return existing
                 permitted, _ = body_qualification(paper, occupied=registry.busy(paper.id),
-                    connected=bool(registry.bridge and registry.bridge.connected), available=not self.host.changing and not registry.stopped)
+                    connected=bool(registry.bridge and registry.bridge.connected), available=not registry.stopped)
                 if not permitted:
                     raise InvalidPaperState('Paper is unavailable for Download')
                 expected = dict(metadata_generation=paper.metadata_generation,
@@ -872,16 +824,10 @@ class BodyDownloadService:
                     raise StaleWriteError('Original Download qualification changed')
         if local:
             return self.local_body(paper, action='open') if self.local_body is not None else BodyResult('local-body', paper)
-        service_id, service_reason, service_ids = self._service(paper)
-        # Keep the original optional Provider epoch without making an earlier
-        # successful P1/native path depend on that unused credential.
-        try:
-            provider_authority = self.host._capture_authority(None, ('openalex',))
-        except (OSError, ValueError, RuntimeError, LibraryError) as error:
-            provider_authority = error
+        service_id, service_reason, service_ids = self._service(paper, inputs.config.journals)
         target, facts = saved_pdf_target(paper)
         return submit_body_download(self.host, paper, target=target, facts=facts, service_id=service_id,
-            service_reason=service_reason, service_ids=service_ids, provider_authority=provider_authority,
+            service_reason=service_reason, service_ids=service_ids, inputs=inputs,
             http_options=self.http_options)
 
     def cancel(self, paper_id, workspace_id, task_id, attempt):

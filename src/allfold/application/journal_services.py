@@ -11,15 +11,20 @@ from allfold.persistence.user_state import (
 
 
 def choose_journal_service(config_path: Path, key: str, *, method: str, name: str = '', url: str = '',
-                           expected_revision: ContentRevision, expected_monitor_revision: ContentRevision):
-    disk = load_settings(config_path)
-    if disk.issues:
-        raise ConfigurationError('Resolve Settings errors before choosing a Service')
-    if disk.draft.monitor_revision != expected_monitor_revision:
-        raise ContentChangedError('Monitor configuration changed; Reload')
-    snapshot = read_user_state(config_path)
-    if snapshot.revision != expected_revision:
-        raise ContentChangedError('Journal scope changed; Reload')
+                           expected_revision: ContentRevision, expected_monitor_revision: ContentRevision,
+                           commit=None):
+    def preflight():
+        disk = load_settings(config_path)
+        if disk.issues:
+            raise ConfigurationError('Resolve Settings errors before choosing a Service')
+        if disk.draft.monitor_revision != expected_monitor_revision:
+            raise ContentChangedError('Monitor configuration changed; Reload')
+        saved = read_user_state(config_path)
+        if saved.revision != expected_revision:
+            raise ContentChangedError('Journal scope changed; Reload')
+        return saved
+
+    snapshot = preflight()
     journal = next((j for j in snapshot.state.journals if j.key == key), None)
     if journal is None:
         raise ConfigurationError('Save the Journal first')
@@ -44,8 +49,9 @@ def choose_journal_service(config_path: Path, key: str, *, method: str, name: st
             services.append(service)
     journals = tuple(j.model_copy(update={'access_service_id': service.id if service else None}) if j.key == key else j
                      for j in snapshot.state.journals)
-    # Recheck YAML at the write boundary.
-    if load_settings(config_path).draft.monitor_revision != expected_monitor_revision:
-        raise ContentChangedError('Monitor configuration changed; Reload')
-    return compare_write_user_state(config_path, SettingsList(journals, snapshot.state.groups,
-        snapshot.state.custom_labels, tuple(services)), snapshot.revision)
+    def write():
+        preflight()
+        return compare_write_user_state(config_path, SettingsList(journals, snapshot.state.groups,
+            snapshot.state.custom_labels, tuple(services)), snapshot.revision)
+
+    return commit(services=services, preflight=preflight, write=write) if commit else write()

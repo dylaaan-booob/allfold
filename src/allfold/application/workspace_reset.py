@@ -67,7 +67,7 @@ def _safe_location(config_path: Path, workspace: Path, *, journal_path: Path | N
         raise ResetRefused('Workspace target is a dangerous location')
 
 
-def _identity(workspace: Path) -> tuple[int, int] | None:
+def workspace_target_identity(workspace: Path) -> tuple[int, int] | None:
     try:
         descriptor = _open_directory_nofollow(workspace)
     except FileNotFoundError:
@@ -90,7 +90,7 @@ def preview_reset(config_path: Path) -> ResetPlan:
             workspace = config_path.parent / workspace
         journal_path = resolve_config_path(config_path, definition.venue_whitelist, 'list.md')
         _safe_location(config_path, workspace, journal_path=journal_path)
-        identity = _identity(workspace)  # Reject ancestor/target symlinks before normalization.
+        identity = workspace_target_identity(workspace)  # Reject ancestor/target symlinks before normalization.
         if config_path.read_bytes() != raw:
             raise ContentChangedError('Configuration changed during Reset preview')
         return ResetPlan(workspace, raw, identity)
@@ -149,7 +149,7 @@ def execute_reset(config_path: Path, expected: ResetPlan) -> ResetResult:
                         raise ResetRefused('Workspace parent path changed')
                 finally:
                     os.close(current)
-                if config_path.read_bytes() != expected.configuration or _identity(expected.workspace) is not None:
+                if config_path.read_bytes() != expected.configuration or workspace_target_identity(expected.workspace) is not None:
                     raise ResetRefused('Configuration or Workspace changed during Reset')
             finally:
                 os.close(parent)

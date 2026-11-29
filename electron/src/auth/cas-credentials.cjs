@@ -47,8 +47,7 @@ async function casStatus() {
     return {ok:true,configured:!!credentials,username:credentials?.username || '',revision:storedRevision};
   }catch(error){return {ok:false,error:casErrorCode(error),configured:false,username:'',revision:storedRevision};}
 }
-function saveCASCredentials(value,beforeWrite) {return mutate(()=>saveCredentials(value,beforeWrite));}
-async function saveCredentials(value,beforeWrite) {
+async function credentialValues(value) {
   if(!value || typeof value.username!=='string' || !value.username.trim() || typeof value.password!=='string')
     throw failure('cas_invalid_credentials');
   const username=value.username.trim();
@@ -56,8 +55,17 @@ async function saveCredentials(value,beforeWrite) {
   const password=value.password || (await decryptCredentials(previous))?.password;
   if(!password)throw failure('cas_credentials_required');
   await encryptionAvailable();
+  return {username,password};
+}
+async function preflightCASCredentials(value) {
+  if(value.operation==='save')await credentialValues(value);
+  else verifyRevision(value.expected_revision,await encryptedStore());
+}
+function saveCASCredentials(value,beforeWrite) {return mutate(()=>saveCredentials(value,beforeWrite));}
+async function saveCredentials(value,beforeWrite) {
+  const credentials=await credentialValues(value);
   let encrypted;
-  try {encrypted=await safeStorage.encryptStringAsync(JSON.stringify({username,password}));}
+  try {encrypted=await safeStorage.encryptStringAsync(JSON.stringify(credentials));}
   catch (_) {throw failure('cas_encryption_unavailable');}
   const target=filename(),temporary=target+'.'+randomBytes(12).toString('hex')+'.tmp';
   let created=false;
@@ -70,7 +78,7 @@ async function saveCredentials(value,beforeWrite) {
     await fs.rename(temporary,target);
   } catch (error) {if(error.code==='cas_revision_conflict')throw error;throw failure('cas_store_write_failed');}
   finally {if(created)await fs.unlink(temporary).catch(()=>{});}
-  return {ok:true,configured:true,username,revision:revision(encrypted)};
+  return {ok:true,configured:true,username:credentials.username,revision:revision(encrypted)};
 }
 function clearCASCredentials(value,beforeWrite) {return mutate(()=>clearCredentials(value,beforeWrite));}
 async function clearCredentials(value,beforeWrite) {
@@ -81,4 +89,4 @@ async function clearCredentials(value,beforeWrite) {
   catch(error) {if(error.code!=='ENOENT')throw failure('cas_store_clear_failed');}
   return {ok:true,configured:false,username:'',revision:'missing'};
 }
-module.exports={readCASCredentials,casStatus,saveCASCredentials,clearCASCredentials,casErrorCode};
+module.exports={readCASCredentials,casStatus,preflightCASCredentials,saveCASCredentials,clearCASCredentials,casErrorCode};

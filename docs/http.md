@@ -168,8 +168,8 @@ available. Refresh locators use the same P2 DOI/content-type gate as missing
 inputs; `unknown` targets can still use qualified P3/P5 without a P2 query.
 P5 reuses complete cached locations for the captured direct Work identity,
 including a DOI-free Paper. New Work requests continue to require its primary
-DOI. OpenAlex cancellation, captured-authority loss and parent expiry
-remain terminal instead of becoming recoverable PDF-source failures.
+DOI. Revoked OpenAlex access ends the OpenAlex source; cancellation of the
+parent attempt or expiry still ends the complete source chain.
 
 The coordinator accepts a bounded current response or downstream transfer result;
 it does not issue HEAD/GET type probes or implement a temporary downloader.
@@ -193,13 +193,12 @@ See [Provider contracts and limits](providers.md).
 clients, request cache, captured cancellation/authority and absolute deadline.
 The runtime owns the corresponding thread-confined repository connections and
 Workspace/Paper/attempt checks; the HTTP factory never borrows a returned Run's
-snapshot, connection, cancellation event or `ExitStack`. Each Provider's credentials
-and authority are captured at its first client use, checked before and after
-reading the key, then retained for every later request in that context. The
-supplied Workspace/Paper guard runs independently of Provider-specific checks.
-A necessary branch's capability list does not itself require or revoke unused
-Provider credentials. Related credential/epoch changes fail the original Provider
-subwork without replacing its key or cancelling independent Providers. Existing adapter selection, request budgets,
+connection, cancellation event or `ExitStack`. A delayed Provider client uses
+the credentials and authorization captured for the task. Network guards check
+the applicable in-memory validity and deadlines. Actual Paper reads and writes
+retain their own resource and token checks. Related credential changes cancel
+and drain the original Provider subwork while independent Providers can continue.
+Existing adapter selection, request budgets,
 Retry-After, redirects and cooldown authentication scopes remain unchanged.
 Injected transports keep their existing isolated cooldown state unless a test
 explicitly shares it. Factory close stops new contexts and waits for existing
@@ -221,14 +220,15 @@ lock and forwards the captured same ID to WoS after releasing it. Shutdown has i
 own internal drain and does not use an identity-free public cancellation action.
 Login and Covers continue to require their captured workflow/request identities.
 
-Ordinary settings autosave preserves revision checks and retained drafts. An
-independent Browser owner no longer blocks unrelated patches. Foreground
-Run snapshot writers and conflicting controls return `TASK_ACTIVE`.
-Background collection permits unrelated ordinary input edits.
-An accepted registry-only access change reserves its affected scope, revokes old
-attempt authority and drains those captured tasks outside configuration locks
-before revalidating and saving; unrelated tasks continue. Saved access edits close affected native targets under scoped admission. The
-HTTP worker awaits cleanup outside configuration and SQLite locks.
+Ordinary settings autosave preserves revision checks and retained drafts during
+Run and background collection. A conflicting maintenance reservation can return
+`TASK_ACTIVE`. Save, Autosave, Research Scope Import, Journal Service selection,
+Reload and independent task admission share the accepted configuration boundary.
+Settings reads leave that boundary unchanged. External differences are accepted
+after validation. An admissible access change revokes affected authorizations and
+drains their captured tasks outside configuration and SQLite locks. Late save
+conflicts are reported against the actual persisted state. Affected saved access
+changes close their native targets under scoped admission.
 Authenticated `access_pages_closed` notifications retire exact Page handles.
 `release_workflow_pages` confirms release of the captured WoS results loan
 before Python releases its owner. A missing release confirmation uses the
@@ -252,14 +252,14 @@ finish. Active API-only Runs can continue. [Browser pages](browser-pages.md)
 
 ## Workspace collection and explicit Paper operations
 
-`WorkspaceRegistry.admit` commits the complete Paper/queued decision and original
-host epochs before external initialization; `register` uses that captured owner.
+`WorkspaceRegistry.admit` commits the complete Paper/queued decision under the
+Run's captured inputs and authorization; `register` uses that captured owner.
 Production Run registers the complete Document/API plan and ends after foreground
 cleanup, without waiting for Paper Futures. Each branch declares its Service and
-Provider capabilities; the necessary branch captures actual Provider authority on
-use. Its thread opens independent connection/client/cache scopes.
-The application shares pacing with Run without borrowing its snapshots, clients
-or cancellation signals.
+Provider capabilities. The necessary branch registers Provider subwork when used,
+under the inherited authorization. Each thread opens independent connection,
+client and cache scopes. The application shares pacing with Run; the branches
+own their resources and cancellation signals.
 
 `POST /api/papers/{paper_uuid}/collection/retry` retains CSRF and exact
 Workspace/Paper/attempt association. Its request carries `workspace_id`, `attempt`

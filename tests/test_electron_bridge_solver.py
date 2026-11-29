@@ -226,9 +226,8 @@ def test_access_close_events_and_shared_limits_use_the_authenticated_bridge():
 
 
 @pytest.mark.parametrize('action', ['extract_paper_metadata', 'extract_paper_pdf_clues'])
-def test_internal_extraction_contract_and_scoped_recovery_preserve_empty_success(action):
+def test_internal_extraction_contract_preserves_empty_success(action):
     bridge = ElectronBridge('secret', 'testserver')
-    verified = threading.Event()
     with TestClient(application(bridge)) as client, client.websocket_connect('/ws') as socket:
         socket.send_json({'token': 'secret'}); socket.receive_json()
         for invalid in ({'wantAbstract': 'false', 'deadline_ms': int(time.time() * 1000) + 5000},
@@ -242,15 +241,10 @@ def test_internal_extraction_contract_and_scoped_recovery_preserve_empty_success
         future = bridge.execute(action, parameters | {
             'workflow_id': 'collection', 'task_id': 'captured',
             'deadline_ms': int(time.time() * 1000) + 5000,
-        }, verify_recovery=verified.set)
+        })
         request = socket.receive_json()
         assert request['action'] == action
         assert request['data'].get('wantAbstract') is (False if action == 'extract_paper_metadata' else None)
-        socket.send_json({key: request[key] for key in ('id', 'action')} | {
-            'type': 'verify_recovery_authority', 'check_id': 'a' * 32, 'data': {}})
-        response = socket.receive_json()
-        assert response['data'] == {'allowed': True}
-        assert verified.is_set()
         socket.send_json({key: request[key] for key in ('id', 'action')} | {
             'type': 'result', 'data': {'outcome': 'retrieved',
                                      'metadata': {'dates': [], 'abstract': None},
@@ -258,28 +252,51 @@ def test_internal_extraction_contract_and_scoped_recovery_preserve_empty_success
         assert future.result(2)['metadata'] == {'dates': [], 'abstract': None}
 
 
-@pytest.mark.parametrize('school_matches', [True, False])
-def test_wos_export_can_check_school_authority_without_losing_the_bridge(school_matches):
+@pytest.mark.parametrize('association_current', [True, False])
+def test_local_body_can_verify_the_captured_association_before_opening(association_current):
     bridge = ElectronBridge('secret', 'testserver')
-    school = ('Fixture University', 'https://idp.example/idp/shibboleth')
-    bridge.current_school = lambda: school if school_matches else ('Another University', school[1])
     verified = threading.Event()
+
+    def verify():
+        verified.set()
+        if not association_current:
+            raise ValueError('The body generation changed')
+
     with TestClient(application(bridge)) as client, client.websocket_connect('/ws') as socket:
         socket.send_json({'token': 'secret'})
         assert socket.receive_json()['type'] == 'ready'
-        future = bridge.execute('wos_export', {'service_entry': {
-            'institution_name': school[0], 'idp_entity_id': school[1],
-        }}, verify_recovery=verified.set)
+        future = bridge.execute('local_paper_body', {'workflow_id': 'local-body', 'task_id': 'open'},
+                                verify_recovery=verify)
         request = socket.receive_json()
         identity = {key: request[key] for key in ('id', 'action')}
-        socket.send_json(identity | {'type': 'verify_recovery_authority', 'check_id': 'f' * 32,
-                                    'data': {'authentication': True}})
+        socket.send_json(identity | {'type': 'verify_recovery_authority', 'check_id': 'f' * 32, 'data': {}})
         assert socket.receive_json() == identity | {'type': 'verify_recovery_authority_result',
-            'check_id': 'f' * 32, 'data': {'allowed': school_matches}}
+            'check_id': 'f' * 32, 'data': {'allowed': association_current}}
         assert verified.is_set()
-        socket.send_json(identity | {'type': 'result', 'data': {'page_id': 72}})
-        assert future.result(2) == {'page_id': 72}
+        result = {'outcome': 'opened' if association_current else 'local_failure', 'resource_closed': True}
+        socket.send_json(identity | {'type': 'result', 'data': result})
+        assert future.result(2) == result
         assert bridge.connected
+
+
+def test_native_navigation_cannot_ask_python_to_accept_current_authentication():
+    from fastapi import WebSocketDisconnect
+    from allfold.application.browser_runtime import ElectronDisconnected
+
+    bridge = ElectronBridge('secret', 'testserver')
+    with TestClient(application(bridge)) as client, client.websocket_connect('/ws') as socket:
+        socket.send_json({'token': 'secret'})
+        assert socket.receive_json()['type'] == 'ready'
+        future = bridge.execute('wos_export', {'workflow_id': 'run', 'task_id': 'export'})
+        request = socket.receive_json()
+        socket.send_json({key: request[key] for key in ('id', 'action')} | {
+            'type': 'verify_recovery_authority', 'check_id': 'f' * 32, 'data': {}})
+        with pytest.raises(WebSocketDisconnect):
+            socket.receive_json()
+        assert not future.done()
+        bridge.native_drained()
+        with pytest.raises(ElectronDisconnected):
+            future.result(2)
 
 
 def test_unauthenticated_connection_cannot_report_solver_drain():

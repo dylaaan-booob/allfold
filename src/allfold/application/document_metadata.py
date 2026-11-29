@@ -263,7 +263,8 @@ def collect_document_metadata(context, *, confirmed_article_url=None):
     identity = _paper_identity(paper, confirmed_article_url)
     payload = context.native_payload() | dict(identity=identity,
         wantAbstract=not paper.metadata.abstract and paper.abstract_generation == context.token.write.abstract_generation)
-    result = validate_document_metadata(context.execute_native('extract_paper_metadata', payload).result(), target_doi=identity.get('doi'))
+    result = validate_document_metadata(context.execute_native('extract_paper_metadata', payload,
+        final_access=True).result(), target_doi=identity.get('doi'))
     # Native parsed a detached snapshot and closed its owned page.
     # Only the original attempt/field authority is rechecked by emit, never the page.
     context.emit(result.delta, sequence=1)
@@ -275,4 +276,4 @@ def document_metadata_branch(*, name='document', confirmed_article_url=None):
         result = collect_document_metadata(context, confirmed_article_url=confirmed_article_url)
         if result.partial:
             raise DocumentMetadataPartial('Partial Document extraction: ' + ', '.join(result.diagnostics))
-    return BranchSpec(name, run)
+    return BranchSpec(name, run, browser=True)

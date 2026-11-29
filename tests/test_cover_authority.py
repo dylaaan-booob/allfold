@@ -19,27 +19,31 @@ def image_data(color='red'):
     return stream.getvalue()
 
 
-@pytest.mark.parametrize('change', ['unrelated', 'journal', 'asset'])
+@pytest.mark.parametrize('change', ['unrelated', 'display', 'journal', 'asset'])
 def test_cover_result_survives_unrelated_edits_but_cannot_replace_changed_target(tmp_path, change):
     config, path, journal, _ = current_mapping_document(tmp_path)
     state = load_user_state(config, path)
     bridge, lock = PendingBridge(), BrowserTaskLock()
     search = JournalCoverSearch(bridge, lock)
-    operation = search.start(path, (journal,), journal.key, config_path=config)
+    search.start(path, (journal,), journal.key, config_path=config)
     assert bridge.dispatched.wait(2)
     if change == 'unrelated':
         compare_write_user_state(config, replace(state.state, groups=(*state.state.groups, 'Other Group')), state.revision)
-    elif change == 'journal':
+    elif change == 'display':
         compare_write_user_state(config, replace(state.state,
-            journals=(journal.model_copy(update={'name': 'Replaced Journal'}),)), state.revision)
+            journals=(journal.model_copy(update={'name': 'Journal alias', 'access_service_id': None}),)), state.revision)
+    elif change == 'journal':
+        changed_id = '0090-5364' if journal.eissn != '0090-5364' else '1541-0420'
+        compare_write_user_state(config, replace(state.state,
+            journals=(journal.model_copy(update={'eissn': changed_id}),)), state.revision)
     else:
         upload_cover(path, journal.key, image_data('blue'), config_path=config)
     existing = cover_details(path, journal.key)
     bridge.future.set_result({'source_url': 'https://publisher.example/cover.png',
         'image_base64': base64.b64encode(image_data()).decode()})
     search.join()
-    assert search.state()['phase'] == ('Completed' if change == 'unrelated' else 'Failed')
-    if change != 'unrelated':
+    assert search.state()['phase'] == ('Completed' if change in {'unrelated', 'display'} else 'Failed')
+    if change in {'journal', 'asset'}:
         assert cover_details(path, journal.key) == existing
 
 

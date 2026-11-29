@@ -10,7 +10,7 @@ npm --prefix electron run setup
 
 Setup checks tools, creates `config.example.yaml` only if absent, installs locked Python/Electron/build dependencies, explicitly installs the Electron binary and builds the UI. Existing ignored vendor/Runtime directories are untouched. Translation-only assembly and Local API saving are retired; remaining Browser/Document/Prepare/Cloudflare helpers have no generated Runtime dependency.
 
-Configure keywords, months and Provider settings in Discover. The Login toolbar owns Institution settings and Service selection. Single-Paper Download/Cancel and local PDF controls live in the existing reader; retired Import controls remain absent. Original DownloadItem body output retains the accepted [native cancellation limitation](body-downloads.md#native-output-and-accepted-cancellation-risk). Application settings remain in Settings. Ordinary edits autosave, while credential replacement/clearing and high-impact operations require explicit submission. The public template is separate from local configuration; setup does not create or copy credentials.
+Configure keywords, months and Provider settings in Discover. The Login toolbar owns Institution settings and Service selection. Single-Paper Download/Cancel and local PDF controls live in the existing reader; retired Import controls remain absent. Original DownloadItem body output retains the accepted [native cancellation limitation](body-downloads.md#native-output-and-accepted-cancellation-risk). Application settings remain in Settings. Ordinary edits autosave during Run. Its fullscreen view can be minimized to edit inputs for the next Run. Credential replacement/clearing and high-impact operations require explicit submission. The public template is separate from local configuration; setup does not create or copy credentials.
 
 Journal state is stored in `.allfold/user-data.sqlite`, isolated by canonical
 configuration path. The YAML `venue_whitelist` remains the first-migration source.
@@ -192,6 +192,13 @@ real SQLite commit in a disposable library. Browser PDF fixtures exercise the
 owned requests, actual cookie send policy and terminal save. Recovery checks
 distinguish an ordinary GET or the browser's verification from replaying the
 application's own form action.
+
+Configuration and authorization changes use isolated Settings and task tests,
+controlled Bridge operations and disposable SQLite. The rendered Workflows
+fixture edits and autosaves Run input while the original Run remains active.
+Actual school login/CAS changes, institution/WoS activity and system Open/Locate
+require separate authorized acceptance. Fixture results cover only the
+synthetic transport, persistence and presentation exercised.
 
 ### GitHub Actions scope
 

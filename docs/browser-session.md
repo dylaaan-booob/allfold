@@ -86,8 +86,18 @@ Retry-After or the existing one-second default; 503 requires valid Retry-After.
 Unowned subresources retain the existing exclusion. Active waits can only extend
 and use the parent's remaining deadline, without a separate 30-second ceiling.
 Expiry ends the operation rather than dispatching before Retry-After permits it.
-Independent origins remain independent. Chromium's
-existing redirect/authentication chain proceeds without host action replay.
+Independent origins remain independent. Refresh, cooldown continuation and
+Service reopen use the captured operation signal and native Page and access
+bindings. The Python host cancels affected requests when it accepts access
+changes. Chromium's own redirect/authentication chain proceeds without host
+action replay or a configuration check over the bridge.
+
+Main reads CAS safeStorage when the current authorized school login form needs
+credentials. The original native authentication revision, current Document and
+paused state still gate submission after the read. CAS writes preflight the
+encrypted-store revision, pause and drain affected authentication, then check the
+revision again before writing. Python receives the result and revision, while
+decrypted credentials remain in Main.
 
 ## Managed download contract
 

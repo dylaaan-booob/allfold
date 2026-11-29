@@ -18,12 +18,14 @@ from uuid import UUID, uuid4
 from allfold.application.dynamic_dispatch import DynamicScheduler, SettledFuture
 from allfold.application.history import observe
 from allfold.application.browser_services import browser_workspace_identity
-from allfold.application.task_authority import NativeAccessBinding
+from allfold.application.task_authority import NativeAccessBinding, TaskAuthority
+from allfold.integrations.openalex_credentials import CREDENTIAL_PROVIDERS
+from allfold.persistence.safe_write import ContentChangedError
 from allfold.persistence.library_database import DATABASE_NAME
 from allfold.persistence.paper_repository import (
     CollectionToken, InvalidPaperState, LibraryError, MetadataDelta, PaperRepository, StaleWriteError,
 )
-from allfold.providers.integrated import PROVIDERS
+from allfold.providers.integrated import Cancelled, PROVIDERS
 
 
 _INHERIT_SERVICE = object()
@@ -38,9 +40,13 @@ class BranchSpec:
     # Omitted inherits the legacy plan Service; explicit None is independent API.
     service_id: object = _INHERIT_SERVICE
     mailto: str = ''
-    # Capability choices can be discovered from earlier API responses. Their
-    # individual authority is captured on use, not as one branch prerequisite.
+    # Capability choices discovered from earlier responses remain source-local.
     dynamic_providers: bool = False
+    browser: bool = False
+
+    @property
+    def required_providers(self):
+        return () if self.dynamic_providers else self.providers
 
 
 @dataclass(eq=False)
@@ -60,6 +66,7 @@ class TaskHandle:
     browser_owner: object = None
     cancel_pending: bool = False
     branch_tasks: tuple = ()
+    inputs: object = field(default=None, repr=False)
 
     @property
     def paper_id(self):
@@ -73,19 +80,11 @@ class TaskHandle:
     def lifecycle_id(self):
         return self.token.lifecycle_id
 
-    @property
-    def providers(self):
-        return tuple(sorted({provider for branch in self.branches if not branch.dynamic_providers
-                             for provider in branch.providers}))
-
-
 @dataclass(eq=False)
 class _BranchTask:
     parent: TaskHandle
     branch: BranchSpec
     authority_captured: bool = False
-    admission_check: object = None
-    admission_error: object = None
     authority: object = field(default_factory=lambda: _LocalAuthority())
     cancel_event: threading.Event = field(default_factory=threading.Event)
     future: Future = field(default_factory=SettledFuture)
@@ -94,6 +93,21 @@ class _BranchTask:
     cleanup_failed: bool = False
     workflow_id: str = field(default_factory=lambda: uuid4().hex)
     task_id: str = field(default_factory=lambda: uuid4().hex)
+    provider_operation: object = field(default=None, repr=False)
+    browser_started: bool = False
+    final_access: Future | None = None
+
+    def access_complete(self):
+        # A successful final native terminal follows actual operation cleanup.
+        future = self.final_access
+        if future is None or not future.done() or future.cancelled():
+            return False
+        try:
+            value = future.result()
+        except Exception:
+            return False
+        return (isinstance(value, dict) and value.get('outcome') == 'retrieved'
+                and value.get('resource_closed') is not False)
 
     @property
     def token(self):
@@ -115,7 +129,7 @@ class _BranchTask:
         return self.branch.service_id
     @property
     def providers(self):
-        return () if self.branch.dynamic_providers else self.branch.providers
+        return self.branch.required_providers
 
 
 @dataclass(eq=False)
@@ -142,6 +156,8 @@ class PaperReservation:
     body_request: object = field(default=None, repr=False)
     output: object = field(default=None, repr=False)
     access_operation: object = field(default=None, repr=False)
+    inputs: object = field(default=None, repr=False)
+    browser_started: bool = False
 
     def guard(self):
         """Verify this exact reservation without capturing a replacement token."""
@@ -170,16 +186,16 @@ class _CleanupUnconfirmed(RuntimeError):
     """Execution stopped, but real resource disposal could not be established."""
 
 
-class BodyAccessRevoked(RuntimeError):
-    """Only the current Download access operation lost its Service context."""
+class PaperAccessRevoked(RuntimeError):
+    """Only the current access operation lost its Service or Provider context."""
 
 
-class BodyAccessBusy(RuntimeError):
-    """The current Download source could not acquire its Service scope."""
+class PaperAccessBusy(RuntimeError):
+    """The current source could not acquire its Service scope."""
 
 
 @dataclass(eq=False)
-class BodyAccessOperation:
+class PaperAccessOperation:
     """Temporary native owner under the original Paper reservation.
 
     Uses the same cancellation, authority and settlement paths as other owners;
@@ -187,11 +203,13 @@ class BodyAccessOperation:
     """
     parent: PaperReservation
     authority: object
+    browser: bool = True
     cancel_event: threading.Event = field(default_factory=threading.Event)
     future: Future = field(default_factory=SettledFuture)
     task_id: str = field(default_factory=lambda: uuid4().hex)
     browser_owner: object = None
     native_future: Future | None = None
+    transfer_complete: bool = False
 
     @property
     def workflow_id(self):
@@ -224,6 +242,23 @@ class BodyAccessOperation:
         self.parent.output = value
 
 
+@dataclass(eq=False)
+class _ProviderOperation:
+    child: _BranchTask
+    name: str
+    authority: object
+    cancel_event: threading.Event = field(default_factory=threading.Event)
+    future: Future = field(default_factory=SettledFuture)
+
+    @property
+    def paper_id(self):
+        return self.child.paper_id
+
+    @property
+    def parent(self):
+        return self.child.parent
+
+
 class BranchContext:
     """One branch's captured writes and execution-owned clients/native requests.
 
@@ -242,13 +277,25 @@ class BranchContext:
         self.workflow_id, self.task_id = handle.workflow_id, handle.task_id
 
     def guard(self):
-        self._registry._guard(self._handle, self._repository)
+        self._registry._guard(self._handle)
 
     def provider(self, name):
         if name not in self._branch.providers:
             raise InvalidPaperState('Provider was not declared in this branch plan')
+        if self._branch.dynamic_providers and name in CREDENTIAL_PROVIDERS:
+            raise InvalidPaperState('A credentialed Provider requires its own operation')
         self.guard()
         return self._clients.provider(name)
+
+    @contextmanager
+    def provider_operation(self, name):
+        if name not in self._branch.providers:
+            raise InvalidPaperState('Provider was not declared in this branch plan')
+        if self._branch.dynamic_providers and name in CREDENTIAL_PROVIDERS:
+            with self._registry._provider_operation(self._handle, name) as operation:
+                yield operation
+        else:
+            yield self.provider(name), self.cancel_event
 
     def read_paper(self):
         """Read the current projection without renewing captured field eligibility."""
@@ -293,7 +340,7 @@ class BranchContext:
         future.add_done_callback(terminal)
         return protected
 
-    def execute_native(self, action, data, *, progress=None):
+    def execute_native(self, action, data, *, progress=None, final_access=False):
         self.guard()
         if self._registry.bridge is None:
             raise RuntimeError('No native bridge is available')
@@ -302,11 +349,17 @@ class BranchContext:
         self._registry._ensure_browser_owner(self._handle)
         with self._registry.paper_gate():
             self._registry._require_live(self._handle)
-            self._repository.require_collection(self.token)
+            if self._handle.final_access is not None:
+                raise InvalidPaperState('The branch already sent its final native access')
+            if final_access and (not self._branch.browser or self._branch.providers):
+                raise ValueError('Final native access requires a Browser-only branch')
             future = self._registry.bridge.execute(action,
                 dict(data) | {'workflow_id': self.workflow_id, 'task_id': self.task_id},
-                progress, verify_recovery=lambda: self._registry._guard(self._handle))
-            return self.track_native(future)
+                progress)
+            terminal = self.track_native(future)
+            if final_access:
+                self._handle.final_access = future
+            return terminal
 
     def _finish(self, outcome, *, reason=None, delta=None):
         # Failure/cancellation settlement uses the captured attempt even after
@@ -327,7 +380,7 @@ class BranchContext:
 
 class WorkspaceRegistry:
     def __init__(self, workspace, *, factory, browser_lock=None, bridge=None,
-                 diagnostics=None, admission_lock=None, authority_capture=None, admission_capture=None,
+                 diagnostics=None, admission_lock=None, authority_capture=None, inputs_capture=None,
                  limit=4, group_limit=2):
         self.workspace = Path(workspace).absolute()
         self.factory, self.browser_lock, self.bridge = factory, browser_lock, bridge
@@ -335,7 +388,7 @@ class WorkspaceRegistry:
         self.body_observations = []
         self._gate = admission_lock if admission_lock is not None else threading.RLock()
         self._authority_capture = authority_capture
-        self._admission_capture = admission_capture
+        self._inputs_capture = inputs_capture
         self.lifecycle_id = uuid4()
         self._stopped = False
         self._shutdown_started = False
@@ -466,22 +519,27 @@ class WorkspaceRegistry:
         return tuple(BranchSpec(branch.name, branch.run, branch.skip_reason,
                                 tuple(sorted(set(branch.providers))),
                                 service_id if branch.service_id is _INHERIT_SERVICE else branch.service_id,
-                                branch.mailto, branch.dynamic_providers) for branch in plan)
+                                branch.mailto, branch.dynamic_providers, branch.browser) for branch in plan)
 
-    def _authority(self, service_id, plan):
-        providers = tuple(sorted({provider for branch in plan if not branch.dynamic_providers
-                                  for provider in branch.providers}))
+    def _authority(self, service_id, providers, *, inputs):
         if self._authority_capture is None:
             if service_id is not None or providers:
                 raise InvalidPaperState('Service/Provider work requires captured authority')
             authority = _LocalAuthority()
-        else:
+        elif inputs is None:
             authority = self._authority_capture(service_id, providers)
+        else:
+            authority = self._authority_capture(service_id, providers, inputs=inputs)
         if (authority is None or authority.service_id != service_id
                 or service_id is not None and not authority.service_scope):
             raise InvalidPaperState('Service work requires a trustworthy scoped authority')
-        authority.verify()  # Never call configuration/credential code under Paper gate.
+        authority.verify()
         return authority
+
+    def _capture_inputs(self, inputs=None):
+        if inputs is None and self._inputs_capture is not None:
+            inputs = self._inputs_capture()
+        return inputs
 
     @staticmethod
     def _deadline(deadline):
@@ -495,68 +553,50 @@ class WorkspaceRegistry:
             raise InvalidPaperState('Workspace task admission is closed')
 
     @staticmethod
-    def _check_admission(authority):
-        # Host epoch/latch checks are process-local and must perform no I/O or
-        # acquire configuration/Login locks while the Paper gate is held.
-        check = getattr(authority, 'admission_check', None)
-        if check is not None:
-            check()
+    def _check_admission(authority, *, inputs=None, browser=False):
+        if isinstance(authority, TaskAuthority):
+            authority.verify(browser=browser)
+        else:
+            if inputs is not None:
+                inputs.verify(browser=browser)
+            authority.verify()
 
-    def _require_live(self, handle):
-        if isinstance(handle, BodyAccessOperation):
-            self._require_live(handle.parent)
+    def _require_live(self, handle, *, check_deadline=True):
+        if isinstance(handle, PaperAccessOperation):
+            self._require_live(handle.parent, check_deadline=check_deadline)
             try:
-                self._check_admission(handle.authority)
+                self._check_admission(handle.authority, inputs=handle.inputs, browser=handle.browser)
             except Exception as error:
-                raise BodyAccessRevoked('Download Service access was revoked') from error
+                raise PaperAccessRevoked('Paper source access was revoked') from error
             if handle.parent.access_operation is not handle or handle.cancel_event.is_set():
-                raise BodyAccessRevoked('Download access operation was stopped')
+                raise PaperAccessRevoked('Paper source access operation was stopped')
             return
         self._require_open()
-        self._check_admission(handle.authority)
-        if isinstance(handle, _BranchTask) and handle.admission_check is not None:
-            handle.admission_check()
         parent = handle.parent if isinstance(handle, _BranchTask) else handle
         owners = self._reservations if isinstance(handle, PaperReservation) else self._tasks
         if (owners.get(handle.paper_id) is not parent or handle.lifecycle_id != self.lifecycle_id
                 or handle.cancel_event.is_set() or parent.cancel_event.is_set()):
             raise StaleWriteError('Captured Paper task owner is no longer valid')
-        if time.monotonic() >= handle.deadline:
+        if check_deadline and time.monotonic() >= handle.deadline:
             raise TimeoutError('Paper task parent deadline expired')
-
-    def _guard(self, handle, repository=None):
-        if isinstance(handle, BodyAccessOperation):
-            self._guard(handle.parent, repository)
-            try:
-                handle.authority.verify()
-            except Exception as error:
-                raise BodyAccessRevoked('Download Service access was revoked') from error
-            with self._gate:
-                self._require_live(handle)
-            return
         try:
-            handle.authority.verify()
+            completed_access = isinstance(handle, _BranchTask) and handle.access_complete()
+            browser = getattr(handle, 'browser_started', False) or isinstance(handle, _BranchTask) and handle.branch.browser
+            if completed_access:
+                if parent.inputs is not None:
+                    parent.inputs.verify()
+            else:
+                self._check_admission(handle.authority, inputs=parent.inputs, browser=browser)
         except Exception as error:
             raise StaleWriteError('Captured access authority was revoked') from error
-        with self._gate:
-            self._require_live(handle)
-            if isinstance(handle, PaperReservation):
-                if self._identity != self._path_identity():
-                    raise StaleWriteError('Workspace path or database was replaced')
-                if repository is None:
-                    with self._repository() as current:
-                        self._require_reservation(handle, current)
-                else:
-                    self._require_reservation(handle, repository)
-                return
-            if repository is not None:
-                repository.require_collection(handle.token)
-            else:
-                with self._repository() as current:
-                    current.require_collection(handle.token)
+
+    def _guard(self, handle):
+        # Network/recovery checks are process-local. The corresponding read or
+        # write transaction verifies the actual Paper/Workspace/attempt.
+        self._require_live(handle)
 
     def _require_reservation(self, handle, repository):
-        if isinstance(handle, BodyAccessOperation):
+        if isinstance(handle, PaperAccessOperation):
             handle = handle.parent
         paper = repository.get(handle.paper_id)
         if handle.kind == 'body':
@@ -571,17 +611,17 @@ class WorkspaceRegistry:
         return paper
 
     def _ensure_browser_owner(self, handle):
-        if self.browser_lock is None:
-            return
         with self._gate:
+            if isinstance(handle, (_BranchTask, PaperReservation)):
+                handle.browser_started = True
             self._require_live(handle)
-            if handle.browser_owner is not None:
+            if handle.browser_owner is not None or self.browser_lock is None:
                 return
         scope = handle.authority.service_scope
         owner = self.browser_lock.acquire('collection', scopes=(scope,) if scope else (), shared=True)
         if owner is None:
-            if scope and isinstance(handle, BodyAccessOperation):
-                raise BodyAccessBusy('Browser Service is currently controlled')
+            if scope and isinstance(handle, PaperAccessOperation):
+                raise PaperAccessBusy('Browser Service is currently controlled')
             raise InvalidPaperState('Browser authority is currently controlled')
         try:
             with self._gate:
@@ -596,17 +636,9 @@ class WorkspaceRegistry:
             raise
         self.browser_lock.release(owner)
 
-    def _new_handle(self, admission, plan, deadline, service_id=None, source_run_id=None):
-        handle = TaskHandle(admission.token, plan, _LocalAuthority(), deadline, service_id, source_run_id)
+    def _new_handle(self, admission, plan, deadline, service_id=None, source_run_id=None, *, inputs):
+        handle = TaskHandle(admission.token, plan, _LocalAuthority(), deadline, service_id, source_run_id, inputs=inputs)
         handle.branch_tasks = tuple(_BranchTask(handle, branch) for branch in plan)
-        if self._admission_capture is not None:
-            for child in handle.branch_tasks:
-                if child.branch.skip_reason is not None:
-                    continue
-                try:
-                    child.admission_check = self._admission_capture(child.service_id, child.providers)
-                except Exception as error:
-                    child.admission_error = error
         if len(handle.branch_tasks) == 1:
             child = handle.branch_tasks[0]
             child.workflow_id, child.task_id = handle.workflow_id, handle.task_id
@@ -615,11 +647,14 @@ class WorkspaceRegistry:
 
     def admit(self, *, direct_ids, metadata, branches, service_id=None,
               source_run_id=None, deadline=None, no_applicable=False,
-              additional_identities=(), expected_token=None, allow_rebuild=False):
+              additional_identities=(), expected_token=None, allow_rebuild=False, inputs=None):
         plan = self._plan(branches, no_applicable, service_id)
         deadline = self._deadline(deadline)
+        inputs = self._capture_inputs(inputs)
         with self._gate:
             self._require_open()
+            if inputs is not None:
+                inputs.verify()
             with self._repository() as repository:
                 paper = repository.match(direct_ids, additional_identities=additional_identities)
                 if paper is not None:
@@ -640,7 +675,7 @@ class WorkspaceRegistry:
                     allow_rebuild=allow_rebuild)
                 if not admission.admitted:
                     return self._tasks.get(admission.paper.id, admission.paper)
-                handle = self._new_handle(admission, plan, deadline, service_id, source_run_id)
+                handle = self._new_handle(admission, plan, deadline, service_id, source_run_id, inputs=inputs)
         self._observe(handle, 'queued', 'workflow_started')
         return handle
 
@@ -678,7 +713,7 @@ class WorkspaceRegistry:
                 self._settle_unscheduled(handle, 'submission_failed')
         return handle
 
-    def _retry_qualification(self, paper_id, branches, service_id, expected_token, expected_attempt, *, settle=False):
+    def _retry_qualification(self, paper_id, branches, service_id, expected_token, expected_attempt, *, inputs, settle=False):
         plan = self._plan(branches, no_applicable=True, service_id=service_id)
         paper_id = UUID(str(paper_id))
         with self._gate:
@@ -706,22 +741,26 @@ class WorkspaceRegistry:
             successful = {branch.name for branch in paper.collection.branches if branch.state in {'completed', 'skipped'}}
             pending = tuple(branch for branch in plan if branch.name not in successful)
         # Access qualification is read-only and outside every Workspace/SQLite lock.
-        authorities = {branch.name: self._authority(branch.service_id, (branch,))
+        authorities = {branch.name: self._authority(branch.service_id, branch.required_providers, inputs=inputs)
                        for branch in pending if branch.skip_reason is None}
         return paper, plan, pending, authorities
 
-    def check_retry(self, paper_id, *, branches, service_id=None, expected_token=None, expected_attempt=None):
+    def check_retry(self, paper_id, *, branches, service_id=None, expected_token=None, expected_attempt=None, inputs=None):
         """Read-only public retry eligibility, including only pending access dependencies."""
-        paper, _, _, _ = self._retry_qualification(paper_id, branches, service_id, expected_token, expected_attempt)
+        paper, _, _, _ = self._retry_qualification(paper_id, branches, service_id, expected_token, expected_attempt,
+            inputs=self._capture_inputs(inputs))
         return paper
 
     def retry(self, paper_id, *, branches, service_id=None, deadline=None,
-              expected_token=None, expected_attempt=None):
+              expected_token=None, expected_attempt=None, inputs=None):
         deadline = self._deadline(deadline)
+        inputs = self._capture_inputs(inputs)
         paper, plan, pending, authorities = self._retry_qualification(
-            paper_id, branches, service_id, expected_token, expected_attempt, settle=True)
+            paper_id, branches, service_id, expected_token, expected_attempt, inputs=inputs, settle=True)
         with self._gate:
             self._require_open()
+            if inputs is not None:
+                inputs.verify(browser=any(branch.browser for branch in pending))
             for authority in authorities.values():
                 self._check_admission(authority)
             if self.busy(paper.id, include_local_reads=False):
@@ -730,7 +769,7 @@ class WorkspaceRegistry:
                 admission = repository.retry_collection(expected_token if expected_token is not None else paper.token,
                     expected_attempt=expected_attempt if expected_attempt is not None else paper.collection.attempt,
                     lifecycle_id=self.lifecycle_id, branches=tuple(branch.name for branch in plan))
-            handle = self._new_handle(admission, pending, deadline, service_id)
+            handle = self._new_handle(admission, pending, deadline, service_id, inputs=inputs)
             for child in handle.branch_tasks:
                 if child.branch.name in authorities:
                     child.authority = authorities[child.branch.name]
@@ -739,7 +778,7 @@ class WorkspaceRegistry:
         return self.register(handle)
 
     def reserve(self, paper_id, *, kind='download', expected_token=None,
-                service_id=None, providers=(), deadline=None, body_request=None):
+                service_id=None, providers=(), deadline=None, body_request=None, inputs=None):
         if kind not in {'download', 'body'}:
             raise ValueError('Unknown Paper reservation kind')
         if kind == 'body' and body_request is None:
@@ -752,11 +791,14 @@ class WorkspaceRegistry:
         # acquire Service authority separately; collection/read-only rules stay strict.
         if kind == 'body':
             service_id = None
-        authority = (self._authority(service_id, (BranchSpec('pdf-discovery', providers=providers),))
+        inputs = self._capture_inputs(inputs)
+        authority = (self._authority(service_id, providers, inputs=inputs)
                      if service_id is not None or providers or kind == 'body' else _LocalAuthority())
         reservation_deadline = self._deadline(deadline) if deadline is not None else float('inf')
         with self._gate:
             self._require_open()
+            if inputs is not None:
+                inputs.verify(browser=kind == 'body')
             self._check_admission(authority)
             existing = self._reservations.get(paper_id)
             if existing is not None and kind == existing.kind and kind in {'download', 'body'}:
@@ -793,11 +835,47 @@ class WorkspaceRegistry:
             reservation = PaperReservation(self, paper.token, self.lifecycle_id, kind)
             reservation.download_token = download_token
             reservation.body_request = body_request
+            reservation.inputs = inputs
+            reservation.browser_started = kind == 'body'
             reservation.authority, reservation.service_id = authority, service_id
             reservation.providers = providers
             reservation.deadline = reservation_deadline
             self._reservations[paper_id] = reservation
             return reservation
+
+    @contextmanager
+    def access_operation(self, reservation, authority=None, *, browser=True):
+        """Release one access binding only after its original native resources end."""
+        operation = PaperAccessOperation(reservation, authority or reservation.authority, browser=browser)
+        with self._gate:
+            self._require_live(reservation)
+            if reservation.access_operation is not None:
+                raise InvalidPaperState('Another access operation owns this Paper')
+            reservation.access_operation = operation
+        try:
+            self._guard(operation)
+            yield operation
+        finally:
+            native = operation.native_future
+            if native is not None and (not native.done() or native.cancelled()):
+                error = _CleanupUnconfirmed('Paper access resource settlement is unconfirmed')
+                self.fail_reservation(reservation, phase='body-native-cleanup', error=error, unconfirmed=True)
+            if not reservation.cleanup_failed:
+                if operation.browser_owner is not None:
+                    try:
+                        self.browser_lock.release(operation.browser_owner)
+                        operation.browser_owner = None
+                    except BaseException as error:
+                        self.fail_reservation(reservation, phase='body-owner-cleanup', error=error)
+                with self._gate:
+                    reservation.access_operation = None
+                    if operation.transfer_complete:
+                        reservation.browser_started = False
+                operation.future.set_result(None)
+            else:
+                error = _CleanupUnconfirmed('Paper access cleanup is unconfirmed')
+                operation.future.set_exception(error)
+                raise error
 
     def release(self, reservation):
         with self._gate:
@@ -816,7 +894,7 @@ class WorkspaceRegistry:
         if phase not in {'discovery-client-cleanup', 'discovery-native-cleanup', 'discovery-owner-cleanup',
                          'body-native-cleanup', 'body-reader-cleanup', 'body-file-cleanup', 'body-owner-cleanup', 'body-terminal-write'}:
             raise ValueError('Unknown reservation cleanup phase')
-        if isinstance(reservation, BodyAccessOperation):
+        if isinstance(reservation, PaperAccessOperation):
             reservation = reservation.parent
         with self._gate:
             if reservation.registry is not self:
@@ -894,8 +972,8 @@ class WorkspaceRegistry:
         timer.daemon = True
         timer.start()
         try:
-            self._guard(handle)
             with self._gate, self._repository() as repository:
+                self._require_live(handle)
                 repository.mark_collection_running(handle.token)
             for child in handle.branch_tasks:
                 with self._gate:
@@ -933,13 +1011,9 @@ class WorkspaceRegistry:
     def _run_branch(self, child):
         native = []
         try:
-            # External access/credential work occurs only after durable queued + host ownership.
-            if child.admission_error is not None:
-                raise child.admission_error
-            if child.admission_check is not None:
-                child.admission_check()
+            # Construct the configured access from original inputs after durable admission.
             if child.branch.skip_reason is None and not child.authority_captured:
-                child.authority = self._authority(child.service_id, (child.branch,))
+                child.authority = self._authority(child.service_id, child.providers, inputs=child.parent.inputs)
             self._guard(child)
             if child.authority.service_scope is not None:
                 self._ensure_browser_owner(child)
@@ -951,7 +1025,7 @@ class WorkspaceRegistry:
                     else:
                         if self.factory is None or not callable(getattr(self.factory, 'open', None)):
                             raise RuntimeError('Collection client factory is unavailable')
-                        with self._clients(child, repository) as clients:
+                        with self._clients(child) as clients:
                             context._clients = clients
                             if child.branch.run is None:
                                 raise RuntimeError('Collection branch implementation is missing')
@@ -1009,25 +1083,66 @@ class WorkspaceRegistry:
                                 child.parent.browser_owner = None
 
     @contextmanager
-    def _clients(self, handle, repository):
+    def _clients(self, handle, *, operation=None):
         resources = ExitStack()
         try:
-            branch = getattr(handle, 'branch', None)
-            options = {'mailto': branch.mailto} if branch is not None and branch.mailto else {}
-            providers = handle.providers
-            if branch is not None and branch.dynamic_providers:
-                providers = branch.providers
-                options['provider_authority'] = lambda name: self._authority(None,
-                    (BranchSpec('provider-use', providers=(name,)),))
-            clients = resources.enter_context(self.factory.open(cancel_event=handle.cancel_event,
-                request_guard=lambda: self._guard(handle, repository), deadline=handle.deadline,
-                providers=providers, **options))
+            options = {'mailto': handle.branch.mailto} if handle.branch.mailto else {}
+            authority = operation.authority if operation is not None else handle.authority
+            if operation is not None:
+                providers = (operation.name,)
+            elif handle.branch.dynamic_providers:
+                providers = tuple(name for name in handle.branch.providers if name not in CREDENTIAL_PROVIDERS)
+            else:
+                providers = handle.providers
+            if credential := getattr(authority, 'credential', None):
+                options['credential'] = credential
+            clients = resources.enter_context(self.factory.open(
+                cancel_event=operation.cancel_event if operation is not None else handle.cancel_event,
+                request_guard=(lambda: self._guard_provider(operation)) if operation is not None else (lambda: self._guard(handle)),
+                deadline=handle.deadline, providers=providers,
+                **options))
             yield clients
         finally:
             try:
                 resources.close()
             except Exception as error:
                 self._fault(handle, 'client-cleanup', error)
+
+    def _guard_provider(self, operation):
+        self._require_live(operation.child)
+        try:
+            operation.authority.verify()
+        except Exception as error:
+            raise ContentChangedError('Captured Provider authority was revoked') from error
+        if operation.cancel_event.is_set() or operation.child.provider_operation is not operation:
+            raise ContentChangedError('Captured Provider operation was stopped')
+
+    @contextmanager
+    def _provider_operation(self, child, name):
+        self._guard(child)
+        try:
+            authority = self._authority(None, (name,), inputs=child.parent.inputs)
+        except InvalidPaperState as error:
+            raise ContentChangedError('Captured Provider authority was revoked') from error
+        operation = _ProviderOperation(child, name, authority)
+        try:
+            with self._gate:
+                if child.provider_operation is not None:
+                    raise InvalidPaperState('A Provider operation is already active')
+                child.provider_operation = operation
+                self._guard_provider(operation)
+            with self._clients(child, operation=operation) as clients:
+                yield clients.provider(name), operation.cancel_event
+        except Cancelled as error:
+            self._guard(child)
+            if operation.cancel_event.is_set():
+                raise ContentChangedError('Captured Provider operation was stopped') from error
+            raise
+        finally:
+            with self._gate:
+                if child.provider_operation is operation:
+                    child.provider_operation = None
+            operation.future.set_result(None)
 
     def _settled(self, handle, done):
         paper, failure = None, None
@@ -1062,24 +1177,32 @@ class WorkspaceRegistry:
     def _signal(self, target):
         target.cancel_event.set()
         try:
+            if isinstance(target, _ProviderOperation):
+                return
             if isinstance(target, PaperReservation) and target.access_operation is not None:
                 self._signal(target.access_operation)
             elif isinstance(target, TaskHandle):
                 for child in target.branch_tasks:
-                    child.cancel_event.set()
-                    if self.bridge is not None:
-                        self.bridge.cancel_task(child.workflow_id, child.task_id)
-            elif self.bridge is not None:
-                self.bridge.cancel_task(target.workflow_id, target.task_id)
+                    self._signal(child)
+            else:
+                if isinstance(target, _BranchTask) and (operation := target.provider_operation) is not None:
+                    operation.cancel_event.set()
+                if self.bridge is not None and (not isinstance(target, PaperAccessOperation) or target.browser):
+                    self.bridge.cancel_task(target.workflow_id, target.task_id)
         finally:
             self._scheduler.wake()
             self._branch_scheduler.wake()
 
     def _prepare_cancel_target(self, target, reason='cancelled'):
         with self._gate:
-            if isinstance(target, BodyAccessOperation):
+            if isinstance(target, PaperAccessOperation):
                 if (self._reservations.get(target.paper_id) is not target.parent
                         or target.parent.access_operation is not target):
+                    return False
+                target.cancel_event.set()
+                return True
+            if isinstance(target, _ProviderOperation):
+                if target.child.provider_operation is not target:
                     return False
                 target.cancel_event.set()
                 return True
@@ -1138,25 +1261,44 @@ class WorkspaceRegistry:
         self.signal_cancel_targets(targets)
         return bool(targets)
 
-    def prepare_cancel_services(self, service_ids, *, all_access=False, providers=(), browser=False):
+    def prepare_cancel_services(self, service_ids, *, all_access=False, providers=(), browser=False, authentication=False):
         selected = frozenset(service_ids)
         providers = frozenset(providers)
         with self._gate:
             def affected(task):
+                auth = getattr(task.authority, 'authentication', False)
+                if authentication and isinstance(task, _BranchTask) and task.service_id and task.parent.inputs is not None:
+                    auth = any(service.id == task.service_id and service.access_method == 'carsi'
+                        for service in task.parent.inputs.browser.services)
+                needs_browser = (task.browser if isinstance(task, PaperAccessOperation) else task.browser_started
+                    or isinstance(task, _BranchTask) and task.branch.browser)
                 return (all_access and task.service_id is not None or task.service_id in selected
                         or bool(providers.intersection(task.providers))
-                        or browser and task.browser_owner is not None)
+                        or browser and needs_browser or authentication and auth)
             targets = [reservation for reservation in self._reservations.values() if affected(reservation)]
             targets.extend(reservation.access_operation for reservation in self._reservations.values()
-                if reservation.access_operation is not None and affected(reservation.access_operation))
+                if reservation not in targets and reservation.access_operation is not None and affected(reservation.access_operation))
             for task in self._tasks.values():
                 children = tuple(child for child in task.branch_tasks if child.branch.skip_reason is None
-                                 and affected(child) and not child.future.done())
-                if children and len(children) == len(task.branch_tasks):
+                    and affected(child) and (child.cleanup_failed or not child.future.done() and not child.access_complete()))
+                if children and len(children) == len(task.branch_tasks) and all(not child.cleanup_failed for child in children):
                     targets.append(task)
                 else:
                     targets.extend(children)
+                    targets.extend(child.provider_operation for child in task.branch_tasks if child not in children
+                        and child.provider_operation is not None and child.provider_operation.name in providers)
             return tuple(target for target in targets if self._prepare_cancel_target(target))
+
+    def _target_owned(self, target):
+        """Whether the exact target still owns resources after its Future ended."""
+        with self._gate:
+            if isinstance(target, _ProviderOperation):
+                return target.child.provider_operation is target
+            if isinstance(target, PaperAccessOperation):
+                return target.parent.access_operation is target
+            if isinstance(target, _BranchTask):
+                return self._tasks.get(target.paper_id) is target.parent and target.cleanup_failed
+            return self._tasks.get(target.paper_id) is target or self._reservations.get(target.paper_id) is target
 
     def cancel_services(self, service_ids, *, all_access=False, providers=()):
         targets = self.prepare_cancel_services(service_ids, all_access=all_access, providers=providers)

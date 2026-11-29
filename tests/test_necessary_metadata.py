@@ -27,6 +27,64 @@ def test_ordinary_gaps_do_not_schedule_requests_after_necessary_capabilities_set
             providers=('crossref', 'openalex', 'pubmed')) == ()
 
 
+def test_provider_change_during_client_close_keeps_completed_lookup_evidence(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from contextlib import contextmanager
+    from threading import Event
+    from allfold.application.necessary_metadata import NecessaryRequest, necessary_metadata_branch
+    from allfold.application.provider_lookup import provider_client
+    from allfold.application.task_clients import IndependentClientFactory
+    from allfold.application.workspace_tasks import WorkspaceTaskHost
+    from allfold.persistence.paper_repository import PaperMetadata, PaperRepository
+    from safety_config_helpers import current_mapping_document
+
+    config, *_ = current_mapping_document(tmp_path)
+    workspace = tmp_path / 'workspace'
+    workspace.mkdir()
+    with PaperRepository.create(workspace):
+        pass
+    closing, release = Event(), Event()
+
+    def respond(request):
+        assert request.url.path.endswith('/esummary.fcgi')
+        return httpx.Response(200, json={'result': {'uids': ['42'], '42': {'uid': '42', 'pubdate': '2026 Feb 3'}}})
+
+    @contextmanager
+    def clients(name, **kwargs):
+        with provider_client(name, transport=httpx.MockTransport(respond), interval=0, **kwargs) as client:
+            yield client
+            closing.set()
+            assert release.wait(3)
+
+    host = WorkspaceTaskHost(config, factory=IndependentClientFactory(config, client_factory=clients))
+    registry = host.current()
+    try:
+        task = registry.submit(direct_ids=ExternalIds(doi='10.5555/formal', pmid='42'),
+            metadata=PaperMetadata(title='Formal', publication_type='journal'), branches=(
+                necessary_metadata_branch(providers=('pubmed',), discover_relations=False,
+                    required=(NecessaryRequest('pubmed', 'pmid', '42', 'summary'),)),))
+        assert closing.wait(2)
+        change = host.begin_change(providers=('pubmed',))
+        try:
+            with ThreadPoolExecutor(max_workers=1) as workers:
+                draining = workers.submit(host.drain_change, change)
+                try:
+                    assert len(change.targets) == 1
+                    assert change.targets[0].cancel_event.wait(2) and not draining.done()
+                finally:
+                    release.set()
+                draining.result(2)
+            saved = task.future.result(2)
+            assert saved.collection_status == 'completed'
+            assert '2026-02-03' in saved.metadata.ordinary_dates
+        finally:
+            host.finish_change(change)
+    finally:
+        release.set()
+        host.shutdown()
+        host.join()
+
+
 def execute(tmp_path, branch, *, transport, metadata=None, on_task=None, direct_ids=None,
             additional_identities=(), wait_timeout=5, client_options=None):
     from contextlib import contextmanager

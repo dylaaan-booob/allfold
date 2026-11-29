@@ -37,7 +37,7 @@ class CoverConflict(CoverError):
 
 @dataclass(frozen=True)
 class CoverWriteAuthority:
-    journal: JournalConfig
+    identifiers: tuple[str | None, str | None]
     parent_identity: tuple[int, int]
     root_identity: tuple[int, int] | None
     record: str | None
@@ -77,15 +77,17 @@ def _record_identity(root, record):
 
 
 def capture_cover_authority(list_path, journal, *, config_path):
-    if _saved_journal(list_path, journal.key, config_path=config_path) != journal:
+    current = _saved_journal(list_path, journal.key, config_path=config_path)
+    identifiers = (journal.issn, journal.eissn)
+    if (current.issn, current.eissn) != identifiers:
         raise CoverConflict('Saved Journal changed before Cover Search')
     parent = _parent_identity(list_path)
     try:
         with _assets(list_path) as root, _manifest_lock(root):
             record, image = _record_identity(root, _manifest(root).get(journal.key))
-            return CoverWriteAuthority(journal, parent, _identity(os.fstat(root)), record, image)
+            return CoverWriteAuthority(identifiers, parent, _identity(os.fstat(root)), record, image)
     except FileNotFoundError:
-        return CoverWriteAuthority(journal, parent, None, None, None)
+        return CoverWriteAuthority(identifiers, parent, None, None, None)
 
 
 def _validate_crop(crop: dict, width: int, height: int) -> None:
@@ -365,7 +367,8 @@ def _save_cover(list_path: Path, journal_key: str, data: bytes, *, source_type: 
         journal = _saved_journal(list_path, journal_key, config_path=config_path)
         if authority is not None:
             record, image = _record_identity(root, records.get(journal_key))
-            if (journal != authority.journal or record != authority.record or image != authority.image_identity
+            if ((journal.issn, journal.eissn) != authority.identifiers
+                    or record != authority.record or image != authority.image_identity
                     or authority.root_identity is not None and _identity(os.fstat(root)) != authority.root_identity):
                 raise CoverConflict('Saved Journal or cover assets changed')
         try:

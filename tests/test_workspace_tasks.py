@@ -251,7 +251,10 @@ def test_settings_ordinary_inputs_preserve_work_and_service_change_drains_only_a
         connected = True
         def execute(self, action, data, *args, **kwargs):
             done = Future()
-            done.set_result({'outcome': 'Opened', 'target_page_id': 17 if data.get('service_id') == first.id else 18})
+            if action == 'invalidate_access':
+                done.set_result({'closed': 1})
+            else:
+                done.set_result({'outcome': 'Opened', 'target_page_id': 17 if data.get('service_id') == first.id else 18})
             return done
     app = create_app(config, electron_bridge=Native(), diagnostics_root=tmp_path / 'logs')
     release, finish_other = threading.Event(), threading.Event()
@@ -294,7 +297,8 @@ def test_settings_ordinary_inputs_preserve_work_and_service_change_drains_only_a
             release.set(); finish_other.set()
 
 
-def test_workspace_switch_drains_old_connections_before_save_and_rebinds_actual_path(tmp_path):
+@pytest.mark.parametrize('late_revision', [False, True])
+def test_workspace_switch_drains_old_connections_before_save_and_rebinds_actual_path(tmp_path, late_revision):
     from concurrent.futures import ThreadPoolExecutor
     from fastapi.testclient import TestClient
     from allfold.web.app import create_app
@@ -330,11 +334,16 @@ def test_workspace_switch_drains_old_connections_before_save_and_rebinds_actual_
                 assert app.state.settings_write_lock.acquire(timeout=1)
                 app.state.settings_write_lock.release()
                 assert client.post('/api/ui-next/run', json={'csrf_token': app.state.csrf_token}).status_code == 409
+                if late_revision:
+                    config.write_text(config.read_text() + '\n# external edit in the drain window\n')
                 release.set()
                 saved = saving.result(timeout=3)
-                assert saved.json()['saved'], saved.text
+                assert saved.json()['saved'] is not late_revision, saved.text
+                if late_revision:
+                    assert saved.json()['save']['outcome'] == 'REVISION_CONFLICT'
             current = app.state.workspace_tasks.current()
-            assert current is not registry and current.workspace_id == target_id
+            assert current is not registry
+            assert current.workspace_id == (paper.workspace_id if late_revision else target_id)
             assert registry.stopped and task.future.result().collection_status == 'cancelled'
             with PaperRepository.open(workspace) as repository:
                 assert repository.get(paper.id).metadata.title == 'Host Paper'
@@ -375,13 +384,24 @@ def test_invalid_stale_and_unapproved_settings_do_not_revoke_registry_work(tmp_p
         assert not task.cancel_event.is_set() and not registry.stopped
 
 
-def test_workspace_reset_accepts_api_cleanup_but_waits_outside_locks_before_deletion(tmp_path):
+def test_workspace_reset_waits_for_foreground_run_and_background_cleanup(tmp_path, monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
     from fastapi.testclient import TestClient
     from allfold.web.app import create_app
+    from allfold.application.coordinators import run_coordinator
     from electron_test_helpers import OfflineBridge
     config, workspace, paper = library(tmp_path)
     entered, cleaning, release = threading.Event(), threading.Event(), threading.Event()
+    run_entered, run_cleaning, run_release = threading.Event(), threading.Event(), threading.Event()
+
+    def controlled_run(*args, cancel_event, **kwargs):
+        run_entered.set()
+        assert cancel_event.wait(5)
+        run_cleaning.set()
+        assert run_release.wait(5)
+
+    monkeypatch.setattr(run_coordinator, 'run_integrated', controlled_run)
+
     def branch(context):
         entered.set()
         context.cancel_event.wait(5)
@@ -393,6 +413,8 @@ def test_workspace_reset_accepts_api_cleanup_but_waits_outside_locks_before_dele
         task = registry.submit(direct_ids=ExternalIds(doi='10.5555/host'), metadata=paper.metadata,
             branches=(BranchSpec('date', branch),))
         assert entered.wait(2)
+        assert client.post('/api/ui-next/run', json={'csrf_token': app.state.csrf_token}).status_code == 200
+        assert run_entered.wait(2)
         preview = client.get('/api/ui-next/settings/reset-preview').json()
         data = {'csrf_token': app.state.csrf_token, 'reset_token': preview['reset_token']}
         assert client.post('/settings/workspace-reset', data={**data, 'reset_token': 'stale'}).status_code == 409
@@ -402,13 +424,19 @@ def test_workspace_reset_accepts_api_cleanup_but_waits_outside_locks_before_dele
         try:
             with ThreadPoolExecutor(max_workers=1) as pool:
                 resetting = pool.submit(client.post, '/settings/workspace-reset', data=data)
-                assert cleaning.wait(2)
-                assert not resetting.done() and (workspace / 'papers.sqlite').exists()
-                assert registry.stopped
-                for lock in (app.state.settings_write_lock, app.state.reset_lock):
-                    assert lock.acquire(blocking=False)
-                    lock.release()
-                release.set()
+                try:
+                    assert cleaning.wait(2) and run_cleaning.wait(2)
+                    assert not resetting.done() and (workspace / 'papers.sqlite').exists()
+                    assert registry.stopped
+                    for lock in (app.state.settings_write_lock, app.state.reset_lock):
+                        assert lock.acquire(blocking=False)
+                        lock.release()
+                    release.set()
+                    assert task.future.result(timeout=2).collection_status == 'cancelled'
+                    assert not resetting.done() and (workspace / 'papers.sqlite').exists()
+                finally:
+                    release.set()
+                    run_release.set()
                 result = resetting.result(timeout=3)
                 assert result.status_code == 200, result.text
             assert not workspace.exists() and app.state.workspace_tasks.peek() is None
@@ -416,7 +444,7 @@ def test_workspace_reset_accepts_api_cleanup_but_waits_outside_locks_before_dele
             assert not client.get('/api/ui-next/workspace').json()['initialized']
             assert not workspace.exists()
         finally:
-            release.set()
+            release.set(); run_release.set()
 
 
 def test_carsi_credentials_do_not_stop_unrelated_api_work(tmp_path):
@@ -429,7 +457,7 @@ def test_carsi_credentials_do_not_stop_unrelated_api_work(tmp_path):
     class Native(OfflineBridge):
         connected = True
         def execute(self, action, data, *args, **kwargs):
-            assert action == 'cas_credentials'
+            assert action in {'cas_credentials', 'pause_authentication', 'resume_authentication'}
             done = Future(); done.set_result({'ok': True})
             return done
     app = create_app(config, electron_bridge=Native(), diagnostics_root=tmp_path / 'logs')

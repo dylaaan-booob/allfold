@@ -19,7 +19,7 @@ app.whenReady().then(async()=>{
   const deadline=Date.now()+TASK_DEADLINE_MS;
   const data={workspace_identity:'a'.repeat(64),paper_id:randomUUID(),identity:{confirmed_article_url:url},wantAbstract:true};
   const nativeMessages=[],native=vm.createContext({require:require('node:module').createRequire(require.resolve('../src/main.cjs')),browser,operations:new Map(),exiting:false,bridgeReady:true,AbortController,
-    ...require('../src/shared/logging.cjs'),...require('../src/shared/recovery-summary.cjs'),...require('../src/workflows/recovery-authority.cjs'),
+    ...require('../src/shared/logging.cjs'),...require('../src/shared/recovery-summary.cjs'),
     ...require('../src/browser/browser-errors.cjs'),operationAssociation:require('../src/browser/page-association.cjs').operationAssociation,
     readerDiagnosticFields:require('../src/browser/pdf-clues.cjs').readerDiagnosticFields,
     send:message=>nativeMessages.push(JSON.parse(JSON.stringify(message)))});

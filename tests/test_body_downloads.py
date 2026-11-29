@@ -950,6 +950,7 @@ def test_completed_body_survives_temporary_cleanup_and_late_cancellation(tmp_pat
     from allfold.application.local_body import LocalBodyService
     from concurrent.futures import Future
     host, workspace, paper, bridge, candidate = application_host(tmp_path)
+    complete = PaperRepository.complete_download
     try:
         task = submit_body_download(host, paper, candidates=(candidate,))
         assert bridge.started.wait(2)
@@ -957,7 +958,11 @@ def test_completed_body_survives_temporary_cleanup_and_late_cancellation(tmp_pat
             def denied(*args, **kwargs):
                 raise PermissionError('controlled temporary unlink failure')
             patch.setattr(bf.os, 'unlink', denied)
-            task.cancel_event.set()
+            def complete_then_cancel(*args, **kwargs):
+                saved = complete(*args, **kwargs)
+                task.cancel_event.set()
+                return saved
+            patch.setattr(PaperRepository, 'complete_download', complete_then_cancel)
             bridge.finish()
             result = task.future.result(3)
         assert result.status == 'completed' and not host.active
@@ -974,6 +979,40 @@ def test_completed_body_survives_temporary_cleanup_and_late_cancellation(tmp_pat
         assert LocalBodyService(host)(result.paper, action='locate').status == 'locate_requested'
     finally:
         host.shutdown(); host.join()
+
+
+def test_parent_cancellation_before_body_association_settles_original_output(tmp_path, monkeypatch):
+    from threading import Event
+    from allfold.application.body_downloads import submit_body_download
+
+    host, workspace, paper, bridge, candidate = application_host(tmp_path)
+    publishing, finish = Event(), Event()
+    publish = ManagedBodyFiles.publish
+
+    def held(files, proof):
+        publishing.set()
+        assert finish.wait(3)
+        return publish(files, proof)
+
+    monkeypatch.setattr(ManagedBodyFiles, 'publish', held)
+    try:
+        task = submit_body_download(host, paper, candidates=(candidate,))
+        assert bridge.started.wait(2)
+        bridge.finish()
+        assert publishing.wait(2)
+        assert host.current().cancel_paper(paper.id, paper.workspace_id)
+        finish.set()
+        assert task.future.result(3).status == 'cancelled'
+        with PaperRepository.open(workspace) as repository:
+            saved = repository.get(paper.id)
+            assert saved.download.status == 'cancelled' and saved.body is None and saved.download.output is None
+        assert not (workspace / f'Documents/{paper.id}.pdf').exists()
+    finally:
+        finish.set()
+        if hasattr(bridge, 'result') and not bridge.result.done():
+            bridge.result.set_result({'kind': 'cancelled', 'outcome': 'cancelled'})
+        host.shutdown()
+        host.join()
 
 
 def test_completed_transfer_stops_network_timer_and_needs_no_post_commit_read(tmp_path, monkeypatch):
@@ -1188,39 +1227,61 @@ def test_old_candidate_cannot_borrow_a_primary_identity_changed_by_new_run(tmp_p
     finally:host.shutdown();host.join()
 
 
-def test_recognized_login_retries_only_the_affected_get_and_associates_its_body(tmp_path):
+@pytest.mark.parametrize('service_changed', [False, True])
+def test_recognized_login_recovers_only_with_the_original_service_authority(tmp_path, service_changed):
     from concurrent.futures import Future
     from pathlib import Path
+    from threading import Event
     from allfold.application.body_downloads import submit_body_download
-    from allfold.persistence.user_state import load_user_state
+    from allfold.persistence.user_state import compare_write_user_state, load_user_state
 
     host, workspace, paper, bridge, candidate = application_host(tmp_path)
-    service = load_user_state(host.config_path).state.access_services[0]
+    saved = load_user_state(host.config_path)
+    service = saved.state.access_services[0]
+    oa = replace(candidate, url='https://repository.example.org/body.pdf', stage='P5')
+    first, dispatched = Future(), Event()
+
     def execute(action, data, *_args, **_kwargs):
         bridge.calls.append((action, data))
-        done = Future()
         if len(bridge.calls) == 1:
-            done.set_result(dict(kind='response', outcome='response', response=dict(url=data['url'],
-                content_type='text/html', status=200, body='Sign in', access='login')))
-        else:
-            data_out = data['output']
-            body = b'%PDF-resumed'
-            (Path(data['workspace_root']) / data_out['temporary']).write_bytes(body)
-            done.set_result(dict(kind='pdf', outcome='stream_complete', pdf_type=True, transfer_complete=True,
-                size_bytes=len(body), output_file=data_out['file'], final_url=data['url']))
+            dispatched.set()
+            return first
+        done = Future()
+        data_out = data['output']
+        body = b'%PDF-resumed'
+        (Path(data['workspace_root']) / data_out['temporary']).write_bytes(body)
+        done.set_result(dict(kind='pdf', outcome='stream_complete', pdf_type=True, transfer_complete=True,
+            size_bytes=len(body), output_file=data_out['file'], final_url=data['url']))
         return done
     bridge.execute = execute
     try:
-        task = submit_body_download(host, paper, candidates=(candidate,), service_id=service.id)
+        task = submit_body_download(host, paper, candidates=(candidate, oa), service_id=service.id)
+        assert dispatched.wait(2)
+        if service_changed:
+            change = host.begin_change(services=(service.id,))
+            host.drain_change(change)
+            new_service = service.model_copy(update={'access_url': 'https://replacement.example.org/'})
+            compare_write_user_state(host.config_path,
+                replace(saved.state, access_services=(new_service,)), saved.revision)
+            host.publish_configuration(host.read_configuration())
+            host.finish_change(change)
+        first.set_result(dict(kind='response', outcome='response', response=dict(url=candidate.url,
+            content_type='text/html', status=200, body='Sign in', access='login')))
         result = task.future.result(3)
         assert result.status == 'completed' and result.paper.id == paper.id
         assert (workspace / result.paper.body.relative_path).read_bytes() == b'%PDF-resumed'
         (original_action, original), (retry_action, retry) = bridge.calls
         assert original_action == retry_action == 'stream_paper_body'
-        assert retry['recover_service'] is True and retry['service_id'] == service.id
-        assert retry['url'] == original['url'] == candidate.url
+        assert original['url'] == candidate.url
+        if service_changed:
+            assert 'recover_service' not in retry and 'service_id' not in retry and retry['url'] == oa.url
+            assert result.paper.body.pdf_source == 'P5'
+        else:
+            assert retry['recover_service'] is True and retry['service_id'] == service.id and retry['url'] == candidate.url
         assert retry['workflow_id'] == original['workflow_id'] == task.workflow_id
         assert retry['attempt'] == original['attempt'] == task.download_token.attempt
     finally:
+        if not first.done():
+            first.set_result(dict(kind='cancelled', outcome='cancelled'))
         host.shutdown()
         host.join()

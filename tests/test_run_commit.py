@@ -40,15 +40,13 @@ def test_network_snapshot_releases_exclusion_and_reset_prevents_late_write(confi
         assert not snapshot.config.output_dir.exists()
 
 
-@pytest.mark.parametrize("replacement", ["directory", "symlink", "database", "configuration"])
+@pytest.mark.parametrize("replacement", ["directory", "symlink", "database"])
 def test_retrieval_snapshot_cannot_write_to_replaced_objects(configuration, replacement):
     with capture_run_workspace(configuration) as snapshot:
         workspace = snapshot.config.output_dir
         outside = configuration.parent / "replacement"
         outside.mkdir()
-        if replacement == "configuration":
-            configuration.write_text(configuration.read_text().replace("causal", "inference"))
-        elif replacement == "database":
+        if replacement == "database":
             (workspace / "papers.sqlite").rename(workspace / "old.sqlite")
             with PaperRepository.create(workspace):
                 pass
@@ -189,9 +187,9 @@ def test_run_snapshot_keeps_captured_inputs_after_unrelated_edits(configuration,
 
 
 @pytest.mark.parametrize('edit', ['keyword', 'date', 'source_order', 'journal_scope', 'allocation', 'mailto'])
-def test_run_snapshot_refuses_changed_consumed_inputs(configuration, edit):
+def test_run_snapshot_retains_consumed_inputs_and_can_commit_after_save(configuration, edit):
     from dataclasses import replace
-    from allfold.config import AccessService
+    from allfold.config import AccessService, load_config
     from allfold.persistence.user_state import read_user_state, compare_write_user_state
 
     with capture_run_workspace(configuration) as snapshot:
@@ -213,14 +211,19 @@ def test_run_snapshot_refuses_changed_consumed_inputs(configuration, edit):
             else:
                 text += '\ncrossref_mailto: reader@example.org\n'
             configuration.write_text(text)
-        with pytest.raises(ContentChangedError):
-            with commit_run_workspace(snapshot):
-                pytest.fail('changed Run inputs reached its write phase')
+        with commit_run_workspace(snapshot) as lock:
+            with PaperRepository.open(lock.path, expected_workspace_id=snapshot.workspace_id) as repository:
+                repository.create_or_match(snapshot.workspace_id, direct_ids=paper().external_ids,
+                                          metadata=PaperMetadata(title='Captured inputs'))
+        new = load_config(configuration)
+        field = {'keyword': 'keyword_expression', 'date': 'date_spec', 'source_order': 'enabled_providers',
+                 'journal_scope': 'journals', 'allocation': 'journals', 'mailto': 'crossref_mailto'}[edit]
+        assert getattr(snapshot.config, field) != getattr(new, field)
         with PaperRepository.open(snapshot.config.output_dir) as repository:
-            assert not repository.list_papers()
+            assert repository.list_papers()[0].metadata.title == 'Captured inputs'
 
 
-def test_wos_snapshot_admits_loaded_scope_after_unrelated_user_state_revision(configuration):
+def test_initial_wos_capture_rejects_a_mixed_configuration_and_user_state_revision(configuration):
     from dataclasses import replace
     from allfold.config import AccessService, load_config
     from allfold.persistence.user_state import read_user_state, compare_write_user_state
@@ -234,8 +237,9 @@ def test_wos_snapshot_admits_loaded_scope_after_unrelated_user_state_revision(co
     original = load_config(configuration)
     saved = read_user_state(configuration)
     compare_write_user_state(configuration, replace(saved.state, groups=('Unrelated',)), saved.revision)
-    with capture_run_workspace(configuration, original) as snapshot:
+    with pytest.raises(ContentChangedError, match='User state changed'):
+        capture_run_workspace(configuration, original)
+    with capture_run_workspace(configuration) as snapshot:
         with commit_run_workspace(snapshot):
             pass
-        assert snapshot.config is original
         assert snapshot.wos_access.services == (wos,)

@@ -301,12 +301,15 @@
       <video class="run-intro" src="assets/run/intro.mp4" preload="auto" muted playsinline hidden></video>
     </div>
     <div id="run-stage-layer" class="run-stage-layer">
-      <h1 id="run-title">SELECTING FILES...</h1>
+      <h1 id="run-title" tabindex="-1">SELECTING FILES...</h1>
       <div class="run-status-area">
         <p class="run-time">ELAPSED <span id="run-elapsed">0:00</span></p>
         <p id="run-stage" role="status">CHECKING MONITOR</p>
         <p id="run-description">Validating monitor settings</p>
-        <button id="run-cancel" class="s-button" hidden>取消 Run</button>
+        <div class="run-controls">
+          <button id="run-cancel" class="s-button" hidden>取消 Run</button>
+          <button id="run-minimize" class="s-button" aria-label="收起 Run" hidden>收起</button>
+        </div>
       </div>
     </div>
     <div id="run-wash" hidden aria-hidden="true"></div>

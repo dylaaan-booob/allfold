@@ -71,7 +71,7 @@ def test_explicit_save_preserves_unrelated_browser_work(tmp_path):
         app.state.browser_task_lock.release(owner)
 
 
-def test_ordinary_run_defers_autosave_until_worker_settles(tmp_path, monkeypatch):
+def test_ordinary_run_allows_autosave_before_worker_settles(tmp_path, monkeypatch):
     import threading
     import allfold.application.coordinators.run_coordinator as run_module
     entered, release = threading.Event(), threading.Event()
@@ -88,20 +88,15 @@ def test_ordinary_run_defers_autosave_until_worker_settles(tmp_path, monkeypatch
             started = client.post('/api/ui-next/run', json={'csrf_token': opened['csrf_token'], 'provider': 'integrated'})
             assert started.status_code == 200 and entered.wait(2)
             assert app.state.browser_task_lock.owner is None
-            pending = client.post('/api/ui-next/settings/autosave', json=patch_body(opened, name='Later')).json()
-            assert pending['outcome'] == 'TASK_ACTIVE'
-            assert client.get('/api/ui-next/settings').json()['values']['name'] == 'Test Monitor'
+            saved = client.post('/api/ui-next/settings/autosave', json=patch_body(opened, name='Later')).json()
+            assert saved['saved']
+            assert client.get('/api/ui-next/settings').json()['values']['name'] == 'Later'
         finally:
             release.set()
-        import time
-        deadline = time.monotonic() + 2
-        while client.get('/api/ui-next/run').json()['snapshot']['status'] == 'RUNNING' and time.monotonic() < deadline:
-            time.sleep(.01)
-        assert client.post('/api/ui-next/settings/autosave', json=patch_body(opened, name='Later')).json()['saved']
 
 
 @pytest.mark.parametrize('save_path', ['autosave', 'explicit'])
-def test_ordinary_save_rechecks_foreground_started_after_preflight(tmp_path, monkeypatch, save_path):
+def test_ordinary_save_allows_foreground_started_after_preflight(tmp_path, monkeypatch, save_path):
     import json
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event
@@ -153,9 +148,9 @@ def test_ordinary_save_rechecks_foreground_started_after_preflight(tmp_path, mon
                     assert started.status_code == 200, started.text
                     assert requesting.wait(2)
                     resume_save.set()
-                    pending = saving.result(timeout=2)
-                    assert not pending['saved'] and pending.get('outcome') == 'TASK_ACTIVE'
-                    assert client.get('/api/ui-next/settings').json()['values']['keyword_expression'] == 'causal'
+                    saved = saving.result(timeout=2)
+                    assert saved['saved']
+                    assert client.get('/api/ui-next/settings').json()['values']['keyword_expression'] == 'inference'
                 finally:
                     resume_save.set()
                     finish_request.set()
@@ -165,11 +160,11 @@ def test_ordinary_save_rechecks_foreground_started_after_preflight(tmp_path, mon
             assert actual['snapshot']['result']['outcome'] == 'COMPLETED'
             assert actual['providers']['integrated']['latest'] is not None
             assert origin.requests
-            assert save()['saved']
             assert client.get('/api/ui-next/settings').json()['values']['keyword_expression'] == 'inference'
 
 
-def test_credentials_settle_without_canceling_unrelated_browser_work(tmp_path):
+@pytest.mark.parametrize('resume_confirmed', [True, False])
+def test_credentials_settle_without_canceling_unrelated_browser_work(tmp_path, resume_confirmed):
     from concurrent.futures import Future
     class CredentialsBridge(OfflineBridge):
         connected = True
@@ -178,7 +173,10 @@ def test_credentials_settle_without_canceling_unrelated_browser_work(tmp_path):
         def execute(self, action, data):
             self.calls.append((action, data))
             result = Future()
-            result.set_result({'ok': True, 'configured': True, 'username': 'fixture', 'revision': 'new'})
+            if action == 'resume_authentication':
+                result.set_result({'ok': resume_confirmed})
+            else:
+                result.set_result({'ok': True, 'configured': True, 'username': 'fixture', 'revision': 'new'})
             return result
     config, _, _, _ = current_mapping_document(tmp_path)
     bridge = CredentialsBridge()
@@ -190,7 +188,9 @@ def test_credentials_settle_without_canceling_unrelated_browser_work(tmp_path):
         owner = app.state.browser_task_lock.acquire('covers')
         try:
             saved = client.post('/api/ui-next/settings/credentials', json=body).json()
-            assert saved == {'ok': True, 'configured': True, 'username': 'fixture', 'revision': 'new'}
+            assert {key: saved[key] for key in ('ok', 'configured', 'username', 'revision')} == {
+                'ok': True, 'configured': True, 'username': 'fixture', 'revision': 'new'}
+            assert ('message' not in saved) is resume_confirmed
             assert bridge.calls[0][0] == 'cas_credentials'
             assert app.state.browser_task_lock.owners == (owner,)
         finally:
@@ -260,6 +260,189 @@ def test_access_save_waits_old_context_cleanup_without_holding_settings_lock(tmp
                     app.state.login.start(config, manual_service_id=manual.id)
                 assert app.state.login.prepared_authority(BrowserServiceSnapshot.read(config), manual.id) is None
             finally:
-                bridge.pending.set_result({'ok': True})
+                bridge.pending.set_result({'closed': 1})
             assert saving.result(timeout=2).json()['saved']
         assert not app.state.browser_task_lock.owners
+
+
+def test_reload_accepts_external_service_edit_only_after_login_settles(tmp_path):
+    from concurrent.futures import Future, ThreadPoolExecutor
+    from dataclasses import replace
+    from threading import Event
+    from allfold.persistence.user_state import compare_write_user_state, read_user_state
+
+    class Native(OfflineBridge):
+        connected = True
+
+        def __init__(self):
+            self.visits = []
+            self.first = Future()
+            self.dispatched, self.cancelled = Event(), Event()
+
+        def execute(self, action, data, progress=None, **kwargs):
+            if action == 'invalidate_access':
+                result = Future()
+                result.set_result({'closed': 0})
+                return result
+            assert action == 'visit_manual_service'
+            self.visits.append(data['access_url'])
+            if len(self.visits) == 1:
+                self.dispatched.set()
+                return self.first
+            result = Future()
+            result.set_result({'outcome': 'Opened', 'target_page_id': 18})
+            return result
+
+        def cancel_task(self, workflow_id, task_id):
+            self.cancelled.set()
+
+    config, _, _, service = current_mapping_document(tmp_path, method='manual')
+    bridge = Native()
+    app = create_app(config, electron_bridge=bridge)
+    with TestClient(app, base_url='http://localhost') as client:
+        settings = client.get('/api/ui-next/settings').json()
+        request = {'csrf_token': settings['csrf_token'], 'service_id': service.id}
+        assert client.post('/api/login/start', json=request).status_code == 200
+        assert bridge.dispatched.wait(2)
+        current = read_user_state(config)
+        replacement = service.model_copy(update={'access_url': 'https://replacement.example/'})
+        compare_write_user_state(config, replace(current.state, access_services=(replacement,)), current.revision)
+        assert client.get('/api/ui-next/settings').json()['values']['access_services'][0]['access_url'] == replacement.access_url
+        assert not bridge.cancelled.is_set()
+
+        from settings_api_helpers import form
+        confirm = form(settings) | {'reload_step': 'confirm', 'reload_word': 'RELOAD'}
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            reloading = pool.submit(client.post, '/settings/reload', data=confirm)
+            try:
+                assert bridge.cancelled.wait(2)
+                assert not reloading.done() and bridge.visits == [service.access_url]
+            finally:
+                bridge.first.set_result({'outcome': 'Canceled'})
+            assert reloading.result(timeout=3).json()['saved']
+        app.state.login.join()
+        assert client.post('/api/login/start', json=request).status_code == 200
+        app.state.login.join()
+        assert bridge.visits == [service.access_url, replacement.access_url]
+        assert not (tmp_path / 'workspace' / 'papers.sqlite').exists()
+
+
+def test_invalid_external_configuration_and_stale_cas_preflight_do_not_revoke(tmp_path):
+    from concurrent.futures import Future
+    from allfold.integrations.openalex_credentials import write_credential
+    from settings_api_helpers import form
+
+    class StaleCredentials(OfflineBridge):
+        connected = True
+
+        def execute(self, action, data):
+            assert action == 'cas_credentials' and data['validate_only'] is True
+            result = Future()
+            result.set_result({'ok': False, 'error': 'cas_credentials_conflict'})
+            return result
+
+    config, _, _, _ = current_mapping_document(tmp_path)
+    contents = config.read_text()
+    app = create_app(config, electron_bridge=StaleCredentials())
+    host = app.state.workspace_tasks
+    with TestClient(app, base_url='http://localhost') as client:
+        opened = client.get('/api/ui-next/settings').json()
+        captured = host.capture_inputs()
+        config.write_text('invalid: [')
+        reload = form(opened) | {'reload_step': 'confirm', 'reload_word': 'RELOAD'}
+        assert not client.post('/settings/reload', data=reload).json()['saved']
+        captured.verify(providers=('openalex',), authentication=True)
+        config.write_text(contents)
+        write_credential(config, action='replace', key='fixture-new-key', revision='missing')
+        response = client.post('/api/ui-next/settings/credentials', json={
+            'csrf_token': opened['csrf_token'], 'operation': 'clear', 'username': '',
+            'password': '', 'expected_revision': 'stale',
+        })
+        assert response.json()['error'] == 'cas_credentials_conflict'
+        captured.verify(providers=('openalex',), authentication=True)
+        assert client.post('/settings/reload', data=reload).json()['saved']
+        from allfold.persistence.paper_repository import InvalidPaperState
+        with pytest.raises(InvalidPaperState):
+            captured.verify(providers=('openalex',))
+        assert host.capture_inputs().credential('openalex') == 'fixture-new-key'
+
+
+@pytest.mark.parametrize(('field', 'value'), [
+    ('institution_use_shibboleth', True),
+    ('institution_product_tenant_id', 'fixture-tenant'),
+    ('institution_gale_location_id', 'fixture-location'),
+    ('institution_resource_url', 'https://institution.example/entry'),
+])
+def test_institution_entry_settings_revoke_authentication_with_the_same_school(tmp_path, field, value):
+    from allfold.persistence.paper_repository import InvalidPaperState
+
+    config, _, _, _ = current_mapping_document(tmp_path)
+    config.write_text(config.read_text() + '\ninstitution:\n  name: Fixture University\n')
+    app = create_app(config, electron_bridge=OfflineBridge())
+    host = app.state.workspace_tasks
+    with TestClient(app, base_url='http://localhost') as client:
+        opened = client.get('/api/ui-next/settings').json()
+        original = host.capture_inputs()
+        saved = client.post('/api/ui-next/settings/autosave', json=patch_body(opened, **{field: value})).json()
+        assert saved['saved'] and saved['values'][field] == value
+        with pytest.raises(InvalidPaperState):
+            original.verify(authentication=True)
+        original.verify(providers=('openalex',))
+        host.capture_inputs().verify(authentication=True)
+
+
+def test_invalid_access_draft_and_external_workspace_target_do_not_revoke(tmp_path):
+    from settings_api_helpers import form
+
+    config, _, _, service = current_mapping_document(tmp_path, method='manual')
+    app = create_app(config, electron_bridge=OfflineBridge())
+    host = app.state.workspace_tasks
+    with TestClient(app, base_url='http://localhost') as client:
+        opened = client.get('/api/ui-next/settings').json()
+        captured = host.capture_inputs()
+        access = [dict(row, access_url='') for row in opened['values']['access_services']]
+        invalid = client.post('/api/ui-next/settings/autosave', json=patch_body(opened, access_services=access))
+        assert invalid.json()['outcome'] == 'INVALID_DRAFT'
+        captured.verify(service_ids=(service.id,))
+
+        (tmp_path / 'not-a-workspace').write_text('fixture')
+        config.write_text(config.read_text().replace('output_dir: workspace', 'output_dir: not-a-workspace'))
+        confirm = form(opened) | {'reload_step': 'confirm', 'reload_word': 'RELOAD'}
+        refused = client.post('/settings/reload', data=confirm)
+        assert not refused.json()['saved']
+        captured.verify()
+        assert host.capture_inputs().config.output_dir == tmp_path / 'workspace'
+
+
+def test_reload_rejects_service_and_key_from_different_reads(tmp_path, monkeypatch):
+    from dataclasses import replace
+    from allfold.application import workspace_tasks
+    from allfold.integrations.openalex_credentials import write_credential
+    from allfold.persistence.user_state import compare_write_user_state, read_user_state
+    from settings_api_helpers import form
+
+    config, _, _, service = current_mapping_document(tmp_path, method='manual')
+    app = create_app(config, electron_bridge=OfflineBridge())
+    host = app.state.workspace_tasks
+    with TestClient(app, base_url='http://localhost') as client:
+        opened = client.get('/api/ui-next/settings').json()
+        confirm = form(opened) | {'reload_step': 'confirm', 'reload_word': 'RELOAD'}
+        previous = host.capture_inputs()
+        replacement = service.model_copy(update={'access_url': 'https://new.example/'})
+        read = workspace_tasks.read_credential
+
+        def replace_then_read(path, *, provider):
+            monkeypatch.setattr(workspace_tasks, 'read_credential', read)
+            current = read_user_state(path)
+            compare_write_user_state(path, replace(current.state, access_services=(replacement,)), current.revision)
+            write_credential(path, action='replace', key='fixture-new-key', revision='missing')
+            return read(path, provider=provider)
+
+        monkeypatch.setattr(workspace_tasks, 'read_credential', replace_then_read)
+        assert not client.post('/settings/reload', data=confirm).json()['saved']
+        previous.verify(service_ids=(service.id,), providers=('openalex',))
+        still_accepted = host.capture_inputs()
+        assert still_accepted.browser.services == (service,) and still_accepted.credential('openalex') is None
+        assert client.post('/settings/reload', data=confirm).json()['saved']
+        new = host.capture_inputs()
+        assert new.browser.services == (replacement,) and new.credential('openalex') == 'fixture-new-key'

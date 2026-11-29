@@ -3,7 +3,6 @@ from dataclasses import replace
 import pytest
 
 from allfold.application.browser_services import BrowserServiceSnapshot
-from allfold.persistence.safe_write import ContentChangedError
 from allfold.persistence.user_state import load_user_state, compare_write_user_state
 from safety_config_helpers import current_mapping_document
 
@@ -25,42 +24,8 @@ def test_scope_is_canonical_config_specific_and_snapshot_never_hot_migrates(tmp_
     initial = load_user_state(config)
     compare_write_user_state(config, replace(initial.state,
         journals=(initial.state.journals[0].model_copy(update={'access_service_id': None}),)), initial.revision)
-    with pytest.raises(ContentChangedError):
-        first.verify_snapshot()
     assert first.journals[0].access_service_id == service.id
-
-
-
-
-@pytest.mark.parametrize('change', ['institution', 'service'])
-def test_login_never_admits_preparation_under_stale_saved_scope(tmp_path, change):
-    from allfold.application.coordinators.login import LoginCoordinator
-    from allfold.application.browser_runtime import BrowserTaskLock
-    from electron_test_helpers import PendingBridge
-
-    config, _, journal, service = current_mapping_document(tmp_path)
-    config.write_text(config.read_text() + 'institution:\n  name: Test University\n')
-    bridge, lock = PendingBridge(), BrowserTaskLock()
-    login = LoginCoordinator(bridge, lock)
-    login.start(config, service_ids=(service.id,))
-    assert bridge.dispatched.wait(2)
-    action, request = bridge.calls[0]
-    assert action == 'prepare_service'
-    assert request['service_id'] == service.id
-    assert request['service_scope'] == BrowserServiceSnapshot.read(config).scope
-    if change == 'institution':
-        config.write_text(config.read_text().replace('Test University', 'Other University'))
-    else:
-        saved = load_user_state(config)
-        compare_write_user_state(config, replace(saved.state,
-            access_services=(service.model_copy(update={'access_url': 'https://changed.example/'}),)), saved.revision)
-    bridge.future.set_result({'outcome': 'Opened', 'target_page_id': 7})
-    login.join()
-    saved = BrowserServiceSnapshot.read(config)
-    assert login.snapshot(saved)['phase'] == 'failed'
-    assert len(bridge.calls) == 1
-    assert login.prepared_page(saved, service.id) is None
-    assert lock.owner is None
+    assert BrowserServiceSnapshot.read(config).journals[0].access_service_id is None
 
 
 def test_independent_browser_owners_share_admission_but_service_and_controls_remain_exclusive():
@@ -169,18 +134,29 @@ def test_service_data_owners_share_authority_but_keep_control_and_page_exclusivi
     lock.release(control)
 
 
-def test_access_verification_preserves_unrelated_inputs_and_service_edits(tmp_path):
+def test_access_revocation_preserves_unrelated_captured_service(tmp_path):
+    from allfold.application.workspace_tasks import WorkspaceTaskHost
     from allfold.config import AccessService
+    from allfold.persistence.paper_repository import InvalidPaperState
     config, _, journal, service = current_mapping_document(tmp_path)
     saved = load_user_state(config)
     other = AccessService.create('Other Publisher', 'https://other.example/')
     compare_write_user_state(config, replace(saved.state, access_services=(service, other)), saved.revision)
-    captured = BrowserServiceSnapshot.read(config)
+    host = WorkspaceTaskHost(config)
+    captured = host.capture_inputs()
     config.write_text(config.read_text() + '\n# ordinary input change\n')
     state = load_user_state(config)
     compare_write_user_state(config, replace(state.state,
         journals=(journal.model_copy(update={'access_service_id': None}),),
         access_services=(service, other.model_copy(update={'access_url': 'https://replacement.example/'}))), state.revision)
-    captured.verify((service.id,))
-    with pytest.raises(ContentChangedError):
-        captured.verify((other.id,))
+    captured.verify(service_ids=(other.id,))  # An external edit has not been accepted yet.
+    change = host.begin_change(services=(other.id,))
+    try:
+        host.drain_change(change)
+        host.publish_configuration(host.read_configuration())
+    finally:
+        host.finish_change(change)
+    captured.verify(service_ids=(service.id,))
+    with pytest.raises(InvalidPaperState):
+        captured.verify(service_ids=(other.id,))
+    host.capture_inputs().verify(service_ids=(other.id,))

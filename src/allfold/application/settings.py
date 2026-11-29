@@ -72,11 +72,13 @@ __all__ = [
     "SettingsValidationResult",
     "SettingsSaveOutcome",
     "SettingsSaveResult",
+    "SettingsSavePlan",
     "SettingsDeletionApproval",
     "SettingsDeletionPlan",
     "plan_settings_deletions",
     "load_settings",
     "validate_settings",
+    "prepare_settings_save",
     "save_settings",
 ]
 
@@ -204,6 +206,19 @@ class _FileSnapshot:
     revision: ContentRevision
     contents: str | None
     issue: SettingsIssue | None
+
+
+@dataclass(frozen=True)
+class SettingsSavePlan:
+    config_path: Path
+    requested: MonitorDraft = field(repr=False)
+    draft: MonitorDraft
+    validation: SettingsValidationResult
+    previous_workspace: Path
+    journal_path: Path
+    monitor_snapshot: _FileSnapshot = field(repr=False)
+    monitor_target: str | None = field(repr=False)
+    journal_target: SettingsList | None
 
 
 @dataclass(frozen=True)
@@ -741,13 +756,22 @@ def _result_from_state(
 
 def save_settings(
     config_path: Path, draft: MonitorDraft, *, client: OpenAlexClient | None = None,
-    deletion_approval: SettingsDeletionApproval | None = None,
+    deletion_approval: SettingsDeletionApproval | None = None, prepared: SettingsSavePlan | None = None,
 ) -> SettingsSaveResult:
-    """Workspace-path changes share exclusion with batch/Run/decisions."""
-    state = load_settings(config_path)
+    """Commit prepared inputs under the existing Workspace and revision fences."""
+    config_path = config_path.absolute()
+    if prepared is None:
+        prepared = prepare_settings_save(config_path, draft, client=client, deletion_approval=deletion_approval)
+        if isinstance(prepared, SettingsSaveResult):
+            return prepared
+    elif prepared.config_path != config_path or prepared.requested != draft:
+        raise ValueError("Prepared Settings must match the submitted draft and configuration path")
+    draft = prepared.draft
+
     def workspace_path(value):
-        return Path(os.path.abspath(value if value.is_absolute() else config_path.absolute().parent / value))
-    old, new = workspace_path(state.draft.output_dir), workspace_path(draft.output_dir)
+        return Path(os.path.abspath(value if value.is_absolute() else config_path.parent / value))
+
+    old, new = workspace_path(prepared.previous_workspace), workspace_path(draft.output_dir)
     try:
         with ExitStack() as stack:
             locks = []
@@ -757,24 +781,13 @@ def save_settings(
                 else:
                     # Reset owns absent targets too; existence cannot bypass exclusion.
                     stack.enter_context(workspace_path_lock(path))
-            changed_keys = [provider for provider in ("openalex", "pubmed")
-                            if getattr(draft, f"{provider}_key_action") != "keep"]
-            for provider in changed_keys:
-                try:
-                    _, actual = read_credential(config_path, provider=provider)
-                    if actual != getattr(draft, f"{provider}_key_revision"):
-                        raise ContentChangedError("Credentials changed; reload Settings")
-                except (OpenAlexCredentialError, ContentChangedError) as error:
-                    return _result_from_state(outcome=SettingsSaveOutcome.REVISION_CONFLICT,
-                        validation=validate_settings(config_path, draft), state=load_settings(config_path),
-                        issues=(SettingsIssue(SettingsIssueSource.STORAGE, str(error), field=f"{provider}_api_key"),),
-                        journal_written=False, monitor_written=False)
-            result = _save_settings(config_path, draft, client=client, operation_locks=tuple(locks),
-                                    deletion_approval=deletion_approval)
+            if conflict := _credential_conflict(config_path, draft, prepared.validation):
+                return conflict
+            result = _commit_settings(prepared, operation_locks=tuple(locks))
             if result.outcome is not SettingsSaveOutcome.SAVED:
                 return result
             written = {}
-            for provider in changed_keys:
+            for provider in _changed_credentials(draft):
                 action = getattr(draft, f"{provider}_key_action")
                 secret = getattr(draft, f"{provider}_api_key")
                 target_key = secret.get_secret_value() if action == "replace" and secret else None
@@ -804,22 +817,42 @@ def save_settings(
         invalid_path = isinstance(error, OSError) and error.errno in (errno.ELOOP, errno.ENOTDIR)
         return _result_from_state(
             outcome=SettingsSaveOutcome.INVALID_DRAFT if invalid_path else SettingsSaveOutcome.WRITE_FAILED,
-            validation=validate_settings(config_path, draft),
+            validation=prepared.validation,
             state=load_settings(config_path),
             issues=(SettingsIssue(SettingsIssueSource.STORAGE, f"Workspace path change refused: {error}"),),
             journal_written=False, monitor_written=False,
         )
 
 
-def _save_settings(
+def _changed_credentials(draft: MonitorDraft) -> tuple[str, ...]:
+    return tuple(provider for provider in ("openalex", "pubmed")
+                 if getattr(draft, f"{provider}_key_action") != "keep")
+
+
+def _credential_conflict(config_path: Path, draft: MonitorDraft,
+                         validation: SettingsValidationResult) -> SettingsSaveResult | None:
+    for provider in _changed_credentials(draft):
+        try:
+            _, actual = read_credential(config_path, provider=provider)
+            if actual != getattr(draft, f"{provider}_key_revision"):
+                raise ContentChangedError("Credentials changed; reload Settings")
+        except (OpenAlexCredentialError, ContentChangedError) as error:
+            return _result_from_state(outcome=SettingsSaveOutcome.REVISION_CONFLICT,
+                validation=validation, state=load_settings(config_path),
+                issues=(SettingsIssue(SettingsIssueSource.STORAGE, str(error), field=f"{provider}_api_key"),),
+                journal_written=False, monitor_written=False)
+    return None
+
+
+def prepare_settings_save(
     config_path: Path,
     draft: MonitorDraft,
-    *, client: OpenAlexClient | None = None, operation_locks: tuple = (),
-    deletion_approval: SettingsDeletionApproval | None = None,
-) -> SettingsSaveResult:
-    """Validate and persist SQLite state and YAML with explicit partial-save semantics."""
+    *, client: OpenAlexClient | None = None, deletion_approval: SettingsDeletionApproval | None = None,
+) -> SettingsSavePlan | SettingsSaveResult:
+    """Resolve the exact write targets without Settings or Workspace locks."""
 
     config_path = config_path.absolute()
+    requested = draft
     validation = validate_settings(config_path, draft)
     if validation.outcome is SettingsValidationOutcome.INVALID:
         state = load_settings(config_path)
@@ -833,6 +866,8 @@ def _save_settings(
         )
 
     stored_state = load_settings(config_path)
+    if conflict := _credential_conflict(config_path, draft, validation):
+        return conflict
     journal_path = stored_state.journal_path
 
     monitor_snapshot = _read_snapshot(
@@ -859,6 +894,8 @@ def _save_settings(
     if (
         monitor_snapshot.revision != draft.monitor_revision
         or journal_snapshot.revision != draft.journal_revision
+        or stored_state.draft.monitor_revision != draft.monitor_revision
+        or stored_state.draft.journal_revision != draft.journal_revision
     ):
         state = load_settings(config_path)
         return _result_from_state(
@@ -918,8 +955,7 @@ def _save_settings(
 
     try:
         if not list_unchanged:
-            draft = _resolve_settings_targets(config_path, draft, journal_snapshot, storage_fields, client,
-                                             deletion_approval=deletion_approval)
+            draft = _resolve_settings_targets(config_path, draft, journal_snapshot, storage_fields, client)
             validation = validate_settings(config_path, draft)
         if validation.outcome is SettingsValidationOutcome.INVALID:
             raise ConfigurationError("; ".join(i.message for i in validation.issues))
@@ -975,6 +1011,33 @@ def _save_settings(
             journal_written=False, monitor_written=False,
         )
 
+    return SettingsSavePlan(
+        config_path=config_path,
+        requested=requested,
+        draft=draft,
+        validation=validation,
+        previous_workspace=stored_state.draft.output_dir,
+        journal_path=journal_path,
+        monitor_snapshot=monitor_snapshot,
+        monitor_target=monitor_target if monitor_changed else None,
+        journal_target=SettingsList(draft.journals, draft.groups, draft.custom_labels, draft.access_services)
+        if journal_changed else None,
+    )
+
+
+def _commit_settings(plan: SettingsSavePlan, *, operation_locks: tuple) -> SettingsSaveResult:
+    config_path, draft, validation = plan.config_path, plan.draft, plan.validation
+    journal_path, monitor_snapshot, monitor_target = plan.journal_path, plan.monitor_snapshot, plan.monitor_target
+    journal_changed, monitor_changed = plan.journal_target is not None, monitor_target is not None
+    if (_read_snapshot(config_path, source=SettingsIssueSource.MONITOR_CONFIG).revision != draft.monitor_revision
+            or _read_journal_snapshot(config_path, journal_path).revision != draft.journal_revision):
+        return _result_from_state(
+            outcome=SettingsSaveOutcome.REVISION_CONFLICT, validation=validation,
+            state=load_settings(config_path),
+            issues=(SettingsIssue(SettingsIssueSource.STORAGE, "Settings files changed after Save preparation"),),
+            journal_written=False, monitor_written=False,
+        )
+
     try:
         for lock in operation_locks:
             lock.verify()
@@ -984,9 +1047,7 @@ def _save_settings(
         ).revision != draft.monitor_revision:
             raise ContentChangedError("monitor config changed before journal data write")
         if journal_changed:
-            compare_write_user_state(config_path,
-                SettingsList(draft.journals, draft.groups, draft.custom_labels, draft.access_services),
-                journal_snapshot.revision)
+            compare_write_user_state(config_path, plan.journal_target, draft.journal_revision)
     except (ContentChangedError, FileExistsError) as error:
         state = load_settings(config_path)
         return _result_from_state(
@@ -1076,8 +1137,7 @@ def _save_settings(
 
 
 def _resolve_settings_targets(config_path: Path, draft: MonitorDraft, snapshot: _FileSnapshot,
-                              fields: _DraftFields, client: OpenAlexClient | None,
-                              *, deletion_approval: SettingsDeletionApproval | None = None) -> MonitorDraft:
+                              fields: _DraftFields, client: OpenAlexClient | None) -> MonitorDraft:
     list_path = _journal_path(config_path, fields)
     persisted = parse_journal_whitelist_text(snapshot.contents, path=list_path)
     saved = {(j.issn, j.eissn): j for j in persisted}

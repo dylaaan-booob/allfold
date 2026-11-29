@@ -18,6 +18,7 @@ from allfold.paper_dates import (
     preprint_identity, preprint_query_refs,
 )
 from allfold.persistence.library_models import MetadataDelta
+from allfold.persistence.safe_write import ContentChangedError
 from allfold.pdf_facts import PdfDiscoveryFacts, discovery_facts_from_records
 from allfold.providers.integrated import Cancelled, DiscoveryError, IdentityMismatch
 
@@ -199,14 +200,13 @@ class NecessaryLookupFailed(DiscoveryError):
         super().__init__('Necessary Provider work did not complete: ' + result.status)
 
 
-def _lookup_group(context, requests):
+def _lookup_group(client, requests, cancel_event, guard):
     first = requests[0]
-    client = context.provider(first.provider)
     identifiers = tuple(item.identifier for item in requests)
     if first.provider in {'biorxiv', 'medrxiv'}:
         values = {}
         for identifier in identifiers:
-            context.guard()
+            guard()
             try:
                 values[identifier] = (client.lookup_published_preprints(identifier) if first.capability == 'reverse'
                     else client.lookup(first.namespace, identifier))
@@ -215,7 +215,7 @@ def _lookup_group(context, requests):
         return values
     capability = {'exact': None, 'work': None, 'native': None,
         'reverse': 'preprints'}.get(first.capability, first.capability)
-    return _batch_lookup(client, first.provider, first.namespace, identifiers, capability, context.cancel_event)
+    return _batch_lookup(client, first.provider, first.namespace, identifiers, capability, cancel_event)
 
 
 def paper_evidence(paper):
@@ -345,7 +345,7 @@ def collect_necessary_metadata(context, *, records=(), facts=(), required=(), pr
                 output.append(item)
                 new.append(item)
         empty_snapshot = ()
-        if (request is not None and not accepted and not isinstance(error, Cancelled)
+        if (request is not None and not accepted and not isinstance(error, (Cancelled, ContentChangedError))
                 and request.provider in {'crossref', 'openalex'} and request.capability in {'exact', 'work'}
                 and (request.namespace, request.identifier) in root_ids
                 and not (request.provider == 'crossref' and target_doi and request.identifier != target_doi)):
@@ -405,20 +405,30 @@ def collect_necessary_metadata(context, *, records=(), facts=(), required=(), pr
         if any((item.namespace, item.identifier) not in linked for item in group):
             raise IdentityMismatch('Necessary target lacks a verified Paper identity or relation')
         values, settlement = {}, LookupSettlement()
+        cancel_event = None
+
+        def update_settlement(results):
+            for identifier, value in results.items():
+                if not isinstance(value, (Cancelled, ContentChangedError)) or identifier not in values:
+                    values[identifier] = value
+
         try:
-            client = context.provider(first.provider)
-            if hasattr(client, 'begin_completion'):
-                client.begin_completion()
-            values.update(settlement.capture(client, lambda: _lookup_group(context, group), values.update))
-            settlement.settle(context.cancel_event)
+            with context.provider_operation(first.provider) as (client, cancel_event):
+                if hasattr(client, 'begin_completion'):
+                    client.begin_completion()
+                values.update(settlement.capture(client,
+                    lambda: _lookup_group(client, group, cancel_event, context.guard), update_settlement))
+                settlement.settle(cancel_event)
         except (ValueError, OSError, RuntimeError, TypeError, AttributeError) as error:
-            # Access belongs to this Provider's original subwork. Other sources
-            # and already-emitted increments keep their independent authority.
             for request in group:
                 values.setdefault(request.identifier, error)
         for request in group:
             context.guard()
-            absorb(request, values[request.identifier])
+            value = values[request.identifier]
+            if (isinstance(value, Cancelled) and cancel_event is not None
+                    and cancel_event is not context.cancel_event and cancel_event.is_set()):
+                value = ContentChangedError('Captured Provider operation was stopped')
+            absorb(request, value)
 
     current = context.read_paper()
     # Include latest independent proof increments without recapturing write

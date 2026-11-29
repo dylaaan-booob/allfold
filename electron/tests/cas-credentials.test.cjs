@@ -25,6 +25,17 @@ test('explicit CARSI replacement and clearing compare the displayed credential r
   await api.clearCASCredentials({expected_revision:saved.revision});
   assert.equal((await api.casStatus()).revision,'missing');
 });
+test('credential preflight rejects invalid and stale drafts without changing the store',async t=>{
+  const api=fixture(t);
+  const draft={operation:'save',username:'fixture',password:'synthetic',expected_revision:'missing'};
+  await assert.rejects(api.preflightCASCredentials({...draft,password:''}),error=>error.code==='cas_credentials_required');
+  await api.preflightCASCredentials(draft);
+  assert.deepEqual(fs.readdirSync(api.directory),[]);
+  const saved=await api.saveCASCredentials(draft);
+  await assert.rejects(api.preflightCASCredentials({...draft,operation:'clear'}),error=>error.code==='cas_revision_conflict');
+  await api.preflightCASCredentials({...draft,password:'',expected_revision:saved.revision});
+  assert.equal((await api.casStatus()).revision,saved.revision);
+});
 test('a credential mutation cannot overwrite an external revision arriving during encryption',async t=>{
   const api=fixture(t),initial=await api.casStatus();
   const original=api.safeStorage.encryptStringAsync;

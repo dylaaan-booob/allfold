@@ -32,7 +32,7 @@ PubMed compiles the shared AST into explicit `[Title/Abstract]` terms, including
 
 OpenAlex uses `search.title_abstract_keywords` (the `.exact` variant for prefixes), merged `primary_location.source.issn`, `from_publication_date` and `to_publication_date`. At most 100 OR values and a 6000-character encoded-parameter budget split batches; normal Discovery does not resolve Sources per ISSN. Returned primary-source ISSNs map each Work to its followed Journal. Missing/mismatched source identity cannot expand scope. Accessible pages validate totals, Work identities and cursor progress. Individual parse or singleton-detail failures retain valid neighboring records and later pages with partial coverage; a valid Work without a title remains an identity candidate for necessary Work location; no field-gap query is added. Anonymous basic first-page queries are supported; further cursor paging requires the optional key and reports incomplete coverage when unavailable. Native hits are never subjected to a second local keyword/date filter.
 
-Selected PubMed, WoS and OpenAlex Discovery overlap within one parent Run, slot, workflow, cancellation signal and captured configuration/Workspace. WoS retains CARSI, Browser ownership and the [native export contract](wos-export.md). Verified PubMed/HTTP pages and WoS batches feed formal DOIs into a shared bounded Work-location queue while discovery continues. Exact DOI/Work batches map returned identities independently of response order, cache confirmed full evidence/no-match/failure and drain the final short batch. Discovery and locator share OpenAlex full details, in-flight exact requests and host pacing. Shortened authorships/locations require a verified exact Work singleton; unresolved caps and failed pages remain limitations. Work lookup only adds evidence for discovered candidates. Work-level PMID/PMCID values on formal records remain related identifiers and cannot overwrite a directly confirmed formal PMID.
+Selected PubMed, WoS and OpenAlex Discovery overlap within one parent Run, slot, workflow, cancellation signal and captured configuration/Workspace. The same authorization covers the OpenAlex and PubMed identity helpers even in a WoS-only Run. WoS retains CARSI, Browser ownership and the [native export contract](wos-export.md). Verified PubMed/HTTP pages and WoS batches feed formal DOIs into a shared bounded Work-location queue while discovery continues. Exact DOI/Work batches map returned identities independently of response order, cache confirmed full evidence/no-match/failure and drain the final short batch. Discovery and locator share OpenAlex full details, in-flight exact requests and host pacing. Shortened authorships/locations require a verified exact Work singleton; unresolved caps and failed pages remain limitations. Work lookup only adds evidence for discovered candidates. Work-level PMID/PMCID values on formal records remain related identifiers and cannot overwrite a directly confirmed formal PMID.
 
 Before creation, all saved Papers including Rejected participate in direct-identity conflict checks. Run admits new candidates and actual `not_started` matches, preserving existing Paper metadata. Ordinary fields use fixed source priority with formal WoS bibliography first; author lists remain whole. Necessary responses and version relationships never become extra Discovery candidates. Only reliable direct identifiers establish ownership; conflicting saved owners are skipped and reported. Counts derive from distinct candidates, necessary identities, actual creates/matches/exclusions and collection registration.
 
@@ -111,7 +111,7 @@ complete requested DOI where the status supplies a subject; a truncated status
 or service error is not NoMatch. The [14 November 2026 routing study](https://github.com/dylaaan-booob/allfold/blob/0e29f964d529facc43f125b6df20b7066816d8e1/docs/biorxiv-doi-routing.md)
 records the community evidence and live positive and negative controls.
 
-Every known family needs first-version proof. Native arXiv Atom `published`, never `updated`, establishes its first public date. Europe PMC explicit PPR version facts can establish v1; native platform details supply missing proof. Crossref `posted`, version text or a DOI suffix alone do not establish native v1. OpenAlex `related_works`, `acceptedVersion`, `is_accepted` and repository locations cannot prove First public. Only explicit validated DOI/arXiv/official-URI relations are followed; there is no title similarity matching. Europe PMC keeps `Preprint in`/`Preprint of`, version identities and native relation notes, including automatic title/first-author matching notes, in source provenance. Missing history, conflicting dates or future preprint dates remain unresolved. Cancellation and configuration/Workspace checks guard every subsequent request and batch.
+Every known family needs first-version proof. Native arXiv Atom `published`, never `updated`, establishes its first public date. Europe PMC explicit PPR version facts can establish v1; native platform details supply missing proof. Crossref `posted`, version text or a DOI suffix alone do not establish native v1. OpenAlex `related_works`, `acceptedVersion`, `is_accepted` and repository locations cannot prove First public. Only explicit validated DOI/arXiv/official-URI relations are followed; there is no title similarity matching. Europe PMC keeps `Preprint in`/`Preprint of`, version identities and native relation notes, including automatic title/first-author matching notes, in source provenance. Missing history, conflicting dates or future preprint dates remain unresolved. Requests and batches check the task’s in-process authorization, cancellation and deadline. Paper writes still verify the captured attempt and Workspace identity.
 
 Foreground retrieval and each Paper collection report their own complete/partial/failed/cancelled/empty outcomes. First public coverage independently distinguishes recorded, no association, known unresolved, conflicting evidence, service failure and cancellation. Valid evidence survives a source failure and remains eligible for the protected create chain.
 
@@ -165,14 +165,14 @@ no-match; a raw service 404, malformed envelope, truncated DOI error or identity
 conflict is not silently converted to empty success.
 
 The necessary branch declares supported Provider capabilities for dynamic request
-planning, rather than requiring every possible Provider's credentials at admission.
-Verified earlier responses can introduce later exact Work or native Preprint
-requests. Each `context.provider()` first use captures only that Provider's saved
-authority and credential; repeated uses retain the original capture. An unused
-Provider change does not revoke other work, and used Provider subwork cannot
-silently borrow a replacement key. Its revoked access is an explicit lookup
-failure while independent lookups and valid increments continue. Document Service
-Prepare remains independent. Complete handoff facts need no new client or key.
+planning. Its task inputs already hold the applicable authorized credential
+values. An unreadable credential makes that Provider unavailable to a new task
+until a readable configuration is accepted. Other sources retain their scope.
+Verified earlier responses can introduce later exact Work or native
+Preprint requests. Each `context.provider()` opens the client with the original
+capture. A revoked Provider's unfinished requests settle as lookup failures.
+Its verified results and independent lookups remain available. Document Service Prepare
+remains independent. Complete handoff facts need no new client or key.
 
 The service reads the current Paper through guarded `BranchContext.read_paper()`
 without renewing the captured token or abstract generation and emits positive

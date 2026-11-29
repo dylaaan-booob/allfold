@@ -64,10 +64,10 @@ Python snapshots saved Journals and Access Services for each invocation. The bri
 carries canonical configuration scope, configuration revision and User State
 revision alongside the saved Service ID. ISSN/eISSN matching assigns complete
 Papers to Journals and Services; source names do not confer membership. These
-snapshots are descriptive, not a second mapping authority. Prepare verifies the
-captured institution, credential epoch and selected saved Service records; unrelated
-configuration/User State revisions do not renew or revoke that authority. WoS
-retains its stricter foreground Run input snapshot and Query→Export binding.
+snapshots describe the captured association. Prepare uses the captured institution
+entry, authentication authorization and selected Service. The host tracks access
+changes separately from configuration/User State revisions. WoS keeps the parent
+Run input snapshot and the actual Query→Export Document binding.
 
 Login starts the first selected available CARSI Service and waits for its final
 result. Its saved UUID anchors preparation and business access. Each Service
@@ -93,8 +93,8 @@ candidates. PDF-only refresh lets Download reuse the coordinator without reopeni
 completed metadata collection. [Source rules](pdf-source-discovery.md) own platform
 applicability and research evidence; [body downloads](body-downloads.md) owns public
 Session/original-response transfer, files, local operations and the accepted native
-cancellation limit. Download binds Service access only on the operation that
-actually uses that context; its parent retains Workspace/Paper/attempt authority
+cancellation limit. Download captures the saved Service inputs at admission and
+binds them to the operation that uses the context; its parent retains Workspace/Paper/attempt authority
 while independent candidates use the normal Session.
 
 [One Session event owner](browser-session.md) composes native hooks for Browser,
@@ -131,20 +131,21 @@ One configuration controller owns the saved revisions and ordinary drafts across
 Workflows, Journals and Settings. A shared scheduler serializes safe field patches;
 responses acknowledge the submitted snapshot without replacing later edits.
 Server-side admission coordinates writes with task starts, retaining the existing
-Compare-and-Write and Workspace lock protections. Active tasks continue using
-their captured inputs. Foreground Run keeps ordinary
-edits Pending until settlement; independent Browser owners allow unrelated input,
-Journal and Service edits. A change overlapping an executing Service waits for its
-owner to settle. Saved Service edits close affected idle targets under scoped
-admission. A school change revokes active authentication before the configuration
-write. Product parameters apply when the next entry is constructed. Actual
-retained-Page destruction releases the matching Python handle.
-A new task requires successful
-save and validation; a failed or conflicting draft cannot become task authority.
+Compare-and-Write and Workspace lock protections. Ordinary edits can save while
+Run is active, and its already captured input continues through collection
+handoff. `WorkspaceTaskHost` compares candidates with its accepted in-memory
+configuration, which is updated at settings writes, Reload and independent task
+admission. Settings queries project saved state without accepting changes.
+Journal resolution and draft validation finish before taking write admission.
+A validated change invalidates affected Service, Provider or authentication
+authorizations under short admission. Exact owners cancel and drain outside that
+boundary. Actual retained-Page destruction releases the matching Python handle.
+Failed or partial writes are reconciled against valid persisted state.
 Provider secrets, CARSI credentials and high-impact operations use explicit
 submission rather than ordinary autosave. CARSI mutations settle through the
-authenticated native bridge and compare encrypted-store revisions. Credential
-controls reserve the school scope through native settlement. The bridge wait
+authenticated native bridge and compare encrypted-store revisions. Preflight checks
+the draft and encrypted-store revision before the host revokes authority. The
+native pause stays active through the confirmed write and settlement. The bridge wait
 runs outside the configuration write lock. Covers commits under the short
 configuration/asset guards and compares its target Journal, asset-tree identity and
 exact target cover record/image, preserving unrelated edits while refusing replaced
@@ -251,10 +252,10 @@ formal bibliography, dates, abstracts and source facts. Ordinary missing fields
 never schedule a generic Completion request. Retained client/lookup/batch/binding
 helpers live in `application/provider_lookup.py`.
 Native publication-date filters determine its range; subsequent evidence never
-rejudges inclusion. Commit rechecks the captured query AST, publication months,
-enabled Discovery source sequence, Journal ISSN scope/Service allocation, request
-contact and output Workspace. The selected WoS Service remains captured through the native stage. YAML bytes, log level, display metadata,
-page quotas and unrelated UserState revisions are not Run authority. Workspace/database
+rejudges inclusion. Run and its derived Collection plans use captured business
+input, including Journal ISSN scope/Service allocation and request contact.
+The selected WoS Service remains captured through the native stage. Network
+work checks in-process authorization, cancellation and deadline. Workspace/database
 identity and the complete identity index remain checked before atomic creates.
 Existing full matches preserve their metadata and acquire any new verified direct
 aliases. Excluded matches stop avoidable follow-up
@@ -300,7 +301,8 @@ results remain. See [Providers](providers.md#preprint-evidence).
 ## Workspace collection runtime
 
 FastAPI composes one `WorkspaceTaskHost`, its shared Provider pacing/factory and
-the current Workspace registry. Workspace switching/Reset first reserves admission,
+the current Workspace registry. The host also registers Run and Login. Login can
+capture access and register before the Paper library exists. Workspace switching/Reset first reserves admission,
 revokes the old lifecycle and drains outside short configuration/Paper/SQLite
 locks, then revalidates the save/deletion target. Ordinary input edits do not stop
 independent collection; sensitive access changes drain only affected scopes.
@@ -318,7 +320,8 @@ local actions. Run cancellation does not cancel transferred Paper tasks; reader
 selection has no ownership effect. Startup marks interrupted attempts without
 queue/network replay. Retry retains successful branch facts and checks only the
 original Paper lifetime and failed attempt at admission. Necessary API work binds
-each Provider when used; unrelated credential changes leave other sources running.
+each Provider's already captured credential when used; revocation of an active
+Provider request group leaves independent sources running.
 Finished work releases occupancy even when terminal storage or diagnostics fail.
 See [runtime interfaces](collection-runtime.md).
 

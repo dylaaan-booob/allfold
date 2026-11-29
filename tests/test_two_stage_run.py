@@ -159,23 +159,199 @@ def test_work_response_extra_records_cannot_become_discovery_candidates(tmp_path
     assert {p.external_ids.doi for p in load_workspace(tmp_path/'workspace').papers}=={'10.5555/formal'}
 
 
-def test_config_revocation_stops_all_later_helper_dispatch(tmp_path):
-    from test_integrated_run import evidence, client_for
-    from allfold.persistence.safe_write import ContentChangedError
-    import pytest
-    path,_=config(tmp_path);path.write_text(path.read_text()+'enabled_providers: [pubmed]\n')
-    dispatched=[]
+def test_wos_only_run_does_not_renew_a_delayed_pubmed_identity_helper(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from allfold.application.task_clients import IndependentClientFactory
+    from allfold.application.workspace_tasks import WorkspaceTaskHost
+
+    path, _ = config(tmp_path)
+    path.write_text(path.read_text() + 'enabled_providers: [wos]\n')
+    wos_started, release_wos = Event(), Event()
+    key_uses = []
+
     class Helper(EmptyLookup):
-        def lookup_many(self,namespace,ids,**kwargs):
+        def resolve_pubmed_dois(self, ids):
+            key_uses.append(self.provider)
+            return super().resolve_pubmed_dois(ids)
+
+    def wos(*_args, **_kwargs):
+        wos_started.set()
+        assert release_wos.wait(3)
+        rows = (record('wos', '10.5555/fixture'),)
+        return IntegratedDiscovery(rows, (DiscoveryResult('wos', SourceScope('journal', 'Test',
+            '0006-341X', ('0006-341X',)), 'complete', rows),), 'complete')
+
+    factory = IndependentClientFactory(path, client_factory=EmptyLookup)
+    host = WorkspaceTaskHost(path, factory=factory)
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        run = worker.submit(run_integrated, path, workspace_tasks=host,
+                            lookup_factory=Helper, wos_stage=wos)
+        try:
+            assert wos_started.wait(2)
+            change = host.begin_change(providers=('pubmed',))
+            host.drain_change(change)
+            host.finish_change(change)
+            assert not run.done() and not key_uses
+        finally:
+            release_wos.set()
+        try:
+            assert run.result(timeout=3).facts.created_papers == 1
+            assert not key_uses
+        finally:
+            host.shutdown()
+            host.join()
+
+
+def test_openalex_revocation_waits_for_its_active_client_and_leaves_pubmed_running(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from allfold.application.task_clients import IndependentClientFactory
+    from allfold.application.workspace_tasks import WorkspaceTaskHost
+    from test_integrated_run import evidence
+
+    path, _ = config(tmp_path)
+    old_active, old_release, old_closed, api_release = (Event() for _ in range(4))
+    calls = []
+
+    class Client(EmptyLookup):
+        def discover_many(self, scopes, *args, **kwargs):
             self.request_guard()
-            dispatched.append(self.provider)
-            if self.provider=='openalex':
-                path.write_text(path.read_text().replace('keyword_expression: learning', 'keyword_expression: inference'))
+            if self.provider == 'openalex':
+                calls.append('old OpenAlex request')
+                old_active.set()
+                assert old_release.wait(4)
                 self.request_guard()
-            return super().lookup_many(namespace,ids,**kwargs)
-    with pytest.raises(ContentChangedError):
-        run_integrated(path,client_factory=client_for((evidence(),)),lookup_factory=Helper)
-    assert dispatched==['openalex'] and not read_papers(tmp_path/'workspace')
+                calls.append('late OpenAlex request')
+            else:
+                assert api_release.wait(4)
+            rows = (evidence(doi=None),)
+            return tuple(DiscoveryResult(self.provider, source, 'complete', rows) for source in scopes)
+
+        def __exit__(self, *_):
+            if self.provider == 'openalex':
+                old_closed.set()
+
+    host = WorkspaceTaskHost(path, factory=IndependentClientFactory(path, client_factory=EmptyLookup))
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        run = workers.submit(run_integrated, path, workspace_tasks=host, lookup_factory=EmptyLookup,
+            client_factory=Client)
+        try:
+            assert old_active.wait(2)
+            change = host.begin_change(providers=('openalex',))
+            drain = workers.submit(host.drain_change, change)
+            assert not old_closed.is_set() and not drain.done()
+            old_release.set()
+            drain.result(timeout=2)
+            host.finish_change(change)
+            assert old_closed.is_set() and not run.done()
+        finally:
+            old_release.set()
+            api_release.set()
+            try:
+                result = run.result(timeout=5)
+            finally:
+                host.shutdown()
+                host.join()
+    assert result.facts.created_papers == 1
+    assert result.facts.details['discovery_status'] == 'partial'
+    assert calls == ['old OpenAlex request']
+
+
+def test_run_provider_cleanup_error_releases_the_host_registration(tmp_path):
+    from allfold.application.workspace_tasks import WorkspaceTaskHost
+
+    class Client(EmptyLookup):
+        def __exit__(self, *_):
+            if self.provider == 'openalex':
+                raise RuntimeError('controlled close failure after request settlement')
+
+    path, _ = config(tmp_path)
+    host = WorkspaceTaskHost(path)
+    try:
+        with pytest.raises(RuntimeError, match='controlled close failure'):
+            run_integrated(path, workspace_tasks=host, lookup_factory=EmptyLookup, client_factory=Client)
+        assert not host.active
+        change = host.begin_change(providers=('openalex',))
+        host.drain_change(change)
+        host.finish_change(change)
+    finally:
+        host.shutdown()
+        host.join()
+
+
+def test_institution_revocation_drains_native_wos_without_interrupting_pubmed(tmp_path):
+    from concurrent.futures import Future, ThreadPoolExecutor
+    from allfold.application.browser_runtime import BrowserTaskLock
+    from allfold.application.coordinators.login import LoginCoordinator
+    from allfold.application.task_clients import IndependentClientFactory
+    from allfold.application.workspace_tasks import WorkspaceTaskHost
+    from allfold.application.wos_discovery import WoSDiscoveryStage
+    from allfold.config import AccessService
+    from allfold.persistence.user_state import compare_write_user_state, load_user_state
+    from test_integrated_run import client_for, evidence
+
+    path, _ = config(tmp_path)
+    path.write_text(path.read_text() + 'enabled_providers: [wos,pubmed]\ninstitution:\n  name: Test University\n')
+    saved = load_user_state(path)
+    service = AccessService.create('Web of Science', 'https://www.webofscience.com/')
+    compare_write_user_state(path, replace(saved.state, access_services=(service,)), saved.revision)
+    query_started, native_cancelled, release_started, continue_api = (Event() for _ in range(4))
+
+    class Bridge(OfflineBridge):
+        connected = True
+        query, released = Future(), Future()
+
+        def execute(self, action, data, progress=None, **kwargs):
+            assert not kwargs
+            if action == 'release_workflow_pages':
+                assert data['workflow_id'] == 'run-before-school-change'
+                release_started.set()
+                return self.released
+            assert action == 'wos_query' and data['service_id'] == service.id
+            query_started.set()
+            return self.query
+
+        def cancel_workflow(self, workflow_id):
+            assert workflow_id == 'run-before-school-change'
+            native_cancelled.set()
+
+    bridge, browser = Bridge(), BrowserTaskLock()
+    host = WorkspaceTaskHost(path, bridge=bridge, browser_lock=browser,
+        factory=IndependentClientFactory(path, client_factory=EmptyLookup))
+    stage = WoSDiscoveryStage(LoginCoordinator(bridge, browser), bridge=bridge,
+                             browser_lock=browser, workspace_tasks=host)
+
+    def discover():
+        assert continue_api.wait(5)
+        return (evidence(doi=None),)
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        run = workers.submit(run_integrated, path, workspace_tasks=host, lookup_factory=EmptyLookup,
+            client_factory=client_for(discover), wos_stage=stage.execute_stage, workflow_id='run-before-school-change')
+        try:
+            assert query_started.wait(2)
+            change = host.begin_change(authentication=True)
+            drain = workers.submit(host.drain_change, change)
+            assert native_cancelled.wait(2)
+            assert not drain.done() and browser.owner is not None
+            bridge.query.set_result({'diagnostic': {'stage': 'authentication', 'code': 'configuration_changed'}})
+            assert release_started.wait(2)
+            assert not drain.done() and browser.owner is not None
+            bridge.released.set_result({'released': True})
+            drain.result(timeout=2)
+            host.finish_change(change)
+            assert browser.owner is None and not run.done()
+            continue_api.set()
+            outcome = run.result(timeout=3)
+            assert outcome.facts.created_papers == 1
+            assert outcome.facts.details['discovery_status'] == 'partial'
+        finally:
+            for pending in (bridge.query, bridge.released):
+                if not pending.done():
+                    pending.set_result({})
+            continue_api.set()
+            run.result(timeout=5)
+            host.shutdown()
+            host.join()
 
 
 def test_selected_native_disconnect_revokes_http_but_waits_native_settlement(tmp_path):
@@ -240,8 +416,7 @@ def test_selected_native_disconnect_revokes_http_but_waits_native_settlement(tmp
     slot.release()
 
 
-@pytest.mark.parametrize('revocation', ['disconnect', 'configuration'])
-def test_work_guard_settles_native_before_parent_cancel_or_authority_error(tmp_path, monkeypatch, revocation):
+def test_work_guard_settles_native_after_disconnect_before_parent_finishes(tmp_path, monkeypatch):
     import threading
     from concurrent.futures import Future
     import httpx
@@ -305,10 +480,7 @@ def test_work_guard_settles_native_before_parent_cancel_or_authority_error(tmp_p
             def verified(rows):
                 assert query_started.wait(3)
                 streamed.extend(row.external_ids.doi for row in rows)
-                if revocation == 'disconnect':
-                    bridge.connected = False
-                else:
-                    path.write_text(path.read_text().replace('keyword_expression: causal', 'keyword_expression: inference'))
+                bridge.connected = False
                 revoked.set()
                 records_callback(rows)
             return super().discover_many(scopes, *args, records_callback=verified)
@@ -322,7 +494,7 @@ def test_work_guard_settles_native_before_parent_cancel_or_authority_error(tmp_p
     try:
         assert guard_entered.wait(3)
         assert authority_checks[0][0].wait(3)
-        assert authority_checks[0][1:] == ((False, True) if revocation == 'disconnect' else (False, False))
+        assert authority_checks[0][1:] == (False, True)
         assert streamed == ['10.5555/formal'] and len(calls) == 2
         assert coordinator.snapshot().worker_alive and slot.locked() and browser.owner is not None
         assert not bridge.pending.done()
@@ -334,14 +506,11 @@ def test_work_guard_settles_native_before_parent_cancel_or_authority_error(tmp_p
         coordinator.join()
     settled = coordinator.snapshot()
     assert not settled.worker_alive and not slot.locked() and browser.owner is None
-    if revocation == 'disconnect':
-        assert settled.unexpected_error is None
-        assert settled.result.outcome.value == 'CANCELLED' and settled.result.facts.created_papers == 0
-        assert settled.result.facts.statistics['integrated_candidates'] == 1
-    else:
-        assert settled.result is None and settled.unexpected_error.category == 'ContentChangedError'
+    assert settled.unexpected_error is None
+    assert settled.result.outcome.value == 'CANCELLED' and settled.result.facts.created_papers == 0
+    assert settled.result.facts.statistics['integrated_candidates'] == 1
     history = store.history()['records']
-    assert len(history) == 1 and history[0]['outcome'] == ('cancelled' if revocation == 'disconnect' else 'failed')
+    assert len(history) == 1 and history[0]['outcome'] == 'cancelled'
     assert not read_papers(tmp_path / 'workspace')
     assert not (tmp_path / 'workspace' / '.allfold' / 'last-integrated-run.json').exists()
     assert not (tmp_path / 'workspace' / '.allfold' / 'last-wos-run.json').exists()

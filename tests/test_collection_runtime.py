@@ -456,6 +456,78 @@ def test_recheck_authority_at_register_and_dispatch_prevents_late_execution(tmp_
         registry.join()
 
 
+def test_provider_change_drains_active_dynamic_source_without_stopping_independent_source(tmp_path):
+    import httpx
+    from allfold.application.provider_lookup import provider_client
+    from allfold.application.workspace_tasks import WorkspaceTaskHost
+    from allfold.integrations.openalex_credentials import write_credential
+    from allfold.persistence.safe_write import ContentChangedError
+    from safety_config_helpers import current_mapping_document
+
+    config, *_ = current_mapping_document(tmp_path)
+    workspace(tmp_path)
+    write_credential(config, provider='pubmed', action='replace', key='old-fixture-key', revision='missing')
+    entered, release, closed, independent, finish = (Event() for _ in range(5))
+    dispatches = []
+
+    def response(request):
+        dispatches.append(request)
+        if request.url.path.endswith('esummary.fcgi'):
+            entered.set()
+            assert release.wait(3)
+        else:
+            independent.set()
+            assert finish.wait(3)
+        return httpx.Response(200, json={'ok': True})
+
+    @contextmanager
+    def factory_client(name, **kwargs):
+        with provider_client(name, transport=httpx.MockTransport(response), interval=0, **kwargs) as client:
+            yield client
+        if name == 'pubmed':
+            closed.set()
+
+    factory = IndependentClientFactory(config, client_factory=factory_client)
+    host = WorkspaceTaskHost(config, factory=factory)
+    registry = host.current()
+
+    def collect(context):
+        with pytest.raises(ContentChangedError, match='Provider'):
+            with context.provider_operation('pubmed') as (client, _cancel):
+                client.request('/esummary.fcgi', {'id': '42'})
+        with context.provider_operation('crossref') as (client, _cancel):
+            client.request('/independent', {})
+        context.emit(MetadataDelta(abstract='Independent result'), sequence=1)
+
+    try:
+        task = submit(registry, 'revoked-provider', [BranchSpec('api', collect,
+            providers=('crossref', 'pubmed'), dynamic_providers=True)])
+        assert entered.wait(2)
+        change = host.begin_change(providers=('pubmed',))
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            draining = pool.submit(host.drain_change, change)
+            try:
+                with pytest.raises(TimeoutError):
+                    draining.result(.05)
+                assert not closed.is_set()
+            finally:
+                release.set()
+            draining.result(2)
+            assert closed.is_set()
+            assert independent.wait(2) and not task.future.done()
+        host.finish_change(change)
+        finish.set()
+        assert task.future.result(3).metadata.abstract == 'Independent result'
+        assert not task.cancel_event.is_set()
+        assert b'api_key=old-fixture-key' in dispatches[0].content
+        assert [request.url.path.rsplit('/', 1)[-1] for request in dispatches] == ['esummary.fcgi', 'independent']
+    finally:
+        release.set()
+        finish.set()
+        host.shutdown()
+        host.join()
+
+
 class NativeBridge:
     """Transport seam with independently delivered actual native terminal results."""
     connected = True
@@ -474,6 +546,83 @@ class NativeBridge:
     def cancel_task(self, workflow_id, task_id):
         self.identities.append(('cancel', workflow_id, task_id))
         self.cancelled.set()
+
+
+def test_completed_document_access_commits_without_renewing_revoked_service(tmp_path):
+    from allfold.application.workspace_tasks import WorkspaceTaskHost
+    from safety_config_helpers import current_mapping_document
+
+    config, _, _, service = current_mapping_document(tmp_path)
+    workspace(tmp_path)
+    bridge = NativeBridge()
+    host = WorkspaceTaskHost(config, bridge=bridge)
+    registry = host.current()
+    read, persist = Event(), Event()
+
+    def collect(context):
+        context.execute_native('extract_paper_metadata', {}, final_access=True).result()
+        read.set()
+        assert persist.wait(3)
+        context.emit(MetadataDelta(abstract='Captured Document evidence'), sequence=1)
+
+    try:
+        task = submit(registry, 'completed-access', [BranchSpec('document', collect, service_id=service.id, browser=True)])
+        assert bridge.started.wait(2)
+        bridge.operation.set_result({'outcome': 'retrieved', 'resource_closed': True})
+        assert read.wait(2)
+        change = host.begin_change(services=(service.id,))
+        assert change.targets == ()
+        host.drain_change(change)
+        host.finish_change(change)
+        persist.set()
+        assert task.future.result(3).metadata.abstract == 'Captured Document evidence'
+        assert not bridge.cancelled.is_set()
+    finally:
+        if not bridge.operation.done():
+            bridge.operation.set_result({'outcome': 'cancelled'})
+        persist.set()
+        host.shutdown()
+        host.join()
+
+
+def test_service_change_refuses_completed_branch_with_unconfirmed_native_release(tmp_path):
+    from allfold.application.workspace_tasks import WorkspaceTaskHost
+    from safety_config_helpers import current_mapping_document
+
+    config, _, _, service = current_mapping_document(tmp_path)
+    workspace(tmp_path)
+    bridge, lock = NativeBridge(), BrowserTaskLock()
+    host = WorkspaceTaskHost(config, bridge=bridge, browser_lock=lock)
+    registry = host.current()
+    release_api = Event()
+
+    def native(context):
+        context.execute_native('extract_paper_metadata', {}, final_access=True).result()
+
+    try:
+        task = submit(registry, 'unclosed-access', [BranchSpec('document', native, service_id=service.id, browser=True),
+            BranchSpec('api', lambda _: release_api.wait(3) and None)])
+        branch = task.branch_tasks[0]
+        assert bridge.started.wait(2)
+        bridge.operation.set_result({'outcome': 'retrieved', 'resource_closed': False})
+        with pytest.raises(RuntimeError, match='settlement is unconfirmed'):
+            branch.future.result(2)
+        assert lock.owners and not task.future.done()
+        change = host.begin_change(services=(service.id,))
+        try:
+            assert change.targets == (branch,)
+            with pytest.raises(RuntimeError, match='unconfirmed|could not be settled'):
+                host.drain_change(change)
+            assert not change.drained and lock.owners
+        finally:
+            host.finish_change(change)
+    finally:
+        if not bridge.operation.done():
+            bridge.operation.set_result({'outcome': 'cancelled'})
+        release_api.set()
+        host.shutdown()
+        with pytest.raises(RuntimeError, match='could not be settled'):
+            host.join()
 
 
 def test_parent_deadline_cancels_exact_native_task_but_waits_actual_request_terminal(tmp_path):

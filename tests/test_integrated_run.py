@@ -185,10 +185,9 @@ def test_snapshot_failure_reports_actual_created_papers(tmp_path):
 
 
 @pytest.mark.parametrize('edit', ['unrelated', 'keyword', 'date', 'sources'])
-def test_api_run_guard_uses_effective_inputs_during_response(tmp_path, edit):
+def test_api_run_uses_captured_inputs_during_response(tmp_path, edit, monkeypatch):
     import httpx
     from allfold.providers.integrated import DiscoveryClient
-    from allfold.persistence.safe_write import ContentChangedError
     from test_pubmed_discovery import article
 
     path, _ = config(tmp_path)
@@ -207,17 +206,18 @@ def test_api_run_guard_uses_effective_inputs_during_response(tmp_path, edit):
             else:
                 text += '\n# changed during native response\nlog_level: DEBUG\nworkflow:\n  managed_page_global_limit: 8\n'
             path.write_text(text)
+            def forbidden(*_args, **_kwargs):
+                pytest.fail('Normal Run execution reread invocation inputs')
+            for target in ('allfold.application.workspace_tasks.load_config',
+                    'allfold.application.workspace_tasks.read_credential',
+                    'allfold.application.integrated_run.read_credential',
+                    'allfold.application.browser_services.read_user_state'):
+                monkeypatch.setattr(target, forbidden)
             return httpx.Response(200, json={'esearchresult': {'count': '1', 'idlist': ['42'],
                 'webenv': 'fixture', 'querykey': '1'}})
         return httpx.Response(200, text='<PubmedArticleSet>' + article('42', '0006-341X') + '</PubmedArticleSet>')
     factory = lambda provider, **kwargs: DiscoveryClient(provider,
         transport=httpx.MockTransport(handler), interval=0, **kwargs)
-    if edit == 'unrelated':
-        result = run_integrated(path, client_factory=factory)
-        assert result.facts.created_papers == 1
-        assert len(requests) == 2
-    else:
-        with pytest.raises(ContentChangedError):
-            run_integrated(path, client_factory=factory)
-        assert not read_papers(tmp_path / 'workspace')
-        assert len(requests) == 1
+    result = run_integrated(path, client_factory=factory)
+    assert result.facts.created_papers == 1
+    assert len(requests) == 2

@@ -187,28 +187,53 @@ test('credential replacement waits for in-flight school actions before writing',
   cleaned.resolve();await result;assert.equal(f.messages[0].data.ok,true);assert.equal(f.context.operations.size,0);
 });
 
-test('fixed extraction dispatch retains legal empty success after native owner cleanup',async()=>{
-  const f=fixture();let recovery;
+test('credential preflight leaves school actions alone and an approved write retains the existing pause',async()=>{
+  const f=fixture(),browser=f.context.browser,seen=[];
+  f.context.preflightCASCredentials=async value=>{seen.push(value.expected_revision);};
+  f.context.saveCASCredentials=async(_value,beforeWrite)=>{
+    assert.equal(browser.authenticationPaused,true);
+    assert.equal(beforeWrite,undefined);
+    return {ok:true,revision:'new'};
+  };
+  f.context.casErrorCode=error=>error.code;
+  browser.revokeAuthentication=async()=>{seen.push('revoked');};
+  const send=(id,data)=>f.context.execute({id,action:'cas_credentials',data:
+    {operation:'save',institution_name:'厦门大学',expected_revision:'old',...data}});
+  await send('preflight',{validate_only:true});
+  assert.deepEqual(f.messages.at(-1).data,{ok:true});
+  assert.equal(Boolean(browser.authenticationPaused),false);
+  await send('unpaused',{authentication_paused:true});
+  assert.equal(f.messages.at(-1).data.error,'cas_store_busy');
+  await f.context.execute({id:'pause',action:'pause_authentication',data:{}});
+  await send('save',{authentication_paused:true});
+  assert.equal(f.messages.at(-1).data.revision,'new');
+  assert.equal(browser.authenticationPaused,true);
+  await f.context.execute({id:'resume',action:'resume_authentication',data:{}});
+  assert.equal(browser.authenticationPaused,false);
+  assert.deepEqual(seen,['old','revoked']);
+});
+
+test('fixed extraction returns legal empty success without asking Python to reauthorize Browser work',async()=>{
+  const f=fixture();
   f.context.browser.extractPaperMetadata=async(data,options)=>{
     assert.equal(data.wantAbstract,false);assert.ok(options.deadline>Date.now());
-    recovery=f.context.browser.operation.validateRecovery;
     return {outcome:'retrieved',metadata:{dates:[],abstract:null},extraction_diagnostics:[]};
   };
   await f.context.execute({id:'extract-empty',action:'extract_paper_metadata',data:{wantAbstract:false,deadline_ms:Date.now()+2000}});
-  assert.equal(typeof recovery,'function');assert.equal(f.calls.end,1);
+  assert.deepEqual(f.messages.map(({type})=>type),['result']);assert.equal(f.calls.end,1);
   assert.deepEqual(f.messages.at(-1).data.metadata,{dates:[],abstract:null});
   assert.equal(f.logs.find(event=>event.event==='task_finished').level,'info');
   assert.equal(f.logs.find(event=>event.event==='task_finished').outcome,'retrieved');
 });
 
-test('recovery authority can arrive after five seconds within the parent operation',async t=>{
-  const {validateRecovery,settleRecoveryAuthority}=require('../src/workflows/recovery-authority.cjs');
+test('local body association verification can arrive after five seconds within the same operation',async t=>{
+  const {verifyLocalBodyAssociation,settleLocalBodyAssociation}=require('../src/workflows/recovery-authority.cjs');
   t.mock.timers.enable({apis:['Date','setTimeout'],now:1000});
-  const current={id:'fixture',action:'stream_paper_body',controller:new AbortController()};
+  const current={id:'fixture',action:'local_paper_body',controller:new AbortController()};
   let request;
-  const result=validateRecovery(current,value=>{request=value;},{deadline:10000});
+  const result=verifyLocalBodyAssociation(current,value=>{request=value;});
   t.mock.timers.tick(5100);
-  settleRecoveryAuthority(current,{check_id:request.check_id,data:{allowed:true}});
+  settleLocalBodyAssociation(current,{check_id:request.check_id,data:{allowed:true}});
   await result;
   assert.equal(current.authority,null);
 });

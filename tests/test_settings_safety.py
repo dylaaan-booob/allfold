@@ -134,3 +134,53 @@ def test_second_file_cas_conflict_reports_written_list(tmp_path: Path, monkeypat
     assert result.journal_written and not result.monitor_written
     assert "Additional Group" in result.state.draft.groups
     assert result.state.draft.name != "Edited Monitor"
+
+
+@pytest.mark.parametrize('save_path', ['autosave', 'explicit'])
+def test_settings_resolve_journal_before_claiming_write_admission(tmp_path, monkeypatch, save_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from allfold.persistence.safe_write import workspace_path_lock
+    from electron_test_helpers import OfflineBridge
+    from settings_api_helpers import form
+    from test_settings_autosave import patch_body
+
+    config, _, _ = start(tmp_path)
+    entered, release = Event(), Event()
+
+    def verify_journal(_path, journal, *, client=None):
+        entered.set()
+        assert release.wait(5)
+        return journal
+
+    monkeypatch.setattr(settings_module, 'verify_journal', verify_journal)
+    app = create_app(config, electron_bridge=OfflineBridge())
+    with TestClient(app, base_url='http://localhost') as client, ThreadPoolExecutor(max_workers=1) as pool:
+        opened = client.get('/api/ui-next/settings').json()
+        original = app.state.workspace_tasks.capture_inputs()
+        if save_path == 'autosave':
+            journals = [{**row, 'name': 'Resolved Journal'} for row in opened['values']['journals']]
+            resolving = pool.submit(client.post, '/api/ui-next/settings/autosave', json=patch_body(opened,
+                journals=journals, institution_product_tenant_id='new-tenant'))
+        else:
+            draft = form(opened)
+            draft.update(journal_name=['Resolved Journal'], output_dir='other')
+            resolving = pool.submit(client.post, '/settings/save', data=draft)
+        try:
+            assert entered.wait(3)
+            assert app.state.settings_write_lock.acquire(timeout=1)
+            app.state.settings_write_lock.release()
+            with workspace_path_lock(tmp_path / 'workspace'):
+                original.verify(authentication=True)
+            saved = client.post('/api/ui-next/settings/autosave', json=patch_body(opened, name='Concurrent edit')).json()
+            assert saved['saved']
+        finally:
+            release.set()
+        response = resolving.result(timeout=3).json()
+        assert not response['saved']
+        assert response['save']['outcome'] == 'REVISION_CONFLICT'
+        original.verify(authentication=True)
+        actual = load_settings(config).draft
+        assert actual.name == 'Concurrent edit'
+        assert actual.journals[0].name == opened['values']['journals'][0]['name']
+        assert actual.output_dir == Path('workspace') and actual.institution is None

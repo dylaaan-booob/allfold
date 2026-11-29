@@ -40,7 +40,7 @@ from allfold.application.settings import (
     SettingsValidationResult,
     load_settings,
     plan_settings_deletions,
-    save_settings,
+    prepare_settings_save,
     validate_settings,
 )
 from allfold.application.workspace import WorkspaceSnapshot, load_workspace
@@ -55,9 +55,13 @@ from allfold.application.coordinators.journal_covers import JournalCoverSearch
 from allfold.providers.openalex import OpenAlexError
 from allfold.persistence.safe_write import CompareReadError
 from allfold.persistence.safe_write import ContentChangedError, WorkspaceOperationLock, TextWriteCommittedError
-from allfold.application.coordinators.run_coordinator import CoordinatorStatus, RunCoordinator
+from allfold.application.coordinators.run_coordinator import RunCoordinator
 from allfold.application.wos_discovery import WoSDiscoveryStage
 from allfold.web.settings_api import install_settings_api, settings_response, settings_error
+from allfold.web.settings_guard import (
+    ConfigurationBusy, accept_task_configuration, commit_settings_plan, commit_user_state,
+    settings_revisions_current, settle_settings_effects,
+)
 from allfold.web.settings_form import (
     SettingsFormValues,
     settings_draft_from_form,
@@ -243,6 +247,8 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
         browser_lock=app.state.browser_task_lock, bridge=electron_bridge,
         diagnostics=app.state.diagnostics, login=app.state.login, pacing_state=pacing,
         settings_lock=app.state.settings_write_lock)
+    app.state.login.workspace_tasks = app.state.workspace_tasks
+    app.state.journal_cover_search.workspace_tasks = app.state.workspace_tasks
     app.state.workspace_tasks.initialize()
     from allfold.application.collection_planner import ProductionCollectionService
     app.state.collection_service = ProductionCollectionService(app.state.workspace_tasks)
@@ -253,7 +259,8 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
     app.state.run_coordinator = RunCoordinator(resolved_config_path, run_slot=run_slot,
         diagnostics=app.state.diagnostics, pacing_state=pacing,
         workspace_tasks=app.state.workspace_tasks, collection_service=app.state.collection_service,
-        wos_stage=WoSDiscoveryStage(app.state.login, bridge=electron_bridge, browser_lock=app.state.browser_task_lock))
+        wos_stage=WoSDiscoveryStage(app.state.login, bridge=electron_bridge, browser_lock=app.state.browser_task_lock,
+                                    workspace_tasks=app.state.workspace_tasks))
     electron_bridge.access_pages_closed = app.state.login.invalidate_pages
     def page_limits():
         from allfold.config import WorkflowConfig
@@ -277,7 +284,7 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
     def read_login():
         try:
             return login_state()
-        except (ValueError, OSError, RuntimeError) as error:
+        except (ValueError, OSError, RuntimeError, LibraryError) as error:
             return JSONResponse({"message": str(error)}, status_code=409)
 
     @app.post("/api/login/start")
@@ -285,12 +292,14 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
         if not _csrf_valid(body.csrf_token, csrf_token):
             return JSONResponse({"message": "Invalid or missing CSRF token."}, status_code=403)
         try:
+            if (body.service_id is None) == (body.service_ids is None):
+                raise ValueError('Choose Manual Visit or select CARSI Services')
+            accept_task_configuration(app)
             with app.state.settings_write_lock:
-                if (body.service_id is None) == (body.service_ids is None):
-                    raise ValueError('Choose Manual Visit or select CARSI Services')
-                result = app.state.login.start(resolved_config_path, manual_service_id=body.service_id, service_ids=body.service_ids)
+                result = app.state.login.start(resolved_config_path, manual_service_id=body.service_id,
+                    service_ids=body.service_ids, inputs=app.state.workspace_tasks.capture_inputs(credentials=False))
             return JSONResponse(jsonable_encoder(result))
-        except (ValueError, OSError, RuntimeError) as error:
+        except (ValueError, OSError, RuntimeError, LibraryError) as error:
             return JSONResponse({"message": str(error)}, status_code=409)
 
     @app.post("/api/login/cancel")
@@ -300,9 +309,6 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
         if not app.state.login.cancel(body.workflow_id):
             return JSONResponse({"message": "Login task is no longer active."}, status_code=409)
         return read_login()
-
-    from allfold.application.carsi_entry import school_identity
-    electron_bridge.current_school = lambda: school_identity(load_config(resolved_config_path).institution)
 
     @app.post("/api/browser/session/reset")
     def reset_browser_session(body: _BrowserSessionReset):
@@ -318,23 +324,14 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
                 if control is None:
                     raise ValueError('Another Browser control is active')
                 change = app.state.workspace_tasks.begin_change(browser=True)
-                browser_run = run.prepare_browser_reset()
-            if browser_run is not None:
-                task_id, worker = browser_run
-                run.cancel(task_id)
-            app.state.login.shutdown()
-            app.state.journal_cover_search.shutdown()
+                run.prepare_browser_reset()
             app.state.workspace_tasks.drain_change(change)
-            app.state.login.join()
-            if browser_run is not None:
-                worker.join()
-            app.state.journal_cover_search.join()
             result = electron_bridge.execute('browser_session_reset', {}).result()
             if result.get('ok') is not True:
                 raise ValueError('Browser Session reset did not complete')
             app.state.login.reset()
             return JSONResponse({'ok': True})
-        except (OSError, RuntimeError, ValueError) as error:
+        except (OSError, RuntimeError, ValueError, LibraryError) as error:
             return settings_error(str(error), 409)
         finally:
             with admission_lock:
@@ -365,19 +362,17 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
         if not _csrf_valid(body.csrf_token, csrf_token):
             return JSONResponse({'error': 'Invalid CSRF token'}, status_code=403)
         try:
+            accept_task_configuration(app)
             with app.state.settings_write_lock, app.state.reset_lock:
-                if app.state.workspace_tasks.changing:
-                    raise ValueError('Workspace/configuration maintenance is in progress')
-                workspace = load_config(resolved_config_path).output_dir
                 registry = app.state.workspace_tasks.current()
                 with registry.paper_gate():
-                    paper, revision, fields = edit_paper_fields(workspace, body.workspace_id, paper_id, body.revision, **changes)
+                    paper, revision, fields = edit_paper_fields(registry.workspace, body.workspace_id, paper_id, body.revision, **changes)
                     cleanup = app.state.workspace_tasks.cleanup_pending(paper.id, paper.workspace_id)
                 payload = paper_payload(WorkspacePaper(paper), cleanup_pending=cleanup,
                     collection_service=app.state.collection_service, body_downloads=app.state.body_downloads)
             return JSONResponse(jsonable_encoder(dict(saved=True, workspace_id=paper.workspace_id,
                 revision=revision, paper=payload, fields=fields)))
-        except (ConfigurationError, LibraryError, ValueError, OSError, ContentChangedError) as error:
+        except (ConfigurationError, LibraryError, ValueError, OSError, RuntimeError) as error:
             return JSONResponse({'error': str(error)}, status_code=409)
 
     @app.post('/api/papers/{paper_id}/fields/reset')
@@ -422,8 +417,7 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
         return await run_in_threadpool(reset_workspace, form)
 
     def reset_workspace(form):
-        change = control = owner = None
-        slot = False
+        change = None
         result = None
         message, status = 'Workspace Reset refused.', 409
         try:
@@ -437,20 +431,13 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
                     raise ResetRefused('Reset confirmation is stale or already used. Reload Settings.')
                 if app.state.workspace_tasks.changing:
                     raise ResetRefused('Workspace maintenance is already in progress.')
-                if app.state.run_coordinator.snapshot().status is CoordinatorStatus.RUNNING:
-                    raise ResetRefused('A Run is active; Reset refused.')
-                owned = app.state.workspace_tasks.browser_owner_ids
-                if any(current.id not in owned for current in app.state.browser_task_lock.owners):
-                    raise ResetRefused('A browser workflow is active; Reset refused.')
                 # Verify the exact preview before revoking any background work.
                 if preview_reset(resolved_config_path) != saved[1]:
                     raise ResetRefused('Workspace or configuration changed; reload Settings to confirm.')
-                control = app.state.browser_task_lock.reserve_control('workspace-reset')
-                if control is None:
-                    raise ResetRefused('Another Browser control is active; Reset refused.')
-                slot = run_slot.acquire(blocking=False)
-                if not slot:
-                    raise ResetRefused('A foreground Run is active; Reset refused.')
+            accept_task_configuration(app, allow_unavailable=True)
+            with admission_lock, app.state.reset_lock:
+                if preview_reset(resolved_config_path) != saved[1]:
+                    raise ResetRefused('Workspace or configuration changed; reload Settings to confirm.')
                 change = app.state.workspace_tasks.begin_change(whole=True)
             # API-only/queued/write/cleanup work closes its captured resources and
             # SQLite connections before the existing filesystem safety operation.
@@ -458,9 +445,6 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
             with admission_lock, app.state.reset_lock:
                 if preview_reset(resolved_config_path) != saved[1]:
                     raise ResetRefused('Workspace or configuration changed while work settled.')
-                owner = app.state.browser_task_lock.acquire('workspace-reset', control=control)
-                if owner is None:
-                    raise ResetRefused('Browser cleanup did not settle; Reset refused.')
                 result = execute_reset(resolved_config_path, saved[1])
                 message, status = result.message, 200 if result.success else 409
                 if result.success or result.workspace_invalidated:
@@ -468,17 +452,12 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
         except (ResetRefused, LibraryError, ValueError, RuntimeError, OSError) as error:
             message = str(error)
         finally:
-            if owner is not None:
-                app.state.browser_task_lock.release(owner)
-            if control is not None:
-                app.state.browser_task_lock.release_control(control)
-            try:
-                if change is not None:
-                    with admission_lock:
-                        app.state.workspace_tasks.finish_change(change)
-            finally:
-                if slot:
-                    run_slot.release()
+            if change is not None:
+                with admission_lock:
+                    app.state.workspace_tasks.finish_change(change)
+                    accepted = app.state.workspace_tasks.accepted
+                    if change.drained and accepted is not None and accepted.config.output_dir == saved[1].workspace.resolve():
+                        app.state.workspace_tasks.initialize()
         return JSONResponse(jsonable_encoder({
             'reset_plan': None, 'reset_token': None, 'reset_error': message,
             'reset_success': status == 200, 'reset_result': result,
@@ -537,13 +516,15 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
         if not journal_key:
             return JSONResponse({'message': 'journal_key is required'}, status_code=400)
         def begin_cover():
+            accept_task_configuration(app)
             with app.state.settings_write_lock:
-                disk = load_settings(resolved_config_path)
-                return app.state.journal_cover_search.start(disk.journal_path, disk.draft.journals,
-                                                            journal_key, config_path=resolved_config_path)
+                inputs = app.state.workspace_tasks.capture_inputs(credentials=False)
+                config = inputs.config
+                return app.state.journal_cover_search.start(config.venue_whitelist, config.journals,
+                    journal_key, config_path=resolved_config_path, inputs=inputs)
         try:
             return JSONResponse(await run_in_threadpool(begin_cover))
-        except (ValueError, OSError) as error:
+        except (ValueError, OSError, RuntimeError, LibraryError) as error:
             return JSONResponse({'message': str(error)}, status_code=409)
 
     @app.post("/settings/covers/search/cancel")
@@ -653,18 +634,18 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
                 current = _read_snapshot(resolved_config_path, source=SettingsIssueSource.MONITOR_CONFIG)
                 if current.issue or current.revision != draft.monitor_revision:
                     raise ContentChangedError("Monitor configuration changed; Preview again")
-            def commit_scope():
-                from allfold.web.settings_guard import settings_input_active
-                with app.state.settings_write_lock:
-                    if settings_input_active(app):
-                        raise ContentChangedError('Active task owns the saved configuration; Import is pending')
-                    confirm_research_scope(plan, before_write=verify_monitor_before_write)
-            await run_in_threadpool(commit_scope)
+            def verify_import():
+                verify_monitor_before_write()
+                from allfold.persistence.user_state import read_user_state
+                if read_user_state(resolved_config_path).revision != plan.revision:
+                    raise ContentChangedError('Journal scope changed; Preview again')
+            await run_in_threadpool(commit_user_state, app, services=plan.proposed.access_services,
+                preflight=verify_import, write=lambda: confirm_research_scope(plan, before_write=verify_monitor_before_write))
             scope_previews.pop(proof, None)
             saved = load_settings(resolved_config_path)
             return markdown_reply(request, settings_form_from_draft(saved.draft),
                 message="Research Scope added to saved User Data.", saved=True)
-        except (ConfigurationError, ContentChangedError, CompareReadError, OSError, UnicodeError, ValueError) as error:
+        except (ConfigurationError, ContentChangedError, CompareReadError, OSError, UnicodeError, ValueError, RuntimeError, LibraryError) as error:
             return markdown_reply(request, values, message=f"Import not written: {error}", issues=issues)
 
     @app.post("/settings/export", response_class=JSONResponse)
@@ -696,10 +677,15 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
             return markdown_reply(request, values,
                 message="Reload discards unsaved Journals, Groups, Mapping, Monitor, Institution and workflow edits. Confirm explicitly.",
                 reload_guard=True)
-        saved = load_settings(resolved_config_path)
-        response = markdown_reply(request, settings_form_from_draft(saved.draft),
-            message="Reloaded saved User Data and monitor configuration. Prior unsaved edits discarded.", issues=saved.issues, saved=True)
-        return response
+        try:
+            warnings = await run_in_threadpool(accept_task_configuration, app, require_readable_credentials=True)
+            saved = load_settings(resolved_config_path)
+            return markdown_reply(request, settings_form_from_draft(saved.draft),
+                message=" ".join(("Reloaded saved User Data and monitor configuration. Prior unsaved edits discarded.",
+                    *(warnings or ()))),
+                issues=saved.issues, saved=True)
+        except (ValueError, RuntimeError, OSError, LibraryError) as error:
+            return markdown_reply(request, values, message=f"Reload blocked: {error}", issues=issues)
 
     @app.post("/settings/save", response_class=JSONResponse)
     async def save_settings_route(request: Request) -> JSONResponse:
@@ -714,123 +700,106 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
         return await run_in_threadpool(save_submitted_settings, request, form)
 
     def save_submitted_settings(request, form):
-        from allfold.web.settings_guard import settle_settings_effects
-        effects = {}
         try:
-            return save_submitted_settings_locked(request, form, effects)
-        except (ValueError, RuntimeError, OSError) as error:
+            return respond_to_save(request, form)
+        except (ValueError, RuntimeError, OSError, LibraryError) as error:
             return settings_error(str(error), 409)
-        finally:
-            settle_settings_effects(app, effects)
 
-    def save_submitted_settings_locked(request, form, effects):
-        from allfold.web.settings_guard import settings_write_context
-        with app.state.settings_write_lock:
-            values = settings_form_from_submission(form)
-            draft, form_issues = settings_draft_from_form(values)
-            if draft is None:
-                return settings_response(request,
-                    _settings_result_context(
-                        csrf_token=csrf_token,
-                        form_values=values,
-                        issues=form_issues,
-                        message="Settings were not saved.",
-                    ),
-                )
-
-            disk = load_settings(config_path)
-            blocked, invalidation = settings_write_context(app, disk.draft, draft)
-            if blocked:
-                return JSONResponse({"saved": False, "outcome": "TASK_ACTIVE", "message": "Pending: affected work is still active or cleaning up; the draft is retained."})
-            plan = plan_settings_deletions(disk.draft, draft)
-            proof = hmac.new(deletion_key, repr((draft, plan)).encode("utf-8"), hashlib.sha256).hexdigest()
-            approved = (
-                plan.required
-                and str(form.get("confirm_settings_deletions", "")) == "yes"
-                and hmac.compare_digest(str(form.get("settings_deletion_proof", "")), proof)
-            )
-            # 确认仅由本进程签发，精确绑定全部草稿字段、真实删除目标及原始版本。
-            # 不保存草稿副本；变更草稿、服务成员或文件版本都需重新预览。
-            if plan.required and not approved and not disk.issues and (
-                draft.monitor_revision == disk.draft.monitor_revision
-                and draft.journal_revision == disk.draft.journal_revision
-            ) and validate_settings(config_path, draft).outcome is SettingsValidationOutcome.VALID:
-                return settings_response(request,
-                    _settings_result_context(
-                        csrf_token=csrf_token, form_values=values,
-                        deletion_plan=plan, deletion_proof=proof,
-                        message="Review the affected Services and Journals, then confirm this Save.",
-                    ),
-                )
-            approval = SettingsDeletionApproval(
-                draft.monitor_revision, draft.journal_revision,
-                tuple(service.id for service in plan.services),
-            ) if approved else None
-            from allfold.web.settings_guard import prepare_settings_effects, drain_settings_effects, settings_revisions_current
-            if (not disk.issues and settings_revisions_current(disk.draft, draft)
-                    and validate_settings(config_path, draft).outcome is SettingsValidationOutcome.VALID):
-                prepare_settings_effects(app, effects, invalidation, disk.draft, draft)
-        drain_settings_effects(app, effects)
-        with app.state.settings_write_lock:
-            # A non-maintenance save may have yielded to a foreground start;
-            # its captured configuration must remain protected until settlement.
-            if effects.get('change') is None and settings_write_context(app, disk.draft, draft)[0]:
-                return JSONResponse({"saved": False, "outcome": "TASK_ACTIVE", "message": "Pending: affected work is still active or cleaning up; the draft is retained."})
-            result = (
-                save_settings(config_path, draft, deletion_approval=approval)
-                if approval is not None else save_settings(config_path, draft)
-            )
-            from allfold.web.settings_guard import record_settings_effects
-            record_settings_effects(app, effects, invalidation, disk.draft, result.state.draft)
-            if result.outcome is SettingsSaveOutcome.SAVED:
-                response = settings_response(request,
-                    _settings_result_context(
-                        csrf_token=csrf_token,
-                        form_values=settings_form_from_draft(result.state.draft),
-                        issues=result.issues,
-                        validation_result=result.validation,
-                        save_result=result,
-                        disk_state=result.state,
-                        message="Settings saved.",
-                    ), saved=True,
-                )
-                return response
-
-            if result.outcome is SettingsSaveOutcome.PARTIAL_SAVE:
-                # 保留提交时的字段与原始 revision；只读磁盘状态单独报告实际写入。
-                form_values = values
-                message = (
-                    "Settings were partially saved: "
-                    f"journal data written: {'yes' if result.journal_written else 'no'}, "
-                    f"monitor configuration written: {'yes' if result.monitor_written else 'no'}, "
-                    f"PubMed API Key written: {'yes' if result.pubmed_key_written else 'no'}, "
-                    f"OpenAlex API Key written: {'yes' if result.openalex_key_written else 'no'}. "
-                    "Reload and reconcile before another Save."
-                )
-            elif result.outcome is SettingsSaveOutcome.REVISION_CONFLICT:
-                form_values = values
-                message = (
-                    "Settings were not saved because files changed since this "
-                    "editor was opened. Reload and reconcile before retrying."
-                )
-            elif result.outcome is SettingsSaveOutcome.WRITE_FAILED:
-                form_values = values
-                message = "Settings could not be written."
-            else:
-                form_values = values
-                message = "Settings draft is invalid and was not saved."
-
+    def respond_to_save(request, form):
+        values = settings_form_from_submission(form)
+        draft, form_issues = settings_draft_from_form(values)
+        if draft is None:
             return settings_response(request,
                 _settings_result_context(
                     csrf_token=csrf_token,
-                    form_values=form_values,
+                    form_values=values,
+                    issues=form_issues,
+                    message="Settings were not saved.",
+                ),
+            )
+
+        with app.state.settings_write_lock:
+            disk = load_settings(config_path)
+        plan = plan_settings_deletions(disk.draft, draft)
+        proof = hmac.new(deletion_key, repr((draft, plan)).encode("utf-8"), hashlib.sha256).hexdigest()
+        approved = (
+            plan.required
+            and str(form.get("confirm_settings_deletions", "")) == "yes"
+            and hmac.compare_digest(str(form.get("settings_deletion_proof", "")), proof)
+        )
+        # Confirmation binds the exact draft, deletion targets and saved revisions.
+        if (plan.required and not approved and not disk.issues and settings_revisions_current(disk.draft, draft)
+                and validate_settings(config_path, draft).outcome is SettingsValidationOutcome.VALID):
+            return settings_response(request,
+                _settings_result_context(
+                    csrf_token=csrf_token,
+                    form_values=values,
+                    deletion_plan=plan, deletion_proof=proof,
+                    message="Review the affected Services and Journals, then confirm this Save.",
+                ),
+            )
+        approval = SettingsDeletionApproval(
+            draft.monitor_revision, draft.journal_revision,
+            tuple(service.id for service in plan.services),
+        ) if approved else None
+        effects = {}
+        try:
+            prepared = prepare_settings_save(config_path, draft, deletion_approval=approval)
+            try:
+                result = commit_settings_plan(app, effects, draft, prepared)
+            finally:
+                settle_settings_effects(app, effects)
+        except ConfigurationBusy as error:
+            return JSONResponse({"saved": False, "outcome": "TASK_ACTIVE", "message": str(error)})
+        if result.outcome is SettingsSaveOutcome.SAVED:
+            response = settings_response(request,
+                _settings_result_context(
+                    csrf_token=csrf_token,
+                    form_values=settings_form_from_draft(result.state.draft),
                     issues=result.issues,
                     validation_result=result.validation,
                     save_result=result,
                     disk_state=result.state,
-                    message=message,
-                ),
+                    message=" ".join(("Settings saved.", *effects.get("warnings", ()))),
+                ), saved=True,
             )
+            return response
+
+        if result.outcome is SettingsSaveOutcome.PARTIAL_SAVE:
+            # 保留提交时的字段与原始 revision；只读磁盘状态单独报告实际写入。
+            form_values = values
+            message = (
+                "Settings were partially saved: "
+                f"journal data written: {'yes' if result.journal_written else 'no'}, "
+                f"monitor configuration written: {'yes' if result.monitor_written else 'no'}, "
+                f"PubMed API Key written: {'yes' if result.pubmed_key_written else 'no'}, "
+                f"OpenAlex API Key written: {'yes' if result.openalex_key_written else 'no'}. "
+                "Reload and reconcile before another Save."
+            )
+        elif result.outcome is SettingsSaveOutcome.REVISION_CONFLICT:
+            form_values = values
+            message = (
+                "Settings were not saved because files changed since this "
+                "editor was opened. Reload and reconcile before retrying."
+            )
+        elif result.outcome is SettingsSaveOutcome.WRITE_FAILED:
+            form_values = values
+            message = "Settings could not be written."
+        else:
+            form_values = values
+            message = "Settings draft is invalid and was not saved."
+
+        return settings_response(request,
+            _settings_result_context(
+                csrf_token=csrf_token,
+                form_values=form_values,
+                issues=result.issues,
+                validation_result=result.validation,
+                save_result=result,
+                disk_state=result.state,
+                message=" ".join((message, *effects.get("warnings", ()))),
+            ),
+        )
 
     install_settings_api(app, resolved_config_path, csrf_token,
                          workspace_health=_workspace_health_context,

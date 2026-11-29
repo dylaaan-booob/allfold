@@ -21,6 +21,7 @@ handle = registry.admit(
                    and not initial_paper.excluded),
     source_run_id=run_id,
     deadline=absolute_deadline,
+    inputs=captured_inputs,
 )
 ```
 
@@ -29,9 +30,9 @@ retrieval. An old Run must never reread a current placeholder token to authorize
 reconstruction. A placeholder rebuild requires both its original unchanged token
 and explicit rebuild eligibility. A new identity can create a Paper without an
 expected token; a new identity that now matches an existing placeholder cannot
-silently rebuild it. The Run snapshot checks consumed search inputs, cancellation
-and Workspace/database identity. Comments, formatting and unrelated settings do
-not revoke it; the captured search scope remains in use throughout the Run.
+silently rebuild it. Run retains the captured search scope and Service allocation
+through admission. The write boundary checks cancellation and actual Workspace and
+database identity.
 
 Admission stores base metadata, all reliable direct identities (including extra
 values in one namespace), the complete branch plan and queued attempt in one short
@@ -47,16 +48,14 @@ whole collection through actual cleanup and final durable settlement. Foreground
 Run code must not wait for that Future. Failure to submit a worker records an
 explicit failed/cancelled collection while preserving the base Paper.
 
-No Service/credential/native initialization runs inside the admission transaction.
-The host captures a pure in-memory epoch check for each original branch during
-admission. Each branch later captures and verifies external access outside write
-locks; it cannot borrow a new epoch after maintenance. A branch-specific capture
-failure is failed work, never skipped/empty, and does not discard independent
-branches or legal prior increments.
+The admission transaction uses captured inputs and in-memory authorization. Each
+branch later initializes its own resources outside write locks, using the original
+Service and Provider versions. A branch-specific access failure is failed work and
+preserves independent branches and legal prior increments.
 
 ## Complete plans and independent branches
 
-`BranchSpec(name, run=None, skip_reason=None, providers=(), service_id=..., mailto='', dynamic_providers=False)`
+`BranchSpec(name, run=None, skip_reason=None, providers=(), service_id=..., mailto='', dynamic_providers=False, browser=False)`
 uses unique bounded names. An omitted `service_id` inherits the admission's legacy
 Service argument; explicit `None` declares independent API/public work. Declare
 only the Providers a fixed branch actually uses. With `dynamic_providers=True`,
@@ -64,8 +63,9 @@ the necessary branch's supported choices describe discovery capabilities, not a
 fixed authority prerequisite.
 A skipped branch has an explicit applicability reason and no runner. An empty
 plan requires `no_applicable=True`.
-The production necessary branch captures saved `crossref_mailto` for its own
-client scope; it does not borrow a Run client, cache or configuration guard.
+The production necessary branch uses the captured `crossref_mailto` for its own
+client scope. Run-derived plans inherit that input from Run. Retry captures it at
+the independent Retry boundary.
 
 A bounded parent scheduler owns Paper lifetimes. A separate bounded scheduler
 runs leaf branches, so parents waiting for children cannot exhaust the children's
@@ -79,12 +79,13 @@ snapshots, HTTP clients and mutable request caches are not inherited.
 
 Branches use `context.read_paper()`, `context.emit(delta, sequence=...)`,
 `context.provider(name)` and captured `native_payload`/`execute_native`. Necessary
-metadata discovers requests from preceding responses and captures each Provider's
-single retained authority and credential at its first actual use. An unused
-Provider change does not revoke that branch; a used Provider's subwork cannot
-adopt replacement credentials. Provider failure or revocation stays within its
-request group, while independent sources and saved evidence continue. Document
-Service preparation remains independent. These operations retain the original
+metadata discovers requests from preceding responses and opens each credentialed
+request group from the original captured inputs. Revocation targets that group's
+actual client lifetime and leaves independent sources and saved evidence usable.
+Delayed groups still check their original authorization. Public Provider clients
+stay with the branch and keep its independent request cache. A successful final
+Document response releases its Service dependency, so the captured Paper attempt
+can save the detached result. These operations retain the original
 collection token. Each branch has its own exact native workflow/task identity. All native Futures and client closes must actually
 settle before the parent can release Paper occupancy. A Paper native request's
 terminal already follows Main's actual DownloadItem/page cleanup. Paper work does
@@ -123,9 +124,9 @@ returns the saved Paper without registering a new collection intent.
 Reject and whole-Workspace maintenance revoke the complete original Paper task
 and its exact reservation before signalling outside write locks. Service and fixed
 Provider dependencies cancel and drain only matching unfinished branches. Necessary
-API work instead checks each retained Provider epoch when that Provider's subwork
-is next used; a changed Provider fails its request group without cancelling the
-whole branch. Independent sources and completed work continue. A captured late
+API work registers actual Provider subwork for targeted cancellation and settlement.
+A changed Provider fails its request group. Independent sources and completed work
+continue. A captured late
 cancellation cannot target a later owner. Shutdown closes admission and drains parents, leaf branches and actual
 reservations before shared factory closure. No standalone Preprint reservation,
 deferred collection intent or scheduler readiness gate remains.

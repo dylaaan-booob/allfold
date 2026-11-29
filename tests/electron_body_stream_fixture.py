@@ -1,5 +1,6 @@
 """Framed transport through production Bridge, application host and Workspace projection."""
 import asyncio
+from dataclasses import replace
 import json
 from pathlib import Path
 import sys
@@ -10,9 +11,11 @@ from fastapi import WebSocketDisconnect
 from allfold.web.electron_bridge import ElectronBridge
 from allfold.web.app import create_app
 from allfold.application.body_downloads import submit_body_download, BodyResult
+from allfold.application.browser_services import BrowserServiceSnapshot
 from allfold.models import ExternalIds
 from allfold.pdf_rules import PdfTarget, PdfCandidate
 from allfold.persistence.paper_repository import PaperRepository, PaperMetadata
+from allfold.persistence.user_state import load_user_state, compare_write_user_state
 from safety_config_helpers import A, current_mapping_document
 
 
@@ -43,18 +46,14 @@ async def main():
     workspace.mkdir()
     with PaperRepository.create(workspace):
         pass
+    saved = load_user_state(config)
+    service = service.model_copy(update={'access_method': 'manual'})
+    compare_write_user_state(config, replace(saved.state, access_services=(service,)), saved.revision)
     socket = Socket()
     bridge = ElectronBridge('fixture-only', 'fixture')
     application = create_app(config, electron_bridge=bridge, diagnostics_root=root / 'logs')
     receiver = asyncio.create_task(bridge.connect(socket))
     await socket.ready.wait()
-    from dataclasses import replace
-    from allfold.persistence.user_state import load_user_state, compare_write_user_state
-    from allfold.application.browser_services import BrowserServiceSnapshot
-
-    saved = load_user_state(config)
-    service = service.model_copy(update={'access_method': 'manual'})
-    compare_write_user_state(config, replace(saved.state, access_services=(service,)), saved.revision)
     login = application.state.login
     host = application.state.workspace_tasks
     client = httpx.AsyncClient(transport=httpx.ASGITransport(app=application), base_url='http://localhost')
@@ -294,7 +293,8 @@ async def main():
         service = service.model_copy(update={'name': 'EBSCO',
             'access_url': 'https://research.ebsco.com/c/test-profile/search'})
         compare_write_user_state(config, replace(saved.state, access_services=(service,)), saved.revision)
-        login.start(config, manual_service_id=service.id)
+        started = await client.post('/api/login/start', json=dict(csrf_token=state['csrf_token'], service_id=service.id))
+        assert started.status_code == 200, started.text
         await asyncio.to_thread(login.join)
         access = login.snapshot(BrowserServiceSnapshot.read(config))['services'][0]['preparation']
         assert access.status == 'Opened' and access.page_id, access
