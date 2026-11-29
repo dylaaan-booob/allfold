@@ -14,23 +14,23 @@ const archiveDebug=(()=>{
   const canEdit=()=>visual.enabled && editing && editable;
   function finishDrag() {
     if(!dragging)return;
-    const {handle,pointer,id}=dragging;
+    const {handle,pointer,id,owner}=dragging;
     dragging=null;
     stage.classList.remove('debug-dragging');
     if(handle.hasPointerCapture(pointer))handle.releasePointerCapture(pointer);
-    visual.finish([id]);
+    visual.finish([id],owner);
   }
   function bindDrag(handle,parameter,start,move) {
     handle.addEventListener('pointerdown',event=>{
       if(event.button!==0 || !canEdit() || dragging)return;
       event.preventDefault();
-      dragging={handle,pointer:event.pointerId,id:parameter(),...start(event)};
+      dragging={handle,pointer:event.pointerId,id:parameter(),owner:visual.begin(),...start(event)};
       handle.setPointerCapture(event.pointerId);
       stage.classList.add('debug-dragging');
     });
     const isDragging=event=>dragging?.handle===handle && dragging.pointer===event.pointerId;
     handle.addEventListener('pointermove',event=>{
-      if(canEdit() && isDragging(event))move(event,dragging);
+      if(isDragging(event) && (!canEdit() || !move(event,dragging)))finishDrag();
     });
     for(const event of ['pointerup','pointercancel','lostpointercapture'])
       handle.addEventListener(event,event=>{if(isDragging(event))finishDrag();});
@@ -38,13 +38,13 @@ const archiveDebug=(()=>{
   for(const [id,axis] of [['debug-split','x'],['debug-bottom','y']]){
     const handle=$(id);
     const parameter=()=>axis==='y'?'archive.height':view==='journal'?'archive.readerPaneWidth':'archive.paneWidth';
-    const resizeTo=(id,target,phase)=>{
+    const resizeTo=(id,target,phase,owner)=>{
       const max=axis==='x'?Math.max(1,stage.clientWidth-1):maxHeight();
-      visual.update({[id]:clamp(target,1,max)},phase);
+      return visual.update({[id]:clamp(target,1,max)},phase,owner);
     };
     bindDrag(handle,parameter,()=>({}),(event,drag)=>{
       const box=stage.getBoundingClientRect();
-      resizeTo(drag.id,Math.round(axis==='x'?box.right-event.clientX:event.clientY-box.top),'input');
+      return resizeTo(drag.id,Math.round(axis==='x'?box.right-event.clientX:event.clientY-box.top),'input',drag.owner);
     });
     handle.addEventListener('keydown',event=>{
       if(!canEdit() || (axis==='y' && view==='journal'))return;
@@ -58,17 +58,17 @@ const archiveDebug=(()=>{
   for(const handle of document.querySelectorAll('.archive-widget-handle')){
     const widget=handle.parentElement,id='archive.positions.'+handle.dataset.widget;
     const area=()=>widget.closest('.review-left') || document.querySelector('.collection');
-    function place(x,y,phase) {
+    function place(x,y,phase,owner) {
       const box=area().getBoundingClientRect(),rect=widget.getBoundingClientRect();
       const left=clamp(x,0,Math.max(0,box.width-rect.width)),top=clamp(y,0,Math.max(0,box.height-rect.height));
-      visual.update({[id]:{x:(left+rect.width/2)/Math.max(1,box.width),y:(top+rect.height/2)/Math.max(1,box.height)}},phase);
+      return visual.update({[id]:{x:(left+rect.width/2)/Math.max(1,box.width),y:(top+rect.height/2)/Math.max(1,box.height)}},phase,owner);
     }
     bindDrag(handle,()=>id,event=>{
       const rect=widget.getBoundingClientRect();
       return {dx:event.clientX-rect.left,dy:event.clientY-rect.top};
     },(event,drag)=>{
       const box=area().getBoundingClientRect();
-      place(event.clientX-box.left-drag.dx,event.clientY-box.top-drag.dy,'input');
+      return place(event.clientX-box.left-drag.dx,event.clientY-box.top-drag.dy,'input',drag.owner);
     });
     handle.addEventListener('keydown',event=>{
       if(!canEdit())return;

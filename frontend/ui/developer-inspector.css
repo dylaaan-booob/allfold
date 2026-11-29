@@ -23,14 +23,23 @@
 .inspector-context{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;border-bottom:1px solid var(--rule)}
 #developer-inspector-context{color:var(--muted)}
 #developer-inspector-modes{display:flex;gap:4px}
-.inspector-actions{display:grid;grid-template-columns:auto minmax(0,1fr);gap:5px 10px;border-top:1px solid var(--rule)}
-.inspector-actions>div{grid-column:1/-1;grid-row:2;display:flex;gap:6px;flex-wrap:wrap}
-#developer-inspector-status{text-align:right;overflow-wrap:anywhere}
+.inspector-actions{display:flex;flex-direction:column;gap:5px;border-top:1px solid var(--rule)}
+.inspector-actions>div{display:flex;gap:5px;flex-wrap:wrap}
+#developer-inspector-status,#developer-inspector-feedback{overflow-wrap:anywhere}
+#developer-inspector-feedback{margin:0}
+#developer-inspector-feedback:empty{display:none}
+#developer-inspector-import-confirm{background:var(--ink);color:var(--paper);border-color:var(--ink)}
 .inspector-actions button,#developer-inspector-modes button,#developer-inspector-inherit-sidebar{
   min-height:25px;padding:2px 7px;border:1px solid var(--rule);font:11px var(--font);
 }
 #developer-inspector-modes [aria-pressed=true]{background:var(--ink);color:var(--paper);border-color:var(--ink)}
 #developer-inspector-groups{min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;padding:0 12px}
+#developer-inspector-groups:has(#developer-inspector-import-preview:not([hidden]))>details{display:none}
+#developer-inspector-import-preview{padding:10px 0;overflow-wrap:anywhere}
+#developer-inspector-import-preview h3{margin:0;font:600 13px/1.5 var(--font)}
+#developer-inspector-import-preview p,#developer-inspector-import-preview dl{margin:6px 0 0}
+#developer-inspector-import-preview dt{font-weight:600;margin-top:6px}
+#developer-inspector-import-preview dd{margin:0;font-family:monospace}
 #developer-inspector details+details{border-top:1px solid var(--rule)}
 #developer-inspector summary{cursor:pointer;padding:8px 0;font-weight:600}
 .inspector-field{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 8px;align-items:center;min-height:28px;padding:2px 0}
