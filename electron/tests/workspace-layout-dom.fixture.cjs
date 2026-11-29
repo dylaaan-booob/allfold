@@ -569,6 +569,21 @@ async function verifyInspectionReplay() {
     return row.dataset.paperId;
   });
   await ready(replayReady);
+  await clickInspector('edit');
+  await ready("document.querySelector('#developer-inspector-component option[value=readerPane]')");
+  await selectComponent('readerPane');
+  await highlightMatches('#journal-view .review-right');
+  const readerOverflow="((reader)=>reader.scrollHeight-reader.clientHeight)(document.getElementById('paper-detail'))";
+  const closedOverflow=await js(readerOverflow);
+  assert.ok(closedOverflow>0,'Fixture Reader did not overflow');
+  const reportsReaderOverflow=amount=>`${measurement('componentOverflow')}.includes('Scroll y '+(${amount})+' px')`;
+  await ready(reportsReaderOverflow(closedOverflow));
+  const toggleMetadata=()=>js("document.querySelector('#paper-metadata-details > summary').click()");
+  await toggleMetadata();
+  await ready(`${readerOverflow}>${closedOverflow} && ${reportsReaderOverflow(readerOverflow)}`);
+  await toggleMetadata();
+  await ready(`${readerOverflow}===${closedOverflow} && ${reportsReaderOverflow(closedOverflow)}`);
+  await clickInspector('preview');
   console.log('INSPECTION REPLAY DOM · scroll directory');
   const context=await check(()=>{
     const $=id=>document.getElementById(id),canvas=$('archive'),reader=$('paper-detail');
@@ -603,23 +618,26 @@ async function verifyInspectionReplay() {
   console.log('INSPECTION REPLAY DOM · play both directions');
   const reads=()=>apiRequests.filter(route=>route.startsWith('/api/papers') || route.startsWith('/api/ui-next/papers') || route==='/api/ui-next/workspace');
   const mutations=apiMutations.slice(),paperReads=reads();
-  async function play(expectedShift){
+  async function play(expectedLift,expectedDuration,expectedShift){
     const result=await check(async()=>{
       const $=id=>document.getElementById(id),stage=$('selected-view'),panel=$('journal-view');
       const start=$('developer-inspector-replay'),stop=$('developer-inspector-stop-replay');
       const reader=$('paper-detail'),file=document.querySelector('.file-panel');
       const moving=()=>stage.classList.contains('inspection-replaying');
       const frame=()=>new Promise(requestAnimationFrame);
-      const signatures=new Set(),shifts=[];
+      const signatures=new Set(),timings=new Set(),shifts=[];
       reader.focus({preventScroll:true});start.click();
       if(!moving() || stop.disabled || stop.hidden || !panel.inert || !$('archive').inert)
         throw Error('Replay did not expose Stop and suspend the Archive scene interaction');
       if(['undo','redo','import','defaults','revert'].some(id=>!$('developer-inspector-'+id).disabled))
         throw Error('Replay left a visual edit action enabled');
+      const recordTiming=()=>timings.add(JSON.stringify([inspectionReplay.liftEndMs,inspectionReplay.duration]));
+      recordTiming();
       let shelf=false,turningOut=false,turningIn=false;
       for(let i=0;i<360 && moving();i++){
         await frame();
         if(!moving())break;
+        recordTiming();
         const opacity=Number(getComputedStyle(reader).opacity);
         if(opacity<.02 && Number(getComputedStyle(file).opacity)>.8)shelf=true;
         if(opacity>.08 && opacity<.92){
@@ -635,8 +653,9 @@ async function verifyInspectionReplay() {
       for(let i=0;i<4;i++)await frame();
       if(Number(getComputedStyle(reader).opacity)!==1 || new DOMMatrixReadOnly(getComputedStyle(reader).transform).m41!==0)
         throw Error('Completed replay did not restore the stable Reader presentation');
-      return {shifts,readerHasFocus:document.activeElement===reader};
+      return {timings:[...timings].map(value=>JSON.parse(value)),shifts,readerHasFocus:document.activeElement===reader};
     });
+    assert.deepEqual(result.timings,[[expectedLift,expectedDuration/1000]],'Replay used stale or changing lift/total timing');
     assert.ok(result.shifts.every(shift=>Math.abs(shift-expectedShift)<.1),`Replay drifted from its ${expectedShift} CSS px panel shift`);
     assert.ok(result.readerHasFocus,'Replay lost the previously focused Reader');
   }
@@ -650,7 +669,7 @@ async function verifyInspectionReplay() {
       document.querySelector('.paper-list:not([hidden])')!==before.paperList)
       throw Error('Replay displaced the Reader, Paper or Journal directory');
   }
-  await play(12);
+  await play(180,600,12);
   await check(preservedReading);
   assert.deepEqual(await js(visualObservation),initial,'Replay changed the snapshot, preference, export, dirty or history');
   await check(()=>{
@@ -661,7 +680,7 @@ async function verifyInspectionReplay() {
   });
   const tuned=await js(visualObservation);
   assert.deepEqual(tuned.file.overrides,{'archive.liftEndMs':240,'archive.totalDurationMs':840,'archive.panelShift':60});
-  await play(60);
+  await play(240,840,60);
   await check(preservedReading);
   assert.deepEqual(await js(visualObservation),tuned,'Repeated replay or its frames entered visual history');
   await capture('inspector-replay-ready');
@@ -1415,6 +1434,8 @@ app.whenReady().then(async()=>{
     await ready(`document.getElementById('developer-inspector-highlight').hidden && ${measurement('sidebarMode')}==='closed'`);
     assert.equal(await js("Array.from(document.getElementById('developer-inspector-component').options).some(option=>option.value==='sidebar')"),false,'Closed Sidebar remained selectable');
     await js("document.querySelector('#kept-view [data-sidebar-view=info]').click()");
+    await selectComponent('flyout');
+    await ready(`document.getElementById('developer-inspector-highlight').hidden && /px available$/.test(${measurement('flyoutWidth')})`);
     await js("document.getElementById('array-index-toggle').click()");
     await highlightMatches('#array-flyout');
     assert.ok(await js("document.getElementById('array-index').scrollHeight>document.getElementById('array-index').clientHeight"),'Fixture Index did not overflow');
@@ -1422,6 +1443,7 @@ app.whenReady().then(async()=>{
     assert.match(await js(measurement('flyoutWidth')),/px shown$/);
     await js("document.querySelector('#array-flyout [data-flyout-close]').click()");
     await ready(`document.getElementById('developer-inspector-highlight').hidden && /px available$/.test(${measurement('flyoutWidth')})`);
+    assert.equal(await js("document.getElementById('developer-inspector-component').value"),'flyout','Closing the Flyout cleared its observation selection');
     await clickInspector('preview');
     await ready("document.getElementById('developer-inspector-highlight').hidden");
     assert.deepEqual(await js(visualObservation),arrayBeforeObservation,'Changing observation mode or Sidebar visibility changed visual state');
@@ -1698,6 +1720,13 @@ app.whenReady().then(async()=>{
       }
     });
     await capture('login-access-small');
+    await clickInspector('edit');
+    await verifyViewportAndContent('#login-main');
+    await selectComponent('toolRail');
+    await highlightMatches('#login-page > .tool-rail');
+    assert.equal(await js(measurement('railWidth')),await js("document.querySelector('#login-page > .tool-rail').getBoundingClientRect().width+' px'"));
+    assert.equal(await js(measurement('flyoutWidth')),'Unavailable','Login reported available width for its hidden Flyout shell');
+    await clickInspector('preview');
 
     await check(async navigate=>{
       const $=id=>document.getElementById(id),assert=(ok,message)=>{if(!ok)throw Error(message);};

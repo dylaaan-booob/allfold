@@ -16,9 +16,10 @@ window.allfoldLayout=(()=>{
   }
   function create({root,workspace,minContentWidth,preview=()=>{},visible=()=>window.workspaceNavigation.current()===workspace}) {
     const flyout=root.querySelector('.navigation-flyout'),sidebar=root.querySelector('.functional-sidebar');
-    const elements={root,flyout,sidebar,rail:root.querySelector('.navigation-rail'),content:root.querySelector('.workspace-content')};
     const resize=root.querySelector('.sidebar-resize');
     const triggers=[...root.querySelectorAll('[data-flyout]')],tools=[...root.querySelectorAll('[data-sidebar-view]')];
+    const elements={root,flyout:triggers.length?flyout:null,sidebar,rail:root.querySelector('.navigation-rail'),
+      toolRail:root.querySelector('.tool-rail'),content:root.querySelector('.workspace-content')};
     const flyoutScroll=new Map();
     let expanded=false,view=tools[0]?.dataset.sidebarView,flyoutKey=null,trigger=null,openTimer=null,closeTimer=null,drag=null,restoringFocus=false,changingPreview=false;
     const shown=()=>!root.closest('[hidden]') && !root.closest('[inert]') && visible();

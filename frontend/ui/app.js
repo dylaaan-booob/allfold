@@ -125,6 +125,7 @@ const paragraphLayout = window.ParagraphLayout?.create($('paper-abstract'), {
 });
 const filePanel = document.querySelector('.file-panel');
 const archiveStage = $('selected-view'), journalView = $('journal-view');
+const collectionControls = archiveStage.querySelector('.collection-bottom');
 const inspectionControls = journalView.querySelector('.review-left');
 const completionSurface = new SurfaceTransition($('empty-inbox'), undefined, inspection.liftEndMs, 180);
 const catalog = new Map(), paperLocations = new Map(), paperRows = new Map();
@@ -1154,7 +1155,7 @@ function openView(paperId = null, source = canvas) {
   $('paper-metadata-details').open=false;
   const journal = selectedJournal();
   cancelRulerDrag(); AR.hoverTick = AR.focusTick = -1; hideTickLabel();
-  document.querySelector('.collection-bottom').inert = true;
+  collectionControls.inert = true;
   state.view = 'journal'; state.pendingPaper = paperId || journal.members.candidates[0]; state.focusSource = source;
 
   inspection.target = 1; inspection.removeAfter = false; inspection.completionPending = false;
@@ -1212,7 +1213,7 @@ function finishReturn() {
   if (inspection.removeAfter) removeFinishedJournal();
   inspection.removeAfter = false;
   state.pendingPaper = null;
-  document.querySelector('.collection-bottom').inert = false;
+  collectionControls.inert = false;
   $('selected-view').classList.remove('inspecting', 'returning-complete');
   applyInspectionTiming();
   if(shelfReallocationPending)applyShelfCapacity();
@@ -1701,8 +1702,12 @@ $('next-paper').addEventListener('click',() => movePaper(1));
 $('reject-paper').addEventListener('click',()=>void paperAction('reject'));
 $('restore-paper').addEventListener('click',()=>void paperAction(currentPaper()?.metadata_present?'restore':'unexclude'));
 $('clear-paper-metadata').addEventListener('click',()=>void paperAction('clear-metadata'));
-$('paper-metadata-details').addEventListener('toggle',()=>{
+paperMetadata.addEventListener('toggle',()=>{
   fillAbstractPlaceholder();
+  if(inboxActive())window.dispatchEvent(new Event('archive-layout-change'));
+});
+collectionControls.addEventListener('transitionend',event=>{
+  if(event.target===collectionControls && event.propertyName==='opacity')window.dispatchEvent(new Event('archive-layout-change'));
 });
 
 $('back').addEventListener('click', back);
@@ -1960,7 +1965,7 @@ function synchronizeReader(previous,priorJournal,orderingChanged) {
     clearInspectionPanel();paragraphLayout?.clear();
     $('journal-view').hidden=true;$('journal-view').inert=true;
     $('selected-view').classList.remove('inspecting','returning-complete');
-    document.querySelector('.collection-bottom').inert=false;
+    collectionControls.inert=false;
     filePanel.inert=false;filePanel.hidden=!shelves.length;
     completionSurface.dispose();
     state.view=shelves.length?'selected':'empty';

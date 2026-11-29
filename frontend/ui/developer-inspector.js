@@ -187,10 +187,12 @@
       Object.assign(values,{stage:size(read(elements.stage)),paneWidth:pane?px(pane.width):'Closed',
         readerPaneWidth:readerPane?px(readerPane.width):'Closed',canvas:size(read(elements.canvas))});
     }else if(elements.root){
-      const rail=read(elements.rail),flyout=read(elements.flyout),sidebar=read(elements.sidebar),geometry=layout.geometry();
-      Object.assign(values,{railWidth:rail && px(rail.width),flyoutWidth:flyout?`${px(flyout.width)} shown`:
-        geometry?`Closed · ${px(geometry.flyoutEffectiveWidth)} available`:'Closed',sidebarEffectiveWidth:sidebar?px(sidebar.width):'Closed',
+      const rail=read(elements.rail)??read(elements.toolRail),flyout=read(elements.flyout);
+      const sidebar=read(elements.sidebar),geometry=layout.geometry();
+      Object.assign(values,{railWidth:rail && px(rail.width),sidebarEffectiveWidth:sidebar?px(sidebar.width):'Closed',
         sidebarMode:geometry?.sidebarMode});
+      if(elements.flyout)values.flyoutWidth=flyout?`${px(flyout.width)} shown`:
+        geometry?`Closed · ${px(geometry.flyoutEffectiveWidth)} available`:'Closed';
     }
     componentPicker.parentElement.hidden=!editingLayout;
     if(editingLayout)Object.assign(values,syncComponentMeasurement(elements,read));
@@ -202,27 +204,28 @@
     observeMeasurements(nodes);
   }
   function syncComponentMeasurement(elements,read){
-    const {root,stage,pane,readerPane,content,rail,flyout,sidebar,widgets}=elements;
-    const components=[['rail','Rail',rail],['flyout','Flyout',flyout],['sidebar','Sidebar',sidebar],['stage','Stage',stage],
+    const {root,stage,pane,readerPane,content,rail,toolRail,flyout,sidebar,widgets}=elements;
+    const components=[['rail','Navigation Rail',rail],['toolRail','Tool Rail',toolRail],['flyout','Flyout when open',flyout],['sidebar','Sidebar',sidebar],['stage','Stage',stage],
       ['content','Content',content],['pane','Pane',pane],['readerPane','Reader pane',readerPane]];
     for(const {name,label} of visual.groups.archivePositions.parameters){
       const widget=widgets?.[name];
       if(widget)components.push([name,label,widget]);
     }
-    const available=components.filter(([, ,node])=>read(node));
-    const options=available.map(([id])=>id).join('|');
+    // Select the Flyout before opening it, so its normal focus dismissal stays intact.
+    const choices=components.filter(([id, ,node])=>id==='flyout'?node:read(node));
+    const options=choices.map(([id])=>id).join('|');
     if(options!==componentOptions){
       componentOptions=options;
-      componentPicker.replaceChildren(new Option('None',''),...available.map(([id,label])=>new Option(label,id)));
+      componentPicker.replaceChildren(new Option('None',''),...choices.map(([id,label])=>new Option(label,id)));
     }
-    if(!available.some(([id])=>id===selectedComponent))selectedComponent='';
-    // Flyouts dismiss during focus and pointer handoff. Observe an opened one while idle.
-    const choice=selectedComponent || (available.some(([id])=>id==='flyout')?'flyout':'');
+    if(!choices.some(([id])=>id===selectedComponent))selectedComponent='';
+    const choice=selectedComponent;
     componentPicker.value=choice;
-    const node=available.find(([id])=>id===choice)?.[2];
-    highlight.hidden=!node;
-    if(!node)return {};
-    const box=read(node),container=read(widgets?.[choice]?content:choice==='stage'?null:root);
+    const node=choices.find(([id])=>id===choice)?.[2];
+    const box=read(node);
+    highlight.hidden=!box;
+    if(!box)return {};
+    const container=read(widgets?.[choice]?content:choice==='stage'?null:root);
     const scrollNode=choice==='sidebar'?sidebar.querySelector('.sidebar-scroll:not([hidden])'):
       choice==='readerPane'?readerPane.querySelector('#paper-detail'):choice==='flyout'?flyout.querySelector('[data-flyout-list]'):null;
     const scroll=read(scrollNode)?scrollNode:node;
