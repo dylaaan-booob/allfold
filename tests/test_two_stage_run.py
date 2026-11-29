@@ -20,6 +20,48 @@ def record(provider, doi, **fields):
         provenance=MetadataSource(provider=provider, record_id=doi, retrieved_at=datetime.now(timezone.utc)), **fields)
 
 
+def test_wos_reports_settled_failure_while_api_discovery_is_active(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from allfold.progress import ActivityKind, ActivityUpdate, ProgressEvent
+    from test_integrated_run import client_for
+
+    path, _ = config(tmp_path)
+    path.write_text(path.read_text() + 'enabled_providers: [wos,pubmed]\n')
+    api_started, release_api, wos_settled = Event(), Event(), Event()
+    native_activity = []
+
+    def rows():
+        api_started.set()
+        assert release_api.wait(3)
+        return ()
+
+    def wos(_snapshot, *, progress_callback, **kwargs):
+        progress_callback(ProgressEvent(activity=ActivityUpdate(kind=ActivityKind.WAITING,
+            operation='wos', source='wos', label='WoS Query', detail='Complete login or verification')))
+        assert api_started.wait(3)
+        raise ValueError('WoS verification failed')
+
+    def progress(event):
+        activity = event.activity
+        if activity and activity.source == 'wos':
+            native_activity.append(activity)
+            if activity.label == 'WoS journal discovery: failed':
+                wos_settled.set()
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        running = pool.submit(run_integrated, path, wos_stage=wos,
+            client_factory=client_for(rows), progress_callback=progress)
+        try:
+            assert wos_settled.wait(2)
+            assert not running.done()
+            first, last = native_activity
+            assert first.kind is ActivityKind.WAITING
+            assert last.kind is ActivityKind.WORKING and last.detail is None
+        finally:
+            release_api.set()
+        assert running.result(timeout=3).facts.details['discovery_status'] == 'partial'
+
+
 @pytest.mark.parametrize('outcome', ['complete', 'empty', 'partial', 'exception'])
 def test_finished_http_sources_report_outcome_while_wos_waits(tmp_path, outcome):
     from concurrent.futures import ThreadPoolExecutor
@@ -167,7 +209,7 @@ def test_selected_native_disconnect_revokes_http_but_waits_native_settlement(tmp
         pending=Future()
         def execute(self,action,data,progress=None,**kwargs):
             if action == 'release_workflow_pages':
-                done = Future(); done.set_result({'ok': True}); return done
+                done = Future(); done.set_result({'released': True}); return done
             assert action=='wos_query'
             self.progress=progress
             query_started.set()
@@ -233,7 +275,7 @@ def test_work_guard_settles_native_before_parent_cancel_or_authority_error(tmp_p
         pending = Future()
         def execute(self, action, data, progress=None, **kwargs):
             if action == 'release_workflow_pages':
-                done = Future(); done.set_result({'ok': True}); return done
+                done = Future(); done.set_result({'released': True}); return done
             assert action == 'wos_query'
             query_started.set()
             return self.pending

@@ -48,7 +48,7 @@ def test_native_stage_reuses_parent_slot_and_retains_first_batch_after_later_fai
             calls.append(action)
             assert data['task_id'] == data['workflow_id'] == 'parent-run'
             future = Future()
-            if action == 'release_workflow_pages': value = {'ok': True}
+            if action == 'release_workflow_pages': value = {'released': True}
             elif action == 'wos_query': value = dict(page_id=71,total=3 if invalid_batch=='duplicate_ut' else 2,batch_limit=2 if invalid_batch=='duplicate_ut' else 1)
             elif data['first'] == 1:
                 rows=[record(doi='10.5555/safe',ut='WOS:1')]
@@ -265,7 +265,7 @@ def test_unified_wos_quarantines_conflicting_ut_before_creation(tmp_path,existin
         def execute(self, action, data, progress=None, **kwargs):
             future = Future()
             if action == 'release_workflow_pages':
-                value = {'ok': True}
+                value = {'released': True}
             elif action == 'wos_query':
                 value = dict(page_id=71,total=3,batch_limit=1 if split_batches else 500)
             else:

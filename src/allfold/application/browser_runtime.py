@@ -140,6 +140,9 @@ class BrowserGateway(Protocol):
     @property
     def connected(self) -> bool: ...
 
+    @property
+    def can_settle_resources(self) -> bool: ...
+
     def execute(self, action: str, data: dict,
                 progress: Callable | None = None, *,
                 verify_recovery: Callable[[], None] | None = None) -> Future[dict]: ...

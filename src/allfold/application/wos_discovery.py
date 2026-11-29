@@ -7,7 +7,7 @@ import tempfile
 import threading
 from pathlib import Path
 
-from allfold.application.browser_runtime import ElectronDisconnected
+from allfold.application.browser_runtime import BrowserGateway, ElectronDisconnected
 from allfold.application.carsi_entry import service_entry
 from allfold.application.integrated_run import IntegratedDiscovery
 from allfold.application.run_commit import RunWorkspaceSnapshot, commit_run_workspace
@@ -29,7 +29,7 @@ from allfold.recovery_diagnostics import merge_recovery, normalize_recovery_acti
 
 
 class WoSDiscoveryStage:
-    def __init__(self, login, *, bridge, browser_lock):
+    def __init__(self, login, *, bridge: BrowserGateway, browser_lock):
         self.login = login
         self.bridge = bridge
         self.browser_lock = browser_lock
@@ -262,6 +262,8 @@ class WoSDiscoveryStage:
 
     def _electron_progress(self, task, value):
         with self._lock:
+            if self._active is not task:
+                return
             self.check_dispatch_authority(task['cancelled'])
             if task['cancelled'].is_set():
                 return
@@ -309,14 +311,13 @@ class WoSDiscoveryStage:
                 task['cancelled'].set()
             else:
                 try:
-                    released = self.bridge.execute('release_workflow_pages', {
+                    self.bridge.execute('release_workflow_pages', {
                         'workflow_id': task['id'], 'task_id': task['id'],
                     }).result()
-                    if released.get('ok') is False:
-                        raise ValueError('Native workflow release failed')
                 except ElectronDisconnected:
                     task['cancelled'].set()
                 except Exception:
+                    task['cancelled'].set()
                     task['issues'].append('WoS page cleanup could not be confirmed')
 
     def _export_batches(self, task, page, total, limit, records_callback):

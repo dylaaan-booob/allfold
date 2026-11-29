@@ -192,14 +192,14 @@ class RunCoordinator:
             stage.cancel(task_id)
         return True
 
-    def cancel_browser_run(self) -> threading.Thread | None:
-        """Capture the current Browser-dependent Run for temporary Session maintenance."""
+    def prepare_browser_reset(self) -> tuple[str, threading.Thread] | None:
+        """Latch cancellation before the reset reservation can obstruct the native stage."""
         with self._lock:
             if self._status is not CoordinatorStatus.RUNNING or not self._uses_browser:
                 return None
-            task_id, worker = self._task_id, self._worker
-        self.cancel(task_id)
-        return worker
+            assert self._task_id is not None and self._worker is not None
+            self._cancel_event.set()
+            return self._task_id, self._worker
 
     def shutdown(self):
         with self._lock:

@@ -309,6 +309,7 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
         if not _csrf_valid(body.csrf_token, csrf_token):
             return settings_error("Invalid or missing CSRF token.", 403)
         control = change = None
+        run = app.state.run_coordinator
         try:
             with admission_lock:
                 if not electron_bridge.connected:
@@ -317,13 +318,16 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
                 if control is None:
                     raise ValueError('Another Browser control is active')
                 change = app.state.workspace_tasks.begin_change(browser=True)
+                browser_run = run.prepare_browser_reset()
+            if browser_run is not None:
+                task_id, worker = browser_run
+                run.cancel(task_id)
             app.state.login.shutdown()
-            browser_run = app.state.run_coordinator.cancel_browser_run()
             app.state.journal_cover_search.shutdown()
             app.state.workspace_tasks.drain_change(change)
             app.state.login.join()
             if browser_run is not None:
-                browser_run.join()
+                worker.join()
             app.state.journal_cover_search.join()
             result = electron_bridge.execute('browser_session_reset', {}).result()
             if result.get('ok') is not True:

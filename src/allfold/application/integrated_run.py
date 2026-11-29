@@ -305,11 +305,18 @@ def run_integrated(config_path, *, loaded_config=None, workspace_snapshot=None, 
                 result = wos_stage(snapshot,cancel_event=cancel,workflow_id=workflow_id,
                     progress_callback=progress_callback,records_callback=work.submit)
                 work.submit(result.records)
-                return result
             except Exception as error:
                 source=SourceScope('journal','Web of Science')
-                return IntegratedDiscovery((),(DiscoveryResult('wos',source,'cancelled' if cancel.is_set() else 'failed',
-                    limitations=(str(error),)),),'cancelled' if cancel.is_set() else 'failed')
+                status = 'cancelled' if cancel.is_set() else 'failed'
+                result = IntegratedDiscovery((), (DiscoveryResult('wos', source, status,
+                    limitations=(str(error),)),), status)
+            if progress_callback:
+                count = len(result.records)
+                status = 'cancelled' if cancel.is_set() else result.status
+                progress_callback(ProgressEvent(activity=ActivityUpdate(kind=ActivityKind.WORKING,
+                    operation='wos', source='wos', label=f'WoS journal discovery: {status}',
+                    current=count, total=count, unit='work')))
+            return result
         with ThreadPoolExecutor(max_workers=3,thread_name_prefix='integrated-run') as pool:
             locating = pool.submit(work.run)
             browser_future = pool.submit(native) if 'wos' in config.enabled_providers else None

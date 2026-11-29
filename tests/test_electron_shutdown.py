@@ -228,3 +228,46 @@ def test_browser_session_reset_allows_active_api_only_run_to_finish(tmp_path, mo
             release.set()
         app.state.run_coordinator.join()
         assert app.state.run_coordinator.snapshot().result.outcome.value == 'COMPLETED'
+
+
+def test_browser_session_reset_cancels_run_before_wos_admission_resumes(tmp_path, monkeypatch):
+    class Bridge(OfflineBridge):
+        connected = True
+
+        def execute(self, action, data, progress=None, *, verify_recovery=None):
+            assert action == 'browser_session_reset'
+            result = Future()
+            result.set_result({'ok': True})
+            return result
+
+    config = wos_run_config(tmp_path)
+    app = create_app(config, electron_bridge=Bridge(), diagnostics_root=tmp_path / 'logs')
+    stage_entered, resume_stage = threading.Event(), threading.Event()
+    run = app.state.run_coordinator
+    prepared = PreparedWoS()
+    shutdown_login = app.state.login.shutdown
+
+    def pause_before_browser_admission(saved, service_id):
+        stage_entered.set()
+        assert resume_stage.wait(3)
+        return prepared.prepared_authority(saved, service_id)
+
+    def drain_login():
+        resume_stage.set()
+        run.join()
+        shutdown_login()
+
+    monkeypatch.setattr(app.state.login, 'prepared_authority', pause_before_browser_admission)
+    monkeypatch.setattr(app.state.login, 'shutdown', drain_login)
+    monkeypatch.setattr('allfold.application.coordinators.run_coordinator.run_integrated',
+        lambda path, **kwargs: run_integrated(path, lookup_factory=EmptyLookup, **kwargs))
+    with TestClient(app, base_url='http://localhost') as client:
+        csrf = {'csrf_token': app.state.csrf_token}
+        assert client.post('/api/ui-next/run', json=csrf).status_code == 200
+        try:
+            assert stage_entered.wait(3)
+            reset = client.post('/api/browser/session/reset', json={**csrf, 'confirmation': 'reset'})
+            assert reset.status_code == 200
+            assert run.snapshot().result.outcome.value == 'CANCELLED'
+        finally:
+            resume_stage.set()

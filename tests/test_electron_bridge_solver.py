@@ -67,7 +67,8 @@ def test_paper_terminal_delivery_does_not_repeat_blocking_native_diagnostics():
             release.set()
 
 
-def test_normal_shutdown_keeps_captured_resource_cleanup_transport_open():
+@pytest.mark.parametrize('released', [True, False])
+def test_normal_shutdown_keeps_captured_resource_cleanup_transport_open(released):
     from allfold.application.browser_runtime import ElectronDisconnected
     bridge = ElectronBridge('secret', 'testserver')
     with TestClient(application(bridge)) as client, client.websocket_connect('/ws') as socket:
@@ -83,8 +84,28 @@ def test_normal_shutdown_keeps_captured_resource_cleanup_transport_open():
         assert request['action'] == 'release_workflow_pages'
         assert not cleanup.done()
         socket.send_json({'type': 'result', 'id': request['id'], 'action': request['action'],
-                          'data': {'released': True}})
-        assert cleanup.result(2) == {'released': True}
+                          'data': {'released': released}})
+        assert cleanup.result(2) == {'released': released}
+
+
+def test_failed_wos_page_release_stays_pending_until_disconnected_native_drain():
+    from allfold.application.browser_runtime import ElectronDisconnected
+    disconnected = threading.Event()
+    bridge = ElectronBridge('secret', 'testserver')
+    bridge.solver_drained = disconnected.set
+
+    with TestClient(application(bridge)) as client, client.websocket_connect('/ws') as socket:
+        socket.send_json({'token': 'secret'})
+        assert socket.receive_json()['type'] == 'ready'
+        cleanup = bridge.execute('release_workflow_pages', {'workflow_id': 'parent', 'task_id': 'parent'})
+        request = socket.receive_json()
+        socket.send_json({'type': 'result', 'id': request['id'], 'action': request['action'],
+                          'data': {'ok': False, 'diagnostic': {'stage': 'navigation', 'code': 'document_changed'}}})
+        assert disconnected.wait(2)
+        assert not cleanup.done()
+        bridge.native_drained()
+        with pytest.raises(ElectronDisconnected):
+            cleanup.result(2)
 
 
 def test_user_tab_solver_is_independent_and_cancel_waits_for_actual_cleanup(monkeypatch):

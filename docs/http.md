@@ -230,8 +230,9 @@ attempt authority and drains those captured tasks outside configuration locks
 before revalidating and saving; unrelated tasks continue. Saved access edits close affected native targets under scoped admission. The
 HTTP worker awaits cleanup outside configuration and SQLite locks.
 Authenticated `access_pages_closed` notifications retire exact Page handles.
-`release_workflow_pages` releases only the captured WoS workflow's results loan
-before Python releases its owner.
+`release_workflow_pages` confirms release of the captured WoS results loan
+before Python releases its owner. A missing release confirmation uses the
+existing disconnect drain.
 
 ## Browser resource configuration and native maintenance
 
