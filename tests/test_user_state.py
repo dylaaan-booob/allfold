@@ -217,17 +217,19 @@ def test_covers_use_saved_db_journal_identifiers_without_markdown(tmp_path):
 
 
 @pytest.mark.parametrize(("change_state", "expected_outcome"), [
-    (None, "Completed"), ("groups", "Completed"), ("journal_display", "Completed"),
-    ("journal_scope", "Failed"), ("access_services", "Failed"),
+    (None, "empty"), ("groups", "empty"), ("journal_display", "empty"),
+    ("journal_scope", "cancelled"), ("access_services", "cancelled"),
 ])
-def test_wos_uses_independent_sqlite_service_and_detects_changes(tmp_path, change_state, expected_outcome):
+def test_wos_uses_independent_sqlite_service_and_detects_changes(tmp_path, monkeypatch, change_state, expected_outcome):
     import threading
     from allfold.config import AccessService
     from allfold.application.browser_runtime import BrowserTaskLock
     from allfold.application.coordinators.login import ServicePreparation
-    from allfold.application.coordinators.wos_coordinator import WoSCoordinator
+    from allfold.application.coordinators.run_coordinator import RunCoordinator
+    from allfold.application.wos_discovery import WoSDiscoveryStage
     from allfold.persistence.paper_repository import PaperRepository
     from electron_test_helpers import PendingBridge
+    from integrated_run_helpers import run_integrated
 
     class Login:
         def prepared_page(self, saved, service_id):
@@ -238,14 +240,16 @@ def test_wos_uses_independent_sqlite_service_and_detects_changes(tmp_path, chang
 
 
     config, legacy, journal, service = current_mapping_document(tmp_path)
-    config.write_text(config.read_text() + "\ninstitution:\n  name: Fixture University\n")
+    config.write_text(config.read_text() + "\ninstitution:\n  name: Fixture University\nenabled_providers: [wos]\n")
     original = load_user_state(config)
     wos = AccessService.create("Web of Science")
     saved = compare_write_user_state(config, replace(original.state, access_services=(service, wos)), original.revision)
     legacy.unlink()
     bridge = PendingBridge()
     slot, browser_lock = threading.Lock(), BrowserTaskLock()
-    coordinator = WoSCoordinator(config, Login(), slot, bridge=bridge, browser_lock=browser_lock)
+    stage = WoSDiscoveryStage(Login(), bridge=bridge, browser_lock=browser_lock)
+    coordinator = RunCoordinator(config, run_slot=slot, wos_stage=stage)
+    monkeypatch.setattr('allfold.application.coordinators.run_coordinator.run_integrated', run_integrated)
     coordinator.start()
     assert bridge.dispatched.wait(2)
     if change_state:
@@ -259,13 +263,11 @@ def test_wos_uses_independent_sqlite_service_and_detects_changes(tmp_path, chang
         compare_write_user_state(config, replace(saved.state, **changes[change_state]), saved.revision)
     bridge.future.set_result({"page_id": 71, "total": 0, "batch_limit": 100})
     coordinator.join()
-    result = coordinator.state()["snapshot"]["result"]
-    assert result["outcome"] == expected_outcome
-    if expected_outcome == "Failed":
-        assert len(result["issues"]) == 1
-        assert [issue["category"] for issue in result["facts"]["issues"] if issue["severity"] == "error"] == ["retrieval"]
-    else:
-        assert result["issues"] == []
+    result = coordinator.snapshot().result
+    assert result.facts.details['discovery_status'] == expected_outcome
+    if expected_outcome == 'cancelled':
+        assert result.outcome.value == 'CANCELLED'
+        assert any('changed' in issue.message for issue in result.facts.issues)
     assert [action for action, _ in bridge.calls] == ["wos_query", "release_workflow_pages"]
     assert not slot.locked() and browser_lock.owner is None
     with PaperRepository.open(tmp_path / "workspace") as repository:

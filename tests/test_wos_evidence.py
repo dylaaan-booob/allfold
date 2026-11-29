@@ -81,24 +81,20 @@ def test_wos_date_precision_does_not_borrow_formal_year_or_promote_early_access(
 
 
 def test_paper_dates_survive_restart_without_source_snapshot_storage(tmp_path):
-    from allfold.application.wos import persist_wos
     from allfold.persistence.paper_repository import PaperRepository
-    from allfold.persistence.safe_write import workspace_operation_lock
-    from test_wos import record
-    selected = JournalConfig(name='Biometrics', issn='0006-341X')
-    paper = wos.record_paper(record(PD='FEB 2', EA='JAN 2026'), selected)
-    with workspace_operation_lock(tmp_path) as lock:
-        result = persist_wos([paper], lock, check_current=lambda: None, cancelled=lambda: False)
-    with PaperRepository.open(tmp_path) as repository:
+    from test_wos import record, run_exported_records, wos_run_config
+    config = wos_run_config(tmp_path)
+    workspace = tmp_path / 'workspace'
+    result = run_exported_records(config, [record(PD='FEB 2', EA='JAN 2026')])
+    assert result.facts.created_papers == 1
+    with PaperRepository.open(workspace) as repository:
         saved, = repository.list_papers()
         assert saved.metadata.ordinary_dates == ('2026-01', '2026-02-02')
         assert saved.metadata.publication_date == '2026-02-02'
-    later = wos.record_paper(record(TI='Changed title'), selected)
-    with workspace_operation_lock(tmp_path) as lock:
-        repeated = persist_wos([later], lock, check_current=lambda: None, cancelled=lambda: False)
-    with PaperRepository.open(tmp_path) as repository:
+    repeated = run_exported_records(config, [record(TI='Changed title')])
+    with PaperRepository.open(workspace) as repository:
         assert repository.get(saved.id) == saved
-    assert repeated.skipped_existing_papers == 1
+    assert repeated.facts.created_papers == 0 and repeated.facts.existing_papers == 1
 
 
 def test_early_access_only_does_not_become_generic_publication_on_creation():

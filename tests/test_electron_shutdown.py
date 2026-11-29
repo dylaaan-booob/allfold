@@ -1,15 +1,19 @@
 """Normal exit must receive native results before shared admission can settle."""
 import asyncio
-from concurrent.futures import Future
+from concurrent.futures import Future, ThreadPoolExecutor
 import threading
 
 import httpx
 import pytest
+from fastapi.testclient import TestClient
 
+from allfold.application.integrated_run import run_integrated
 from allfold.web.app import create_app
 from allfold.web.electron_server import drain_application
 from electron_test_helpers import OfflineBridge
+from integrated_run_helpers import EmptyLookup
 from safety_config_helpers import current_mapping_document
+from test_wos import PreparedWoS, wos_run_config
 
 
 @pytest.mark.parametrize('lifecycle', ['native_drain', 'lifespan'])
@@ -76,3 +80,151 @@ def test_shutdown_receives_native_result_while_settings_operation_owns_admission
                     await lifespan.__aexit__(None, None, None)
 
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize('operation', ['session_reset', 'shutdown'])
+def test_browser_maintenance_waits_for_run_export_and_page_release(tmp_path, monkeypatch, operation):
+    class Bridge(OfflineBridge):
+        can_settle_resources = True
+
+        def __init__(self):
+            self.calls = []
+            self.cancelled = threading.Event()
+            self.workflow_ids = []
+            self.query_waiting = threading.Event()
+            self.query = Future()
+            self.export_started = threading.Event()
+            self.export = Future()
+            self.cleanup_started = threading.Event()
+            self.cleanup = Future()
+            self.reset_started = threading.Event()
+            self.queries = 0
+
+        @property
+        def connected(self):
+            return not self.closing
+
+        def execute(self, action, data, progress=None, *, verify_recovery=None):
+            self.calls.append((action, data))
+            result = Future()
+            if action == 'wos_query':
+                self.queries += 1
+                if self.queries == 1:
+                    progress({'waiting_for_user': True})
+                    self.query_waiting.set()
+                    return self.query
+                result.set_result(dict(page_id=71, total=0, batch_limit=1))
+            elif action == 'wos_export':
+                self.export_started.set()
+                return self.export
+            elif action == 'release_workflow_pages':
+                self.cleanup_started.set()
+                return self.cleanup
+            else:
+                assert action == 'browser_session_reset'
+                self.reset_started.set()
+                result.set_result({'ok': True})
+            return result
+
+        def cancel_workflow(self, workflow_id):
+            self.workflow_ids.append(workflow_id)
+            self.cancelled.set()
+
+    config = wos_run_config(tmp_path)
+    bridge = Bridge()
+    app = create_app(config, electron_bridge=bridge, diagnostics_root=tmp_path / 'logs')
+    monkeypatch.setattr(app.state.login, 'prepared_authority', PreparedWoS().prepared_authority)
+    monkeypatch.setattr('allfold.application.coordinators.run_coordinator.run_integrated',
+        lambda path, **kwargs: run_integrated(path, lookup_factory=EmptyLookup, **kwargs))
+    run = app.state.run_coordinator
+
+    with TestClient(app, base_url='http://localhost') as client, ThreadPoolExecutor(max_workers=1) as pool:
+        csrf = {'csrf_token': app.state.csrf_token}
+        started = client.post('/api/ui-next/run', json=csrf)
+        assert started.status_code == 200
+        first = started.json()['snapshot']['task_id']
+        try:
+            assert bridge.query_waiting.wait(3)
+            state = client.get('/api/ui-next/run').json()
+            assert state['snapshot']['task_id'] == first and state['snapshot']['waiting_for_user']
+            assert 'Complete login or verification' in state['progress']['announcement_message']
+            bridge.query.set_result(dict(page_id=71, total=1, batch_limit=1))
+            assert bridge.export_started.wait(3)
+            state = client.get('/api/ui-next/run').json()
+            assert not state['snapshot']['waiting_for_user']
+            assert 'Exporting 1–1/1' in state['progress']['announcement_message']
+            if operation == 'shutdown':
+                # New native business dispatch is closed while the socket still
+                # accepts the terminal export and captured page release.
+                bridge.closing = True
+                maintenance = pool.submit(lambda: asyncio.run(drain_application(app)))
+            else:
+                maintenance = pool.submit(client.post, '/api/browser/session/reset',
+                    json={**csrf, 'confirmation': 'reset'})
+            assert bridge.cancelled.wait(3) and bridge.workflow_ids == [first]
+            assert not maintenance.done() and not bridge.reset_started.is_set()
+            assert app.state.run_slot.locked() and app.state.browser_task_lock.owner is not None
+            assert not bridge.cleanup_started.is_set() and not bridge.export.done()
+            bridge.export.set_result({'diagnostic': {'stage': 'wos_download', 'code': 'download_cancelled'}})
+            assert bridge.cleanup_started.wait(3)
+            assert not maintenance.done() and not bridge.reset_started.is_set()
+            assert app.state.run_slot.locked() and app.state.browser_task_lock.owner is not None
+            assert bridge.calls[-1] == ('release_workflow_pages', {'workflow_id': first, 'task_id': first})
+        finally:
+            if not bridge.query.done():
+                bridge.query.set_result({})
+            if not bridge.export.done():
+                bridge.export.set_result({})
+            bridge.cleanup.set_result({'released': True})
+        result = maintenance.result(timeout=5)
+        assert not app.state.run_slot.locked() and app.state.browser_task_lock.owner is None
+        assert run.snapshot().result.outcome.value == 'CANCELLED'
+        history, = app.state.diagnostics.history()['records']
+        assert history['task_id'] == first and history['outcome'] == 'cancelled'
+        if operation == 'session_reset':
+            assert result.status_code == 200 and bridge.calls[-1][0] == 'browser_session_reset'
+            started = client.post('/api/ui-next/run', json=csrf)
+            assert started.status_code == 200 and started.json()['snapshot']['task_id'] != first
+            run.join()
+            assert run.snapshot().result.facts.details['discovery_status'] == 'empty'
+            assert bridge.workflow_ids == [first]
+        else:
+            assert client.post('/api/ui-next/run', json=csrf).status_code == 409
+
+
+def test_browser_session_reset_allows_active_api_only_run_to_finish(tmp_path, monkeypatch):
+    from test_integrated_run import client_for
+
+    class Bridge(OfflineBridge):
+        connected = True
+
+        def execute(self, action, data, progress=None, *, verify_recovery=None):
+            assert action == 'browser_session_reset'
+            result = Future()
+            result.set_result({'ok': True})
+            return result
+
+    config, _, _, _ = current_mapping_document(tmp_path)
+    config.write_text(config.read_text() + '\nenabled_providers: [pubmed]\n')
+    app = create_app(config, electron_bridge=Bridge(), diagnostics_root=tmp_path / 'logs')
+    entered, release = threading.Event(), threading.Event()
+
+    def rows():
+        entered.set()
+        assert release.wait(5)
+        return ()
+
+    monkeypatch.setattr('allfold.application.coordinators.run_coordinator.run_integrated',
+        lambda path, **kwargs: run_integrated(path, client_factory=client_for(rows), lookup_factory=EmptyLookup, **kwargs))
+    with TestClient(app, base_url='http://localhost') as client:
+        csrf = {'csrf_token': app.state.csrf_token}
+        assert client.post('/api/ui-next/run', json=csrf).status_code == 200
+        try:
+            assert entered.wait(3)
+            response = client.post('/api/browser/session/reset', json={**csrf, 'confirmation': 'reset'})
+            assert response.status_code == 200
+            assert app.state.run_slot.locked() and app.state.run_coordinator.snapshot().worker_alive
+        finally:
+            release.set()
+        app.state.run_coordinator.join()
+        assert app.state.run_coordinator.snapshot().result.outcome.value == 'COMPLETED'

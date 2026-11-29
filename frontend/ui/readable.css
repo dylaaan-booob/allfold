@@ -50,7 +50,6 @@ body{font-size:14px}
 .s-layout-options,.s-layout-options>button{height:22px;min-height:22px}
 .s-run-record summary,.s-run-record h4,.s-run-journals>li>span{font-size:12px}
 .s-run-outcome,.s-run-impact,.s-run-metrics,#s-run-expression{font-size:14px}
-.s-run-record h3{font-size:14px}
 .s-diagnostic-name,.s-diagnostic p{font-size:14px}
 .s-diagnostic-summary,.s-reset code{font-size:12px}
 @media(max-width:700px){

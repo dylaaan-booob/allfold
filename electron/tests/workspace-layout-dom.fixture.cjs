@@ -708,8 +708,8 @@ app.whenReady().then(async()=>{
       if(!document.querySelector('[data-provider="pubmed"]') || !document.querySelector('[data-monitor="pubmedKey"]'))throw Error('PubMed provider or optional credential missing');
       if(document.querySelector('[data-discovery-provider="europe_pmc"]'))throw Error('Europe PMC must remain completion-only');
       if(!document.querySelector('[data-discovery-provider="pubmed"]').checked || !document.querySelector('[data-discovery-provider="openalex"]').checked)throw Error('PubMed/OpenAlex Discovery defaults missing');
-      const starts=[...document.querySelectorAll('#s-run [data-run-provider]')].filter(node=>!node.hidden && node.getClientRects().length);
-      if(starts.length!==1 || starts[0].dataset.runProvider!=='integrated')throw Error('Run must expose one unified selected-source action');
+      const starts=[...document.querySelectorAll('#s-run [data-run-start]')].filter(node=>!node.hidden && node.getClientRects().length);
+      if(starts.length!==1)throw Error('Run must expose one unified selected-source action');
       if(document.querySelector('[data-discovery-provider="wos"]').checked)throw Error('WoS must not become enabled automatically');
 
       if($('s-run').getBoundingClientRect().width>600 || $('s-run').querySelector('.workspace-content').clientWidth<360)throw Error('Run content lost available width');
@@ -840,8 +840,8 @@ app.whenReady().then(async()=>{
       if(!document.querySelector('[data-provider="pubmed"]') || !document.querySelector('[data-monitor="pubmedKey"]'))throw Error('PubMed provider or optional credential missing');
       if(document.querySelector('[data-discovery-provider="europe_pmc"]'))throw Error('Europe PMC must remain completion-only');
       if(!document.querySelector('[data-discovery-provider="pubmed"]').checked || !document.querySelector('[data-discovery-provider="openalex"]').checked)throw Error('PubMed/OpenAlex Discovery defaults missing');
-      const starts=[...document.querySelectorAll('#s-run [data-run-provider]')].filter(node=>!node.hidden && node.getClientRects().length);
-      if(starts.length!==1 || starts[0].dataset.runProvider!=='integrated')throw Error('Run must expose one unified selected-source action');
+      const starts=[...document.querySelectorAll('#s-run [data-run-start]')].filter(node=>!node.hidden && node.getClientRects().length);
+      if(starts.length!==1)throw Error('Run must expose one unified selected-source action');
       if(document.querySelector('[data-discovery-provider="wos"]').checked)throw Error('WoS must not become enabled automatically');
 $('s-run-overview-open').click();
       const input=document.querySelector('#s-run [data-monitor="name"]');input.focus();input.value='First autosave';input.dispatchEvent(new Event('input',{bubbles:true}));

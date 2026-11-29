@@ -336,7 +336,7 @@ def test_http_run_hands_off_real_branches_and_next_run_cancel_preserves_them(tmp
     from fastapi.testclient import TestClient
     from allfold.providers.integrated import DiscoveryClient
     from allfold.web.app import create_app
-    from allfold.application.run_state import read_last_run_snapshot, RunProvider
+    from allfold.application.run_state import read_last_run_snapshot
     from allfold.persistence.paper_repository import PaperRepository
     from test_document_metadata import envelope
     from test_pubmed_discovery import article
@@ -430,7 +430,7 @@ def test_http_run_hands_off_real_branches_and_next_run_cancel_preserves_them(tmp
             assert paper['title'] == 'Native causal title'
             assert paper['collection_status'] in {'queued','running'}
             base_id=paper['id']
-            first_snapshot=read_last_run_snapshot(tmp_path/'workspace',RunProvider.INTEGRATED)
+            first_snapshot=read_last_run_snapshot(tmp_path/'workspace')
             if next_provider == 'wos':
                 path.write_text(path.read_text().replace('enabled_providers: [pubmed]','enabled_providers: [wos]'))
             assert client.post('/api/ui-next/run',json={'csrf_token':csrf}).status_code == 200
@@ -445,7 +445,7 @@ def test_http_run_hands_off_real_branches_and_next_run_cancel_preserves_them(tmp
             release_second.set()
             app.state.run_coordinator.join()
             assert client.get('/api/ui-next/run').json()['snapshot']['status'] == 'FINISHED'
-            assert read_last_run_snapshot(tmp_path/'workspace',RunProvider.INTEGRATED) == first_snapshot
+            assert read_last_run_snapshot(tmp_path/'workspace') == first_snapshot
             assert not bridge.future.done()
             release_api.set();bridge.future.set_result(envelope(abstract='Late DOM abstract', dates=[{'value':'2026-10-04','precision':'day'}]))
             registry=app.state.workspace_tasks.current()
@@ -458,7 +458,7 @@ def test_http_run_hands_off_real_branches_and_next_run_cancel_preserves_them(tmp
             late=client.get('/api/ui-next/workspace').json()['subjects'][0]['journals'][0]['papers'][0]
             assert late['id'] == base_id and late['abstract'] == 'METHODS: Study abstract'
             assert {'2026-09-13','2026-10-04'} <= set(late['ordinary_dates'])
-            assert read_last_run_snapshot(tmp_path/'workspace',RunProvider.INTEGRATED) == first_snapshot
+            assert read_last_run_snapshot(tmp_path/'workspace') == first_snapshot
             assert not any(request.url.path.endswith('esummary.fcgi') for request in calls)
             assert sum(request.url.path.endswith('efetch.fcgi') for request in calls) == 1
     finally:

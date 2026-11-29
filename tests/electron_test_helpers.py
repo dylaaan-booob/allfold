@@ -5,6 +5,10 @@ import threading
 class OfflineBridge:
     connected = False
     closing = False
+    @property
+    def can_settle_resources(self):
+        return self.connected
+
     async def connect(self, socket):
         await socket.close(code=1008)
     def execute(self, *args, **kwargs):
@@ -16,7 +20,7 @@ class OfflineBridge:
     def finish_disconnected(self):
         pass
 
-class PendingBridge:
+class PendingBridge(OfflineBridge):
     connected = True
     closing = False
     def __init__(self):

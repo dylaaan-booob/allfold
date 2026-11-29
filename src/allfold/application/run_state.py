@@ -1,11 +1,11 @@
-"""Durable Integrated Run facts and provider-specific snapshot versions."""
+"""Durable Run facts and the latest Run snapshot."""
 
 from __future__ import annotations
 
 import json
 import os
 import stat
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from enum import Enum
 from pathlib import Path
@@ -29,7 +29,6 @@ from allfold.persistence.safe_write import (
 )
 
 INTEGRATED_RUN_SCHEMA_VERSION = 6
-WOS_RUN_SCHEMA_VERSION = 4
 
 
 class RunIdentifierFact(BaseModel):
@@ -81,22 +80,6 @@ def validate_saved_facts(value: object) -> RunFacts:
     return facts
 
 
-class RunProvider(str, Enum):
-    INTEGRATED = "integrated"
-    WOS = "wos"
-
-    @property
-    def label(self) -> str:
-        return "Run" if self is self.INTEGRATED else "Run WoS"
-
-
-def discovery_provider(provider: RunProvider) -> RunProvider:
-    provider = RunProvider(provider)
-    if provider is not RunProvider.INTEGRATED:
-        raise ValueError("Run WoS requires its dedicated coordinator")
-    return provider
-
-
 class RecordedRunOutcome(str, Enum):
     FAILED = "FAILED"
     CANCELLED = "CANCELLED"
@@ -115,10 +98,10 @@ class LastRunReadStatus(str, Enum):
 @dataclass(frozen=True)
 class LastRunSnapshot:
     schema_version: int
-    provider: RunProvider
     resolved_date_range: ResolvedDateRange
     outcome: RecordedRunOutcome
     facts: RunFacts
+    provider: str = field(init=False, default="integrated")
 
 
 @dataclass(frozen=True)
@@ -137,9 +120,8 @@ class LastRunSnapshotWriteError(RuntimeError):
         self.path = path
 
 
-def last_run_snapshot_path(output_dir: Path, provider: RunProvider) -> Path:
-    provider = discovery_provider(provider)
-    return output_dir / METADATA_DIRECTORY_NAME / f"last-{provider.value}-run.json"
+def last_run_snapshot_path(output_dir: Path) -> Path:
+    return output_dir / METADATA_DIRECTORY_NAME / "last-integrated-run.json"
 
 
 def _require_exact_keys(
@@ -171,11 +153,10 @@ def _serialize_snapshot(snapshot: LastRunSnapshot) -> str:
     if not isinstance(snapshot.outcome, RecordedRunOutcome):
         raise ValueError("snapshot outcome is invalid")
 
-    provider = discovery_provider(snapshot.provider)
     validate_saved_facts(snapshot.facts)
     payload = {
         "schema_version": INTEGRATED_RUN_SCHEMA_VERSION,
-        "provider": provider.value,
+        "provider": snapshot.provider,
         "resolved_date_range": {
             "from_date": snapshot.resolved_date_range.from_date.isoformat(),
             "to_date": snapshot.resolved_date_range.to_date.isoformat(),
@@ -198,7 +179,7 @@ def _parse_iso_date(value: object, *, field: str) -> date:
     return parsed
 
 
-def _parse_snapshot(contents: str, provider: RunProvider) -> LastRunSnapshot:
+def _parse_snapshot(contents: str) -> LastRunSnapshot:
     try:
         value = json.loads(contents)
     except json.JSONDecodeError as error:
@@ -213,8 +194,8 @@ def _parse_snapshot(contents: str, provider: RunProvider) -> LastRunSnapshot:
     if type(schema_version) is not int or schema_version != INTEGRATED_RUN_SCHEMA_VERSION:
         raise ValueError(f"unsupported schema_version {schema_version!r}")
 
-    if raw["provider"] != provider.value:
-        raise ValueError("snapshot Provider does not match requested Provider")
+    if raw["provider"] != "integrated":
+        raise ValueError("snapshot Provider must be integrated")
 
     raw_range = _require_exact_keys(
         raw["resolved_date_range"],
@@ -238,14 +219,13 @@ def _parse_snapshot(contents: str, provider: RunProvider) -> LastRunSnapshot:
         schema_version=schema_version,
         resolved_date_range=resolved_date_range,
         outcome=outcome,
-        provider=provider,
         facts=validate_saved_facts(raw["facts"]),
     )
 
 
 def write_last_run_snapshot(output_dir: Path, snapshot: LastRunSnapshot, *,
                             operation_lock: WorkspaceOperationLock | None = None) -> None:
-    path = last_run_snapshot_path(output_dir, snapshot.provider)
+    path = last_run_snapshot_path(output_dir)
     try:
         contents = _serialize_snapshot(snapshot)
         if operation_lock is not None:
@@ -281,9 +261,8 @@ def write_last_run_snapshot(output_dir: Path, snapshot: LastRunSnapshot, *,
         raise LastRunSnapshotWriteError(path, str(error)) from error
 
 
-def read_last_run_snapshot(output_dir: Path, provider: RunProvider) -> LastRunReadResult:
-    provider = discovery_provider(provider)
-    path = last_run_snapshot_path(output_dir, provider)
+def read_last_run_snapshot(output_dir: Path) -> LastRunReadResult:
+    path = last_run_snapshot_path(output_dir)
     try:
         metadata_dir = metadata_directory(output_dir, create=False)
     except OSError as error:
@@ -327,7 +306,7 @@ def read_last_run_snapshot(output_dir: Path, provider: RunProvider) -> LastRunRe
         if isinstance(value, dict) and type(value.get("schema_version")) is int and value["schema_version"] < INTEGRATED_RUN_SCHEMA_VERSION:
             return LastRunReadResult(status=LastRunReadStatus.UNSUPPORTED, path=path,
                                      error="旧版运行记录，请重新运行生成结果。")
-        snapshot = _parse_snapshot(contents, provider)
+        snapshot = _parse_snapshot(contents)
     except (OSError, UnicodeError, ValueError) as error:
         return LastRunReadResult(
             status=LastRunReadStatus.INVALID,

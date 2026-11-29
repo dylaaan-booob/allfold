@@ -3,17 +3,14 @@
 Discover uses the saved Web of Science Access Service and its Core Collection page from Login. The export content is a fixed business selection, not a user
 field editor in Allfold.
 
-Run and standalone WoS retain the query AST, publication months, effective ISSN
-scope and output Workspace captured at admission. Integrated WoS uses the parent's
-original configuration and selected WoS access record. Before later dispatches and
-writes, the existing snapshot checks these consumed inputs, selected Service,
-institution and original prepared binding. A real change refuses later work;
-comments, YAML formatting, log level, page quotas, Journal display names/Groups/Labels
-and unrelated Services or UserState revisions do not revoke captured results.
-Integrated Run additionally checks selected Discovery sources/order, Journal
-Service allocations and the request contact consumed by collection plans.
-Standalone WoS does not consume those API/collection settings. Native page,
-Document, cancellation and Workspace/database identity checks remain in force.
+WoS runs as a native Discovery stage with the parent's workflow identity,
+cancellation signal, Workspace and captured Web of Science Service. Run
+captures the query AST, publication months, ISSN scope, selected Discovery source
+order, Journal Service allocations and collection request contact. Dispatch
+and writes recheck the relevant captured inputs. Native operations also check
+Service, institution, prepared binding, page and Document ownership. Comments,
+YAML formatting, log level, page quotas, Journal display names/Groups/Labels and
+unrelated Services or UserState revisions do not revoke captured results.
 
 The export fields are fixed:
 
@@ -91,11 +88,11 @@ included identifiers/date tags. The original export remains private; tests
 use synthetic controls and records. This DOM observation does not by itself
 prove every later WoS session or product Run succeeds.
 
-In Integrated Run, each fully verified export batch may submit its DOI facts to
-the parent's operation-local Work queue. Submission does no inline HTTP or Paper
-write and does not alter these eight export choices. Count, path or duplicate-UT
-failure prevents that batch callback. Final native conflict quarantine still
-applies to all roots, including batches already submitted for Work lookup.
+Each fully verified export batch may submit its DOI facts to the parent's
+operation-local Work queue. Count, path or duplicate-UT failure prevents that
+batch callback. Final native conflict quarantine applies to all roots, including
+batches already submitted for Work lookup. The parent confirms identities,
+creates or matches Papers and registers collection after Discovery settles.
 
 WF04 keeps the prepared target in the same physical page ledger as other tasks.
 Query transfers/pins the exact results Document for its captured workflow/task

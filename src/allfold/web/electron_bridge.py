@@ -91,6 +91,11 @@ class ElectronBridge:
     def connected(self) -> bool:
         return self._socket is not None and not self.closing
 
+    @property
+    def can_settle_resources(self) -> bool:
+        """The current socket still carries cleanup during orderly shutdown."""
+        return self._socket is not None
+
     async def _send(self, socket: WebSocket, message: dict) -> None:
         async with self._send_lock:
             await socket.send_json(message)

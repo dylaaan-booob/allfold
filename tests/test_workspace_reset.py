@@ -2,7 +2,6 @@
 from __future__ import annotations
 from electron_test_helpers import OfflineBridge
 
-from allfold.application.run_state import RunProvider
 import os
 import subprocess
 import sys
@@ -214,7 +213,7 @@ def reset_data(client):
 
 
 def test_external_lock_remains_exclusive_after_workspace_is_deleted(dedicated):
-    from allfold.application.monitor import run_monitor
+    from allfold.application.integrated_run import run_integrated
     from allfold.application.settings import load_settings, save_settings, SettingsSaveOutcome
     from allfold.persistence.safe_write import ContentChangedError
     from allfold.application.coordinators.run_coordinator import RunCoordinator, StartOutcome
@@ -237,8 +236,8 @@ print(reset.execute_reset(config,plan).success, flush=True)
     try:
         assert child.stdout.readline().strip() == 'TREE_DELETED_LOCK_HELD'
         assert not workspace.exists()
-        with pytest.raises(ContentChangedError): run_monitor(config, provider="integrated")
-        assert RunCoordinator(config).start(RunProvider.INTEGRATED).outcome is StartOutcome.START_FAILED
+        with pytest.raises(ContentChangedError): run_integrated(config)
+        assert RunCoordinator(config).start().outcome is StartOutcome.START_FAILED
         assert save_settings(config, load_settings(config).draft).outcome is SettingsSaveOutcome.WRITE_FAILED
         assert not execute_reset(config, preview_reset(config)).success
         assert not workspace.exists()
@@ -253,7 +252,6 @@ def test_other_process_commit_blocks_reset(dedicated, owner):
     program = """from pathlib import Path
 import sys
 from allfold.persistence.safe_write import workspace_operation_lock
-from allfold.application.monitor import run_monitor
 config=Path(sys.argv[1]); workspace=Path(sys.argv[2])
 if sys.argv[3]=='commit':
  from allfold.application.run_commit import capture_run_workspace, commit_run_workspace

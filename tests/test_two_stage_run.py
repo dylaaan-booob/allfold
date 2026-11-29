@@ -1,6 +1,7 @@
 from dataclasses import replace
 from datetime import datetime, timezone
 from threading import Event, Thread
+from electron_test_helpers import OfflineBridge
 
 import pytest
 
@@ -138,14 +139,13 @@ def test_config_revocation_stops_all_later_helper_dispatch(tmp_path):
 def test_selected_native_disconnect_revokes_http_but_waits_native_settlement(tmp_path):
     import threading
     from concurrent.futures import Future
-    from types import SimpleNamespace
     import httpx
     from safety_config_helpers import current_mapping_document
     from allfold.config import AccessService
     from allfold.persistence.user_state import load_user_state, compare_write_user_state
     from allfold.application.browser_runtime import BrowserTaskLock
     from allfold.application.coordinators.login import ServicePreparation
-    from allfold.application.coordinators.wos_coordinator import WoSCoordinator
+    from allfold.application.wos_discovery import WoSDiscoveryStage
     from allfold.providers.integrated import DiscoveryClient
     from allfold.web.electron_bridge import ElectronDisconnected
     path,_,_,_=current_mapping_document(tmp_path)
@@ -162,7 +162,7 @@ def test_selected_native_disconnect_revokes_http_but_waits_native_settlement(tmp
             return ServicePreparation(status='Opened', page_id=self.prepared_page(saved, service_id))
 
     query_started, disconnected=Event(),Event()
-    class Bridge:
+    class Bridge(OfflineBridge):
         connected=True
         pending=Future()
         def execute(self,action,data,progress=None,**kwargs):
@@ -173,7 +173,7 @@ def test_selected_native_disconnect_revokes_http_but_waits_native_settlement(tmp
             query_started.set()
             return self.pending
     bridge=Bridge();browser=BrowserTaskLock();slot=threading.Lock();slot.acquire()
-    stage=WoSCoordinator(path,Login(),slot,bridge=bridge,browser_lock=browser)
+    stage=WoSDiscoveryStage(Login(),bridge=bridge,browser_lock=browser)
     calls=[]
     def response(request):
         calls.append(request.url.path)
@@ -202,14 +202,13 @@ def test_selected_native_disconnect_revokes_http_but_waits_native_settlement(tmp
 def test_work_guard_settles_native_before_parent_cancel_or_authority_error(tmp_path, monkeypatch, revocation):
     import threading
     from concurrent.futures import Future
-    from types import SimpleNamespace
     import httpx
     from safety_config_helpers import current_mapping_document
     from allfold.config import AccessService
     from allfold.persistence.user_state import load_user_state, compare_write_user_state
     from allfold.application.browser_runtime import BrowserTaskLock
     from allfold.application.coordinators.login import ServicePreparation
-    from allfold.application.coordinators.wos_coordinator import WoSCoordinator
+    from allfold.application.wos_discovery import WoSDiscoveryStage
     from allfold.application.coordinators.run_coordinator import RunCoordinator
     from allfold.providers.integrated import DiscoveryClient
     from allfold.web.electron_bridge import ElectronDisconnected
@@ -229,7 +228,7 @@ def test_work_guard_settles_native_before_parent_cancel_or_authority_error(tmp_p
             return ServicePreparation(status='Opened', page_id=self.prepared_page(saved, service_id))
 
     query_started, revoked, guard_entered = Event(), Event(), Event()
-    class Bridge:
+    class Bridge(OfflineBridge):
         connected = True
         pending = Future()
         def execute(self, action, data, progress=None, **kwargs):
@@ -240,7 +239,7 @@ def test_work_guard_settles_native_before_parent_cancel_or_authority_error(tmp_p
             return self.pending
     bridge, browser, slot = Bridge(), BrowserTaskLock(), threading.Lock()
     store = DiagnosticStore(path, root=tmp_path / 'logs')
-    native = WoSCoordinator(path, Login(), slot, bridge=bridge, browser_lock=browser, diagnostics=store)
+    native = WoSDiscoveryStage(Login(), bridge=bridge, browser_lock=browser)
     authority_checks = []
     check_authority = native.check_dispatch_authority
     def check(cancel):
@@ -274,11 +273,9 @@ def test_work_guard_settles_native_before_parent_cancel_or_authority_error(tmp_p
     def factory(provider, **kwargs):
         return Discovery(provider, transport=httpx.MockTransport(response), interval=0, **kwargs)
     def monitor(config_path, **kwargs):
-        kwargs.pop('provider')
         return run_integrated(config_path, client_factory=factory, lookup_factory=EmptyLookup, **kwargs)
-    monkeypatch.setattr('allfold.application.coordinators.run_coordinator.run_monitor', monitor)
-    coordinator = RunCoordinator(path, run_slot=slot, diagnostics=store)
-    coordinator.wos_stage = native
+    monkeypatch.setattr('allfold.application.coordinators.run_coordinator.run_integrated', monitor)
+    coordinator = RunCoordinator(path, run_slot=slot, diagnostics=store, wos_stage=native)
     coordinator.start()
     try:
         assert guard_entered.wait(3)
@@ -311,7 +308,7 @@ def test_work_guard_settles_native_before_parent_cancel_or_authority_error(tmp_p
 def test_parent_shutdown_keeps_slot_until_run_worker_settles(tmp_path,monkeypatch):
     from allfold.application.coordinators.run_coordinator import RunCoordinator
     from allfold.application.monitor import RunResult,RunOutcome
-    from allfold.application.run_state import RunProvider,RunFacts
+    from allfold.application.run_state import RunFacts
     path,_=config(tmp_path)
     entered,release=Event(),Event()
     events=[]
@@ -320,8 +317,8 @@ def test_parent_shutdown_keeps_slot_until_run_worker_settles(tmp_path,monkeypatc
         assert release.wait(3)
         assert kwargs['cancel_event'].is_set()
         events.append('settled')
-        return RunResult(RunProvider.INTEGRATED,None,(),(),RunOutcome.CANCELLED,RunFacts())
-    monkeypatch.setattr('allfold.application.coordinators.run_coordinator.run_monitor',monitor)
+        return RunResult(None,(),(),RunOutcome.CANCELLED,RunFacts())
+    monkeypatch.setattr('allfold.application.coordinators.run_coordinator.run_integrated',monitor)
     import threading
     slot=threading.Lock();coordinator=RunCoordinator(path,run_slot=slot)
     coordinator.start();assert entered.wait(3)

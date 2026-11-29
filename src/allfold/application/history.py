@@ -12,7 +12,7 @@ def observe(store, method, *args, **kwargs):
         return None
 
 
-def finish_run(store, task_id, result, *, provider=None, diagnostic=None, interrupted=False, recovery=None):
+def finish_run(store, task_id, result, *, diagnostic=None, recovery=None):
     if store is None:
         return
     from allfold.application.run_summary import build_run_result_summary
@@ -22,14 +22,13 @@ def finish_run(store, task_id, result, *, provider=None, diagnostic=None, interr
         print("Allfold diagnostics: Run summary unavailable.", file=sys.stderr)
         return
     if summary is None:
-        observe(store, 'finish', task_id, 'failed', details={'reason':'failed', 'recovery':recovery})
+        observe(store, 'finish', task_id, 'failed', diagnostic=diagnostic,
+                details={'reason':'failed', 'recovery':recovery})
         return
     status = summary['status']
-    outcome = ('interrupted' if interrupted else 'partial' if status in {'incomplete', 'capture_issues'} else
+    outcome = ('partial' if status in {'incomplete', 'capture_issues'} else
         status if status in {'failed', 'cancelled'} else 'completed')
     stats = summary['statistics']
-    retrieved = stats.get('returned_records', 0) if provider == 'wos' else sum(
-        value for key,value in stats.items() if key in {'integrated_candidates'})
     sources = {}
     for run in summary['details'].get('provider_totals', summary['details'].get('provider_runs', [])):
         if run.get('provider') not in {'wos', 'pubmed', 'openalex'}:
@@ -52,7 +51,7 @@ def finish_run(store, task_id, result, *, provider=None, diagnostic=None, interr
             unmatched_records=stats.get('unmatched_journal_records',0))
     observe(store, 'finish', task_id, outcome,
         statistics={'created':summary['created_papers'], 'unchanged':summary['existing_papers'],
-            'retrieved':retrieved, 'warnings':sum(i.get('severity') != 'error' for i in summary['issues']),
+            'retrieved':stats.get('integrated_candidates', 0), 'warnings':sum(i.get('severity') != 'error' for i in summary['issues']),
             'errors':sum(i.get('severity') == 'error' for i in summary['issues']),
             **{key:value for key,value in stats.items() if key in {
                 'integrated_candidates','integrated_deduplicated','work_location_targets','identity_targets',
@@ -62,4 +61,4 @@ def finish_run(store, task_id, result, *, provider=None, diagnostic=None, interr
         diagnostic=diagnostic, details={'result_status':status, 'coverage_status':summary['coverage_status'], 'recovery':recovery,
             'run_sources':list(sources.values()), 'wos_checks':checks,
             'discovery_status':summary['details'].get('discovery_status'),
-            'reason':'connection_lost' if interrupted else 'partial' if outcome == 'partial' else outcome if outcome in {'failed','cancelled'} else None})
+            'reason':'partial' if outcome == 'partial' else outcome if outcome in {'failed','cancelled'} else None})

@@ -75,27 +75,23 @@ def test_known_related_preprint_doi_without_date_does_not_supply_first_public():
 
 
 def test_wos_without_doi_uses_ut_and_create_only_shared_identity(tmp_path):
-    from allfold.application.wos import persist_wos
-    from allfold.persistence.safe_write import workspace_operation_lock
-    from allfold.providers.wos import record_paper, WoSRecords
-    from allfold.config import JournalConfig
-    journal = JournalConfig(name='Journal', issn='0006-341X')
-    raw = {'TI': ['No DOI WoS paper'], 'UT': ['WOS:12345'], 'PY': ['2026'], 'DE': ['author keyword'], 'ID': ['indexed term']}
-    paper = record_paper(raw, journal)
-    assert paper.doi is None
-    assert paper.external_ids.wos == 'WOS:12345'
-    assert paper.metadata.author_keywords == ('author keyword',)
-    assert paper.indexed_terms[0].kind == 'Keywords Plus'
-    union = WoSRecords()
-    union.add(paper)
-    other = record_paper({**raw, 'UT': ['WOS:67890']}, journal)
-    union.add(other)
-    assert len(union.papers) == 2
-    with workspace_operation_lock(tmp_path, create=True) as lock:
-        first = persist_wos(list(union.papers.values()), lock, check_current=lambda:None, cancelled=lambda:False)
-        second = persist_wos([paper], lock, check_current=lambda:None, cancelled=lambda:False)
-    assert first.created_papers == 2
-    assert second.skipped_existing_papers == 1 and second.created_papers == 0
+    from library_helpers import read_papers
+    from test_wos import record, run_exported_records, wos_run_config
+    config = wos_run_config(tmp_path)
+    first_row = record(doi='', ut='WOS:12345', TI='No DOI WoS paper', DE='author keyword', ID='indexed term')
+    second_row = {**first_row, 'UT': ['WOS:67890']}
+
+    first = run_exported_records(config, [first_row, second_row])
+    before = read_papers(tmp_path / 'workspace')
+    assert first.facts.created_papers == 2 and first.facts.statistics['no_doi'] == 2
+    assert {(identity.namespace, identity.value) for paper in before for identity in paper.identities} == {
+        ('wos', 'WOS:12345'), ('wos', 'WOS:67890')}
+    saved = next(paper for paper in before if paper.primary_identity.value == 'WOS:12345')
+    assert saved.metadata.author_keywords == ('author keyword',)
+    assert saved.metadata.indexed_terms[0].kind == 'Keywords Plus'
+    repeated = run_exported_records(config, [first_row])
+    assert repeated.facts.existing_papers == 1 and repeated.facts.created_papers == 0
+    assert read_papers(tmp_path / 'workspace') == before
 
 
 def test_duplicate_snapshot_metadata_is_independent_of_retrieval_time():

@@ -7,17 +7,14 @@ from allfold.application.coordinators.run_coordinator import CoordinatorStatus
 def settings_task_active(app) -> bool:
     return (bool(app.state.browser_task_lock.owners) or app.state.workspace_tasks.active
             or app.state.workspace_tasks.changing
-            or app.state.run_coordinator.snapshot().status is CoordinatorStatus.RUNNING
-            or app.state.wos_coordinator.running)
+            or app.state.run_coordinator.snapshot().status is CoordinatorStatus.RUNNING)
 
 
 def settings_input_active(app) -> bool:
     """Ordinary edits retain foreground snapshot protection only."""
     return (app.state.workspace_tasks.changing
-            or any(owner.exclusive or owner.kind == 'wos'
-                   for owner in app.state.browser_task_lock.owners)
-            or app.state.run_coordinator.snapshot().status is CoordinatorStatus.RUNNING
-            or app.state.wos_coordinator.running)
+            or any(owner.exclusive for owner in app.state.browser_task_lock.owners)
+            or app.state.run_coordinator.snapshot().status is CoordinatorStatus.RUNNING)
 
 
 def settings_access_change(before, after):

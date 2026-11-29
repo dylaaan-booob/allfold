@@ -7,7 +7,7 @@ import pytest
 
 from allfold.application.run_state import (
     INTEGRATED_RUN_SCHEMA_VERSION, LastRunSnapshot, LastRunSnapshotWriteError,
-    RecordedRunOutcome, RunFacts, RunProvider, read_last_run_snapshot, write_last_run_snapshot,
+    RecordedRunOutcome, RunFacts, read_last_run_snapshot, write_last_run_snapshot,
 )
 from allfold.date_range import ResolvedDateRange
 from allfold.persistence.safe_write import workspace_operation_lock
@@ -31,7 +31,7 @@ def integrated_payload(version=6):
 
 def snapshot():
     return LastRunSnapshot(
-        schema_version=INTEGRATED_RUN_SCHEMA_VERSION, provider=RunProvider.INTEGRATED,
+        schema_version=INTEGRATED_RUN_SCHEMA_VERSION,
         resolved_date_range=ResolvedDateRange(date(2026, 1, 1), date(2026, 3, 31)),
         outcome=RecordedRunOutcome.COMPLETED,
         facts=RunFacts.model_validate(integrated_payload()['facts']),
@@ -53,10 +53,10 @@ def test_integrated_v6_atomic_create_and_replace_round_trip(tmp_path):
         raw = json.loads(target.read_text())
         assert raw['schema_version'] == 6
         assert set(raw) == {'schema_version', 'provider', 'resolved_date_range', 'outcome', 'facts'}
-        assert read_last_run_snapshot(tmp_path, RunProvider.INTEGRATED).snapshot == value
+        assert read_last_run_snapshot(tmp_path).snapshot == value
         updated = replace(value, facts=value.facts.model_copy(update={'created_papers': 0, 'existing_papers': 3}))
         write_last_run_snapshot(tmp_path, updated, operation_lock=lock)
-        assert read_last_run_snapshot(tmp_path, RunProvider.INTEGRATED).snapshot == updated
+        assert read_last_run_snapshot(tmp_path).snapshot == updated
 
 
 @pytest.mark.parametrize('change', [
@@ -73,7 +73,7 @@ def test_current_snapshot_rejects_mismatched_or_illegal_fields(tmp_path, change)
     payload = {**integrated_payload(), **change}
     target = save_payload(tmp_path, payload)
     original = target.read_bytes()
-    result = read_last_run_snapshot(tmp_path, RunProvider.INTEGRATED)
+    result = read_last_run_snapshot(tmp_path)
     assert result.status.value == 'invalid' and result.error
     assert target.read_bytes() == original
 
@@ -82,14 +82,14 @@ def test_current_snapshot_rejects_mismatched_or_illegal_fields(tmp_path, change)
 def test_malformed_snapshot_is_invalid(tmp_path, contents):
     target = save_payload(tmp_path, {})
     target.write_text(contents)
-    result = read_last_run_snapshot(tmp_path, RunProvider.INTEGRATED)
+    result = read_last_run_snapshot(tmp_path)
     assert result.status.value == 'invalid' and result.error
     assert target.read_text() == contents
 
 
 def test_missing_snapshot_read_does_not_initialize_workspace(tmp_path):
     workspace = tmp_path / 'absent'
-    assert read_last_run_snapshot(workspace, RunProvider.INTEGRATED).status.value == 'not_found'
+    assert read_last_run_snapshot(workspace).status.value == 'not_found'
     assert not workspace.exists()
 
 
@@ -98,7 +98,7 @@ def test_read_io_failure_retains_failure_reason(tmp_path, monkeypatch):
     def fail(*args):
         raise OSError('fixture read denied')
     monkeypatch.setattr('allfold.application.run_state.read_text_exact', fail)
-    result = read_last_run_snapshot(tmp_path, RunProvider.INTEGRATED)
+    result = read_last_run_snapshot(tmp_path)
     assert result.status.value == 'invalid'
     assert result.error == 'fixture read denied'
 
@@ -116,7 +116,7 @@ def test_snapshot_read_and_write_refuse_symlinks(tmp_path, link):
         (workspace / '.allfold' / target.name).symlink_to(target)
     else:
         (workspace / '.allfold').symlink_to(target.parent, target_is_directory=True)
-    assert read_last_run_snapshot(workspace, RunProvider.INTEGRATED).status.value == 'invalid'
+    assert read_last_run_snapshot(workspace).status.value == 'invalid'
     with workspace_operation_lock(workspace) as lock, pytest.raises(LastRunSnapshotWriteError):
         write_last_run_snapshot(workspace, snapshot(), operation_lock=lock)
     assert target.read_bytes() == original

@@ -99,34 +99,32 @@ def _announcement(
     stage_label: str | None,
     activities: tuple[ActivitySnapshot, ...],
 ) -> tuple[str, str]:
-    label = snapshot.provider.label if snapshot.provider is not None else "Run"
-    provider = snapshot.provider.value if snapshot.provider is not None else ""
     if snapshot.status is CoordinatorStatus.IDLE:
         return _semantic_key("idle"), "Monitor ready."
 
     if snapshot.status is CoordinatorStatus.RUNNING and not snapshot.worker_alive:
         return (
-            _semantic_key("running", provider, "worker-stopped"),
-            f"{label} stopped. The monitor worker is no longer active.",
+            _semantic_key("running", "worker-stopped"),
+            "Run stopped. The monitor worker is no longer active.",
         )
 
     if snapshot.status is CoordinatorStatus.FINISHED:
         if snapshot.result is not None:
             outcome = snapshot.result.outcome.value
             return (
-                _semantic_key("finished", provider, "result", outcome),
-                f"{label} finished: {outcome}.",
+                _semantic_key("finished", "result", outcome),
+                f"Run finished: {outcome}.",
             )
         if snapshot.unexpected_error is not None:
             category = snapshot.unexpected_error.category
             return (
-                _semantic_key("finished", provider, "error", category),
-                f"{label} stopped because of an unexpected internal error.",
+                _semantic_key("finished", "error", category),
+                "Run stopped because of an unexpected internal error.",
             )
-        return _semantic_key("finished", provider), f"{label} finished."
+        return _semantic_key("finished"), "Run finished."
 
-    parts = ["running", provider]
-    message_parts = [f"{label} in progress."]
+    parts = ["running"]
+    message_parts = ["Run in progress."]
     if snapshot.progress_stage is not None:
         parts.append(snapshot.progress_stage.value)
         if stage_label is not None and snapshot.stage_index is not None:
@@ -155,6 +153,9 @@ def _announcement(
         elif activity.kind is ActivityKind.WAITING:
             message_parts.append("Waiting.")
         message_parts.append(f"{activity.label}.")
+        if activity.source == "wos" and activity.detail:
+            parts.append(activity.detail)
+            message_parts.append(f"{activity.detail}.")
 
     parts.append(
         "inactive" if snapshot.inactivity_warning else "active"

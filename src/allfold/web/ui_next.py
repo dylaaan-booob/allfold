@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt
 
 from allfold.application.decisions import apply_paper_action
 from allfold.application.journal_covers import cover_details
-from allfold.application.run_state import RunProvider, read_last_run_snapshot
+from allfold.application.run_state import read_last_run_snapshot
 from allfold.application.workspace import PaperStatus, WorkspacePaper, journal_for_paper, load_workspace
 from allfold.application.journal_lookup import journal_metadata
 from allfold.persistence.user_state import load_user_state, read_user_state
@@ -157,7 +157,7 @@ def collection_payload(record, *, collection_service=None, cleanup_pending=False
 
 
 class _RunStart(_Action):
-    provider: Literal[RunProvider.INTEGRATED] = RunProvider.INTEGRATED
+    provider: Literal["integrated"] = "integrated"
     enabled_providers: tuple[str, ...] | None = None
 
 
@@ -426,7 +426,7 @@ def install_ui_next(app: FastAPI, config_path: Path, csrf_token: str) -> None:
             except (ValueError, OSError) as error:
                 message = str(error)
             providers['integrated'] = dict(**expressions['integrated'],enabled=not message,message=message,
-                enabled_providers=config.enabled_providers,latest=read_last_run_snapshot(config.output_dir,RunProvider.INTEGRATED))
+                enabled_providers=config.enabled_providers,latest=read_last_run_snapshot(config.output_dir))
         except (ConfigurationError, OSError) as error:
             providers = {'integrated':dict(enabled=False,message=str(error),expression=None,latest=None)}
         entry = providers['integrated']
@@ -449,15 +449,13 @@ def install_ui_next(app: FastAPI, config_path: Path, csrf_token: str) -> None:
                 return response({'message': 'Workspace/configuration maintenance is in progress'}, 409)
             if any(owner.exclusive for owner in app.state.browser_task_lock.owners):
                 return response({"message": "Browser control operation is in progress"}, 409)
-            availability = run_data()["providers"][body.provider.value]
+            availability = run_data()["providers"]["integrated"]
             if not availability["enabled"]:
                 return response({"message": availability["message"]}, 409)
             config = load_config(config_path)
             if body.enabled_providers is not None and body.enabled_providers != config.enabled_providers:
                 return response({"message":"Provider selection changed; save and refresh before running"},409)
-            start = app.state.run_coordinator.start(body.provider)
-            if start.outcome is StartOutcome.ALREADY_RUNNING and app.state.wos_coordinator.running:
-                return response({"message": "Run WoS is already active"}, 409)
+            start = app.state.run_coordinator.start()
             return response(run_data(start), 200 if start.outcome is StartOutcome.STARTED else 409)
 
     @app.post("/api/ui-next/run/cancel")
@@ -472,19 +470,3 @@ def install_ui_next(app: FastAPI, config_path: Path, csrf_token: str) -> None:
         if not valid(body):
             return response({"message": "Invalid CSRF token"}, 403)
         return response({"providers": provider_expressions(body.keyword_expression)})
-
-    @app.get("/api/ui-next/run-wos")
-    def wos_state():
-        # Legacy URL projects the same task and durable result.
-        return response(run_data())
-
-    @app.post("/api/ui-next/run-wos")
-    def wos_start(body: _Action):
-        return run_start(_RunStart(csrf_token=body.csrf_token))
-
-    @app.post("/api/ui-next/run-wos/cancel")
-    def wos_cancel(body: _RunCancel):
-        if not valid(body):
-            return response({"message": "Invalid CSRF token"}, 403)
-        accepted = app.state.run_coordinator.cancel(body.task_id)
-        return response({"accepted": accepted}, 200 if accepted else 409)
