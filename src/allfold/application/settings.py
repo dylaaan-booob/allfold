@@ -445,7 +445,7 @@ def _journal_path(config_path: Path, fields: _DraftFields) -> Path:
     return value.absolute() if value.is_absolute() else (config_path.parent / value).absolute()
 
 
-def load_settings(config_path: Path) -> SettingsLoadResult:
+def load_settings(config_path: Path, *, read_only=False) -> SettingsLoadResult:
     """Load an editable Settings state without requiring valid runtime config."""
 
     config_path = config_path.resolve()
@@ -455,7 +455,7 @@ def load_settings(config_path: Path) -> SettingsLoadResult:
     )
     fields, monitor_issues = _monitor_fields(config_path, monitor_snapshot)
     journal_path = _journal_path(config_path, fields)
-    journal_snapshot = _read_journal_snapshot(config_path, journal_path)
+    journal_snapshot = _read_journal_snapshot(config_path, journal_path, read_only=read_only)
 
     journal_issues: list[SettingsIssue] = [journal_snapshot.issue] if journal_snapshot.issue else []
     journals: tuple[JournalConfig, ...] = ()
@@ -549,10 +549,32 @@ def load_settings(config_path: Path) -> SettingsLoadResult:
     )
 
 
-def _read_journal_snapshot(config_path: Path, legacy_path: Path) -> _FileSnapshot:
+def accepted_settings(accepted) -> SettingsLoadResult:
+    """Project the accepted editor baseline without reading external edits."""
+    browser = accepted.browser
+    revision = ContentRevision(True, browser.scope['config_revision'])
+    fields, issues = _monitor_fields(browser.config_path, _FileSnapshot(revision, browser.config_contents, None))
+    credentials = {}
+    for provider, key, key_revision in accepted.credentials:
+        unavailable = provider in accepted.unavailable_credentials
+        credentials.update({f'{provider}_key_configured': not unavailable and key is not None,
+                            f'{provider}_key_revision': 'unreadable' if unavailable else key_revision,
+                            f'{provider}_key_error': 'Saved API Key is unavailable.' if unavailable else ''})
+    draft = MonitorDraft(name=fields.name, keyword_expression=fields.keyword_expression,
+        journals=browser.journals, access_services=browser.services,
+        groups=browser.groups, custom_labels=browser.custom_labels, date_spec=fields.date_spec,
+        output_dir=fields.output_dir, log_level=fields.log_level, monitor_revision=revision,
+        journal_revision=browser.revision, institution=fields.institution, workflow=fields.workflow,
+        provider_aliases=fields.provider_aliases, provider_order=fields.provider_order,
+        enabled_providers=fields.enabled_providers, crossref_mailto=fields.crossref_mailto, **credentials)
+    return SettingsLoadResult(browser.config_path, _journal_path(browser.config_path, fields), fields.venue_whitelist,
+                              draft, issues)
+
+
+def _read_journal_snapshot(config_path: Path, legacy_path: Path, *, read_only=False) -> _FileSnapshot:
     """Project SQLite for existing editor/exchange adapters; never read it as authority."""
     try:
-        snapshot = load_user_state(config_path, legacy_path)
+        snapshot = load_user_state(config_path, legacy_path, read_only=read_only)
         state = snapshot.state
         contents = render_settings_list_text(None, state.journals, path=legacy_path,
                                             groups=state.groups, custom_labels=state.custom_labels,

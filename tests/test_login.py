@@ -242,7 +242,8 @@ def test_prepare_without_a_selection_does_not_start_saved_services(tmp_path):
 def test_manual_visit_has_its_own_action_and_page_closure_only_drops_the_handle(tmp_path):
     path, services = login_fixture(tmp_path, count=2)
     native, lock = Native(), BrowserTaskLock()
-    login = LoginCoordinator(native, lock)
+    changed = Event()
+    login = LoginCoordinator(native, lock, on_change=changed.set)
     manual = services[-1]
     login.start(path, manual_service_id=manual.id)
     action, data, future = native.operations.get(timeout=2)
@@ -254,6 +255,13 @@ def test_manual_visit_has_its_own_action_and_page_closure_only_drops_the_handle(
         login.join()
     saved = BrowserServiceSnapshot.read(path)
     assert login.prepared_page(saved, manual.id) == 29
+    changed.clear()
     login.invalidate_pages([29])
+    assert changed.is_set()
     assert login.prepared_page(saved, manual.id) is None
     assert login.prepared_authority(saved, manual.id).status == 'Opened'
+    changed.clear()
+    login.invalidate_pages([29])
+    assert not changed.is_set()
+    login.forget_services(saved.scope_id, (manual.id,))
+    assert changed.is_set() and login.prepared_authority(saved, manual.id) is None

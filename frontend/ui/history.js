@@ -1,10 +1,11 @@
 import {renderHistoryRecord,filterHistoryRecords,historyIntegrityMessage,requestDiagnosticBundle} from './history-view.js';
 const $=id=>document.getElementById(id),dialog=$('history-dialog');
-let timer,focus,loading=false;
+const business=window.businessState;
+let focus,state;
 async function csrfToken() {
   if(uiNext.csrf_token)return uiNext.csrf_token;
-  const state=await uiNext.request('/api/ui-next/settings');
-  uiNext.csrf_token=state.csrf_token;return state.csrf_token;
+  const {token}=await uiNext.request('/api/business/bootstrap');
+  return token;
 }
 async function exportTask(taskId=null) {
   const blob=await requestDiagnosticBundle(taskId,await csrfToken());
@@ -12,36 +13,34 @@ async function exportTask(taskId=null) {
   link.href=url;link.download='allfold-diagnostics.zip';document.body.append(link);link.click();link.remove();
   setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
+function render() {
+  const records=$('history-records'),select=$('history-service-filter'),selected=select.value;
+  const expanded=new Set([...records.querySelectorAll('details[open]')].map(node=>node.closest('[data-history-task]').dataset.historyTask));
+  const services=new Set(state?.records.flatMap(record=>[record.details?.service_id,
+    ...(record.details?.service_statistics || []).map(item=>item.service_id),
+    ...(record.details?.results || []).map(item=>item.service_id)]).filter(Boolean));
+  select.replaceChildren(...['',...services].map(id=>{const option=document.createElement('option');option.value=id;option.textContent=id || 'All Services';return option;}));
+  select.value=services.has(selected)?selected:'';
+  records.innerHTML=state?(filterHistoryRecords(state.records,select.value).map(renderHistoryRecord).join('') || '<p>尚无运行记录。</p>'):'';
+  for(const node of records.querySelectorAll('details'))node.open=expanded.has(node.closest('[data-history-task]').dataset.historyTask);
+  $('history-status').textContent=state?historyIntegrityMessage(state.integrity):'正在读取运行历史…';
+}
 async function refresh() {
-  if(loading || !dialog.open)return;
-  loading=true;clearTimeout(timer);$('history-refresh').disabled=true;
-  try {
-    const data=await uiNext.request('/api/history');
-    if(!dialog.open)return;
-    const expanded=new Set([...$('history-records').querySelectorAll('details[open]')].map(node=>node.closest('[data-history-task]').dataset.historyTask));
-    const select=$('history-service-filter'),selected=select.value;
-    const services=new Set(data.records.flatMap(record=>[record.details?.service_id,
-      ...(record.details?.service_statistics || []).map(item=>item.service_id),
-      ...(record.details?.results || []).map(item=>item.service_id)]).filter(Boolean));
-    select.replaceChildren(...['',...services].map(id=>{const option=document.createElement('option');option.value=id;option.textContent=id || 'All Services';return option;}));
-    select.value=services.has(selected)?selected:'';
-    $('history-records').innerHTML=filterHistoryRecords(data.records,select.value).map(renderHistoryRecord).join('') || '<p>尚无运行记录。</p>';
-    for(const node of $('history-records').querySelectorAll('details'))node.open=expanded.has(node.closest('[data-history-task]').dataset.historyTask);
-    $('history-status').textContent=historyIntegrityMessage(data.integrity);
-    if(data.records.some(record=>record.outcome==='running'))timer=setTimeout(()=>void refresh(),3000);
-  }catch(error){$('history-status').textContent=error.message;}
-  finally {loading=false;$('history-refresh').disabled=false;}
+  const button=$('history-refresh');button.disabled=true;
+  try{await business.refresh('history');}
+  catch(error){if(!error.stale)$('history-status').textContent=error.message;}
+  finally{button.disabled=false;}
 }
 function open() {
   if(!dialog.open){focus=document.activeElement;dialog.showModal();}
-  void refresh();
+  business.activate('history');
 }
 $('history-open').addEventListener('click',open);
 workspaceSearch.registerCommand('history',{name:'History',run:open});
 $('history-refresh').addEventListener('click',()=>void refresh());
-$('history-service-filter').addEventListener('change',()=>void refresh());
+$('history-service-filter').addEventListener('change',render);
 $('history-close').addEventListener('click',()=>dialog.close());
-dialog.addEventListener('close',()=>{clearTimeout(timer);if(focus?.isConnected && !focus.disabled)focus.focus({preventScroll:true});});
+dialog.addEventListener('close',()=>{if(focus?.isConnected && !focus.disabled)focus.focus({preventScroll:true});});
 $('history-records').addEventListener('click',async event=>{
   const button=event.target.closest('[data-history-export]');if(!button || button.disabled)return;
   button.disabled=true;$('history-status').textContent='正在生成本地诊断包…';
@@ -49,6 +48,8 @@ $('history-records').addEventListener('click',async event=>{
   catch(error){$('history-status').textContent=error.message;}
   finally {button.disabled=false;}
 });
-window.addEventListener('logs-reset',()=>{if(dialog.open)void refresh();});
-window.addEventListener('workspace-reset',()=>{if(dialog.open)void refresh();});
+business.watch('history',(next,metadata)=>{
+  if(metadata?.error){$('history-status').textContent=metadata.error.message;return;}
+  state=next;render();
+},{active:()=>dialog.open});
 window.allfoldHistory={open,exportTask};

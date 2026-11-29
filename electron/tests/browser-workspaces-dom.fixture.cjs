@@ -3,6 +3,7 @@
 const {app,BrowserWindow,ipcMain}=require('electron'),http=require('node:http'),fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const {BrowserRuntime}=require('../src/browser/browser-runtime.cjs'),{installBrowserIPC}=require('../src/browser/browser-ipc.cjs');
 const {fixtureDiagnostics}=require('./browser-dom-diagnostics.cjs');
+const {attachBusinessSocket}=require('./business-socket.fixture.cjs');
 const temp=fs.mkdtempSync(path.join(os.tmpdir(),'allfold-browser-workspaces-'));
 app.setPath('userData',temp);app.setPath('sessionData',temp);app.commandLine.appendSwitch('disable-background-networking');app.commandLine.appendSwitch('force-prefers-reduced-motion','reduce');
 app.on('window-all-closed',()=>{}); // Cleanup owns the explicit success/failure exit code.
@@ -28,7 +29,7 @@ let runActive=false;
 const runInputs={keyword_expression:'causal',enabled_providers:['pubmed','wos'],from_month:'2026-01',to_month:'2026-01',journal_count:1};
 const runData=()=>({snapshot:{status:runActive?'RUNNING':'FINISHED',task_id:'run-a',inputs:runInputs,
   browser_active:runActive,waiting_for_user:runActive,cancel_requested:false,resources_released:!runActive},
-  progress:{stage_label:'Waiting for synthetic challenge',elapsed_text:'2s',announcement_message:'Local fixture only'},
+  progress:{stage_label:'Waiting for synthetic challenge',announcement_message:'Local fixture only'},
   current_result:null,latest_result:{availability:'not_found'},
   next_run:{available:!runActive,message:null,inputs:{...runInputs,keyword_expression:settings.values.keyword_expression}}});
 const requests=[],workspaceReads={started:0,inFlight:0,lastCandidateIds:[]};
@@ -36,6 +37,7 @@ const challenge=`<!doctype html><html><head><meta charset="utf-8"><style>*{box-s
 const mimes={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.woff2':'font/woff2','.ttf':'font/ttf','.otf':'font/otf','.png':'image/png','.mp4':'video/mp4'};
 const server=http.createServer(async(req,res)=>{
   const url=new URL(req.url,'http://fixture'),route=url.pathname;
+  if(route==='/api/business/bootstrap'){businessSocket.bootstrap(res);return;}
   if(route==='/challenge'){res.writeHead(200,{'Content-Type':'text/html'});res.end(challenge);return;}
   if(route==='/background-layout'){res.writeHead(200,{'Content-Type':'text/html'});res.end('<iframe style="width:100%;border:0" src="/checkbox-frame"></iframe>');return;}
   if(route==='/checkbox-frame'){res.writeHead(200,{'Content-Type':'text/html'});res.end('<input type="checkbox">');return;}
@@ -48,10 +50,12 @@ const server=http.createServer(async(req,res)=>{
         services:loginState.services.map(service=>selected.has(service.id)
           ? {...service,preparation:{status:'Needs attention',workflow_id,reason:'first_service_incomplete'}}
           : service)};
+      businessSocket.change('login','run');
     }
     if(route==='/api/ui-next/settings/autosave'){
       Object.assign(settings.values,submitted.changes);
       settings.values.monitor_revision_digest='d'.repeat(64);
+      businessSocket.change('settings','run');
       res.writeHead(200,{'Content-Type':'application/json'});
       res.end(JSON.stringify({...settings,saved:true,outcome:'SAVED'}));return;
     }
@@ -67,6 +71,7 @@ route==='/settings/covers/search'?cover_search:
   if(!file.startsWith(ui+path.sep)||!fs.existsSync(file)){res.writeHead(404);res.end();return;}
   res.writeHead(200,{'Content-Type':mimes[path.extname(file)]||'application/octet-stream'});fs.createReadStream(file).pipe(res);
 });
+const businessSocket=attachBusinessSocket(server);
 let win,browser,disposeIPC,origin,tab,failed=false;const measurements=[],nativeUpdates=[];
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms)),assert=(ok,message)=>{if(!ok)throw Error(message);};
 async function evaluate(contents,code){const result=await contents.executeJavaScript(`(async()=>{try{return {ok:true,value:await (${code})}}catch(error){return {ok:false,error:String(error.stack||error)}}})()`);if(!result.ok)throw Error(result.error);return result.value;}
@@ -180,9 +185,21 @@ app.whenReady().then(async()=>{
       assert(settings.values.keyword_expression.includes('model'),'Active Run blocked saving the new expression');
       assert(await host("document.getElementById('run-inputs').textContent.endsWith('causal')"),'Saved next inputs changed current Run display');
       assert(!requests.some(request=>request.route==='/api/ui-next/run/cancel'),'Minimizing sent Run cancellation');
-      runActive=false;await ready(()=>host('!uiRun.active()'),'Run terminal state');
+      // Lose only the business subscription, then let the reconnect discover terminal state.
+      await ready(()=>Promise.resolve(workspaceReads.inFlight===0),'Workspace reads before reconnect');
+      const reads=workspaceReads.started;
+      const connections=businessSocket.connections();
+      businessSocket.disconnect();
+      await ready(()=>host("!businessState.connected()&&uiRun.active()"),'disconnected business state with active Run');
+      runActive=false;
+      await ready(()=>host('businessState.connected()&&!uiRun.active()'),'Run terminal state after reconnect');
+      assert(businessSocket.connections()===connections+1,'The business page opened multiple sockets while recovering');
+      assert(!requests.some(request=>request.route==='/api/ui-next/run'&&request.body),'Reconnect replayed Start');
+      businessSocket.change('run');
+      await host("businessState.refresh('run')");
+      assert(workspaceReads.started===reads+1,'Run termination and reconnect produced duplicate Workspace reads');
     });
     if(process.env.ALLFOLD_BROWSER_WORKSPACES_SCREENSHOTS)fs.writeFileSync(path.join(process.env.ALLFOLD_BROWSER_WORKSPACES_SCREENSHOTS,'measurements.json'),JSON.stringify(measurements,null,2)+'\n');console.log(JSON.stringify(measurements));console.log('BROWSER WORKSPACES DOM PASS');
   }catch(error){failed=true;console.error(error.stack);console.error('RECENT NATIVE UPDATES',JSON.stringify(nativeUpdates.slice(-12)));console.error('FIXTURE DIAGNOSTICS',JSON.stringify(await diagnostics()));await capture('shipped-failure');}
-  finally{ipcMain.removeHandler('cas:status');disposeIPC?.();await browser?.close();win?.destroy();await new Promise(resolve=>server.close(resolve));fs.rmSync(temp,{recursive:true,force:true});app.exit(failed?1:0);}
+  finally{ipcMain.removeHandler('cas:status');disposeIPC?.();await browser?.close();win?.destroy();businessSocket.disconnect();await new Promise(resolve=>server.close(resolve));fs.rmSync(temp,{recursive:true,force:true});app.exit(failed?1:0);}
 });

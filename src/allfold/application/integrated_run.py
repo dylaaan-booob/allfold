@@ -281,7 +281,7 @@ def _bind_pubmed_identities(prepared, doi_targets, matches, groups, saved_index)
 def run_integrated(config_path, *, loaded_config=None, workspace_snapshot=None, cancel_event=None,
                    progress_callback=None, client_factory=DiscoveryClient, lookup_factory=None,
                    wos_stage=None, workflow_id=None, recovery_observer=None, pacing_state=None,
-                   workspace_tasks=None, collection_service=None):
+                   workspace_tasks=None, collection_service=None, on_result_saved=None):
     from allfold.application.run_commit import capture_run_workspace, commit_run_workspace
     from allfold.application.monitor import RunResult, RunOutcome, MonitorIssue, MonitorIssueSeverity, MonitorIssueComponent
     from allfold.application.run_state import RunFacts, RunIssueFact, LastRunSnapshot, RecordedRunOutcome, INTEGRATED_RUN_SCHEMA_VERSION, LastRunSnapshotWriteError, write_last_run_snapshot
@@ -680,4 +680,7 @@ def run_integrated(config_path, *, loaded_config=None, workspace_snapshot=None, 
                 if not cancel.is_set():
                     raise
                 final=result()
+            else:
+                if on_result_saved is not None:
+                    on_result_saved()
         return final

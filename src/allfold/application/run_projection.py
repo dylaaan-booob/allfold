@@ -37,7 +37,7 @@ def project_run(host, snapshot):
     workspace = accepted.config.output_dir if accepted is not None else None
     inputs, message = None, None
     try:
-        config = load_config(host.config_path, read_only=True)
+        config = accepted.config if accepted is not None else load_config(host.config_path, read_only=True)
         if workspace is None:
             workspace = config.output_dir
         inputs = RunInputs.from_config(config)

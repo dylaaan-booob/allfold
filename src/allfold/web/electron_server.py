@@ -16,6 +16,7 @@ from allfold.web.electron_bridge import ElectronBridge
 async def drain_application(application):
     """Stop dispatch and settle workers while the authenticated bridge stays open."""
     application.state.stopping = True
+    application.state.business_changes.stop()
     def close_admission():
         # A short write may already be preparing its native cleanup owner.
         # Close admission after that registration, without blocking bridge I/O.
@@ -28,6 +29,7 @@ async def drain_application(application):
     host = application.state.workspace_tasks
     await asyncio.to_thread(host.shutdown)
     await asyncio.to_thread(host.join)
+    await application.state.business_changes.close()
 
 
 def main():
@@ -51,7 +53,7 @@ def main():
     token = os.environ.pop("ALLFOLD_ELECTRON_TOKEN")
     bridge = ElectronBridge(token, f"127.0.0.1:{port}",
         cdp_url=os.environ.pop("ALLFOLD_ELECTRON_CDP_URL", ""))
-    application = create_app(config_path, electron_bridge=bridge)
+    application = create_app(config_path, electron_bridge=bridge, ui_authority=f"127.0.0.1:{port}")
     from allfold.logging_setup import effective_log_level
     log_level = effective_log_level(config.log_level.value).lower()
     if log_level not in {'debug', 'info', 'warn', 'warning', 'error'}:

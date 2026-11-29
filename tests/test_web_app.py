@@ -65,3 +65,60 @@ def test_no_broad_cors_is_enabled(tmp_path: Path) -> None:
         )
 
     assert "access-control-allow-origin" not in response.headers
+
+
+def test_business_subscription_bootstraps_without_workspace_or_native_connection(tmp_path):
+    from fastapi import WebSocketDisconnect
+
+    app = create_app(tmp_path / "missing.yaml", electron_bridge=OfflineBridge(),
+                     diagnostics_root=tmp_path / "diagnostics")
+    origin = "http://127.0.0.1:18767"
+    endpoint = "ws://127.0.0.1:18767/api/business/ws"
+    with TestClient(app, base_url=origin) as client:
+        bootstrap = client.get("/api/business/bootstrap")
+        assert bootstrap.status_code == 200
+        assert bootstrap.headers["cache-control"] == "no-store"
+        assert set(bootstrap.json()) == {"token"}
+        token = bootstrap.json()["token"]
+        for headers in ({}, {"origin": "null"}, {"origin": "https://127.0.0.1:18767"},
+                        {"origin": "http://127.0.0.1:18768"},
+                        {"origin": origin, "host": "127.0.0.1:18768"}):
+            with pytest.raises(WebSocketDisconnect) as refused:
+                with client.websocket_connect(endpoint, headers=headers):
+                    pytest.fail("Invalid origin/authority upgraded")
+            assert refused.value.code == 1008
+        assert client.get("/api/business/bootstrap", headers={"origin": "https://example.com"}).status_code == 403
+        for frame in ('{"type":"auth","token":"bad"}', "x" * 1024,
+                      '{"type":"cancel","token":"' + token + '"}'):
+            with client.websocket_connect(endpoint, headers={"origin": origin}) as socket:
+                socket.send_text(frame)
+                with pytest.raises(WebSocketDisconnect) as refused:
+                    socket.receive_json()
+                assert refused.value.code == 1008
+
+        with client.websocket_connect(endpoint, headers={"origin": origin}) as first:
+            first.send_json({"type": "auth", "token": token})
+            ready = first.receive_json()
+            assert ready["type"] == "ready"
+            history = client.get("/api/history")
+            assert history.headers["x-allfold-state-context"] == f'{ready["stream"]}.{ready["context"]}'
+            with client.websocket_connect(endpoint, headers={"origin": origin}) as second:
+                second.send_json({"type": "auth", "token": token})
+                assert second.receive_json() == ready
+
+                # History is produced by the actual state owner, outside any HTTP command.
+                assert app.state.diagnostics.begin("run", "arc04-test")
+                for socket in (first, second):
+                    changed = socket.receive_json()
+                    assert changed["type"] == "changed"
+                    assert changed["stream"] == ready["stream"]
+                    assert changed["context"] == ready["context"]
+                    assert changed["sequence"] > ready["sequence"]
+                    assert changed["changes"] == [{"domain": "history"}]
+                assert client.get("/api/history").json()["records"][0]["task_id"] == "arc04-test"
+                second.send_json({"type": "read", "domain": "history"})
+                with pytest.raises(WebSocketDisconnect) as refused:
+                    second.receive_json()
+                assert refused.value.code == 1008
+            assert app.state.diagnostics.finish("arc04-test", "completed")
+            assert first.receive_json()["changes"] == [{"domain": "history"}]

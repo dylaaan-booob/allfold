@@ -212,6 +212,44 @@ def reset_data(client):
             'reset_word': 'RESET'}
 
 
+@pytest.mark.parametrize('cleanup_fails', [False, True])
+def test_reset_receipt_and_subscription_retire_the_actual_workspace(dedicated, monkeypatch, cleanup_fails):
+    config, workspace = dedicated
+    authority = '127.0.0.1:18767'
+    origin = 'http://' + authority
+    app = create_app(config, electron_bridge=OfflineBridge(), diagnostics_root=config.parent / 'diagnostics')
+
+    def fail_after_detachment(name, *, dir_fd):
+        assert name == 'workspace' and not workspace.exists()
+        raise OSError('synthetic cleanup failure')
+
+    fail_after_detachment.avoids_symlink_attacks = True
+    with TestClient(app, base_url=origin) as client:
+        token = client.get('/api/business/bootstrap').json()['token']
+        with client.websocket_connect('ws://' + authority + '/api/business/ws', headers={'origin': origin}) as socket:
+            socket.send_json({'type': 'auth', 'token': token})
+            ready = socket.receive_json()
+            previous = client.get('/api/ui-next/workspace')
+            assert previous.json()['workspace_id']
+            with monkeypatch.context() as patch:
+                if cleanup_fails:
+                    patch.setattr(reset.shutil, 'rmtree', fail_after_detachment)
+                response = client.post('/settings/workspace-reset', data=reset_data(client))
+            assert response.status_code == (409 if cleanup_fails else 200)
+            assert response.json()['reset_result']['workspace_invalidated']
+            context = ready['context'] + 1
+            stamp = f"{ready['stream']}.{context}"
+            assert response.headers['x-allfold-state-context'] == stamp
+            frame = socket.receive_json()
+            while frame['context'] < context:
+                frame = socket.receive_json()
+            assert (frame['type'], frame['reason']) == ('resync', 'context')
+            view = client.get('/api/ui-next/workspace')
+            assert view.headers['x-allfold-state-context'] == stamp
+            assert view.json()['workspace_id'] is None and not view.json()['initialized']
+            assert not workspace.exists()
+
+
 def test_external_lock_remains_exclusive_after_workspace_is_deleted(dedicated):
     from allfold.application.integrated_run import run_integrated
     from allfold.application.settings import load_settings, save_settings, SettingsSaveOutcome

@@ -321,7 +321,7 @@ def test_state_reads_keep_the_accepted_workspace_until_an_explicit_boundary(tmp_
         assert view['workspace_id'] == str(paper.workspace_id) != str(other_id)
         assert client.get('/api/login/state').status_code == 200
         assert client.get('/settings/covers/search').status_code == 200
-        assert client.get('/api/ui-next/run').json()['next_run']['inputs']['keyword_expression'] == 'inference'
+        assert client.get('/api/ui-next/run').json()['next_run']['inputs']['keyword_expression'] == 'causal'
         assert host.accepted is accepted
         with PaperRepository.open(workspace, read_only=True) as repository:
             assert repository.snapshot() == original

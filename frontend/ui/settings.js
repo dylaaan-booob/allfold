@@ -368,10 +368,11 @@ const navigation={'journals-page':'journals',run:'run',settings:'settings'};
 const transitions=new Map(views.map(view=>[view,new SurfaceTransition($('s-'+view),$('s-'+view),180,180)]));
 let saved=null,draft=null,view='settings',preview=null,revision=0,loading=true,operationPending=false;
 let serverState=null,reconcileRequired=false,autosave=null;
+let deferredSettings=null,settingsObservationQueued=false,credentialsRefreshDeferred=false,maintenance=false;
 let autosaveStatus={status:'Saved',dirty:false,busy:false,storageError:''};
 let institutions=[],institutionInputInvalid=false,institutionCatalogMessage='正在加载本地机构名录。';
 const casAPI=typeof window.allfoldDesktop?.casStatus==='function'?window.allfoldDesktop:null;
-let casSaved={configured:false,username:'',revision:null},casDraft={username:'',password:''},casError='',casReadVersion=0;
+let casSaved={configured:false,username:'',revision:null},casDraft={username:'',password:''},casError='',casReadVersion=0,casHasBaseline=false;
 const casEditVersions={username:0,password:0};
 let selectedProvider='overview',queryPreview=null,runState=null,expressionTimer,expressionVersion=0;
 let journalLayout='array';
@@ -381,7 +382,8 @@ let assignmentUndo=null;
 const covers=new Map();
 const identifiers=j=>[j.issn,j.eissn].filter(Boolean);
 let coverJob={phase:'Idle',journal_key:null,busy:false,supported:false};
-let coverTimer=null;
+const coverReads=new Map();
+const coverChanges=new Set();
 const dialog=$('s-dialog');let dialogFocus=null,dialogVersion=0;
 let directoryScope='subject';
 const journalLayoutHost=window.allfoldLayout.create({root:$('s-journals-page'),workspace:'journals',
@@ -412,10 +414,11 @@ function updateDirty() {
   for(const node of document.querySelectorAll('[data-autosave-status]'))node.textContent=autosaveStatus.storageError || (explicit && !autosaveStatus.dirty?'Pending explicit confirmation':status);
   $('s-dirty').textContent=autosaveStatus.storageError || (explicit && !autosaveStatus.dirty?'Pending confirmation':status);$('s-dirty').dataset.dirty=String(dirty());
   $('s-autosave-retry').hidden=!['Failed','Pending'].includes(status) || !autosaveStatus.dirty;
-  $('s-autosave-reconcile').hidden=!['Conflict','Partial'].includes(status);
+  $('s-autosave-reconcile').hidden=!reconcileRequired && !['Conflict','Partial'].includes(status);
   const unsaved=dirty();
   $('settings-open').setAttribute('aria-label',unsaved?'Settings · Pending changes':'Settings');
-  $('s-workspace-apply').disabled=loading || operationPending || draft?.monitor.workspace===saved?.monitor.workspace;
+  $('s-workspace-apply').disabled=loading || maintenance || operationPending || draft?.monitor.workspace===saved?.monitor.workspace;
+  for(const button of document.querySelectorAll('#s-cas-save,[data-secret-provider]'))button.disabled=maintenance || operationPending;
   $('s-undo').hidden=window.workspaceNavigation.current()!=='journals';
   $('s-undo').disabled=loading || operationPending || reconcileRequired || Boolean(preview) || !assignmentUndo;
   $('s-reset-path').textContent=$('s-reset-scope').value==='logs'?'当前配置的 Logs':serverState?.saved_workspace || 'Unavailable';
@@ -428,6 +431,7 @@ function changed({immediate=false}={}) {revision++;if(autosave && !loading)autos
 function setOperationPending(value) {
   operationPending=value;root.dataset.busy=String(value);
   root.querySelector('.s-content').inert=value || loading;$('login-access-settings').inert=value || loading;updateDirty();
+  if(!value){resumeSettingsObservation();if(credentialsRefreshDeferred)queueMicrotask(refreshCredentialAvailability);}
 }
 function casErrorText(code) {
   return ({cas_encryption_unavailable:'系统安全存储不可用，未保存或自动填写凭据。',
@@ -442,15 +446,22 @@ function renderCAS() {
   $('s-cas-password').placeholder=casSaved.configured?'清空后可明确确认删除密码':'选填';
   $('s-cas-status').textContent=casError;$('s-cas-status').hidden=!casError;
 }
-async function loadCASStatus({resetDraft=true}={}) {
+async function loadCASStatus({resetDraft=true,background=false}={}) {
   if(!casAPI)return;
   const readVersion=++casReadVersion,editVersions={...casEditVersions};
   let result;
   try {result=await casAPI.casStatus();}catch {result={ok:false};}
   if(readVersion!==casReadVersion)return;
-  casSaved={configured:result?.ok && result.configured===true,username:result?.ok?result.username || '':'',revision:typeof result?.revision==='string'?result.revision:null};
+  const next={configured:result?.ok && result.configured===true,username:result?.ok?result.username || '':'',revision:typeof result?.revision==='string'?result.revision:null};
+  const initial=!casHasBaseline;
+  if(background && !initial && casDirty()) {
+    if(!same(next,casSaved))casError='凭据可用性已改变；未提交输入保留，请重新读取状态后核对。';
+    renderCAS();return;
+  }
+  casSaved=next;
+  casHasBaseline=next.revision!==null;
   if(resetDraft)for(const [field,value] of Object.entries({username:casSaved.username,password:casSaved.configured?keyMask:''}))
-    if(editVersions[field]===casEditVersions[field])casDraft[field]=value;
+    if(editVersions[field]===casEditVersions[field] && !(background && initial && editVersions[field]))casDraft[field]=value;
   casError=result?.ok?(resetDraft?'':'安全存储状态已重新读取；未提交输入保留，请核对后明确确认。'):
     casErrorText(result?.error)+(resetDraft?'':' 未提交输入保留。');
   renderCAS();updateDirty();renderRun();
@@ -529,7 +540,7 @@ for(const page of ['journals','run','settings'])window.workspaceNavigation.regis
   enter:({instant})=>{
     const next=page==='journals'?'journals-page':page;
     if(next===view)transitions.get(view).show(instant || reduced());else switchView(next,instant);
-    updateDirty();restoreScroll();syncLayouts();if(page==='run')void refreshRun();
+    updateDirty();restoreScroll();syncLayouts();
   },
 });
 function syncLayouts(){
@@ -626,10 +637,11 @@ workspaceSearch.register('journals',{
     return true;
   },
 });
-function syncMonitor() {
+function syncMonitor({previewExpression=true}={}) {
   document.querySelectorAll('[data-monitor]').forEach(input=>{const value=draft.monitor[input.dataset.monitor];if(input.type==='checkbox')input.checked=value;else input.value=value ?? '';});
   syncInstitution();
-  for(const provider of ['pubmed','openalex'])syncKey(provider);scheduleExpressions();renderRun();
+  for(const provider of ['pubmed','openalex'])syncKey(provider);
+  if(previewExpression)scheduleExpressions();else renderRun();
 }
 document.querySelectorAll('[data-monitor]').forEach(input=>input.addEventListener(input.tagName==='SELECT' || input.type==='checkbox'?'change':'input',()=>{
   if(input.dataset.monitor==='institutionName')return;
@@ -805,7 +817,7 @@ function renderRunRecords() {
   for(const node of $('s-run-records').querySelectorAll('details'))node.open=expanded.has(key(node));
 }
 async function refreshRun() {
-  try {runState=await uiNext.request('/api/ui-next/run');renderRun();}
+  try {await window.businessState.refresh('run');}
   catch(error){$('s-run-feedback').textContent=error.message;}
 }
 $('s-run-operations').addEventListener('change',event=>{
@@ -844,7 +856,6 @@ window.uiRunPage={
 window.addEventListener('settings-draft-changed',updateRunButtons);
 // refreshWorkspace releases snapshotApplying before renderEnrich emits this event.
 window.addEventListener('paper-reading-state',updateRunButtons);
-window.addEventListener('run-state',event=>{runState=event.detail;renderRun();});
 
 function entityName(value,labels=false) {
   if(typeof value!=='string' || !value.trim() || /[|\p{C}\u2028\u2029]/u.test(value) || (labels && value.includes(';')))throw new Error('名称不能为空，不能包含竖线、换行、控制字符；标签还不能包含分号。');
@@ -893,6 +904,9 @@ function coverStyle(cover) {
   const size=Math.min(cover.width,cover.height),crop=cover.crop || {x:(cover.width-size)/2,y:(cover.height-size)/2,size};
   return `width:${cover.width/crop.size*100}%;left:${-crop.x/crop.size*100}%;top:${-crop.y/crop.size*100}%`;
 }
+function coverCard(j,cover) {
+  return cover.image?`<img src="${esc(cover.image)}" alt="${esc(j.name)} cover" loading="lazy" style="${coverStyle(cover)}">`:'<span class="s-eyebrow">GENERATED COVER</span>';
+}
 function renderJournals() {
   stopJournalTitleScroll();
   const container=$('s-journals'),scroll=container.scrollTop,items=visibleJournals(),focused=document.activeElement?.dataset.journal;
@@ -901,7 +915,7 @@ function renderJournals() {
     const attrs=`data-journal="${esc(j.id)}" data-current="${ui.journal===j.id && ui.detail==='journal'}" draggable="true" tabindex="0" role="group" aria-label="${esc(j.name)} · Enter for details"`;
     if(journalLayout==='array')return `<article class="s-journal-row" ${attrs}><div><strong data-journal-title title="${esc(j.name)}">${esc(j.name)}</strong><small>${esc(identifiers(j).join(' / '))} · ${esc(groupName(j.groupId))}</small></div></article>`;
     const cover=coverOf(j);
-    return `<article class="s-journal-card" ${attrs}><div class="s-card-art">${cover.image?`<img src="${esc(cover.image)}" alt="${esc(j.name)} cover" loading="lazy" style="${coverStyle(cover)}">`:'<span class="s-eyebrow">GENERATED COVER</span>'}</div><h3 data-journal-title title="${esc(j.name)}">${esc(j.name)}</h3><p class="s-card-meta">${esc(identifiers(j).join(' / '))}<br>${esc(groupName(j.groupId))}</p>${j.labels.length?`<p class="s-card-labels">${j.labels.map(esc).join(' · ')}</p>`:''}</article>`;
+    return `<article class="s-journal-card" ${attrs}><div class="s-card-art">${coverCard(j,cover)}</div><h3 data-journal-title title="${esc(j.name)}">${esc(j.name)}</h3><p class="s-card-meta">${esc(identifiers(j).join(' / '))}<br>${esc(groupName(j.groupId))}</p>${j.labels.length?`<p class="s-card-labels">${j.labels.map(esc).join(' · ')}</p>`:''}</article>`;
   }).join(''):`<p class="s-empty">${sources().length?'没有符合筛选的来源。':'关注列表为空，请添加来源。'}</p>`;
   container.scrollTop=scroll;
   container.querySelectorAll('[data-journal-title]').forEach(bindJournalTitleScroll);
@@ -949,11 +963,11 @@ function renderJournalDetail() {
   const j=journal(ui.journal),detail=$('s-journal-detail'),actions=$('s-journal-actions');
   detail.hidden=actions.hidden=ui.detail!=='journal' || !j;
   if(!j){detail.innerHTML='';actions.innerHTML='';return;}
-  const cover=coverOf(j),isSaved=saved.list.journals.some(row=>row.id===j.id),busy=coverJob.busy;
+  const isSaved=saved.list.journals.some(row=>row.id===j.id);
   const previous=$('s-journal-labels'),open=previous?.dataset.journalId===j.id && previous.open;
   const labelScroll=previous?.querySelector('.s-label-options')?.scrollTop || 0;
   const labelSummary=j.labels.join('; ') || 'Unlabeled';
-  detail.innerHTML=`<h2>${esc(j.name)}</h2><section class="s-journal-cover" aria-label="Cover"><div class="s-context-title">COVER</div>${cover.image?`<img class="s-cover" src="${esc(cover.image)}" alt="${esc(j.name)} cover">`:''}<div class="s-cover-status" role="status">${esc(cover.phase)}${coverJob.journal_key===j.id && coverJob.message?' · '+esc(coverJob.message):''}${isSaved?'':' · Save Journal before Cover operations'}</div><div class="s-cover-controls"><button data-cover="search" class="s-button" ${!isSaved || busy || !coverJob.supported?'disabled':''}>Search</button><button data-cover="upload" class="s-button" ${!isSaved || busy?'disabled':''}>Upload</button><button data-cover="crop" class="s-button" ${!isSaved || busy || !cover.image?'disabled':''}>Crop</button>${coverJob.phase==='Running' && coverJob.journal_key===j.id?`<button data-cover="cancel" class="s-button" ${coverJob.cancel_requested?'disabled':''}>Cancel</button>`:''}</div></section>`+journalIdentity(j)+`<label>Group<select id="s-journal-group"><option value="">Ungrouped</option>${list().groups.map(g=>`<option value="${esc(g.id)}">${esc(g.name)}</option>`).join('')}</select></label><label>Service<select id="s-journal-service"><option value="">Unassigned</option>${list().services.map(s=>`<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('')}</select></label><div class="s-label-field"><span id="s-label-caption">Label</span><details id="s-journal-labels" class="s-label-select" data-journal-id="${esc(j.id)}" ${open?'open':''}><summary aria-labelledby="s-label-caption s-label-summary"><span id="s-label-summary" title="${esc(labelSummary)}">${esc(labelSummary)}</span></summary><div class="s-label-options" role="group" aria-label="Label assignments">${list().labels.map(label=>`<label class="s-check"><input type="checkbox" data-journal-label="${esc(label.name)}" ${j.labels.includes(label.name)?'checked':''}>${esc(label.name)}</label>`).join('')}${list().labels.length?'':'<p class="s-help">在 LABEL 目录中添加标签。</p>'}</div></details></div>`;
+  detail.innerHTML=`<h2>${esc(j.name)}</h2><section class="s-journal-cover" aria-label="Cover"></section>`+journalIdentity(j)+`<label>Group<select id="s-journal-group"><option value="">Ungrouped</option>${list().groups.map(g=>`<option value="${esc(g.id)}">${esc(g.name)}</option>`).join('')}</select></label><label>Service<select id="s-journal-service"><option value="">Unassigned</option>${list().services.map(s=>`<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('')}</select></label><div class="s-label-field"><span id="s-label-caption">Label</span><details id="s-journal-labels" class="s-label-select" data-journal-id="${esc(j.id)}" ${open?'open':''}><summary aria-labelledby="s-label-caption s-label-summary"><span id="s-label-summary" title="${esc(labelSummary)}">${esc(labelSummary)}</span></summary><div class="s-label-options" role="group" aria-label="Label assignments">${list().labels.map(label=>`<label class="s-check"><input type="checkbox" data-journal-label="${esc(label.name)}" ${j.labels.includes(label.name)?'checked':''}>${esc(label.name)}</label>`).join('')}${list().labels.length?'':'<p class="s-help">在 LABEL 目录中添加标签。</p>'}</div></details></div>`;
   $('s-journal-group').value=j.groupId || '';$('s-journal-service').value=j.serviceId || '';
   $('s-journal-labels').querySelector('.s-label-options').scrollTop=labelScroll;
   $('s-journal-group').addEventListener('change',event=>changeJournalAssignment(j,{groupId:event.target.value || null}));
@@ -963,12 +977,21 @@ function renderJournalDetail() {
     detail.querySelector(`[data-journal-label="${CSS.escape(input.dataset.journalLabel)}"]`)?.focus({preventScroll:true});
   }));
   actions.innerHTML=`<div class="s-context-divider s-remove-operation"><button class="s-button" data-remove-journal="${esc(j.id)}">Remove Journal</button></div>`;
-  detail.querySelector('[data-cover=search]').addEventListener('click',()=>startCovers(j.id));
-  detail.querySelector('[data-cover=upload]').addEventListener('click',()=>uploadCover(j));
-  detail.querySelector('[data-cover=crop]').addEventListener('click',()=>cropCover(j));
   const resourceButton=document.createElement('button');resourceButton.className='s-button';resourceButton.textContent='Discover / choose Service';resourceButton.disabled=!isSaved;resourceButton.addEventListener('click',()=>void journalResources(j).catch(error=>message(error.message,'error')));detail.append(resourceButton);
+  renderCoverControls();
+}
+function renderCoverControls() {
+  const section=$('s-journal-detail').querySelector('.s-journal-cover'),j=draft && journal(ui.journal);
+  if(!section || !j)return;
+  const cover=coverOf(j),isSaved=saved.list.journals.some(row=>row.id===j.id),busy=coverJob.busy;
+  const current=coverJob.journal_key===j.id,focused=section.contains(document.activeElement)?document.activeElement.dataset.cover:null;
+  section.innerHTML=`<div class="s-context-title">COVER</div>${cover.image?`<img class="s-cover" src="${esc(cover.image)}" alt="${esc(j.name)} cover">`:''}<div class="s-cover-status" role="status">${esc(cover.phase)}${current && coverJob.message?' · '+esc(coverJob.message):''}${isSaved?'':' · Save Journal before Cover operations'}</div><div class="s-cover-controls"><button data-cover="search" class="s-button" ${!isSaved || busy || !coverJob.supported || coverJob.admission_open===false?'disabled':''}>Search</button><button data-cover="upload" class="s-button" ${!isSaved || busy?'disabled':''}>Upload</button><button data-cover="crop" class="s-button" ${!isSaved || busy || !cover.image?'disabled':''}>Crop</button>${coverJob.phase==='Running' && current?`<button data-cover="cancel" class="s-button" ${coverJob.cancel_requested?'disabled':''}>Cancel</button>`:''}</div>`;
+  section.querySelector('[data-cover=search]').addEventListener('click',()=>startCovers(j.id));
+  section.querySelector('[data-cover=upload]').addEventListener('click',()=>uploadCover(j));
+  section.querySelector('[data-cover=crop]').addEventListener('click',()=>cropCover(j));
   const requestId=coverJob.request_id;
-  detail.querySelector('[data-cover=cancel]')?.addEventListener('click',()=>void coverAction('/settings/covers/search/cancel',{request_id:requestId}));
+  section.querySelector('[data-cover=cancel]')?.addEventListener('click',()=>void coverAction('/settings/covers/search/cancel',{request_id:requestId}));
+  if(focused)section.querySelector(`[data-cover="${focused}"]:enabled`)?.focus({preventScroll:true});
 }
 function carsiOptions(resources) {
   return '<option value="">Choose a resource</option>'+resources.map(r=>
@@ -1186,18 +1209,15 @@ root.addEventListener('drop',event=>{
 });
 root.addEventListener('dragend',()=>{drag=null;root.querySelectorAll('[data-drop]').forEach(node=>node.removeAttribute('data-drop'));});
 
-async function refreshCovers() {
-  clearTimeout(coverTimer);
-  try {
-    coverJob=await uiNext.request('/settings/covers/search');
-    if(!coverJob.busy)applyCoverDetails(await uiNext.request('/api/ui-next/settings'));
-    renderJournalsPage();
-  } catch(error){message(error.message,'error');}
-  if(coverJob.busy)coverTimer=setTimeout(refreshCovers,1000);
-}
-async function coverAction(path,extra={}) {
-  try {await formRequest(path,extra,{draft:false});await refreshCovers();}
+async function coverAction(path,extra={},journalKey=null) {
+  try {await formRequest(path,extra,{draft:false});}
   catch(error){message(error.message,'error');}
+  finally {
+    if(!window.businessState.connected()) {
+      if(journalKey)refreshCoverImage(journalKey);
+      void window.businessState.refresh('cover').catch(()=>{});
+    }
+  }
 }
 function startCovers(id) {
   if(typeof id!=='string' || !id.trim())return;
@@ -1215,10 +1235,11 @@ function cropCover(j) {
       const data=editor.instance.getData(),epsilon=Math.max(cover.width,cover.height)*1e-7;
       const edge=(value,limit)=>value<0 && value>=-epsilon?0:value>limit && value<=limit+epsilon?limit:value;
       const size=edge(Math.min(data.width,data.height),Math.min(cover.width,cover.height));
-      const result=await formRequest('/settings/covers/'+encodeURIComponent(j.id)+'/crop',{
+      await formRequest('/settings/covers/'+encodeURIComponent(j.id)+'/crop',{
         sha256:cover.sha256,x:edge(data.x,cover.width-size),y:edge(data.y,cover.height-size),size,
       },{draft:false});
-      setCoverDetail(j.id,result.cover);renderJournals();renderJournalDetail();return true;
+      if(!window.businessState.connected())refreshCoverImage(j.id);
+      return true;
     } catch(failure){error.textContent=failure.message;return false;}
     finally {editor.pending=false;cancelButton.disabled=zoom.disabled=false;editor.instance.enable();}
   }}]);
@@ -1249,10 +1270,9 @@ function cropCover(j) {
 function uploadCover(j) {
   showDialog('Upload Cover','<label>Image file<input id="s-upload-file" type="file" accept="image/*"></label><p id="s-upload-error" role="alert"></p>',[cancel,{label:'Upload',primary:true,run:async()=>{
     const file=$('s-upload-file').files[0];if(!file){$('s-upload-error').textContent='请选择图片。';return false;}
-    await coverAction('/settings/covers/'+encodeURIComponent(j.id)+'/upload',{file});
+    await coverAction('/settings/covers/'+encodeURIComponent(j.id)+'/upload',{file},j.id);
   }}]);
 }
-window.addEventListener('pagehide',()=>clearTimeout(coverTimer));
 
 function closePreview() {
   preview=null;$('s-file-preview').hidden=true;$('s-'+view).hidden=false;
@@ -1317,14 +1337,13 @@ async function exportFile(kind='list',discard=false) {
   }
   const result=await formRequest('/settings/export',discard?{export_discard:'yes'}:{},{download:true});
   if(!result.blob){showIssues(result);return;}
-  if(discard){await loadSettings();await refreshSavedWorkspace();}
+  if(discard){await loadSettings();}
   const text=await result.blob.text();
   beginPreview(kind,'Export User Data',result.filename,'当前配置已保存的 Journal、Group、Label、Service 与顺序；不含凭据和外部缓存。',[{title:'Saved file',text}],[
     {label:'Return to Settings',run:closePreview},{label:'Download',primary:true,run:()=>{const url=URL.createObjectURL(result.blob),link=document.createElement('a');link.href=url;link.download=result.filename;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}}]);
 }
 function reloadSettings() {
-  if(!draft){void loadSettings();
-void refreshRun();return;}
+  if(!draft){void loadSettings();return;}
   showDialog('Reload Settings from Disk','<p>丢弃全部未保存配置并重新读取文件。独立 Cover 资源保留。</p><label>Type RELOAD<input id="s-reload-word" autocomplete="off" spellcheck="false"></label><p id="s-reload-error" role="alert"></p>',[cancel,{label:'Reload / discard draft',primary:true,run:async()=>{
     if($('s-reload-word').value!=='RELOAD'){$('s-reload-error').textContent='请输入完整的 RELOAD。';return false;}
     await autosave?.pause();
@@ -1369,11 +1388,45 @@ function setCoverDetail(id,detail) {
     image:['Uploaded','Downloaded'].includes(detail.state)?'/settings/covers/'+encodeURIComponent(id)+'/image?revision='+detail.sha256:null,
     phase:detail.state+(detail.message?' · '+detail.message:'')};
   covers.set(id,next);
-  if(!same(previous,next))window.dispatchEvent(new CustomEvent('journal-cover-changed',{detail:{journalKey:id,cover:detail}}));
+  if(same(previous,next))return;
+  window.dispatchEvent(new CustomEvent('journal-cover-changed',{detail:{journalKey:id,cover:detail}}));
+  const item=draft && journal(id);
+  if(!item)return;
+  const art=$('s-journals').querySelector(`[data-journal="${CSS.escape(id)}"] .s-card-art`);
+  if(art)art.innerHTML=coverCard(item,next);
+  if(ui.journal===id)renderCoverControls();
 }
 function applyCoverDetails(data) {
-  for(const [id,detail] of Object.entries(data.covers || {}))setCoverDetail(id,detail);
-  for(const id of covers.keys())if(!Object.hasOwn(data.covers || {},id))covers.delete(id);
+  const savedCovers=data.covers || {};
+  for(const [id,detail] of Object.entries(savedCovers))if(!coverChanges.has(id))setCoverDetail(id,detail);
+  for(const id of covers.keys())if(!Object.hasOwn(savedCovers,id) && !coverReads.has(id)) {
+    covers.delete(id);coverChanges.delete(id);
+  }
+}
+function refreshCoverImage(id) {
+  coverChanges.add(id);
+  if(coverReads.has(id)) {coverReads.get(id).dirty=true;return;}
+  const read={dirty:true,controller:new AbortController()},context=window.businessState.currentContext();
+  coverReads.set(id,read);
+  void (async()=>{
+    let retried=false;
+    while(read.dirty && context===window.businessState.currentContext() && coverReads.get(id)===read) {
+      read.dirty=false;
+      try {
+        const data=await uiNext.request('/settings/covers/'+encodeURIComponent(id)+'/detail',undefined,{businessSnapshot:true,signal:read.controller.signal});
+        retried=false;
+        if(context===window.businessState.currentContext() && coverReads.get(id)===read && !read.dirty)setCoverDetail(id,data.cover);
+      } catch(error){
+        if(coverReads.get(id)!==read || read.dirty || error.stale)continue;
+        if(error.retryable && !retried){retried=true;read.dirty=true;}
+        else coverChanges.delete(id);
+      }
+    }
+  })().finally(()=>{if(coverReads.get(id)===read)coverReads.delete(id);});
+}
+function clearCoverReads() {
+  for(const read of coverReads.values())read.controller.abort();
+  coverReads.clear();coverChanges.clear();
 }
 const ordinaryMonitorFields={name:'name',keyword_expression:'expression',from_month:'from',to_month:'to',log_level:'log',enabled_providers:'enabledProviders',crossref_mailto:'crossrefMailto',provider_aliases:'aliases',provider_order:'providerOrder',...Object.fromEntries(concurrencyFields.map(([name,key])=>[name,key])),institution_name:'institutionName',institution_idp_entity_id:'idp',institution_use_shibboleth:'useShibboleth',institution_product_tenant_id:'productTenant',institution_gale_location_id:'galeLocation',institution_resource_url:'institutionResource'};
 function ordinaryValues(source=draft) {
@@ -1402,19 +1455,24 @@ function initializeAutosave(data,{restore=false}={}) {
     let storage;try{storage=localStorage;}catch{}
     autosave=createAutosave({storage,key:'allfold.configuration-draft:'+data.config_path,
       write:async patch=>{
+        const context=window.businessState.currentContext();
         const response=await fetch('/api/ui-next/settings/autosave',{method:'POST',cache:'no-store',headers:{Accept:'application/json','Content-Type':'application/json'},body:JSON.stringify({...patch,csrf_token:uiNext.csrf_token})});
         const result=await response.json();if(!response.ok)throw Error(result.message || 'Autosave failed');
+        if(context!==window.businessState.currentContext()) {
+          reconcileRequired=true;
+          message(result.saved?'配置提交已完成。Workspace 已变化，请核对保留的草稿。':result.message,'error');
+          return {...result,saved:false,outcome:'REVISION_CONFLICT'};
+        }
         if(!result.saved){message(result.message || result.outcome,result.outcome==='TASK_ACTIVE'?'normal':'error');if(result.outcome==='INVALID_DRAFT')showIssues(result);return result;}
         return {...result,...ordinaryData(result),response:result};
       },
       onSaved:(result,values)=>{
         const data=result.response;serverState=data;saved=project(data);draft.revisions=copy(saved.revisions);
-        applyOrdinaryValues(values);reconcileRequired=false;applyCoverDetails(data);updateDirty();renderRun();
+        applyOrdinaryValues(values);reconcileRequired=false;updateDirty();renderRun();
         clearValidationIssues();message('');
-        window.dispatchEvent(new Event('settings-saved'));
       },
       onRestore:values=>{applyOrdinaryValues(values);},
-      onState:state=>{autosaveStatus=state;updateDirty();updateRunButtons();},
+      onState:state=>{autosaveStatus=state;updateDirty();updateRunButtons();resumeSettingsObservation();},
     });
     window.allfoldAutosave={flush:async()=>{
       if(loading || operationPending || explicitDirty())return false;
@@ -1434,11 +1492,11 @@ async function applyExplicit(source,approval={}, {skipFlush=false}={}) {
     showDialog('Confirm saved Service removal',`<p>影响由当前磁盘版本计算；Workspace 和 Zotero 数据保留。</p>${memberList(lines)}`,[cancel,{label:'Confirm removal',primary:true,run:()=>applyExplicit(source,{confirm_settings_deletions:'yes',settings_deletion_proof:data.deletion_proof},{skipFlush:true})}]);return false;
   }
   if(!data.saved){showIssues(data);if(['PARTIAL_SAVE','REVISION_CONFLICT'].includes(data.save?.outcome))reconcileRequired=true;return false;}
+  if(data.staleState){showIssues(data);return true;}
   serverState=data;saved=project(data);draft=copy(saved);
-  if(previous.workspace!==saved.monitor.workspace)window.dispatchEvent(new Event('workspace-reset'));
   for(const key of ['workspace','pubmedKey','pubmedKeyAction','openalexKey','openalexKeyAction'])
     if(!same(retained[key],source.monitor[key]) || same(source.monitor[key],previous[key]))draft.monitor[key]=retained[key];
-  initializeAutosave(data);syncMonitor();renderJournalsPage();updateDirty();showIssues(data);await refreshRun();await refreshSavedWorkspace();return true;
+  initializeAutosave(data);syncMonitor();renderJournalsPage();updateDirty();showIssues(data);return true;
 }
 async function saveProviderKey(provider) {
   if(!await autosave?.flush())return false;
@@ -1474,11 +1532,11 @@ casSaveButton.addEventListener('click',()=>{
     try {
       const response=await fetch('/api/ui-next/settings/credentials',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({csrf_token:uiNext.csrf_token,operation:action==='clear'?'clear':'save',username:casDraft.username.trim(),password:action==='replace'?casDraft.password:'',expected_revision:casSaved.revision})});
       const result=await response.json();
-      if(!response.ok || !result.ok){casError=casErrorText(result.error);renderCAS();message(result.message || casError,'error');return false;}
-      casReadVersion++;casSaved={configured:result.configured,username:result.username,revision:result.revision};casDraft={username:result.username,password:result.configured?keyMask:''};casError='';renderCAS();updateDirty();
+      if(!response.ok || !result.ok){credentialsRefreshDeferred=true;casError=casErrorText(result.error);renderCAS();message(result.message || casError,'error');return false;}
+      casReadVersion++;casHasBaseline=true;casSaved={configured:result.configured,username:result.username,revision:result.revision};casDraft={username:result.username,password:result.configured?keyMask:''};casError='';renderCAS();updateDirty();
       if(result.message)message(result.message,'error');
       return true;
-    }catch{casError='凭据提交结果无法确认；草稿保留，请重新读取安全存储状态后核对。';renderCAS();return false;}
+    }catch{credentialsRefreshDeferred=true;casError='凭据提交结果无法确认；草稿保留，请重新读取安全存储状态后核对。';renderCAS();return false;}
     finally{setOperationPending(false);}
   });
 });
@@ -1494,16 +1552,63 @@ $('s-autosave-reconcile').addEventListener('click',async()=>{
   }catch(error){message(error.message,'error');}
 });
 for(const input of document.querySelectorAll('[data-monitor]'))if(!['workspace','pubmedKey','openalexKey'].includes(input.dataset.monitor))input.addEventListener('blur',()=>{if(!institutionInputInvalid)void autosave?.flush();});
-window.addEventListener('online',()=>{if(autosave?.status==='Failed')void autosave.retry();});
 window.addEventListener('beforeunload',event=>{if(dirty() || autosave?.busy){event.preventDefault();event.returnValue='仍有待提交的配置；普通草稿可在恢复后核对，凭据不会进入恢复存储。';}});
 
 function adoptState(data) {
   closeLabelPicker();
   const resetChanged=serverState && serverState.values.monitor_revision_digest!==data.values.monitor_revision_digest;
-  const firstLoad=!serverState,workspaceChanged=Boolean(serverState && serverState.saved_workspace!==data.saved_workspace);clearAssignmentUndo();serverState=data;uiNext.csrf_token=data.csrf_token;saved=project(data);draft=copy(saved);revision++;
-  loading=false;reconcileRequired=false;initializeAutosave(data,{restore:firstLoad});applyCoverDetails(data);reconcileSelections();syncMonitor();renderJournalsPage();updateDirty();
-  if(workspaceChanged)window.dispatchEvent(new Event('workspace-reset'));
+  const firstLoad=!serverState;clearAssignmentUndo();serverState=data;uiNext.csrf_token=data.csrf_token;saved=project(data);draft=copy(saved);revision++;
+  loading=false;reconcileRequired=false;initializeAutosave(data,{restore:firstLoad});applyCoverDetails(data);reconcileSelections();syncMonitor();renderJournalsPage();setOperationPending(operationPending);
   if(resetChanged){clearReset();if($('s-reset-section').open)void refreshResetPreview();}
+}
+function resumeSettingsObservation() {
+  if(!deferredSettings || settingsObservationQueued || operationPending || autosave?.busy)return;
+  settingsObservationQueued=true;
+  // The form request's caller applies its ACK after the request releases its
+  // busy flag. Wait for that continuation before comparing the socket echo.
+  queueMicrotask(()=>queueMicrotask(()=>{
+    settingsObservationQueued=false;
+    if(!deferredSettings || operationPending || autosave?.busy)return;
+    const echoed=deferredSettings;
+    deferredSettings=null;
+    if(!same(echoed.values,serverState?.values))window.businessState.invalidate('settings');
+  }));
+}
+function observeSettings(data,{error}={}) {
+  if(error && loading){message(error.message,'error');return;}
+  if(data===null){deferredSettings=null;return;}
+  if(!data)return;
+  maintenance=data.maintenance===true;
+  if(!saved) {
+    adoptState(data);journalLayoutHost.sync();void loadCASStatus({background:true});
+    if(data.issues?.length)message(data.issues.map(i=>`${i.message}${i.path?' · '+i.path:''}`).join('\n'),'error');
+    return;
+  }
+  applyCoverDetails(data);
+  if(operationPending || autosave?.busy) {
+    deferredSettings=data;
+    updateDirty();return;
+  }
+  const next=project(data);
+  if(same(saved,next)) {
+    serverState=data;updateDirty();return;
+  }
+  if(!autosave.observe(ordinaryData(data),{protect:autosave.dirty || explicitDirty() || !!preview || !!cropEditor || reconcileRequired})) {
+    reconcileRequired=true;updateDirty();return;
+  }
+  const resetChanged=saved.revisions.monitor_revision_digest!==next.revisions.monitor_revision_digest;
+  const listChanged=!same(saved.list,next.list);
+  const previewExpression=saved.monitor.expression!==next.monitor.expression;
+  serverState=data;saved=next;draft=copy(saved);revision++;
+  syncMonitor({previewExpression});
+  if(listChanged){clearAssignmentUndo();reconcileSelections();renderJournalsPage();}
+  if(resetChanged){clearReset();if($('s-reset-section').open)void refreshResetPreview();}
+  updateDirty();
+}
+function refreshCredentialAvailability() {
+  if(operationPending){credentialsRefreshDeferred=true;return;}
+  credentialsRefreshDeferred=false;
+  void loadCASStatus({background:true});
 }
 function submission(source=draft) {
   if(institutionInputInvalid)throw new Error('请从候选列表选择机构，或清空选择。');
@@ -1534,6 +1639,7 @@ async function formRequest(path,extra={},options={}) {
   const form=options.draft===false?new FormData():submission(options.source || draft);
   if(path==='/settings/save')for(const provider of ['pubmed','openalex'])if((options.source || draft).monitor[provider+'KeyAction']==='replace')form.set(provider+'_api_key',(options.source || draft).monitor[provider+'Key']);
   form.set('csrf_token',uiNext.csrf_token || '');for(const [key,value] of Object.entries(extra))form.set(key,value);
+  const dispatchedContext=window.businessState.currentContext();
   setOperationPending(true);
   try {
     let response;
@@ -1545,6 +1651,8 @@ async function formRequest(path,extra={},options={}) {
     }
     let data;
     try{data=await response.json();}catch{if(path==='/settings/save')reconcileRequired=true;throw new Error('服务响应无法读取；请 Reload 核对磁盘状态，当前草稿保留。');}
+    const context=response.headers.get('X-Allfold-State-Context');
+    if(context ? !window.businessState.observeContext(context) : dispatchedContext!==window.businessState.currentContext())data.staleState=true;
     if(!response.ok){const error=new Error(data.message || data.reset_error || `请求失败 (${response.status})`);error.state=data;throw error;}
     return data;
   } finally {setOperationPending(false);}
@@ -1581,12 +1689,8 @@ function showIssues(data) {
     }
     else openSettings('settings',true);first.focus();}
 }
-async function refreshSavedWorkspace() {
-  try {await window.uiWorkspace.refresh();}
-  catch(error){message('配置状态已更新；Workspace 读取失败：'+error.message,'error');}
-}
 async function acceptOperation(data) {
-  if(data.saved){if(preview)closePreview();adoptState(data);showIssues(data);await refreshRun();await refreshSavedWorkspace();return true;}
+  if(data.saved){if(preview)closePreview();if(!data.staleState)adoptState(data);showIssues(data);return true;}
   if(data.save?.outcome==='PARTIAL_SAVE')reconcileRequired=true;
   showIssues(data);updateDirty();return false;
 }
@@ -1643,11 +1747,11 @@ $('s-reset-workspace').addEventListener('click',()=>{
     try {
       const result=await formRequest(`/settings/${scope}-reset`,{reset_token:current.reset_token},{draft:false});
       $('s-reset-result').textContent=resetReport(result);
-      if(result.reset_success){
-        window.dispatchEvent(new Event(scope==='logs'?'logs-reset':'workspace-reset'));
-        if(scope==='workspace'){await refreshSavedWorkspace();await refreshDiagnostic('health');}
-      }
-    }catch(error){$('s-reset-result').textContent=error.state?resetReport(error.state):error.message;}finally{clearReset();}
+      if(scope==='workspace' && result.reset_success)await refreshDiagnostic('health');
+    }catch(error){
+      $('s-reset-result').textContent=error.state?resetReport(error.state):error.message;
+      if(scope==='workspace' && error.state?.reset_result?.workspace_invalidated)await refreshDiagnostic('health');
+    }finally{clearReset();}
   },scope==='logs'?'清除 Logs':'永久删除 Workspace');
 });
 $('s-export-diagnostics').addEventListener('click',async()=>{
@@ -1658,13 +1762,10 @@ $('s-export-diagnostics').addEventListener('click',async()=>{
   finally {button.disabled=false;}
 });
 async function loadSettings() {
-  loading=true;root.querySelector('.s-content').inert=true;updateDirty();
-  try {const data=await uiNext.request('/api/ui-next/settings');adoptState(data);await loadCASStatus();coverJob=data.cover_search;journalLayoutHost.sync();
-    if(data.issues.length)message(data.issues.map(i=>`${i.message}${i.path?' · '+i.path:''}`).join('\n'),'error');
-    else message('');
-    if(coverJob.busy)coverTimer=setTimeout(refreshCovers,1000);
+  try {
+    const data=await window.businessState.refresh('settings');
+    if(data && saved){adoptState(data);await loadCASStatus();}
   }catch(error){message(error.message,'error');}
-  finally{root.querySelector('.s-content').inert=loading;updateDirty();}
 }
 const developerModeKey='inbox-rhine.developer-mode';
 function savedDeveloperMode() {
@@ -1696,5 +1797,21 @@ for(const {id,write} of presentationPreferences)$(id).addEventListener('change',
 });
 window.addEventListener('ui-preferences-changed',syncPresentationPreferences);
 void loadInstitutionCatalog();
-void loadSettings();
-void refreshRun();
+root.querySelector('.s-content').inert=true;
+window.businessState.watch('settings',(data,metadata)=>{
+  try {observeSettings(data,metadata);}catch(error){message(error.message,'error');}
+});
+window.businessState.watch('run',state=>{runState=state;updateRunButtons();renderRunRecords();});
+window.businessState.watch('cover',state=>{
+  coverJob=state || {phase:'Idle',journal_key:null,busy:false,supported:false};renderCoverControls();
+});
+window.businessState.onChange('cover-image',({resources,resync,reason})=>{
+  if(resync){clearCoverReads();if(reason==='change')window.businessState.invalidate('settings');}
+  for(const id of resources)refreshCoverImage(id);
+});
+window.businessState.onChange('credentials',refreshCredentialAvailability);
+window.addEventListener('pagehide',event=>{
+  clearCoverReads();clearTimeout(expressionTimer);expressionVersion++;
+  if(!event.persisted)autosave?.dispose();
+});
+window.addEventListener('pageshow',event=>{if(event.persisted && draft && !queryPreview)scheduleExpressions();});

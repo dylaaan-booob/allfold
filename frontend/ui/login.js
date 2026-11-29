@@ -1,8 +1,13 @@
 import {recoveryLabel} from './business-results.js';
 const $=id=>document.getElementById(id);
 const layout=window.allfoldLayout.create({root:$('login-page'),workspace:'login',minContentWidth:360});
+const business=window.businessState;
 const excludedServices=new Set();
-let state=null,timer=null,busy=false,recovering=false,revision=0,selectedService=null;
+let state=null,busy=false,recovering=false,context=0,selectedService=null,readError='';
+
+function unavailable() {
+  return busy || recovering || !state || state.active || state.supported===false || state.admission_open===false;
+}
 
 function button(label,action,disabled=false) {
   const node=document.createElement('button');
@@ -23,16 +28,16 @@ function row(name,preparation,{id,manual=false,accessURL=null}={}) {
     const label=document.createElement('label'),check=document.createElement('input');
     label.className='s-check';
     check.type='checkbox';check.checked=!excludedServices.has(id);
-    check.disabled=busy || recovering || Boolean(state?.active) || preparation?.status==='Unavailable';
+    check.disabled=unavailable() || preparation?.status==='Unavailable';
     check.addEventListener('change',()=>{
       if(check.checked)excludedServices.delete(id);else excludedServices.add(id);
-      $('login-start').disabled=!selection().length;
+      $('login-start').disabled=unavailable() || !selection().length;
     });
     label.append(check,title);item.append(label);
   }
   item.append(status);
   if(manual && accessURL){
-    const visit=button('Visit',()=>mutate('start',{service_id:id}),busy || recovering || Boolean(state?.active));
+    const visit=button('Visit',()=>mutate('start',{service_id:id}),unavailable());
     visit.dataset.loginAction='visit';item.append(visit);
   }
   const diagnostic=preparation?.diagnostic;
@@ -50,17 +55,18 @@ function selection() {
     && service.preparation?.status!=='Unavailable' && !excludedServices.has(service.id)).map(service=>service.id);
 }
 function render() {
-  $('login-start').disabled=!selection().length || busy || recovering || Boolean(state?.active);
+  $('login-start').disabled=!selection().length || unavailable();
   $('login-cancel').hidden=!state?.active || Boolean(state.finished_at);
   $('login-cancel').disabled=busy || Boolean(state?.cancel_requested);
-  if(!state)return;
+  if(!state){$('login-status').textContent=readError || '正在读取已保存的 Services…';$('login-services').replaceChildren();return;}
   const phase=state.finished_at && !state.resources_released?'Login 已结束，等待资源释放':
     state.active && state.cancel_requested?'正在取消':({preparing:'正在准备 Services',completed:'准备结束',failed:'Login 失败',
    interrupted:'Browser 连接已中断',canceled:'Login 已取消'})[state.phase] || '';
+  const availability=state.supported===false?'Browser 连接暂不可用':state.admission_open===false?'维护期间暂停准备 Services':'';
   const batch=state.workflow_id?state.services.filter(service=>service.preparation?.workflow_id===state.workflow_id):[];
   const opened=batch.filter(service=>service.preparation.status==='Opened').length;
-  $('login-status').textContent=state.services.length?[phase,batch.length && `${opened} / ${batch.length} Services opened`].filter(Boolean).join(' · '):
-    '请先在 Journals 的 Access 中保存 Service。';
+  $('login-status').textContent=readError || (state.services.length?[phase,batch.length && `${opened} / ${batch.length} Services opened`,availability].filter(Boolean).join(' · '):
+    '请先在 Journals 的 Access 中保存 Service。');
   const focused=document.activeElement,action=focused?.dataset.loginAction;
   const focusedKey=focused?.closest('[data-login-key]')?.dataset.loginKey;
   const expanded=new Set([...$('login-main').querySelectorAll('.login-service-row details[open]')]
@@ -79,33 +85,25 @@ function render() {
     (action?entry?.querySelector(`[data-login-action="${action}"]:not(:disabled)`):entry)?.focus({preventScroll:true});
   }
 }
-function poll() {
-  clearTimeout(timer);
-  if(recovering || state?.active)timer=setTimeout(()=>void refresh(),1000);
-}
-function accept(next) {
-  recovering=false;state=next;render();
-}
 async function refresh() {
-  if(busy)return;
-  const read=++revision;clearTimeout(timer);
-  try {const next=await uiNext.request('/api/login/state');if(read===revision)accept(next);}
-  catch(error){if(read===revision)$('login-status').textContent=error.message;}
-  finally{if(read===revision)poll();}
+  try {await business.refresh('login');}
+  catch(error){if(!error.stale){readError=error.message;render();}}
 }
 async function mutate(action,body) {
-  if(busy || recovering || (action!=='cancel' && state?.active) || (action==='cancel' && state?.cancel_requested))return;
-  ++revision;busy=true;clearTimeout(timer);render();
+  if(busy || recovering || (action==='start' && unavailable()) || (action==='cancel' && state?.cancel_requested))return;
+  const generation=context;
+  let submitted=false;
+  busy=true;render();
   try {
     if(action==='start' && window.allfoldAutosave && !await window.allfoldAutosave.flush()){
       uiNext.notice('配置尚未保存，请处理保存状态后重试。');return;
     }
-    const next=await uiNext.request('/api/login/'+action,body);
-    accept(next);
-  }catch(error){recovering=true;uiNext.notice(error.message);}
+    if(generation!==context || (action==='start' && state?.active))return;
+    submitted=true;await uiNext.request('/api/login/'+action,body);
+  }catch(error){if(generation===context)recovering=true;uiNext.notice(error.message);}
   finally{
+    if(submitted)await refresh();
     busy=false;render();
-    if(recovering)await refresh();else poll();
   }
 }
 $('login-start').addEventListener('click',()=>mutate('start',{service_ids:selection()}));
@@ -114,10 +112,13 @@ window.workspaceNavigation.register('login',{
   enter(){
     window.dispatchEvent(new Event('login-settings-mount'));
     layout.sync();$('login-main').focus({preventScroll:true});
-    void refresh();
+    if(recovering)void refresh();else business.activate('login');
   },
 });
 window.addEventListener('workflow-service-selected',event=>{selectedService=event.detail.serviceId;render();});
-window.addEventListener('settings-saved',()=>{if(window.workspaceNavigation.current()==='login')void refresh();});
-window.addEventListener('pagehide',()=>clearTimeout(timer));
-if(window.workspaceNavigation.current()==='login')void refresh();
+business.watch('login',(next,metadata)=>{
+  readError=metadata?.error?.message || '';
+  if(readError){render();return;}
+  if(next===null){context++;excludedServices.clear();selectedService=null;}
+  recovering=false;state=next;render();
+});

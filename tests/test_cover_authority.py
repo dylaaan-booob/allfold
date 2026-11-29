@@ -7,7 +7,7 @@ import pytest
 
 from allfold.application.browser_runtime import BrowserTaskLock
 from allfold.application.coordinators.journal_covers import JournalCoverSearch
-from allfold.application.journal_covers import cover_details, upload_cover
+from allfold.application.journal_covers import CoverConflict, cover_details, upload_cover
 from allfold.persistence.user_state import load_user_state, compare_write_user_state
 from electron_test_helpers import PendingBridge
 from safety_config_helpers import current_mapping_document
@@ -24,7 +24,8 @@ def test_cover_result_survives_unrelated_edits_but_cannot_replace_changed_target
     config, path, journal, _ = current_mapping_document(tmp_path)
     state = load_user_state(config, path)
     bridge, lock = PendingBridge(), BrowserTaskLock()
-    search = JournalCoverSearch(bridge, lock)
+    saved_images = []
+    search = JournalCoverSearch(bridge, lock, on_cover_change=saved_images.append)
     search.start(path, (journal,), journal.key, config_path=config)
     assert bridge.dispatched.wait(2)
     if change == 'unrelated':
@@ -43,8 +44,90 @@ def test_cover_result_survives_unrelated_edits_but_cannot_replace_changed_target
         'image_base64': base64.b64encode(image_data()).decode()})
     search.join()
     assert search.state()['phase'] == ('Completed' if change in {'unrelated', 'display'} else 'Failed')
+    assert saved_images == ([journal.key] if change in {'unrelated', 'display'} else [])
     if change in {'journal', 'asset'}:
         assert cover_details(path, journal.key) == existing
+
+
+def test_upload_and_crop_notify_after_the_saved_cover_changes(tmp_path):
+    config, path, journal, _ = current_mapping_document(tmp_path)
+    covers = None
+    writing, saved = [], []
+
+    def cover_changed(journal_key):
+        saved.append((journal_key, cover_details(path, journal_key)))
+
+    covers = JournalCoverSearch(on_change=lambda: writing.append(covers.state()['busy']),
+                                on_cover_change=cover_changed)
+    with pytest.raises(ValueError):
+        covers.upload(path, journal.key, b'not an image', config_path=config)
+    assert writing == [True, False] and not saved
+    assert covers.upload(path, journal.key, image_data(), config_path=config) == 'Uploaded'
+    key, uploaded = saved.pop()
+    assert key == journal.key and uploaded['state'] == 'Uploaded'
+    crop = {'x': 0.0, 'y': 0.0, 'size': 0.5}
+    with pytest.raises(CoverConflict):
+        covers.crop(path, journal.key, 'old-digest', crop, config_path=config)
+    assert not saved
+    cropped = covers.crop(path, journal.key, uploaded['sha256'], crop, config_path=config)
+    assert cropped['crop'] == crop and saved == [(journal.key, cropped)]
+    covers.crop(path, journal.key, uploaded['sha256'], crop, config_path=config)
+    assert saved == [(journal.key, cropped)]
+
+
+def test_cover_http_resources_share_the_accepted_asset_root(tmp_path):
+    from hashlib import sha256
+
+    from fastapi.testclient import TestClient
+    from allfold.web.app import create_app
+    from electron_test_helpers import OfflineBridge
+
+    config, path, journal, _ = current_mapping_document(tmp_path)
+    other_list = tmp_path / 'other' / path.name
+    other_list.parent.mkdir()
+    other_list.write_bytes(path.read_bytes())
+    upload_cover(path, journal.key, image_data('red'), config_path=config)
+    upload_cover(other_list, journal.key, image_data('blue'), config_path=config)
+    with TestClient(create_app(config, electron_bridge=OfflineBridge()), base_url='http://localhost') as client:
+        config.write_text(config.read_text().replace(f'venue_whitelist: {path.name}',
+                                                     f'venue_whitelist: other/{path.name}'))
+        assert 'venue_whitelist: other/' in config.read_text()
+        route = f'/settings/covers/{journal.key}'
+        original = client.get(route + '/detail').json()['cover']
+        assert original == cover_details(path, journal.key)
+        image = client.get(route + '/image')
+        assert image.status_code == 200 and sha256(image.content).hexdigest() == original['sha256']
+        token = client.get('/api/ui-next/settings?accepted=true').json()['csrf_token']
+        assert client.post(route + '/crop', data={'csrf_token': token, 'sha256': original['sha256'],
+                                                  'x': 0, 'y': 0, 'size': .5}).json()['ok']
+        assert client.post(route + '/upload', data={'csrf_token': token},
+                           files={'file': ('synthetic.png', image_data('green'), 'image/png')}).json()['ok']
+        assert client.get(route + '/detail').json()['cover'] == cover_details(path, journal.key)
+        assert cover_details(other_list, journal.key)['sha256'] != cover_details(path, journal.key)['sha256']
+
+
+def test_cover_reports_durability_failure_and_notifies_the_visible_replacement(tmp_path, monkeypatch):
+    import os
+    import stat
+
+    config, path, journal, _ = current_mapping_document(tmp_path)
+    upload_cover(path, journal.key, image_data(), config_path=config)
+    uploaded = cover_details(path, journal.key)
+    saved = []
+    covers = JournalCoverSearch(on_cover_change=lambda key: saved.append(cover_details(path, key)))
+    crop = {'x': 0.0, 'y': 0.0, 'size': 0.5}
+    fsync = os.fsync
+
+    def fail_directory_sync(fd):
+        if stat.S_ISDIR(os.fstat(fd).st_mode):
+            raise OSError('synthetic durability error')
+        return fsync(fd)
+
+    monkeypatch.setattr(os, 'fsync', fail_directory_sync)
+    with pytest.raises(OSError, match='durability error'):
+        covers.crop(path, journal.key, uploaded['sha256'], crop, config_path=config)
+    assert len(saved) == 1 and saved[0]['crop'] == crop
+    assert not covers.state()['busy']
 
 
 def test_cancel_cover_uses_its_captured_identity_and_retains_admission_until_native_settles(tmp_path):

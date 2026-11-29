@@ -2,7 +2,7 @@
 import base64
 import binascii
 from concurrent.futures import CancelledError
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from copy import deepcopy
 from pathlib import Path
 import threading
@@ -23,7 +23,8 @@ FAILED_MESSAGE = "未获取到图片"
 
 
 class JournalCoverSearch:
-    def __init__(self, bridge=None, browser_lock=None, *, diagnostics=None, settings_lock=None, workspace_tasks=None):
+    def __init__(self, bridge=None, browser_lock=None, *, diagnostics=None, settings_lock=None, workspace_tasks=None,
+                 on_change=None, on_cover_change=None):
         self.bridge, self.browser_lock = bridge, browser_lock
         self.workspace_tasks = workspace_tasks
         self.diagnostics = diagnostics
@@ -31,9 +32,10 @@ class JournalCoverSearch:
         self._asset_lock = threading.Lock()
         self._settings_lock = (settings_lock if settings_lock is not None else
                                workspace_tasks.settings_lock if workspace_tasks is not None else threading.RLock())
-        self._uploading = False
+        self._writing_asset = False
         self._task = None
-        self._execution = ForegroundExecution(self._lock)
+        self._execution = ForegroundExecution(self._lock, on_change=on_change)
+        self._on_cover_change = on_cover_change
 
     @property
     def running(self):
@@ -44,8 +46,10 @@ class JournalCoverSearch:
             task, execution = self._task, self._execution.snapshot()
             state = dict(phase='Idle', request_id=None, journal_key=None, result=None, message='',
                          waiting_for_user=False, supported=bool(self.bridge and self.bridge.connected),
+                         admission_open=(not self._execution.closed and (self.workspace_tasks is None
+                             or self.workspace_tasks.admission_open(browser=True, workspace=False))),
                          started_at=None, finished_at=None, cancel_requested=False, resources_released=True,
-                         busy=self.running or self._uploading)
+                         busy=self.running or self._writing_asset)
             if task is not None:
                 state.update({key: deepcopy(task[key]) for key in (
                     'phase', 'journal_key', 'result', 'message', 'waiting_for_user')})
@@ -65,7 +69,7 @@ class JournalCoverSearch:
         if inputs is None and self.workspace_tasks is not None:
             inputs = self.workspace_tasks.capture_inputs(credentials=False)
         with self._settings_lock, self._lock:
-            if self._execution.closed or self.running or self._uploading:
+            if self._execution.closed or self.running or self._writing_asset:
                 raise ValueError('Cover assets are busy or admission is closed')
             if not self.bridge or not self.bridge.connected:
                 raise ValueError('Electron runtime is unavailable')
@@ -87,6 +91,7 @@ class JournalCoverSearch:
                     on_finished=lambda _: self._record_completion(execution.task_id, task))
             except BaseException:
                 task.update(phase='Failed', message='The cover worker could not be started')
+                self._execution.changed()
                 observe(self.diagnostics, "finish", execution.task_id, "failed", details={"reason":"failed"})
                 raise
             return self.state()
@@ -141,7 +146,7 @@ class JournalCoverSearch:
                     if inputs is not None:
                         inputs.verify(browser=True, workspace=False)
                     _save_cover(task['list_path'], journal.key, data, source_type='downloaded', source_url=source,
-                        config_path=task['config_path'], authority=task['authority'])
+                        config_path=task['config_path'], authority=task['authority'], on_change=self._on_cover_change)
                     task.update(phase='Completed', message='Saved', result=cover_details(task['list_path'], journal.key))
         except (InterruptedError, InvalidPaperState):
             with self._lock:
@@ -168,9 +173,12 @@ class JournalCoverSearch:
     def _progress(self, execution, task, data):
         with self._lock:
             if self._task is task and task['phase'] == 'Running' and not execution.stop.is_set():
-                task.update(waiting_for_user=data.get('waiting_for_user') is True,
-                    message='Complete verification in BROWSER' if data.get('waiting_for_user') else
-                        recovery_progress_message(data.get('recovery_action')) or 'Searching this Journal')
+                waiting = data.get('waiting_for_user') is True
+                message = ('Complete verification in BROWSER' if waiting else
+                           recovery_progress_message(data.get('recovery_action')) or 'Searching this Journal')
+                if waiting != task['waiting_for_user'] or message != task['message']:
+                    task.update(waiting_for_user=waiting, message=message)
+                    self._execution.changed()
 
     def cancel(self, request_id):
         return self._execution.cancel(request_id)
@@ -181,29 +189,25 @@ class JournalCoverSearch:
     def join(self):
         self._execution.join()
 
-    def upload(self, list_path, journal_key, data, *, config_path: Path):
-        if not self._asset_lock.acquire(blocking=False):
-            raise ValueError('Cover assets are busy')
+    @contextmanager
+    def _write_asset(self):
+        with self._lock:
+            if self._execution.closed or self.running or not self._asset_lock.acquire(blocking=False):
+                raise CoverConflict('Cover assets are busy or admission is closed')
+            self._writing_asset = True
+            self._execution.changed()
         try:
-            with self._lock:
-                if self.state()['busy']:
-                    raise ValueError('Cover search is running')
-                self._uploading = True
-            try:
-                return upload_cover(list_path, journal_key, data, config_path=config_path)
-            finally:
-                with self._lock:
-                    self._uploading = False
+            yield
         finally:
-            self._asset_lock.release()
+            with self._lock:
+                self._asset_lock.release()
+                self._writing_asset = False
+                self._execution.changed()
+
+    def upload(self, list_path, journal_key, data, *, config_path: Path):
+        with self._write_asset():
+            return upload_cover(list_path, journal_key, data, config_path=config_path, on_change=self._on_cover_change)
 
     def crop(self, list_path, journal_key, sha256, crop, *, config_path: Path):
-        if not self._asset_lock.acquire(blocking=False):
-            raise CoverConflict('Cover assets are busy')
-        try:
-            with self._lock:
-                if self.state()['busy']:
-                    raise CoverConflict('Cover search or upload is running')
-                return save_crop(list_path, journal_key, sha256, crop, config_path=config_path)
-        finally:
-            self._asset_lock.release()
+        with self._write_asset():
+            return save_crop(list_path, journal_key, sha256, crop, config_path=config_path, on_change=self._on_cover_change)

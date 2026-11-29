@@ -9,8 +9,12 @@ test('Login starts explicitly and directs the waiting user to the Browser group'
   const running={...idle,active:true,phase:'preparing',workflow_id:'login-a',services:[{
     ...idle.services[0],preparation:{status:'Preparing',waiting_for_user:true,page_id:9,workflow_id:'login-a',task_id:'manual-task'},
   }]};
-  const ui=await taskUI('login.js',{page:'login',request:async route=>route.endsWith('/start')?running:route.endsWith('/cancel')?
-    {...idle,phase:'canceled',workflow_id:'login-a'}:idle});
+  let snapshot=idle;
+  const ui=await taskUI('login.js',{page:'login',request:async route=>{
+    if(route.endsWith('/start'))snapshot=running;
+    if(route.endsWith('/cancel'))snapshot={...idle,phase:'canceled',workflow_id:'login-a'};
+    return snapshot;
+  }});
   const row=ui.get('login-services').children[0],visit=row.children.find(node=>node.textContent==='Visit');
   await visit.emit('click');
   assert.equal(ui.calls.find(([path])=>path==='/api/login/start')?.[1].service_id,'manual-a');
@@ -44,11 +48,29 @@ test('Login progress counts the current batch and leaves previously opened Servi
     {...services[0],preparation:{status:'Preparing',workflow_id:'current',waiting_for_user:true}},
     ...services.slice(1),
   ]};
-  const ui=await taskUI('login.js',{page:'login',request:async route=>route.endsWith('/start')?running:idle});
+  let snapshot=idle;
+  const ui=await taskUI('login.js',{page:'login',request:async route=>{
+    if(route.endsWith('/start'))snapshot=running;
+    return snapshot;
+  }});
   const checkbox=ui.get('login-services').children[1].children[0].children[0];
   checkbox.checked=false;await checkbox.emit('change');
   await ui.get('login-start').emit('click');
   assert.equal(ui.get('login-status').textContent,'正在准备 Services · 0 / 1 Services opened');
+});
+
+test('Login follows page loss and Browser availability after Prepare has released',async()=>{
+  const service={id:'service-a',name:'Service A',access_method:'carsi',preparation:{status:'Opened',workflow_id:'login-a'}};
+  let state={active:false,phase:'completed',workflow_id:'login-a',supported:true,admission_open:true,services:[service]};
+  const ui=await taskUI('login.js',{page:'login',request:async()=>state});
+  assert.match(ui.get('login-status').textContent,/1 \/ 1 Services opened/);
+  const reads=ui.calls.length;await ui.tick();assert.equal(ui.calls.length,reads);
+  state={...state,supported:false,services:[{...service,preparation:{...service.preparation,status:'Needs attention'}}]};
+  await ui.changed('login');
+  assert.equal(ui.get('login-start').disabled,true);
+  assert.match(ui.get('login-status').textContent,/0 \/ 1 Services opened.*Browser 连接暂不可用/);
+  state={...state,supported:true,admission_open:true};await ui.changed('login');
+  assert.equal(ui.get('login-start').disabled,false);
 });
 
 test('Login reads the active task after an ambiguous start response without replaying',async()=>{

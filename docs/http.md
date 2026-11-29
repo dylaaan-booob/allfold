@@ -209,6 +209,45 @@ branches; this HTTP factory owns independent resources, never registration or a
 generic missing-field workflow.
 
 
+## Local renderer business subscriptions
+
+The renderer sends commands and reads snapshots over HTTP. One business
+WebSocket per page reports changes from Python to the renderer. The native
+ElectronBridge continues to carry Python and Electron operations and their
+resource confirmations. Renderer interaction with Electron's Browser pane
+continues through restricted IPC.
+
+`GET /api/business/bootstrap` returns the process's UI token with `no-store`.
+Production uses `http://127.0.0.1:18767`. Bootstrap requires the configured
+loopback authority and rejects cross-origin browser requests. `/api/business/ws`
+requires the same Host and the exact browser Origin for that HTTP authority.
+Its first frame is a short text object with `type: "auth"` and `token`. The
+server imposes a three-second authentication deadline and a 256-byte first-frame
+limit. It rejects other client frames. Bootstrap and authentication work without
+an initialized Workspace or a connected ElectronBridge. The UI token never
+travels in a URL. The renderer receives no native bridge token.
+
+The authenticated `ready` marks where the page can first request its snapshots.
+`changed` contains a list of affected domains, optionally with a resource such
+as a Journal key. `resync` signals overflow or Workspace context advance. A
+context frame may include hints produced after rebinding. Each has a process
+`stream`, an ephemeral Workspace `context` and a coalesced `sequence` watermark.
+Numbers can skip. Reconnection starts with a fresh bootstrap and sync boundary.
+Relevant read responses are stamped with `X-Allfold-State-Context` at entry.
+Save, Reload and Workspace Reset receipts can also report the current context.
+These values are transport metadata, separate from stored Paper and History
+identities. Commands continue to return their own outcomes.
+
+The shared page cache serializes reads by domain and follows an overlapping
+invalidation with another read. A failed transfer can be retried once for that
+invalidation. Reopening a view can also recheck a failed snapshot. Run is shared
+by Workflows and Settings. Login,
+Cover, saved Settings, the Browser Service directory and History use their own
+snapshots. A closed History dialog may defer reads until reopening. Cover
+details can be read by known Journal key at `/settings/covers/{key}/detail`.
+Committed structural changes and context recovery are handled by the one
+Workspace owner. The Paper background refresh remains in use until ARC05.
+
 ## Local task cancellation and configuration writes
 
 The loopback `GET /api/ui-next/run` returns four independent views.

@@ -194,7 +194,7 @@ window.workspaceArray={
   enter(){queueArchivePreference();render();$('array-content').focus({preventScroll:true});},
 };
 window.addEventListener('workspace-data-changed',()=>{data=bridge.data();if(data && arrayShown()){saveScroll();render();}});
-window.addEventListener('workspace-reset',()=>{
+window.addEventListener('business-workspace-context',()=>{
   data=null;readerRefreshPending=false;
   for(const value of Object.values(states))Object.assign(value,{filter:null,selected:null,reader:false,indexPosition:0,indexScroll:0,indexLeft:0,bodyScroll:0,bodyPaper:null,missingLinkPaper:false});
   $('kept-reader').hidden=true;$('array-index').replaceChildren();refreshActions();

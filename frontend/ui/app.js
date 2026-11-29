@@ -127,7 +127,8 @@ const paperNavigation=reviewPanel.querySelector('.paper-navigation');
 const paperTitle=$('view-paper-title'),paperMetadata=$('paper-metadata-details');
 const decisionButtons=[$('reject-paper'),$('restore-paper'),$('clear-paper-metadata')];
 const decisionHost=decisionButtons[0].parentElement;
-let decisionPending=false, snapshotApplying=false, settingsRefreshPending=false;
+let decisionPending=false, snapshotApplying=false, workspaceSyncPending=false;
+let stopWorkspaceSyncWait=null;
 const paperTools={paperId:null,fields:null,loading:false,error:'',generation:0,pending:false,focus:null,kind:null,diagnosticGeneration:0};
 const paperToolsBusy=()=>paperTools.pending || $('paper-tools-dialog').open;
 const currentPaper = () => readerContext ? readerContext.entries.find(e=>e.paper.id===state.pendingPaper)?.paper : selectedJournal()?.papers.find(p => p.id === state.pendingPaper);
@@ -1624,7 +1625,7 @@ function cacheCover(journal) {
     const available=['Uploaded','Downloaded'].includes(detail?.state);
     const url=available && journal.cover?journal.cover+(detail?.sha256?'?revision='+detail.sha256:''):null;
     const source=url?(previous?.sha256===detail?.sha256 && previous?.source || await image(url).catch(()=>null)):null;
-    if(coverLoads.get(journal.key)!==token)return coverLoads.get(journal.key).promise;
+    if(coverLoads.get(journal.key)!==token)return coverLoads.get(journal.key)?.promise;
     covers.set(journal.key,{...coverPair(journal,source),source,sha256:detail?.sha256});
     if(state.ready)wake();
   })();
@@ -1700,6 +1701,7 @@ async function applySnapshot(data,selection=window.inboxRun?.selection(),coverVe
   const scrolls=new Map([...lists].map(([key,list])=>[key,list.scrollTop]));
   const merge=paper=>{const existing=objects.get(paper.id);if(existing){Object.assign(existing,paper);return existing;}return paper;};
   for(const group of data.subjects)for(const journal of group.journals){
+    if(epoch!==uiNext.workspaceEpoch || !uiNext.isCurrentEnvelope(data))return;
     const change=coverChanges.get(journal.key);
     if(change?.sequence>coverVersion)journal.cover_detail=change.cover;
     await cacheCover(journal);
@@ -1753,11 +1755,13 @@ async function applySnapshot(data,selection=window.inboxRun?.selection(),coverVe
   scheduleCollectionPoll();
   if(data.issues.length)uiNext.notice(data.issues.join(' · '));
 }
-function refreshSavedSettings() {
-  if(settingsRefreshPending && window.inboxRun.available())void refreshWorkspace().catch(error=>uiNext.notice(error.message));
+function syncWorkspaceChanges() {
+  if(workspaceSyncPending && !stopWorkspaceSyncWait && state.ready && !snapshotApplying && !decisionPending && !paperToolsBusy()) {
+    void refreshWorkspace().catch(error=>uiNext.notice(error.message));
+  }
 }
 async function refreshWorkspace(selection,{background=false}={}) {
-  settingsRefreshPending=false;
+  workspaceSyncPending=false;
   const epoch=uiNext.workspaceEpoch;
   const work=(async()=>{
     try {
@@ -1769,11 +1773,13 @@ async function refreshWorkspace(selection,{background=false}={}) {
   if(background)return work;
   snapshotApplying=work;
   renderReadingControls();
-  try{return await work;}finally{if(snapshotApplying===work){snapshotApplying=false;renderReadingControls();refreshSavedSettings();}}
+  try{return await work;}finally{if(snapshotApplying===work){snapshotApplying=false;renderReadingControls();syncWorkspaceChanges();}}
 }
-window.addEventListener('workspace-reset',()=>{
+window.addEventListener('business-workspace-context',()=>{
+  stopWorkspaceSyncWait?.();stopWorkspaceSyncWait=null;
   clearTimeout(collectionTimer);appliedStructure=null;
   uiNext.resetWorkspace();snapshotApplying=false;decisionPending=false;
+  covers.clear();coverChanges.clear();coverLoads.clear();
   paperTools.pending=false;if($('paper-tools-dialog').open)$('paper-tools-dialog').close();
   closeArrayReader(true);clearInspectionPanel();
   paragraphLayout?.clear();paperMetadata.open=false;
@@ -1784,18 +1790,23 @@ window.addEventListener('workspace-reset',()=>{
   Object.assign(paperTools,{paperId:null,fields:null,loading:false,error:'',
     generation:paperTools.generation+1,diagnosticGeneration:paperTools.diagnosticGeneration+1});
   downloadedPapers.clear();trashPapers.clear();
-  librarySnapshot={...librarySnapshot,papers:[],titles:{}};
+  librarySnapshot={papers:[],journals:[],services:[],titles:{},trash:{papers:[]}};
   logicalGroups=[];shelves=[];rows=[];
   inspection.time=inspection.target=0;inspection.completionPending=false;state.pendingPaper=null;state.view='empty';
   for(const list of lists.values())list.remove();lists.clear();
-  $('downloaded-count').textContent=$('trash-count').textContent=pad(0);$('journal-view').hidden=true;$('journal-view').inert=true;
+  $('journal-view').hidden=true;$('journal-view').inert=true;
   $('selected-view').classList.remove('inspecting');
-  renderReadingControls();
+  filePanel.hidden=true;document.querySelector('.collection').hidden=true;
+  completionSurface.dispose();updateSnapshotCount();renderReadingControls();wake();
+  window.dispatchEvent(new Event('workspace-data-changed'));
 });
-async function load() {
-  const coverVersion=coverSequence;
+let loadingWorkspace;
+function load() {
+  return loadingWorkspace ||= loadWorkspace().finally(()=>{loadingWorkspace=null;});
+}
+async function loadWorkspace() {
   try {
-    const [data,meta,rail,layout]=await Promise.all([uiNext.workspace(),json('assets/journal/case.json'),json('assets/rail/rail.json'),uiNext.layout()]);
+    const [meta,rail,layout]=await Promise.all([json('assets/journal/case.json'),json('assets/rail/rail.json'),uiNext.layout()]);
     journalMeta=meta;railMeta=rail;archiveLayout=layout;
     await document.fonts.load('600 25px "Geist Mono SemiBold"');
     await document.fonts.load('500 24px "Source Sans 3"');
@@ -1804,7 +1815,15 @@ async function load() {
     const rails=await Promise.all(['front','mid','back'].map(n=>image(`assets/rail/rail-${n}.png`)));
     railImages=Object.fromEntries(['front','mid','back'].map((n,i)=>[n,rails[i]]));
     inspectionFrames=await Promise.all(Array.from({length:60},(_,i)=>image(`assets/journal/inspect-${pad(i)}.png`)));
-    await applySnapshot(data,undefined,coverVersion);state.ready=true;
+    await window.businessState.whenReady();
+    do {
+      workspaceSyncPending=false;
+      const epoch=uiNext.workspaceEpoch,coverVersion=coverSequence;
+      try {await applySnapshot(await uiNext.workspace(),undefined,coverVersion,epoch);}
+      catch(error){if(!error.stale)throw error;}
+      if(epoch!==uiNext.workspaceEpoch)workspaceSyncPending=true;
+    }while(workspaceSyncPending);
+    state.ready=true;
     if(window.allfoldUIPreferences.archiveDisabled())window.inboxKept.setLayout('array');
     $('load-status').hidden=true;resize();wake();
     window.dispatchEvent(new Event('inbox-ready'));
@@ -1914,7 +1933,23 @@ window.uiWorkspace={
   ready:()=>state.ready,
 };
 window.addEventListener('focus',()=>{if(!window.allfoldWorkbench?.presentationChanging?.() && !configurationActive() && state.ready && !decisionPending && !paperToolsBusy())void refreshWorkspace().catch(error=>uiNext.notice(error.message));});
-window.addEventListener('settings-saved',()=>{settingsRefreshPending=true;refreshSavedSettings();});
+window.businessState.onChange('workspace-structure',({reason})=>{
+  workspaceSyncPending=true;
+  if(!state.ready){if(!loadingWorkspace)void load();return;}
+  if(!stopWorkspaceSyncWait && ['reconnect','overflow'].includes(reason)) {
+    // If an offline Run finished, its normal handoff can satisfy this sync.
+    // Let the Run observers see the authoritative state before starting a read.
+    stopWorkspaceSyncWait=window.businessState.watch('run',()=>{
+      const unsubscribe=stopWorkspaceSyncWait;
+      queueMicrotask(()=>{
+        if(!unsubscribe || unsubscribe!==stopWorkspaceSyncWait)return;
+        unsubscribe();stopWorkspaceSyncWait=null;syncWorkspaceChanges();
+      });
+    });
+  }
+  syncWorkspaceChanges();
+});
+window.addEventListener('paper-reading-state',syncWorkspaceChanges);
 window.addEventListener('pagehide',event=>{clearTimeout(collectionTimer);if(!event.persisted)paragraphLayout?.destroy();});
 window.workspaceNavigation.register('workspace',{
   canNavigate:()=>!navigationBusy() && !window.workspaceArray?.navigationBusy?.(),
@@ -1925,7 +1960,7 @@ window.workspaceNavigation.register('workspace',{
     inboxScrollPosition=lists.get(selectedJournal()?.key)?.scrollTop || 0;
   },
   enter:()=>{
-    refreshSavedSettings();
+    syncWorkspaceChanges();
     if(arrayActive()){window.workspaceArray?.enter();return;}
     $('mode-label').textContent='ARCHIVE / '+(state.view==='journal'?'JOURNAL':shelves.length?'BROWSE':'COMPLETE');
     resize();const list=lists.get(selectedJournal()?.key);

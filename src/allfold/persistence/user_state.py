@@ -142,13 +142,14 @@ def read_user_state(config_path: Path, *, allow_missing: bool = False) -> UserSt
         raise UserStateError(f"Unable to read user state: {error}", path=path) from error
 
 
-def load_user_state(config_path: Path, legacy_path: Path | None = None) -> UserStateSnapshot:
-    """Read a scope, or atomically migrate its strictly validated legacy document once."""
+def load_user_state(config_path: Path, legacy_path: Path | None = None, *, read_only=False) -> UserStateSnapshot:
+    """Load the saved scope or its validated first-migration baseline."""
     config_path = config_path.resolve()
     path = user_state_path(config_path)
     try:
-        if path.exists() or path.is_symlink():
-            with closing(_connect(path)) as connection:
+        _safe_path(path)
+        if path.exists():
+            with closing(_connect(path, read_only=read_only)) as connection:
                 row = _row(connection, config_path)
                 if row is not None:
                     return _snapshot(config_path, row)
@@ -166,12 +167,17 @@ def load_user_state(config_path: Path, legacy_path: Path | None = None) -> UserS
         if source_file_identity(legacy_path) != identity or read_text_exact(legacy_path) != contents:
             raise ContentChangedError("Legacy journal data changed during migration")
         source_digest = hashlib.sha256(contents.encode()).hexdigest()
+        source = str(legacy_path.resolve())
+        if read_only:
+            # A subsequent save can compare against the same first revision if
+            # the exact source is migrated during command preflight.
+            return _snapshot(config_path, (1, payload, source, source_digest))
         # No database is opened for creation until the complete source validates.
         with closing(_connect(path, create=True)) as connection:
             with connection:
                 connection.execute("CREATE TABLE IF NOT EXISTS user_scopes " + USER_SCOPES_SCHEMA)
                 connection.execute("INSERT OR IGNORE INTO user_scopes VALUES (?, 1, ?, ?, ?, ?)",
-                                   (str(config_path), payload, str(legacy_path.resolve()), source_digest,
+                                   (str(config_path), payload, source, source_digest,
                                     datetime.now(timezone.utc).isoformat()))
                 return _snapshot(config_path, _row(connection, config_path))
     except (sqlite3.Error, ValueError, OSError, ContentChangedError, yaml.YAMLError) as error:

@@ -40,6 +40,15 @@ function send(message) {
   if (socket?.readyState !== WebSocket.OPEN) throw Error('Electron bridge disconnected');
   socket.send(JSON.stringify(message));
 }
+let diagnosticStatusPending=false;
+function publishDiagnosticStatus() {
+  if(!bridgeReady || diagnosticStatusPending)return;
+  diagnosticStatusPending=true;
+  queueMicrotask(()=>{
+    diagnosticStatusPending=false;
+    if(bridgeReady)try {send({type:'diagnostics_status',status:diagnosticsStatus()});}catch(_) {}
+  });
+}
 const {matchesXmuSchool}=require('./auth/xmu-auth.cjs');
 const CONTROL_ACTIONS=new Set(['cas_credentials','diagnostics_reset','browser_session_reset']);
 const RESOURCE_ACTIONS=new Set(['invalidate_access','release_workflow_pages','pause_authentication','resume_authentication']);
@@ -339,7 +348,7 @@ async function main() {
   process.env.ALLFOLD_RUNTIME_ID=randomBytes(16).toString('hex');
   let canonicalConfig;try {canonicalConfig=fs.realpathSync(config);}catch(_){canonicalConfig=config;}
   initializeLogging({root:logRoot,runtimeId:process.env.ALLFOLD_RUNTIME_ID,
-    scopeId:createHash('sha256').update(canonicalConfig).digest('hex')});
+    scopeId:createHash('sha256').update(canonicalConfig).digest('hex'),onStatusChange:publishDiagnosticStatus});
   log('info','app_started');
   let cdpURL='';
   const filename=path.join(app.getPath('sessionData'),'DevToolsActivePort');
@@ -392,8 +401,7 @@ async function main() {
       catch(error) {return {ok:false,error:casErrorCode(error)};}
     });
   }
-  await connect();
-  await window.loadURL(base+'/');
+  await Promise.all([connect(),window.loadURL(base+'/')]);
   log('info','app_ready',{port:18767});
 }
 const ownsProfile=app.requestSingleInstanceLock();

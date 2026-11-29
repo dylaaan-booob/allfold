@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import timedelta
 
-from allfold.progress import ActivityKind, ActivitySnapshot, ProgressStage
+from allfold.progress import ActivityKind, ActivitySnapshot, DEFAULT_INACTIVITY_SECONDS, ProgressStage
 from allfold.application.coordinators.run_coordinator import (
     CoordinatorSnapshot,
     CoordinatorStatus,
@@ -42,17 +42,6 @@ _UNIT_LABELS = {
     "work": ("work", "works"),
     "request": ("request", "requests"),
 }
-
-
-def _duration_text(seconds: float) -> str:
-    whole_seconds = max(0, int(seconds))
-    minutes, seconds = divmod(whole_seconds, 60)
-    hours, minutes = divmod(minutes, 60)
-    if hours:
-        return f"{hours}h {minutes:02d}m"
-    if minutes:
-        return f"{minutes}m {seconds:02d}s"
-    return f"{seconds}s"
 
 
 def _source_label(source: str | None) -> str | None:
@@ -120,14 +109,10 @@ def _announcement(
         if activity.source == "wos" and activity.detail:
             message_parts.append(f"{activity.detail}.")
 
-    if snapshot.inactivity_warning:
-        message_parts.append("No recent activity.")
     return " ".join(message_parts)
 
 
-def _activity_presentation(
-    activity: ActivitySnapshot, *, now: datetime, inactivity_warning: bool,
-) -> dict[str, object]:
+def _activity_presentation(activity: ActivitySnapshot) -> dict[str, object]:
     activity_counter, activity_determinate = _activity_counter(activity)
     activity_source = _source_label(activity.source)
     activity_state = (
@@ -136,41 +121,16 @@ def _activity_presentation(
         else None
     )
 
-    eta_text: str | None = None
-    estimating = False
-    if (
-        activity.kind is ActivityKind.WORKING
-        and not inactivity_warning
-    ):
-        if activity.eta_seconds is not None:
-            eta_text = _duration_text(activity.eta_seconds)
-        elif (
-            activity.current is not None
-            and activity.total is not None
-            and activity.current >= 0
-            and activity.total >= 0
-            and activity.current <= activity.total
-            and activity.total > activity.current
-        ):
-            estimating = True
-
     return {
         "activity": activity,
         "activity_source": activity_source,
         "activity_state": activity_state,
         "activity_counter": activity_counter,
         "activity_determinate": activity_determinate,
-        "eta_text": eta_text,
-        "estimating": estimating,
-        "age_text": _duration_text((now - activity.updated_at).total_seconds()),
     }
 
 
-def build_run_presentation(
-    snapshot: CoordinatorSnapshot,
-    *,
-    now: datetime,
-) -> dict[str, object]:
+def build_run_presentation(snapshot: CoordinatorSnapshot) -> dict[str, object]:
     """Derive display-only fields without mutating coordinator state."""
 
     stage_label = (
@@ -178,22 +138,17 @@ def build_run_presentation(
         if snapshot.progress_stage is not None
         else None
     )
-    elapsed_end = now if snapshot.status is CoordinatorStatus.RUNNING else snapshot.finished_at
-    elapsed_text = (
-        _duration_text((elapsed_end - snapshot.started_at).total_seconds())
-        if snapshot.started_at is not None
-        and elapsed_end is not None
-        else None
-    )
+    last_activity = snapshot.last_activity_at or snapshot.started_at
+    inactivity_deadline = None
+    if (snapshot.status is CoordinatorStatus.RUNNING and snapshot.worker_alive
+            and not snapshot.cancel_requested and last_activity is not None):
+        inactivity_deadline = last_activity + timedelta(seconds=DEFAULT_INACTIVITY_SECONDS)
     return {
         "stage": snapshot.progress_stage,
         "stage_index": snapshot.stage_index,
         "stage_total": snapshot.stage_total,
         "stage_label": stage_label,
-        "elapsed_text": elapsed_text,
-        "activities": tuple(
-            _activity_presentation(activity, now=now, inactivity_warning=snapshot.inactivity_warning)
-            for activity in snapshot.activities
-        ),
+        "inactivity_deadline_at": inactivity_deadline,
+        "activities": tuple(_activity_presentation(activity) for activity in snapshot.activities),
         "announcement_message": _announcement(snapshot, stage_label=stage_label, activities=snapshot.activities),
     }

@@ -282,9 +282,10 @@ def _has_record(list_path: Path, journal_key: str) -> bool:
         return False
 
 
-def upload_cover(list_path: Path, journal_key: str, data: bytes, *, config_path: Path) -> str:
+def upload_cover(list_path: Path, journal_key: str, data: bytes, *, config_path: Path, on_change=None) -> str:
     _saved_journal(list_path, journal_key, config_path=config_path)
-    return _save_cover(list_path, journal_key, data, source_type="uploaded", config_path=config_path)
+    return _save_cover(list_path, journal_key, data, source_type="uploaded", config_path=config_path,
+                       on_change=on_change)
 
 
 @contextmanager
@@ -301,7 +302,7 @@ def _manifest_lock(root: int):
         os.close(lock)
 
 
-def _write_manifest(root: int, records: dict) -> None:
+def _write_manifest(root: int, records: dict, journal_key: str, on_change) -> None:
     encoded = (json.dumps({"journals": records}, ensure_ascii=False, indent=2,
                           sort_keys=True, allow_nan=False) + "\n").encode("utf-8")
     if len(encoded) > MAX_MANIFEST_BYTES:
@@ -316,7 +317,13 @@ def _write_manifest(root: int, records: dict) -> None:
         except FileNotFoundError:
             pass
         os.replace(temporary, "manifest.json", src_dir_fd=root, dst_dir_fd=root)
-        os.fsync(root)
+        try:
+            os.fsync(root)
+        finally:
+            # Readers can see the completed replacement even if reporting its
+            # directory durability fails. Preserve the error in the receipt.
+            if on_change is not None:
+                on_change(journal_key)
     finally:
         try:
             os.unlink(temporary, dir_fd=root)
@@ -324,7 +331,8 @@ def _write_manifest(root: int, records: dict) -> None:
             pass
 
 
-def save_crop(list_path: Path, journal_key: str, sha256: str, crop: dict, *, config_path: Path) -> dict:
+def save_crop(list_path: Path, journal_key: str, sha256: str, crop: dict, *, config_path: Path,
+              on_change=None) -> dict:
     with _assets(list_path) as root, _manifest_lock(root):
         _saved_journal(list_path, journal_key, config_path=config_path)
         records = _manifest(root)
@@ -347,7 +355,7 @@ def save_crop(list_path: Path, journal_key: str, sha256: str, crop: dict, *, con
         _validate_crop(crop, record["width"], record["height"])
         if record.get("crop") != crop:
             record["crop"] = dict(crop)
-            _write_manifest(root, records)
+            _write_manifest(root, records, journal_key, on_change)
         state = "Uploaded" if record["source_type"] == "uploaded" else "Downloaded"
         return {"state": state, "message": "", "has_record": True,
                 **{key: record[key] for key in ("sha256", "width", "height", "crop")}}
@@ -355,7 +363,7 @@ def save_crop(list_path: Path, journal_key: str, sha256: str, crop: dict, *, con
 
 def _save_cover(list_path: Path, journal_key: str, data: bytes, *, source_type: str,
                 source_url: str = "", config_path: Path,
-                authority: CoverWriteAuthority | None = None) -> str:
+                authority: CoverWriteAuthority | None = None, on_change=None) -> str:
     normalized, image_format, width, height = _normalize_image(data)
     digest = hashlib.sha256(normalized).hexdigest()
     extension = "png" if image_format == "PNG" else "jpg"
@@ -376,12 +384,14 @@ def _save_cover(list_path: Path, journal_key: str, data: bytes, *, source_type: 
         except FileExistsError:
             pass
         covers = os.open("covers", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=root)
+        image_written = False
         try:
             basename = filename.split("/")[1]
             try:
                 existing = _regular_bytes(covers, basename, MAX_IMAGE_BYTES)
             except FileNotFoundError:
                 _write_exclusive(covers, basename, normalized)
+                image_written = True
             else:
                 if hashlib.sha256(existing).hexdigest() != digest:
                     raise CoverError("Existing content-addressed image is damaged; not overwritten")
@@ -394,7 +404,9 @@ def _save_cover(list_path: Path, journal_key: str, data: bytes, *, source_type: 
         if previous.get("sha256") == digest and "crop" in previous:
             record["crop"] = previous["crop"]
         if previous == record:
+            if image_written and on_change is not None:
+                on_change(journal_key)
             return "Unchanged"
         records[journal_key] = record
-        _write_manifest(root, records)
+        _write_manifest(root, records, journal_key, on_change)
         return "Uploaded" if source_type == "uploaded" else "Downloaded"

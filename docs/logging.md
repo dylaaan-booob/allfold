@@ -11,6 +11,15 @@ logging does not grant browser or institution-credential authority. Native
 completion can precede Python validation and guarded writes, so only the owning
 coordinator finishes a business history record. Login includes each saved Service outcome. Retired Import/Enrich product kinds are no longer projected or accepted as new task results.
 
+History invalidates the shared business subscription when a visible record
+starts or ends, a Reset changes the retained view, or native or Python integrity
+changes. Record and integrity changes can be visible in memory even after a file
+write fails. Native reports carry only diagnostic sink status. Repeated reads of
+the same native status produce no additional invalidations. The open History
+view reads the latest snapshot when needed and retains filters, selections and
+explicit refresh. Its former running-record timer is retired. Foreground task
+terminal and release notifications are independent of History writes.
+
 Recovery uses the same workflow, task and Native request IDs. Provider attempts
 carry workflow and task IDs when available and retain their separate physical
 request counts. Recovery events record the action, bounded attempt and wait
@@ -167,9 +176,10 @@ is reported as partial and does not authorize a business retry.
 - **Workspace** retains its existing deletion boundary, including SQLite, all exclusion identities, Documents and latest Run snapshots. Independent logs survive. Earlier history is marked as historical
   after a successful Reset or after the confirmed directory is verified as moved
   into deletion custody, even if later deletion fails. Such a partial Reset still
-  reports failure and does not authorize a retry. Terminal task snapshots and
-  retained coordinator snapshots are cleared only after full success. Refusals before
-  that verified move do not advance history.
+  reports failure and requires a fresh preview for any subsequent Reset.
+  The renderer discards the invalidated Workspace context and the previous
+  Workspace's released Run snapshot. Refusals before the verified move preserve
+  the current context and history generation.
 - **Logs** removes only the current configuration's verified managed history and
   diagnostic files. It coordinates the active native writer and rejects active
   tasks or unconfirmed writer ownership. Other configuration scopes, Workspace,
@@ -177,7 +187,8 @@ is reported as partial and does not authorize a business retry.
   diagnostic packages are outside its deletion targets. New events can be recorded
   after a successful Reset. Coordinator activity and Run/browser dispatch exclusion
   are checked before taking the diagnostic writer lock; writer exclusion then
-  remains held through validated deletion.
+  remains held through validated deletion. Native sink status can update while
+  Python waits for the native Reset result, independently of writer exclusion.
 
 Offline tests cover isolated persistence, privacy, correlation, rotation and Reset.
 They do not establish real Electron dialog/download behavior or CARSI, WoS,
@@ -287,8 +298,9 @@ the synchronous final diagnostic write, so Python settlement does not wait for i
 Auxiliary native cleanup uses the bounded
 `task_cleanup_failed` event and does not rewrite a successful outcome. The Python
 bridge does not duplicate Paper native terminal logs or native-sink status writes
-on the result receive path; initial native status and the existing diagnostic
-file read remain available. Python records local missing/deletion/failure outcomes
+on the result receive path. In addition to the initial handshake and the
+diagnostic file read, native sink changes report current integrity through the
+authenticated native bridge. Python records local missing/deletion/failure outcomes
 after host lease release; successful Open/Locate already have Main's terminal.
 Body/collection projections expose fixed
 storage/file/cleanup explanations, never raw exception text or request contents.

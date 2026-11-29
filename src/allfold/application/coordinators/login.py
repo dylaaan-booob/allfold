@@ -30,6 +30,7 @@ class ServicePreparation:
     recovery_action: str | None = None
     recovery: list | None = None
     pdf_source: str | None = None
+    resources_released: bool = True
 
 
 @dataclass
@@ -48,11 +49,11 @@ class _ServiceAccess:
 
 
 class LoginCoordinator:
-    def __init__(self, bridge, browser_lock, *, diagnostics=None, workspace_tasks=None):
+    def __init__(self, bridge, browser_lock, *, diagnostics=None, workspace_tasks=None, on_change=None):
         self.bridge, self.browser_lock, self.diagnostics = bridge, browser_lock, diagnostics
         self.workspace_tasks = workspace_tasks
         self._mutex = threading.RLock()
-        self._execution = ForegroundExecution(self._mutex)
+        self._execution = ForegroundExecution(self._mutex, on_change=on_change)
         self._scope_id = None
         self._results = {}
         self._phase = 'idle'
@@ -66,19 +67,24 @@ class LoginCoordinator:
     def snapshot(self, saved):
         with self._mutex:
             task = self._execution.snapshot() if self._phase != 'idle' else None
+            cancel_requested = bool(task and task.cancel_requested)
+            services = []
+            for service in saved.services:
+                preparation = self._result(saved, service.id) or ServicePreparation()
+                if cancel_requested and preparation.workflow_id == task.task_id and preparation.waiting_for_user:
+                    preparation = replace(preparation, waiting_for_user=False)
+                services.append({'id': service.id, 'name': service.name, 'access_method': service.access_method,
+                    'access_url': service.access_url, 'preparation': deepcopy(preparation)})
             return {
                 'active': self.running, 'workflow_id': task.task_id if task else None,
                 'started_at': task.started_at if task else None,
                 'finished_at': task.finished_at if task else None,
-                'cancel_requested': bool(task and task.cancel_requested),
+                'cancel_requested': cancel_requested,
                 'resources_released': task is None or task.resources_released,
-                'phase': self._phase, 'scope': saved.scope,
-                'services': [
-                    {'id': service.id, 'name': service.name, 'access_method': service.access_method,
-                     'access_url': service.access_url,
-                     'preparation': deepcopy(self._result(saved, service.id)) or ServicePreparation()}
-                    for service in saved.services
-                ],
+                'phase': self._phase, 'scope': saved.scope, 'supported': self.bridge.connected,
+                'admission_open': (not self._execution.closed and (self.workspace_tasks is None
+                    or self.workspace_tasks.admission_open(browser=True, workspace=False))),
+                'services': services,
             }
 
     def _result(self, saved, service_id):
@@ -100,24 +106,33 @@ class LoginCoordinator:
             closed = set(page_ids)
             if self.running:
                 self._closed_pages.update(closed)
+            changed = False
             for service_id, result in tuple(self._results.items()):
                 if result.page_id in closed:
                     self._results[service_id] = replace(result, page_id=None)
+                    changed = True
+            if changed:
+                self._execution.changed()
 
     def forget_services(self, scope_id, service_ids):
         with self._mutex:
-            if self._scope_id == scope_id:
+            affected = (self._results.keys() & set(service_ids)) - self._invalidated_services
+            if self._scope_id == scope_id and affected:
                 if self.running:
-                    self._invalidated_services.update(self._results.keys() & set(service_ids))
+                    self._invalidated_services.update(affected)
                 else:
-                    for service_id in service_ids:
-                        self._results.pop(service_id, None)
+                    for service_id in affected:
+                        del self._results[service_id]
+                self._execution.changed()
 
     def reset(self):
         with self._mutex:
+            changed = self._phase != 'idle' or bool(self._results)
             self._results.clear()
             self._invalidated_services.clear()
             self._phase = 'idle'
+            if changed:
+                self._execution.changed()
 
     def start(self, config_path: Path, *, manual_service_id=None, service_ids=None, inputs=None):
         if inputs is None and self.workspace_tasks is not None:
@@ -150,7 +165,7 @@ class LoginCoordinator:
                 reason = (entries.get(service.id) or {}).get('unavailable_reason')
                 results[service.id] = ServicePreparation(
                     status='Unavailable' if reason else 'Not prepared', reason=reason,
-                    task_id=uuid4().hex, workflow_id=workflow_id)
+                    task_id=uuid4().hex, workflow_id=workflow_id, resources_released=bool(reason))
 
             def release_accesses():
                 for access in accesses.values():
@@ -186,6 +201,7 @@ class LoginCoordinator:
                 finally:
                     self._execution.finish(batch)
                 self._phase = 'failed'
+                self._execution.changed()
                 raise
 
             history = {}
@@ -196,6 +212,7 @@ class LoginCoordinator:
                     on_finished=lambda _: observe(self.diagnostics, 'finish', batch.task_id, **history))
             except BaseException:
                 self._phase = 'failed'
+                self._execution.changed()
                 observe(self.diagnostics, 'finish', workflow_id, 'failed')
                 raise
             return self.snapshot(saved)
@@ -211,10 +228,13 @@ class LoginCoordinator:
             page = data.get('page_id')
             if page in self._closed_pages:
                 return
-            self._results[service_id] = replace(current, waiting_for_user=data.get('waiting_for_user') is True
+            updated = replace(current, waiting_for_user=data.get('waiting_for_user') is True
                 if 'waiting_for_user' in data else current.waiting_for_user,
                 recovery_action=normalize_recovery_action(data.get('recovery_action')),
                 page_id=page if type(page) is int and page > 0 else current.page_id)
+            if updated != current:
+                self._results[service_id] = updated
+                self._execution.changed()
 
     def _finish_access(self, access):
         if not access.finished.is_set():
@@ -223,6 +243,10 @@ class LoginCoordinator:
                 self.browser_lock.release(access.owner)
                 if access.registration is not None:
                     access.registration.release()
+                current = self._results.get(access.service_id)
+                if current is not None and current.task_id == access.task_id:
+                    self._results[access.service_id] = replace(current, resources_released=True)
+                    self._execution.changed()
             access.finished.set()
 
     def _revoke(self, access):
@@ -234,6 +258,7 @@ class LoginCoordinator:
             if current is not None and current.task_id == access.task_id:
                 self._results[access.service_id] = replace(current, status='Canceled',
                     reason='cancelled', waiting_for_user=False, page_id=None)
+                self._execution.changed()
             if access.pending is None:
                 self._finish_access(access)
                 return
@@ -249,6 +274,7 @@ class LoginCoordinator:
                 self.browser_lock.require(access.owner)
                 with inputs.dispatch(**access.scope) if inputs is not None else nullcontext():
                     self._results[service.id] = replace(self._results[service.id], status='Preparing')
+                    self._execution.changed()
                     access.pending = self.bridge.execute('prepare_service' if entry is not None else 'visit_manual_service', {
                         'service_id': service.id, 'service_scope': saved.scope,
                         'workflow_id': access.workflow_id, 'task_id': access.task_id,
@@ -288,6 +314,7 @@ class LoginCoordinator:
                 page_id=target if opened and not stopped and target not in self._closed_pages else None,
                 pdf_source='ebsco' if opened and not stopped and data.get('pdf_source') == 'ebsco' else None,
                 reason='cancelled' if stopped and not access.cleanup_failed else (diagnostic or {}).get('code') or data.get('reason'))
+            self._execution.changed()
             self._finish_access(access)
             return opened and not stopped
 
