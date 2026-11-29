@@ -10,7 +10,6 @@ for(const status of ['candidates','downloaded','trash'])test(`Browser controls l
   const f=await taskUI('kept.js',{page:'workspace',request:async url=>url.includes('/queue')?{services:[]}:idle});
   const journal={key:'journal-2',name:'Second Journal'};
   f.entries.push({paper:{id:'paper-2',title:'Second paper'},journal});
-  f.window.inboxKept.data().journals.push(journal);
   await f.window.emit('workspace-data-changed');
   if(status!=='candidates')await f.get('array-'+status).emit('click');
   const selected=()=>f.get('array-index').children.find(row=>row.getAttribute('aria-current')==='true')?.dataset.indexId;

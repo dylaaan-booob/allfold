@@ -255,7 +255,7 @@ def test_public_access_barrier_preserves_reason_and_continues_to_later_source(tm
         lambda _: pytest.fail('Saved qualified sources need no metadata request'))}
     with TestClient(app, base_url='http://localhost') as client:
         snapshot = client.get('/api/ui-next/workspace').json()
-        item = snapshot['subjects'][0]['journals'][0]['papers'][0]
+        item = snapshot['papers'][0]
         started = client.post(f'/api/papers/{paper.id}/body/download', json=dict(csrf_token=snapshot['csrf_token'],
             workspace_id=snapshot['workspace_id'], qualification=download_qualification(item['download'])))
         assert started.status_code == 200, started.text
@@ -279,7 +279,7 @@ def test_public_access_barrier_preserves_reason_and_continues_to_later_source(tm
         assert saved.download.output is None and not app.state.workspace_tasks.active
         assert not list((workspace/'Documents').rglob('*.part'))
         projection=client.get('/api/ui-next/workspace').json()
-        current=projection['downloaded']['papers'][0]['paper']
+        current=projection['papers'][0]
         observations=current['download']['source_observations']
         assert any(item['pdf_reason']=='access-blocked' and item['subsequent_attempted'] for item in observations)
         assert projection['counts']['candidates']==0 and projection['counts']['downloaded']==1
@@ -294,7 +294,7 @@ def test_public_download_reuses_exact_attempt_and_projects_durable_completion(tm
     app = create_app(config, electron_bridge=bridge, diagnostics_root=tmp_path/'logs')
     with TestClient(app, base_url='http://localhost') as client:
         snapshot = client.get('/api/ui-next/workspace').json()
-        item = snapshot['subjects'][0]['journals'][0]['papers'][0]
+        item = snapshot['papers'][0]
         assert item['download']['available']
         body = dict(csrf_token=snapshot['csrf_token'], workspace_id=snapshot['workspace_id'],qualification=download_qualification(item['download']))
         endpoint = f'/api/papers/{paper.id}/body/download'
@@ -313,7 +313,7 @@ def test_public_download_reuses_exact_attempt_and_projects_durable_completion(tm
         data = bridge.calls[0][1]
         assert data['url'] == 'https://link.springer.com/content/pdf/10.5555%2Fdecision.pdf'
         bridge.progress({'received_bytes':4, 'total_bytes':0, 'url':'private-secret'})
-        current = client.get('/api/ui-next/workspace').json()['subjects'][0]['journals'][0]['papers'][0]
+        current = client.get('/api/ui-next/workspace').json()['papers'][0]
         assert current['download']['received_bytes'] == 4 and current['download']['total_bytes'] is None
         assert 'private-secret' not in str(current)
         change=app.state.workspace_tasks.begin_change(providers=('openalex',))
@@ -329,7 +329,7 @@ def test_public_download_reuses_exact_attempt_and_projects_durable_completion(tm
         if reservation:
             assert reservation.future.result(3).status == 'completed'
         final = client.get('/api/ui-next/workspace').json()
-        saved = final['downloaded']['papers'][0]['paper']
+        saved = final['papers'][0]
         assert saved['body_present'] and saved['download']['pdf_source'] == 'P1'
         assert saved['download']['fallback_used'] is False
         assert not saved['download']['active'] and not saved['download']['available']
@@ -347,7 +347,7 @@ def test_cancel_is_exact_and_retains_occupancy_until_actual_terminal(tmp_path):
     with TestClient(app, base_url='http://localhost') as client:
         snapshot=client.get('/api/ui-next/workspace').json()
         request=dict(csrf_token=snapshot['csrf_token'],workspace_id=snapshot['workspace_id'])
-        download_request=request|dict(qualification=download_qualification(snapshot['subjects'][0]['journals'][0]['papers'][0]['download']))
+        download_request=request|dict(qualification=download_qualification(snapshot['papers'][0]['download']))
         start=f'/api/papers/{paper.id}/body/download'
         cancel=f'/api/papers/{paper.id}/body/cancel'
         active=client.post(start,json=download_request).json()['paper']['download']
@@ -366,7 +366,7 @@ def test_cancel_is_exact_and_retains_occupancy_until_actual_terminal(tmp_path):
         bridge.future.set_result(dict(kind='cancelled',outcome='cancelled'))
         assert task.future.result(3).status=='cancelled'
         bridge.dispatched.clear()
-        final=client.get('/api/ui-next/workspace').json()['subjects'][0]['journals'][0]['papers'][0]
+        final=client.get('/api/ui-next/workspace').json()['papers'][0]
         assert client.post(start,json=download_request).status_code==409
         retried=client.post(start,json=request|dict(qualification=download_qualification(final['download']))).json()['paper']['download']
         assert retried['attempt']==active['attempt']+1 and retried['task_id']!=active['task_id']
@@ -375,7 +375,7 @@ def test_cancel_is_exact_and_retains_occupancy_until_actual_terminal(tmp_path):
         assert bridge.dispatched.wait(2)
         current=app.state.workspace_tasks.current()._reservations[paper.id]
         old_progress({'received_bytes':999999})
-        projected=client.get('/api/ui-next/workspace').json()['subjects'][0]['journals'][0]['papers'][0]
+        projected=client.get('/api/ui-next/workspace').json()['papers'][0]
         assert projected['download']['received_bytes']==0 and projected['download']['task_id']==retried['task_id']
         client.post(cancel,json=request|dict(task_id=retried['task_id'],attempt=retried['attempt']))
         bridge.future.set_result(dict(kind='cancelled',outcome='cancelled'))
@@ -393,7 +393,7 @@ def test_terminal_storage_failure_is_idle_and_explicit_download_recovers_exact_a
     with TestClient(app, base_url='http://localhost') as client:
         snapshot = client.get('/api/ui-next/workspace').json()
         request = dict(csrf_token=snapshot['csrf_token'], workspace_id=snapshot['workspace_id'])
-        item = snapshot['subjects'][0]['journals'][0]['papers'][0]
+        item = snapshot['papers'][0]
         endpoint = f'/api/papers/{paper.id}/body/download'
         assert client.post(endpoint, json=request | dict(qualification=download_qualification(item['download']))).status_code == 200
         assert bridge.dispatched.wait(2)
@@ -410,7 +410,7 @@ def test_terminal_storage_failure_is_idle_and_explicit_download_recovers_exact_a
             with PaperRepository.open(workspace) as repository:
                 before = repository.revision
                 assert repository.get(paper.id).download.active
-            projected = client.get('/api/ui-next/workspace').json()['subjects'][0]['journals'][0]['papers'][0]
+            projected = client.get('/api/ui-next/workspace').json()['papers'][0]
             assert projected['download']['status'] == 'failed' and projected['download']['reason'] == 'storage-error'
             assert projected['download']['available'] and not projected['download']['active'] and not projected['occupancy']['download']
             assert 'private' not in str(projected)
@@ -445,15 +445,15 @@ def test_existing_identity_only_trash_body_precedes_all_download_eligibility(tmp
         paper=repository.clear_metadata(paper.token)
     app=create_app(config,electron_bridge=OfflineBridge(),diagnostics_root=tmp_path/'logs')
     seen=[]
-    app.state.body_downloads.local_body=lambda captured,**kw:seen.append((captured,kw))
+    app.state.body_downloads.local_body=lambda captured,*,action,inputs:seen.append((captured,action,inputs.config.output_dir))
     monkeypatch.setattr('allfold.application.body_downloads.saved_pdf_target',lambda _:(_ for _ in ()).throw(AssertionError('No discovery target for local bodies')))
     with TestClient(app,base_url='http://localhost') as client:
         snapshot=client.get('/api/ui-next/workspace').json()
-        download = snapshot['trash']['papers'][0]['paper']['download']
+        download = snapshot['papers'][0]['download']
         response=client.post(f'/api/papers/{paper.id}/body/download',json=dict(csrf_token=snapshot['csrf_token'],
             workspace_id=snapshot['workspace_id'], qualification=download_qualification(download)))
         assert response.status_code==200,response.text
-        assert seen==[(paper,{'action':'open'})]
+        assert seen==[(paper,'open',workspace)]
         assert response.json()['paper']['status']=='trash' and not app.state.workspace_tasks.active
 
 
@@ -463,7 +463,7 @@ def test_reject_restore_does_not_renew_a_late_download_click(tmp_path):
     app=create_app(config,electron_bridge=bridge,diagnostics_root=tmp_path/'logs')
     with TestClient(app,base_url='http://localhost') as client:
         snapshot=client.get('/api/ui-next/workspace').json()
-        item=snapshot['subjects'][0]['journals'][0]['papers'][0]
+        item=snapshot['papers'][0]
         request=dict(csrf_token=snapshot['csrf_token'],workspace_id=snapshot['workspace_id'],qualification=download_qualification(item['download']))
         with PaperRepository.open(workspace) as repository:
             excluded=repository.exclude(paper.token)
@@ -482,7 +482,7 @@ def test_replaced_download_facts_keep_original_resource_occupancy_without_inheri
     with TestClient(app, base_url='http://localhost') as client:
         def projected():
             state = client.get('/api/ui-next/workspace').json()
-            return state['subjects'][0]['journals'][0]['papers'][0]
+            return state['papers'][0]
 
         endpoint = f'/api/papers/{paper.id}/body/download'
         request = dict(csrf_token=app.state.csrf_token, workspace_id=str(paper.workspace_id),
@@ -532,7 +532,7 @@ def test_public_missing_input_api_is_lazy_and_its_answer_drives_first_session_bo
     app.state.body_downloads.http_options={'transport':httpx.MockTransport(api),'resolver':lambda *_:('93.184.216.34',)}
     with TestClient(app,base_url='http://localhost') as client:
         snapshot=client.get('/api/ui-next/workspace').json()
-        item=snapshot['subjects'][0]['journals'][0]['papers'][0]
+        item=snapshot['papers'][0]
         response=client.post(f'/api/papers/{paper.id}/body/download',json=dict(csrf_token=snapshot['csrf_token'],
             workspace_id=snapshot['workspace_id'],qualification=download_qualification(item['download'])))
         assert response.status_code==200,response.text
@@ -546,6 +546,6 @@ def test_public_missing_input_api_is_lazy_and_its_answer_drives_first_session_bo
         bridge.future.set_result(dict(kind='pdf',outcome='stream_complete',pdf_type=True,transfer_complete=True,
             size_bytes=4,output_file=output['file'],final_url=data['url']))
         assert task.future.result(3).status=='completed'
-        final=client.get('/api/ui-next/workspace').json()['downloaded']['papers'][0]['paper']
+        final=client.get('/api/ui-next/workspace').json()['papers'][0]
         assert final['download']['pdf_source']=='P2' and final['download']['fallback_used'] is False
         assert final['collection']['status']=='not_started'

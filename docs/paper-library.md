@@ -295,8 +295,16 @@ production adoption, fields, saved Preprint evidence and recycling; Electron fix
 projections, response ordering and the existing layout. None establishes real
 provider, institution, user-library or actual-PDF acceptance.
 
-Runtime reservation changes use the existing same-revision response ordering,
-without a SQLite projection-touch write. Finished work releases its occupancy
-even after terminal storage failure; the original exact token may still need
-settlement on the next explicit operation. No read projection performs that
-write or renews authority; see [Workspace runtime](collection-runtime.md).
+A write transaction records each touched Paper once, including first creation.
+After SQLite commits, the owning connection hands those IDs and its captured
+Workspace and file identity to the application. Rollback or failed COMMIT
+publishes nothing. Notification delivery is independent of the committed
+result and does not read the changed Papers again.
+
+Bounded ID snapshots read saved facts and revisions together in one read
+transaction. Shared Paper projections preserve absent IDs separately from
+identity-only records. Runtime reservations publish live changes without
+writing SQLite. Finished work releases occupancy even after terminal storage
+failure. The exact original token can still require settlement on the next
+explicit operation. Read projections never perform that write or renew
+authority. See [Workspace runtime](collection-runtime.md).

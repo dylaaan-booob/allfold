@@ -163,7 +163,7 @@ def _publish(app, effects, actual):
             for field in limits)
     changed_workspace = before is None or before.config.output_dir != actual.config.output_dir
     effects['workspace_changed'] = changed_workspace
-    host.publish_configuration(actual, notify=not changed_workspace)
+    host.publish_configuration(actual, defer_workspace=changed_workspace)
     return True
 
 

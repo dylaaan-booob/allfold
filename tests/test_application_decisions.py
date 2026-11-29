@@ -37,7 +37,8 @@ def test_reject_restore_clear_and_unexclude_preserve_uuid_identities_and_pdf(tmp
     snapshot = load_workspace(workspace)
     assert len(snapshot.downloaded) == 1 and snapshot.downloaded[0].title is None
     assert not snapshot.inbox and not snapshot.trash
-    assert rejected.revision < restored.revision < cleared.revision < snapshot.revision
+    assert rejected.paper.revision < restored.paper.revision < cleared.paper.revision
+    assert cleared.paper.revision < snapshot.downloaded[0].record.revision
 
 
 def test_cleared_released_identity_without_body_is_hidden_not_deleted(tmp_path):

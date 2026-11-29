@@ -592,6 +592,8 @@ def _settled(reservation, actual):
                 except Exception as error:
                     registry._fault(reservation, 'body-owner-cleanup', error)
             reservation.cleanup_ended = True
+            if reservation.cleanup_failed:
+                registry.paper_changed(reservation.paper_id)
             registry._settled_condition.notify_all()
     if failure is not None:
         reservation.future.set_exception(failure)
@@ -650,6 +652,7 @@ def submit_body_download(host, paper, *, candidates=None, service_id=None, deadl
             return reservation
         reservation.progress = dict(received_bytes=0, total_bytes=None, sequence=0)
         reservation.deadline_ms = int((time.time()+reservation.deadline-time.monotonic())*1000)
+        registry.paper_changed(reservation.paper_id)
         def report(value):
             # Only finite byte observations cross into public projection. Native
             # ownership facts, URLs and credentials remain inside the transport.
@@ -660,11 +663,15 @@ def submit_body_download(host, paper, *, candidates=None, service_id=None, deadl
                         or reservation.cancel_event.is_set() or reservation.cleanup_ended):
                     return
                 received, total = value.get('received_bytes'), value.get('total_bytes')
+                current = reservation.progress
                 if type(received) is int and 0 <= received <= 9007199254740991:
-                    reservation.progress['received_bytes'] = max(reservation.progress['received_bytes'], received)
+                    current['received_bytes'] = max(current['received_bytes'], received)
                 if type(total) is int and 0 < total <= 9007199254740991:
-                    reservation.progress['total_bytes'] = total
-                reservation.progress['sequence'] += 1
+                    current['total_bytes'] = total
+                # A fallback can report fewer bytes than the preceding source.
+                # Its observed transfer still advances the exact task sequence.
+                current['sequence'] += 1
+                registry.paper_changed(reservation.paper_id)
             if progress is not None:
                 progress(value)
         try:
@@ -748,9 +755,9 @@ class BodyDownloadService:
             if journal.access_service_id}))
         return service_id, {'ambiguous': 'service-ambiguous', 'unassigned': 'service-unassigned'}.get(assignment), related
 
-    def start(self, paper_id, workspace_id, *, qualification=None):
+    def start(self, paper_id, workspace_id, *, qualification=None, inputs=None):
         from uuid import UUID
-        inputs = self.host.capture_inputs()
+        inputs = inputs if inputs is not None else self.host.capture_inputs()
         registry = self.host.current(inputs=inputs)
         if registry.workspace_id != UUID(str(workspace_id)):
             raise StaleWriteError('Different Workspace')
@@ -779,24 +786,28 @@ class BodyDownloadService:
                     raise InvalidPaperState('Paper is unavailable for Download')
                 registry.settle_ended(paper_id)
         if local:
-            return self.local_body(paper, action='open') if self.local_body is not None else BodyResult('local-body', paper)
+            return (self.local_body(paper, action='open', inputs=inputs) if self.local_body is not None
+                    else BodyResult('local-body', paper))
         service_id, service_reason, service_ids = self._service(paper, inputs.config.journals)
         target, facts = saved_pdf_target(paper)
         return submit_body_download(self.host, paper, target=target, facts=facts, service_id=service_id,
             service_reason=service_reason, service_ids=service_ids, inputs=inputs,
             http_options=self.http_options)
 
-    def cancel(self, paper_id, workspace_id, task_id, attempt):
+    def cancel(self, paper_id, workspace_id, task_id, attempt, *, inputs=None):
         from uuid import UUID
-        registry = self.host.peek()
-        if registry is None or registry.workspace_id != UUID(str(workspace_id)):
-            return False
-        with registry.paper_gate():
-            owner = registry._reservations.get(UUID(str(paper_id)))
-            if (owner is None or owner.kind != 'body' or owner.task_id != task_id
-                    or owner.download_token.attempt != attempt):
+        with self.host.settings_lock:
+            if inputs is not None:
+                inputs.verify()
+            registry = self.host.peek()
+            if registry is None or registry.workspace_id != UUID(str(workspace_id)):
                 return False
-            accepted = registry._prepare_cancel_target(owner)
+            with registry.paper_gate():
+                owner = registry._reservations.get(UUID(str(paper_id)))
+                if (owner is None or owner.kind != 'body' or owner.task_id != task_id
+                        or owner.download_token.attempt != attempt):
+                    return False
+                accepted = registry._prepare_cancel_target(owner)
         if accepted:
             registry.signal_cancel_targets((owner,))
         return accepted

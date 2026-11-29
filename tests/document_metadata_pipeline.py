@@ -236,7 +236,7 @@ def project_paper(path, native, *, api=False, with_dom=False):
         response = client.get('/api/ui-next/workspace')
         assert response.status_code == 200
         payload = response.json()
-        paper, = [paper for group in payload['subjects'] for journal in group['journals'] for paper in journal['papers']]
+        paper, = payload['papers']
         assert paper['id'] == str(result.id) and paper['abstract'] == expected
     return paper
 

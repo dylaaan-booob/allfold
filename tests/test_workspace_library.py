@@ -1,3 +1,5 @@
+import pytest
+
 from allfold.application.workspace import load_workspace
 from allfold.persistence.paper_repository import PaperRepository
 from allfold.persistence.library_models import PaperMetadata, BodyReference
@@ -29,6 +31,7 @@ def test_workspace_reads_only_sqlite_and_keeps_identity_only_body(tmp_path):
 
 def test_http_run_initializes_single_library_then_reopens_local_read_and_trash(tmp_path, monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
+    from contextlib import ExitStack
     import os
     from pathlib import Path
     import sqlite3
@@ -36,7 +39,7 @@ def test_http_run_initializes_single_library_then_reopens_local_read_and_trash(t
     import httpx
     from fastapi.testclient import TestClient
     from allfold.application.collection_planner import ProductionCollectionService
-    from allfold.application.collection_runtime import BranchSpec
+    from allfold.application.collection_runtime import BranchSpec, WorkspaceRegistry
     from allfold.web.app import create_app
     from allfold.http_client import create_http_client
     from electron_test_helpers import OfflineBridge
@@ -46,10 +49,12 @@ def test_http_run_initializes_single_library_then_reopens_local_read_and_trash(t
     config, workspace = write_valid_config(tmp_path)
     config.write_text(config.read_text() + 'enabled_providers: [pubmed]\n')
     collection_started, release_collection = Event(), Event()
+    release_discovery, paper_committed, release_registration = Event(), Event(), Event()
     requests = []
     def respond(request):
         requests.append(request.url)
         if request.url.path.endswith('esearch.fcgi'):
+            assert release_discovery.wait(10), 'Fixture did not release Run discovery'
             return httpx.Response(200, json={'esearchresult': {'count': '1', 'idlist': ['42'], 'webenv': 'fixture', 'querykey': '1'}})
         if request.url.path.endswith('efetch.fcgi'):
             return httpx.Response(200, text='<PubmedArticleSet>' + article('42', '0006-341X') + '</PubmedArticleSet>')
@@ -66,18 +71,58 @@ def test_http_run_initializes_single_library_then_reopens_local_read_and_trash(t
         assert release_collection.wait(10), 'Fixture did not release the background collection'
     monkeypatch.setattr(ProductionCollectionService, 'plan',
         lambda self, **kwargs: (BranchSpec('fixture-wait', wait_for_fixture, service_id=None),))
-    with TestClient(app, base_url='http://localhost') as client:
+    register = WorkspaceRegistry.register
+
+    def hold_run_after_commit(registry, task):
+        paper_committed.set()
+        assert release_registration.wait(10), 'Fixture did not release Run registration'
+        return register(registry, task)
+
+    monkeypatch.setattr(WorkspaceRegistry, 'register', hold_run_after_commit)
+    origin = 'http://127.0.0.1:18767'
+    with TestClient(app, base_url=origin) as client, ExitStack() as lifecycle:
+        socket = lifecycle.enter_context(client.websocket_connect(
+            'ws://127.0.0.1:18767/api/business/ws', headers={'origin': origin}))
+        lifecycle.callback(release_collection.set)
+        lifecycle.callback(release_registration.set)
+        lifecycle.callback(release_discovery.set)
+        socket.send_json(dict(type='auth', token=client.get('/api/business/bootstrap').json()['token']))
+        ready = socket.receive_json()
+        assert ready['type'] == 'ready'
+
+        def changes_before_marker(resource):
+            marker = dict(domain='cover-image', resource=resource)
+            app.state.business_changes.publish(**marker)
+            seen = []
+            while marker not in seen:
+                frame = socket.receive_json()
+                assert frame['type'] == 'changed' and frame['context'] == ready['context']
+                seen.extend(frame['changes'])
+            return seen
+
         empty = client.get('/api/ui-next/workspace')
         assert empty.status_code == 200 and not empty.json()['initialized']
         assert not (workspace / 'papers.sqlite').exists()
         csrf = empty.json()['csrf_token']
         started = client.post('/api/ui-next/run', json={'csrf_token': csrf, 'enabled_providers': ['pubmed']})
         assert started.status_code == 200
+        assert dict(domain='workspace-structure', resource='library-initialized') in changes_before_marker('first-library')
+        initialized = client.get('/api/ui-next/workspace').json()
+        assert initialized['initialized'] and initialized['workspace_id'] and initialized['papers'] == []
+        release_discovery.set()
+        assert paper_committed.wait(5)
+        paper_ids = {item['resource'] for item in changes_before_marker('first-paper') if item['domain'] == 'paper'}
+        assert len(paper_ids) == 1
+        discovered = client.get('/api/papers', params=dict(workspace_id=initialized['workspace_id'], paper_id=paper_ids.pop()))
+        assert discovered.status_code == 200
+        assert discovered.json()['papers'][0]['journal_key'] == '0006-341X'
+        assert client.get('/api/ui-next/run').json()['snapshot']['status'] == 'RUNNING'
+        release_registration.set()
         app.state.run_coordinator.join()
         result = client.get('/api/ui-next/run').json()
         assert result['current_result']['created_papers'] == 1
         snapshot = client.get('/api/ui-next/workspace').json()
-        item = snapshot['subjects'][0]['journals'][0]['papers'][0]
+        item = snapshot['papers'][0]
         assert item['metadata_present'] and 'doi' not in item and 'doi' not in item['external_ids'] and item['external_ids']['pmid'] == '42'
         assert item['ordinary_dates'] == ['2026-04-02', '2026-09-12', '2026-10-03']
         assert not (workspace / 'Papers').exists() and not (workspace / 'Inbox.base').exists()
@@ -140,7 +185,7 @@ def test_http_run_initializes_single_library_then_reopens_local_read_and_trash(t
         snapshot = client.get('/api/ui-next/workspace').json()
         assert snapshot['workspace_id'] == workspace_id
         assert snapshot['counts']['candidates'] == 0 and snapshot['counts']['trash'] == 1
-        item = snapshot['trash']['papers'][0]['paper']
+        item = snapshot['papers'][0]
         assert item['id'] == paper_id and item['abstract'] == 'Human summary'
         assert len(requests) == before_reopen
 
@@ -161,6 +206,321 @@ def test_corrupt_library_get_returns_error_without_overwrite(tmp_path):
     assert database.read_bytes() == b'not a SQLite database'
 
 
+def test_batch_paper_read_is_bounded_and_distinguishes_hidden_and_missing(tmp_path, monkeypatch):
+    from uuid import uuid4
+    from fastapi.testclient import TestClient
+    from allfold.web.app import create_app
+    from electron_test_helpers import OfflineBridge
+    from library_application_helpers import create_paper
+
+    config, workspace, paper = create_paper(tmp_path)
+    with PaperRepository.open(workspace) as repository:
+        hidden = repository.create_or_match(repository.workspace_id, direct_ids=ExternalIds(pmid='47'),
+            metadata=PaperMetadata(title='Hidden')).paper
+        hidden = repository.exclude(hidden.token)
+        hidden = repository.clear_metadata(hidden.token)
+        repository.unexclude(hidden.token)
+        unrelated = repository.create_or_match(repository.workspace_id, direct_ids=ExternalIds(pmid='48'),
+            metadata=PaperMetadata(title='Unrelated')).paper
+        saved_revision = repository.revision
+
+    app = create_app(config, electron_bridge=OfflineBridge(), diagnostics_root=tmp_path / 'logs')
+    missing = uuid4()
+    read = PaperRepository._read
+    read_ids = []
+
+    def observe(repository, connection, paper_id):
+        read_ids.append(paper_id)
+        return read(repository, connection, paper_id)
+
+    def unexpected_journal_read(*args, **kwargs):
+        raise AssertionError('Batch loaded full Journal resources')
+
+    monkeypatch.setattr(PaperRepository, '_read', observe)
+    monkeypatch.setattr('allfold.web.ui_next.journal_metadata', unexpected_journal_read)
+    params = [('workspace_id', str(paper.workspace_id))]
+    ids = [('paper_id', str(key)) for key in (hidden.id, missing, paper.id)]
+    with TestClient(app, base_url='http://localhost') as client:
+        result = client.get('/api/papers', params=params + ids)
+        assert result.status_code == 200, result.text
+        assert result.headers['X-Allfold-State-Context'] == app.state.business_changes.context_stamp
+        data = result.json()
+        assert data['revision'] == saved_revision
+        assert data['missing'] == [str(missing)]
+        assert [(item['id'], item['status']) for item in data['papers']] == [
+            (str(hidden.id), None), (str(paper.id), 'candidate')]
+        assert unrelated.id not in read_ids and set(read_ids) == {hidden.id, missing, paper.id}
+        assert all(item['observation'] == data['observation'] for item in data['papers'])
+        assert data['papers'][1]['journal_key'] == '0006-341X'
+        for invalid in ([], ids + ids, [('paper_id', 'invalid')],
+                        [('paper_id', str(uuid4())) for _ in range(65)]):
+            assert client.get('/api/papers', params=params + invalid).status_code == 422
+        assert client.get('/api/papers', params=[('workspace_id', str(uuid4())), *ids]).status_code == 409
+
+
+def test_paper_admission_changes_at_the_same_persistent_revision(tmp_path):
+    from fastapi.testclient import TestClient
+    from allfold.web.app import create_app
+    from electron_test_helpers import OfflineBridge
+    from library_application_helpers import create_paper
+
+    config, _, paper = create_paper(tmp_path)
+    bridge = OfflineBridge()
+    app = create_app(config, electron_bridge=bridge, diagnostics_root=tmp_path / 'logs')
+    host = app.state.workspace_tasks
+    with TestClient(app, base_url='http://localhost') as client:
+        def read():
+            response = client.get('/api/papers', params={'workspace_id': str(paper.workspace_id), 'paper_id': str(paper.id)})
+            assert response.status_code == 200, response.text
+            return response.json()['papers'][0]
+
+        disconnected = read()
+        bridge.connected = True
+        connected = read()
+        maintenance = host.begin_change(require_idle=True)
+        try:
+            closed = read()
+        finally:
+            host.finish_change(maintenance)
+        reopened = read()
+        assert [item['admission'] for item in (disconnected, connected, closed, reopened)] == [
+            {'workspace': True, 'native': False}, {'workspace': True, 'native': True},
+            {'workspace': False, 'native': True}, {'workspace': True, 'native': True},
+        ]
+        assert disconnected['revision'] == connected['revision'] == closed['revision'] == reopened['revision']
+        assert disconnected['observation'] < connected['observation'] < closed['observation'] < reopened['observation']
+
+
+def test_batch_rejects_an_observed_database_replaced_with_the_same_uuid(tmp_path):
+    from shutil import copyfile
+    from fastapi.testclient import TestClient
+    from allfold.web.app import create_app
+    from electron_test_helpers import OfflineBridge
+    from test_web_app import write_valid_config
+
+    config, workspace = write_valid_config(tmp_path)
+    app = create_app(config, electron_bridge=OfflineBridge(), diagnostics_root=tmp_path / 'logs')
+    workspace.mkdir()
+    with PaperRepository.create(workspace) as repository:
+        paper = repository.create_or_match(repository.workspace_id, direct_ids=ExternalIds(pmid='49'),
+            metadata=PaperMetadata(title='Observed')).paper
+    with TestClient(app, base_url='http://localhost') as client:
+        assert app.state.workspace_tasks.peek() is None
+        params = {'workspace_id': str(paper.workspace_id), 'paper_id': str(paper.id)}
+        assert client.get('/api/papers', params=params).status_code == 200
+        database = workspace / 'papers.sqlite'
+        retired = workspace / 'retired.fixture'
+        database.rename(retired)
+        copyfile(retired, database)
+        for response in (client.get('/api/papers', params=params), client.get('/api/ui-next/workspace')):
+            assert response.status_code == 409 and response.json()['workspace_invalidated'] is True
+        denied = client.post(f'/api/ui-next/papers/{paper.id}/reject',
+            json=dict(workspace_id=str(paper.workspace_id), csrf_token=app.state.csrf_token))
+        assert denied.status_code == 409
+        assert app.state.workspace_tasks.peek() is None
+        with PaperRepository.open(workspace, read_only=True) as repository:
+            assert not repository.get(paper.id).excluded
+
+
+def test_batch_interrupted_by_a_catalog_save_is_retryable_without_invalidating_workspace(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from dataclasses import replace
+    from threading import Event
+    from fastapi.testclient import TestClient
+    from allfold.web.app import create_app
+    from electron_test_helpers import OfflineBridge
+    from library_application_helpers import create_paper
+
+    config, _, paper = create_paper(tmp_path)
+    app = create_app(config, electron_bridge=OfflineBridge(), diagnostics_root=tmp_path / 'logs')
+    host = app.state.workspace_tasks
+    captured, release = Event(), Event()
+    read = PaperRepository.snapshot_many
+
+    def delay_once(repository, papers):
+        snapshot = read(repository, papers)
+        if not captured.is_set():
+            captured.set()
+            assert release.wait(5)
+        return snapshot
+
+    monkeypatch.setattr(PaperRepository, 'snapshot_many', delay_once)
+    params = {'workspace_id': str(paper.workspace_id), 'paper_id': str(paper.id)}
+    with TestClient(app, base_url='http://localhost') as client, ThreadPoolExecutor() as pool:
+        pending = pool.submit(client.get, '/api/papers', params=params)
+        try:
+            assert captured.wait(5)
+            accepted = host.accepted
+            host.publish_configuration(replace(accepted, browser=replace(accepted.browser, groups=('New group',))))
+        finally:
+            release.set()
+        interrupted = pending.result(5)
+        assert interrupted.status_code == 503 and not interrupted.json().get('workspace_invalidated')
+        assert client.get('/api/papers', params=params).json()['papers'][0]['id'] == str(paper.id)
+
+
+def test_stale_context_cannot_send_paper_reads_or_commands_to_the_new_context(tmp_path):
+    from fastapi.testclient import TestClient
+    from allfold.web.app import create_app
+    from electron_test_helpers import OfflineBridge
+    from library_application_helpers import create_paper
+
+    config, workspace, paper = create_paper(tmp_path)
+    app = create_app(config, electron_bridge=OfflineBridge(), diagnostics_root=tmp_path / 'logs')
+    with TestClient(app, base_url='http://localhost') as client:
+        changes = app.state.business_changes
+        stamp = changes.context_stamp
+        changes.advance_context()
+        headers = {'X-Allfold-State-Context': stamp}
+        response = client.get('/api/papers', params=dict(workspace_id=str(paper.workspace_id), paper_id=str(paper.id)),
+                              headers=headers)
+        assert response.status_code == 409 and response.headers['X-Allfold-State-Context'] == changes.context_stamp
+        denied = client.post(f'/api/ui-next/papers/{paper.id}/reject',
+            headers=headers, json=dict(workspace_id=str(paper.workspace_id), csrf_token=app.state.csrf_token))
+        assert denied.status_code == 409
+    with PaperRepository.open(workspace, read_only=True) as repository:
+        assert repository.get(paper.id) == paper
+
+
+def test_admitted_paper_request_cannot_retarget_a_workspace_copy_while_queued(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from shutil import copyfile
+    from threading import Event
+    from fastapi.testclient import TestClient
+    from allfold.web.app import create_app
+    from allfold.web.settings_guard import accept_task_configuration
+    from electron_test_helpers import OfflineBridge
+    from library_application_helpers import create_paper
+
+    config, workspace, paper = create_paper(tmp_path)
+    replacement = tmp_path / 'replacement'
+    replacement.mkdir()
+    copyfile(workspace / 'papers.sqlite', replacement / 'papers.sqlite')
+    app = create_app(config, electron_bridge=OfflineBridge(), diagnostics_root=tmp_path / 'logs')
+    write_reached, read_reached, release = Event(), Event(), Event()
+    read_batch = app.state.paper_projection.batch
+
+    def hold_after_accept(application):
+        accepted = accept_task_configuration(application)
+        write_reached.set()
+        assert release.wait(5)
+        return accepted
+
+    def hold_before_read(workspace_id, paper_ids):
+        read_reached.set()
+        assert release.wait(5)
+        return read_batch(workspace_id, paper_ids)
+
+    monkeypatch.setattr('allfold.web.ui_next.accept_task_configuration', hold_after_accept)
+    monkeypatch.setattr(app.state.paper_projection, 'batch', hold_before_read)
+    with TestClient(app, base_url='http://localhost') as client, ThreadPoolExecutor() as pool:
+        stamp = app.state.business_changes.context_stamp
+        headers = {'X-Allfold-State-Context': stamp}
+        pending = pool.submit(client.post, f'/api/ui-next/papers/{paper.id}/reject',
+            json=dict(workspace_id=str(paper.workspace_id), expected_status='candidate', csrf_token=app.state.csrf_token),
+            headers=headers)
+        reading = pool.submit(client.get, '/api/papers',
+            params=dict(workspace_id=str(paper.workspace_id), paper_id=str(paper.id)), headers=headers)
+        try:
+            assert write_reached.wait(5) and read_reached.wait(5)
+            config.write_text(config.read_text().replace('output_dir: workspace', 'output_dir: replacement'))
+            accept_task_configuration(app)
+            assert app.state.workspace_tasks.peek().workspace == replacement
+            next_stamp = app.state.business_changes.context_stamp
+            assert next_stamp != stamp
+        finally:
+            release.set()
+        assert pending.result(5).status_code == 409
+        changed = reading.result(5)
+        assert changed.status_code == 409 and changed.headers['X-Allfold-State-Context'] == next_stamp
+    for library in (workspace, replacement):
+        with PaperRepository.open(library, read_only=True) as repository:
+            assert not repository.get(paper.id).excluded
+
+
+@pytest.mark.parametrize('initialized', [False, True])
+def test_workspace_reads_stay_on_old_path_until_context_advances(tmp_path, monkeypatch, initialized):
+    from concurrent.futures import ThreadPoolExecutor
+    from shutil import copyfile
+    from threading import Event
+    from fastapi.testclient import TestClient
+    from allfold.web.app import create_app
+    from allfold.web import settings_guard
+    from electron_test_helpers import OfflineBridge
+    from library_application_helpers import create_paper
+
+    config, workspace, paper = create_paper(tmp_path)
+    replacement = tmp_path / 'replacement'
+    if initialized:
+        replacement.mkdir()
+        copyfile(workspace / 'papers.sqlite', replacement / 'papers.sqlite')
+    else:
+        workspace.rename(replacement)
+    with PaperRepository.open(replacement) as repository:
+        repository.edit_metadata(paper.token, {'title': 'Replacement Paper'})
+    app = create_app(config, electron_bridge=OfflineBridge(), diagnostics_root=tmp_path / 'logs')
+    published, finish = Event(), Event()
+    settle = settings_guard.settle_settings_effects
+
+    def delay_publication(application, effects):
+        if effects.get('workspace_changed'):
+            published.set()
+            assert finish.wait(5)
+        return settle(application, effects)
+
+    monkeypatch.setattr(settings_guard, 'settle_settings_effects', delay_publication)
+    with TestClient(app, base_url='http://localhost') as client, ThreadPoolExecutor() as pool:
+        stamp = app.state.business_changes.context_stamp
+        headers = {'X-Allfold-State-Context': stamp}
+        params = dict(workspace_id=str(paper.workspace_id), paper_id=str(paper.id))
+        original = client.get('/api/ui-next/workspace', headers=headers).json()
+        assert original['initialized'] is initialized
+        config.write_text(config.read_text().replace('output_dir: workspace', 'output_dir: replacement'))
+        switching = pool.submit(settings_guard.accept_task_configuration, app)
+        try:
+            assert published.wait(5)
+            assert app.state.business_changes.context_stamp == stamp
+            current = client.get('/api/ui-next/workspace', headers=headers)
+            assert current.status_code == 200, current.text
+            assert current.json()['workspace_id'] == original['workspace_id']
+            assert [item['title'] for item in current.json()['papers']] == [item['title'] for item in original['papers']]
+            batch = client.get('/api/papers', params=params, headers=headers)
+            if initialized:
+                assert batch.status_code == 200 and batch.json()['papers'][0]['title'] == paper.metadata.title
+            else:
+                assert batch.status_code == 409 and 'papers' not in batch.json()
+        finally:
+            finish.set()
+        switching.result(5)
+        assert client.get('/api/ui-next/workspace', headers=headers).status_code == 409
+        assert client.get('/api/ui-next/workspace').json()['papers'][0]['title'] == 'Replacement Paper'
+        assert client.get('/api/papers', params=params).json()['papers'][0]['title'] == 'Replacement Paper'
+
+
+def test_decision_receipt_survives_its_follow_up_projection_failure(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from allfold.persistence.paper_repository import LibraryBusyError
+    from allfold.web.app import create_app
+    from electron_test_helpers import OfflineBridge
+    from library_application_helpers import create_paper
+
+    config, workspace, paper = create_paper(tmp_path)
+    app = create_app(config, electron_bridge=OfflineBridge(), diagnostics_root=tmp_path / 'logs')
+
+    def unavailable(*args, **kwargs):
+        raise LibraryBusyError('Isolated read failure')
+
+    monkeypatch.setattr(app.state.paper_projection, 'single', unavailable)
+    with TestClient(app, base_url='http://localhost') as client:
+        response = client.post(f'/api/ui-next/papers/{paper.id}/reject',
+            json=dict(workspace_id=str(paper.workspace_id), csrf_token=app.state.csrf_token))
+        assert response.status_code == 200
+        assert response.json()['outcome'] == 'reject' and response.json()['refresh_error']
+        assert 'paper' not in response.json()
+    with PaperRepository.open(workspace, read_only=True) as repository:
+        assert repository.get(paper.id).excluded
+
+
 def test_workspace_projection_uses_saved_primary_doi_with_multiple_direct_aliases(tmp_path):
     from allfold.persistence.library_models import DirectIdentity
     from allfold.application.paper_projection import paper_payload
@@ -174,7 +534,8 @@ def test_workspace_projection_uses_saved_primary_doi_with_multiple_direct_aliase
     projected, = load_workspace(workspace).inbox
     assert projected.paper_id == paper.id and projected.external_ids.doi == '10.5555/zzz'
     assert projected.identity_label == 'doi:10.5555/zzz'
-    payload = paper_payload(projected, PaperTaskState(), collection_open=False, download_open=False, connected=False)
+    payload = paper_payload(projected, PaperTaskState(), workspace_open=False, retry_reason='workspace-maintenance',
+                            download_open=False, connected=False)
     assert 'doi' not in payload and payload['external_ids']['doi'] == '10.5555/zzz'
 
 
@@ -210,7 +571,7 @@ def test_saved_preprint_proof_reopens_without_queries_and_old_routes_are_unmatch
         app = create_app(config, electron_bridge=OfflineBridge(), diagnostics_root=tmp_path / 'logs')
         with TestClient(app, base_url='http://localhost') as client:
             snapshot = client.get('/api/ui-next/workspace').json()
-            item = snapshot['downloaded']['papers'][0]['paper']
+            item = snapshot['papers'][0]
             assert item['id'] == str(paper.id) and item['first_public_at'] == '2022-04-02'
             assert item['ordinary_dates'] == ['2026-01-02']
             assert {entry['date'] for entry in item['preprints']} == {'2022-04-02', '2022-04-03'}
@@ -243,21 +604,23 @@ def test_trash_retains_authoritative_journal_group_until_metadata_is_cleared(tmp
         path=journals, groups=('Statistics',), custom_labels=(), access_services=()))
     with TestClient(create_app(config, electron_bridge=OfflineBridge()), base_url='http://localhost') as client:
         initial = client.get('/api/ui-next/workspace').json()
-        assert initial['subjects'][0]['name'] == 'Statistics'
+        assert initial['groups'] == ['Statistics']
+        assert initial['papers'][0]['status'] == 'candidate'
+        assert initial['papers'][0]['journal_key'] == '0006-341X'
         body = {'csrf_token': initial['csrf_token'], 'workspace_id': initial['workspace_id']}
         endpoint = f'/api/ui-next/papers/{paper.id}'
         assert client.post(f'{endpoint}/reject', json=body).status_code == 200
         snapshot = client.get('/api/ui-next/workspace').json()
-        assert not snapshot['subjects']
-        journal = snapshot['trash']['papers'][0]['journal']
+        assert snapshot['counts']['active_journals'] == 0
+        assert snapshot['papers'][0]['status'] == 'trash'
+        journal = next(entry for entry in snapshot['journals'] if entry['key'] == snapshot['papers'][0]['journal_key'])
         assert journal['key'] == '0006-341X' and journal['source_type'] == 'journal'
         assert journal['group'] == 'Statistics'
-        assert snapshot['downloaded']['journals'][0]['group'] == 'Statistics'
         assert client.post(f'{endpoint}/restore', json=body).status_code == 200
-        assert client.get('/api/ui-next/workspace').json()['subjects'][0]['name'] == 'Statistics'
+        restored = client.get('/api/ui-next/workspace').json()['papers'][0]
+        assert restored['status'] == 'candidate' and restored['journal_key'] == journal['key']
         assert client.post(f'{endpoint}/reject', json=body).status_code == 200
         assert client.post(f'{endpoint}/clear-metadata', json=body).status_code == 200
-        cleared = client.get('/api/ui-next/workspace').json()['trash']['papers'][0]
-        assert not cleared['paper']['metadata_present'] and not cleared['paper']['journal_issns']
-        assert cleared['journal']['source_type'] == 'unmapped' and cleared['journal']['group'] is None
-        assert cleared['journal']['issn'] is None
+        cleared = client.get('/api/ui-next/workspace').json()['papers'][0]
+        assert cleared['status'] == 'trash' and not cleared['metadata_present']
+        assert cleared['journal_key'] is None and not cleared['journal_issns']

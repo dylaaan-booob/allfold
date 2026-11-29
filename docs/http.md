@@ -233,7 +233,11 @@ as a Journal key. `resync` signals overflow or Workspace context advance. A
 context frame may include hints produced after rebinding. Each has a process
 `stream`, an ephemeral Workspace `context` and a coalesced `sequence` watermark.
 Numbers can skip. Reconnection starts with a fresh bootstrap and sync boundary.
-Relevant read responses are stamped with `X-Allfold-State-Context` at entry.
+Relevant read and Paper command responses are stamped with
+`X-Allfold-State-Context` at entry. A renderer can send its current stamp on
+Workspace and Paper requests to reject an obsolete context before work starts.
+Paper commands recheck that context at admission. A read crossing a Workspace
+context change returns HTTP 409 with the new context and no Paper data.
 Save, Reload and Workspace Reset receipts can also report the current context.
 These values are transport metadata, separate from stored Paper and History
 identities. Commands continue to return their own outcomes.
@@ -245,8 +249,43 @@ by Workflows and Settings. Login,
 Cover, saved Settings, the Browser Service directory and History use their own
 snapshots. A closed History dialog may defer reads until reopening. Cover
 details can be read by known Journal key at `/settings/covers/{key}/detail`.
-Committed structural changes and context recovery are handled by the one
-Workspace owner. The Paper background refresh remains in use until ARC05.
+One Workspace owner coordinates the first full read, structural changes,
+Workspace Switch or Reset, and reconnect or overflow recovery. The first Run
+that explicitly creates a library triggers a full read to establish its UUID.
+Ordinary Run completion and healthy focus only confirm pending Paper work.
+
+## Workspace Paper reads
+
+`GET /api/ui-next/workspace` returns the Workspace identity, initialization
+state, library `revision`, live `observation`, one flat `papers` array, the
+accepted Journal and Group catalog, and summary counts. The Service directory
+is independently subscribed. The array
+includes stored identity records whose `status` is `null`.
+
+`GET /api/papers?workspace_id=<uuid>&paper_id=<uuid>&paper_id=<uuid>` takes
+one to 64 distinct Paper UUIDs. It returns `workspace_id`, `revision`,
+`observation`, `papers` for found IDs and `missing` for requested absent IDs.
+An unrequested ID is unaffected. An unsuccessful request supplies no missing
+confirmation. Invalid UUIDs, duplicate IDs and empty or oversized requests
+are rejected before reading Paper data. The read uses accepted configuration,
+the current physical database identity and one SQLite snapshot for the batch.
+It does not create a library or Registry, accept disk edits or plan or repair work.
+
+The same Paper projection appears in full, batch and command responses. Its
+`journal_key` uses the existing unique saved ISSN match. Its `revision` orders
+persistent changes for one Paper. `admission` exposes Workspace admission and
+native connection for the relevant controls. `observation` orders captures of live
+state even when the SQLite revision is unchanged. Library `revision` describes
+the whole durable snapshot and supports absence checks. A command's HTTP
+outcome can succeed even when its accompanying projection cannot be read or
+is already obsolete. Field editing keeps its own compare-and-write digest.
+
+The `paper` domain carries the changed UUID as `resource`. The
+`paper-availability` domain asks the renderer to recheck applicable Paper
+operations in bounded batches without a full Workspace read. A Manual Service
+readiness hint carries its Service ID and rechecks the Papers whose Retry depends
+on that Service. Change hints are coalesced and an ID received during an active
+read remains queued. A fresh hint can recover a failed read with capped backoff.
 
 ## Local task cancellation and configuration writes
 

@@ -13,6 +13,8 @@ class Element extends Target {
   get textContent(){return this._text+this.children.map(node=>node.textContent).join('');}
   set textContent(value){this._text=String(value);for(const child of this.children)child.parentElement=null;this.children=[];}
   append(...nodes){for(const node of nodes){if(node.parentElement)node.parentElement.children=node.parentElement.children.filter(child=>child!==node);node.parentElement=this;this.children.push(node);}}
+  insertBefore(node,reference){node.remove();node.parentElement=this;const index=this.children.indexOf(reference);this.children.splice(index<0?this.children.length:index,0,node);}
+  remove(){const parent=this.parentElement;if(parent){parent.children=parent.children.filter(node=>node!==this);this.parentElement=null;}}
   prepend(...nodes){this.append(...nodes);this.children=[...nodes,...this.children.filter(node=>!nodes.includes(node))];}
   replaceChildren(...nodes){for(const node of this.children)node.parentElement=null;this.children=[];this.append(...nodes);}
   setAttribute(name,value){this.attributes[name]=String(value);}
@@ -41,11 +43,19 @@ async function taskUI(script,{inline=true,request,ready=true,reduced=false,archi
   document.getElementById=get;document.createElement=tag=>new Element(tag);document.querySelector=()=>null;document.querySelectorAll=()=>[];document.baseURI='http://allfold.test/static/ui_next/';document.activeElement=null;document.hidden=false;
   let nextTimer=1,currentPage=page,prepares=0,refreshes=0,opens=0,visuals=0;
   const entries=[{paper:{id:'paper-1',title:'A synthetic paper'},journal:{key:'journal-1',name:'Test Journal'}}];
-  const data={journals:[entries[0].journal],titles:{'paper-1':'A synthetic paper'}};
   window.allfoldUIPreferences={fullscreenDisabled:()=>inline,archiveDisabled:()=>archiveDisabled};window.uiWorkspace={ready:()=>ready,refresh:async()=>{refreshes++;}};
   window.uiRunPage={selectedProviders:()=>['openalex'],open:()=>{opens++;currentPage='run';return true;},report:(...args)=>calls.push(['report',...args]),canRun:()=>true,updateButtons(){},refresh:async()=>{refreshes++;}};
   window.inboxRun={available:()=>true,selection:()=>({}),prepare:async()=>{prepares++;}};
-  window.uiNextInitialLink=initialLink;window.inboxKept={available:()=>bridgeReady,busy:()=>false,entries:()=>entries,candidates:()=>entries,data:()=>data,openReader:()=>true,closeReader:()=>true,openArchivePaper:id=>window.workspaceArray?.openPaper(id)||false,setLayout:value=>{get('selected-view').dataset.workspaceLayout=value;get('kept-view').hidden=get('kept-view').inert=value!=='array';return true;},suspend(){}};
+  window.uiNextInitialLink=initialLink;window.inboxKept={available:()=>bridgeReady,busy:()=>false,entries:()=>entries,candidates:()=>entries,
+    candidateJournals:()=>[...new Map(window.inboxKept.candidates().map(({journal})=>[journal.key,journal])).values()].map(journal=>({...journal,members:{candidates:window.inboxKept.candidates().filter(entry=>entry.journal.key===journal.key).map(entry=>entry.paper.id)}})),
+    ids:(status,filter)=>(status==='candidates'?window.inboxKept.candidates().filter(entry=>entry.journal.key===filter):window.inboxKept.entries(status)).map(entry=>entry.paper.id),
+    entry:id=>{
+      for(const status of ['candidates','downloaded','trash']){
+        const found=(status==='candidates'?window.inboxKept.candidates():window.inboxKept.entries(status)).find(entry=>entry.paper.id===id);
+        if(found)return {...found,paper:{...found.paper,status:status==='candidates'?'candidate':status}};
+      }
+      return null;
+    },ready:()=>bridgeReady,openReader:()=>true,closeReader:()=>true,openArchivePaper:id=>window.workspaceArray?.openPaper(id)||false,setLayout:value=>{get('selected-view').dataset.workspaceLayout=value;get('kept-view').hidden=get('kept-view').inert=value!=='array';return true;},suspend(){}};
   window.workspaceNavigation={current:()=>currentPage,go:page=>{currentPage=page;return true;},register(){},refresh(){}};
   window.allfoldWorkbench={showTaskPage:async identity=>{presentations.push(identity);return true;}};
   window.allfoldLayoutModel={minOperationalSize:{array:360}};

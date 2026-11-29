@@ -51,7 +51,7 @@ from allfold.application.full_markdown_import import (
     MAX_MARKDOWN_BYTES, preview_research_scope, confirm_research_scope, export_user_data,
 )
 from allfold.web.electron_bridge import ElectronBridge
-from allfold.web.business_state import BusinessChanges, CONTEXT_HEADER, install_business_state
+from allfold.web.business_state import BusinessChanges, CONTEXT_HEADER, install_business_state, require_paper_context
 from allfold.application.coordinators.journal_covers import JournalCoverSearch
 from allfold.providers.openalex import OpenAlexError
 from allfold.persistence.safe_write import CompareReadError
@@ -86,7 +86,7 @@ class _UIStaticFiles(StaticFiles):
 
 
 from allfold.application.paper_fields import edit_paper_fields
-from allfold.persistence.paper_repository import LibraryError
+from allfold.persistence.paper_repository import LibraryBusyError, LibraryError
 
 
 class _PaperFieldEdit(BaseModel):
@@ -213,7 +213,7 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
     app.state.electron_bridge = electron_bridge
     electron_bridge.diagnostics = app.state.diagnostics
     def native_connection_changed():
-        for domain in ('run', 'login', 'cover', 'settings', 'credentials', 'history'):
+        for domain in ('run', 'login', 'cover', 'settings', 'credentials', 'history', 'paper-availability'):
             changes.publish(domain)
     electron_bridge.connection_changed = native_connection_changed
 
@@ -239,11 +239,13 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
         on_change=lambda: changes.publish('cover'),
         on_cover_change=lambda journal_key: changes.publish('cover-image', journal_key))
     app.state.login = LoginCoordinator(electron_bridge, app.state.browser_task_lock, diagnostics=app.state.diagnostics,
-                                      on_change=lambda: changes.publish('login'))
+        on_change=lambda: changes.publish('login'),
+        on_manual_preparation_change=lambda services: changes.publish_resources('paper-availability', services))
     app.state.workspace_tasks = WorkspaceTaskHost(resolved_config_path,
         browser_lock=app.state.browser_task_lock, bridge=electron_bridge,
         diagnostics=app.state.diagnostics, login=app.state.login, pacing_state=pacing,
-        settings_lock=app.state.settings_write_lock, publish_change=changes.publish)
+        settings_lock=app.state.settings_write_lock, publish_change=changes.publish,
+        publish_paper_changes=changes.publish_resources)
     app.state.login.workspace_tasks = app.state.workspace_tasks
     app.state.journal_cover_search.workspace_tasks = app.state.workspace_tasks
     app.state.workspace_tasks.initialize()
@@ -262,7 +264,7 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
                                     workspace_tasks=app.state.workspace_tasks, on_change=lambda: changes.publish('run')))
     def workspace_context_changed():
         app.state.run_coordinator.clear_released()
-        changes.advance_context()
+        app.state.workspace_tasks.publish_workspace_context(changes.advance_context)
         return changes.context_stamp
     app.state.workspace_context_changed = workspace_context_changed
     electron_bridge.access_pages_closed = app.state.login.invalidate_pages
@@ -355,30 +357,38 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
         try:
             return JSONResponse(app.state.paper_projection.fields(paper_id, workspace_id),
                                 headers={'Cache-Control': 'no-store'})
-        except (ConfigurationError, LibraryError, ValueError, OSError, ContentChangedError) as error:
+        except (ContentChangedError, LibraryBusyError) as error:
+            return JSONResponse({'error': str(error)}, status_code=503)
+        except (ConfigurationError, LibraryError, ValueError, OSError) as error:
             return JSONResponse({'error': str(error)}, status_code=409)
 
-    def write_paper_fields(paper_id, body, **changes):
+    def write_paper_fields(request, paper_id, body, **changes):
         if not _csrf_valid(body.csrf_token, csrf_token):
             return JSONResponse({'error': 'Invalid CSRF token'}, status_code=403)
         try:
             accept_task_configuration(app)
             with app.state.settings_write_lock, app.state.reset_lock:
+                require_paper_context(request)
                 registry = app.state.workspace_tasks.current()
                 with registry.paper_gate():
-                    edit_paper_fields(registry.workspace, body.workspace_id, paper_id, body.revision, **changes)
-                    payload = app.state.paper_projection.single(paper_id, body.workspace_id, fields=True)
+                    edit_paper_fields(registry.workspace, body.workspace_id, paper_id, body.revision,
+                                      workspace_registry=registry, **changes)
+                    try:
+                        payload = app.state.paper_projection.single(paper_id, body.workspace_id, fields=True)
+                    except (ConfigurationError, ContentChangedError, LibraryError, ValueError, OSError, RuntimeError):
+                        payload = dict(workspace_id=body.workspace_id,
+                            refresh_error='字段已保存，但 Paper 状态读取失败。请刷新状态，无需重复操作。')
             return JSONResponse(jsonable_encoder(dict(saved=True, **payload)))
         except (ConfigurationError, LibraryError, ValueError, OSError, RuntimeError) as error:
             return JSONResponse({'error': str(error)}, status_code=409)
 
     @app.post('/api/papers/{paper_id}/fields/reset')
-    def reset_paper_fields(paper_id: UUID, body: _PaperFieldReset):
-        return write_paper_fields(paper_id, body, reset_fields=body.fields)
+    def reset_paper_fields(request: Request, paper_id: UUID, body: _PaperFieldReset):
+        return write_paper_fields(request, paper_id, body, reset_fields=body.fields)
 
     @app.post('/api/papers/{paper_id}/abstract/input')
-    def input_paper_abstract(paper_id: UUID, body: _PaperAbstractInput):
-        return write_paper_fields(paper_id, body, abstract=body.abstract)
+    def input_paper_abstract(request: Request, paper_id: UUID, body: _PaperAbstractInput):
+        return write_paper_fields(request, paper_id, body, abstract=body.abstract)
 
 
     @app.get("/", include_in_schema=False)

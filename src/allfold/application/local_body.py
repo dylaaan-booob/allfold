@@ -22,20 +22,21 @@ class LocalBodyService:
     def __init__(self, host):
         self.host = host
 
-    def perform(self, paper_id, workspace_id, *, action, body_generation):
-        registry = self.host.current()
+    def perform(self, paper_id, workspace_id, *, action, body_generation, inputs=None):
+        inputs = inputs if inputs is not None else self.host.capture_inputs()
+        registry = self.host.current(inputs=inputs)
         if registry.workspace_id != UUID(str(workspace_id)):
             raise StaleWriteError('Different Workspace')
         with registry.paper_gate(), registry._repository() as repository:
             paper = repository.get(paper_id)
             if paper.body_generation != body_generation:
                 raise StaleWriteError('Body generation changed')
-        return self(paper, action=action)
+        return self(paper, action=action, inputs=inputs)
 
-    def __call__(self, paper, *, action='open'):
+    def __call__(self, paper, *, action='open', inputs=None):
         if action not in {'open', 'locate', 'delete'} or paper.body is None:
             raise InvalidPaperState('A current body is required')
-        with self.host.local_operation(paper, destructive=action == 'delete') as owner:
+        with self.host.local_operation(paper, destructive=action == 'delete', inputs=inputs) as owner:
             owner.task_id = uuid4().hex
             context = dict(request_id=owner.task_id, task_id=owner.task_id, workflow_id='local-body',
                 workspace_id=str(paper.workspace_id), paper_id=str(paper.id), action='local_paper_body', stage='attachment')

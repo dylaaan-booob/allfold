@@ -6,6 +6,7 @@ No production collector is installed here; callers supply a complete bounded pla
 """
 from __future__ import annotations
 
+from collections import deque
 from concurrent.futures import Future
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
@@ -30,6 +31,31 @@ from allfold.providers.integrated import Cancelled, PROVIDERS
 
 
 _INHERIT_SERVICE = object()
+_WARNING_PHASES = frozenset({'client-cleanup', 'native-cleanup', 'owner-cleanup',
+    'body-file-cleanup', 'body-native-cleanup', 'discovery-client-cleanup', 'body-owner-cleanup'})
+
+
+class _PaperObservations:
+    """A bounded diagnostic history with exact-token reads."""
+
+    def __init__(self):
+        self.history = deque()
+        self._by_token = {}
+
+    def append(self, token, value):
+        self.history.append((token, value))
+        self._by_token.setdefault(token, deque()).append(value)
+        if len(self.history) > 64:
+            evicted, _ = self.history.popleft()
+            values = self._by_token[evicted]
+            values.popleft()
+            if not values:
+                del self._by_token[evicted]
+            return evicted
+        return None
+
+    def for_token(self, token):
+        return self._by_token.get(token, ())
 
 
 @dataclass(frozen=True)
@@ -382,45 +408,74 @@ class BranchContext:
 class WorkspaceRegistry:
     def __init__(self, workspace, *, factory, browser_lock=None, bridge=None,
                  diagnostics=None, admission_lock=None, authority_capture=None, inputs_capture=None,
-                 limit=4, group_limit=2):
+                 limit=4, group_limit=2, on_papers_changed=None, expected_library=None):
         self.workspace = Path(workspace).absolute()
         self.factory, self.browser_lock, self.bridge = factory, browser_lock, bridge
         self.diagnostics = diagnostics
-        self._body_observations = []
+        self._body_observations = _PaperObservations()
+        self._on_papers_changed = on_papers_changed
         self._gate = admission_lock if admission_lock is not None else threading.RLock()
         self._authority_capture = authority_capture
         self._inputs_capture = inputs_capture
         self.lifecycle_id = uuid4()
         self._stopped = False
         self._shutdown_started = False
-        self._tasks, self._reservations, self._faults = {}, {}, []
+        self._tasks, self._reservations, self._faults = {}, {}, _PaperObservations()
         # Exact tokens whose work ended but whose necessary terminal write did
         # not. These are not active owners and are retried only by an explicit
         # operation on that Paper, never by projection, a timer or a scan.
         self._ended_attempts = {}
         self._local_operations = {}
         self._settled_condition = threading.Condition(self._gate)
-        with PaperRepository.open(self.workspace) as repository:
+        workspace_id, library_identity = expected_library or (None, None)
+        with PaperRepository.open(self.workspace, expected_workspace_id=workspace_id,
+                                  expected_library_identity=library_identity, on_paper_commit=self._paper_committed) as repository:
             self.workspace_id = repository.workspace_id
-            self._identity = self._path_identity()
+            self._identity = repository.library_identity
             repository.interrupt_collections(self.lifecycle_id)
             repository.interrupt_downloads(self.lifecycle_id)
         self._scheduler = DynamicScheduler(limit=limit, group_limit=group_limit)
         # Parent workers may wait for these bounded children, never their own pool.
         self._branch_scheduler = DynamicScheduler(limit=max(2, limit), group_limit=group_limit)
 
-    def _path_identity(self):
+    @staticmethod
+    def path_identity(workspace):
         return tuple((info.st_dev, info.st_ino) for info in
-                     (self.workspace.stat(), (self.workspace / DATABASE_NAME).stat()))
+                     (workspace.stat(), (workspace / DATABASE_NAME).stat()))
+
+    def _path_identity(self):
+        return self.path_identity(self.workspace)
+
+    def library_is_current(self):
+        return self._path_identity() == self._identity
 
     @contextmanager
-    def _repository(self):
-        if self._identity != self._path_identity():
+    def _repository(self, *, expected_workspace_id=None):
+        if expected_workspace_id is not None and expected_workspace_id != self.workspace_id:
+            raise StaleWriteError('Different Workspace identity')
+        if not self.library_is_current():
             raise StaleWriteError('Workspace path or database was replaced')
-        with PaperRepository.open(self.workspace, expected_workspace_id=self.workspace_id) as repository:
-            if self._identity != self._path_identity():
+        with PaperRepository.open(self.workspace, expected_workspace_id=self.workspace_id,
+                                  on_paper_commit=self._paper_committed) as repository:
+            if self._identity != repository.library_identity or not self.library_is_current():
                 raise StaleWriteError('Workspace path or database was replaced')
             yield repository
+
+    def _paper_committed(self, commit):
+        if commit.workspace_id == self.workspace_id and commit.library_identity == self._identity:
+            self._papers_changed(commit.paper_ids)
+
+    def _papers_changed(self, paper_ids):
+        if self._on_papers_changed is not None:
+            try:
+                self._on_papers_changed(self, paper_ids)
+            except Exception:
+                # An invalidation is a hint. It cannot obstruct a task's
+                # release or change the result of committed work.
+                pass
+
+    def paper_changed(self, paper_id):
+        self._papers_changed((paper_id,))
 
     def paper_gate(self):
         return self._gate
@@ -433,7 +488,7 @@ class WorkspaceRegistry:
     @property
     def faults(self):
         with self._gate:
-            return tuple(dict(fault) for _, fault in self._faults)
+            return tuple(dict(fault) for _, fault in self._faults.history)
 
     @property
     def active(self):
@@ -453,16 +508,15 @@ class WorkspaceRegistry:
     def _local_blocks_collection(self, paper_id):
         # Ordinary reads coexist with collection. A retained ended lease means
         # native cleanup is unconfirmed and still excludes work.
-        return any(owner.paper_id == paper_id and (owner.destructive or owner.cleanup_failed or owner.cleanup_ended)
-            for owner in self._local_operations.values())
+        return any(owner.destructive or owner.cleanup_failed or owner.cleanup_ended
+                   for owner in self._local_operations.get(paper_id, ()))
 
     def busy(self, paper_id, workspace_id=None, *, include_local_reads=True):
         if workspace_id is not None and UUID(str(workspace_id)) != self.workspace_id:
             return False
         paper_id = UUID(str(paper_id))
         with self._gate:
-            local = (any(owner.paper_id == paper_id for owner in self._local_operations.values())
-                if include_local_reads else self._local_blocks_collection(paper_id))
+            local = (paper_id in self._local_operations if include_local_reads else self._local_blocks_collection(paper_id))
             return paper_id in self._tasks or paper_id in self._reservations or local
 
     def ended_kind(self, paper):
@@ -480,39 +534,36 @@ class WorkspaceRegistry:
         saved = paper.collection
         return CollectionToken(saved.write, saved.attempt, saved.lifecycle_id) if saved else None
 
+    def _warning_for_token(self, token):
+        return next((fault['phase'] for fault in reversed(self._faults.for_token(token))
+                     if fault['phase'] in _WARNING_PHASES), None)
+
     def paper_states(self, library_identity, papers):
         """Copy finite observations for records read from this physical library."""
         if library_identity != self._identity:
             return None
-        records = {paper.id: paper for paper in papers if paper.workspace_id == self.workspace_id}
         with self._gate:
-            local = {}
-            for owner in self._local_operations.values():
-                state = ('delete' if owner.destructive else
-                         'cleaning_up' if owner.cleanup_ended or owner.cleanup_failed else 'read')
-                if local.get(owner.paper_id) not in {'delete', 'cleaning_up'}:
-                    local[owner.paper_id] = state
-            warnings = {}
-            warning_phases = {'client-cleanup', 'native-cleanup', 'owner-cleanup',
-                'body-file-cleanup', 'body-native-cleanup', 'discovery-client-cleanup', 'body-owner-cleanup'}
-            for token, fault in self._faults:
-                if token is not None and fault['phase'] in warning_phases:
-                    warnings[token] = fault['phase']
-            observations = {}
-            for token, record in self._body_observations:
-                observations.setdefault(token, []).append(record)
-
             states = {}
-            relevant = (self._tasks.keys() | self._reservations.keys() | local.keys() | self._ended_attempts.keys()
-                        | {token.paper_id for token in (*warnings, *observations)})
-            for paper_id in relevant:
-                if (paper := records.get(paper_id)) is None:
+            for paper in papers:
+                if paper.workspace_id != self.workspace_id:
                     continue
                 collection = self._tasks.get(paper.id)
                 reservation = self._reservations.get(paper.id)
-                occupancy = PaperOccupancy(collection is not None, reservation is not None, local.get(paper.id))
+                local = None
+                for owner in self._local_operations.get(paper.id, ()):
+                    local = ('delete' if owner.destructive else
+                             'cleaning_up' if owner.cleanup_ended or owner.cleanup_failed else 'read')
+                    if local != 'read':
+                        break
+                occupancy = PaperOccupancy(collection is not None, reservation is not None, local)
                 collection_token = self._collection_token(paper)
                 download_token = paper.download.token if paper.download else None
+                collection_warning = self._warning_for_token(collection_token)
+                download_warning = self._warning_for_token(download_token)
+                observations = self._body_observations.for_token(download_token)
+                ended = self.ended_kind(paper)
+                if not (occupancy.any or ended or collection_warning or download_warning or observations):
+                    continue
                 current_collection = collection is not None and collection.token == collection_token
                 cleaning = bool(current_collection and (collection.cancel_event.is_set() or paper.collection.cancel_requested
                     or not paper.collection.active or any(child.cleanup_failed for child in collection.branch_tasks)
@@ -525,17 +576,18 @@ class WorkspaceRegistry:
                     download = DownloadExecution(reservation.task_id, stopping, not stopping,
                         getattr(reservation, 'deadline_ms', None), progress.get('received_bytes', 0),
                         progress.get('total_bytes'), progress.get('sequence', 0))
-                states[paper.id] = PaperTaskState(occupancy, current_collection, cleaning, download, self.ended_kind(paper),
-                    warnings.get(collection_token) if not current_collection else None,
-                    warnings.get(download_token) if download is None else None,
-                    tuple(observations.get(download_token, ())))
+                states[paper.id] = PaperTaskState(occupancy, current_collection, cleaning, download, ended,
+                    collection_warning if not current_collection else None,
+                    download_warning if download is None else None,
+                    tuple(observations))
             return self._stopped, states
 
     def record_body_source(self, reservation, values):
         with self._gate:
             if self._reservations.get(reservation.paper_id) is reservation:
-                self._body_observations.append((reservation.download_token, tuple(values.items())))
-                del self._body_observations[:-64]
+                evicted = self._body_observations.append(reservation.download_token, tuple(values.items()))
+                ids = (reservation.paper_id,) if evicted is None else (reservation.paper_id, evicted.paper_id)
+                self._papers_changed(ids)
 
     def settle_ended(self, paper_id):
         """Finish only a known ended original attempt, at explicit admission."""
@@ -556,6 +608,7 @@ class WorkspaceRegistry:
                     repository.finish_download(token, status='failed', reason='storage-error')
             if self._ended_attempts.get(paper_id) == token:
                 del self._ended_attempts[paper_id]
+                self.paper_changed(paper_id)
 
     @staticmethod
     def _plan(branches, no_applicable=False, service_id=None):
@@ -704,6 +757,7 @@ class WorkspaceRegistry:
             child = handle.branch_tasks[0]
             child.workflow_id, child.task_id = handle.workflow_id, handle.task_id
         self._tasks[handle.paper_id] = handle
+        self.paper_changed(handle.paper_id)
         return handle
 
     def admit(self, *, direct_ids, metadata, branches, service_id=None,
@@ -916,6 +970,7 @@ class WorkspaceRegistry:
             reservation.providers = providers
             reservation.deadline = reservation_deadline
             self._reservations[paper_id] = reservation
+            self.paper_changed(paper_id)
             return reservation
 
     @contextmanager
@@ -962,6 +1017,7 @@ class WorkspaceRegistry:
                 reservation.cleanup_ended = True
                 del self._reservations[reservation.paper_id]
                 reservation.released = True
+                self.paper_changed(reservation.paper_id)
                 self._settled_condition.notify_all()
 
     def fail_reservation(self, reservation, *, phase, error, unconfirmed=False):
@@ -983,10 +1039,10 @@ class WorkspaceRegistry:
         token = (handle.download.token if isinstance(handle, PaperRecord) and handle.download
                  else getattr(handle, 'download_token', None) or handle.token)
         with self._gate:
-            self._faults.append((token, {'paper_id': str(token.paper_id),
-                                 'attempt': getattr(token, 'attempt', None),
-                                 'phase': phase, 'reason': type(error).__name__}))
-            del self._faults[:-64]
+            evicted = self._faults.append(token, {'paper_id': str(token.paper_id),
+                'attempt': getattr(token, 'attempt', None), 'phase': phase, 'reason': type(error).__name__})
+            ids = (token.paper_id,) if evicted is None else (token.paper_id, evicted.paper_id)
+            self._papers_changed(ids)
 
     def _observe(self, handle, status, event):
         details = dict(kind='collection', stage='collection', workflow_id=handle.workflow_id,
@@ -1012,16 +1068,18 @@ class WorkspaceRegistry:
 
     def _discard(self, handle, reason):
         cancelled = reason in {'closed', 'cancelled', 'expired', 'revoked'} or handle.cancel_event.is_set()
-        if cancelled:
-            handle.cancel_event.set()
-        with self._gate, self._repository() as repository:
-            if cancelled:
-                repository.request_collection_cancel(handle.token, reason=reason)
-            paper = repository.get(handle.paper_id)
-            for branch in paper.collection.branches:
-                if branch.state in {'queued', 'running'}:
-                    repository.commit_collection_branch(handle.token, branch.name, sequence=branch.last_sequence + 1,
-                        outcome='cancelled' if cancelled else 'failed', reason=reason)
+        with self._gate:
+            if cancelled and not handle.cancel_event.is_set():
+                handle.cancel_event.set()
+                self.paper_changed(handle.paper_id)
+            with self._repository() as repository:
+                if cancelled:
+                    repository.request_collection_cancel(handle.token, reason=reason)
+                paper = repository.get(handle.paper_id)
+                for branch in paper.collection.branches:
+                    if branch.state in {'queued', 'running'}:
+                        repository.commit_collection_branch(handle.token, branch.name, sequence=branch.last_sequence + 1,
+                            outcome='cancelled' if cancelled else 'failed', reason=reason)
         return bool(not cancelled)
 
     def _discard_branch(self, child, reason):
@@ -1144,10 +1202,11 @@ class WorkspaceRegistry:
                 # Paper requests include actual item/page cleanup in their Main
                 # terminal. Only foreground WoS uses cross-request page loans.
             except Exception as error:
-                self._fault(child, 'native-cleanup', error)
-                if isinstance(error, _CleanupUnconfirmed):
-                    with self._gate:
+                with self._gate:
+                    if isinstance(error, _CleanupUnconfirmed):
                         child.cleanup_failed = True
+                    self._fault(child, 'native-cleanup', error)
+                if isinstance(error, _CleanupUnconfirmed):
                     raise
             finally:
                 if child.browser_owner is not None and not child.cleanup_failed:
@@ -1239,6 +1298,7 @@ class WorkspaceRegistry:
                     if failure is not None:
                         self._ended_attempts[handle.paper_id] = handle.token
                     del self._tasks[handle.paper_id]
+                    self.paper_changed(handle.paper_id)
                     self._settled_condition.notify_all()
         if not handle.future.done():
             if failure is not None:
@@ -1293,7 +1353,9 @@ class WorkspaceRegistry:
                     self._invalidate(target, reason)
                 except Exception as error:
                     self._fault(target, 'cancel-write', error)
-            target.cancel_event.set()
+            if not target.cancel_event.is_set():
+                target.cancel_event.set()
+                self.paper_changed(target.paper_id)
             if isinstance(target, TaskHandle) and not target.registered:
                 target.registered = True
                 target.cancel_pending = True
@@ -1396,7 +1458,7 @@ class WorkspaceRegistry:
             self._shutdown_started = True
             self._stopped = True
             tasks, reservations = tuple(self._tasks.values()), tuple(self._reservations.values())
-            local_operations = tuple(self._local_operations.values())
+            local_operations = tuple(owner for owners in self._local_operations.values() for owner in owners)
         for target in (*tasks, *reservations):
             self._cancel_target(target)
         for owner in local_operations:
@@ -1419,4 +1481,4 @@ class WorkspaceRegistry:
         with self._settled_condition:
             self._settled_condition.wait_for(lambda: all(reservation.cleanup_ended
                                                        for reservation in self._reservations.values())
-                and all(owner.cleanup_ended for owner in self._local_operations.values()))
+                and all(owner.cleanup_ended for owners in self._local_operations.values() for owner in owners))

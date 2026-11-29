@@ -2,6 +2,9 @@
 
 from dataclasses import dataclass, field
 from typing import Literal
+from uuid import UUID
+
+from allfold.persistence.library_models import PaperRecord
 
 
 @dataclass(frozen=True)
@@ -49,3 +52,14 @@ class PaperTaskState:
     collection_warning: str | None = None
     download_warning: str | None = None
     source_observations: tuple[tuple[tuple[str, str | bool | int], ...], ...] = ()
+
+
+@dataclass(frozen=True)
+class PaperRead:
+    revision: int
+    observation: int
+    papers: tuple[PaperRecord, ...]
+    admission: PaperAdmission
+    connected: bool
+    states: dict[UUID, PaperTaskState]
+    opened_manual_services: frozenset[str]

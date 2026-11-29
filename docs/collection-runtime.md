@@ -108,11 +108,18 @@ and newer attempts are protected. Read projections can show this known failure
 and permit an otherwise eligible Retry/Download without pretending the durable
 write succeeded or changing revision.
 
-Release performs no `touch_projection` transaction. Same-revision snapshots use
-the existing response order. Collection's duplicate synchronous terminal log was
-removed: it cannot occupy an executor thread through Future callbacks. SQLite
-owns the collection terminal, while admission and native diagnostics retain their
-captured identities; see [logging](logging.md).
+Release performs no SQLite transaction. Collection and local Paper operations
+publish resource invalidations at admission, cancellation, fault and actual
+release. Saved changes pass through the SQLite commit boundary separately,
+including first admission and interrupted-work recovery. A wake carries only
+affected Paper IDs and stays scoped to the original registry and physical
+library. The bounded business subscription can coalesce repeated IDs.
+
+The Host captures its process-local observation order while reading saved
+facts and matching runtime observations. A newer observation at an unchanged
+Paper revision can show cleanup, loss of occupation or a terminal-write fault.
+The read leaves the exact ended token for explicit recovery. SQLite owns the
+durable collection terminal.
 
 ## Reservations and maintenance
 
@@ -155,6 +162,12 @@ replacement and actual unfinished resources still refuse Retry. Only pending
 branches qualify access. Public failures distinguish stale/ineligible, access and
 storage conditions without exposing raw exception text.
 
+A pending Document branch assigned to a Manual Service requires a successful
+Visit. The Paper projection reads that Session readiness from Login. A Visit
+result, replacement or revocation invalidates Retry availability for the
+affected Service. Closing its retained page drops the handle and preserves
+the Session readiness. Independent branches keep their existing admission.
+
 Each new attempt captures the current abstract/body field generations for its own
 increments. Older attempts retain their old tokens and cannot write through a
 Retry. A manual abstract edit or clear during the new attempt protects that field
@@ -167,7 +180,10 @@ cleanup, and a separate occupancy summary. Occupancy covers any still-owned
 work on the same physical Paper, including an attempt with revoked write authority.
 Ordinary local reads allow Retry. Downloads and destructive operations check the
 occupancy they conflict with. An ended attempt's warning or terminal failure is
-matched to its original attempt and lifecycle.
+matched to its original attempt and lifecycle. A limited Paper query reads
+one consistent SQLite batch and looks up observations for its IDs and exact
+tokens. The maintenance boundary also invalidates shared Paper availability
+when it opens and closes.
 
 ## Independent body and local-file work
 

@@ -49,7 +49,8 @@ class _ServiceAccess:
 
 
 class LoginCoordinator:
-    def __init__(self, bridge, browser_lock, *, diagnostics=None, workspace_tasks=None, on_change=None):
+    def __init__(self, bridge, browser_lock, *, diagnostics=None, workspace_tasks=None, on_change=None,
+                 on_manual_preparation_change=None):
         self.bridge, self.browser_lock, self.diagnostics = bridge, browser_lock, diagnostics
         self.workspace_tasks = workspace_tasks
         self._mutex = threading.RLock()
@@ -59,6 +60,9 @@ class LoginCoordinator:
         self._phase = 'idle'
         self._closed_pages = set()
         self._invalidated_services = set()
+        self._manual_service_ids = frozenset()
+        self._opened = (None, frozenset())
+        self._on_manual_preparation_change = on_manual_preparation_change
 
     @property
     def running(self):
@@ -101,6 +105,27 @@ class LoginCoordinator:
         binding = self.prepared_authority(saved, service_id)
         return binding.page_id if binding is not None else None
 
+    def opened_manual_services(self, saved):
+        """Read Manual Session readiness without acquiring the Login mutex."""
+        scope, services = self._opened
+        return services if saved.scope_id == scope else frozenset()
+
+    def _publish_manual_preparation(self):
+        # Login admission can acquire the Host lock. Publish an immutable
+        # observation under the Login mutex so Paper reads never reverse it.
+        old_scope, old_services = self._opened
+        services = frozenset(service_id for service_id in self._manual_service_ids
+            if (result := self._results.get(service_id)) is not None and result.status == 'Opened'
+            and service_id not in self._invalidated_services)
+        self._opened = self._scope_id, services
+        changed = old_services ^ services if old_scope == self._scope_id else old_services | services
+        if changed and self._on_manual_preparation_change is not None:
+            try:
+                self._on_manual_preparation_change(changed)
+            except Exception:
+                # Notification failure does not change the native outcome.
+                pass
+
     def invalidate_pages(self, page_ids):
         with self._mutex:
             closed = set(page_ids)
@@ -123,6 +148,7 @@ class LoginCoordinator:
                 else:
                     for service_id in affected:
                         del self._results[service_id]
+                self._publish_manual_preparation()
                 self._execution.changed()
 
     def reset(self):
@@ -132,6 +158,7 @@ class LoginCoordinator:
             self._invalidated_services.clear()
             self._phase = 'idle'
             if changed:
+                self._publish_manual_preparation()
                 self._execution.changed()
 
     def start(self, config_path: Path, *, manual_service_id=None, service_ids=None, inputs=None):
@@ -191,8 +218,10 @@ class LoginCoordinator:
                     self._results.clear()
                     self._invalidated_services.clear()
                 self._scope_id = saved.scope_id
+                self._manual_service_ids = frozenset(item.id for item in saved.services if item.access_method == 'manual')
                 self._invalidated_services.difference_update(results)
                 self._results.update(results)
+                self._publish_manual_preparation()
                 self._phase = 'preparing'
                 observe(self.diagnostics, 'begin', 'login', workflow_id)
             except BaseException:
@@ -316,6 +345,8 @@ class LoginCoordinator:
                 reason='cancelled' if stopped and not access.cleanup_failed else (diagnostic or {}).get('code') or data.get('reason'))
             self._execution.changed()
             self._finish_access(access)
+            if access.service_id in self._manual_service_ids:
+                self._publish_manual_preparation()
             return opened and not stopped
 
     def _run(self, batch, saved, services, entries, accesses, inputs, history):

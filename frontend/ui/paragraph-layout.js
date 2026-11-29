@@ -90,6 +90,11 @@
     function native(narrow) {
       root.classList.remove('paragraph-layout');
       root.classList.toggle('paragraph-narrow', narrow);
+      const current = root.firstChild;
+      if (root.childNodes.length === 1 && current.nodeType === Node.TEXT_NODE && current.data === source) {
+        records = [{node: current, start: 0, end: source.length}];
+        return;
+      }
       records = [];
       root.replaceChildren();
       text(root, 0, source.length);

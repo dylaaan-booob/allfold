@@ -51,6 +51,84 @@ def test_host_binds_existing_lifetime_once_and_never_creates_missing_library(tmp
         host.shutdown(); host.join()
 
 
+def test_first_run_reports_created_library_at_admission(tmp_path):
+    from allfold.application.run_commit import capture_run_workspace
+
+    config, _, _, _ = current_mapping_document(tmp_path)
+    changes = []
+    host = WorkspaceTaskHost(config, publish_change=lambda *change: changes.append(change))
+    try:
+        assert host.initialize() is None
+        hint = ('workspace-structure', 'library-initialized')
+        assert hint not in changes
+        with capture_run_workspace(config, inputs=host.capture_inputs()) as first:
+            assert changes.count(hint) == 1
+            with capture_run_workspace(config, inputs=host.capture_inputs()) as second:
+                assert second.workspace_id == first.workspace_id
+            assert changes.count(hint) == 1
+    finally:
+        host.shutdown(); host.join()
+
+
+def test_registry_workers_fields_and_decisions_publish_to_one_host(tmp_path):
+    from allfold.application.decisions import apply_paper_action
+    from allfold.application.paper_fields import edit_paper_fields, field_revision
+
+    config, workspace, paper = library(tmp_path)
+    changes = []
+    host = WorkspaceTaskHost(config, publish_paper_changes=lambda domain, ids: changes.append((domain, tuple(ids))))
+    hint = ('paper', (str(paper.id),))
+    try:
+        registry = host.initialize()
+        reservation = registry.reserve(paper.id)
+        assert changes == [hint]
+        registry.release(reservation)
+        assert changes == [hint, hint]
+        with registry.paper_gate():
+            edited = edit_paper_fields(workspace, paper.workspace_id, paper.id, field_revision(paper),
+                                       abstract='Saved manually', workspace_registry=registry)
+        assert edited.metadata.abstract == 'Saved manually'
+        assert changes == [hint] * 3
+        apply_paper_action(workspace, paper.workspace_id, paper.id, 'reject', workspace_registry=registry)
+        assert changes == [hint] * 4
+        apply_paper_action(workspace, paper.workspace_id, paper.id, 'restore', workspace_registry=registry)
+        assert changes == [hint] * 5
+
+        def collect(context):
+            changes.clear()
+            context.emit(MetadataDelta(abstract='Saved by worker'), sequence=1)
+            assert changes == [hint]
+        task = registry.submit(direct_ids=ExternalIds(doi='10.5555/host'), metadata=paper.metadata,
+                               branches=(BranchSpec('date', collect),))
+        assert task.future.result(3).collection_status == 'completed'
+        assert changes and set(changes) == {hint}
+        assert not registry.busy(paper.id)
+    finally:
+        host.shutdown(); host.join()
+
+
+def test_retired_registry_and_replaced_database_cannot_emit_current_paper_hints(tmp_path):
+    config, workspace, paper = library(tmp_path)
+    changes = []
+    host = WorkspaceTaskHost(config, publish_paper_changes=lambda domain, ids: changes.extend(ids))
+    try:
+        old = host.initialize()
+        change = host.begin_change(whole=True)
+        host.drain_change(change)
+        host.finish_change(change)
+        current = host.current()
+        assert current is not old
+        old.paper_changed(paper.id)
+        assert not changes
+        (workspace / 'papers.sqlite').rename(workspace / 'retired.sqlite')
+        with PaperRepository.create(workspace):
+            pass
+        current.paper_changed(paper.id)
+        assert not changes
+    finally:
+        host.shutdown(); host.join()
+
+
 
 def test_app_projects_queued_running_cleanup_and_rejects_before_worker_finishes(tmp_path):
     from fastapi.testclient import TestClient
@@ -70,7 +148,7 @@ def test_app_projects_queued_running_cleanup_and_rejects_before_worker_finishes(
         task = registry.admit(direct_ids=ExternalIds(doi='10.5555/host'), metadata=paper.metadata,
                               branches=(BranchSpec('date', branch),))
         snapshot = client.get('/api/ui-next/workspace').json()
-        projected = snapshot['subjects'][0]['journals'][0]['papers'][0]
+        projected = snapshot['papers'][0]
         assert projected['collection']['status'] == 'queued' and projected['occupancy']['collection']
         registry.register(task)
         assert entered.wait(2)
@@ -87,7 +165,7 @@ def test_app_projects_queued_running_cleanup_and_rejects_before_worker_finishes(
             release.set()
         assert task.future.result(timeout=3).collection_status == 'cancelled'
         final = client.get('/api/ui-next/workspace').json()
-        projected = final['subjects'][0]['journals'][0]['papers'][0]
+        projected = final['papers'][0]
         assert projected['collection']['status'] == 'cancelled' and not projected['occupancy']['collection']
         assert final['revision'] > snapshot['revision']
 
@@ -613,12 +691,12 @@ def test_workspace_get_does_not_initialize_or_interrupt_a_late_appearing_library
     with TestClient(app, base_url='http://localhost') as client:
         for _ in range(2):
             state = client.get('/api/ui-next/workspace').json()
-            item = state['subjects'][0]['journals'][0]['papers'][0]
+            item = state['papers'][0]
             assert item['collection']['status'] == 'queued'
             assert app.state.workspace_tasks.peek() is None
         app.state.workspace_tasks.current()
         state = client.get('/api/ui-next/workspace').json()
-        item = state['subjects'][0]['journals'][0]['papers'][0]
+        item = state['papers'][0]
         assert item['collection']['status'] == 'failed'
         with PaperRepository.open(workspace) as repository:
             assert repository.get(queued.paper.id).collection.reason == 'interrupted'

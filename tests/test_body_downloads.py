@@ -202,7 +202,7 @@ class ControlledNative:
             output_file=output['file'],final_url=data['url']))
 
 
-def application_host(tmp_path, *, metadata=None):
+def application_host(tmp_path, *, metadata=None, publish_paper_changes=None):
     from safety_config_helpers import current_mapping_document
     from allfold.application.workspace_tasks import WorkspaceTaskHost
     from allfold.pdf_rules import PdfCandidate,PdfTarget
@@ -211,7 +211,7 @@ def application_host(tmp_path, *, metadata=None):
     with PaperRepository.create(workspace) as repo:
         paper=repo.create_or_match(repo.workspace_id, direct_ids=ExternalIds(doi='10.5555/body'),
             metadata=metadata or PaperMetadata(title='Same title')).paper
-    bridge=ControlledNative();host=WorkspaceTaskHost(config,bridge=bridge)
+    bridge=ControlledNative();host=WorkspaceTaskHost(config,bridge=bridge,publish_paper_changes=publish_paper_changes)
     target=PdfTarget(str(paper.id),doi='10.5555/body',direct_identities=tuple((i.namespace,i.value) for i in paper.identities))
     candidate=PdfCandidate(target,'P1','GENERIC','generic','https://publisher.example.org/body')
     return host,workspace,paper,bridge,candidate
@@ -1026,7 +1026,11 @@ def test_completed_transfer_stops_network_timer_and_needs_no_post_commit_read(tm
     from allfold.persistence.paper_repository import LibraryError
     from threading import Event
     import time
-    host, workspace, paper, bridge, candidate = application_host(tmp_path)
+    changes = []
+    def report(domain, ids):
+        changes.append((domain, tuple(ids)))
+        raise RuntimeError('Controlled notification failure')
+    host, workspace, paper, bridge, candidate = application_host(tmp_path, publish_paper_changes=report)
     publishing, finish = Event(), Event()
     publish, complete = ManagedBodyFiles.publish, PaperRepository.complete_download
     def held(files, proof):
@@ -1053,6 +1057,7 @@ def test_completed_transfer_stops_network_timer_and_needs_no_post_commit_read(tm
         saved = task.future.result(3)
         assert saved.status == 'completed' and not host.active
         assert (workspace/saved.paper.body.relative_path).read_bytes() == b'body'
+        assert set(changes) == {('paper', (str(paper.id),))}
     finally:
         finish.set(); host.shutdown(); host.join()
 

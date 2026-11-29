@@ -7,7 +7,7 @@ let animationDisabled=false;
 try {animationDisabled=localStorage.getItem(animationPreferenceKey)==='true';} catch {}
 const reduceRunMotion=()=>animationDisabled || reduced.matches;
 const transition=new SurfaceTransition($('run-wash'),undefined,600,600);
-let active=null,pending=null,starting=false,opening=false,clock=null;
+let active=null,pending=false,starting=false,opening=false,clock=null;
 let observedTask=null,settledTask=null,acknowledgedTask=null,startAttempt=null,context=0;
 const inline=document.createElement('section');
 inline.id='run-inline';inline.hidden=true;inline.setAttribute('aria-label','当前 Run');
@@ -58,7 +58,7 @@ function disableRunStart(disabled) {
 }
 
 function report(text,details=[]) {
-  window.uiRunPage?.report(text,details,pending!==null);
+  window.uiRunPage?.report(text,details,pending);
 }
 function durationText(ms) {
   const seconds=Math.max(0,Math.floor(ms/1000)),minutes=Math.floor(seconds/60),hours=Math.floor(minutes/60);
@@ -106,8 +106,8 @@ async function finish(run,data) {
   run.summary=data?resultHeadline(data.current_result):'当前 Run 已变化';
   showState(run,data || run.state);
   const details=data?resultMessages(data.current_result):[];
-  try {await window.inboxRun.prepare(null,run.selection);if(active===run)pending=null;}
-  catch(error){if(active===run){pending=run.selection;details.push(`Inbox 刷新失败：${error.message}`);}}
+  try {await window.inboxRun.prepare();if(active===run)pending=false;}
+  catch(error){if(active===run){pending=true;details.push(`Paper 更新暂未确认：${error.message}`);}}
   if(active!==run)return;
   report(`Run · ${run.summary}`,details);
   if(!run.inline && !run.reduced && !reduceRunMotion()) {
@@ -133,7 +133,7 @@ function open(data,trigger=null) {
     opening=true;
     try {if(window.uiRunPage?.open()!==true)return;}finally{opening=false;}
   }
-  const run=active={inline:useInline,selection:window.inboxRun.selection(),ended:false,reduced:reduceRunMotion(),taskID:data.snapshot.task_id,trigger};
+  const run=active={inline:useInline,ended:false,reduced:reduceRunMotion(),taskID:data.snapshot.task_id,trigger};
   $('run-wash').hidden=true;$('run-stage-layer').hidden=false;$('run-elapsed').textContent='0s';
   dialog.classList.remove('returning');dialog.querySelector('.run-background').hidden=false;
   if(!run.inline)run.visual=new RunVisual(dialog,run.reduced);
@@ -196,10 +196,10 @@ dialog.addEventListener('cancel',event=>event.preventDefault());
 reduced.addEventListener('change',()=>{if(reduceRunMotion())stopRunAnimation();});
 async function retry() {
   if(!pending)return;
-  const selection=pending,generation=context;
+  const generation=context;
   $('s-run-retry').disabled=true;
-  try{await window.inboxRun.prepare(null,selection);if(generation===context){pending=null;report('Inbox 已刷新。');}}
-  catch(error){if(generation===context)report('Inbox 尚未准备完成',[error.message]);}
+  try{await window.inboxRun.prepare();if(generation===context){pending=false;report('Paper 更新已确认。');}}
+  catch(error){if(generation===context)report('Paper 更新暂未确认',[error.message]);}
   finally{$('s-run-retry').disabled=false;}
 }
 window.uiRun={start,retry,active:()=>!!active || starting,
@@ -209,7 +209,7 @@ business.watch('run',(data,metadata)=>{
   readError=metadata?.error?.message || '';
   if(readError){renderClock();return;}
   if(data!==null){reconcile(data);return;}
-  context++;observedTask=null;settledTask=null;acknowledgedTask=null;startAttempt=null;pending=null;
+  context++;observedTask=null;settledTask=null;acknowledgedTask=null;startAttempt=null;pending=false;
   if(!active)return;
   active.visual?.stop();active=null;stopClock();transition.dispose();inline.hidden=true;dialog.close();disableRunStart(false);
 });

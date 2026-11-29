@@ -16,7 +16,6 @@ from allfold.persistence.safe_write import workspace_operation_lock
 @dataclass(frozen=True)
 class DecisionResult:
     paper: PaperRecord
-    revision: int
     cancel_targets: tuple[Callable[[], None], ...] = field(default=(), repr=False, compare=False)
 
     def signal_cancellation(self):
@@ -37,7 +36,8 @@ def apply_paper_action(workspace: Path, workspace_id: UUID, paper_id: UUID, acti
                 raise StaleWriteError('Different Workspace identity')
             workspace_registry.settle_ended(paper_id)
         with workspace_operation_lock(workspace, create=False):
-            with PaperRepository.open(workspace, expected_workspace_id=workspace_id) as repository:
+            with (workspace_registry._repository(expected_workspace_id=workspace_id) if workspace_registry else
+                    PaperRepository.open(workspace, expected_workspace_id=workspace_id)) as repository:
                 paper = repository.get(paper_id)
                 if expected_status is not None and WorkspacePaper(paper).status != expected_status:
                     raise StaleWriteError('Paper classification changed; refresh before continuing')
@@ -58,7 +58,7 @@ def apply_paper_action(workspace: Path, workspace_id: UUID, paper_id: UUID, acti
                     if workspace_registry is not None:
                         targets = workspace_registry.prepare_cancel_paper(paper_id, workspace_id)
                         cancel_targets.append(partial(workspace_registry.signal_cancel_targets, targets))
-                result = DecisionResult(paper, repository.revision, tuple(cancel_targets))
+                result = DecisionResult(paper, tuple(cancel_targets))
     if cancel:
         result.signal_cancellation()
     return result

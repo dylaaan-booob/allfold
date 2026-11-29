@@ -171,9 +171,13 @@ cannot extend resource ownership. Overflow and reconnect recover through current
 snapshots. Closing business subscriptions leaves the native receive channel
 available for existing settlement. Workspace Switch and confirmed Reset
 invalidation reject prior-context reads, including a Reset that invalidated the
-old directory before a subsequent cleanup failure. Snapshot reads and
-subscription initialization do not acquire task authority or create a Paper
-database.
+old directory before a subsequent cleanup failure. Paper notifications are bound
+to the captured Workspace, physical database and Registry lifecycle. Committed
+Paper IDs are published after COMMIT and failures in notification do not change
+the command result. Read-only full and bounded ID snapshots do not acquire
+task authority, repair failed attempts or create a Paper database. Paper and
+live observation revisions only order presentation. Writes still require
+their original task, generation, file identity or field digest.
 
 [Workspace runtime](collection-runtime.md) owns atomic base/queued admission,
 independent branch resources, retry and maintenance. Explicit Retry retains the

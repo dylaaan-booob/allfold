@@ -447,18 +447,22 @@ availability and cannot permanently prevent an eligible new attempt.
 
 Archive and ARRAY share Download/Cancel and local body actions. Admission
 releases the page request lock; reader navigation, Reject and unrelated Run stay
-available. Existing Workspace refresh continues through body queue/running/
-progress/cleanup, not just collection. Classification changes only after the
-body/completed transaction, with one UUID and synchronized counts. Workspace
-epoch, Paper revision, response order and task/attempt/progress sequence reject
-late updates; old progress cannot revive a spinner or deleted association.
-Same-Paper selection, reader position, filters and editing drafts are retained
-or the existing safe navigation exit applies.
+available. Body admission, changes in byte progress and source observations,
+cancel, cleanup and actual release invalidate the affected Paper. The renderer
+coalesces these hints with persisted changes and fetches a bounded batch by ID.
+The body/completed transaction moves the same UUID to Downloaded and updates
+its list membership and counts. Paper revision orders saved content. The
+Host's observation order covers runtime state, including release with no
+current task and a reset byte sequence. Late callbacks stay bound to their
+original reservation and token. Paper updates preserve selection, reading
+position, filters and drafts when the paper remains valid.
 
 The shared Paper response exposes the saved `download.status` and the matching
 owner's `download.active` and `download.cleaning_up`. `occupancy.download`
 accounts for retained resources from earlier attempts. Display reads copy finite
 progress, source observations and cleanup warnings under the Paper gate.
+Bridge connectivity and Host admission changes invalidate affected
+availability even when no Paper is written.
 The Download command uses the same response's `download.attempt` and
 `download.qualification` generations. Local actions use its body generation.
 A successful Open or Locate can carry a warning if descriptor closure is
