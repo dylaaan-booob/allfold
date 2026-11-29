@@ -54,11 +54,11 @@ function fixture(preferences={}) {
   }
   const get=id=>{if(!elements.has(id))elements.set(id,new Element(id));return elements.get(id);};
   const window=new Element(),document=new Element();document.activeElement=null;document.getElementById=get;
-  document.documentElement={classList:{contains:()=>true}};
+  document.documentElement={classList:{contains:()=>true}};document.body=new Element();
   window.workspaceNavigation={current:()=>current};
   const context={window,document,localStorage:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value)},
     setTimeout:fn=>{timers.set(++timerId,fn);return timerId;},clearTimeout:id=>timers.delete(id),
-    ResizeObserver:class{constructor(fn){observers.push(fn);}observe(){}}};
+    ResizeObserver:class{constructor(fn){observers.push(fn);}observe(){}},MutationObserver:class{observe(){}}};
   load(context,'workspace-layout-model.js','visual-debug-state.js','workspace-layout.js');
   const root=get('root'),flyout=get('flyout'),sidebar=get('sidebar'),resize=get('resize'),input=get('draft'),reader=get('reader'),main=get('main');flyout.hidden=true;
   const index=get('index');index.dataset.flyout='index';const access=get('access');access.dataset.flyout='access';

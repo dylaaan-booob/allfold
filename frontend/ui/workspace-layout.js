@@ -161,6 +161,10 @@ window.allfoldLayout=(()=>{
   }
   visual.subscribe('workbench',({changed})=>{if(changed)sync();});
   window.addEventListener('workspace-navigation-state',sync);
+  // Returning from Browser can reveal the previous host at the same size.
+  new MutationObserver(()=>{
+    if(document.body.dataset.workbench==='allfold')sync();
+  }).observe(document.body,{attributes:true,attributeFilter:['data-workbench']});
   return Object.freeze({create,geometry:()=>active?.geometry??null,
     subscribe(callback){subscribers.add(callback);return ()=>subscribers.delete(callback);}});
 })();

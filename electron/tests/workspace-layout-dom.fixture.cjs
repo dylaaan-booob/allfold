@@ -1010,6 +1010,7 @@ app.whenReady().then(async()=>{
       if($('selected-view').dataset.workspaceLayout!=='archive' || !$('kept-view').hidden)throw Error('Archive restoration failed');
     });
     await capture('inspector-archive');
+    await ready("window.allfoldAutosave.status==='Saved'");
     const beforeArchiveTuning=apiMutations.length;
     const archiveWorkspaceReads=apiRequests.filter(route=>route==='/api/ui-next/workspace').length;
     const savedArchiveHeight=await check(async (_navigate,drag)=>{
@@ -1315,13 +1316,17 @@ $('s-run-overview-open').click();
     await js("document.getElementById('history-dialog').close()");
     await ready("!document.getElementById('developer-inspector').hidden");
     // Browser is a separate full view; this fixture has no native page Session.
+    await js(`window.beforeBrowserMeasurements=[...document.querySelectorAll('[data-visual-measurement]')].map(output=>output.value)`);
     await js("window.allfoldWorkbench.show()");
     await ready(inspectorSuspended);
-    await check(()=>{
+    await check(async()=>{
       const $=id=>document.getElementById(id),bounds=$('browser-body').getBoundingClientRect();
       if(document.body.dataset.workbench!=='browser' || !$('allfold-pane').inert || bounds.width<240 || bounds.height<120)throw Error('600x480 Browser body is not operable');
       window.allfoldWorkbench.hide();
       if($('allfold-pane').inert || $('kept-view').dataset.sidebarMode!=='overlay')throw Error('Browser return lost Array presentation '+JSON.stringify({inert:$('allfold-pane').inert,mode:$('kept-view').dataset.sidebarMode,layout:$('selected-view').dataset.workspaceLayout,sidebar:$('array-sidebar').hidden}));
+      await Promise.resolve();
+      const restored=[...document.querySelectorAll('[data-visual-measurement]')].map(output=>output.value);
+      if(restored.includes('Unavailable') || restored.some((value,index)=>value!==beforeBrowserMeasurements[index]))throw Error('Browser return lost Inspector geometry without a resize: '+restored.join(', '));
     });
     await ready("!document.getElementById('developer-inspector').hidden");
     await navigate('workspace');
