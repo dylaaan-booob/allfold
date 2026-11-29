@@ -148,8 +148,15 @@ async function wosQueryWithinDeadline(browser,data,{signal,progress},deadline) {
     browser.finishPageLoad(page);
     page.wosDocument=null;
     const run=querySteps(browser,data,page,{signal,deadline,progress});
-    await run('verification',{},85000);
-    await run('ready',{},85000);
+    const checkSearchPage=async()=>{
+      await run('verification',{},85000);
+      return run('ready',{},85000);
+    };
+    if((await checkSearchPage()).emptyResult) {
+      await browser.navigateServiceTarget(data,ADVANCED_SEARCH,{tab:page,signal,deadline,onWaiting});
+      browser.finishPageLoad(page);
+      await checkSearchPage();
+    }
     return page;
   });
   tab.wosWorkflowId=browser.operation?.association.workflow_id;

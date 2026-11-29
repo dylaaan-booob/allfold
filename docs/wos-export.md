@@ -12,6 +12,11 @@ for that work. Native operations check the live prepared binding, Page and
 Document ownership. Ordinary settings saves leave the current Run inputs in use.
 Workspace and SQLite identity are checked at actual writes.
 
+The visible `Your search found no results` alert on the Core Collection
+advanced search form completes the query with zero records and skips export.
+When that alert remains on a retained page, the next Run reloads the search
+form before submitting its query.
+
 The export fields are fixed:
 
 | Group | Selected fields |
