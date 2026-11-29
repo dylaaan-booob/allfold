@@ -367,10 +367,10 @@ def test_http_run_hands_off_real_branches_and_next_run_cancel_preserves_them(tmp
     from threading import Event
     import httpx
     from fastapi.testclient import TestClient
+    from allfold.application.collection_runtime import WorkspaceRegistry
     from allfold.providers.integrated import DiscoveryClient
     from allfold.web.app import create_app
     from allfold.application.run_state import read_last_run_snapshot
-    from allfold.persistence.paper_repository import PaperRepository
     from test_document_metadata import envelope
     from test_pubmed_discovery import article
     from test_integrated_run import config
@@ -385,6 +385,16 @@ def test_http_run_hands_off_real_branches_and_next_run_cancel_preserves_them(tmp
         compare_write_user_state(path,replace(saved.state,access_services=(AccessService.create(
             'Web of Science','https://www.webofscience.com/'),)),saved.revision)
     api_started, release_api, second_search, release_second = (Event() for _ in range(4))
+    first_handoff = Future()
+    register_collection = WorkspaceRegistry.register
+
+    def capture_handoff(registry, handle):
+        registered = register_collection(registry, handle)
+        if not first_handoff.done():
+            first_handoff.set_result(registered)
+        return registered
+
+    monkeypatch.setattr(WorkspaceRegistry, 'register', capture_handoff)
     search_count, calls, closed = [], [], []
     def transport(request):
         calls.append(request)
@@ -463,6 +473,9 @@ def test_http_run_hands_off_real_branches_and_next_run_cancel_preserves_them(tmp
             assert paper['title'] == 'Native causal title'
             assert paper['collection']['status'] in {'queued','running'}
             base_id=paper['id']
+            collection = first_handoff.result(timeout=3)
+            assert str(collection.paper_id) == base_id
+            assert collection.source_run_id == first['snapshot']['task_id']
             first_snapshot=read_last_run_snapshot(tmp_path/'workspace')
             if next_provider == 'wos':
                 path.write_text(path.read_text().replace('enabled_providers: [pubmed]','enabled_providers: [wos]'))
@@ -480,16 +493,16 @@ def test_http_run_hands_off_real_branches_and_next_run_cancel_preserves_them(tmp
             assert client.get('/api/ui-next/run').json()['snapshot']['status'] == 'FINISHED'
             assert read_last_run_snapshot(tmp_path/'workspace') == first_snapshot
             assert not bridge.future.done()
-            release_api.set();bridge.future.set_result(envelope(abstract='Late DOM abstract', dates=[{'value':'2026-10-04','precision':'day'}]))
-            registry=app.state.workspace_tasks.current()
-            with PaperRepository.open(tmp_path/'workspace') as repository:
-                captured=repository.get(__import__('uuid').UUID(base_id))
-            task=registry.admit(direct_ids=ExternalIds(doi='10.5555/formal'),metadata=captured.metadata,
-                branches=app.state.collection_service.plan(paper=captured))
-            finished=task.future.result(5)
+            release_api.set()
+            bridge.future.set_result(envelope(abstract='Late DOM abstract',
+                dates=[{'value': '2026-10-04', 'precision': 'day'}]))
+            finished = collection.future.result(timeout=5)
             assert finished.collection_status == 'completed'
             late=client.get('/api/ui-next/workspace').json()['subjects'][0]['journals'][0]['papers'][0]
             assert late['id'] == base_id and late['abstract'] == 'METHODS: Study abstract'
+            assert late['collection']['status'] == 'completed'
+            assert late['collection']['attempt'] == paper['collection']['attempt']
+            assert not late['occupancy']['collection']
             assert {'2026-09-13','2026-10-04'} <= set(late['ordinary_dates'])
             assert read_last_run_snapshot(tmp_path/'workspace') == first_snapshot
             assert not any(request.url.path.endswith('esummary.fcgi') for request in calls)
