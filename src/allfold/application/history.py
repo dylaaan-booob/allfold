@@ -60,5 +60,5 @@ def finish_run(store, task_id, result, *, diagnostic=None, recovery=None):
                 'pmid_resolution_failed','pmid_resolution_cancelled'}}},
         diagnostic=diagnostic, details={'result_status':status, 'coverage_status':summary['coverage_status'], 'recovery':recovery,
             'run_sources':list(sources.values()), 'wos_checks':checks,
-            'discovery_status':summary['details'].get('discovery_status'),
+            'discovery_status':summary['coverage_status'],
             'reason':'partial' if outcome == 'partial' else outcome if outcome in {'failed','cancelled'} else None})

@@ -17,13 +17,14 @@ from uuid import UUID, uuid4
 
 from allfold.application.dynamic_dispatch import DynamicScheduler, SettledFuture
 from allfold.application.history import observe
+from allfold.application.paper_task_state import DownloadExecution, PaperOccupancy, PaperTaskState
 from allfold.application.browser_services import browser_workspace_identity
 from allfold.application.task_authority import NativeAccessBinding, TaskAuthority
 from allfold.integrations.openalex_credentials import CREDENTIAL_PROVIDERS
 from allfold.persistence.safe_write import ContentChangedError
 from allfold.persistence.library_database import DATABASE_NAME
 from allfold.persistence.paper_repository import (
-    CollectionToken, InvalidPaperState, LibraryError, MetadataDelta, PaperRepository, StaleWriteError,
+    CollectionToken, InvalidPaperState, LibraryError, MetadataDelta, PaperRecord, PaperRepository, StaleWriteError,
 )
 from allfold.providers.integrated import Cancelled, PROVIDERS
 
@@ -385,7 +386,7 @@ class WorkspaceRegistry:
         self.workspace = Path(workspace).absolute()
         self.factory, self.browser_lock, self.bridge = factory, browser_lock, bridge
         self.diagnostics = diagnostics
-        self.body_observations = []
+        self._body_observations = []
         self._gate = admission_lock if admission_lock is not None else threading.RLock()
         self._authority_capture = authority_capture
         self._inputs_capture = inputs_capture
@@ -432,7 +433,7 @@ class WorkspaceRegistry:
     @property
     def faults(self):
         with self._gate:
-            return tuple(dict(fault) for fault in self._faults)
+            return tuple(dict(fault) for _, fault in self._faults)
 
     @property
     def active(self):
@@ -464,8 +465,6 @@ class WorkspaceRegistry:
                 if include_local_reads else self._local_blocks_collection(paper_id))
             return paper_id in self._tasks or paper_id in self._reservations or local
 
-    cleanup_pending = busy
-
     def ended_kind(self, paper):
         with self._gate:
             token = self._ended_attempts.get(paper.id)
@@ -475,6 +474,68 @@ class WorkspaceRegistry:
                 saved = paper.collection
                 return 'collection' if saved and CollectionToken(saved.write, saved.attempt, saved.lifecycle_id) == token else None
             return 'body' if paper.download and paper.download.token == token else None
+
+    @staticmethod
+    def _collection_token(paper):
+        saved = paper.collection
+        return CollectionToken(saved.write, saved.attempt, saved.lifecycle_id) if saved else None
+
+    def paper_states(self, library_identity, papers):
+        """Copy finite observations for records read from this physical library."""
+        if library_identity != self._identity:
+            return None
+        records = {paper.id: paper for paper in papers if paper.workspace_id == self.workspace_id}
+        with self._gate:
+            local = {}
+            for owner in self._local_operations.values():
+                state = ('delete' if owner.destructive else
+                         'cleaning_up' if owner.cleanup_ended or owner.cleanup_failed else 'read')
+                if local.get(owner.paper_id) not in {'delete', 'cleaning_up'}:
+                    local[owner.paper_id] = state
+            warnings = {}
+            warning_phases = {'client-cleanup', 'native-cleanup', 'owner-cleanup',
+                'body-file-cleanup', 'body-native-cleanup', 'discovery-client-cleanup', 'body-owner-cleanup'}
+            for token, fault in self._faults:
+                if token is not None and fault['phase'] in warning_phases:
+                    warnings[token] = fault['phase']
+            observations = {}
+            for token, record in self._body_observations:
+                observations.setdefault(token, []).append(record)
+
+            states = {}
+            relevant = (self._tasks.keys() | self._reservations.keys() | local.keys() | self._ended_attempts.keys()
+                        | {token.paper_id for token in (*warnings, *observations)})
+            for paper_id in relevant:
+                if (paper := records.get(paper_id)) is None:
+                    continue
+                collection = self._tasks.get(paper.id)
+                reservation = self._reservations.get(paper.id)
+                occupancy = PaperOccupancy(collection is not None, reservation is not None, local.get(paper.id))
+                collection_token = self._collection_token(paper)
+                download_token = paper.download.token if paper.download else None
+                current_collection = collection is not None and collection.token == collection_token
+                cleaning = bool(current_collection and (collection.cancel_event.is_set() or paper.collection.cancel_requested
+                    or not paper.collection.active or any(child.cleanup_failed for child in collection.branch_tasks)
+                    or all(branch.state not in {'queued', 'running'} for branch in paper.collection.branches)))
+                download = None
+                if reservation is not None and download_token is not None and reservation.download_token == download_token:
+                    progress = getattr(reservation, 'progress', {})
+                    stopping = (reservation.cancel_event.is_set() or reservation.cleanup_failed
+                                or reservation.cleanup_ended or not paper.download.active)
+                    download = DownloadExecution(reservation.task_id, stopping, not stopping,
+                        getattr(reservation, 'deadline_ms', None), progress.get('received_bytes', 0),
+                        progress.get('total_bytes'), progress.get('sequence', 0))
+                states[paper.id] = PaperTaskState(occupancy, current_collection, cleaning, download, self.ended_kind(paper),
+                    warnings.get(collection_token) if not current_collection else None,
+                    warnings.get(download_token) if download is None else None,
+                    tuple(observations.get(download_token, ())))
+            return self._stopped, states
+
+    def record_body_source(self, reservation, values):
+        with self._gate:
+            if self._reservations.get(reservation.paper_id) is reservation:
+                self._body_observations.append((reservation.download_token, tuple(values.items())))
+                del self._body_observations[:-64]
 
     def settle_ended(self, paper_id):
         """Finish only a known ended original attempt, at explicit admission."""
@@ -713,8 +774,7 @@ class WorkspaceRegistry:
                 self._settle_unscheduled(handle, 'submission_failed')
         return handle
 
-    def _retry_qualification(self, paper_id, branches, service_id, expected_token, expected_attempt, *, inputs, settle=False):
-        plan = self._plan(branches, no_applicable=True, service_id=service_id)
+    def _retry_qualification(self, paper_id, branches, service_id, expected_token, expected_attempt, *, inputs):
         paper_id = UUID(str(paper_id))
         with self._gate:
             self._require_open()
@@ -732,31 +792,27 @@ class WorkspaceRegistry:
                 raise StaleWriteError('Captured Paper authority changed')
             if expected_attempt is not None and paper.collection.attempt != expected_attempt:
                 raise StaleWriteError('Captured collection attempt changed')
-            if settle and ended:
+            if ended:
                 self.settle_ended(paper_id)
                 with self._repository() as repository:
                     paper = repository.get(paper_id)
-            if {branch.name for branch in paper.collection.branches} != {branch.name for branch in plan}:
-                raise InvalidPaperState('Retry must preserve the complete captured branch plan')
-            successful = {branch.name for branch in paper.collection.branches if branch.state in {'completed', 'skipped'}}
-            pending = tuple(branch for branch in plan if branch.name not in successful)
-        # Access qualification is read-only and outside every Workspace/SQLite lock.
+        plan = self._plan(branches(paper) if callable(branches) else branches,
+            no_applicable=True, service_id=service_id)
+        if {branch.name for branch in paper.collection.branches} != {branch.name for branch in plan}:
+            raise InvalidPaperState('Retry must preserve the complete captured branch plan')
+        successful = {branch.name for branch in paper.collection.branches if branch.state in {'completed', 'skipped'}}
+        pending = tuple(branch for branch in plan if branch.name not in successful)
+        # Plan and capture access for the pending branches outside the Paper gate.
         authorities = {branch.name: self._authority(branch.service_id, branch.required_providers, inputs=inputs)
                        for branch in pending if branch.skip_reason is None}
         return paper, plan, pending, authorities
-
-    def check_retry(self, paper_id, *, branches, service_id=None, expected_token=None, expected_attempt=None, inputs=None):
-        """Read-only public retry eligibility, including only pending access dependencies."""
-        paper, _, _, _ = self._retry_qualification(paper_id, branches, service_id, expected_token, expected_attempt,
-            inputs=self._capture_inputs(inputs))
-        return paper
 
     def retry(self, paper_id, *, branches, service_id=None, deadline=None,
               expected_token=None, expected_attempt=None, inputs=None):
         deadline = self._deadline(deadline)
         inputs = self._capture_inputs(inputs)
         paper, plan, pending, authorities = self._retry_qualification(
-            paper_id, branches, service_id, expected_token, expected_attempt, inputs=inputs, settle=True)
+            paper_id, branches, service_id, expected_token, expected_attempt, inputs=inputs)
         with self._gate:
             self._require_open()
             if inputs is not None:
@@ -776,6 +832,19 @@ class WorkspaceRegistry:
                     child.authority_captured = True
         self._observe(handle, 'queued', 'workflow_started')
         return self.register(handle)
+
+    def reuse_body_attempt(self, paper, prior_attempt):
+        """Only the original start request can reuse an occupied Download."""
+        with self._gate:
+            owner = self._reservations.get(paper.id)
+            if owner is None or owner.kind != 'body':
+                return None
+            original = owner.download_token
+            if (paper.download is not None and paper.download.token == original
+                    and prior_attempt == owner.body_request.prior_attempt
+                    and paper.token.body_identity == original.write.body_identity):
+                return owner
+            raise StaleWriteError('Captured Download attempt changed')
 
     def reserve(self, paper_id, *, kind='download', expected_token=None,
                 service_id=None, providers=(), deadline=None, body_request=None, inputs=None):
@@ -801,8 +870,14 @@ class WorkspaceRegistry:
                 inputs.verify(browser=kind == 'body')
             self._check_admission(authority)
             existing = self._reservations.get(paper_id)
-            if existing is not None and kind == existing.kind and kind in {'download', 'body'}:
-                return existing
+            if existing is not None and kind == existing.kind:
+                if kind == 'download':
+                    return existing
+                with self._repository() as repository:
+                    current = repository.get(paper_id)
+                if expected_token is None or current.token.body_identity != expected_token.body_identity:
+                    raise StaleWriteError('Captured Download lifetime changed')
+                return self.reuse_body_attempt(current, body_request.prior_attempt)
             if self.busy(paper_id):
                 raise InvalidPaperState('Another operation owns this Paper')
             self.settle_ended(paper_id)
@@ -812,7 +887,7 @@ class WorkspaceRegistry:
                     raise InvalidPaperState('Paper is not eligible while excluded, empty or collecting')
                 if kind == 'body' and paper.body is not None:
                     return paper
-                if expected_token is not None and (repository._body_key(paper.token) != repository._body_key(expected_token)
+                if expected_token is not None and (paper.token.body_identity != expected_token.body_identity
                         if kind == 'body' else paper.token != expected_token):
                     raise StaleWriteError('Captured Paper authority changed')
                 download_token = None
@@ -905,10 +980,12 @@ class WorkspaceRegistry:
             self._settled_condition.notify_all()
 
     def _fault(self, handle, phase, error):
+        token = (handle.download.token if isinstance(handle, PaperRecord) and handle.download
+                 else getattr(handle, 'download_token', None) or handle.token)
         with self._gate:
-            self._faults.append({'paper_id': str(getattr(handle, 'paper_id', None) or handle.id),
-                                 'attempt': getattr(getattr(handle, 'download_token', None) or handle.token, 'attempt', None),
-                                 'phase': phase, 'reason': type(error).__name__})
+            self._faults.append((token, {'paper_id': str(token.paper_id),
+                                 'attempt': getattr(token, 'attempt', None),
+                                 'phase': phase, 'reason': type(error).__name__}))
             del self._faults[:-64]
 
     def _observe(self, handle, status, event):
@@ -1043,7 +1120,8 @@ class WorkspaceRegistry:
                     return not cancelled
             return False
         except _CleanupUnconfirmed as error:
-            child.cleanup_failed = True
+            with self._gate:
+                child.cleanup_failed = True
             self._fault(child, 'native-cleanup', error)
             raise
         except Exception as error:
@@ -1068,7 +1146,8 @@ class WorkspaceRegistry:
             except Exception as error:
                 self._fault(child, 'native-cleanup', error)
                 if isinstance(error, _CleanupUnconfirmed):
-                    child.cleanup_failed = True
+                    with self._gate:
+                        child.cleanup_failed = True
                     raise
             finally:
                 if child.browser_owner is not None and not child.cleanup_failed:

@@ -1,7 +1,7 @@
 """Application-owned Workspace lifetimes and exact Paper operations.
 
-Only work admission/initialization binds a library. Read projections use peek(),
-so a GET never creates a database or normalizes a newly appeared library.
+Only work admission and initialization bind a library. Read projections copy
+finite observations from the current binding when it matches the physical library.
 """
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
@@ -14,6 +14,7 @@ import yaml
 
 from allfold.application.browser_services import BrowserServiceSnapshot, service_access
 from allfold.application.collection_runtime import WorkspaceRegistry
+from allfold.application.paper_task_state import PaperAdmission
 from allfold.application.task_authority import TaskAuthority
 from allfold.application.task_clients import IndependentClientFactory, new_provider_pacing
 from allfold.application.workspace_reset import workspace_target_identity
@@ -133,6 +134,11 @@ class WorkspaceChange:
     targets: tuple = ()
     foreground: tuple = ()
     drained: bool = False
+    idle_only: bool = False
+
+    @property
+    def blocks_workspace(self):
+        return self.whole or self.idle_only
 
 
 @dataclass(eq=False)
@@ -146,6 +152,7 @@ class _ForegroundOperation:
     authentication: bool
     workspace: bool
     browser_owner: object = field(repr=False, default=None)
+    request_cancel: object = field(repr=False, default=None)
 
     def release(self):
         with self.host._lock:
@@ -157,6 +164,17 @@ class _ForegroundOperation:
                 or change.all_access and self.service_ids
                 or not self.service_ids.isdisjoint(change.services)
                 or not self.providers.isdisjoint(change.providers))
+
+    def wait_released(self):
+        try:
+            self.wait()
+        except Exception:
+            with self.host._lock:
+                if self in self.host._foreground:
+                    raise
+        with self.host._lock:
+            if self in self.host._foreground:
+                raise RuntimeError('Foreground task resources could not be settled')
 
 
 class WorkspaceTaskHost:
@@ -216,6 +234,17 @@ class WorkspaceTaskHost:
     @property
     def accepted(self):
         return self._accepted
+
+    def read_browser_services(self):
+        accepted = self._accepted
+        if accepted is not None:
+            return accepted.browser
+        return BrowserServiceSnapshot.read(self.config_path, config=load_config(self.config_path, read_only=True))
+
+    def admission_open(self, *, browser=False):
+        with self._lock:
+            change = self._change
+            return not self._closed and not (change and (change.blocks_workspace or browser and change.browser))
 
     def _read_credentials(self, allow_unavailable):
         captured, unavailable = [], set()
@@ -279,7 +308,7 @@ class WorkspaceTaskHost:
             inputs.verify()
             workspace = inputs.config.output_dir.absolute()
             with self._lock:
-                if self._closed or self._change is not None and self._change.whole:
+                if self._closed or self._change is not None and self._change.blocks_workspace:
                     raise InvalidPaperState('Workspace task admission is closed for maintenance')
                 registry = self._registry
                 if registry is None:
@@ -307,7 +336,7 @@ class WorkspaceTaskHost:
                 or authentication and epochs[3] != captured[3]
                 or any(epochs[4].get(key, 0) != captured[4].get(key, 0) for key in service_ids)
                 or any(epochs[5].get(key, 0) != captured[5].get(key, 0) for key in providers)
-                or change is not None and (change.whole and workspace or change.browser and browser
+                or change is not None and (change.blocks_workspace and workspace or change.browser and browser
                     or change.authentication and authentication or change.all_access and service_ids
                     or not change.services.isdisjoint(service_ids) or not change.providers.isdisjoint(providers))):
             raise InvalidPaperState('Captured Workspace/Service/Provider authority was revoked')
@@ -320,18 +349,42 @@ class WorkspaceTaskHost:
         return TaskAuthority.from_inputs(inputs, self.login, service_id, providers)
 
     def register_foreground(self, inputs, *, cancel, wait, service_ids=(), providers=(),
-                            browser=False, authentication=False, workspace=True, browser_owner=None):
+                            browser=False, authentication=False, workspace=True, browser_owner=None,
+                            request_cancel=None):
         owner = _ForegroundOperation(self, cancel, wait, frozenset(service_ids),
-            frozenset(providers), browser, authentication, workspace, browser_owner)
+            frozenset(providers), browser, authentication, workspace, browser_owner, request_cancel)
         with self._lock:
             inputs.verify(service_ids=owner.service_ids, providers=owner.providers, browser=browser,
                           authentication=authentication, workspace=workspace)
             self._foreground.add(owner)
         return owner
 
-    def cleanup_pending(self, paper_id, workspace_id):
+    def read_papers(self, config, repository, *, paper_id=None):
+        """Read saved facts and observations at one Paper gate boundary."""
+        workspace = config.output_dir
+        revision, papers = repository.snapshot(paper_id=paper_id)
         registry = self.peek()
-        return bool(registry and registry.cleanup_pending(paper_id, workspace_id))
+        with registry.paper_gate() if registry else nullcontext():
+            with self._lock:
+                accepted = self._accepted
+                if self._registry is not registry or accepted is not None and accepted.config is not config:
+                    raise StaleWriteError('Workspace changed while reading Paper state')
+                change = self._change
+                admission = PaperAdmission(self.admission_open(), self.admission_open(browser=True),
+                    change.services if change else frozenset(), bool(change and change.authentication),
+                    bool(change and change.all_access))
+            if registry is None:
+                return revision, papers, admission, {}
+            # A stable SQLite revision avoids scanning the library under the
+            # gate. If a commit intervened, read it again before capturing work.
+            if repository.revision != revision:
+                revision, papers = repository.snapshot(paper_id=paper_id)
+            snapshot = (registry.paper_states(repository.library_identity, papers)
+                        if registry.workspace == workspace else None)
+            if snapshot is None:
+                return revision, papers, PaperAdmission(False, False), {}
+            stopped, states = snapshot
+            return revision, papers, PaperAdmission(False, False) if stopped else admission, states
 
     @contextmanager
     def local_operation(self, paper, *, destructive=False):
@@ -376,7 +429,7 @@ class WorkspaceTaskHost:
                 registry._settled_condition.notify_all()
 
     def begin_change(self, *, whole=False, services=(), providers=(), all_access=False, browser=False,
-                     authentication=False):
+                     authentication=False, require_idle=False):
         """Short settings → Paper → host decision; no cancellation callbacks."""
         with self.settings_lock:
             registry = self.peek()
@@ -384,8 +437,11 @@ class WorkspaceTaskHost:
                 with self._lock:
                     if self._closed or self._change is not None:
                         raise InvalidPaperState('Workspace maintenance is already in progress')
+                    if require_idle and (self._foreground or registry is not None and registry.active):
+                        raise InvalidPaperState('A workflow is active; idle Workspace maintenance refused.')
                     change = WorkspaceChange(registry, whole, frozenset(services), frozenset(providers),
-                                             all_access, browser, authentication, self._authority_state[1])
+                                             all_access, browser, authentication, self._authority_state[1],
+                                             idle_only=require_idle)
                     self._change = change
                     if whole:
                         self._epoch += 1
@@ -400,6 +456,11 @@ class WorkspaceTaskHost:
                     for provider in change.providers:
                         self._provider_epochs[provider] = self._provider_epochs.get(provider, 0) + 1
                     change.foreground = tuple(owner for owner in self._foreground if owner.affected_by(change))
+                    # Latch whole-execution stops before a revoked admission can
+                    # turn cancellation into an unrelated source failure.
+                    for owner in change.foreground:
+                        if owner.request_cancel is not None:
+                            owner.request_cancel()
                     self._publish_authority()
                 if registry is not None:
                     if whole:
@@ -433,15 +494,7 @@ class WorkspaceTaskHost:
             if change.whole and registry.active:
                 raise RuntimeError('Workspace task resources or state could not be settled')
         for owner in change.foreground:
-            try:
-                owner.wait()
-            except Exception:
-                with owner.host._lock:
-                    if owner in owner.host._foreground:
-                        raise
-            with owner.host._lock:
-                if owner in owner.host._foreground:
-                    raise RuntimeError('Foreground task resources could not be settled')
+            owner.wait_released()
         change.drained = True
 
     def finish_change(self, change):
@@ -460,6 +513,9 @@ class WorkspaceTaskHost:
             with registry.paper_gate() if registry else nullcontext():
                 with self._lock:
                     self._closed = True
+                    for owner in self._foreground:
+                        if owner.request_cancel is not None:
+                            owner.request_cancel()
                     self._publish_authority()
                 if registry is not None:
                     registry.close_admission()
@@ -467,19 +523,23 @@ class WorkspaceTaskHost:
     def shutdown(self):
         self.close_admission()
         with self._lock:
-            registries = (self._registry,) if self._registry else ()
-        for registry in registries:
+            registry = self._registry
+            foreground = tuple(self._foreground)
+        for owner in foreground:
+            owner.cancel()
+        if registry is not None:
             registry.shutdown()
 
     def join(self):
         with self._lock:
-            registries = (self._registry,) if self._registry else ()
-        for registry in registries:
+            registry = self._registry
+            foreground = tuple(self._foreground)
+        if registry is not None:
             registry.join()
-        # Every operation Future follows its bounded worker's real settlement.
-        self.factory.close()
-        with self._lock:
-            if self._foreground:
-                raise RuntimeError('Foreground task resources could not be settled')
-        if any(registry.active and registry.faults for registry in registries):
+        for owner in foreground:
+            owner.wait_released()
+        if registry is not None and registry.active:
             raise RuntimeError('Workspace task resources or state could not be settled')
+        if self.browser_lock is not None:
+            self.browser_lock.wait_for_idle()
+        self.factory.close()

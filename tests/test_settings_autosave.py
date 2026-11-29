@@ -85,7 +85,7 @@ def test_ordinary_run_allows_autosave_before_worker_settles(tmp_path, monkeypatc
     with TestClient(app, base_url='http://localhost') as client:
         opened = client.get('/api/ui-next/settings').json()
         try:
-            started = client.post('/api/ui-next/run', json={'csrf_token': opened['csrf_token'], 'provider': 'integrated'})
+            started = client.post('/api/ui-next/run', json={'csrf_token': opened['csrf_token']})
             assert started.status_code == 200 and entered.wait(2)
             assert app.state.browser_task_lock.owner is None
             saved = client.post('/api/ui-next/settings/autosave', json=patch_body(opened, name='Later')).json()
@@ -151,14 +151,19 @@ def test_ordinary_save_allows_foreground_started_after_preflight(tmp_path, monke
                     saved = saving.result(timeout=2)
                     assert saved['saved']
                     assert client.get('/api/ui-next/settings').json()['values']['keyword_expression'] == 'inference'
+                    active = client.get('/api/ui-next/run').json()
+                    assert active['snapshot']['inputs']['keyword_expression'] != 'inference'
+                    assert active['next_run']['inputs']['keyword_expression'] == 'inference'
+                    assert active['current_result'] is None
+                    assert active['latest_result']['availability'] == 'not_found'
+
                 finally:
                     resume_save.set()
                     finish_request.set()
                     app.state.run_coordinator.join()
             actual = client.get('/api/ui-next/run').json()
-            assert actual['snapshot']['unexpected_error'] is None
-            assert actual['snapshot']['result']['outcome'] == 'COMPLETED'
-            assert actual['providers']['integrated']['latest'] is not None
+            assert actual['current_result']['outcome'] == 'COMPLETED'
+            assert actual['latest_result'] == actual['current_result']
             assert origin.requests
             assert client.get('/api/ui-next/settings').json()['values']['keyword_expression'] == 'inference'
 

@@ -19,6 +19,8 @@ class OfflineBridge:
         return self.cancel_workflow(workflow_id)
     def finish_disconnected(self):
         pass
+    def wait_for_native_drain(self):
+        pass
 
 class PendingBridge(OfflineBridge):
     connected = True

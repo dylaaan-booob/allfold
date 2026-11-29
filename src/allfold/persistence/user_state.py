@@ -88,7 +88,7 @@ def _decode(payload: str) -> SettingsList:
         tuple(raw["custom_labels"]), tuple(AccessService.model_validate(s) for s in raw["access_services"])))
 
 
-def _connect(path: Path, *, create: bool = False):
+def _connect(path: Path, *, create: bool = False, read_only: bool = False):
     _safe_path(path)
     if path.exists() and path.stat().st_nlink != 1:
         raise UserStateError("User state must be a single-link regular file", path=path)
@@ -107,7 +107,8 @@ def _connect(path: Path, *, create: bool = False):
         _safe_path(path)
     elif not path.exists():
         raise UserStateError("User state database is missing", path=path)
-    return sqlite3.connect(path.as_uri() + ("?mode=rwc" if create else "?mode=rw"), uri=True, timeout=5)
+    mode = "rwc" if create else "ro" if read_only else "rw"
+    return sqlite3.connect(path.as_uri() + f"?mode={mode}", uri=True, timeout=5)
 
 
 def _snapshot(config_path: Path, row) -> UserStateSnapshot:
@@ -130,7 +131,7 @@ def read_user_state(config_path: Path, *, allow_missing: bool = False) -> UserSt
         _safe_path(path)
         if allow_missing and not path.exists():
             return UserStateSnapshot(config_path, path, SettingsList((), (), (), ()), ContentRevision(False, None))
-        with closing(_connect(path)) as connection:
+        with closing(_connect(path, read_only=True)) as connection:
             row = _row(connection, config_path)
             if row is None:
                 if allow_missing:

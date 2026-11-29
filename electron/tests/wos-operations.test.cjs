@@ -26,23 +26,26 @@ function exportAuthentication() {
     complete(){otp=false;input.autocomplete='';},get waitingForCode(){return otp;},
     inspect(){return vm.runInContext('('+institutionAuthPage.toString()+')()',context);}};
 }
-function domFixture(pathname,{challenge=false,hidden=false,emptyHost=false}={}) {
+function domFixture(pathname,{challenge=false,hidden=false,emptyHost=false,notice=null,busy=false,noticeHidden=false}={}) {
   const listeners=new Set();
   const widget={getClientRects:()=>hidden?[]:[{}]};
   const captchaHost={getClientRects:()=>[{}],innerText:''};
+  const noticeHeading={getClientRects:()=>noticeHidden?[]:[{}],innerText:notice};
   const context=vm.createContext({Date,location:{pathname},
     getComputedStyle:()=>({visibility:'visible'}),HTMLAnchorElement:class {click(){}},
     document:{body:{innerText:''},querySelectorAll:selector=>emptyHost && selector.includes('app-captcha-details')?[captchaHost]:
+        selector==='app-advanced-search-form .search-error[role="alert"] > b' && notice!==null?[noticeHeading]:
+        selector==='[aria-busy="true"], [role="progressbar"]' && busy?[widget]:
         challenge && selector.startsWith('iframe[')?[widget]:[],
       addEventListener:(_name,listener)=>listeners.add(listener),
       removeEventListener:(_name,listener)=>listeners.delete(listener)}});
-  const run=(op,args={})=>vm.runInContext('('+pageStep.toString()+')(...'+JSON.stringify([op,args,{},Date.now()+3000])+')',context);
+  const run=(op,args={})=>vm.runInContext('('+pageStep.toString()+')(...'+JSON.stringify([op,args,SELECTORS,Date.now()+3000])+')',context);
   return {context,listeners,run};
 }
 const preparedIdentity={service_id:'svc_'+'1'.repeat(32),service_scope:{
   scope_id:'a'.repeat(64),config_revision:'b'.repeat(64),user_state_revision:'c'.repeat(64)}};
 const advanced='https://www.webofscience.com/wos/woscc/advanced-search';
-function fixture(t,{attributable=true,hold=false,challenge=false,domError=null,query=false,verification=false,cancelVerification=false,deferExportMenu=false,dialogInitiallyClosed=false,batchLimit=1000,customFields=SELECTORS.customFields,overlayRouting=false,replaceAfterExport=false,otherResultsAfterExport=false}={}) {
+function fixture(t,{attributable=true,hold=false,challenge=false,domError=null,query=false,verification=false,cancelVerification=false,deferExportMenu=false,dialogInitiallyClosed=false,batchLimit=1000,customFields=SELECTORS.customFields,overlayRouting=false,replaceAfterExport=false,otherResultsAfterExport=false,resultPage=null,staleEmpty=false}={}) {
   const root=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'allfold-wos-test-')));
   t.after(()=>fs.rmSync(root,{force:true,recursive:true}));
   const filename=path.join(root,'allfold-wos','a'.repeat(32),'b'.repeat(32)+'.txt');
@@ -63,8 +66,12 @@ function fixture(t,{attributable=true,hold=false,challenge=false,domError=null,q
   let dialogOpen=!dialogInitiallyClosed;
   const wc={getURL:()=>currentURL,isLoadingMainFrame:()=>false,async executeJavaScript(code){
     const [op,args]=JSON.parse(code.slice(code.lastIndexOf('(...')+4,-1));ops.push(op);
-    if(op==='search'){currentURL='https://www.webofscience.com/wos/woscc/summary/test';generation++;}
-    if(op==='result')return {total:94};
+    if(op==='ready' && resultPage)return {ready:true,emptyResult:staleEmpty};
+    if(op==='search'){
+      if(staleEmpty)return resultPage.run(op,args);
+      if(!resultPage){currentURL='https://www.webofscience.com/wos/woscc/summary/test';generation++;}
+    }
+    if(op==='result')return resultPage?resultPage.run(op,args):{total:94};
     if(op==='controlReady' && args.control==='exportMenu') {
       if(!exportMenuReady){exportMenuReady=true;return {ready:false};}
       return {ready:true};
@@ -112,13 +119,14 @@ function fixture(t,{attributable=true,hold=false,challenge=false,domError=null,q
   browser.reserveTaskPages=async()=>{};
   browser.navigateServiceTarget=async(_data,url,{tab:target})=>{
     assert.equal(target,tab);assert.equal(url,advanced);
-    currentURL=url;generation++;ops.push('navigate');
+    currentURL=url;generation++;staleEmpty=false;ops.push('navigate');
   };
   browser.inspectAuthentication=async()=>authentication?.inspect() || {waiting:false};
   const progress=[];
   const context=vm.createContext({module:{exports:{}},Date,URL,AbortSignal,setTimeout,clearTimeout,
     require:name=>name==='./page-actions.cjs'?{pageStep:function(){},SELECTORS}:
       name==='../browser/browser-task.cjs'?{...require('../src/browser/browser-task.cjs'),async pause(){
+        if(resultPage && ops.at(-1)==='result')throw hostRequire(name).timeoutFailure('wos_dom','result');
         if(authentication && verification) {
           if(!authentication.waitingForCode)throw Error('Unexpected authentication wait on business dialog');
           if(cancelVerification)controller.abort();else authentication.complete();
@@ -238,6 +246,25 @@ test('WoS waits for a result toolbar that mounts after the result count, then op
   assert.equal(result.total,94);
   assert.equal(result.page_id,71);
   assert.equal(f.ops.filter(op=>op==='exportMenu').length,1);
+});
+test('WoS accepts a confirmed zero result on the live advanced search surface without opening export',async t=>{
+  const resultPage=domFixture('/wos/woscc/advanced-search',{notice:'Your search found no results'});
+  const f=fixture(t,{query:true,resultPage});
+  assert.deepEqual({...await f.runQuery()},{total:0,batch_limit:0,page_id:71});
+  assert.equal(f.ops.includes('exportMenu'),false);
+});
+test('a previous WoS zero result is cleared before submitting a new search',async t=>{
+  const resultPage=domFixture('/wos/woscc/advanced-search',{notice:'Your search found no results'});
+  const f=fixture(t,{query:true,resultPage,staleEmpty:true});
+  assert.equal((await f.runQuery()).total,0);
+  assert.ok(f.ops.includes('navigate') && f.ops.indexOf('navigate')<f.ops.indexOf('search'));
+  assert.equal(resultPage.run('search').error,'stale_search_results');
+});
+test('a WoS loading page, hidden message or unrelated alert does not confirm a zero result',()=>{
+  for(const variant of [{busy:true},{noticeHidden:true},{notice:'Search service is unavailable'}]) {
+    const page=domFixture('/wos/woscc/advanced-search',{notice:'Your search found no results',...variant});
+    assert.equal(page.run('result').ready,false);
+  }
 });
 test('a later export waits for the toolbar before reopening its closed dialog',async t=>{
   const f=fixture(t,{deferExportMenu:true,dialogInitiallyClosed:true});

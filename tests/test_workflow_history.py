@@ -108,7 +108,7 @@ def test_run_history_uses_retrieval_coverage_instead_of_last_stage(tmp_path, mon
     store = DiagnosticStore(config, root=tmp_path / 'logs')
     coordinator = RunCoordinator(config, diagnostics=store)
     coordinator.start()
-    coordinator._worker.join(2)
+    coordinator.join()
     record = store.history()['records'][0]
     assert record['outcome'] == 'partial'
     assert record['details']['result_status'] == 'incomplete'

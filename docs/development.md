@@ -200,6 +200,12 @@ Actual school login/CAS changes, institution/WoS activity and system Open/Locate
 require separate authorized acceptance. Fixture results cover only the
 synthetic transport, persistence and presentation exercised.
 
+Lifecycle and status checks use the public Run, Login, Cover and Paper boundaries.
+Controlled terminal Futures and barriers demonstrate actual release, stale
+attempt handling and stop-before-drain behavior. The rendered fixtures cover
+independent current and saved Run results, captured command qualifications,
+Retry admission errors and continued polling during field changes.
+
 ### GitHub Actions scope
 
 [Safety checks](../.github/workflows/ci.yml) runs on PRs, pushes to `main` and manual

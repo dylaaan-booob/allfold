@@ -9,6 +9,7 @@ import sys
 
 import httpx
 from fastapi import WebSocketDisconnect
+from library_application_helpers import download_qualification
 from allfold.web.app import create_app
 from allfold.web.electron_bridge import ElectronBridge
 from allfold.models import ExternalIds
@@ -141,7 +142,7 @@ async def main():
             state = (await client.get('/api/ui-next/workspace')).json()
             projected = paper_projection(state, paper.id)
             assert projected['download']['available'], kind
-            request = dict(csrf_token=state['csrf_token'], workspace_id=str(paper.workspace_id), qualification=projected['download']['qualification'])
+            request = dict(csrf_token=state['csrf_token'], workspace_id=str(paper.workspace_id), qualification=download_qualification(projected['download']))
             accepted = await client.post(f'/api/papers/{paper.id}/body/download', json=request)
             assert accepted.status_code == 200, accepted.text
             current = host.current()
@@ -150,7 +151,7 @@ async def main():
             if institutional:
                 async with asyncio.timeout(8):
                     while task.progress['received_bytes'] == 0:
-                        assert not task.future.done(), (kind, task.future.result(), current.body_observations[-5:]) if task.future.done() else None
+                        assert not task.future.done(), (kind, task.future.result(), current.faults) if task.future.done() else None
                         await asyncio.sleep(.005)
                 operation = task.access_operation
                 assert operation is not None and not task.cancel_event.is_set()
@@ -210,7 +211,7 @@ async def main():
             assert result.status == expected, (kind, result)
             projected = paper_projection((await client.get('/api/ui-next/workspace')).json(), paper.id)
             assert projected['body_present'] is (expected == 'completed')
-            assert not projected['download']['active'] and not projected['cleanup_pending']
+            assert not projected['download']['active'] and not projected['occupancy']['download']
             assert not host.active
             with PaperRepository.open(workspace) as repo:
                 stored = repo.get(paper.id)

@@ -25,25 +25,32 @@ const journalDates=[
   {kind:'accepted',year:2026,month:2,provider:'crossref',record_id:'10.5555/layout-1',publication_type:'journal'},
   {kind:'received',year:2025,month:12,day:31,provider:'pubmed',record_id:'12345',publication_type:'journal'},
 ];
+const idleOccupancy=()=>({collection:false,download:false,local:null});
+const collectionState=(values={})=>({status:'not_started',attempt:0,active:false,cleaning_up:false,
+  retry_available:false,retry_reason:null,retry:{token:{metadata_generation:1,operation_generation:1}},...values});
+const downloadState=(values={})=>({status:'not_started',attempt:0,active:false,available:false,
+  qualification:{metadata_generation:1,operation_generation:1,body_generation:1},...values});
 const paper=(i,status='candidate')=>({
-  id:'paper-'+i,revision:0,title:'Synthetic Paper '+i,publication_date:'2026-10',
+  id:'paper-'+i,workspace_id:'fixture-library',revision:0,occupancy:idleOccupancy(),
+  collection:collectionState(),download:downloadState(),body_present:status==='downloaded',title:'Synthetic Paper '+i,publication_date:'2026-10',
   ...(i===1?{journal:'Synthetic Journal',publication_type:'journal'}:{conference:'Synthetic Conference',publication_type:'conference'}),
-  first_public_at:i===0?'2022-04':null,ordinary_dates:i===1?['2025-12-31','2026-02','2026-03-13']:['2026-10'],preprint_evidence:i===0?[conferenceDates[1]]:[],metadata_present:true,excluded:status==='trash',identities:[{namespace:'openalex',value:'W123'}],identity_label:'openalex: W123',
-  external_ids:{openalex:'W123'},indexed_terms:[{value:'statistics',kind:'topic',source:'openalex'}],
+  first_public_at:i===0?'2022-04':null,ordinary_dates:i===1?['2025-12-31','2026-02','2026-03-13']:['2026-10'],preprints:i===0?[{...conferenceDates[1],date:'2022-04'}]:[],metadata_present:true,excluded:status==='trash',identities:[{namespace:'openalex',value:'W123'}],identity_label:'openalex: W123',
+  external_ids:{openalex:'W123',...(i===0?{}:{doi:'10.5555/layout-'+i})},indexed_terms:[{value:'statistics',kind:'topic',source:'openalex'}],
   sources:[{provider:'openalex',record_id:'W123',role:'discovery'}],
   abstract:('An isolated synthetic paragraph for reader scroll verification. '.repeat(12)+'\n\n').repeat(24),
-  authors:['Synthetic Author'],doi:i===0?null:'10.5555/layout-'+i,discovered_at:'2026-10-01T00:00:00Z',status,
+  authors:['Synthetic Author'],discovered_at:'2026-10-01T00:00:00Z',status,
 });
 const records=journals.map((j,i)=>({key:j.issn,issn:j.issn,name:j.name,group:j.group,labels:[],cover:null,papers:[paper(i*2),paper(i*2+1)]}));
 const extractedPapers=process.argv[2]?JSON.parse(fs.readFileSync(process.argv[2],'utf8')).papers:[];
-if(extractedPapers.length)records.at(-1).papers=extractedPapers;
+if(extractedPapers.length)records.at(-1).papers=extractedPapers.map(paper=>({...paper,workspace_id:'fixture-library'}));
 Object.assign(records[0],{name:'Synthetic Conference',source_type:'unmapped',issn:null,group:'Old scope'});
 const workspace={workspace_id:'fixture-library',revision:0,initialized:true,csrf_token:'fixture',issues:[],counts:{candidates:48,active_journals:24},subjects:[{name:'Group 0',journals:records}],
   trash:{papers:[]},downloaded:{papers:[{paper:paper(100,'downloaded'),journal:records[0]},{paper:paper(101,'downloaded'),journal:records[1]}],journals:records,services:[],settings:{},titles:{}}};
 const workspaceSnapshot=()=>({...workspace,subjects:workspace.subjects.map(group=>({...group,
   journals:group.journals.filter(journal=>journal.papers.length)})).filter(group=>group.journals.length)});
-const run={active:false,snapshot:{status:'IDLE',provider:null},providers:Object.fromEntries(['integrated','wos'].map(id=>[id,{enabled:false,message:'Offline fixture',result_summary:null}]))};
-let loginState={active:false,phase:'idle',services:[]};
+const run={snapshot:{status:'IDLE',task_id:null,inputs:null,resources_released:true},current_result:null,
+  latest_result:{availability:'not_found'},next_run:{available:false,message:'Offline fixture',inputs:null}};
+let loginState={active:false,phase:'idle',resources_released:true,cancel_requested:false,finished_at:null,services:[]};
 const mimes={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.woff2':'font/woff2','.ttf':'font/ttf','.otf':'font/otf','.png':'image/png','.mp4':'video/mp4'};
 let rejectAutosave=false,holdWorkspaceResponse,holdPaperActionResponse,resolveInitialCAS,credentialState={ok:false,error:'cas_store_unreadable',configured:false,username:'',revision:'d'.repeat(64)};
 const credentialWrites=[],apiRequests=[],rendererErrors=[];
@@ -53,7 +60,7 @@ const carsiResources=[
 ];
 let gokbUnavailable=false,holdGokbResponse,holdServiceAutosave;
 const collectionRetries=[],fieldWrites=[],bodyActions=[];
-let holdFieldResponse,localRefreshFailure=false;
+let holdFieldResponse,localRefreshFailure=false,retryAccessAvailable=false;
 const server=http.createServer((req,res)=>{
   const route=new URL(req.url,'http://fixture').pathname;
   if(route.startsWith('/api/'))apiRequests.push(route);
@@ -68,7 +75,7 @@ const server=http.createServer((req,res)=>{
       workspace.downloaded.papers=workspace.downloaded.papers.filter(item=>item.paper.id!==id);
       entry.paper.excluded=true;entry.paper.status='trash';workspace.trash.papers.push(entry);
     }else if(kind==='clear-metadata'){
-      Object.assign(entry.paper,{title:null,metadata_present:false,abstract:null,authors:[],ordinary_dates:[],preprints:[],preprint_evidence:[],first_public_at:null,sources:[],indexed_terms:[],publication_date:null});
+      Object.assign(entry.paper,{title:null,metadata_present:false,abstract:null,authors:[],ordinary_dates:[],preprints:[],first_public_at:null,sources:[],indexed_terms:[],publication_date:null});
     }else {
       workspace.trash.papers=workspace.trash.papers.filter(item=>item.paper.id!==id);
       entry.paper.excluded=false;entry.paper.status='candidate';if(entry.paper.metadata_present)entry.journal.papers.push(entry.paper);
@@ -89,8 +96,11 @@ const server=http.createServer((req,res)=>{
         res.end(JSON.stringify({workspace_id:workspace.workspace_id,outcome:'opened',
           refresh_error:'PDF 已打开，但状态刷新失败；无需重复操作。'}));return;
       }
-      if(bodyAction[2]==='download')item.download={...item.download,status:'running',attempt:1,task_id:'body-fixture-1',active:true,
-        available:false,cancel_available:true,received_bytes:2048,total_bytes:null,progress_sequence:1,deadline_ms:Date.now()+30000};
+      if(bodyAction[2]==='download'){
+        item.occupancy.download=true;
+        item.download={...item.download,status:'running',attempt:1,task_id:'body-fixture-1',active:true,
+          available:false,cancel_available:true,received_bytes:2048,total_bytes:null,progress_sequence:1,deadline_ms:Date.now()+30000};
+      }
       else if(bodyAction[2]==='cancel')Object.assign(item.download,{cleaning_up:true,cancel_available:false});
       else if(bodyAction[2]==='delete'){item.body_present=false;item.download.qualification.body_generation++;}
       item.revision++;workspace.revision++;
@@ -105,9 +115,15 @@ const server=http.createServer((req,res)=>{
       collectionRetries.push({id:retry[1],body});
       const valid=body.workspace_id===workspace.workspace_id && body.attempt===item.collection.attempt && body.token.metadata_generation===1 && body.token.operation_generation===1 &&
         Object.keys(body.token).sort().join(',')==='metadata_generation,operation_generation' && !Object.hasOwn(body,'revision');
-      if(valid){item.collection_status='running';item.collection={...item.collection,status:'running',reason:null,attempt:body.attempt+1,retry_available:false};item.revision++;workspace.revision++;}
-      res.writeHead(valid?200:409,{'Content-Type':'application/json'});res.end(JSON.stringify(valid?
-        {workspace_id:workspace.workspace_id,revision:workspace.revision,paper:item}:{message:'stale retry'}));
+      const accepted=valid && retryAccessAvailable;
+      if(accepted){
+        item.occupancy.collection=true;
+        item.collection=collectionState({status:'running',active:true,attempt:body.attempt+1});
+        item.revision++;workspace.revision++;
+      }
+      res.writeHead(accepted?200:409,{'Content-Type':'application/json'});res.end(JSON.stringify(accepted?
+        {workspace_id:workspace.workspace_id,revision:workspace.revision,paper:item}:
+        {message:valid?'采集所需的访问条件不可用':'stale retry'}));
     });return;
   }
   const field=route.match(/^\/api\/papers\/([^/]+)\/(fields|fields\/reset|abstract\/input)$/);
@@ -200,7 +216,7 @@ const server=http.createServer((req,res)=>{
   }
   if(route.startsWith('/api/') || route==='/settings/covers/search'){
     const data=route==='/api/ui-next/workspace'?workspaceSnapshot():route==='/api/ui-next/settings'?settings:
-      route==='/api/ui-next/run'?run:route==='/api/ui-next/run-expression'?{providers:Object.fromEntries([...settings.values.provider_order,'integrated'].map(id=>[id,{expression:'causal',error:null}]))}:route==='/settings/covers/search'?cover_search:
+      route==='/api/ui-next/run'?run:route==='/api/ui-next/run-expression'?{error:null,expressions:Object.fromEntries(['pubmed','openalex','wos'].map(id=>[id,{expression:'causal',error:null}]))}:route==='/settings/covers/search'?cover_search:
       route==='/api/login/state'?loginState:{active:false,phase:'idle',navigation:null,can_cancel:false};
     res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(data));return;
   }
@@ -368,7 +384,7 @@ app.whenReady().then(async()=>{
       $('paper-metadata-details').open=false;$('paper-detail').scrollTop=160;window.wf08Scroll=$('paper-detail').scrollTop;
       const range=document.createRange();range.selectNodeContents($('paper-abstract'));getSelection().removeAllRanges();getSelection().addRange(range);
     })()`);
-    Object.assign(records[0].papers[0],{revision:1,collection_status:'queued',collection:{status:'queued',attempt:1,cleaning_up:true,retry_available:false}});
+    Object.assign(records[0].papers[0],{revision:1,occupancy:{...idleOccupancy(),collection:true},collection:collectionState({status:'queued',attempt:1,active:true})});
     workspace.revision++;
     await js('window.uiWorkspace.refresh()');
     await js(`(()=>{
@@ -378,7 +394,7 @@ app.whenReady().then(async()=>{
       if($('paper-collection-status').textContent!=='等待采集')throw Error('queued collection was displayed as terminal cleanup');
       getSelection().removeAllRanges();
     })()`);
-    Object.assign(records[0].papers[0],{collection_status:'running',collection:{status:'running',attempt:1,cleaning_up:true,retry_available:false}});
+    Object.assign(records[0].papers[0],{collection:collectionState({status:'running',attempt:1,active:true})});
     records[0].papers[0].revision++;workspace.revision++;
     await js('window.uiWorkspace.refresh()');
     await js(`(()=>{if(document.getElementById('paper-collection-status').textContent!=='正在采集')throw Error('running collection was displayed as terminal cleanup');})()`);
@@ -388,7 +404,7 @@ app.whenReady().then(async()=>{
     try {
       await js(`(()=>{if(!window.inboxRun.available() || window.uiRun.active())throw Error('background collection polling occupied foreground Run controls');})()`);
     }finally{deliverCollectionPoll();}
-    Object.assign(records[0].papers[0],{revision:2,collection_status:'completed',collection:{status:'completed',attempt:1,retry_available:false}});workspace.revision++;
+    Object.assign(records[0].papers[0],{revision:2,occupancy:idleOccupancy(),collection:collectionState({status:'completed',attempt:1})});workspace.revision++;
     await js('window.uiWorkspace.refresh()');
     await js(`(()=>{if(document.getElementById('paper-collection-status').textContent!=='采集完成' || !document.getElementById('paper-collection-retry').hidden)throw Error('empty completed collection still loads or retries');})()`);
     await capture('wf08-collection-completed');
@@ -396,7 +412,7 @@ app.whenReady().then(async()=>{
     // while Reader, Reject and unrelated Run navigation stay available.
     const bodyPaper=records[0].papers[0];
     bodyPaper.download={status:'not_started',active:false,available:true,cancel_available:false,attempt:0,
-      qualification:{metadata_generation:1,operation_generation:1,body_generation:1,attempt:0}};
+      qualification:{metadata_generation:1,operation_generation:1,body_generation:1}};
     bodyPaper.body_present=false;bodyPaper.revision++;workspace.revision++;
     await js('window.uiWorkspace.refresh()');
     Object.assign(bodyPaper.download,{status:'failed',reason:'storage-error'});
@@ -420,7 +436,7 @@ app.whenReady().then(async()=>{
     await js('window.uiWorkspace.refresh()');
     await js("document.getElementById('paper-download').click()");
     await ready("!window.inboxKept.busy() && document.getElementById('paper-download-status').textContent.includes('2 KB')");
-    if(bodyActions.length!==1 || Object.keys(bodyActions[0].body).sort().join(',')!=='csrf_token,qualification,workspace_id')throw Error('Download request supplied network/file capabilities');
+    if(bodyActions.length!==1 || Object.keys(bodyActions[0].body).sort().join(',')!=='csrf_token,qualification,workspace_id' || bodyActions[0].body.qualification.attempt!==0)throw Error('Download request supplied network/file capabilities');
     await js(`(()=>{if(document.getElementById('reject-paper').disabled || !window.inboxRun.available())throw Error('Download locked unrelated reader or Run controls');})()`);
     let deliverBodyPoll;
     const bodyPollHeld=new Promise(resolve=>{holdWorkspaceResponse=send=>{deliverBodyPoll=send;resolve();};});
@@ -429,9 +445,9 @@ app.whenReady().then(async()=>{
     await capture('wf10-download-progress');
     await js(`(()=>{document.getElementById('paper-detail').scrollTop=160;window.wf10BodyScroll=document.getElementById('paper-detail').scrollTop;})()`);
     records[0].papers=records[0].papers.filter(item=>item.id!==bodyPaper.id);
-    Object.assign(bodyPaper,{status:'downloaded',body_present:true,cleanup_pending:false,
+    Object.assign(bodyPaper,{status:'downloaded',body_present:true,occupancy:idleOccupancy(),
       download:{...bodyPaper.download,status:'completed',active:false,cancel_available:false,pdf_source:'P3',fallback_used:false,
-        qualification:{metadata_generation:1,operation_generation:1,body_generation:2,attempt:1}}});
+        qualification:{metadata_generation:1,operation_generation:1,body_generation:2}}});
     workspace.downloaded.papers.push({paper:bodyPaper,journal:records[0]});bodyPaper.revision++;workspace.revision++;
     await js('window.uiWorkspace.refresh()');
     await js(`(()=>{
@@ -459,16 +475,16 @@ app.whenReady().then(async()=>{
     await js('window.uiNext.notice(\'\')');
     const beforeLocal=structuredClone(bodyPaper);
     workspace.downloaded.papers=workspace.downloaded.papers.filter(entry=>entry.paper.id!==bodyPaper.id);
-    Object.assign(bodyPaper,{title:null,abstract:null,notes:null,authors:[],ordinary_dates:[],preprints:[],preprint_evidence:[],
+    Object.assign(bodyPaper,{title:null,abstract:null,notes:null,authors:[],ordinary_dates:[],preprints:[],
       publication_date:null,first_public_at:null,sources:[],indexed_terms:[],author_keywords:[],journal_issns:[],
       journal:null,conference:null,publication_type:null,
-      metadata_present:false,excluded:true,status:'trash',cleanup_pending:true});
+      metadata_present:false,excluded:true,status:'trash',occupancy:{...idleOccupancy(),local:'read'}});
     workspace.trash.papers.push({paper:bodyPaper,journal:records[0]});bodyPaper.revision++;workspace.revision++;
     await js('window.uiWorkspace.refresh()');
     await js(`(()=>{const $=id=>document.getElementById(id);
       if($('paper-locate').hidden || $('paper-download').disabled || $('paper-delete-body').hidden || !$('paper-delete-body').disabled)
         throw Error('Identity-only Trash local actions or actual cleanup gate missing');})()`);
-    bodyPaper.cleanup_pending=false;bodyPaper.revision++;workspace.revision++;
+    bodyPaper.occupancy=idleOccupancy();bodyPaper.revision++;workspace.revision++;
     await js('window.uiWorkspace.refresh()');
     await capture('wf10-local-body-trash');
     await js("document.getElementById('paper-delete-body').click()");
@@ -479,7 +495,7 @@ app.whenReady().then(async()=>{
     workspace.trash.papers=workspace.trash.papers.filter(entry=>entry.paper.id!==bodyPaper.id);
     Object.assign(bodyPaper,beforeLocal);
     workspace.downloaded.papers=workspace.downloaded.papers.filter(entry=>entry.paper.id!==bodyPaper.id);
-    Object.assign(bodyPaper,{status:'candidate',body_present:false,download:{status:'not_started',active:false,available:true,attempt:0}});
+    Object.assign(bodyPaper,{status:'candidate',body_present:false,download:downloadState({available:true})});
     records[0].papers.unshift(bodyPaper);bodyPaper.revision++;workspace.revision++;
     await js("window.uiWorkspace.refresh().then(()=>window.workspaceArray.openPaper('paper-0'))");
 
@@ -516,26 +532,28 @@ app.whenReady().then(async()=>{
     records[0].papers[0].abstract=originalAbstract;records[0].papers[0].ordinary_dates=originalDates;records[0].papers[0].revision++;workspace.revision++;
     await js("window.uiWorkspace.refresh().then(()=>{document.documentElement.classList.remove('developer-mode');window.dispatchEvent(new Event('workspace-navigation-state'));})");
     records[0].papers[0].revision++;workspace.revision++;
-    Object.assign(records[0].papers[0],{collection_status:'failed',cleanup_pending:true,collection:{status:'failed',attempt:1,
-      cleaning_up:true,retry_available:false}});
+    Object.assign(records[0].papers[0],{occupancy:{...idleOccupancy(),collection:true},
+      collection:collectionState({status:'failed',attempt:1,active:true,cleaning_up:true})});
     await js('window.uiWorkspace.refresh()');
     await js(`(()=>{if(!document.getElementById('paper-collection-retry').disabled || !document.getElementById('paper-collection-status').textContent.includes('清理'))throw Error('Retry was available before cleanup');})()`);
     const retryRevision=++records[0].papers[0].revision;workspace.revision++;
-    Object.assign(records[0].papers[0],{cleanup_pending:false,collection:{status:'failed',attempt:1,cleaning_up:false,
-      retry_available:false,retry_reason:'access_unavailable',retry:{attempt:1,token:{metadata_generation:1,operation_generation:1}}}});
+    Object.assign(records[0].papers[0],{occupancy:idleOccupancy(),
+      collection:collectionState({status:'failed',attempt:1,retry_available:true,reason:'storage-error'})});
     await js('window.uiWorkspace.refresh()');
-    await js(`(()=>{if(!document.getElementById('paper-collection-retry').disabled || !document.getElementById('paper-collection-retry').title.includes('访问条件'))throw Error('Retry ignored unavailable access');})()`);
-    // Prepare changes access qualification without changing Paper/Workspace content revisions.
+    await ready("!document.getElementById('paper-collection-retry').disabled");
+    await js("document.getElementById('paper-collection-retry').click()");
+    await ready("document.getElementById('app-notice-summary').textContent.includes('访问条件不可用')");
+    // Prepare changes command admission while the read-only Retry button stays available.
     const preparedWorkspaceRevision=workspace.revision;
     const loginWorkflow='wf08-prepare-retry';
-    loginState={active:true,phase:'preparing',workflow_id:loginWorkflow,services:[
+    loginState={active:true,phase:'preparing',workflow_id:loginWorkflow,resources_released:false,cancel_requested:false,finished_at:null,services:[
       {id:'svc_fixture',name:'Synthetic Service',access_method:'manual',access_url:'',
         preparation:{status:'Preparing',workflow_id:loginWorkflow}}]};
     await navigate('login');
     await ready("!document.getElementById('login-cancel').hidden");
     await ready("window.inboxRun.available()");
-    Object.assign(records[0].papers[0].collection,{retry_available:true,retry_reason:null,reason:'storage-error'});
-    loginState={...loginState,active:false,phase:'completed',services:loginState.services.map(service=>
+    retryAccessAvailable=true;
+    loginState={...loginState,active:false,phase:'completed',resources_released:true,finished_at:new Date().toISOString(),services:loginState.services.map(service=>
       ({...service,preparation:{...service.preparation,status:'Opened'}}))};
     await ready("document.getElementById('login-status').textContent.includes('1 / 1 Services opened')");
     await navigate('workspace');
@@ -545,10 +563,11 @@ app.whenReady().then(async()=>{
     await capture('wf08-retry-ready');
     await js("document.getElementById('paper-collection-retry').click()");
     await ready("document.getElementById('paper-collection-status').textContent==='正在采集' && !window.inboxKept.busy()");
-    if(collectionRetries.length!==1 || collectionRetries[0].id!=='paper-0' || Object.hasOwn(collectionRetries[0].body,'revision') || Object.keys(collectionRetries[0].body.token).length!==2 ||
-      collectionRetries[0].body.workspace_id!==workspace.workspace_id || collectionRetries[0].body.attempt!==1)throw Error('Retry did not dispatch the captured Paper qualification');
+    if(collectionRetries.length!==2 || collectionRetries[1].id!=='paper-0' || Object.hasOwn(collectionRetries[1].body,'revision') || Object.keys(collectionRetries[1].body.token).length!==2 ||
+      collectionRetries[1].body.workspace_id!==workspace.workspace_id || collectionRetries[1].body.attempt!==1 ||
+      JSON.stringify(collectionRetries[0].body)!==JSON.stringify(collectionRetries[1].body))throw Error('Retry did not dispatch the captured Paper qualification');
     records[0].papers[0].revision++;workspace.revision++;
-    Object.assign(records[0].papers[0],{collection_status:'completed',collection:{status:'completed',attempt:2,retry_available:false}});
+    Object.assign(records[0].papers[0],{occupancy:idleOccupancy(),collection:collectionState({status:'completed',attempt:2})});
     // No explicit refresh: Paper polling continues independently after the foreground is idle.
     await ready("document.getElementById('paper-collection-status').textContent==='采集完成' && document.getElementById('paper-collection-retry').hidden");
     await check(()=>{
@@ -742,10 +761,10 @@ app.whenReady().then(async()=>{
       finished_at:'2026-11-07T01:00:00Z',resolved_date_range:{from_date:'2026-01-01',to_date:'2026-03-31'},
       journals:[],statistics:{integrated_candidates:3,integrated_deduplicated:3,conflicts:1,identity_targets:2,identity_requests:3,collection_admitted:2,collection_registration_failed:1},
       issues:[{category:'discovery',severity:'error',message:'pubmed / Synthetic Journal: request failed'}],
-      details:{discovery_status:'partial',provider_runs:[
+      details:{provider_runs:[
         {provider:'openalex',source:'Synthetic Journal',status:'complete',candidates:3,retained:3,limitations:[]},
         {provider:'pubmed',source:'Synthetic Journal',status:'failed',candidates:0,retained:0,limitations:['request failed']}]}};
-    run.providers.integrated.result_summary=integratedSummary;
+    run.latest_result=integratedSummary;
     await js("document.getElementById('s-run-overview-open').click(),window.uiRunPage.refresh()");
     await check(()=>{
       const root=document.querySelector('#s-run-records .s-run-record');
@@ -766,18 +785,18 @@ app.whenReady().then(async()=>{
       ['capture_issues','complete','COMPLETED_WITH_ERRORS'],
       ['completed_with_notices','complete','COMPLETED_WITH_WARNINGS']]){
       const hasHits=['complete','partial'].includes(retrieval);
-      run.providers.integrated.result_summary={...integratedSummary,status,outcome,coverage_status:retrieval,
+      run.latest_result={...integratedSummary,status,outcome,coverage_status:retrieval,
         created_papers:hasHits?2:0,existing_papers:hasHits?1:0,
         statistics:{integrated_candidates:hasHits?6:0,integrated_deduplicated:hasHits?3:0},
         issues:status==='capture_issues'?[{category:'write',severity:'error',message:'Synthetic Paper creation failed'}]:
           status==='completed_with_notices'?[{category:'snapshot_write',severity:'warning',message:'Synthetic snapshot unavailable'}]:[],
-        details:{discovery_status:retrieval,provider_runs:integratedSummary.details.provider_runs.map(row=>({...row,
+        details:{provider_runs:integratedSummary.details.provider_runs.map(row=>({...row,
           status:retrieval,candidates:hasHits?3:0,retained:hasHits?3:0,limitations:[]}))}};
       await js('window.uiRunPage.refresh()');
       const rendered=await js("document.querySelector('#s-run-records [data-result-status]').dataset.resultStatus");
       if(rendered!==status)throw Error('Run terminal status changed: '+status+' / '+rendered);
     }
-    run.providers.integrated.result_summary={...integratedSummary,outcome:'COMPLETED_WITH_ERRORS',
+    run.current_result={...integratedSummary,outcome:'COMPLETED_WITH_ERRORS',finished_at:'2026-11-29T12:00:00Z',
       journals:[{key:'0006-341X',name:'Synthetic WoS Journal',status:'hint',records:2,
         identifiers:[{issn:'0006-341X',status:'local_not_listed',records:null}]}],
       statistics:{...integratedSummary.statistics,returned_records:2,eligible_records:1,unmatched_journal_records:1},
@@ -789,18 +808,20 @@ app.whenReady().then(async()=>{
       issues:[{category:'snapshot_write',severity:'warning',message:'Synthetic result not saved'}]};
     await js("window.uiRunPage.refresh().then(()=>{document.querySelector('#s-run [data-flyout]').click();document.querySelector('#s-providers [data-provider=wos]').click();document.querySelector('#run-configuration-sidebar [data-sidebar-close]').click();})");
     await check(()=>{
-      const root=document.getElementById('s-run-records');
+      const records=document.getElementById('s-run-records');
+      const root=records.querySelector('[data-run-record=current]');
       root.querySelector('.s-run-provider-details').open=true;
       root.querySelector('.s-run-journals details').open=true;
       const text=root.innerText;
       for(const expected of ['Journal Coverage','Synthetic WoS Journal','Export batches','Export 1–3','导出记录数与预期不一致','Publication date hints','出版日期与出版年份不一致','最近结果未保存','Unmatched Journal records','wos','openalex','pubmed'])if(!text.includes(expected))throw Error('Missing unified WoS result: '+expected);
-      if(root.querySelectorAll('.s-run-record').length!==1)throw Error('WoS results must share one Run record');
+      if(records.querySelectorAll('.s-run-record').length!==2)throw Error('The unsaved Run must appear beside its separate saved predecessor');
     });
     await js("document.getElementById('s-run-records').scrollIntoView({block:'start'})");
     await capture('run-results-wos');
     await js("document.querySelector('#s-run-records .s-run-provider-details').scrollIntoView({block:'start'})");
     await capture('run-results-wos-details');
-    run.providers.integrated.result_summary={availability:'unsupported',error:'旧版运行记录，请重新运行生成结果。'};
+    run.current_result=null;
+    run.latest_result={availability:'unsupported',error:'旧版运行记录，请重新运行生成结果。'};
     await js("window.uiRunPage.refresh().then(()=>document.getElementById('s-run-overview-open').click())");
     await check(()=>{
       const rows=document.querySelectorAll('#s-run-records .s-run-record');

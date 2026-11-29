@@ -77,7 +77,7 @@ class ElectronBridge:
         self._challenges: dict[str, _Challenge] = {}
         self._send_lock = asyncio.Lock()
         self.closing = False
-        self._native_drained = False
+        self._native_drained = threading.Event()
         self.shutdown = None
         self.solver_drained = None
         self.access_pages_closed = None
@@ -228,7 +228,7 @@ class ElectronBridge:
                         observe(self.diagnostics, "native_status", {"available": False, "incomplete": True})
                     if pending.progress:
                         pending.progress({"message": "Electron disconnected; waiting for application shutdown, no replay"})
-                if self._native_drained:
+                if self._native_drained.is_set():
                     self.finish_disconnected()
             try:
                 await socket.close()
@@ -314,7 +314,7 @@ class ElectronBridge:
         """Main's fallback shutdown confirms that no issued native write is still active."""
         def confirm():
             self.closing = True
-            self._native_drained = True
+            self._native_drained.set()
             self.finish_disconnected()
 
         if self._loop is not None:
@@ -323,10 +323,15 @@ class ElectronBridge:
     def finish_disconnected(self):
         """Process teardown calls this after Main has waited for native saves."""
         if self._socket is None:
+            self._native_drained.set()
             for pending in self._pending.values():
                 if not pending.result.done():
                     pending.result.set_exception(ElectronDisconnected(
                         "Electron disconnected; operation result is unconfirmed"))
+
+    def wait_for_native_drain(self):
+        """A detached Workflow Page can outlive its last request Future."""
+        self._native_drained.wait()
 
     async def _drain(self, socket: WebSocket, workers: set[asyncio.Task]):
         if self.shutdown:

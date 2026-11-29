@@ -2,7 +2,7 @@ import {recoveryLabel} from './business-results.js';
 const $=id=>document.getElementById(id);
 const layout=window.allfoldLayout.create({root:$('login-page'),workspace:'login',minContentWidth:360});
 const excludedServices=new Set();
-let state=null,timer=null,busy=false,recovering=false,cancelRequested=false,revision=0,selectedService=null;
+let state=null,timer=null,busy=false,recovering=false,revision=0,selectedService=null;
 
 function button(label,action,disabled=false) {
   const node=document.createElement('button');
@@ -50,10 +50,12 @@ function selection() {
     && service.preparation?.status!=='Unavailable' && !excludedServices.has(service.id)).map(service=>service.id);
 }
 function render() {
-  $('login-start').disabled=!selection().length || busy || recovering || state.active;
-  $('login-cancel').hidden=!state?.active;$('login-cancel').disabled=busy || cancelRequested;
+  $('login-start').disabled=!selection().length || busy || recovering || Boolean(state?.active);
+  $('login-cancel').hidden=!state?.active || Boolean(state.finished_at);
+  $('login-cancel').disabled=busy || Boolean(state?.cancel_requested);
   if(!state)return;
-  const phase=cancelRequested?'正在取消':({preparing:'正在准备 Services',completed:'准备结束',failed:'Login 失败',
+  const phase=state.finished_at && !state.resources_released?'Login 已结束，等待资源释放':
+    state.active && state.cancel_requested?'正在取消':({preparing:'正在准备 Services',completed:'准备结束',failed:'Login 失败',
    interrupted:'Browser 连接已中断',canceled:'Login 已取消'})[state.phase] || '';
   const batch=state.workflow_id?state.services.filter(service=>service.preparation?.workflow_id===state.workflow_id):[];
   const opened=batch.filter(service=>service.preparation.status==='Opened').length;
@@ -82,10 +84,7 @@ function poll() {
   if(recovering || state?.active)timer=setTimeout(()=>void refresh(),1000);
 }
 function accept(next) {
-  const changed=state?.active!==next.active || state?.phase!==next.phase || state?.workflow_id!==next.workflow_id;
-  if(!next.active || state?.workflow_id!==next.workflow_id)cancelRequested=false;
   recovering=false;state=next;render();
-  if(changed)window.dispatchEvent(new Event('login-state-changed'));
 }
 async function refresh() {
   if(busy)return;
@@ -95,14 +94,13 @@ async function refresh() {
   finally{if(read===revision)poll();}
 }
 async function mutate(action,body) {
-  if(busy || recovering || (action!=='cancel' && state?.active) || (action==='cancel' && cancelRequested))return;
+  if(busy || recovering || (action!=='cancel' && state?.active) || (action==='cancel' && state?.cancel_requested))return;
   ++revision;busy=true;clearTimeout(timer);render();
   try {
     if(action==='start' && window.allfoldAutosave && !await window.allfoldAutosave.flush()){
       uiNext.notice('配置尚未保存，请处理保存状态后重试。');return;
     }
     const next=await uiNext.request('/api/login/'+action,body);
-    if(action==='cancel')cancelRequested=true;
     accept(next);
   }catch(error){recovering=true;uiNext.notice(error.message);}
   finally{

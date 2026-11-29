@@ -55,6 +55,10 @@ class WoSDiscoveryStage:
             self._observations = None
             return diagnostic, recovery
 
+    def has_unreleased_resources(self, workflow_id: str) -> bool:
+        with self._lock:
+            return self._active is not None and self._active['id'] == workflow_id
+
     def execute_stage(self, workspace_snapshot: RunWorkspaceSnapshot, *,
                       cancel_event: threading.Event, workflow_id: str,
                       progress_callback=None, records_callback=None) -> IntegratedDiscovery:
@@ -138,13 +142,19 @@ class WoSDiscoveryStage:
         with self._lock:
             if self._active is task:
                 task['revoked'].set()
-                self._cancel_pending(task)
+                notify = self._mark_pending_cancel(task)
+            else:
+                notify = False
+        if notify:
+            self.bridge.cancel_workflow(task['id'])
 
-    def _cancel_pending(self, task):
+    @staticmethod
+    def _mark_pending_cancel(task):
         pending = task['pending']
         if pending is not None and task.get('cancel_sent') is not pending and not pending.done():
             task['cancel_sent'] = pending
-            self.bridge.cancel_workflow(task['id'])
+            return True
+        return False
 
     def cancel(self, workflow_id: str) -> bool:
         with self._lock:
@@ -152,8 +162,10 @@ class WoSDiscoveryStage:
             if task is None or task['id'] != workflow_id:
                 return False
             task['cancelled'].set()
-            self._cancel_pending(task)
-            return True
+            notify = self._mark_pending_cancel(task)
+        if notify:
+            self.bridge.cancel_workflow(workflow_id)
+        return True
 
     def check_dispatch_authority(self, cancel_event: threading.Event) -> None:
         # Revocation stops new API dispatch. The native Future still settles
@@ -254,6 +266,7 @@ class WoSDiscoveryStage:
                     'service_id': task['service'].id, 'service_scope': task['snapshot'].wos_access.scope,
                     'service_entry': task['service_entry'],
                 }, lambda value: self._electron_progress(task, value))
+                task['dispatched'] = True
         try:
             result = pending.result()
         finally:
@@ -338,6 +351,8 @@ class WoSDiscoveryStage:
                 task['waiting_for_user'] = False
             if not self.bridge.can_settle_resources:
                 task['cancelled'].set()
+                if task.get('dispatched'):
+                    self.bridge.wait_for_native_drain()
             else:
                 try:
                     result = self.bridge.execute('release_workflow_pages', {
@@ -347,6 +362,8 @@ class WoSDiscoveryStage:
                         raise RuntimeError('WoS page cleanup could not be confirmed')
                 except ElectronDisconnected:
                     task['cancelled'].set()
+                    if task.get('dispatched'):
+                        self.bridge.wait_for_native_drain()
                 except Exception:
                     task['cleanup_failed'] = True
             if task['cleanup_failed']:

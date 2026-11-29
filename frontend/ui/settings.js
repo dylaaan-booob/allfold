@@ -373,7 +373,7 @@ let institutions=[],institutionInputInvalid=false,institutionCatalogMessage='正
 const casAPI=typeof window.allfoldDesktop?.casStatus==='function'?window.allfoldDesktop:null;
 let casSaved={configured:false,username:'',revision:null},casDraft={username:'',password:''},casError='',casReadVersion=0;
 const casEditVersions={username:0,password:0};
-let selectedProvider='overview',expressions={},runState=null,expressionTimer,expressionVersion=0;
+let selectedProvider='overview',queryPreview=null,runState=null,expressionTimer,expressionVersion=0;
 let journalLayout='array';
 let journalTitleScroll=null;
 const ui={scope:'subject',directory:{subject:'all',access:'all',custom:'all'},journal:null,detail:'entity',search:''};
@@ -752,12 +752,12 @@ function runBlockReason() {
 }
 function scheduleExpressions() {
   clearTimeout(expressionTimer);const version=++expressionVersion;
-  expressions={};renderRun();
+  queryPreview=null;renderRun();
   expressionTimer=setTimeout(async()=>{
     try {
       const data=await uiNext.request('/api/ui-next/run-expression',{keyword_expression:draft.monitor.expression});
-      if(version===expressionVersion){expressions=data.providers;renderRun();window.dispatchEvent(new Event('settings-draft-changed'));}
-    }catch(error){if(version===expressionVersion){expressions=Object.fromEntries(providerOrder().map(id=>[id,{error:error.message}]));renderRun();}}
+      if(version===expressionVersion){queryPreview=data;renderRun();window.dispatchEvent(new Event('settings-draft-changed'));}
+    }catch(error){if(version===expressionVersion){queryPreview={error:error.message,expressions:{}};renderRun();}}
   },300);
 }
 function renderRun() {
@@ -776,8 +776,9 @@ function renderRun() {
   $('s-run-overview').hidden=!overview;$('s-run-provider').hidden=overview;
   $('s-run-provider').querySelector('.s-run-query').hidden=!['pubmed','openalex','wos'].includes(selectedProvider);
   if(!overview){
-    $('s-run-expression').textContent=expressions[selectedProvider]?.expression || (!expressions[selectedProvider]?'正在生成表达式…':'');
-    $('s-run-expression-error').textContent=expressions[selectedProvider]?.error || '';
+    const preview=queryPreview?.expressions[selectedProvider];
+    $('s-run-expression').textContent=preview?.expression || (!queryPreview?'正在生成表达式…':'');
+    $('s-run-expression-error').textContent=queryPreview?.error || preview?.error || '';
   }
   for(const group of root.querySelectorAll('[data-provider-settings]'))group.hidden=group.dataset.providerSettings!==selectedProvider;
   const discovery=new Set(['pubmed','wos','openalex']);
@@ -786,18 +787,22 @@ function renderRun() {
   updateRunButtons();renderRunRecords();
 }
 function updateRunButtons() {
-  const button=root.querySelector('[data-run-start]'),entry=runState?.providers.integrated;
+  const button=root.querySelector('[data-run-start]'),entry=runState?.next_run;
   if(!button)return;
-  const reason=runBlockReason() || (window.uiRun?.active()?'已有 Run 正在运行。':'') || expressions.integrated?.error ||
-    (!expressions.integrated?'正在生成表达式…':'') || (!window.inboxRun?.available()?'Workspace 或当前操作尚未就绪。':'') || (!entry?.enabled?entry?.message || '正在读取运行状态。':'');
+  const reason=runBlockReason() || (window.uiRun?.active()?'已有 Run 正在运行。':'') || queryPreview?.error ||
+    (!queryPreview?'正在生成表达式…':'') || (!window.inboxRun?.available()?'Workspace 或当前操作尚未就绪。':'') || (!entry?.available?entry?.message || '正在读取运行状态。':'');
   button.disabled=!!reason;button.title=reason || 'Run';button.dataset.blockReason=reason;
   const hint=$('s-run-reason');hint.textContent=reason;hint.hidden=!reason;
 }
 function renderRunRecords() {
   if(!runState){$('s-run-records').innerHTML='<p class="s-help">正在读取最近运行结果…</p>';return;}
-  const expanded=new Set([...$('s-run-records').querySelectorAll('details[open]')].map(node=>node.dataset.resultDetail));
-  $('s-run-records').innerHTML=`<section class="s-run-record">${renderRunResult(runState.providers.integrated?.result_summary)}</section>`;
-  for(const node of $('s-run-records').querySelectorAll('details'))node.open=expanded.has(node.dataset.resultDetail);
+  const key=node=>node.closest('[data-run-record]').dataset.runRecord+'/'+node.dataset.resultDetail;
+  const expanded=new Set([...$('s-run-records').querySelectorAll('details[open]')].map(key));
+  const {current_result:current,latest_result:latest}=runState;
+  const separate=current && (latest.availability!=='available' || current.finished_at!==latest.finished_at);
+  $('s-run-records').innerHTML=`<section class="s-run-record" data-run-record="latest">${renderRunResult(latest)}</section>
+    ${separate?`<section class="s-run-record" data-run-record="current"><div class="s-context-title">THIS RUN</div>${renderRunResult(current)}</section>`:''}`;
+  for(const node of $('s-run-records').querySelectorAll('details'))node.open=expanded.has(key(node));
 }
 async function refreshRun() {
   try {runState=await uiNext.request('/api/ui-next/run');renderRun();}
@@ -831,7 +836,7 @@ $('s-run-refresh').addEventListener('click',()=>void refreshRun());
 $('s-run-retry').addEventListener('click',()=>void window.uiRun?.retry());
 root.addEventListener('click',event=>{const button=event.target.closest('[data-run-start]');if(button && !button.disabled)void window.uiRun?.start(button);});
 window.uiRunPage={
-  canRun:()=>!runBlockReason() && !!expressions.integrated?.expression && !expressions.integrated?.error,
+  canRun:()=>!runBlockReason() && !!queryPreview && !queryPreview.error && runState?.next_run.available===true,
   selectedProviders:()=>[...draft.monitor.enabledProviders],refresh:refreshRun,updateButtons:updateRunButtons,
   open:()=>openSettings('run',true),
   report:(text,details=[],retry=false)=>{$('s-run-feedback').textContent=[text,...details].join('\n');$('s-run-retry').hidden=!retry;},
@@ -948,7 +953,7 @@ function renderJournalDetail() {
   const previous=$('s-journal-labels'),open=previous?.dataset.journalId===j.id && previous.open;
   const labelScroll=previous?.querySelector('.s-label-options')?.scrollTop || 0;
   const labelSummary=j.labels.join('; ') || 'Unlabeled';
-  detail.innerHTML=`<h2>${esc(j.name)}</h2><section class="s-journal-cover" aria-label="Cover"><div class="s-context-title">COVER</div>${cover.image?`<img class="s-cover" src="${esc(cover.image)}" alt="${esc(j.name)} cover">`:''}<div class="s-cover-status" role="status">${esc(cover.phase)}${coverJob.journal_key===j.id && coverJob.message?' · '+esc(coverJob.message):''}${isSaved?'':' · Save Journal before Cover operations'}</div><div class="s-cover-controls"><button data-cover="search" class="s-button" ${!isSaved || busy || !coverJob.supported?'disabled':''}>Search</button><button data-cover="upload" class="s-button" ${!isSaved || busy?'disabled':''}>Upload</button><button data-cover="crop" class="s-button" ${!isSaved || busy || !cover.image?'disabled':''}>Crop</button>${coverJob.busy && coverJob.journal_key===j.id?'<button data-cover="cancel" class="s-button">Cancel</button>':''}</div></section>`+journalIdentity(j)+`<label>Group<select id="s-journal-group"><option value="">Ungrouped</option>${list().groups.map(g=>`<option value="${esc(g.id)}">${esc(g.name)}</option>`).join('')}</select></label><label>Service<select id="s-journal-service"><option value="">Unassigned</option>${list().services.map(s=>`<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('')}</select></label><div class="s-label-field"><span id="s-label-caption">Label</span><details id="s-journal-labels" class="s-label-select" data-journal-id="${esc(j.id)}" ${open?'open':''}><summary aria-labelledby="s-label-caption s-label-summary"><span id="s-label-summary" title="${esc(labelSummary)}">${esc(labelSummary)}</span></summary><div class="s-label-options" role="group" aria-label="Label assignments">${list().labels.map(label=>`<label class="s-check"><input type="checkbox" data-journal-label="${esc(label.name)}" ${j.labels.includes(label.name)?'checked':''}>${esc(label.name)}</label>`).join('')}${list().labels.length?'':'<p class="s-help">在 LABEL 目录中添加标签。</p>'}</div></details></div>`;
+  detail.innerHTML=`<h2>${esc(j.name)}</h2><section class="s-journal-cover" aria-label="Cover"><div class="s-context-title">COVER</div>${cover.image?`<img class="s-cover" src="${esc(cover.image)}" alt="${esc(j.name)} cover">`:''}<div class="s-cover-status" role="status">${esc(cover.phase)}${coverJob.journal_key===j.id && coverJob.message?' · '+esc(coverJob.message):''}${isSaved?'':' · Save Journal before Cover operations'}</div><div class="s-cover-controls"><button data-cover="search" class="s-button" ${!isSaved || busy || !coverJob.supported?'disabled':''}>Search</button><button data-cover="upload" class="s-button" ${!isSaved || busy?'disabled':''}>Upload</button><button data-cover="crop" class="s-button" ${!isSaved || busy || !cover.image?'disabled':''}>Crop</button>${coverJob.phase==='Running' && coverJob.journal_key===j.id?`<button data-cover="cancel" class="s-button" ${coverJob.cancel_requested?'disabled':''}>Cancel</button>`:''}</div></section>`+journalIdentity(j)+`<label>Group<select id="s-journal-group"><option value="">Ungrouped</option>${list().groups.map(g=>`<option value="${esc(g.id)}">${esc(g.name)}</option>`).join('')}</select></label><label>Service<select id="s-journal-service"><option value="">Unassigned</option>${list().services.map(s=>`<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('')}</select></label><div class="s-label-field"><span id="s-label-caption">Label</span><details id="s-journal-labels" class="s-label-select" data-journal-id="${esc(j.id)}" ${open?'open':''}><summary aria-labelledby="s-label-caption s-label-summary"><span id="s-label-summary" title="${esc(labelSummary)}">${esc(labelSummary)}</span></summary><div class="s-label-options" role="group" aria-label="Label assignments">${list().labels.map(label=>`<label class="s-check"><input type="checkbox" data-journal-label="${esc(label.name)}" ${j.labels.includes(label.name)?'checked':''}>${esc(label.name)}</label>`).join('')}${list().labels.length?'':'<p class="s-help">在 LABEL 目录中添加标签。</p>'}</div></details></div>`;
   $('s-journal-group').value=j.groupId || '';$('s-journal-service').value=j.serviceId || '';
   $('s-journal-labels').querySelector('.s-label-options').scrollTop=labelScroll;
   $('s-journal-group').addEventListener('change',event=>changeJournalAssignment(j,{groupId:event.target.value || null}));
@@ -962,7 +967,8 @@ function renderJournalDetail() {
   detail.querySelector('[data-cover=upload]').addEventListener('click',()=>uploadCover(j));
   detail.querySelector('[data-cover=crop]').addEventListener('click',()=>cropCover(j));
   const resourceButton=document.createElement('button');resourceButton.className='s-button';resourceButton.textContent='Discover / choose Service';resourceButton.disabled=!isSaved;resourceButton.addEventListener('click',()=>void journalResources(j).catch(error=>message(error.message,'error')));detail.append(resourceButton);
-  detail.querySelector('[data-cover=cancel]')?.addEventListener('click',()=>void coverAction('/settings/covers/search/cancel',{request_id:coverJob.request_id}));
+  const requestId=coverJob.request_id;
+  detail.querySelector('[data-cover=cancel]')?.addEventListener('click',()=>void coverAction('/settings/covers/search/cancel',{request_id:requestId}));
 }
 function carsiOptions(resources) {
   return '<option value="">Choose a resource</option>'+resources.map(r=>
@@ -1184,10 +1190,10 @@ async function refreshCovers() {
   clearTimeout(coverTimer);
   try {
     coverJob=await uiNext.request('/settings/covers/search');
-    const data=await uiNext.request('/api/ui-next/settings');applyCoverDetails(data);
+    if(!coverJob.busy)applyCoverDetails(await uiNext.request('/api/ui-next/settings'));
     renderJournalsPage();
   } catch(error){message(error.message,'error');}
-  if(coverJob.phase==='Running')coverTimer=setTimeout(refreshCovers,1000);
+  if(coverJob.busy)coverTimer=setTimeout(refreshCovers,1000);
 }
 async function coverAction(path,extra={}) {
   try {await formRequest(path,extra,{draft:false});await refreshCovers();}
@@ -1605,7 +1611,6 @@ $('s-browser-session-reset').addEventListener('click',()=>{
     try {
       await uiNext.request('/api/browser/session/reset',{confirmation:'reset'});
       $('s-reset-result').textContent='Browser Session 已重置。';
-      window.dispatchEvent(new Event('login-state-changed'));
       return true;
     }catch(error){uiNext.notice(error.message);return false;}
   });
@@ -1657,7 +1662,7 @@ async function loadSettings() {
   try {const data=await uiNext.request('/api/ui-next/settings');adoptState(data);await loadCASStatus();coverJob=data.cover_search;journalLayoutHost.sync();
     if(data.issues.length)message(data.issues.map(i=>`${i.message}${i.path?' · '+i.path:''}`).join('\n'),'error');
     else message('');
-    if(coverJob.phase==='Running')coverTimer=setTimeout(refreshCovers,1000);
+    if(coverJob.busy)coverTimer=setTimeout(refreshCovers,1000);
   }catch(error){message(error.message,'error');}
   finally{root.querySelector('.s-content').inert=loading;updateDirty();}
 }

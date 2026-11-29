@@ -54,6 +54,14 @@ def test_shutdown_receives_native_result_while_credentials_own_admission(tmp_pat
             request = asyncio.create_task(client.post(path, json=body))
             assert await asyncio.to_thread(bridge.dispatched.wait, 2)
             native_received = asyncio.Event()
+            shutdown_started = asyncio.Event()
+
+            async def shutdown():
+                shutdown_started.set()
+                if lifecycle == 'native_drain':
+                    await drain_application(application)
+                else:
+                    await lifespan.__aexit__(None, None, None)
 
             def native_result():
                 native_received.set()
@@ -63,13 +71,13 @@ def test_shutdown_receives_native_result_while_credentials_own_admission(tmp_pat
             # A watchdog prevents this regression itself from hanging the suite.
             watchdog = threading.Timer(1, unblock_failed_shutdown)
             watchdog.start()
-            asyncio.get_running_loop().call_later(.02, native_result)
             bridge.closing = True
+            draining = asyncio.create_task(shutdown())
             try:
-                if lifecycle == 'native_drain':
-                    await drain_application(application)
-                else:
-                    await lifespan.__aexit__(None, None, None)
+                await shutdown_started.wait()
+                assert not draining.done()
+                native_result()
+                await draining
                 response = await request
                 assert not watchdog_fired.is_set(), 'Exit blocked the native result callback'
                 assert native_received.is_set() and response.json() == {'ok': True}
@@ -248,29 +256,74 @@ def test_browser_session_reset_cancels_run_before_wos_admission_resumes(tmp_path
     stage_entered, resume_stage = threading.Event(), threading.Event()
     run = app.state.run_coordinator
     prepared = PreparedWoS()
-    shutdown_login = app.state.login.shutdown
+    cancel_signals = []
 
     def pause_before_browser_admission(saved, service_id):
         stage_entered.set()
         assert resume_stage.wait(3)
         return prepared.prepared_authority(saved, service_id)
 
-    def drain_login():
-        resume_stage.set()
-        run.join()
-        shutdown_login()
+    def run_with_cancel_signal(path, **kwargs):
+        cancel_signals.append(kwargs['cancel_event'])
+        return run_integrated(path, lookup_factory=EmptyLookup, **kwargs)
 
     monkeypatch.setattr(app.state.login, 'prepared_authority', pause_before_browser_admission)
-    monkeypatch.setattr(app.state.login, 'shutdown', drain_login)
-    monkeypatch.setattr('allfold.application.coordinators.run_coordinator.run_integrated',
-        lambda path, **kwargs: run_integrated(path, lookup_factory=EmptyLookup, **kwargs))
-    with TestClient(app, base_url='http://localhost') as client:
+    monkeypatch.setattr('allfold.application.coordinators.run_coordinator.run_integrated', run_with_cancel_signal)
+    with TestClient(app, base_url='http://localhost') as client, ThreadPoolExecutor(max_workers=1) as pool:
         csrf = {'csrf_token': app.state.csrf_token}
         assert client.post('/api/ui-next/run', json=csrf).status_code == 200
         try:
             assert stage_entered.wait(3)
-            reset = client.post('/api/browser/session/reset', json={**csrf, 'confirmation': 'reset'})
-            assert reset.status_code == 200
+            reset = pool.submit(client.post, '/api/browser/session/reset', json={**csrf, 'confirmation': 'reset'})
+            assert cancel_signals[0].wait(2)
+            assert not reset.done()
+            resume_stage.set()
+            assert reset.result(timeout=3).status_code == 200
             assert run.snapshot().result.outcome.value == 'CANCELLED'
         finally:
             resume_stage.set()
+
+
+def test_wos_page_loan_survives_a_disconnected_query_until_native_drain(tmp_path, monkeypatch):
+    class Bridge(OfflineBridge):
+        connected = True
+
+        def __init__(self):
+            self.query = Future()
+            self.dispatched = threading.Event()
+            self.waiting_for_drain = threading.Event()
+            self.native_drained = threading.Event()
+
+        def execute(self, action, data, progress=None, *, verify_recovery=None):
+            assert action == 'wos_query'
+            self.dispatched.set()
+            return self.query
+
+        def wait_for_native_drain(self):
+            self.waiting_for_drain.set()
+            assert self.native_drained.wait(5)
+
+    config = wos_run_config(tmp_path)
+    bridge = Bridge()
+    app = create_app(config, electron_bridge=bridge, diagnostics_root=tmp_path / 'logs')
+    monkeypatch.setattr(app.state.login, 'prepared_authority', PreparedWoS().prepared_authority)
+    monkeypatch.setattr('allfold.application.coordinators.run_coordinator.run_integrated',
+        lambda path, **kwargs: run_integrated(path, lookup_factory=EmptyLookup, **kwargs))
+
+    with TestClient(app, base_url='http://localhost') as client:
+        started = client.post('/api/ui-next/run', json={'csrf_token': app.state.csrf_token})
+        assert started.status_code == 200
+        try:
+            assert bridge.dispatched.wait(2)
+            bridge.connected = False
+            bridge.query.set_result(dict(page_id=71, total=0, batch_limit=1))
+            assert bridge.waiting_for_drain.wait(2)
+            state = client.get('/api/ui-next/run').json()
+            assert not state['snapshot']['resources_released']
+            assert app.state.run_slot.locked() and app.state.browser_task_lock.owner is not None
+        finally:
+            bridge.native_drained.set()
+        app.state.run_coordinator.join()
+        state = client.get('/api/ui-next/run').json()
+        assert state['current_result']['status'] == 'cancelled'
+        assert state['snapshot']['resources_released'] and app.state.browser_task_lock.owner is None

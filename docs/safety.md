@@ -20,8 +20,10 @@ forward changes without retired-format or Markdown fallback. Ordinary current-fo
 open verifies file/Workspace identity, application ID, supported version and
 Workspace UUID using a read transaction with foreign keys enabled. Creation,
 supported migrations and explicit full diagnostics retain write transactions and
-schema/integrity/reference validation. Actual writes keep short rollback-safe
-transactions and reject replaced files/Workspaces.
+schema/integrity/reference validation. Business projections open SQLite read-only
+and validate supported older libraries for reading without a migration.
+Actual writes keep short rollback-safe transactions and reject replaced
+files/Workspaces.
 
 Task network guards check captured in-process authorization, cancellation and
 deadlines. The application accepts configuration differences at settings writes,
@@ -144,8 +146,12 @@ native cancellation signal and Page/Document checks.
 ## Cancellation and task release
 
 Run, Login, Covers and Paper cancellation address the captured task/attempt.
-Cancellation and shutdown join actual workers and native resources before their
-owners disappear. Shared Run requests and independent branches keep serving
+The Host latches stop for the captured foreground execution and invokes
+cancellation and waits outside write locks. Business completion and cancellation
+can precede actual resource release. Shutdown closes admission permanently,
+joins captured resources, then closes shared clients. Maintenance reserves and
+drains its original scope and releases the reservation. Shared Run requests
+and independent branches keep serving
 unaffected work. Page capacity follows actual resource ownership; see
 [Browser pages](browser-pages.md) and [Session events](browser-session.md).
 

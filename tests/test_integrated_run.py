@@ -154,12 +154,17 @@ def test_saved_provider_selection_reaches_request_coordinator_and_retired_entrie
     app=create_app(path,electron_bridge=OfflineBridge())
     with TestClient(app,base_url='http://localhost') as client:
         csrf=client.get('/api/ui-next/settings').json()['csrf_token']
-        assert set(client.get('/api/ui-next/run').json()['providers'])=={'integrated'}
+        before = client.get('/api/ui-next/run').json()
+        assert 'providers' not in before and 'result' not in before['snapshot']
+        assert before['latest_result']['availability'] == 'not_found'
+        assert before['current_result'] is None
+        assert before['next_run']['inputs']['enabled_providers'] == ['pubmed']
         for old in ('openalex','crossref','pubmed','wos'):
             assert client.post('/api/ui-next/run',json={'csrf_token':csrf,'provider':old}).status_code==422
         assert client.post('/api/ui-next/run',json={'csrf_token':csrf,'enabled_providers':['openalex']}).status_code==409
+        assert client.post('/api/ui-next/run',json={'csrf_token':csrf,'provider':'integrated'}).status_code==422
         assert client.post('/api/ui-next/run',json={'csrf_token':csrf,'enabled_providers':['pubmed']}).status_code==200
-        app.state.run_coordinator._worker.join(2)
+        app.state.run_coordinator.join()
         assert observed[0][1]['workspace_snapshot'].config.enabled_providers==('pubmed',)
         assert observed[0][1]['workspace_snapshot'] is not None and observed[0][1]['cancel_event'] is not None
 
@@ -172,6 +177,60 @@ def test_journal_run_uses_only_selected_executable_roles(tmp_path):
     assert result.status=='empty' and calls==['openalex']
     assert all(r.source.kind=='journal' for r in result.providers)
     with pytest.raises(ValueError): validate_selection(replace(settings,enabled_providers=('europe_pmc',)))
+
+
+@pytest.mark.parametrize('failure', ['save', 'start', 'worker'])
+def test_run_failure_keeps_its_current_result_separate_from_saved_run(tmp_path, monkeypatch, failure):
+    from fastapi.testclient import TestClient
+    from allfold.application import run_state
+    from allfold.application.coordinators import foreground, run_coordinator
+    from allfold.web.app import create_app
+    from electron_test_helpers import OfflineBridge
+
+    path, _ = config(tmp_path)
+    path.write_text(path.read_text() + 'enabled_providers: [pubmed]\n')
+    scan = lambda path, **kwargs: run_integrated(path, client_factory=client_for(()), **kwargs)
+    monkeypatch.setattr(run_coordinator, 'run_integrated', scan)
+    app = create_app(path, electron_bridge=OfflineBridge(), diagnostics_root=tmp_path / 'logs')
+    with TestClient(app, base_url='http://localhost') as client:
+        request = {'csrf_token': app.state.csrf_token}
+        assert client.post('/api/ui-next/run', json=request).status_code == 200
+        app.state.run_coordinator.join()
+        saved = client.get('/api/ui-next/run').json()['latest_result']
+        history = run_state.last_run_snapshot_path(tmp_path / 'workspace')
+        original = history.read_bytes()
+
+        def fail(*args, **kwargs):
+            if failure == 'save':
+                raise run_state.LastRunSnapshotWriteError(history, 'synthetic write error')
+            raise RuntimeError('synthetic worker error')
+
+        with monkeypatch.context() as patch:
+            if failure == 'save':
+                patch.setattr(run_state, 'write_last_run_snapshot', fail)
+            elif failure == 'start':
+                patch.setattr(foreground, 'Thread', lambda **_: type('UnstartedWorker', (), {'start': fail})())
+            else:
+                patch.setattr(run_coordinator, 'run_integrated', fail)
+            started = client.post('/api/ui-next/run', json=request)
+            assert started.status_code == (409 if failure == 'start' else 200)
+            app.state.run_coordinator.join()
+
+        state = client.get('/api/ui-next/run').json()
+        assert state['snapshot']['status'] == 'FINISHED' and state['snapshot']['resources_released']
+        assert state['latest_result'] == saved and history.read_bytes() == original
+        current = state['current_result']
+        if failure == 'save':
+            assert current['status'] == 'completed_with_notices'
+            assert any(issue['category'] == 'snapshot_write' for issue in current['issues'])
+        else:
+            assert current['status'] == 'failed'
+            assert current['issues'][0]['category'] == 'runtime'
+            if failure == 'start':
+                assert 'could not be started' in started.json()['current_result']['issues'][0]['message']
+        assert state['next_run']['available']
+        assert client.post('/api/ui-next/run', json=request).status_code == 200
+        app.state.run_coordinator.join()
 
 
 def test_snapshot_failure_reports_actual_created_papers(tmp_path):

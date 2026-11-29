@@ -31,7 +31,10 @@ readable, filterable and exportable; no query is restored or resumed. Collection
 reports its own persisted attempt/branch state and runtime cleanup without
 occupying the foreground Run slot or changing a settled parent result.
 Run results, statistics and links reference repository-returned Paper UUIDs.
-Last Run remains an independent execution summary. Last Import and its Item/PDF/
+Last Run shows the Workspace's latest saved execution summary. An in-process
+Run result remains visible if saving it fails, with the prior saved result
+available separately. A diagnostic failure cannot prolong resource ownership.
+Last Import and its Item/PDF/
 Fallback, keys and attachment verification projection are retired.
 
 No active Enrich task or event-date UI remains. Ordinary dates and separate

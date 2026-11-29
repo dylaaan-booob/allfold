@@ -154,13 +154,17 @@ def paper_service_assignment(paper, journals):
 def load_workspace(output_dir: Path, journals: Sequence[JournalConfig] = ()) -> WorkspaceSnapshot:
     """An absent library is a read-only empty state; invalid libraries raise."""
     try:
-        with PaperRepository.open(output_dir) as repository:
+        with PaperRepository.open(output_dir, read_only=True) as repository:
             revision, records = repository.snapshot()
-            papers = [WorkspacePaper(record) for record in records]
-            papers.sort(key=lambda paper: paper.title or paper.identity_label)
-            papers.sort(key=lambda paper: paper.publication_date or '', reverse=True)
-            papers.sort(key=lambda paper: paper.discovered_at.isoformat() if paper.discovered_at else '', reverse=True)
-            return WorkspaceSnapshot(tuple(papers), journals=tuple(journals), workspace_id=repository.workspace_id,
-                                     revision=revision, initialized=True)
+            return workspace_snapshot(records, journals=journals, workspace_id=repository.workspace_id, revision=revision)
     except LibraryMissingError:
         return WorkspaceSnapshot((), journals=tuple(journals))
+
+
+def workspace_snapshot(records, *, journals, workspace_id, revision):
+    papers = [WorkspacePaper(record) for record in records]
+    papers.sort(key=lambda paper: paper.title or paper.identity_label)
+    papers.sort(key=lambda paper: paper.publication_date or '', reverse=True)
+    papers.sort(key=lambda paper: paper.discovered_at.isoformat() if paper.discovered_at else '', reverse=True)
+    return WorkspaceSnapshot(tuple(papers), journals=tuple(journals), workspace_id=workspace_id,
+                             revision=revision, initialized=True)

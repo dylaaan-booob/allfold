@@ -2,10 +2,7 @@
 
 from __future__ import annotations
 
-import hashlib
 from datetime import datetime
-
-from allfold.application.run_summary import build_run_result_summary
 
 from allfold.progress import ActivityKind, ActivitySnapshot, ProgressStage
 from allfold.application.coordinators.run_coordinator import (
@@ -88,63 +85,30 @@ def _activity_counter(activity: ActivitySnapshot) -> tuple[str | None, bool]:
     return text, False
 
 
-def _semantic_key(*parts: str) -> str:
-    identity = "\x1f".join(parts).encode("utf-8")
-    return hashlib.sha256(identity).hexdigest()[:16]
-
-
 def _announcement(
     snapshot: CoordinatorSnapshot,
     *,
     stage_label: str | None,
     activities: tuple[ActivitySnapshot, ...],
-) -> tuple[str, str]:
+) -> str:
     if snapshot.status is CoordinatorStatus.IDLE:
-        return _semantic_key("idle"), "Monitor ready."
-
-    if snapshot.status is CoordinatorStatus.RUNNING and not snapshot.worker_alive:
-        return (
-            _semantic_key("running", "worker-stopped"),
-            "Run stopped. The monitor worker is no longer active.",
-        )
-
+        return "Monitor ready."
     if snapshot.status is CoordinatorStatus.FINISHED:
-        if snapshot.result is not None:
-            outcome = snapshot.result.outcome.value
-            return (
-                _semantic_key("finished", "result", outcome),
-                f"Run finished: {outcome}.",
-            )
-        if snapshot.unexpected_error is not None:
-            category = snapshot.unexpected_error.category
-            return (
-                _semantic_key("finished", "error", category),
-                "Run stopped because of an unexpected internal error.",
-            )
-        return _semantic_key("finished"), "Run finished."
+        if not snapshot.resources_released:
+            return "Run finished. Waiting for resource release."
+        return "Run finished."
+    if snapshot.cancel_requested:
+        return "Stopping Run. Waiting for active work to settle."
+    if not snapshot.worker_alive:
+        return "Run stopped. The monitor worker is no longer active."
 
-    parts = ["running"]
     message_parts = ["Run in progress."]
-    if snapshot.progress_stage is not None:
-        parts.append(snapshot.progress_stage.value)
-        if stage_label is not None and snapshot.stage_index is not None:
-            message_parts.append(
-                f"Stage {snapshot.stage_index} of {snapshot.stage_total}: "
-                f"{stage_label}."
-            )
+    if stage_label is not None and snapshot.stage_index is not None:
+        message_parts.append(f"Stage {snapshot.stage_index} of {snapshot.stage_total}: {stage_label}.")
     else:
-        parts.append("starting")
         message_parts.append("Starting.")
 
     for activity in activities:
-        parts.extend(
-            (
-                activity.kind.value,
-                activity.source or "",
-                activity.operation,
-                activity.label,
-            )
-        )
         source = _source_label(activity.source)
         if source is not None:
             message_parts.append(f"{source}.")
@@ -154,16 +118,11 @@ def _announcement(
             message_parts.append("Waiting.")
         message_parts.append(f"{activity.label}.")
         if activity.source == "wos" and activity.detail:
-            parts.append(activity.detail)
             message_parts.append(f"{activity.detail}.")
 
-    parts.append(
-        "inactive" if snapshot.inactivity_warning else "active"
-    )
     if snapshot.inactivity_warning:
         message_parts.append("No recent activity.")
-
-    return _semantic_key(*parts), " ".join(message_parts)
+    return " ".join(message_parts)
 
 
 def _activity_presentation(
@@ -226,26 +185,15 @@ def build_run_presentation(
         and elapsed_end is not None
         else None
     )
-    last_activity_text = (
-        _duration_text((now - snapshot.last_activity_at).total_seconds())
-        if snapshot.last_activity_at is not None
-        else None
-    )
-
-    announcement_key, announcement_message = _announcement(
-        snapshot,
-        stage_label=stage_label,
-        activities=snapshot.activities,
-    )
-
     return {
+        "stage": snapshot.progress_stage,
+        "stage_index": snapshot.stage_index,
+        "stage_total": snapshot.stage_total,
         "stage_label": stage_label,
         "elapsed_text": elapsed_text,
-        "last_activity_text": last_activity_text,
         "activities": tuple(
             _activity_presentation(activity, now=now, inactivity_warning=snapshot.inactivity_warning)
             for activity in snapshot.activities
         ),
-        "announcement_key": announcement_key,
-        "announcement_message": announcement_message,
+        "announcement_message": _announcement(snapshot, stage_label=stage_label, activities=snapshot.activities),
     }

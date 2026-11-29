@@ -4,7 +4,6 @@ from __future__ import annotations
 from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
-from contextlib import nullcontext
 import secrets
 from typing import Literal
 from uuid import UUID
@@ -16,44 +15,16 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt
 
 from allfold.application.decisions import apply_paper_action
 from allfold.application.journal_covers import cover_details
-from allfold.application.run_state import read_last_run_snapshot
-from allfold.application.workspace import PaperStatus, WorkspacePaper, journal_for_paper, load_workspace
+from allfold.application.workspace import PaperStatus, journal_for_paper
 from allfold.application.journal_lookup import journal_metadata
-from allfold.persistence.user_state import load_user_state, read_user_state
-from allfold.config import ConfigurationError, load_config
-from allfold.paper_dates import date_value
-from allfold.models import EvidenceDate
-from allfold.persistence.paper_repository import InvalidPaperState, LibraryBusyError, LibraryError, PaperRepository, StaleWriteError
+from allfold.config import ConfigurationError
+from allfold.persistence.paper_repository import InvalidPaperState, LibraryBusyError, LibraryError, StaleWriteError
 from allfold.persistence.library_models import RetryToken
-from allfold.url_safety import normalize_public_http_url
-from allfold.pdf_facts import stable_discovery_url
-from allfold.keywords import parse_keyword_expression
 from allfold.persistence.safe_write import ContentChangedError
 from allfold.application.coordinators.run_coordinator import StartOutcome
-from allfold.providers.wos import compile_wos_query
-from allfold.providers.integrated import PROVIDERS, compile_query
-from allfold.application.integrated_run import validate_selection
-from allfold.integrations.openalex_credentials import read_credential, OpenAlexCredentialError
-from allfold.web.run_presentation import build_run_presentation, build_run_result_summary
+from allfold.application.run_projection import preview_run_queries, project_run
+from allfold.web.run_presentation import build_run_presentation
 from allfold.web.settings_guard import accept_task_configuration
-
-
-def _date_evidence_payload(event: EvidenceDate) -> dict:
-    fact = event.model_dump(mode="json", exclude_none=True, exclude={"url"})
-    try:
-        url = normalize_public_http_url(event.url)
-    except ValueError:
-        return fact
-    if url:
-        fact["url"] = url
-    return fact
-
-
-def _metadata_source_payload(source):
-    payload = source.model_dump(mode='json', exclude_none=True, exclude={'url'})
-    if url := stable_discovery_url(source.url):
-        payload['url'] = url
-    return payload
 
 
 def ui_next_page() -> FileResponse:
@@ -121,44 +92,7 @@ def _retry_failure(error):
     return 'access_unavailable', '采集所需的配置或访问条件不可用；请检查后重试。'
 
 
-def collection_payload(record, *, collection_service=None, cleanup_pending=False):
-    if collection_service is not None:
-        cleanup_pending = collection_service.cleanup_pending(record.id, record.workspace_id)
-    saved = record.collection
-    registry = collection_service.host.peek() if collection_service is not None else None
-    ended = registry is not None and registry.ended_kind(record) == 'collection'
-    status = 'failed' if ended else record.collection_status
-    warning = None
-    if registry is not None and saved and not cleanup_pending:
-        messages = {'client-cleanup':'采集已结束，但客户端关闭时发生错误。',
-            'native-cleanup':'采集已结束，但辅助页面清理失败。', 'owner-cleanup':'采集已结束，但浏览器占用释放通知失败。'}
-        warning = next((messages[fault['phase']] for fault in reversed(registry.faults)
-            if fault['paper_id'] == str(record.id) and fault['attempt'] == saved.attempt and fault['phase'] in messages), None)
-    token = record.token
-    retry = dict(attempt=saved.attempt if saved else 0,
-        token={name: getattr(token, name) for name in ('metadata_generation', 'operation_generation')})
-    available = False
-    reason = None
-    if record.metadata is not None and not record.excluded and status in {'failed', 'cancelled'}:
-        reason = 'cleanup_pending' if cleanup_pending else 'workspace_unbound'
-        if not cleanup_pending and collection_service is not None:
-            try:
-                collection_service.check_retry(record.id, workspace_id=record.workspace_id,
-                    expected_token=token, expected_attempt=saved.attempt)
-                available = True
-            except (LibraryError, ConfigurationError, ContentChangedError, ValueError, OSError, RuntimeError) as error:
-                reason, _ = _retry_failure(error)  # Never include authority/transport exception text.
-        if available:
-            reason = None
-    return dict(status=status, attempt=saved.attempt if saved else 0,
-        reason='storage-error' if ended else saved.reason if saved else None, warning=warning,
-        cleaning_up=bool(cleanup_pending), retry_available=available, retry_reason=reason, retry=retry,
-        branches=[dict(name=branch.name, status='failed' if ended and branch.state in {'queued', 'running'} else branch.state)
-            for branch in saved.branches] if saved else [])
-
-
 class _RunStart(_Action):
-    provider: Literal["integrated"] = "integrated"
     enabled_providers: tuple[str, ...] | None = None
 
 
@@ -166,66 +100,11 @@ class _RunExpression(_Action):
     keyword_expression: str = Field(default="", max_length=20000)
 
 
-def provider_expressions(text: str):
-    values = {}
-    try:
-        ast = parse_keyword_expression(text)
-    except ValueError as error:
-        return {provider: {"expression": None, "error": str(error)} for provider in (*PROVIDERS,"integrated","wos")}
-    for provider in (*PROVIDERS,"integrated","wos"):
-        try:
-            if provider not in {"pubmed", "openalex", "integrated", "wos"}:
-                values[provider] = {"expression": None, "error": ""}
-                continue
-            compiled = compile_wos_query(ast) if provider == "wos" else compile_query(ast,provider) if provider in {"pubmed","openalex"} else text
-            values[provider] = {"expression": compiled, "error": ""}
-        except ValueError as error:
-            values[provider] = {"expression": None, "error": str(error)}
-    return values
-
-
 class _RunCancel(_Action):
     task_id: str = Field(min_length=1, max_length=128)
 
 
-def paper_payload(paper: WorkspacePaper, *, workspace_tasks=None, cleanup_pending=None,
-                  collection_service=None, body_downloads=None) -> dict:
-    if cleanup_pending is None:
-        cleanup_pending = bool(workspace_tasks and workspace_tasks.cleanup_pending(paper.paper_id, paper.record.workspace_id))
-    metadata = paper.record.metadata
-    collection = collection_payload(paper.record, collection_service=collection_service, cleanup_pending=cleanup_pending)
-    doi = paper.external_ids.doi
-    proof_keys = {(item.provider, item.version, date_value(item)) for item in paper.preprint_evidence}
-    preprints = [item.model_dump(mode='json', exclude_none=True) for item in paper.preprints
-                 if (item.provider, item.version, item.date) not in proof_keys]
-    preprints.extend(dict(_date_evidence_payload(item), date=date_value(item)) for item in paper.preprint_evidence)
-    return dict(id=str(paper.paper_id), workspace_id=str(paper.record.workspace_id),
-        revision=paper.record.revision, metadata_present=paper.metadata_present,
-        excluded=paper.record.excluded, status=paper.status.value if paper.status else None,
-        title=paper.title, identity_label=paper.identity_label,
-        identities=[dict(namespace=identity.namespace, value=identity.value) for identity in paper.record.identities],
-        primary_identity=(dict(namespace=paper.record.primary_identity.namespace,
-                               value=paper.record.primary_identity.value) if paper.record.primary_identity else None),
-        publication_date=paper.publication_date, abstract=paper.abstract, journal=paper.journal,
-        conference=paper.conference, publication_type=paper.publication_type,
-        first_public_at=paper.first_public_at, ordinary_dates=list(paper.ordinary_dates), preprints=preprints,
-        preprint_relations=[ref.model_dump(mode='json', exclude_none=True) for ref in paper.preprint_relations],
-        indexed_terms=[term.model_dump(mode='json', exclude_none=True) for term in paper.indexed_terms],
-        author_keywords=list(paper.author_keywords), authors=list(paper.authors),
-        external_ids=paper.external_ids.model_dump(exclude_none=True), doi=doi,
-        sources=[_metadata_source_payload(source) for source in paper.sources],
-        journal_issns=list(paper.journal_issns),
-        discovered_at=paper.discovered_at.isoformat() if paper.discovered_at else None,
-        notes=metadata.notes if metadata else None, collection_status=collection['status'], collection=collection,
-        body_present=paper.record.body is not None,
-        download=body_downloads.projection(paper.record, cleanup_pending=cleanup_pending) if body_downloads else
-            dict(status=paper.record.download.status if paper.record.download else 'not_started',
-                attempt=paper.record.download.token.attempt if paper.record.download else 0,
-                reason=paper.record.download.reason if paper.record.download else None),
-        cleanup_pending=bool(cleanup_pending))
-
-
-def install_ui_next(app: FastAPI, config_path: Path, csrf_token: str) -> None:
+def install_ui_next(app: FastAPI, csrf_token: str) -> None:
     def valid(body: _Action) -> bool:
         return secrets.compare_digest((body.csrf_token or "").encode(), csrf_token.encode())
 
@@ -241,27 +120,18 @@ def install_ui_next(app: FastAPI, config_path: Path, csrf_token: str) -> None:
     @app.get('/api/ui-next/workspace')
     def workspace_data():
         try:
-            configuration = config_path.read_bytes()
-            config = load_config(config_path)
-            state_snapshot = load_user_state(config_path, config.venue_whitelist)
-            settings_list = state_snapshot.state
-            journals, services = settings_list.journals, settings_list.access_services
-            registry = app.state.workspace_tasks.peek()
-            with registry.paper_gate() if registry else nullcontext():
-                workspace = load_workspace(config.output_dir, journals=journals)
-                cleanup = {paper.paper_id: app.state.workspace_tasks.cleanup_pending(paper.paper_id, paper.record.workspace_id)
-                           for paper in workspace.papers}
-            if config_path.read_bytes() != configuration or read_user_state(config_path).revision != state_snapshot.revision:
-                raise ContentChangedError('Workspace/configuration changed; refresh before continuing')
+            view = app.state.paper_projection.workspace()
+            workspace = view.library
+            journals, services = workspace.journals, view.services
             registry_issues = []
             try:
-                metadata = journal_metadata(config.venue_whitelist, journals)
+                metadata = journal_metadata(view.list_path, journals)
             except ConfigurationError as error:
                 metadata = {}
                 registry_issues.append(str(error))
             service_by_id = {service.id: service for service in services}
             records, subjects = {}, defaultdict(list)
-            for name in settings_list.groups:
+            for name in view.groups:
                 subjects[(name, False)] = []
             for journal in journals:
                 info = metadata.get(journal.key, {})
@@ -270,7 +140,7 @@ def install_ui_next(app: FastAPI, config_path: Path, csrf_token: str) -> None:
                     name=journal.name, group=journal.group, labels=list(journal.labels), publisher=info.get('publisher'),
                     sources=info.get('sources', []), service=service.name if service else None,
                     service_id=service.id if service else None, cover=f'/settings/covers/{journal.key}/image',
-                    cover_detail=cover_details(config.venue_whitelist, journal.key), papers=[])
+                    cover_detail=cover_details(view.list_path, journal.key), papers=[])
                 records[journal.key] = entry
                 subjects[(journal.group, False)].append(entry)
             downloaded, trash = [], []
@@ -285,7 +155,7 @@ def install_ui_next(app: FastAPI, config_path: Path, csrf_token: str) -> None:
                         group=None, labels=[], publisher=None, service=None, service_id=None, cover=None, papers=[])
                     subjects[(None, True)].append(records[key])
                 entry = records[key]
-                item = paper_payload(paper, cleanup_pending=cleanup[paper.paper_id], collection_service=app.state.collection_service, body_downloads=app.state.body_downloads)
+                item = view.papers[paper.paper_id]
                 if paper.status is PaperStatus.CANDIDATE:
                     entry['papers'].append(item)
                 else:
@@ -320,33 +190,19 @@ def install_ui_next(app: FastAPI, config_path: Path, csrf_token: str) -> None:
                     expected_status=body.expected_status,
                     workspace_registry=registry, cancel=False)
             result.signal_cancellation()
-            with registry.paper_gate():
-                from allfold.persistence.paper_repository import PaperRepository
-                with PaperRepository.open(config.output_dir, expected_workspace_id=body.workspace_id) as repository:
-                    paper, revision = repository.get(paper_id), repository.revision
-                cleanup = app.state.workspace_tasks.cleanup_pending(paper.id, paper.workspace_id)
-            payload = paper_payload(WorkspacePaper(paper), cleanup_pending=cleanup,
-                collection_service=app.state.collection_service, body_downloads=app.state.body_downloads)
-            return response(dict(workspace_id=paper.workspace_id, revision=revision, paper=payload))
+            return response(app.state.paper_projection.single(paper_id, body.workspace_id))
         except (ConfigurationError, ContentChangedError, LibraryError, ValueError, OSError, RuntimeError) as error:
             return response({'message': str(error)}, 409)
 
     def body_response(paper_id, workspace_id, *, status=200, **extra):
         try:
-            registry = app.state.workspace_tasks.current()
-            with registry.paper_gate(), registry._repository() as repository:
-                if registry.workspace_id != workspace_id:
-                    raise StaleWriteError('Different Workspace')
-                paper, revision = repository.get(paper_id), repository.revision
-                cleanup = app.state.workspace_tasks.cleanup_pending(paper.id, paper.workspace_id)
-            payload = paper_payload(WorkspacePaper(paper), cleanup_pending=cleanup,
-                collection_service=app.state.collection_service, body_downloads=app.state.body_downloads)
+            payload = app.state.paper_projection.single(paper_id, workspace_id)
         except (LibraryError, ConfigurationError, ValueError, OSError, RuntimeError):
             if 'outcome' not in extra:
                 raise
             return response(dict(workspace_id=workspace_id, **extra,
                 refresh_error='操作结果已确认，但 Workspace 状态刷新失败。请刷新状态，无需重复操作。'), status)
-        return response(dict(workspace_id=workspace_id, revision=revision, paper=payload, **extra), status)
+        return response(dict(payload, **extra), status)
 
     @app.post('/api/papers/{paper_id}/body/download')
     def body_download(paper_id: UUID, body: _BodyDownload):
@@ -404,41 +260,19 @@ def install_ui_next(app: FastAPI, config_path: Path, csrf_token: str) -> None:
             with app.state.settings_write_lock, app.state.reset_lock:
                 # Construct authority from the caller's captured generations, never a renewed token.
                 token = RetryToken(body.workspace_id, paper_id, **body.token.model_dump())
-                registry = app.state.workspace_tasks.current()
                 app.state.collection_service.retry(paper_id, workspace_id=body.workspace_id,
                     expected_token=token, expected_attempt=body.attempt)
-                with registry.paper_gate():
-                    with PaperRepository.open(registry.workspace, expected_workspace_id=body.workspace_id) as repository:
-                        paper, revision = repository.get(paper_id), repository.revision
-                    cleanup = app.state.workspace_tasks.cleanup_pending(paper.id, paper.workspace_id)
-                payload = paper_payload(WorkspacePaper(paper), cleanup_pending=cleanup,
-                    collection_service=app.state.collection_service, body_downloads=app.state.body_downloads)
-            return response(dict(workspace_id=paper.workspace_id, revision=revision, paper=payload))
+                return response(app.state.paper_projection.single(paper_id, body.workspace_id))
         except (LibraryError, ConfigurationError, ContentChangedError, ValueError, OSError, RuntimeError) as error:
             code, message = _retry_failure(error)
             return response({'code': code, 'message': message}, 409)
 
-    def run_data(start=None):
-        snapshot = app.state.run_coordinator.snapshot()
-        providers = {}
-        try:
-            config = load_config(config_path)
-            expressions = provider_expressions(config.keyword_expression)
-            message = expressions['integrated']['error']
-            try:
-                validate_selection(config)
-            except (ValueError, OSError) as error:
-                message = str(error)
-            providers['integrated'] = dict(**expressions['integrated'],enabled=not message,message=message,
-                enabled_providers=config.enabled_providers,latest=read_last_run_snapshot(config.output_dir))
-        except (ConfigurationError, OSError) as error:
-            providers = {'integrated':dict(enabled=False,message=str(error),expression=None,latest=None)}
-        entry = providers['integrated']
-        entry['result_summary'] = build_run_result_summary(snapshot if snapshot.status.value == 'FINISHED' else entry.get('latest'))
-        return dict(snapshot=jsonable_encoder(snapshot),
+    def run_data(*, snapshot=None, start=None):
+        if snapshot is None:
+            snapshot = app.state.run_coordinator.snapshot()
+        return dict(project_run(app.state.workspace_tasks, snapshot),
                     progress=build_run_presentation(snapshot, now=datetime.now(timezone.utc)),
-                    result_summary=build_run_result_summary(snapshot) if snapshot.status.value == 'FINISHED' else None,
-                    providers=providers, start_outcome=start.outcome.value if start else None)
+                    start_outcome=start.outcome.value if start else None)
 
     @app.get("/api/ui-next/run")
     def run_state():
@@ -455,12 +289,9 @@ def install_ui_next(app: FastAPI, config_path: Path, csrf_token: str) -> None:
                 config = inputs.config
                 if body.enabled_providers is not None and body.enabled_providers != config.enabled_providers:
                     return response({"message":"Provider selection changed; save and refresh before running"},409)
-                expression_error = provider_expressions(config.keyword_expression)['integrated']['error']
-                if expression_error:
-                    return response({"message": expression_error}, 409)
-                validate_selection(config)
                 start = app.state.run_coordinator.start(inputs=inputs)
-            return response(run_data(start), 200 if start.outcome is StartOutcome.STARTED else 409)
+                snapshot = app.state.run_coordinator.snapshot()
+            return response(run_data(snapshot=snapshot, start=start), 200 if start.outcome is StartOutcome.STARTED else 409)
         except (LibraryError, ValueError, RuntimeError, OSError) as error:
             return response({"message": str(error)}, 409)
 
@@ -475,4 +306,4 @@ def install_ui_next(app: FastAPI, config_path: Path, csrf_token: str) -> None:
     def run_expression(body: _RunExpression):
         if not valid(body):
             return response({"message": "Invalid CSRF token"}, 403)
-        return response({"providers": provider_expressions(body.keyword_expression)})
+        return response(preview_run_queries(body.keyword_expression))

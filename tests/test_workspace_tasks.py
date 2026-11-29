@@ -71,14 +71,14 @@ def test_app_projects_queued_running_cleanup_and_rejects_before_worker_finishes(
                               branches=(BranchSpec('date', branch),))
         snapshot = client.get('/api/ui-next/workspace').json()
         projected = snapshot['subjects'][0]['journals'][0]['papers'][0]
-        assert projected['collection_status'] == 'queued' and projected['cleanup_pending']
+        assert projected['collection']['status'] == 'queued' and projected['occupancy']['collection']
         registry.register(task)
         assert entered.wait(2)
         body = {'csrf_token': app.state.csrf_token, 'workspace_id': str(paper.workspace_id)}
         try:
             rejected = client.post(f'/api/ui-next/papers/{paper.id}/reject', json=body)
             assert rejected.status_code == 200 and rejected.json()['paper']['status'] == 'trash', rejected.text
-            assert rejected.json()['paper']['cleanup_pending'] and cleanup.wait(2)
+            assert rejected.json()['paper']['occupancy']['collection'] and cleanup.wait(2)
             restored = client.post(f'/api/ui-next/papers/{paper.id}/restore', json=body)
             assert restored.status_code == 200
             refused = client.post(f'/api/ui-next/papers/{paper.id}/clear-metadata', json=body)
@@ -88,7 +88,7 @@ def test_app_projects_queued_running_cleanup_and_rejects_before_worker_finishes(
         assert task.future.result(timeout=3).collection_status == 'cancelled'
         final = client.get('/api/ui-next/workspace').json()
         projected = final['subjects'][0]['journals'][0]['papers'][0]
-        assert projected['collection_status'] == 'cancelled' and not projected['cleanup_pending']
+        assert projected['collection']['status'] == 'cancelled' and not projected['occupancy']['collection']
         assert final['revision'] > snapshot['revision']
 
 
@@ -614,12 +614,12 @@ def test_workspace_get_does_not_initialize_or_interrupt_a_late_appearing_library
         for _ in range(2):
             state = client.get('/api/ui-next/workspace').json()
             item = state['subjects'][0]['journals'][0]['papers'][0]
-            assert item['collection_status'] == 'queued'
+            assert item['collection']['status'] == 'queued'
             assert app.state.workspace_tasks.peek() is None
         app.state.workspace_tasks.current()
         state = client.get('/api/ui-next/workspace').json()
         item = state['subjects'][0]['journals'][0]['papers'][0]
-        assert item['collection_status'] == 'failed'
+        assert item['collection']['status'] == 'failed'
         with PaperRepository.open(workspace) as repository:
             assert repository.get(queued.paper.id).collection.reason == 'interrupted'
 

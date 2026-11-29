@@ -234,6 +234,7 @@ function detailPageAction(action,expiresAt) {
     const SELECTORS = Object.freeze({
         query: 'textarea#advancedSearchInputArea', search: 'button[data-ta="run-search"]',
         count: '[data-ta="search-info"][data-ta-search-info-count]',
+        emptyResult: 'app-advanced-search-form .search-error[role="alert"] > b',
         exportMenu: 'button#export-trigger-btn', plainText: 'button#exportToFieldTaggedButton',
         dialog: 'app-export-out-details',
         range: 'input[name="outputMethodType"][value="fromRange"]',
@@ -326,17 +327,24 @@ function detailPageAction(action,expiresAt) {
             if (verification) throw new Error('verification_required');
             // Database selection constrains business actions, not challenge checks or cleanup.
             if (!location.pathname.startsWith('/wos/woscc/')) throw new Error('core_collection_unverified');
-            if (op === 'ready') return {ready: nodes(selectors.query).length === 1 && nodes(selectors.search).length === 1};
+            const advanced = location.pathname === '/wos/woscc/advanced-search';
+            const emptyResult = () => advanced && nodes(selectors.emptyResult).some(el =>
+                /^Your search found no results[.!]?$/i.test((el.innerText || '').trim()));
+            if (op === 'ready') return {
+                ready: nodes(selectors.query).length === 1 && nodes(selectors.search).length === 1,
+                emptyResult: emptyResult(),
+            };
             if (op === 'search') {
-                if (nodes(selectors.count).length) throw new Error('stale_search_results');
+                if (nodes(selectors.count).length || emptyResult()) throw new Error('stale_search_results');
                 set(one(selectors.query), args.query);
                 click(one(selectors.search));
                 return {submitted: true};
             }
             if (op === 'result') {
                 const count = nodes(selectors.count);
-                if (count.length !== 1 || nodes('[aria-busy="true"], [role="progressbar"]').length) return {ready: false};
-                if (!location.pathname.startsWith('/wos/woscc/summary/')) return {ready: false};
+                if (nodes('[aria-busy="true"], [role="progressbar"]').length) return {ready: false};
+                if (!count.length && emptyResult()) return {ready: true, total: 0};
+                if (count.length !== 1 || !location.pathname.startsWith('/wos/woscc/summary/')) return {ready: false};
                 const raw = count[0].getAttribute('data-ta-search-info-count');
                 if (!/^\d+(?:[,\s]\d{3})*$/.test(raw || '')) return {ready: false};
                 const total = Number(raw.replace(/[,\s]/g, ''));
