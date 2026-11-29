@@ -9,6 +9,8 @@ from allfold.application.workspace_tasks import WorkspaceTaskHost
 from allfold.models import ExternalIds
 from allfold.persistence.library_models import MetadataDelta, PaperMetadata
 from allfold.persistence.paper_repository import InvalidPaperState, PaperRepository
+from body_reservation_helpers import end_body, reserve_body
+from library_helpers import seed_uncollected_paper
 from safety_config_helpers import current_mapping_document
 
 
@@ -17,8 +19,8 @@ def library(tmp_path):
     workspace = tmp_path / 'workspace'
     workspace.mkdir()
     with PaperRepository.create(workspace) as repository:
-        paper = repository.create_or_match(repository.workspace_id,
-            direct_ids=ExternalIds(doi='10.5555/host'), metadata=PaperMetadata(title='Host Paper')).paper
+        paper = seed_uncollected_paper(repository, workspace,
+            direct_ids=ExternalIds(doi='10.5555/host'), metadata=PaperMetadata(title='Host Paper'))
     return config, workspace, paper
 
 
@@ -80,19 +82,26 @@ def test_registry_workers_fields_and_decisions_publish_to_one_host(tmp_path):
     hint = ('paper', (str(paper.id),))
     try:
         registry = host.initialize()
-        reservation = registry.reserve(paper.id)
-        assert changes == [hint]
-        registry.release(reservation)
+        reservation = reserve_body(registry, paper.id)
+        # The Download attempt commits before the runtime announces occupancy.
         assert changes == [hint, hint]
+        with PaperRepository.open(workspace) as repository:
+            revision = repository.revision
+        registry.release(reservation)
+        assert changes == [hint] * 3
+        with PaperRepository.open(workspace) as repository:
+            assert repository.revision == revision
+        end_body(reservation)
+        changes.clear()
         with registry.paper_gate():
             edited = edit_paper_fields(workspace, paper.workspace_id, paper.id, field_revision(paper),
                                        abstract='Saved manually', workspace_registry=registry)
         assert edited.metadata.abstract == 'Saved manually'
-        assert changes == [hint] * 3
+        assert changes == [hint]
         apply_paper_action(workspace, paper.workspace_id, paper.id, 'reject', workspace_registry=registry)
-        assert changes == [hint] * 4
+        assert changes == [hint] * 2
         apply_paper_action(workspace, paper.workspace_id, paper.id, 'restore', workspace_registry=registry)
-        assert changes == [hint] * 5
+        assert changes == [hint] * 3
 
         def collect(context):
             changes.clear()
@@ -288,7 +297,7 @@ def test_actual_application_drain_waits_client_and_native_terminal_before_factor
                 assert (await client.get('/api/electron/health')).status_code == 200
                 assert not factory_closed.is_set() and not draining.done()
                 with pytest.raises(InvalidPaperState):
-                    registry.reserve(paper.id)
+                    end_body(reserve_body(registry, paper.id))
                 bridge.future.set_result({'done': True})
                 assert await asyncio.to_thread(cleanup.wait, 2)
                 assert not draining.done() and not factory_closed.is_set()

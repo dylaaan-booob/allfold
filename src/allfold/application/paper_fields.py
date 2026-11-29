@@ -1,7 +1,6 @@
 """Existing local Abstract input and selected field clearing, independent of collectors."""
 import hashlib
 import json
-from uuid import UUID
 
 from allfold.persistence.paper_repository import InvalidPaperState, PaperRepository, StaleWriteError
 from allfold.persistence.safe_write import workspace_operation_lock
@@ -23,12 +22,6 @@ def fields_payload(paper, revision):
     return dict(workspace_id=str(paper.workspace_id), snapshot_revision=revision,
         revision=field_revision(paper), abstract=metadata.abstract,
         authors=[author.name for author in metadata.authors], publication_date=metadata.publication_date)
-
-
-def read_paper_fields(workspace, paper_id: UUID, *, workspace_id: UUID | None = None):
-    with PaperRepository.open(workspace, expected_workspace_id=workspace_id, read_only=True) as repository:
-        revision, paper = repository.paper_snapshot(paper_id)
-        return fields_payload(paper, revision)
 
 
 def edit_paper_fields(workspace, workspace_id, paper_id, revision, *, reset_fields=None, abstract=None,

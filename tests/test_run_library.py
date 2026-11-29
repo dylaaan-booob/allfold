@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from allfold.models import ExternalIds
 from allfold.persistence.paper_repository import PaperMetadata, PaperRepository
 from integrated_run_helpers import EmptyLookup, run_integrated
+from library_helpers import seed_paper, seed_uncollected_paper
 from test_integrated_run import config, evidence, client_for
 
 
@@ -41,8 +42,8 @@ def test_excluded_and_released_placeholder_have_distinct_early_run_classificatio
     workspace = tmp_path / 'workspace'
     workspace.mkdir()
     with PaperRepository.create(workspace) as repository:
-        saved = repository.create_or_match(repository.workspace_id, direct_ids=ExternalIds(doi='10.5555/formal'),
-            metadata=PaperMetadata(title='Old title', notes='Deleted notes')).paper
+        saved = seed_paper(repository, direct_ids=ExternalIds(doi='10.5555/formal'),
+            metadata=PaperMetadata(title='Old title', notes='Deleted notes'))
         excluded = repository.exclude(saved.token)
     result = run_integrated(path, client_factory=client_for((evidence(),)))
     assert result.facts.created_papers == result.facts.existing_papers == 0
@@ -63,8 +64,8 @@ def test_reject_restore_during_identity_lookup_cannot_renew_placeholder_authorit
     workspace = tmp_path / 'workspace'
     workspace.mkdir()
     with PaperRepository.create(workspace) as repository:
-        saved = repository.create_or_match(repository.workspace_id, direct_ids=ExternalIds(doi='10.5555/formal'),
-            metadata=PaperMetadata(title='Old title')).paper
+        saved = seed_paper(repository, direct_ids=ExternalIds(doi='10.5555/formal'),
+            metadata=PaperMetadata(title='Old title'))
         placeholder = repository.unexclude(repository.clear_metadata(repository.exclude(saved.token).token).token)
     changed = []
     class Completion(EmptyLookup):
@@ -114,7 +115,7 @@ def test_run_preserves_formal_fields_future_dates_and_full_preprint_family_proof
     workspace = tmp_path / 'proof'
     workspace.mkdir()
     with PaperRepository.create(workspace) as repository:
-        saved = repository.create_or_match(repository.workspace_id, direct_ids=formal.external_ids, metadata=metadata).paper
+        saved = seed_paper(repository, direct_ids=formal.external_ids, metadata=metadata)
     with PaperRepository.open(workspace) as repository:
         assert repository.get(saved.id) == saved
         assert repository.match(ExternalIds(europe_pmc='PPR:123')) is None
@@ -150,7 +151,7 @@ def test_run_batch_uses_indexed_identity_reads_instead_of_rescanning_each_target
     workspace = tmp_path / 'workspace'
     workspace.mkdir()
     with PaperRepository.create(workspace) as repository:
-        repository.create_or_match(repository.workspace_id, direct_ids=ExternalIds(doi='10.5555/existing'),
+        seed_paper(repository, direct_ids=ExternalIds(doi='10.5555/existing'),
             metadata=PaperMetadata(title='Untouched library article'))
     full_reads = []
     original = PaperRepository.list_papers
@@ -170,10 +171,10 @@ def test_saved_not_started_paper_is_admitted_only_when_actually_hit(tmp_path):
     path=configured(tmp_path)
     workspace=tmp_path/'workspace';workspace.mkdir()
     with PaperRepository.create(workspace) as repository:
-        hit=repository.create_or_match(repository.workspace_id,direct_ids=ExternalIds(doi='10.5555/formal',pmid='42'),
-            metadata=PaperMetadata(title='Saved title')).paper
-        untouched=repository.create_or_match(repository.workspace_id,direct_ids=ExternalIds(doi='10.5555/unhit'),
-            metadata=PaperMetadata(title='Unhit')).paper
+        hit = seed_uncollected_paper(repository, workspace, direct_ids=ExternalIds(doi='10.5555/formal', pmid='42'),
+            metadata=PaperMetadata(title='Saved title'))
+        untouched = seed_uncollected_paper(repository, workspace, direct_ids=ExternalIds(doi='10.5555/unhit'),
+            metadata=PaperMetadata(title='Unhit'))
     result=run_integrated(path,client_factory=client_for((evidence(),)))
     assert result.facts.created_papers == 0 and result.facts.existing_papers == 1
     assert result.facts.statistics['identity_targets'] == 0
@@ -192,8 +193,8 @@ def test_old_run_cannot_rebuild_a_paper_cleared_after_its_initial_snapshot(tmp_p
     path=configured(tmp_path)
     workspace=tmp_path/'workspace';workspace.mkdir()
     with PaperRepository.create(workspace) as repository:
-        initial=repository.create_or_match(repository.workspace_id,direct_ids=ExternalIds(doi='10.5555/formal',pmid='42'),
-            metadata=PaperMetadata(title='Original',notes='Private note')).paper
+        initial = seed_paper(repository, direct_ids=ExternalIds(doi='10.5555/formal', pmid='42'),
+            metadata=PaperMetadata(title='Original', notes='Private note'))
     changed=[]
     def clear_during_discovery():
         with PaperRepository.open(workspace) as repository:

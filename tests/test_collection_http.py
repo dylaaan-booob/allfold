@@ -8,11 +8,13 @@ import pytest
 from fastapi.testclient import TestClient
 
 from allfold.application.collection_runtime import BranchSpec
-from allfold.persistence.paper_repository import MetadataDelta, PaperRepository, PaperMetadata, BodyReference
+from allfold.persistence.paper_repository import MetadataDelta, PaperRepository, PaperMetadata
 from allfold.models import ExternalIds
 from allfold.web.app import create_app
+from body_reservation_helpers import end_body, reserve_body
 from electron_test_helpers import OfflineBridge
 from library_application_helpers import create_paper, retry_qualification
+from library_helpers import seed_body, seed_paper
 
 
 def test_reading_a_failed_collection_does_not_construct_its_retry_plan(tmp_path, monkeypatch):
@@ -171,7 +173,7 @@ def test_retry_projection_and_http_retain_original_qualification_after_unrelated
         def projected():
             snapshot = client.get('/api/ui-next/workspace').json()
             return snapshot, snapshot['papers'][0]
-        reservation = registry.reserve(paper.id)
+        reservation = reserve_body(registry, paper.id)
         try:
             snapshot, occupied = projected()
             assert occupied['occupancy']['download'] and not occupied['collection']['retry_available']
@@ -179,7 +181,7 @@ def test_retry_projection_and_http_retain_original_qualification_after_unrelated
                 csrf_token=snapshot['csrf_token'], workspace_id=snapshot['workspace_id'], **retry_qualification(occupied)))
             assert blocked.status_code == 409
         finally:
-            registry.release(reservation)
+            end_body(reservation)
         snapshot, item = projected()
         assert item['collection']['retry_available'] is True
         assert item['collection']['attempt'] == 1
@@ -197,8 +199,8 @@ def test_retry_projection_and_http_retain_original_qualification_after_unrelated
         with PaperRepository.open(workspace) as repository:
             current = repository.get(paper.id)
             if edit == 'body':
-                current = repository.complete_body(current.token, BodyReference(relative_path='Documents/associated.pdf'))
-                repository.clear_body(current.token)
+                current = seed_body(repository, current.token, 'Documents/associated.pdf')
+                repository.clear_current_body(current.token, current.body)
             elif edit != 'abstract-clear-during':
                 repository.edit_metadata(current.token, {edit: 'Manual value'})
         assert projected()[1]['collection']['retry_available']
@@ -370,7 +372,7 @@ def test_state_reads_keep_the_accepted_workspace_until_an_explicit_boundary(tmp_
     other = tmp_path / 'different'
     other.mkdir()
     with PaperRepository.create(other) as repository:
-        repository.create_or_match(repository.workspace_id, direct_ids=ExternalIds(pmid='42'),
+        seed_paper(repository, direct_ids=ExternalIds(pmid='42'),
             metadata=PaperMetadata(title='Different Workspace'))
         other_id = repository.workspace_id
     before = PaperRepository.open(workspace, read_only=True)
@@ -410,7 +412,7 @@ def test_retry_never_forces_not_started_excluded_or_identity_only_metadata(tmp_p
         denied(snapshot['papers'][0], snapshot)
         with PaperRepository.open(workspace) as repository:
             current = repository.get(paper.id)
-            current = repository.complete_body(current.token, BodyReference(relative_path='Documents/retained.pdf'))
+            current = seed_body(repository, current.token, 'Documents/retained.pdf')
             repository.exclude(current.token)
         snapshot = client.get('/api/ui-next/workspace').json()
         assert snapshot['papers'][0]['status'] == 'trash'

@@ -8,8 +8,9 @@ from uuid import uuid4
 import pytest
 
 from allfold.models import ExternalIds
+from library_helpers import seed_body, seed_paper
 from allfold.persistence.paper_repository import (
-    BodyReference, InvalidPaperState, LibraryError, MetadataDelta, PaperMetadata, PaperRepository, StaleWriteError,
+    InvalidPaperState, LibraryError, MetadataDelta, PaperMetadata, PaperRepository, StaleWriteError,
 )
 
 
@@ -175,12 +176,12 @@ def test_reject_restore_never_renews_capture_and_clearing_waits_for_cleanup(tmp_
         with pytest.raises(StaleWriteError):
             repository.require_collection(token)
         with pytest.raises(InvalidPaperState):
-            repository.complete_body(restored.token, BodyReference(relative_path="Documents/late.pdf"))
+            repository.begin_download(restored.token, lifecycle_id=uuid4())
         for branch in ("api", "preprint"):
             repository.commit_collection_branch(token, branch, sequence=1, outcome="cancelled")
         settled = repository.finish_collection(token)
         assert settled.collection_status == "cancelled"
-        body = repository.complete_body(settled.token, BodyReference(relative_path="Documents/original.pdf"))
+        body = seed_body(repository, settled.token, "Documents/original.pdf")
         cleared = repository.clear_metadata(repository.exclude(body.token).token)
         assert cleared.collection_status == "not_started"
         assert cleared.body == body.body
@@ -236,8 +237,7 @@ def test_admission_requires_original_rebuild_qualification_and_keeps_all_direct_
     from allfold.persistence.paper_repository import DirectIdentity
     ids = ExternalIds(doi='10.1234/original', pmid='123')
     with PaperRepository.create(tmp_path) as repository:
-        original = repository.create_or_match(repository.workspace_id, direct_ids=ids,
-            metadata=PaperMetadata(title='Original')).paper
+        original = seed_paper(repository, direct_ids=ids, metadata=PaperMetadata(title='Original'))
         excluded = repository.exclude(original.token)
         empty = repository.clear_metadata(excluded.token)
         released = repository.unexclude(empty.token)

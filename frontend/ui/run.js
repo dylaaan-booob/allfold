@@ -127,7 +127,7 @@ async function finish(run,data) {
   reconcile(business.peek('run'));
 }
 function open(data,trigger=null) {
-  if(opening || !window.uiWorkspace.ready() || window.workspaceArray?.workflowBusy())return;
+  if(opening || !window.uiWorkspace.ready())return;
   const useInline=window.allfoldUIPreferences?.fullscreenDisabled()===true;
   if(!useInline){
     opening=true;
@@ -157,7 +157,7 @@ async function confirmRun() {
   await business.refresh('run').catch(()=>{});
 }
 async function start(trigger=null) {
-  if(active || starting || window.workspaceArray?.workflowBusy() || !window.uiRunPage?.canRun() || !window.inboxRun?.available())return;
+  if(active || starting || !window.uiRunPage?.canRun() || !window.inboxRun?.available())return;
   const attempt=startAttempt={trigger},generation=context;
   let submitted=false;
   starting=true;disableRunStart(true);

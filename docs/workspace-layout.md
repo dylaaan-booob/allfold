@@ -45,16 +45,21 @@ Candidate retains Journal filtering; Downloaded and Trash list actual Paper UUID
 Identity-only records display reliable IDs and have no field-edit actions.
 Updates with unchanged classification preserve selection, filter and Reader scroll.
 Download acceptance releases the short request lock; it does not hold
-`decisionPending` for the transfer. One refresh loop observes collection, download
-queue/progress and actual cleanup. Task/attempt progress never revives a terminal
-spinner. Candidate→Downloaded retains the same UUID/Reader and moves to its real
+`decisionPending` for the transfer. Collection, Download and cleanup changes
+arrive through [business subscriptions](http.md#workspace-paper-reads) and
+bounded reads into one Paper Store. Task progress belongs to the matching
+attempt. Candidate→Downloaded retains the same UUID/Reader and moves to its real
 classification; leaving a classification resets its old reader-mount flag so
 returning correctly mounts that record again. Counts follow current body/metadata
 and exclusion, with Trash first. Historical completed without a body is not a
 download-button gate. Identity-only bodies retain open/locate; identity-only with
 no body has no fabricated Candidate or retry action.
-A stable Workspace UUID, persisted revision and response ordering reject late GET
-and action results. Successful local actions apply the returned persisted record before any later read; failed responses do not move the row.
+Workspace and connection changes invalidate old responses. The store checks
+Paper `revision` and `observation` for the same ID and uses snapshot revisions
+for absence checks. Successful actions acknowledge the command independently of
+the accompanying projection. They apply a current projection when available or
+request confirmation for that Paper. Full Workspace synchronization covers
+initialization, explicit Sync, Reset/Switch, structural changes and resync.
 
 | Area | Container behavior / compatibility | Acceptance boundary |
 | --- | --- | --- |

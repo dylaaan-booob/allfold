@@ -49,8 +49,8 @@ records.push(emptyJournal);
 const extractedPapers=process.argv[2]?JSON.parse(fs.readFileSync(process.argv[2],'utf8')).papers:[];
 if(extractedPapers.length)records.at(-2).papers=extractedPapers.map(paper=>({...paper,workspace_id:'fixture-library'}));
 Object.assign(records[0],{name:'Synthetic Conference',source_type:'journal',group:'Old scope',service_id:'svc_fixture'});
-const workspace={workspace_id:'fixture-library',revision:0,initialized:true,csrf_token:'fixture',issues:[],counts:{candidates:48,active_journals:24},subjects:[{name:'Group 0',journals:records}],
-  trash:{papers:[]},downloaded:{papers:[{paper:paper(100,'downloaded'),journal:records[0]},{paper:paper(101,'downloaded'),journal:records[1]}],journals:records,services:[],settings:{},titles:{}}};
+const workspace={workspace_id:'fixture-library',revision:0,
+  trash:{papers:[]},downloaded:{papers:[{paper:paper(100,'downloaded'),journal:records[0]},{paper:paper(101,'downloaded'),journal:records[1]}]}};
 let observation=0;
 function workspacePapers() {
   return [...records.flatMap(journal=>journal.papers.map(paper=>({paper,journal}))),...workspace.downloaded.papers,...workspace.trash.papers];
@@ -1012,7 +1012,7 @@ app.whenReady().then(async()=>{
     await capture('settings-small');
     await ready("window.inboxRun.available()");
     const pendingLibrarySnapshot=new Promise(resolve=>{holdWorkspaceResponse=resolve;});
-    await js("void window.allfoldRefreshWorkspace()");
+    await js("void window.uiWorkspace.refresh()");
     const releaseLibrarySnapshot=await pendingLibrarySnapshot;
     await check(()=>{if(window.workspaceNavigation.go('journals',{instant:true}))throw Error('Pending Workspace snapshot did not guard navigation');});
     setTimeout(releaseLibrarySnapshot,90);
@@ -1179,15 +1179,15 @@ $('s-run-overview-open').click();
     const releaseReject=await pendingReject;
     await js("uiNext.request('/api/papers/paper-1/fields')");
     releaseReject();
-    await ready("!window.inboxKept.candidates().some(entry=>entry.paper.id==='paper-1') && window.inboxKept.entries('trash').some(entry=>entry.paper.id==='paper-1')");
+    await ready("!window.inboxKept.candidateJournals().some(journal=>window.inboxKept.ids('candidates',journal.key).includes('paper-1')) && window.inboxKept.ids('trash').includes('paper-1')");
     await js("document.getElementById('array-trash').click()");
     await ready("document.getElementById('paper-detail').dataset.paperId==='paper-1' && !document.getElementById('restore-paper').disabled");
     await js("document.getElementById('restore-paper').click()");
-    await ready("window.inboxKept.candidates().some(entry=>entry.paper.id==='paper-1') && !window.inboxKept.entries('trash').some(entry=>entry.paper.id==='paper-1')");
+    await ready("window.inboxKept.ids('candidates','0000-0000').includes('paper-1') && !window.inboxKept.ids('trash').includes('paper-1')");
     await js("document.getElementById('array-candidates').click(),window.workspaceArray.openPaper('paper-0')");
     await ready("document.getElementById('paper-detail').dataset.paperId==='paper-0' && !document.getElementById('reject-paper').disabled");
     await js("document.getElementById('reject-paper').click()");
-    await ready("window.inboxKept.entries('trash').some(entry=>entry.paper.id==='paper-0')");
+    await ready("window.inboxKept.ids('trash').includes('paper-0')");
     await js("document.getElementById('array-trash').click(),window.workspaceArray.openPaper('paper-0')");
     await ready("!document.getElementById('clear-paper-metadata').disabled");
     await js("document.getElementById('clear-paper-metadata').click()");
@@ -1199,31 +1199,31 @@ $('s-run-overview-open').click();
       await js(`document.getElementById('array-candidates').click(),window.workspaceArray.openPaper('${id}')`);
       await ready(`document.getElementById('paper-detail').dataset.paperId==='${id}' && !document.getElementById('reject-paper').disabled`);
       await js("document.getElementById('reject-paper').click()");
-      await ready(`window.inboxKept.entries('trash').some(entry=>entry.paper.id==='${id}')`);
+      await ready(`window.inboxKept.ids('trash').includes('${id}')`);
     }
     await check(()=>{
       if(window.inboxKept.candidateJournals().some(journal=>journal.key==='0004-0000'))throw Error('Last Candidate Journal remained visible');
     });
-    await js("window.allfoldRefreshWorkspace()");
+    await js("window.uiWorkspace.refresh()");
     await js("document.getElementById('array-trash').click(),window.workspaceArray.openPaper('paper-9')");
     await ready("document.getElementById('paper-detail').dataset.paperId==='paper-9' && !document.getElementById('restore-paper').disabled");
     await js("document.getElementById('restore-paper').click()");
-    await ready("window.inboxKept.candidates().some(entry=>entry.paper.id==='paper-9')");
+    await ready("window.inboxKept.ids('candidates','0004-0000').includes('paper-9')");
     await check(()=>{
-      const journal=window.inboxKept.candidates().find(entry=>entry.paper.id==='paper-9').journal;
+      const journal=window.inboxKept.entry('paper-9').journal;
       if(journal.key!=='0004-0000' || journal.group!=='Group 0' || journal.logicalGroupName!=='Group 0')throw Error('Restore lost the saved Journal/Group projection');
       document.getElementById('array-candidates').click();window.workspaceArray.openPaper('paper-9');
       if(document.getElementById('array-journal-subject').textContent!=='Group 0')throw Error('ARRAY restored the wrong group label');
     });
     await ready("!document.getElementById('reject-paper').disabled");
     await js("document.getElementById('reject-paper').click()");
-    await ready("window.inboxKept.entries('trash').some(entry=>entry.paper.id==='paper-9')");
+    await ready("window.inboxKept.ids('trash').includes('paper-9')");
     await js("document.getElementById('array-trash').click(),window.workspaceArray.openPaper('paper-9')");
     await ready("!document.getElementById('clear-paper-metadata').disabled");
     await js("document.getElementById('clear-paper-metadata').click()");
-    await ready("!window.inboxKept.entries('trash').find(entry=>entry.paper.id==='paper-9').paper.metadata_present");
+    await ready("window.inboxKept.ids('trash').includes('paper-9') && window.inboxKept.entry('paper-9').paper.metadata_present===false");
     await check(()=>{
-      const journal=window.inboxKept.entries('trash').find(entry=>entry.paper.id==='paper-9').journal;
+      const journal=window.inboxKept.entry('paper-9').journal;
       if(journal.source_type!=='unmapped' || journal.issn!==null || journal.group!==null)throw Error('Cleared Paper retained its former Journal grouping');
     });
     if(apiRequests.some(route=>route.includes('/preprint-lookup/')))throw Error('Reader lifecycle called a retired query API');

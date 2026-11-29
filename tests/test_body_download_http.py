@@ -1,5 +1,5 @@
 """Identity-only public body actions over real host, files and SQLite."""
-from concurrent.futures import Future
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -17,9 +17,12 @@ from allfold.persistence.paper_repository import PaperRepository
 from allfold.web.app import create_app
 from electron_test_helpers import PendingBridge
 from library_application_helpers import create_paper, download_qualification
+from library_helpers import seed_body
 
 
-@pytest.mark.parametrize('mapping', ['unprepared', 'unassigned', 'ambiguous', 'client-close'])
+@pytest.mark.parametrize('mapping', [
+    'unprepared', 'unassigned', 'ambiguous', 'client-close', 'provider-revoked', 'provider-invalid',
+])
 def test_public_download_keeps_stable_cache_after_optional_refresh_without_prepare(tmp_path, mapping):
     import httpx
     from allfold.config import AccessService, JournalConfig
@@ -45,8 +48,33 @@ def test_public_download_keeps_stable_cache_after_optional_refresh_without_prepa
     compare_write_user_state(config, replace(saved.state, access_services=(first, second), journals=journals), saved.revision)
     bridge = PendingBridge()
     app = create_app(config, electron_bridge=bridge, diagnostics_root=tmp_path/'logs')
-    app.state.body_downloads.http_options = {'transport': httpx.MockTransport(lambda _: httpx.Response(404, json={})),
-        'resolver': lambda *_: ('93.184.216.34',)}
+    entered, respond, closing, close_client = (Event() for _ in range(4))
+    provider_requests = []
+    pdf_key = 'synthetic-wiley-key'
+
+    def handle(request):
+        if request.url.host == 'api.openalex.org':
+            provider_requests.append(request)
+            if mapping == 'provider-revoked':
+                entered.set()
+                assert respond.wait(4)
+        return httpx.Response(404, json={})
+
+    class DiscoveryTransport(httpx.MockTransport):
+        def close(self):
+            if mapping == 'provider-revoked':
+                closing.set()
+                assert close_client.wait(4)
+            super().close()
+
+    app.state.body_downloads.http_options = {
+        'transport': DiscoveryTransport(handle), 'resolver': lambda *_: ('93.184.216.34',),
+        'credentials': (('wiley_tdm', pdf_key),),
+    }
+    if mapping == 'provider-invalid':
+        key_file = config.with_suffix('.openalex-secrets.json')
+        key_file.write_text('malformed synthetic credential file')
+        key_file.chmod(0o600)
     if mapping == 'client-close':
         from contextlib import contextmanager
         original = app.state.workspace_tasks.factory.open_pdf_discovery
@@ -66,8 +94,39 @@ def test_public_download_keeps_stable_cache_after_optional_refresh_without_prepa
         started = client.post(f'/api/papers/{paper.id}/body/download', json=dict(csrf_token=state['csrf_token'],
             workspace_id=str(paper.workspace_id), qualification=download_qualification(projection)))
         assert started.status_code == 200, started.text
+        host = app.state.workspace_tasks
+        task = host.current()._reservations[paper.id]
+        if mapping == 'provider-revoked':
+            from allfold.integrations.openalex_credentials import write_credential
+            try:
+                assert entered.wait(2)
+                access = task.access_operation
+                assert access is not None
+                write_credential(config, action='replace', key='synthetic-openalex-key', revision='missing')
+                change = host.begin_change(providers=('openalex',))
+                assert change.targets == (access,)
+                with ThreadPoolExecutor(max_workers=1) as pool:
+                    drained = pool.submit(host.drain_change, change)
+                    try:
+                        assert access.cancel_event.wait(2) and not task.cancel_event.is_set()
+                        respond.set()
+                        assert closing.wait(2)
+                        assert not drained.done() and not task.future.done()
+                        assert host.current().busy(paper.id) and not bridge.calls
+                        assert host.settings_lock.acquire(timeout=1)
+                        host.settings_lock.release()
+                    finally:
+                        respond.set()
+                        close_client.set()
+                    drained.result(3)
+                host.publish_configuration(host.read_configuration())
+                host.finish_change(change)
+            finally:
+                respond.set()
+                close_client.set()
+                if host._change is not None:
+                    host.finish_change(host._change)
         assert bridge.dispatched.wait(2)
-        task = app.state.workspace_tasks.current()._reservations[paper.id]
         data = bridge.calls[-1][1]
         assert data['url'] == stable and 'service_id' not in data
         (workspace/data['output']['temporary']).write_bytes(b'%PDF-stable')
@@ -80,6 +139,12 @@ def test_public_download_keeps_stable_cache_after_optional_refresh_without_prepa
         assert (workspace/result.paper.body.relative_path).read_bytes() == b'%PDF-stable'
         if mapping == 'client-close':
             assert any(item['phase'] == 'discovery-client-cleanup' for item in task.registry.faults)
+        assert len(provider_requests) == (0 if mapping == 'provider-invalid' else 1)
+        assert all(pdf_key not in str(request.url) and pdf_key not in str(request.headers)
+            for request in provider_requests)
+        if mapping in {'provider-revoked', 'provider-invalid'}:
+            observations = app.state.paper_projection.single(paper.id, paper.workspace_id)['paper']['download']['source_observations']
+            assert any(item['pdf_reason'] == 'provider-unavailable' for item in observations)
 
 
 @pytest.mark.parametrize('oce_context', ['permitted', 'denied', 'unbound', 'unprepared', 'removed', 'ambiguous'])
@@ -214,7 +279,7 @@ def test_public_lww_empty_viewer_uses_only_its_captured_oce_capability(tmp_path,
                 assert data['service_id'] == service.id
             else:
                 assert 'service_id' not in data
-        assert task.service_id is None and task.access_operation is None and not task.authority.native_access().payload()
+        assert task.authority.service_id is None and task.access_operation is None and not task.authority.native_access().payload()
         saved = read_paper(workspace, paper.id)
         assert saved.metadata == paper.metadata and saved.collection_status == 'not_started'
         projection = client.get('/api/ui-next/workspace').json()
@@ -288,13 +353,38 @@ def test_public_access_barrier_preserves_reason_and_continues_to_later_source(tm
         assert projection['counts']['candidates']==0 and projection['counts']['downloaded']==1
 
 
-def test_public_download_reuses_exact_attempt_and_projects_durable_completion(tmp_path, monkeypatch):
+@pytest.mark.parametrize('source', ['P1', 'P5'], ids=['active-p1', 'queued-p5'])
+def test_public_download_reuses_exact_attempt_and_projects_durable_completion(tmp_path, monkeypatch, source):
+    import httpx
+    from allfold.integrations.openalex_credentials import write_credential
+    from allfold.pdf_facts import openalex_discovery_facts
+    from settings_api_helpers import form
+
+    p1 = source == 'P1'
+    body_url = ('https://link.springer.com/content/pdf/10.5555%2Fdecision.pdf' if p1
+        else 'https://repository.example.org/stable.pdf')
     fact = PdfDiscoveryFacts(source='document', capability='document-pdf', status='complete',
         observed_at=datetime.now(timezone.utc), target_doi='10.5555/decision',
-        landing_url='https://link.springer.com/article/10.5555/decision', platform='springer')
-    config, workspace, paper = create_paper(tmp_path, discovery_facts=(fact,))
+        landing_url='https://link.springer.com/article/10.5555/decision' if p1 else None,
+        platform='springer' if p1 else None)
+    facts = (fact,) if p1 else (fact, openalex_discovery_facts({'doi': '10.5555/decision',
+        'best_oa_location': {'pdf_url': 'https://publisher.example.org/old.pdf?token=old'},
+        'locations': [{'pdf_url': body_url}]}, datetime.now(timezone.utc)))
+    config, workspace, paper = create_paper(tmp_path, discovery_facts=facts)
+    old_key, new_key = 'synthetic-original-openalex', 'synthetic-replacement-openalex'
+    if not p1:
+        write_credential(config, action='replace', key=old_key, revision='missing')
     bridge = PendingBridge()
     app = create_app(config, electron_bridge=bridge, diagnostics_root=tmp_path/'logs')
+    http_requests = []
+
+    def handle(request):
+        http_requests.append(request.url.host)
+        return httpx.Response(404, json={})
+
+    app.state.body_downloads.http_options = {
+        'transport': httpx.MockTransport(handle), 'resolver': lambda *_: ('93.184.216.34',),
+    }
     now = [time.monotonic()]
     clock = SimpleNamespace(monotonic=lambda: now[0], time=time.time)
     for module in (body_downloads, collection_runtime, dynamic_dispatch):
@@ -322,11 +412,22 @@ def test_public_download_reuses_exact_attempt_and_projects_durable_completion(tm
             started = client.post(endpoint, json=body)
             assert started.status_code == 200, started.text
             task = started.json()['paper']['download']
+            reservation = registry._reservations[paper.id]
             duplicate = client.post(endpoint, json=body).json()['paper']['download']
             assert (duplicate['task_id'], duplicate['attempt']) == (task['task_id'], task['attempt'])
             assert task['deadline_ms'] is duplicate['deadline_ms'] is None
-            assert bridge.calls == [] and task['qualification'] is None
+            assert bridge.calls == http_requests == [] and task['qualification'] is None
+            if not p1:
+                assert reservation.inputs.credential('openalex') == old_key
+                settings = client.get('/api/ui-next/settings').json()
+                changed = client.post('/settings/save', data=form(settings) | {
+                    'openalex_key_action': 'replace', 'openalex_api_key': new_key,
+                }).json()
+                assert changed['saved'], changed.get('message')
+                assert app.state.workspace_tasks.capture_inputs().credential('openalex') == new_key
+                assert registry._reservations[paper.id] is reservation and not reservation.cancel_event.is_set()
             now[0] += 601
+            assert reservation.deadline is None and not reservation.future.done()
         finally:
             release.set()
         assert bridge.dispatched.wait(2)
@@ -339,26 +440,28 @@ def test_public_download_reuses_exact_attempt_and_projects_durable_completion(tm
         assert bridge.calls[0][0] == 'stream_paper_body'
         data = bridge.calls[0][1]
         assert data['deadline_ms'] == pytest.approx(current['deadline_ms'], abs=2000)
-        assert data['url'] == 'https://link.springer.com/content/pdf/10.5555%2Fdecision.pdf'
+        assert data['url'] == body_url
         bridge.progress({'received_bytes':4, 'total_bytes':0, 'url':'private-secret'})
         current = client.get('/api/ui-next/workspace').json()['papers'][0]
         assert current['download']['received_bytes'] == 4 and current['download']['total_bytes'] is None
         assert 'private-secret' not in str(current)
-        change=app.state.workspace_tasks.begin_change(providers=('openalex',))
-        assert change.targets==(), 'Unused OpenAlex credentials must not revoke an active P1 stream'
-        app.state.workspace_tasks.drain_change(change)
-        app.state.workspace_tasks.finish_change(change)
+        if p1:
+            change=app.state.workspace_tasks.begin_change(providers=('openalex',))
+            assert change.targets==(), 'Unused OpenAlex credentials must not revoke an active P1 stream'
+            app.state.workspace_tasks.drain_change(change)
+            app.state.workspace_tasks.finish_change(change)
+        else:
+            assert 'api.openalex.org' not in http_requests
+            assert any(item['pdf_stage'] == 'P5' and item['pdf_reason'] == 'provider-unavailable'
+                for item in current['download']['source_observations'])
         output = data['output']
         (Path(data['workspace_root'])/output['temporary']).write_bytes(b'body')
         bridge.future.set_result(dict(kind='pdf',outcome='stream_complete',pdf_type=True,transfer_complete=True,
             size_bytes=4,output_file=output['file'],final_url=data['url']))
-        host = app.state.workspace_tasks.current()
-        reservation = host._reservations.get(paper.id)
-        if reservation:
-            assert reservation.future.result(3).status == 'completed'
+        assert reservation.future.result(3).status == 'completed'
         final = client.get('/api/ui-next/workspace').json()
         saved = final['papers'][0]
-        assert saved['body_present'] and saved['download']['pdf_source'] == 'P1'
+        assert saved['body_present'] and saved['download']['pdf_source'] == source
         assert saved['download']['fallback_used'] is False
         assert not saved['download']['active'] and not saved['download']['available']
         assert 'output_file' not in str(saved) and str(workspace) not in str(saved)
@@ -464,11 +567,10 @@ def test_terminal_storage_failure_is_idle_and_explicit_download_recovers_exact_a
 
 
 def test_existing_identity_only_trash_body_precedes_all_download_eligibility(tmp_path, monkeypatch):
-    from allfold.persistence.paper_repository import BodyReference
     from electron_test_helpers import OfflineBridge
     config,workspace,paper=create_paper(tmp_path)
     with PaperRepository.open(workspace) as repository:
-        paper=repository.complete_body(paper.token,BodyReference(relative_path='Documents/retained.pdf'))
+        paper=seed_body(repository, paper.token, 'Documents/retained.pdf')
         paper=repository.exclude(paper.token)
         paper=repository.clear_metadata(paper.token)
     app=create_app(config,electron_bridge=OfflineBridge(),diagnostics_root=tmp_path/'logs')
@@ -483,6 +585,43 @@ def test_existing_identity_only_trash_body_precedes_all_download_eligibility(tmp
         assert response.status_code==200,response.text
         assert seen==[(paper,'open',workspace)]
         assert response.json()['paper']['status']=='trash' and not app.state.workspace_tasks.active
+
+
+def test_public_download_refuses_preprint_before_reserving_or_reading_sources(tmp_path):
+    import httpx
+    from allfold.models import ExternalIds
+    from allfold.persistence.library_models import PaperMetadata
+    from library_helpers import seed_paper
+    from test_web_app import write_valid_config
+
+    config, workspace = write_valid_config(tmp_path)
+    workspace.mkdir()
+    with PaperRepository.create(workspace) as repository:
+        paper = seed_paper(repository, direct_ids=ExternalIds(doi='10.5555/preprint'),
+            metadata=PaperMetadata(title='Saved preprint', publication_type='preprint'))
+        before = repository.snapshot(paper_id=paper.id)
+    bridge = PendingBridge()
+    app = create_app(config, electron_bridge=bridge, diagnostics_root=tmp_path / 'logs')
+    requests = []
+
+    def respond(request):
+        requests.append(request.url)
+        return httpx.Response(404)
+
+    app.state.body_downloads.http_options = {
+        'transport': httpx.MockTransport(respond), 'resolver': lambda *_: ('93.184.216.34',),
+    }
+    with TestClient(app, base_url='http://localhost') as client:
+        snapshot = client.get('/api/ui-next/workspace').json()
+        download = snapshot['papers'][0]['download']
+        assert download['unavailable_reason'] == 'unsupported-content-type' and download['qualification'] is None
+        response = client.post(f'/api/papers/{paper.id}/body/download', json=dict(
+            csrf_token=snapshot['csrf_token'], workspace_id=snapshot['workspace_id'],
+            qualification=dict(body_downloads.body_generations(paper), attempt=0)))
+        assert response.status_code == 409 and not app.state.workspace_tasks.active
+        assert not bridge.calls and not requests
+        with PaperRepository.open(workspace, read_only=True) as repository:
+            assert repository.snapshot(paper_id=paper.id) == before
 
 
 def test_reject_restore_does_not_renew_a_late_download_click(tmp_path):
@@ -547,25 +686,58 @@ def test_replaced_download_facts_keep_original_resource_occupancy_without_inheri
         assert not projected()['occupancy']['download']
 
 
-def test_public_missing_input_api_is_lazy_and_its_answer_drives_first_session_body_request(tmp_path):
+@pytest.mark.parametrize('cancel_while_reading', [False, True])
+def test_public_missing_input_api_shares_the_original_download_lifetime(tmp_path, cancel_while_reading):
     import httpx
     config,workspace,paper=create_paper(tmp_path)
     api_requests=[]
+    entered, respond, closing, close_client = (Event() for _ in range(4))
+
     def api(request):
         api_requests.append(str(request.url))
         assert str(request.url)=='https://doi.org/api/handles/10.5555/decision'
+        if cancel_while_reading:
+            entered.set()
+            assert respond.wait(4)
         return httpx.Response(200,json={'values':[{'type':'URL','data':{'value':'https://link.springer.com/article/10.5555/Decision'}}]})
+
+    class DiscoveryTransport(httpx.MockTransport):
+        def close(self):
+            if cancel_while_reading:
+                closing.set()
+                assert close_client.wait(4)
+            super().close()
+
     bridge=PendingBridge()
     app=create_app(config,electron_bridge=bridge,diagnostics_root=tmp_path/'logs')
-    app.state.body_downloads.http_options={'transport':httpx.MockTransport(api),'resolver':lambda *_:('93.184.216.34',)}
+    app.state.body_downloads.http_options={'transport':DiscoveryTransport(api),'resolver':lambda *_:('93.184.216.34',)}
     with TestClient(app,base_url='http://localhost') as client:
         snapshot=client.get('/api/ui-next/workspace').json()
         item=snapshot['papers'][0]
-        response=client.post(f'/api/papers/{paper.id}/body/download',json=dict(csrf_token=snapshot['csrf_token'],
-            workspace_id=snapshot['workspace_id'],qualification=download_qualification(item['download'])))
+        request = dict(csrf_token=snapshot['csrf_token'], workspace_id=snapshot['workspace_id'])
+        response=client.post(f'/api/papers/{paper.id}/body/download',
+            json=request | dict(qualification=download_qualification(item['download'])))
         assert response.status_code==200,response.text
-        assert bridge.dispatched.wait(2)
         task=app.state.workspace_tasks.current()._reservations[paper.id]
+        if cancel_while_reading:
+            try:
+                assert entered.wait(2)
+                cancel = client.post(f'/api/papers/{paper.id}/body/cancel',
+                    json=request | dict(task_id=task.task_id, attempt=task.download_token.attempt))
+                assert cancel.status_code == 200
+                respond.set()
+                assert closing.wait(2)
+                assert task.registry.busy(paper.id) and not task.future.done() and not task.future.cancel()
+                assert not bridge.calls
+            finally:
+                respond.set()
+                close_client.set()
+            assert task.future.result(3).status == 'cancelled'
+            final = client.get('/api/ui-next/workspace').json()['papers'][0]
+            assert not (final['occupancy']['download'] or final['download']['active'] or final['body_present'])
+            assert final['download']['status'] == 'cancelled'
+            return
+        assert bridge.dispatched.wait(2)
         data=bridge.calls[-1][1]
         assert api_requests==['https://doi.org/api/handles/10.5555/decision']
         assert len(bridge.calls)==1 and bridge.calls[0][0]=='stream_paper_body'

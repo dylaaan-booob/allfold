@@ -33,7 +33,7 @@ the same complete saved closure.
 | None | Create only with valid title and reliable direct identity; repository supplies UUID |
 | Full metadata, unexcluded | Reuse UUID and preserve saved fields; retain new verified direct aliases; first collection only when `not_started` |
 | Excluded, including identity-only | Keep excluded and stop avoidable subsequent work |
-| Cleared metadata, unexcluded | Only an actual Run hit may call `rebuild_from_run`, reusing UUID and body association |
+| Cleared metadata, unexcluded | A verified Run hit may rebuild through `admit_collection` with the original token and rebuild eligibility, reusing UUID and body association |
 
 Early filtering avoids unnecessary helper requests. Final short transactions
 repeat the classification and identity-conflict checks. Ordinary repeat hits do
@@ -64,8 +64,9 @@ Automatic results use the Workspace UUID and Paper generations captured when
 processing began. Reject, restore, clear and rebuild revoke older operation
 eligibility. Manual abstract editing has an independent generation: old abstract
 candidates become ineligible while valid date/source increments may still merge.
-HTTP response order uses a separate persisted library revision, never `WriteToken`
-as a complete UI revision. See [library](paper-library.md) and [safety](safety.md).
+The UI orders a Paper's projections by its durable `revision` and live
+`observation`. WriteToken continues to qualify writes. See the
+[Paper HTTP contract](http.md#workspace-paper-reads) and [safety](safety.md).
 
 The internal Document task uses the saved primary DOI or an explicit upstream
 `confirmed_article_url` supplied by its owning task for DOI-free work. An arbitrary
@@ -88,8 +89,8 @@ complete PDF lookup. Clearing metadata removes the entire discovery payload whil
 keeping identities and any independent body association. See the
 [adopted discovery rules](pdf-source-discovery.md).
 
-The read-only discovery task captures the saved Paper's complete immutable
-direct-identity closure into `PdfTarget.direct_identities` and rechecks it before
+Public Download captures the saved Paper's complete immutable direct-identity
+closure into `PdfTarget.direct_identities` and rechecks its qualification before
 execution. A DOI-free exact Work cache can supply P5 without an article page or
 new lookup; related/unbound Work facts cannot. The explicit primary DOI still
 controls new exact queries and DOI-qualified facts; an alias does not replace it.

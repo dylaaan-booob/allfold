@@ -59,6 +59,7 @@ Cover's origin cooldown uses the parent deadline and cancellation signal. After
 cooldown, Main rechecks both before sending the request. The request and its
 response read have up to 20 seconds from dispatch, capped by the remaining parent
 deadline. Retries and recovery continue under the original parent deadline.
+See [task budgets](collection-runtime.md#queueing-and-execution-deadlines).
 
 Ordinary body streams can use a qualified native Page in the same Session as
 their partition context. The Page can have a valid context while the HTTP

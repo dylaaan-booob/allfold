@@ -52,9 +52,8 @@ the necessary post-download checks. Once confirmed, elapsed time during cleanup
 cannot change the result to a timeout. Cleanup still settles before returning,
 and actual cleanup errors retain their existing handling.
 
-WoS now registers its attempt with the [shared Session download router](browser-session.md)
-before the action; it does not install or remove a per-export native Session
-listener. The original item receives the already-issued staging path inside the
+WoS registers its attempt with the [shared Session download router](browser-session.md)
+before the action. The original item receives the already-issued staging path inside the
 synchronous event callback. Native source/frame and initiator facts precede WoS's
 business URL-chain validation. A missing frame or ambiguous source is refused,
 and a dispatched attempt without an item makes that physical source unsafe for

@@ -1,9 +1,13 @@
 'use strict';
 
 // Serialize only fixture state; evaluating this observer never starts an operation.
-function rendererDiagnostics(expectedPaperId=null) {
+function rendererDiagnostics() {
   const element=id=>document.getElementById(id);
-  const candidates=window.inboxKept?.candidates?.().map(entry=>entry.paper.id) || [];
+  const bridge=window.inboxKept;
+  const paperIds=bridge?{
+    candidates:bridge.candidateJournals().flatMap(journal=>bridge.ids('candidates',journal.key)),
+    downloaded:bridge.ids('downloaded'),trash:bridge.ids('trash'),
+  }:null;
   const dialog=id=>{
     const node=element(id);
     return node?{open:node.open,hidden:node.hidden,visibility:getComputedStyle(node).visibility}:null;
@@ -13,12 +17,12 @@ function rendererDiagnostics(expectedPaperId=null) {
     layout:element('selected-view')?.dataset.workspaceLayout,
     documentFocused:document.hasFocus(),activeElement:document.activeElement?.id,
     workspaceReady:window.uiWorkspace?.ready(),
-    workspaceBusy:window.inboxKept?.busy(),workspaceAvailable:window.inboxKept?.available(),
-    navigationBusy:window.workspaceArray?.navigationBusy(),workflowBusy:window.workspaceArray?.workflowBusy(),
+    workspaceBusy:bridge?.busy(),workspaceAvailable:bridge?.available(),
+    navigationDisabled:Object.fromEntries(['workspace','workflows','journals','settings'].map(page=>[page,element(page+'-open')?.disabled])),
+    runAvailable:window.inboxRun?.available(),
     runActive:window.uiRun?.active(),runDialog:dialog('run-view'),
     runCancelDisabled:element('run-cancel')?.disabled,
-    candidateIds:candidates,expectedPaperId,
-    targetPaperLoaded:expectedPaperId===null?null:candidates.includes(expectedPaperId),
+    paperIds,
     readerPaperId:element('paper-detail')?.dataset.paperId,
     browserVisible:window.allfoldWorkbench?.visible(),
     nativeBody:element('browser-body')?.getBoundingClientRect().toJSON(),
@@ -26,10 +30,10 @@ function rendererDiagnostics(expectedPaperId=null) {
   };
 }
 
-async function fixtureDiagnostics(win,browser,{expectedPaperId=null,workspaceReads,requests}) {
+async function fixtureDiagnostics(win,browser,{workspaceReads,requests}) {
   let renderer;
   try {
-    renderer=await win.webContents.executeJavaScript(`(${rendererDiagnostics.toString()})(${JSON.stringify(expectedPaperId)})`);
+    renderer=await win.webContents.executeJavaScript(`(${rendererDiagnostics.toString()})()`);
   }catch(error){renderer={unavailable:error.message};}
   const presentation=browser?.presentation;
   return {

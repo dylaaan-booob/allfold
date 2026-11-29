@@ -98,7 +98,8 @@ across parallel producers and locators. PubMed uses 0.35-second anonymous or
 OpenAlex basic first-page access reports incomplete coverage if further cursor
 paging needs a key.
 
-Discovery, necessary collection queries and standalone OpenAlex reads use one request policy.
+Run discovery, necessary collection queries and Download's exact OpenAlex lookup
+use one request policy.
 Safe reads include PubMed's existing read-only form POST. Connect, read and
 write timeouts, ordinary connect/read/write transport failures, and HTTP
 429/500/502/503/504 are eligible for up to three regular attempts. TLS,
@@ -110,9 +111,9 @@ caller's authority.
 
 The Python application process owns in-memory cooldowns across its Provider
 clients. The actual request origin and authentication context determine scope.
-bioRxiv and medRxiv share their API origin. Discovery/necessary queries and standalone
-OpenAlex share a cooldown when they use the same origin and credential. The
-scope of a redirect uses the headers HTTPX prepared for that hop. HTTP 429
+bioRxiv and medRxiv share their API origin. OpenAlex requests share a cooldown
+when they use the same origin and credential. A redirect's scope uses the
+headers HTTPX prepared for that hop. HTTP 429
 and transient server statuses with a valid Retry-After extend only their scope.
 Retry-After accepts delta-seconds and HTTP dates. The deadline can only move
 later while active, even if the sender has exhausted its attempts. Responses
@@ -249,9 +250,9 @@ by Workflows and Settings. Login,
 Cover, saved Settings, the Browser Service directory and History use their own
 snapshots. A closed History dialog may defer reads until reopening. Cover
 details can be read by known Journal key at `/settings/covers/{key}/detail`.
-One Workspace owner coordinates the first full read, structural changes,
-Workspace Switch or Reset, and reconnect or overflow recovery. The first Run
-that explicitly creates a library triggers a full read to establish its UUID.
+One Workspace owner coordinates the first full read, explicit Sync, structural
+changes, Workspace Switch or Reset, and reconnect or overflow recovery. The
+first Run that creates a library triggers a full read to establish its UUID.
 Ordinary Run completion and healthy focus only confirm pending Paper work.
 
 ## Workspace Paper reads
@@ -274,11 +275,24 @@ It does not create a library or Registry, accept disk edits or plan or repair wo
 The same Paper projection appears in full, batch and command responses. Its
 `journal_key` uses the existing unique saved ISSN match. Its `revision` orders
 persistent changes for one Paper. `admission` exposes Workspace admission and
-native connection for the relevant controls. `observation` orders captures of live
-state even when the SQLite revision is unchanged. Library `revision` describes
-the whole durable snapshot and supports absence checks. A command's HTTP
+native connection for the relevant controls. The store accepts a newer projection
+for that ID when neither its Paper `revision` nor `observation` regresses.
+If their order conflicts, it queues a fresh read for that ID. Library `revision`
+and `observation` mark the scope of explicit missing confirmations and the
+latest complete snapshot. An older snapshot cannot remove a Paper received from
+a later read. Updates for different IDs are accepted independently.
+The store also checks the Workspace UUID, and the requester fences responses by
+the active connection generation and Workspace context. A command's HTTP
 outcome can succeed even when its accompanying projection cannot be read or
 is already obsolete. Field editing keeps its own compare-and-write digest.
+
+`GET /api/papers/{paper_uuid}/fields` reads Abstract, Authors and Date through
+the read-only Paper projection. It returns the Workspace UUID, the read's
+`snapshot_revision` and the field digest as `revision`. Abstract Input
+(`POST /api/papers/{paper_uuid}/abstract/input`) and selected fields Reset
+(`POST /api/papers/{paper_uuid}/fields/reset`) use that digest with Workspace
+identity and CSRF. Successful writes return `saved: true`, with the projected
+fields and Paper when available or `refresh_error` when the follow-up read fails.
 
 The `paper` domain carries the changed UUID as `resource`. The
 `paper-availability` domain asks the renderer to recheck applicable Paper
@@ -353,8 +367,9 @@ own their resources and cancellation signals.
 `POST /api/papers/{paper_uuid}/collection/retry` retains CSRF and exact
 Workspace/Paper/attempt association. Its request carries `workspace_id`, `attempt`
 and a token containing only `metadata_generation` and `operation_generation`,
-alongside CSRF. The response is `{workspace_id, revision, paper}`; its projection
-revision is not Retry authority. Qualification and pending-only retry are owned by
+alongside CSRF. An accepted command returns `outcome: "accepted"` and the current
+Paper envelope when available. A follow-up read failure returns the accepted
+outcome with `refresh_error`. Qualification and pending-only retry are owned by
 [Workspace runtime](collection-runtime.md#explicit-retry).
 There is no public collection-start or batch-retry route.
 
@@ -375,8 +390,7 @@ checks current access and the pending branch plan.
 
 The application matches live observations to the accepted Workspace, physical
 library and original attempt. Reading a later-appearing library leaves its
-records intact and creates no registry. The library revision orders saved data;
-same-revision live changes use response ordering. Exclusion persists
+records intact and creates no registry. Exclusion persists
 before precise cancellation; Restore cannot revive old work.
 Workspace switching and confirmed Workspace Reset stop and drain the old
 lifecycle before save/deletion, then bind only the actually saved path. Invalid
@@ -407,9 +421,9 @@ In the Paper response, `download.attempt` and the generation fields in
 Download without a local body has a null qualification. `download.status`
 reports the saved or known ended result. `download.active`, `cleaning_up`
 and byte progress report only the matching live owner.
-Progress itself does not create an entire-library revision or expose output
-proof. Workspace epoch, record revision, response order and progress sequence
-prevent late snapshots from restoring a spinner or body association.
+Progress changes advance live observations without writing SQLite or exposing
+output proof. The attempt binding and [Paper ordering](#workspace-paper-reads)
+prevent late projections from restoring a spinner or body association.
 
 Reusable PDF requests begin in the selected Chromium Session through authenticated
 `stream_paper_body`. Python HTTPX never probes that PDF first; bounded API/JSON/

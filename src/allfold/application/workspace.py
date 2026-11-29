@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime
 from enum import Enum
 from pathlib import Path
 from uuid import UUID
@@ -73,19 +72,6 @@ class WorkspacePaper:
         raise AttributeError(name)
 
 
-class WorkspaceSectionKind(str, Enum):
-    GROUP = 'group'
-    UNGROUPED = 'ungrouped'
-    UNMAPPED = 'unmapped'
-
-
-@dataclass(frozen=True)
-class WorkspaceSection:
-    kind: WorkspaceSectionKind
-    label: str
-    papers: tuple[WorkspacePaper, ...]
-
-
 @dataclass(frozen=True)
 class WorkspaceIssue:
     path: Path
@@ -100,37 +86,6 @@ class WorkspaceSnapshot:
     workspace_id: UUID | None = None
     revision: int = 0
     initialized: bool = False
-
-    def sections_for(self, status):
-        groups = dict.fromkeys(journal.group for journal in self.journals if journal.group is not None)
-        keys = (*((WorkspaceSectionKind.GROUP, group) for group in groups),
-                (WorkspaceSectionKind.UNGROUPED, 'Ungrouped'), (WorkspaceSectionKind.UNMAPPED, 'Unmapped journals'))
-        buckets = {}
-        for paper in self.papers:
-            if paper.status != status:
-                continue
-            journal = journal_for_paper(paper, self.journals)
-            key = ((WorkspaceSectionKind.UNMAPPED, 'Unmapped journals') if journal is None else
-                   (WorkspaceSectionKind.GROUP, journal.group) if journal.group is not None else
-                   (WorkspaceSectionKind.UNGROUPED, 'Ungrouped'))
-            buckets.setdefault(key, []).append(paper)
-        return tuple(WorkspaceSection(kind, label, tuple(buckets[kind, label]))
-                     for kind, label in keys if (kind, label) in buckets)
-
-    def papers_for(self, status):
-        return tuple(paper for section in self.sections_for(status) for paper in section.papers)
-
-    @property
-    def inbox(self):
-        return self.papers_for(PaperStatus.CANDIDATE)
-
-    @property
-    def downloaded(self):
-        return self.papers_for(PaperStatus.DOWNLOADED)
-
-    @property
-    def trash(self):
-        return self.papers_for(PaperStatus.TRASH)
 
 
 def journals_for_paper(paper, journals: Sequence[JournalConfig]):

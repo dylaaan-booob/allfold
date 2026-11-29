@@ -1,5 +1,6 @@
 """Run retrieval never retains write exclusion or resurrects a reset Workspace."""
 from threading import Event
+from uuid import uuid4
 
 import pytest
 
@@ -9,6 +10,7 @@ from allfold.config import JournalConfig, render_settings_list_text
 from allfold.models import CanonicalMetadata, CanonicalPaper, ExternalIds
 from allfold.persistence.paper_repository import PaperRepository, PaperMetadata
 from allfold.persistence.safe_write import ContentChangedError, workspace_operation_lock
+from library_helpers import seed_paper
 
 
 @pytest.fixture
@@ -81,8 +83,10 @@ def _commit_process(snapshot, started, release, result):
             started.set()
             assert release.wait(5)
             with PaperRepository.open(snapshot.config.output_dir, expected_workspace_id=snapshot.workspace_id) as repository:
-                saved = repository.create_or_match(snapshot.workspace_id,
+                saved = repository.admit_collection(snapshot.workspace_id, lifecycle_id=uuid4(), branches=(),
                     direct_ids=paper().external_ids, metadata=PaperMetadata(title='Causal inference'))
+                if saved.admitted:
+                    repository.finish_collection(saved.token)
                 result.put((int(saved.created), int(not saved.created), False))
     except Exception as error:
         result.put(str(error))
@@ -179,7 +183,7 @@ def test_run_snapshot_keeps_captured_inputs_after_unrelated_edits(configuration,
             configuration.write_text(text)
         with commit_run_workspace(snapshot) as lock:
             with PaperRepository.open(lock.path, expected_workspace_id=snapshot.workspace_id) as repository:
-                repository.create_or_match(snapshot.workspace_id, direct_ids=paper().external_ids,
+                seed_paper(repository, direct_ids=paper().external_ids,
                     metadata=PaperMetadata(title='Original result'))
         assert snapshot.config is original
         with PaperRepository.open(original.output_dir) as repository:
@@ -213,7 +217,7 @@ def test_run_snapshot_retains_consumed_inputs_and_can_commit_after_save(configur
             configuration.write_text(text)
         with commit_run_workspace(snapshot) as lock:
             with PaperRepository.open(lock.path, expected_workspace_id=snapshot.workspace_id) as repository:
-                repository.create_or_match(snapshot.workspace_id, direct_ids=paper().external_ids,
+                seed_paper(repository, direct_ids=paper().external_ids,
                                           metadata=PaperMetadata(title='Captured inputs'))
         new = load_config(configuration)
         field = {'keyword': 'keyword_expression', 'date': 'date_spec', 'source_order': 'enabled_providers',

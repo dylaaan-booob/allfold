@@ -130,7 +130,7 @@ const paperTitle=$('view-paper-title'),paperMetadata=$('paper-metadata-details')
 const decisionButtons=[$('reject-paper'),$('restore-paper'),$('clear-paper-metadata')];
 const decisionHost=decisionButtons[0].parentElement;
 let decisionPending=false, explicitSync;
-const paperTools={paperId:null,fields:null,loading:false,error:'',generation:0,pending:false,focus:null,kind:null,diagnosticGeneration:0,needsReload:false,resetRevision:null,inputTarget:null};
+const paperTools={paperId:null,fields:null,loading:false,error:'',generation:0,pending:false,focus:null,needsReload:false,resetRevision:null,inputTarget:null};
 const paperToolsBusy=()=>paperTools.pending || $('paper-tools-dialog').open;
 const reviewPaperIds = () => readerContext
   ? memberIds(readerContext.status,readerContext.filter) : selectedJournal()?.members.candidates || [];
@@ -151,8 +151,7 @@ function refreshInboxControls() {
   const showArchiveDebug=inboxActive() && document.documentElement.classList.contains('developer-mode');
   $('archive-debug').hidden=!showArchiveDebug;
   document.documentElement.classList.toggle('archive-debug-active',showArchiveDebug);
-  archiveDebug.setContext(debugView,showArchiveDebug,state.ready && !busy && !previewOpen && !settingsBusy &&
-    !window.workspaceArray?.workflowBusy() && !$('run-view').open &&
+  archiveDebug.setContext(debugView,showArchiveDebug,state.ready && !busy && !previewOpen && !settingsBusy && !$('run-view').open &&
     (debugView!=='journal' || (inspection.target && inspection.time===inspection.duration)));
   renderPaperTools();
 }
@@ -1430,16 +1429,12 @@ window.businessState.onChange('workspace-structure',({reason})=>{
   }
   renderPaperTools(true);
 });
-function openPaperDialog(kind) {
+function openAbstractInput() {
   const paper=currentPaper();
-  if(!paper || $('paper-dev-tools').hidden || paperToolsBusy())return;
-  if(kind==='input' && $('paper-abstract-input').disabled)return;
-  paperTools.kind=kind;paperTools.focus=document.activeElement;
+  if(!paper || $('paper-dev-tools').hidden || paperToolsBusy() || $('paper-abstract-input').disabled)return;
+  paperTools.focus=document.activeElement;
   paperTools.inputTarget={id:paper.id,workspace_id:paper.workspace_id,revision:paperTools.fields?.revision};
-  $('paper-tools-title').textContent='Input Abstract';
   $('paper-tools-paper').textContent=paper.title;
-  $('paper-input-label').hidden=false;$('paper-dialog-save').hidden=false;
-  $('paper-dialog-cancel').textContent='Cancel';
   $('paper-dialog-error').textContent='';$('paper-input-text').value='';$('paper-dialog-save').disabled=true;
   $('paper-tools-dialog').showModal();renderReadingControls();$('paper-input-text').focus();
 }
@@ -1486,13 +1481,13 @@ $('paper-dev-tools').addEventListener('change',()=>{
   renderPaperTools();
 });
 $('paper-reset-fields').addEventListener('click',()=>void submitPaperEdit('reset'));
-$('paper-abstract-input').addEventListener('click',()=>openPaperDialog('input'));
+$('paper-abstract-input').addEventListener('click',openAbstractInput);
 $('paper-input-text').addEventListener('input',updatePaperSave);
 $('paper-dialog-save').addEventListener('click',()=>void submitPaperEdit('input'));
 $('paper-dialog-cancel').addEventListener('click',()=>{if(!paperTools.pending)$('paper-tools-dialog').close();});
 $('paper-tools-dialog').addEventListener('cancel',event=>{if(paperTools.pending)event.preventDefault();});
 $('paper-tools-dialog').addEventListener('close',()=>{
-  paperTools.kind=null;paperTools.inputTarget=null;
+  paperTools.inputTarget=null;
   if(!paperTools.pending)renderPaperTools(true);
   renderReadingControls();
   if(!paperTools.pending && paperTools.focus?.isConnected)paperTools.focus.focus();
@@ -1993,7 +1988,7 @@ window.addEventListener('business-workspace-context',()=>{
   $('paper-doi').removeAttribute('href');delete $('paper-detail').dataset.paperId;
   $('paper-metadata-summary').textContent='Infos';
   Object.assign(paperTools,{paperId:null,fields:null,loading:false,error:'',needsReload:false,resetRevision:null,inputTarget:null,
-    generation:paperTools.generation+1,diagnosticGeneration:paperTools.diagnosticGeneration+1});
+    generation:paperTools.generation+1});
   catalog.clear();paperLocations.clear();paperRows.clear();
   flatMemberIds.downloaded=flatMemberIds.trash=null;
   for(const status of Object.keys(memberJournals)){memberJournals[status].clear();memberCounts[status]=0;}
@@ -2054,7 +2049,6 @@ function closeArrayReader(snapshot=false) {
   }
   return true;
 }
-window.allfoldRefreshWorkspace=refreshWorkspace;
 window.inboxKept={
   available:()=>state.ready && !decisionPending && !paperToolsBusy() && !$('run-view').open &&
     (['selected','empty'].includes(state.view) || (state.view==='journal' && inspection.time===inspection.duration && inspection.target)),
@@ -2063,8 +2057,6 @@ window.inboxKept={
   ids:memberIds,
   entry:paperEntry,
   candidateJournals:()=>sortedJournals('candidates'),
-  entries:status=>[...visibleEntries(status)],
-  candidates:()=>[...visibleEntries('candidates')],
   setLayout(layout) {
     if(!['archive','array'].includes(layout) || (layout==='archive' && window.allfoldUIPreferences.archiveDisabled()) || !this.available())return false;
     leaveInboxReview();
@@ -2103,21 +2095,10 @@ window.inboxKept={
     renderPaper();wake();return true;
   },
   closeReader:closeArrayReader,
-  openArchivePaper(id) {
-    if(window.allfoldUIPreferences.archiveDisabled())return window.workspaceArray?.openPaper(id) || false;
-    if(!inboxActive())return false;
-    const location=paperLocations.get(id);
-    if(location?.status!=='candidates')return false;
-    const group=shelves.findIndex(group=>group.journals.includes(location.journal));
-    if(group<0)return false;
-    const journal=shelves[group].journals.indexOf(location.journal);
-    selectJournal(group,journal);openView(id);return true;
-  },
-
 };
 new ResizeObserver(()=>{if(readerContext && arrayActive()) fillAbstractPlaceholder();}).observe($('kept-reader'));
 window.inboxRun={
-  available:()=>state.ready && !decisionPending && !paperToolsBusy() && !window.workspaceArray?.workflowBusy() && !window.uiRun?.active() &&
+  available:()=>state.ready && !decisionPending && !paperToolsBusy() && !window.uiRun?.active() &&
     (inspection.time===0 || inspection.time===inspection.duration),
   selection:()=>({issn:selectedJournal()?.key,scroll:lists.get(selectedJournal()?.key)?.scrollTop || 0}),
   prepare:()=>paperUpdates.drain(),
@@ -2154,7 +2135,7 @@ window.uiWorkspace={
 };
 window.addEventListener('pagehide',event=>{if(!event.persisted)paragraphLayout?.destroy();});
 window.workspaceNavigation.register('workspace',{
-  canNavigate:()=>!navigationBusy() && !window.workspaceArray?.navigationBusy?.(),
+  canNavigate:()=>!navigationBusy(),
   canEnter:()=>state.ready,
   leave:()=>{
     window.workspaceArray?.leave();

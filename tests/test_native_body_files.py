@@ -6,12 +6,13 @@ from allfold.models import ExternalIds
 from allfold.persistence.paper_repository import PaperRepository, PaperMetadata
 from allfold.persistence.body_files import ManagedBodyFiles, identity
 from allfold.persistence.library_database import UnsafeLibraryPath
+from library_helpers import seed_paper
 
 
 def test_native_absent_leaf_is_adopted_then_published_without_replacing(tmp_path):
     with PaperRepository.create(tmp_path) as repo:
-        paper = repo.create_or_match(repo.workspace_id, direct_ids=ExternalIds(doi='10.5555/native'),
-            metadata=PaperMetadata(title='Original response')).paper
+        paper = seed_paper(repo, direct_ids=ExternalIds(doi='10.5555/native'),
+            metadata=PaperMetadata(title='Original response'))
         token = repo.begin_download(paper.token, lifecycle_id=uuid4())
         with ManagedBodyFiles(tmp_path, paper.id, token.attempt) as files:
             pending = files.prepare_native()

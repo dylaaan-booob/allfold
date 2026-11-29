@@ -35,8 +35,10 @@ and its derived Collection still use their captured inputs.
 Async writes retain the original Workspace/Paper/attempt and relevant field
 eligibility. A late result cannot obtain fresh authority by rereading current
 tokens. Manual abstract edits/clears protect that field independently of legal
-date/source increments. Library revision and response ordering prevent stale UI
-snapshots; they are distinct from task authority.
+date/source increments. The renderer fences responses by Workspace identity,
+context and connection generation. [Paper ordering](http.md#workspace-paper-reads)
+uses the same ID's `revision` and `observation`, with separate snapshot watermarks
+for confirming absence. Write authority remains bound to the captured token.
 
 Reject persists exclusion before exact-Paper cancellation outside write locks.
 Deferred signals retain their captured task, so they cannot cancel a replacement

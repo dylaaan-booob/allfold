@@ -15,6 +15,7 @@ from allfold.persistence.user_state import load_user_state, compare_write_user_s
 from allfold.providers.wos import read_export
 from electron_test_helpers import OfflineBridge
 from integrated_run_helpers import run_integrated
+from library_helpers import seed_paper
 from safety_config_helpers import current_mapping_document
 
 
@@ -104,9 +105,9 @@ def test_conflicting_direct_identity_owners_block_capture(tmp_path):
     workspace = tmp_path / 'workspace'
     workspace.mkdir()
     with PaperRepository.create(workspace) as repository:
-        repository.create_or_match(repository.workspace_id, direct_ids=ExternalIds(doi='10.1234/example'),
+        seed_paper(repository, direct_ids=ExternalIds(doi='10.1234/example'),
             metadata=PaperMetadata(title='DOI owner'))
-        repository.create_or_match(repository.workspace_id, direct_ids=ExternalIds(wos='WOS:000123456700001'),
+        seed_paper(repository, direct_ids=ExternalIds(wos='WOS:000123456700001'),
             metadata=PaperMetadata(title='WoS owner'))
         before = repository.list_papers()
 

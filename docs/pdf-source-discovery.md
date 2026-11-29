@@ -19,22 +19,22 @@ policy belongs to the linked module guides, not the historical research process.
 | `iter_p1_candidates()` / `iter_p2_candidates()` | Pure Host/type/input-qualified lazy rules; no requests or completion claims. |
 | `PdfDiscovery(...).run(consume)` | P1–P5 coordination with downstream `CandidateResult` feedback, source/fallback semantics and captured cancellation/authority. |
 | `PdfHttpClient` / `PdfDiscoveryIO` | Independent paced HTTP, bounded current response/API parsing and optional fixed native reads; no temporary downloader. |
-| `submit_pdf_discovery(host, paper, target=..., ...)` | Internal read-only task using captured Paper/Workspace/access qualification, existing reservation/scheduler and actual resource settlement. Completed collection remains unchanged. |
+| `BodyDownloadService.start()` | Public Download captures the saved Paper and runs the coordinator within the Download attempt. Each native read and optional Provider operation settles its own resources. |
 
 The core lives in `src/allfold/pdf_discovery.py`, rules in `pdf_rules.py`, adoption
 metadata in `pdf_catalog.py`, response parsing in `pdf_responses.py`, and scoped
 HTTP in `pdf_http.py`. `pdf_facts.py` owns the bounded version-1 persistable
-contract. The read-only adapter is `application/pdf_discovery.py`; it remains
-read-only. Public Download is composed by `application/body_downloads.py` using
-the same coordinator inside its body reservation, without nested read-only
-admission or a second source deque. Production Run registration belongs to the
-separate `application/collection_planner.py` and Workspace registry.
+contract. `application/body_downloads.py` composes public Download with read
+support from `application/pdf_discovery.py` for the captured Paper, fixed native
+clues and optional OpenAlex access. Production Run registers metadata Collection
+through `application/collection_planner.py` and the Workspace registry.
 
 The core accepts canonical `journal-article`, `conference-paper` or `unknown`
 target types. Explicitly unsupported types return `not-applicable` without
-consuming a candidate or querying, including when cached clues exist. The task
-entry rejects those targets before reserving a Paper or creating clients. A
-formal target Work's own repository/Preprint PDF locations remain eligible.
+consuming a candidate or querying, including when cached clues exist. Download
+admission checks the type, saved primary DOI and complete direct-identity
+closure before reserving a Paper. The target Work's own repository/Preprint PDF
+locations remain eligible.
 
 Only a downstream PDF-type result with normal transfer completion sets a
 successful `pdf_source`. A PDF response without that consumer remains pending;

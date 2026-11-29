@@ -1,5 +1,6 @@
 """Exact-target source facts survive the existing Run/collection boundaries."""
 from datetime import datetime, timezone
+from uuid import uuid4
 
 import pytest
 
@@ -8,6 +9,7 @@ from allfold.persistence.paper_repository import PaperRepository
 from allfold.providers.discovery_evidence import normalize_openalex
 from allfold.providers.integrated import SourceScope
 from integrated_run_helpers import run_integrated
+from library_helpers import seed_body, seed_uncollected_paper
 from test_integrated_run import client_for, config
 
 
@@ -92,14 +94,16 @@ def test_facts_cannot_be_attached_to_a_different_paper_or_merged_across_works(tm
     facts = PdfDiscoveryFacts(source='openalex', capability='openalex-locations', status='complete',
         observed_at=NOW, target_doi='10.5555/other', target_openalex='W123')
     with PaperRepository.create(tmp_path) as repository:
-        saved = repository.create_or_match(repository.workspace_id, direct_ids=ExternalIds(doi='10.5555/formal'),
-            metadata=PaperMetadata(title='Paper')).paper
+        admission = repository.admit_collection(repository.workspace_id, lifecycle_id=uuid4(), branches=('api',),
+            direct_ids=ExternalIds(doi='10.5555/formal'), metadata=PaperMetadata(title='Paper'))
+        saved = admission.paper
         with pytest.raises(IdentityConflict):
-            repository.merge_metadata(saved.token, MetadataDelta(discovery_facts=(facts,)))
+            repository.commit_collection_branch(admission.token, 'api', sequence=1,
+                delta=MetadataDelta(discovery_facts=(facts,)))
         assert repository.get(saved.id) == saved
         with pytest.raises(IdentityConflict):
-            repository.create_or_match(repository.workspace_id, direct_ids=ExternalIds(doi='10.5555/new'),
-                metadata=PaperMetadata(title='Other', discovery_facts=(facts,)))
+            repository.admit_collection(repository.workspace_id, lifecycle_id=uuid4(), branches=('api',),
+                direct_ids=ExternalIds(doi='10.5555/new'), metadata=PaperMetadata(title='Other', discovery_facts=(facts,)))
         assert len(repository.list_papers()) == 1
     wrong_work = facts.model_copy(update={'target_openalex': 'W456'})
     with pytest.raises(ValueError, match='target'):
@@ -148,10 +152,10 @@ def test_sqlite_fact_merge_size_overflow_preserves_preferred_snapshot_and_indepe
     preferred = second if preferred_is_new else first
     assert len(first.model_dump_json().encode()) < 65536 and len(second.model_dump_json().encode()) < 65536
     with PaperRepository.create(tmp_path) as repository:
-        paper = repository.create_or_match(repository.workspace_id, direct_ids=ExternalIds(doi='10.5555/formal'),
-            metadata=PaperMetadata(title='Paper', discovery_facts=(first,))).paper
-        saved = repository.merge_metadata(paper.token, MetadataDelta(abstract='Independent abstract.',
-            ordinary_dates=('2026-01-02',), discovery_facts=(second,)))
+        admission = repository.admit_collection(repository.workspace_id, lifecycle_id=uuid4(), branches=('api',),
+            direct_ids=ExternalIds(doi='10.5555/formal'), metadata=PaperMetadata(title='Paper', discovery_facts=(first,)))
+        saved = repository.commit_collection_branch(admission.token, 'api', sequence=1, outcome='completed',
+            delta=MetadataDelta(abstract='Independent abstract.', ordinary_dates=('2026-01-02',), discovery_facts=(second,)))
     with PaperRepository.open(tmp_path) as repository:
         reopened = repository.get(saved.id)
         facts, = reopened.metadata.discovery_facts
@@ -162,17 +166,16 @@ def test_sqlite_fact_merge_size_overflow_preserves_preferred_snapshot_and_indepe
 
 
 def test_independent_connections_preserve_fields_sequences_and_revoke_facts_after_restore_and_clear(tmp_path):
-    from uuid import uuid4
     from allfold.pdf_facts import PdfCandidateFact, PdfDiscoveryFacts
-    from allfold.persistence.paper_repository import BodyReference, MetadataDelta, PaperMetadata, StaleWriteError
+    from allfold.persistence.paper_repository import MetadataDelta, PaperMetadata, StaleWriteError
 
     facts = PdfDiscoveryFacts(source='document', capability='document-pdf', status='complete', observed_at=NOW,
         target_doi='10.5555/formal', landing_url='https://publisher.example/article',
         candidates=(PdfCandidateFact(stage='P3', rule_id='META', url='https://publisher.example/Article.PDF'),))
     with PaperRepository.create(tmp_path) as owner:
-        original = owner.create_or_match(owner.workspace_id, direct_ids=ExternalIds(doi='10.5555/formal'),
-            metadata=PaperMetadata(title='Article', notes='Human note')).paper
-        original = owner.complete_body(original.token, BodyReference(relative_path='Documents/existing.pdf'))
+        original = seed_uncollected_paper(owner, tmp_path, direct_ids=ExternalIds(doi='10.5555/formal'),
+            metadata=PaperMetadata(title='Article', notes='Human note'))
+        original = seed_body(owner, original.token, 'Documents/existing.pdf')
         admission = owner.admit_collection(owner.workspace_id, lifecycle_id=uuid4(), branches=('api', 'document'),
             direct_ids=ExternalIds(doi='10.5555/formal'), metadata=PaperMetadata(title='Unused'))
         token = admission.token
@@ -200,13 +203,12 @@ def test_independent_connections_preserve_fields_sequences_and_revoke_facts_afte
         assert cleared.metadata is None and cleared.body == original.body
         assert cleared.identities == original.identities
         with pytest.raises(StaleWriteError):
-            owner.merge_metadata(restored.token, MetadataDelta(discovery_facts=(facts,)))
+            owner.commit_collection_branch(token, 'document', sequence=3, delta=MetadataDelta(discovery_facts=(facts,)))
     with PaperRepository.open(tmp_path) as reopened:
         assert reopened.get(original.id) == cleared
 
 
 def test_source_facts_cancellation_refuses_a_late_sequence_and_explicit_retry_keeps_good_facts(tmp_path):
-    from uuid import uuid4
     from allfold.pdf_facts import PdfDiscoveryFacts
     from allfold.persistence.paper_repository import MetadataDelta, PaperMetadata, StaleWriteError
 
@@ -285,7 +287,6 @@ def test_signed_source_links_become_refresh_facts_and_never_enter_workspace_proj
 def test_two_branch_connections_merge_source_facts_with_dates_without_losing_either(tmp_path):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier
-    from uuid import uuid4
     from allfold.pdf_facts import PdfDiscoveryFacts
     from allfold.persistence.paper_repository import MetadataDelta, PaperMetadata
 
