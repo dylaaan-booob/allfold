@@ -125,7 +125,7 @@ async function finish(run,data) {
   reconcile(business.peek('run'));
 }
 function open(data,trigger=null) {
-  if(opening || !window.uiWorkspace.ready())return;
+  if(opening || !window.uiRunPage || !window.uiWorkspace.ready())return;
   const useInline=window.allfoldUIPreferences?.fullscreenDisabled()===true;
   if(!useInline){
     opening=true;

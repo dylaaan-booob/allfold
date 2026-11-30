@@ -69,6 +69,12 @@ test('left and right widths keep independent ordinary preferences and developer 
   assert.equal(debug.setSidebarPreference(right,440),true);
   const ordinary=JSON.parse(storage.get(layoutKey));
   assert.deepEqual(ordinary,{[left]:300,[right]:440});
+  assert.equal(debug.setSidebarPreference(left,320,'input'),true);
+  assert.equal(debug.setSidebarPreference(right,460),true);
+  assert.equal(debug.values('workbench')[left],320);
+  assert.deepEqual(JSON.parse(storage.get(layoutKey)),{[left]:300,[right]:460});
+  assert.equal(debug.setSidebarPreference(left,300),true);
+  assert.equal(debug.setSidebarPreference(right,440),true);
   debug.setEnabled(true);
   assert.equal(debug.setSidebarPreference(left,320),false);
   assert.equal(debug.update({['workbench.'+left]:360}),true);

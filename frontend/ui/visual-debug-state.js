@@ -47,7 +47,7 @@ window.visualDebug=(()=>{
   const subscribers={workbench:new Set(),array:new Set(),status:new Set()};
   let importPreviews=new WeakMap();
   let enabled=false,working={},saved={},effective;
-  const widthPreferences={};
+  const widthPreferences={},savedWidths={},widthSaveErrors=new Set();
   let snapshotError='',preferenceError='';
   const historyLimit=100,undoStack=[],redoStack=[];
   let revision=0,pending=null,continuousOwners=new WeakSet();
@@ -185,7 +185,7 @@ window.visualDebug=(()=>{
       dirty:changedIds(working,saved).length>0,
       canUndo:undoStack.length>0 || Boolean(pendingChange),
       canRedo:redoStack.length>0 && !pendingChange,
-      error:[snapshotError,preferenceError].filter(Boolean).join(' · '),
+      error:[snapshotError,preferenceError,widthSaveErrors.size?'Sidebar 偏好保存失败':''].filter(Boolean).join(' · '),
     };
   }
   function publishStatus() {
@@ -223,7 +223,7 @@ window.visualDebug=(()=>{
     const widths=readRecord(layoutKey);
     for(const name of widthNames){
       const value=layout.validateTarget(name,widths.value?.[name]);
-      if(value!==undefined)widthPreferences[name]=value;
+      if(value!==undefined)widthPreferences[name]=savedWidths[name]=value;
     }
     if(widths.unavailable)preferenceError='无法读取 Sidebar 偏好';
     const snapshot=readRecord(snapshotKey);
@@ -321,25 +321,30 @@ window.visualDebug=(()=>{
     publish(touched,'input');
     return true;
   }
-  function saveSidebarPreferences() {
+  function persistSidebarWidth(name) {
+    if(!Object.hasOwn(widthPreferences,name))return;
+    const value=widthPreferences[name];
     try{
-      localStorage.setItem(layoutKey,JSON.stringify(widthPreferences));
-      preferenceError='';
-    }catch{preferenceError='Sidebar 偏好保存失败';}
-    publishStatus();
+      localStorage.setItem(layoutKey,JSON.stringify({...savedWidths,[name]:value}));
+      savedWidths[name]=value;
+      preferenceError='';widthSaveErrors.delete(name);
+    }catch{widthSaveErrors.add(name);}
+  }
+  function finishSidebarPreference(name) {
+    persistSidebarWidth(name);publishStatus();
   }
   function setSidebarPreference(name,value,phase='finish') {
     if(enabled || !widthNames.includes(name))return false;
     const preferred=layout.validateTarget(name,value);
     if(preferred===undefined)return false;
     widthPreferences[name]=preferred;
-    if(phase==='finish')saveSidebarPreferences();
+    if(phase==='finish')persistSidebarWidth(name);
     publish(['workbench.'+name],phase);
     return true;
   }
   return Object.freeze({
     maxExchangeBytes,exportParameters,previewImport,applyImport,
-    developerModeKey,groups,status,update,setSidebarPreference,saveSidebarPreferences,begin,finish,
+    developerModeKey,groups,status,update,setSidebarPreference,finishSidebarPreference,begin,finish,
     undo:()=>moveHistory(undoStack,redoStack),
     redo:()=>moveHistory(redoStack,undoStack),
     get revision(){return revision;},

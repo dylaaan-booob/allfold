@@ -3,7 +3,7 @@
 window.allfoldLayout=(()=>{
   const {sidebarWidths,limits}=window.allfoldLayoutModel,visual=window.visualDebug;
   const hosts=new Set(),subscribers=new Set();
-  let active=null;
+  let active=null,pointerPress=null;
   const targets=()=>visual.values('workbench');
   const browserVisible=()=>document.body.dataset.workbench==='browser';
   const modalActive=()=>Boolean(document.querySelector('dialog:modal') ||
@@ -15,7 +15,7 @@ window.allfoldLayout=(()=>{
     notify();
   }
 
-  function create({root,onViewChange=()=>{}}) {
+  function create({root,onViewChange=()=>{},onPanelToggle=()=>{}}) {
     const elements={
       root,content:root.querySelector(':scope > .workspace-content'),
       leftRail:root.querySelector(':scope > .navigation-rail'),
@@ -38,6 +38,14 @@ window.allfoldLayout=(()=>{
       let expanded=name==='left',current=initial,drag=null;
       const items=()=>[...(list?.querySelectorAll('button:not(:disabled),summary,[tabindex="0"]') || [])]
         .filter(node=>!node.closest('[hidden]') && (node.tagName==='SUMMARY' || !node.closest('details:not([open])')));
+      function rememberList(){
+        if(list?.clientHeight)positions.set(current,{top:list.scrollTop,left:list.scrollLeft});
+      }
+      function restoreList(){
+        if(!list)return;
+        const position=positions.get(current);
+        list.scrollTop=position?.top ?? 0;list.scrollLeft=position?.left ?? 0;
+      }
       const setWidth=(value,phase,owner)=>{
         const width=Math.max(min,Math.min(max,value));
         return visual.enabled?visual.update({[id]:width},phase,owner):visual.setSidebarPreference(widthKey,width,phase);
@@ -48,36 +56,36 @@ window.allfoldLayout=(()=>{
         drag=null;
         if(handle.hasPointerCapture(pointer))handle.releasePointerCapture(pointer);
         if(developer)visual.finish([id],owner);
-        else if(moved)visual.saveSidebarPreferences();
+        else if(moved)visual.finishSidebarPreference(widthKey);
       }
       const side={
         panel,triggers,get expanded(){return expanded;},
         contains(node){return panel.contains(node) || triggers.some(button=>button.contains(node));},
         sync(preferred,available,modeChanged){
           if(drag && (!available || !expanded || modeChanged || drag.developer!==visual.enabled))finishResize();
-          if(panel.hidden===expanded)panel.hidden=!expanded;
+          if(panel.hidden===expanded){
+            if(!expanded)onPanelToggle(name,false);
+            panel.hidden=!expanded;
+            if(expanded){restoreList();onPanelToggle(name,true);}
+          }
           handle.setAttribute('aria-valuenow',String(preferred[widthKey]));
           for(const button of triggers)button.setAttribute('aria-expanded',String(expanded && button===current));
         },
         open(button){
           if(!shown || !button || button.disabled)return;
           if(button!==current){
-            if(list && expanded)positions.set(current,{top:list.scrollTop,left:list.scrollLeft});
+            if(expanded)rememberList();
             const hadFocus=panel.contains(document.activeElement);
             current=button;
-            panel.hidden=false;
             onViewChange(name,button.dataset.sidebarTrigger);
-            if(list){
-              const position=positions.get(current);
-              list.scrollTop=position?.top ?? 0;list.scrollLeft=position?.left ?? 0;
-            }
+            if(expanded)restoreList();
             if(hadFocus && !panel.contains(document.activeElement))panel.focus({preventScroll:true});
           }
           expanded=true;lastSide=side;sync();
         },
         close(restoreFocus=false){
           if(!expanded)return;
-          expanded=false;finishResize();
+          rememberList();expanded=false;finishResize();
           if(restoreFocus && !current.disabled)current.focus({preventScroll:true});
         },
       };
@@ -169,9 +177,21 @@ window.allfoldLayout=(()=>{
     });
   }
 
+  // Chromium can dispatch click after a pointer-captured drag.
+  document.addEventListener('pointerdown',event=>{
+    if(event.isPrimary)pointerPress=event.button===0 && active?.overlays().length
+      ?{id:event.pointerId,x:event.clientX,y:event.clientY,dragged:false}:null;
+  },true);
+  document.addEventListener('pointermove',event=>{
+    if(pointerPress && pointerPress.id===event.pointerId && !pointerPress.dragged &&
+        (event.clientX!==pointerPress.x || event.clientY!==pointerPress.y) &&
+        event.target.hasPointerCapture(event.pointerId))pointerPress.dragged=true;
+  },true);
   document.addEventListener('click',event=>{
-    // Pointer activation leaves drag gestures and programmatic selection alone.
-    if(!event.detail || modalActive() || event.target.closest('#developer-inspector,#developer-inspector-open'))return;
+    if(!event.detail)return;
+    const dragged=pointerPress?.id===event.pointerId && pointerPress?.dragged;
+    pointerPress=null;
+    if(dragged || modalActive() || event.target.closest('#developer-inspector,#developer-inspector-open'))return;
     const outside=active?.overlays().filter(side=>!side.contains(event.target));
     if(!outside?.length)return;
     for(const side of outside)side.close();

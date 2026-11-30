@@ -2,7 +2,7 @@
 // Browser presentation uses the shared workspace rail. Native pages keep their own authority.
 window.allfoldWorkbench=(()=>{
   const $=id=>document.getElementById(id),desktop=window.allfoldDesktop;
-  const pane=$('browser-pane'),tabList=$('browser-tabs');
+  const pane=$('browser-pane'),tabList=$('browser-tabs'),inspector=$('developer-inspector');
   let visible=false,returning=false,returnFocus=null,sequence=0,frame=null,state={tabs:[],selected:null};
   let scrollSnapshot=[],workspaceAtShow=null;
   let savedServices={scope:null,services:[]};
@@ -39,6 +39,13 @@ window.allfoldWorkbench=(()=>{
     visible=value;document.body.dataset.workbench=value?'browser':'allfold';
     $('allfold-pane').inert=value;pane.hidden=!value;
     $('browser-open').setAttribute('aria-pressed',String(value));
+    if(value){
+      inspectorPosition.observe(inspector,{attributes:true,attributeFilter:['style']});
+      layoutObserver.observe(inspector);
+    }else{
+      inspectorPosition.disconnect();
+      layoutObserver.unobserve(inspector);
+    }
     layout.sync();
     if(!value){
       $('app-notice-popover')?.hidePopover?.();
@@ -211,10 +218,9 @@ window.allfoldWorkbench=(()=>{
   desktop?.onBrowserLayout(schedule);
   if(desktop)void desktop.browserState().then(render).catch(()=>{});
   new MutationObserver(()=>{if(visible)publish();}).observe(document.body,{subtree:true,attributes:true,attributeFilter:['open','hidden','data-sidebar-mode']});
-  const inspector=$('developer-inspector');
-  new MutationObserver(schedule).observe(inspector,{attributes:true,attributeFilter:['style']});
+  const inspectorPosition=new MutationObserver(schedule);
   const layoutObserver=new ResizeObserver(schedule);
-  for(const element of [$('browser-body'),document.querySelector('.browser-controls'),document.querySelector('.masthead'),inspector])layoutObserver.observe(element);
+  for(const element of [$('browser-body'),document.querySelector('.browser-controls'),document.querySelector('.masthead')])layoutObserver.observe(element);
   window.addEventListener('resize',schedule);
   document.addEventListener('toggle',()=>{if(visible)publish();schedule();},true);
   window.allfoldLayout.subscribe(schedule);

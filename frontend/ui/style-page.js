@@ -43,12 +43,16 @@
     image.src=imageURL(caseId);
     return image;
   }
-  function casePreview(caseId,className,count=1){
+  function casePreview(caseId,className,count=1,source=null){
     const stage=element('div',className),hero=imageFor(caseId);
     const failed=element('div','style-image-error'),again=button('Retry','style-action');
     failed.hidden=true;
     hero.addEventListener('error',()=>{failed.hidden=false;});
-    hero.addEventListener('load',()=>{failed.hidden=true;});
+    hero.addEventListener('load',()=>{
+      const returnFocus=document.activeElement===again;
+      failed.hidden=true;
+      if(returnFocus)source?.focus({preventScroll:true});
+    });
     again.addEventListener('click',()=>{
       previewAttempts.set(caseId,(previewAttempts.get(caseId) ?? 0)+1);
       const src=imageURL(caseId);
@@ -173,11 +177,17 @@
         group.hoverCard=null;appearance.deletePreset(target.dataset.deletePreset);$('style-preset-name').focus();
       }
     });
-    options.addEventListener('pointerover',event=>{
+    const retry=()=>preview.querySelector('.style-image-error:not([hidden]) button');
+    body.addEventListener('pointerover',event=>{
       const tile=event.target.closest('.style-card');
-      if(tile!==group.hoverCard){group.hoverCard=tile;renderPreview(group);}
+      if(tile!==group.hoverCard && (tile || !retry())){group.hoverCard=tile;renderPreview(group);}
     });
-    options.addEventListener('pointerleave',()=>{group.hoverCard=null;renderPreview(group);});
+    body.addEventListener('pointerleave',()=>{group.hoverCard=null;renderPreview(group);});
+    options.addEventListener('keydown',event=>{
+      if(event.key!=='ArrowRight' || !event.target.matches('.style-card') || event.defaultPrevented)return;
+      const button=retry();
+      if(button){event.preventDefault();button.focus({preventScroll:true});}
+    });
     options.addEventListener('focusin',event=>{
       group.hoverCard=null;
       if(key==='display' && event.target.tagName==='SELECT')displayField=event.target.id.slice(6);
@@ -193,6 +203,7 @@
   }
   function renderPreview(group){
     const {key:section,options,preview,hoverCard}=group;
+    if(preview.contains(document.activeElement))return;
     const focused=document.activeElement?.closest('.style-card');
     const tile=options.contains(hoverCard)?hoverCard:options.contains(focused)?focused:null;
     const presets=section==='presets'?[...appearance.userPresets,...appearance.builtinPresets]:[];
@@ -202,7 +213,10 @@
     const mode=appearance.resolveMode(preset?.mode || preference('mode'));
     const custom=preset?.custom || preference('custom');
     const scalePreview=section==='display' && ['arrayScale','inspectionScale'].includes(displayField);
-    const key=JSON.stringify([section,caseId,palette,mode,custom,preset?.id,displayField,scalePreview && preference(displayField)]);
+    const key=JSON.stringify({
+      case:[caseId],colour:[palette,custom],display:[displayField,scalePreview && [caseId,preference(displayField)]],
+      presets:[caseId,palette,mode,custom,preset?.id],
+    }[section]);
     if(group.previewKey===key)return;
     group.previewKey=key;preview.replaceChildren();
     if(section==='colour'){
@@ -216,7 +230,7 @@
       sample.append(element('strong','','Journal'),element('span','','Abstract'),element('p','','Reading typography · 阅读字体'));
       preview.append(sample);
     }else{
-      const stage=casePreview(caseId,'style-hero');
+      const stage=casePreview(caseId,'style-hero',1,tile);
       if(section==='presets')presetSurface(stage,{palette,custom},mode);
       preview.append(stage,element('h3','style-preview-name',preset?.name || labelOf('caseId',caseId)));
       if(section==='presets')preview.append(element('p','style-preset-summary',[

@@ -15,6 +15,20 @@ function runTransport(initial=runData('IDLE')) {
   return {get state(){return snapshot;},set state(value){snapshot=value;},set next(value){next=value;},
     async request(path,body){if(path===runEndpoint && body)snapshot=next;return snapshot;}};
 }
+test('an early Run snapshot presents inline when the Discover controls mount',async()=>{
+  const server=runTransport(runData()),ui=await taskUI('run.js',{ready:false,request:server.request});
+  const page=ui.window.uiRunPage;
+  delete ui.window.uiRunPage;
+  ui.setReady(true);
+  await ui.window.emit('workspace-ready');
+  assert.equal(ui.window.uiRun.active(),false);
+  ui.window.uiRunPage=page;
+  await ui.window.emit('workspace-navigation-state');
+  assert.equal(ui.window.uiRun.active(),true);
+  assert.equal(ui.get('run-inline').parentElement,ui.get('s-run-inline-host'));
+  assert.equal(ui.get('run-cancel').hidden,false);
+  assert.equal(ui.calls.some(([url,body])=>url===runEndpoint && body),false);
+});
 for(const browser of [false,true])test(`unified Run cancels the same parent task with browser=${browser}`,async()=>{
   const server=runTransport();server.next=runData('RUNNING',browser);
   const ui=await taskUI('run.js',{request:server.request});

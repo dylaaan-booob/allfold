@@ -500,7 +500,6 @@ function openSettings(next='settings',instant=false) {
   if(samePage){switchView(next,instant);restoreScroll();window.workspaceNavigation.refresh();}
   return true;
 }
-window.workspaceNavigation.register('workflows',{canEnter:configurationAvailable,canLeave:configurationAvailable});
 for(const page of ['library','settings'])window.workspaceNavigation.register(page,{
   canEnter:configurationAvailable,canLeave:configurationAvailable,
   leave:()=>{rememberScroll();stopJournalTitleScroll();closeLabelPicker();transitions.get(view).dispose();closeMenu();},
@@ -822,6 +821,7 @@ window.uiRunPage={
   open:()=>openWorkflow('discover'),
   report:(text,details=[],retry=false)=>{$('s-run-feedback').textContent=[text,...details].join('\n');$('s-run-retry').hidden=!retry;},
 };
+window.workspaceNavigation.register('workflows',{canEnter:configurationAvailable,canLeave:configurationAvailable});
 window.addEventListener('settings-draft-changed',updateRunButtons);
 // refreshWorkspace releases snapshotApplying before renderEnrich emits this event.
 window.addEventListener('paper-reading-state',updateRunButtons);

@@ -34,7 +34,7 @@ The two modes share expansion and width targets. An expanded Docked Sidebar cons
 
 ## Appearance
 
-**Style** has its own top-level navigation and Quick Open command. Scroll through all four groups. Each group shows its own preview near the controls. Cards preview on hover or keyboard focus and apply on activation. The renderer saves ordinary choices locally.
+**Style** has its own top-level navigation and Quick Open command. Scroll through all four groups. Each group shows its own preview near the controls. Cards preview on hover or keyboard focus and apply on activation. Use Right Arrow from a card to reach Retry when its preview fails. The renderer saves ordinary choices locally.
 
 - **ARRAY CASE** chooses one of 11 cases. WHITE is the default. Style loads Hero previews. ARRAY loads the selected case's shelf images and geometry, then loads its frames for Journal Inspection. Switching the case keeps the Journal selection. A failed stage can be retried in place.
 - **COLOUR SCHEME** offers eight built-in palettes plus CUSTOM. CUSTOM records the background, foreground and accent of both Light and Dark, and derives the other semantic colours from them.

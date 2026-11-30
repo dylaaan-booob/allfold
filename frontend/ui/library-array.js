@@ -941,7 +941,10 @@ const libraryArray = (() => {
       if(event.key==='Escape'){stopInspectionReplay();event.preventDefault();}
       return;
     }
-    if (event.key==='Escape' && inspecting()) { back();event.preventDefault(); }
+    if (event.key==='Escape' && inspecting() &&
+        !event.target.closest('[data-sidebar-mode=overlay] :is([data-sidebar],[data-sidebar-trigger])')) {
+      back();event.preventDefault();
+    }
     else if (event.target===canvas && !inspecting()) {
       const action={ArrowUp:()=>moveJournal(1),ArrowDown:()=>moveJournal(-1),
         ArrowLeft:()=>moveShelf(1),ArrowRight:()=>moveShelf(-1),Enter:()=>openView()}[event.key];

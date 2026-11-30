@@ -3,11 +3,23 @@ const $=id=>document.getElementById(id),reader=window.workspaceReader;
 const statuses=['candidates','downloaded','trash'];
 const emptyMessages={candidates:'当前没有待审阅文献。可选择 Run 检索新文献。',downloaded:'尚无已关联正文的文献。',trash:'回收区为空。'};
 const index=$('list-index'),filterInput=$('list-source-filter'),indexToggle=$('list-index-toggle');
-window.allfoldLayout.create({root:$('list-view')});
 let link=window.allfoldUIInitialLink;
 let status='candidates',filter='',filterName='',selected=null,missingPaper=false,ids=[];
 let sourceOptions;
 const indexRows=new Map(),indexPositions=new Map();
+let indexResult,restorePending=false;
+function rememberIndex(){
+  if(indexResult!==undefined && index.clientHeight)indexPositions.set(indexResult,index.scrollTop);
+}
+function restoreIndex(){
+  if(!restorePending || !index.clientHeight)return;
+  index.scrollTop=indexPositions.get(indexResult) ?? 0;
+  restorePending=false;
+}
+window.allfoldLayout.create({root:$('list-view'),onPanelToggle(side,open){
+  if(side!=='left')return;
+  if(open)restoreIndex();else rememberIndex();
+}});
 const shown=()=>window.workspaceNavigation.current()==='workspace';
 const busy=()=>!reader.ready() || reader.busy() || $('run-view').open;
 
@@ -98,9 +110,13 @@ function renderSelection({reveal=false}={}) {
   $('list-clear-source').hidden=reading || missingPaper || Boolean(ids.length) || !filter;
 }
 function renderIndex({preserveViewport=false,reordered}={}) {
+  const result=JSON.stringify([status,filter]);
+  if(result!==indexResult){
+    rememberIndex();indexResult=result;restorePending=true;
+  }
   ids=reader.ids(status,filter);
   if(!ids.includes(selected))selected=null;
-  patchFilter();patchIndex({preserveViewport,reordered});
+  patchFilter();patchIndex({preserveViewport,reordered});restoreIndex();
   $('list-view').dataset.status=status;
   index.setAttribute('aria-label',`${$('list-'+status).getAttribute('aria-label') || status} Papers`);
   if(shown())$('mode-label').textContent=`LIST / ${status.toUpperCase()}`;
@@ -122,11 +138,8 @@ function moveSelection(delta,{focusIndex=false}={}) {
 }
 function changeResult(nextStatus,nextFilter) {
   if(!shown() || busy() || (status===nextStatus && filter===nextFilter))return;
-  const positionKey=()=>JSON.stringify([status,filter]);
-  indexPositions.set(positionKey(),index.scrollTop);
   status=nextStatus;filter=nextFilter;missingPaper=false;
   renderIndex();
-  index.scrollTop=indexPositions.get(positionKey()) ?? 0;
 }
 function revealEntry(entry) {
   status=entry.status;
@@ -164,6 +177,7 @@ window.addEventListener('workspace-data-changed',({detail})=>{
 });
 window.addEventListener('business-workspace-context',()=>{
   status='candidates';filter=filterName='';selected=null;missingPaper=false;ids=[];sourceOptions=undefined;
+  indexResult=undefined;restorePending=false;
   indexRows.clear();indexPositions.clear();index.replaceChildren();patchFilter();renderSelection();refreshActions();
   if(shown())$('mode-label').textContent='LIST';
 });

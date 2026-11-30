@@ -123,7 +123,6 @@
   const inArray=()=>!layout.browserVisible() && ['selected','journal'].includes(arrayDebug.view);
   const canUse=()=>visual.enabled && shown && !body.hidden && !layout.modalActive();
   const canApply=()=>canUse() && !inspectionReplay.status().active;
-  const canSaveOrExport=()=>canUse() && !inspectionReplay.status().active;
   function canEditField(field,details){
     return canApply() && !field.disabled && !field.closest('.inspector-field').hidden && details.open && !details.hidden && importPreview.hidden;
   }
@@ -327,14 +326,14 @@
     revert.disabled=defaults.disabled=blocked;
     importButton.disabled=blocked || importRequest!==null;
     importConfirm.disabled=blocked || !importRequest?.preview;
-    save.disabled=exportButton.disabled=!canSaveOrExport();
+    save.disabled=exportButton.disabled=blocked;
     status.dataset.dirty=String(dirty);
     status.textContent=error?(dirty?`Unsaved changes · ${error}`:error):dirty?'Unsaved changes':'Saved';
   }
-  function runAction(action,allowed=canApply){
-    if(!allowed() || !importPreview.hidden)return;
+  function runAction(action){
+    if(!canApply() || !importPreview.hidden)return;
     finishContinuous();
-    if(!allowed())return;
+    if(!canApply())return;
     feedback.textContent='';
     action();
   }
@@ -416,10 +415,10 @@
   stopReplay.addEventListener('click',()=>inspectionReplay.stop());
   undo.addEventListener('click',()=>runAction(visual.undo));
   redo.addEventListener('click',()=>runAction(visual.redo));
-  save.addEventListener('click',()=>runAction(visual.save,canSaveOrExport));
+  save.addEventListener('click',()=>runAction(visual.save));
   revert.addEventListener('click',()=>runAction(visual.revert));
   defaults.addEventListener('click',()=>runAction(visual.defaults));
-  exportButton.addEventListener('click',()=>runAction(exportParameters,canSaveOrExport));
+  exportButton.addEventListener('click',()=>runAction(exportParameters));
   importButton.addEventListener('click',()=>{
     if(!canApply() || importRequest)return;
     feedback.textContent='';

@@ -898,11 +898,33 @@ async function verifyStyle() {
   assert.equal(await js("document.querySelectorAll('#style-content .style-display select').length"),7);
   assert.equal(await js("document.querySelector('#style-view [data-sidebar],[data-style-group]')"),null);
   const before=await js("allfoldAppearance.preference('caseId')");
-  await js("document.querySelector('[data-case-id=blackout]').dispatchEvent(new PointerEvent('pointerover',{bubbles:true}))");
-  await ready("document.querySelector('#style-preview-case img').dataset.caseImage==='blackout'");
-  assert.equal(await js("allfoldAppearance.preference('caseId')"),before);
-  assert.equal(await js("document.querySelector('#style-preview-presets img').dataset.caseImage"),before);
-  await js("document.querySelector('[data-case-id=blackout]').closest('.style-options').dispatchEvent(new PointerEvent('pointerleave'))");
+  await withChromiumInput(async cdp=>{
+    await mouse(cdp,'mouseMoved',await pointerPoint('[data-case-id=blackout]'),false);
+    await ready("document.querySelector('#style-preview-case img').dataset.caseImage==='blackout'");
+    assert.equal(await js("allfoldAppearance.preference('caseId')"),before);
+    assert.equal(await js("document.querySelector('#style-preview-presets img').dataset.caseImage"),before);
+    await ready("document.querySelector('#style-preview-case img').naturalWidth>0");
+    await js("document.querySelector('#style-preview-case img').src='data:image/webp,invalid'");
+    const retry='#style-preview-case .style-image-error:not([hidden]) button';
+    await ready(`document.querySelector(${JSON.stringify(retry)})`);
+    const point=await pointerPoint(retry);
+    await mouse(cdp,'mouseMoved',point,false);
+    await mouse(cdp,'mousePressed',point);
+    await mouse(cdp,'mouseReleased',point);
+    await ready("document.querySelector('#style-preview-case img').naturalWidth>0 && document.querySelector('#style-preview-case img').src.includes('retry=1')");
+    await js("document.querySelector('#style-preview-case img').src='data:image/webp,invalid'");
+    await ready(`document.querySelector(${JSON.stringify(retry)})`);
+    await js(`(()=>{
+      const card=document.querySelector('[data-case-id=blackout]');
+      card.focus();card.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true,cancelable:true}));
+      if(document.activeElement!==document.querySelector(${JSON.stringify(retry)}))throw Error('Failed case preview Retry has no keyboard entry');
+      document.activeElement.click();
+    })()`);
+    await ready("document.querySelector('#style-preview-case img').naturalWidth>0 && document.querySelector('#style-preview-case img').src.includes('retry=2')");
+    await js("document.activeElement.blur()");
+    assert.equal(await js("allfoldAppearance.preference('caseId')"),before,'Retry applied the previewed case');
+  });
+  await js("document.querySelector('[data-case-id=blackout]').closest('.style-group-body').dispatchEvent(new PointerEvent('pointerleave'))");
   await ready("document.querySelector('#style-preview-case img').dataset.caseImage!=='blackout'");
   await group('case');
   await capture('style-cases');
@@ -954,6 +976,8 @@ async function verifyInspectionReplay() {
   await wait(750);
   assert.ok(await js(`!(${inspectionOpen}) && (${replayUnavailable}) && !document.getElementById('workspace-open').disabled`),
     'Inspection advanced or blocked Workspace while artwork was unavailable');
+  assert.ok(await js(`document.querySelector('[data-visual-value="workbench.sidebarMode"]').checkVisibility() && !document.querySelector('[data-visual-value="workbench.sidebarMode"]').disabled`),
+    'Workbench mode is unavailable while ARRAY artwork is loading');
   releaseFrame(false);
   const retryFrame='#library-array-status button[aria-label^=重新载入]';
   await ready(`document.querySelector(${JSON.stringify(retryFrame)})`);
@@ -964,6 +988,17 @@ async function verifyInspectionReplay() {
   await click(retryFrame);
   await ready(`${inspectionOpen} && ${replayReady}`);
   await ready(`!document.getElementById('s-journal-detail').hidden && ${librarySelection}===${JSON.stringify(emptyJournal.key)}`);
+  await js(`(()=>{
+    visualDebug.update({'workbench.sidebarMode':'overlay'});
+    const panel=document.getElementById('journal-directory-sidebar');
+    const control=panel.querySelector('[data-sidebar-close]');
+    control.focus();control.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+    if(!panel.hidden || document.getElementById('journal-view').hidden ||
+      document.activeElement.dataset.sidebarTrigger!=='subject')throw Error('Escape in the Directory did not leave Inspection in place');
+    visualDebug.inherit('workbench.sidebarMode');
+    document.activeElement.click();
+  })()`);
+  await ready(`${inspectionOpen} && ${replayReady}`);
   await capture('library-inspection');
   assert.ok(await js("!document.getElementById('library-view').querySelector('#paper-detail,.paper-row,#directory-position,[data-paper-id]')"),
     'Inspection mounted Paper content');
@@ -1652,10 +1687,12 @@ app.whenReady().then(async()=>{
       visualDebug.undo();$('s-developer-mode').click();
       assert($('list-view').dataset.sidebarMode==='docked' && JSON.stringify(localStorage.getItem('allfold.workbench-layout'))===before,'Developer mode changed ordinary preferences');
       trigger.click();tool.click();
-      $('list-index').scrollTop=200;
+      $('list-index').scrollTop=200;trigger.click();
       $('list-downloaded').click();assert($('list-view').dataset.status==='downloaded','Downloaded entry did not switch the LIST classification');
       $('list-candidates').click();
-      assert($('list-index').scrollTop===200 && !index.hidden && !info.hidden,'Candidate Index scroll or Docked expansion lost');
+      assert(index.hidden && !info.hidden,'Changing Paper state changed Docked expansion');
+      trigger.click();
+      assert($('list-index').scrollTop===200,'Candidate Index lost its scroll across a folded status change');
       assert(!$('list-info-empty').hidden,'Open Info did not show the unselected state');
       window.workspaceList.openPaper('paper-0');layoutReader.scrollTop=180;
     });
@@ -1685,6 +1722,11 @@ app.whenReady().then(async()=>{
       assert(!directory.hidden && $('journal-directory-title').textContent==='SERVICE','Switching category did not keep the Directory open');
       group.click();
       assert($('s-entities').scrollTop===directoryScroll,'Category round trip lost Directory scroll');
+      $('s-entities').scrollTop=0;
+      $('s-entities').scrollTop=directoryScroll/2;
+      const foldedScroll=$('s-entities').scrollTop;
+      group.click();service.click();group.click();
+      assert($('s-entities').scrollTop===foldedScroll,'Switching a folded Directory lost the current scroll');
       service.click();
 
       const transfer=new DataTransfer(),row=$('s-journals').children[0],target=$('s-entities').children[2];
@@ -1824,6 +1866,7 @@ app.whenReady().then(async()=>{
       window.layoutPaper=layoutReader.dataset.paperId;window.layoutScroll=layoutReader.scrollTop;
       if(!layoutPaper || layoutScroll!==180)throw Error('Could not establish the Reader position before the Inspector check');
     });
+    const beforeObserving=await js(visualObservation);
     const listContentBounds=await js("document.getElementById('list-content').getBoundingClientRect().toJSON()");
     await verifyViewportAndContent('#list-content');
     await clickInspector('edit');
@@ -1831,6 +1874,7 @@ app.whenReady().then(async()=>{
     await highlightMatches('#list-sidebar');
     await ready(`${measurement('sidebarMode')}==='docked' && ${measurement('rightSidebarWidth')}===Math.round(document.getElementById('list-sidebar').getBoundingClientRect().width)+' px'`);
     assert.deepEqual(await js("document.getElementById('list-content').getBoundingClientRect().toJSON()"),listContentBounds,'Observing the Sidebar moved the main content');
+    assert.deepEqual(await js(visualObservation),beforeObserving,'Component observation changed visual history or preferences');
     await capture('list-developer');
     await setMode('overlay');
     await ready(`${modeValue}==='overlay' && ${measurement('sidebarMode')}==='overlay'`);
@@ -1842,11 +1886,19 @@ app.whenReady().then(async()=>{
       if(reader!==window.layoutReader || reader.parentElement!==layoutParent || reader.dataset.paperId!==layoutPaper ||
         Math.abs(reader.scrollTop-layoutScroll)>1 || inspector.hidden)throw Error('Overlay mode displaced the Reader');
     });
+    await withChromiumInput(async cdp=>{
+      await realDrag(cdp,'#list-index-sidebar .sidebar-resize',async move=>{await move(20,0);});
+      assert.equal(await js("document.getElementById('list-sidebar').hidden"),false,'Resizing the left Overlay closed the right one');
+    });
+    await ready(`${visualValue('workbench.flyoutPreferredWidth')}==='320'`);
+    await clickInspector('undo');
+    await ready(`${visualValue('workbench.flyoutPreferredWidth')}==='300'`);
     await clickInspector('undo');
     await ready(`${modeValue}==='docked'`);
     await clickInspector('redo');
     await ready(`${modeValue}==='overlay'`);
     await setMode('docked');
+    const beforeObservingResize=await js(visualObservation);
     await js("document.querySelector('#list-sidebar [data-sidebar-close]').click()");
     await ready(`document.getElementById('developer-inspector-highlight').hidden && ${measurement('rightSidebarWidth')}==='Closed'`);
     assert.equal(await js("Array.from(document.getElementById('developer-inspector-component').options).some(option=>option.value==='rightSidebar')"),false,'Closed Sidebar remained selectable');
@@ -1857,8 +1909,9 @@ app.whenReady().then(async()=>{
     await js("document.querySelector('#list-index-sidebar [data-sidebar-close]').click()");
     await ready(`document.getElementById('developer-inspector-highlight').hidden && ${measurement('leftSidebarWidth')}==='Closed'`);
     await clickInspector('preview');
-    await clickInspector('revert');
     await size(1200,800,"document.getElementById('list-view').dataset.sidebarMode==='docked'");
+    assert.deepEqual(await js(visualObservation),beforeObservingResize,'Resize and observation changed visual history or preferences');
+    await clickInspector('revert');
     await check(async navigate=>{
       const $=id=>document.getElementById(id);await navigate('settings');
       if($('s-settings').clientHeight<100)throw Error('Settings lost its parent height');

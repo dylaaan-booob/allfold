@@ -40,7 +40,7 @@ function fixture({preferences={},tabs=[],services={scope:{scope_id:'scope-a'},se
   const context=vm.createContext({window,document,Event,CustomEvent,URL,Map,Set,console,
     localStorage:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value)},
     requestAnimationFrame:fn=>{frames.push(fn);return frames.length;},cancelAnimationFrame(){},
-    ResizeObserver:class {constructor(fn){resizers.push(fn);}observe(){}},MutationObserver:class {constructor(fn){observers.push(fn);}observe(){}},
+    ResizeObserver:class {constructor(fn){resizers.push(fn);}observe(){}unobserve(){}},MutationObserver:class {constructor(fn){observers.push(fn);}observe(){}disconnect(){}},
   });
   vm.runInContext(fs.readFileSync(path.join(__dirname,'../../frontend/ui/workbench.js'),'utf8'),context);
   const flush=()=>{while(frames.length)frames.shift()();};
