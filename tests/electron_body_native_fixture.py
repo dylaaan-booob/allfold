@@ -135,7 +135,7 @@ async def main():
                 paper = seed_uncollected_paper(repo, workspace, direct_ids=ExternalIds(openalex=identity),
                     metadata=PaperMetadata(title='Public original body', publication_type='journal', journal='Biometrics',
                         journal_issns=('0006-341X',), discovery_facts=facts))
-            state = (await client.get('/api/ui-next/workspace')).json()
+            state = (await client.get('/api/ui/workspace')).json()
             projected = paper_projection(state, paper.id)
             assert projected['download']['available'], kind
             request = dict(csrf_token=state['csrf_token'], workspace_id=str(paper.workspace_id), qualification=download_qualification(projected['download']))
@@ -186,7 +186,7 @@ async def main():
                 # original POST is still writing. No timer stands in for close.
                 async with asyncio.timeout(5):
                     while True:
-                        projected = paper_projection((await client.get('/api/ui-next/workspace')).json(), paper.id)
+                        projected = paper_projection((await client.get('/api/ui/workspace')).json(), paper.id)
                         if projected['download'].get('received_bytes', 0) > 0:
                             break
                         assert not task.future.done(), task.future.result() if task.future.done() else None
@@ -205,7 +205,7 @@ async def main():
             expected = ('cancelled' if stopping else 'failed' if stale else 'failed' if kind == 'action-html'
                         else 'failed' if access_blocked else 'completed')
             assert result.status == expected, (kind, result)
-            projected = paper_projection((await client.get('/api/ui-next/workspace')).json(), paper.id)
+            projected = paper_projection((await client.get('/api/ui/workspace')).json(), paper.id)
             assert projected['body_present'] is (expected == 'completed')
             assert not projected['download']['active'] and not projected['occupancy']['download']
             assert not host.active

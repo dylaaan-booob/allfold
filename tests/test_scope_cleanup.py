@@ -139,10 +139,10 @@ def test_deleted_settings_api_cannot_read_or_recreate_retired_sources(tmp_path):
     config, *_ = current_mapping_document(tmp_path)
     before = load_user_state(config)
     with TestClient(create_app(config, electron_bridge=OfflineBridge()), base_url='http://localhost') as client:
-        initial = client.get('/api/ui-next/settings').json()
+        initial = client.get('/api/ui/settings').json()
         assert 'conferences' not in initial['values']
-        assert client.get('/api/ui-next/settings/conferences/search?q=example').status_code == 404
-        response = client.post('/api/ui-next/settings/autosave', json=patch_body(initial, conferences=[]))
+        assert client.get('/api/ui/settings/conferences/search?q=example').status_code == 404
+        response = client.post('/api/ui/settings/autosave', json=patch_body(initial, conferences=[]))
         assert response.status_code == 200
         assert response.json()['saved'] is False and response.json()['outcome'] == 'INVALID_DRAFT'
     assert read_user_state(config) == before

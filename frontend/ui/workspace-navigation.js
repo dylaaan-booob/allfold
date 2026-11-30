@@ -77,7 +77,8 @@ window.workspaceNavigation = (() => {
     new MutationObserver(refresh).observe(dialog,{attributes:true,attributeFilter:['open']});
     dialog.addEventListener('close',refresh);
   }
-  document.fonts.ready.then(layout);
+  document.fonts.addEventListener('loadingdone',layout);
+  window.allfoldAppearance.subscribe(({fontsChanged})=>{if(fontsChanged)layout();});
   new ResizeObserver(()=>{
     document.documentElement.style.setProperty('--prototype-header',document.querySelector('.masthead').getBoundingClientRect().height+'px');
     layout();

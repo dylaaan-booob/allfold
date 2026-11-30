@@ -2,21 +2,21 @@
 
 // Presentation state shared by the Inspector and its existing component controls.
 window.visualDebug=(()=>{
-  const layout=window.allfoldLayoutModel;
-  const developerModeKey='inbox-rhine.developer-mode';
-  const snapshotKey='allfold.developer-snapshot',snapshotVersion=1;
-  const schemaVersion=1,maxExchangeBytes=64*1024;
-  const layoutKey='allfold.workbench-layout',legacyArchiveKey='inbox-rhine.archive-debug';
-  const sidebarId='workbench.sidebarPreferredWidth',liftId='archive.liftEndMs',totalId='archive.totalDurationMs';
+  const layout=window.allfoldLayoutModel,appearance=window.allfoldAppearance;
+  const developerModeKey='allfold.developer-mode';
+  const snapshotKey='allfold.developer-snapshot',snapshotVersion=2;
+  const schemaVersion=2,maxExchangeBytes=64*1024;
+  const layoutKey='allfold.workbench-layout';
+  const sidebarId='workbench.sidebarPreferredWidth',liftId='array.liftEndMs',totalId='array.totalDurationMs';
   const workbenchLabels={railWidth:'Rail preferred width',flyoutPreferredWidth:'Flyout preferred width',sidebarPreferredWidth:'Sidebar preferred width'};
   const number=(name,label,defaultValue,unit,min,max)=>Object.freeze({
-    id:'archive.'+name,name,label,defaultValue,type:'number',unit,min,max,step:1,
+    id:'array.'+name,name,label,defaultValue,type:'number',unit,min,max,step:1,
   });
   const dimension=(name,label)=>Object.freeze({
-    id:'archive.'+name,name,label,defaultValue:null,type:'dimension',unit:'px',min:0,
+    id:'array.'+name,name,label,defaultValue:null,type:'dimension',unit:'px',min:0,
   });
   const position=(name,label)=>Object.freeze({
-    id:'archive.positions.'+name,name,label,defaultValue:null,type:'position',unit:'relative',min:0,max:1,
+    id:'array.positions.'+name,name,label,defaultValue:null,type:'position',unit:'relative',min:0,max:1,
   });
   const group=(label,parameters)=>Object.freeze({label,parameters:Object.freeze(parameters)});
   const groups=Object.freeze({
@@ -24,30 +24,34 @@ window.visualDebug=(()=>{
       id:'workbench.'+name,name,label:workbenchLabels[name],defaultValue,type:'number',unit:'px',
       min:layout.limits[name][0],max:layout.limits[name][1],step:1,
     }))),
-    archive:group('Archive',[
+    appearance:group('Appearance',appearance.selections),
+    appearanceColors:group('Palette colors',appearance.colorParameters),
+    array:group('ARRAY',[
       number('shelfCapacity','Slots per shelf',15,'',1),
       dimension('paneWidth','Pane width'),dimension('readerPaneWidth','Reader pane width'),dimension('height','Height'),
       number('liftEndMs','Lift end',180,'ms',50,1000),
       number('totalDurationMs','Total duration',600,'ms',51,3000),
       number('panelShift','Panel shift',12,'px',0,80),
     ]),
-    archivePositions:group('Archive positions',[
+    arrayPositions:group('ARRAY positions',[
       position('count','Count'),position('ruler','Ruler'),position('group','Group'),
       position('inspectionHeading','Inspection heading'),position('inspectionBack','Inspection back'),
       position('inspectionActions','Inspection actions'),
     ]),
   });
   const parameters=Object.values(groups).flatMap(({parameters})=>parameters);
+  const layoutParameters=parameters.filter(parameter=>!parameter.id.startsWith('appearance.'));
   const definitions=new Map(parameters.map(parameter=>[parameter.id,parameter]));
-  const subscribers={workbench:new Set(),archive:new Set(),status:new Set()};
+  const subscribers={workbench:new Set(),array:new Set(),status:new Set()};
   let importPreviews=new WeakMap();
-  let enabled=false,sidebarPreference,working={},saved={},effective,preserveLegacyLayout=false;
+  let enabled=false,sidebarPreference,working={},saved={},effective;
   let snapshotError='',preferenceError='';
   const historyLimit=100,undoStack=[],redoStack=[];
   let revision=0,pending=null,continuousOwners=new WeakSet();
 
   function validate(parameter,value) {
     const {id,name,type,min,max}=parameter;
+    if(id.startsWith('appearance.'))return appearance.validate(parameter,value);
     if(id.startsWith('workbench.'))return layout.validateTarget(name,value);
     if(type==='dimension'){
       if(value===null || (Number.isFinite(value) && value>min))return value;
@@ -119,7 +123,7 @@ window.visualDebug=(()=>{
       const parameter=definitions.get(id);
       if(!parameter){skipped.push(id);continue;}
       const normalized=validate(parameter,value);
-      if(normalized===undefined || !sameValue(value,normalized) ||
+      if(normalized===undefined || (parameter.type!=='color' && !sameValue(value,normalized)) ||
         (parameter.type==='position' && value!==null && !isPosition(value))){
         throw Error(`Invalid value for ${id}. Use the current type, range and step.`);
       }
@@ -133,10 +137,13 @@ window.visualDebug=(()=>{
     const baseline=isRecord(file.baseline)?file.baseline:{};
     const baselineChanges=[];
     if(isRecord(baseline.defaults)){
-      for(const {id,type,defaultValue:currentDefault} of parameters){
-        const exportedDefault=baseline.defaults[id];
-        const comparable=(type!=='number' && exportedDefault===null) ||
-          (type==='position'?isPosition(exportedDefault):Number.isFinite(exportedDefault));
+      for(const parameter of parameters){
+        const {id,type,defaultValue:currentDefault}=parameter;
+        const supplied=baseline.defaults[id];
+        const choice=type==='enum' || type==='color';
+        const exportedDefault=choice?validate(parameter,supplied):supplied;
+        const comparable=choice?exportedDefault!==undefined:
+          (type!=='number' && exportedDefault===null) || (type==='position'?isPosition(exportedDefault):Number.isFinite(exportedDefault));
         if(comparable && !sameValue(exportedDefault,currentDefault))baselineChanges.push({id,exportedDefault,currentDefault});
       }
     }
@@ -153,21 +160,21 @@ window.visualDebug=(()=>{
     return replaceOverrides(candidate.overrides);
   }
   function resolve() {
-    const workbench={},archive={positions:{}},overrides=enabled?working:{};
-    for(const {id,name,type,defaultValue} of parameters){
+    const workbench={},array={positions:{}},overrides=enabled?working:{};
+    for(const {id,name,type,defaultValue} of layoutParameters){
       const inherited=id===sidebarId?(sidebarPreference??defaultValue):defaultValue;
       const value=Object.hasOwn(overrides,id)?overrides[id]:inherited;
       if(id.startsWith('workbench.'))workbench[name]=value;
-      else if(type==='position')archive.positions[name]=value;
-      else archive[name]=value;
+      else if(type==='position')array.positions[name]=value;
+      else array[name]=value;
     }
-    Object.freeze(archive.positions);
-    return {workbench:Object.freeze(workbench),archive:Object.freeze(archive)};
+    Object.freeze(array.positions);
+    return {workbench:Object.freeze(workbench),array:Object.freeze(array)};
   }
   function resolvedValue(values,parameter) {
     if(parameter.id.startsWith('workbench.'))return values.workbench[parameter.name];
-    if(parameter.type==='position')return values.archive.positions[parameter.name];
-    return values.archive[parameter.name];
+    if(parameter.type==='position')return values.array.positions[parameter.name];
+    return values.array[parameter.name];
   }
   function status() {
     const pendingChange=pending && changedIds(pending.before,working).length>0;
@@ -183,11 +190,12 @@ window.visualDebug=(()=>{
   }
   function publish(touched,phase) {
     const next=resolve(),changed=new Set();
-    for(const parameter of parameters)
+    for(const parameter of layoutParameters)
       if(!sameValue(resolvedValue(effective,parameter),resolvedValue(next,parameter)))changed.add(parameter.id);
     const ids=[...new Set([...touched,...changed])];
     effective=next;
-    for(const name of ['workbench','archive']){
+    if(touched.some(id=>id.startsWith('appearance.')))appearance.setOverrides(enabled?working:{});
+    for(const name of ['workbench','array']){
       const relevant=ids.filter(id=>id.startsWith(name+'.'));
       if(!relevant.length)continue;
       const event={ids:relevant,phase,changed:relevant.some(id=>changed.has(id))};
@@ -206,47 +214,29 @@ window.visualDebug=(()=>{
   }
   function writeSnapshot(overrides) {
     localStorage.setItem(snapshotKey,JSON.stringify({version:snapshotVersion,overrides}));
-    preserveLegacyLayout=false;
-  }
-  function migrate(layoutRecord,archiveRecord) {
-    const legacy={};
-    for(const parameter of parameters){
-      const {id,name,type}=parameter;
-      if(id===sidebarId)continue;
-      if(id.startsWith('workbench.'))legacy[id]=layoutRecord?.[name];
-      else if(type==='position')legacy[id]=archiveRecord?.positions?.[name];
-      else legacy[id]=archiveRecord?.[name];
-    }
-    const migrated=constrainTiming(validateOverrides(legacy));
-    for(const {id,defaultValue} of parameters)if(sameValue(migrated[id],defaultValue))delete migrated[id];
-    return migrated;
   }
   function load() {
     try{enabled=localStorage.getItem(developerModeKey)==='true';}catch{}
-    const legacyLayout=readRecord(layoutKey);
-    sidebarPreference=layout.validateTarget('sidebarPreferredWidth',legacyLayout.value?.sidebarPreferredWidth);
-    if(legacyLayout.unavailable)preferenceError='无法读取 Sidebar 偏好';
+    const sidebar=readRecord(layoutKey);
+    sidebarPreference=layout.validateTarget('sidebarPreferredWidth',sidebar.value?.sidebarPreferredWidth);
+    if(sidebar.unavailable)preferenceError='无法读取 Sidebar 偏好';
     const snapshot=readRecord(snapshotKey);
-    preserveLegacyLayout=!snapshot.present && Boolean(legacyLayout.present || legacyLayout.unavailable);
     if(snapshot.unavailable){snapshotError='无法读取开发快照';return;}
-    if(snapshot.present){
-      const record=snapshot.value;
-      if(record?.version!==snapshotVersion || !record.overrides || typeof record.overrides!=='object' || Array.isArray(record.overrides)){
-        snapshotError='开发快照格式无效';
-        return;
-      }
-      working=saved=constrainTiming(validateOverrides(record.overrides));
+    if(!snapshot.present)return;
+    const record=snapshot.value;
+    if(record?.version===1){
+      try{localStorage.removeItem(snapshotKey);}catch{snapshotError='无法清除旧开发快照';}
       return;
     }
-    const legacyArchive=readRecord(legacyArchiveKey);
-    working=migrate(legacyLayout.value,legacyArchive.value);
-    if(legacyLayout.unavailable || legacyArchive.unavailable){snapshotError='旧版开发参数未持久化';return;}
-    if(!legacyLayout.present && !legacyArchive.present)return;
-    try{writeSnapshot(working);saved=working;}
-    catch{snapshotError='旧版开发参数未持久化';}
+    if(record?.version!==snapshotVersion || !isRecord(record.overrides)){
+      snapshotError='开发快照格式无效';
+      return;
+    }
+    working=saved=constrainTiming(validateOverrides(record.overrides));
   }
   load();
   effective=resolve();
+  if(enabled)appearance.setOverrides(working);
 
   function changedIds(before,after) {
     return before===after?[]:parameters.flatMap(({id})=>sameValue(before[id],after[id])?[]:[id]);
@@ -330,17 +320,10 @@ window.visualDebug=(()=>{
     if(enabled || preferred===undefined)return false;
     sidebarPreference=preferred;
     if(phase==='finish'){
-      const legacy=preserveLegacyLayout?readRecord(layoutKey):{};
-      preferenceError='Sidebar 偏好保存失败';
-      // Preserve pending migration fields even when the original read failed.
-      if(!legacy.unavailable){
-        const {value}=legacy;
-        const retained=value && typeof value==='object' && !Array.isArray(value)?value:{};
-        try{
-          localStorage.setItem(layoutKey,JSON.stringify({...retained,sidebarPreferredWidth:preferred}));
-          preferenceError='';
-        }catch{}
-      }
+      try{
+        localStorage.setItem(layoutKey,JSON.stringify({sidebarPreferredWidth:preferred}));
+        preferenceError='';
+      }catch{preferenceError='Sidebar 偏好保存失败';}
     }
     publish([sidebarId],phase);
     return true;
@@ -359,10 +342,11 @@ window.visualDebug=(()=>{
       enabled=next;
       publish([...touched,...Object.keys(working)],'finish');
     },
-    values:group=>effective[group],
-    minimum:id=>id===totalId?effective.archive.liftEndMs+1:definitions.get(id)?.min,
+    values:group=>group==='appearance'?appearance.current:effective[group],
+    minimum:id=>id===totalId?effective.array.liftEndMs+1:definitions.get(id)?.min,
     hasOverride:id=>Object.hasOwn(working,id),
     subscribe(group,callback) {
+      if(group==='appearance')return appearance.subscribe(callback);
       subscribers[group].add(callback);
       return ()=>subscribers[group].delete(callback);
     },
@@ -381,7 +365,7 @@ window.visualDebug=(()=>{
       update(Object.fromEntries(parameters.map(({id,defaultValue})=>[id,defaultValue])));
     },
     inherit(id) {
-      if(!enabled || id!==sidebarId || !Object.hasOwn(working,id))return;
+      if(!enabled || !Object.hasOwn(working,id))return;
       const inherited={...working};
       delete inherited[id];
       replaceOverrides(inherited);

@@ -1,33 +1,33 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
 const snapshotKey='allfold.developer-snapshot',layoutKey='allfold.workbench-layout';
-const sidebar='workbench.sidebarPreferredWidth',count='archive.positions.count',lift='archive.liftEndMs',total='archive.totalDurationMs';
-const scripts=['workspace-layout-model.js','visual-debug-state.js'].map(name=>
+const sidebar='workbench.sidebarPreferredWidth',count='array.positions.count',lift='array.liftEndMs',total='array.totalDurationMs';
+const scripts=['appearance.js','workspace-layout-model.js','visual-debug-state.js'].map(name=>
   fs.readFileSync(path.join(__dirname,'../../frontend/ui',name),'utf8')).join('\n');
 const json=value=>JSON.parse(JSON.stringify(value));
-function visualFixture(storage=new Map([['inbox-rhine.developer-mode','true'],[layoutKey,'{"sidebarPreferredWidth":420}']])){
-  const window={};
+function visualFixture(storage=new Map([['allfold.developer-mode','true'],[layoutKey,'{"sidebarPreferredWidth":420}']]),media={}){
+  const window={matchMedia:query=>media[query]};
   vm.runInNewContext(scripts,{window,TextEncoder,localStorage:{
     getItem:key=>storage.get(key)??null,
     setItem:(key,value)=>storage.set(key,value),
   }});
-  return {visual:window.visualDebug,storage};
+  return {visual:window.visualDebug,appearance:window.allfoldAppearance,storage};
 }
 
 test('export keeps sparse overrides and suggests only changes from source defaults',()=>{
   const {visual,storage}=visualFixture();
-  visual.update({[sidebar]:320,'archive.height':null,[count]:{x:.12345,y:.93},[lift]:700});
+  visual.update({[sidebar]:320,'array.height':null,[count]:{x:.12345,y:.93},[lift]:700});
   const before=[...storage];
   const exported=json(visual.exportParameters({
     viewportWidth:600,viewportHeight:480,devicePixelRatio:2,visualViewportScale:1,
     sidebarEffectiveWidth:260,path:'/private/location',token:'sensitive',
   }));
   assert.deepEqual(exported,{
-    schemaVersion:1,
+    schemaVersion:2,
     baseline:{applicationVersion:null,buildId:null,defaults:{
-      [sidebar]:320,'archive.height':null,[count]:null,[lift]:180,[total]:600,
+      [sidebar]:320,'array.height':null,[count]:null,[lift]:180,[total]:600,
     }},
-    overrides:{[sidebar]:320,'archive.height':null,[count]:{x:.12345,y:.93},[lift]:700,[total]:701},
+    overrides:{[sidebar]:320,'array.height':null,[count]:{x:.12345,y:.93},[lift]:700,[total]:701},
     changes:{
       [count]:{defaultValue:null,suggestedValue:{x:.12345,y:.93}},
       [lift]:{defaultValue:180,suggestedValue:700},
@@ -44,10 +44,10 @@ test('export keeps sparse overrides and suggests only changes from source defaul
 test('export captures the last accepted preview without saving or creating another undo step',()=>{
   const {visual,storage}=visualFixture();
   const owner=visual.begin(),stored=[...storage];
-  visual.update({'archive.height':200},'input',owner);
-  visual.update({'archive.height':225},'input',owner);
-  assert.deepEqual(json(visual.exportParameters().overrides),{'archive.height':225});
-  assert.equal(visual.update({'archive.height':250},'input',owner),false);
+  visual.update({'array.height':200},'input',owner);
+  visual.update({'array.height':225},'input',owner);
+  assert.deepEqual(json(visual.exportParameters().overrides),{'array.height':225});
+  assert.equal(visual.update({'array.height':250},'input',owner),false);
   assert.deepEqual([...storage],stored);
   visual.undo();
   assert.deepEqual(json(visual.exportParameters().overrides),{});
@@ -66,7 +66,7 @@ test('Content dimensions are optional exchange environment entries with no effec
   assert.deepEqual(first.changes,{});
   assert.equal(first.dirty,false);
   first.environment[sidebar]=560;
-  first.environment['archive.height']=312.5;
+  first.environment['array.height']=312.5;
   const preview=visual.previewImport(JSON.stringify(first));
   assert.deepEqual(json(preview.applied),[]);
   assert.equal(visual.applyImport(preview),true);
@@ -77,19 +77,19 @@ test('Content dimensions are optional exchange environment entries with no effec
 
 test('an older source baseline previews replacement, skipped IDs and known default changes',()=>{
   const {visual,storage}=visualFixture();
-  visual.update({[sidebar]:480,'archive.height':275.5});
+  visual.update({[sidebar]:480,'array.height':275.5});
   const before=json(visual.exportParameters()),stored=[...storage];
   const preview=visual.previewImport(JSON.stringify({
-    schemaVersion:1,
+    schemaVersion:2,
     baseline:{applicationVersion:'0.0.9',buildId:'ab123cd',defaults:{[sidebar]:300,[count]:null,[lift]:200}},
     overrides:{[sidebar]:320,[count]:{x:.58,y:.27},[lift]:400,
-      'archive.retired':true,['__proto__']:{polluted:true},constructor:'ignored'},
+      'array.retired':true,['__proto__']:{polluted:true},constructor:'ignored'},
     changes:{[total]:{suggestedValue:800}},environment:{sidebarPreference:475,path:'ignored'},
   }));
   assert.deepEqual(json(preview),{
     applied:[{id:sidebar,value:320},{id:count,value:{x:.58,y:.27}},{id:lift,value:400}],
-    removed:[{id:'archive.height',value:275.5}],
-    skipped:['archive.retired','__proto__','constructor'],
+    removed:[{id:'array.height',value:275.5}],
+    skipped:['array.retired','__proto__','constructor'],
     baselineChanges:[{id:sidebar,exportedDefault:300,currentDefault:320},{id:lift,exportedDefault:200,currentDefault:180}],
     baseline:{applicationVersion:'0.0.9',buildId:'ab123cd'},
   });
@@ -101,18 +101,18 @@ test('import rejects files whose current parameters would need coercion or timin
   const {visual,storage}=visualFixture();
   visual.update({[total]:900});
   const before=json(visual.exportParameters()),stored=[...storage],status=json(visual.status());
-  const exchange=overrides=>JSON.stringify({schemaVersion:1,overrides});
+  const exchange=overrides=>JSON.stringify({schemaVersion:2,overrides});
   for(const [file,error] of [
     ['{',/invalid JSON/],
     ['[]',/JSON object/],
-    ['{"schemaVersion":2,"overrides":{}}',/schemaVersion/],
-    ['{"schemaVersion":1,"overrides":[]}',/overrides/],
-    [exchange({[sidebar]:480,[lift]:'400'}),/archive\.liftEndMs/],
+    ['{"schemaVersion":3,"overrides":{}}',/schemaVersion/],
+    ['{"schemaVersion":2,"overrides":[]}',/overrides/],
+    [exchange({[sidebar]:480,[lift]:'400'}),/array\.liftEndMs/],
     [exchange({[sidebar]:480.5}),/sidebarPreferredWidth/],
     [exchange({[sidebar]:900}),/sidebarPreferredWidth/],
-    [exchange({[count]:{x:1.1,y:.2}}),/archive\.positions\.count/],
-    [exchange({[count]:{x:.3,y:.2,unit:'px'}}),/archive\.positions\.count/],
-    ['{"schemaVersion":1,"overrides":{"archive.height":1e309}}',/archive\.height/],
+    [exchange({[count]:{x:1.1,y:.2}}),/array\.positions\.count/],
+    [exchange({[count]:{x:.3,y:.2,unit:'px'}}),/array\.positions\.count/],
+    ['{"schemaVersion":2,"overrides":{"array.height":1e309}}',/array\.height/],
     [exchange({[lift]:600}),/must be greater/],
     [exchange({[lift]:500,[total]:500}),/must be greater/],
     [exchange({retired:'多'.repeat(Math.floor(visual.maxExchangeBytes/2))}),/exceeds/],
@@ -124,21 +124,21 @@ test('import rejects files whose current parameters would need coercion or timin
 
 test('confirmed import replaces sparse overrides atomically as one undoable operation',()=>{
   const {visual:source}=visualFixture();
-  source.update({[sidebar]:320,'archive.height':null,[count]:{x:.33,y:.67},[lift]:650});
+  source.update({[sidebar]:320,'array.height':null,[count]:{x:.33,y:.67},[lift]:650});
   const file=source.exportParameters();
-  file.changes['archive.panelShift']={suggestedValue:72};
-  file.overrides['archive.removed']=null;
+  file.changes['array.panelShift']={suggestedValue:72};
+  file.overrides['array.removed']=null;
   const {visual,storage}=visualFixture();
-  visual.update({[sidebar]:500,'archive.paneWidth':250});
+  visual.update({[sidebar]:500,'array.paneWidth':250});
   assert.equal(visual.save(),true);
   const stored=[...storage],before=json(visual.exportParameters().overrides);
   const preview=visual.previewImport(JSON.stringify(file));
   const events=[];
-  for(const group of ['workbench','archive'])visual.subscribe(group,event=>events.push({group,...event}));
+  for(const group of ['workbench','array'])visual.subscribe(group,event=>events.push({group,...event}));
   assert.equal(visual.applyImport(preview),true);
   const imported=json(visual.exportParameters().overrides);
-  assert.deepEqual(imported,{[sidebar]:320,'archive.height':null,[count]:{x:.33,y:.67},[lift]:650,[total]:651});
-  assert.deepEqual(events.map(({group,phase})=>[group,phase]),[['workbench','finish'],['archive','finish']]);
+  assert.deepEqual(imported,{[sidebar]:320,'array.height':null,[count]:{x:.33,y:.67},[lift]:650,[total]:651});
+  assert.deepEqual(events.map(({group,phase})=>[group,phase]),[['workbench','finish'],['array','finish']]);
   assert.equal(visual.status().dirty,true);
   assert.deepEqual([...storage],stored);
 
@@ -151,7 +151,7 @@ test('confirmed import replaces sparse overrides atomically as one undoable oper
   visual.save();
   assert.deepEqual(json(visualFixture(storage).visual.exportParameters().overrides),imported);
 
-  const empty=visual.previewImport('{"schemaVersion":1,"overrides":{}}');
+  const empty=visual.previewImport('{"schemaVersion":2,"overrides":{}}');
   assert.equal(empty.applied.length,0);
   assert.equal(empty.removed.length,5);
   assert.equal(visual.applyImport(empty),true);
@@ -163,13 +163,13 @@ test('confirmed import replaces sparse overrides atomically as one undoable oper
 
 test('stale, disabled or already confirmed previews cannot replace working overrides',()=>{
   const {visual}=visualFixture();
-  const file='{"schemaVersion":1,"overrides":{"archive.height":125}}';
+  const file='{"schemaVersion":2,"overrides":{"array.height":125}}';
   const beforeEdit=visual.previewImport(file);
   visual.update({[sidebar]:500});
   visual.undo();
   assert.equal(visual.applyImport(beforeEdit),false);
   assert.equal(visual.status().canRedo,true);
-  const unchanged=visual.previewImport('{"schemaVersion":1,"overrides":{"archive.retired":null}}');
+  const unchanged=visual.previewImport('{"schemaVersion":2,"overrides":{"array.retired":null}}');
   assert.equal(unchanged.applied.length,0);
   assert.equal(visual.applyImport(unchanged),true);
   assert.equal(visual.status().canRedo,true);
@@ -184,5 +184,75 @@ test('stale, disabled or already confirmed previews cannot replace working overr
   assert.equal(visual.applyImport(current),true);
   assert.equal(visual.applyImport(current),false);
   assert.equal(visual.status().canRedo,false);
-  assert.deepEqual(json(visual.exportParameters().overrides),{'archive.height':125});
+  assert.deepEqual(json(visual.exportParameters().overrides),{'array.height':125});
+});
+
+test('normal preferences, System changes and branch-specific colors preserve the saved developer baseline',()=>{
+  const query=()=>({matches:false,addEventListener(type,fn){this.change=fn;}});
+  const dark=query(),reduce=query();
+  const {visual,appearance,storage}=visualFixture(undefined,{'(prefers-color-scheme: dark)':dark,'(prefers-reduced-motion: reduce)':reduce});
+  const bg='appearance.palette.classic.dark.bg';
+  appearance.setPreference('mode','system');
+  assert.equal(appearance.current.colors.bg,'#eeede7');
+  dark.matches=true;dark.change();
+  assert.equal(appearance.current.colors.bg,'#0b0b0b');
+  assert.equal(appearance.preference('mode'),'system');
+  assert.equal(visual.status().canUndo,false);
+  const owner=visual.begin();
+  visual.update({[bg]:'#123456'},'input',owner);
+  visual.update({[bg]:'#345678'},'input',owner);
+  visual.finish([bg],owner);
+  assert.equal(appearance.current.hasActiveOverrides,true);
+  dark.matches=false;dark.change();
+  assert.equal(appearance.current.hasActiveOverrides,false);
+  dark.matches=true;dark.change();
+  assert.equal(appearance.current.colors.bg,'#345678');
+  visual.undo();
+  assert.equal(appearance.current.colors.bg,'#0b0b0b');
+  assert.equal(visual.status().canUndo,false);
+  visual.redo();
+  visual.update({'appearance.palette':'classic'});
+  assert.equal(visual.save(),true);
+  appearance.setPreference('palette','hearth');
+  reduce.matches=true;reduce.change();
+  assert.equal(visual.status().dirty,false);
+  assert.equal(appearance.current.palette,'classic');
+  assert.equal(appearance.current.reducedMotion,true);
+  visual.setEnabled(false);
+  assert.equal(appearance.current.colors.bg,'#140b05');
+  visual.setEnabled(true);
+  visual.inherit('appearance.palette');
+  assert.equal(appearance.current.palette,'hearth');
+  const file=visual.exportParameters();
+  assert.equal(file.overrides[bg],'#345678');
+  const sameColor=visual.previewImport(JSON.stringify({...file,baseline:{defaults:{[bg]:'#0B0B0B'}}}));
+  assert.deepEqual(json(sameColor.baselineChanges),[]);
+  const preview=visual.previewImport(JSON.stringify({...file,baseline:{defaults:{[bg]:'#ab1234','appearance.mode':'system'}}}));
+  assert.deepEqual(json(preview.baselineChanges),[
+    {id:'appearance.mode',exportedDefault:'system',currentDefault:'light'},
+    {id:bg,exportedDefault:'#ab1234',currentDefault:'#0b0b0b'},
+  ]);
+  assert.equal(visual.applyImport(preview),true);
+  const restored=visualFixture(storage).appearance;
+  assert.equal(restored.current.palette,'classic');
+  assert.equal(restored.preference('palette'),'hearth');
+  assert.equal(visual.update({[bg]:'red'}),false);
+  assert.throws(()=>visual.previewImport(JSON.stringify({...file,overrides:{'appearance.abstractSize':'110'}})),/Invalid value/);
+  visual.defaults();
+  assert.equal(appearance.current.mode,'light');
+  assert.equal(visual.hasOverride(bg),true);
+  assert.equal(visual.hasOverride('appearance.mode'),true);
+  assert.ok(JSON.stringify(visual.exportParameters(),null,2).length<visual.maxExchangeBytes);
+});
+test('invalid ordinary fields use formal defaults individually and failed saves retain usable session choices',()=>{
+  const storage=new Map([['allfold.ui.appearance','{"palette":"sweetpie","abstractSize":"125","uiFont":"system-sans"}']]);
+  const {appearance}=visualFixture(storage);
+  assert.equal(appearance.current.palette,'classic');
+  assert.equal(appearance.current.abstractSize,100);
+  assert.equal(appearance.current.uiFont,'system-sans');
+  storage.set=()=>{throw Error('quota');};
+  appearance.setPreference('readingFont','system-sans');
+  assert.equal(appearance.current.readingFont,'system-sans');
+  assert.match(appearance.storageError,/未保存/);
+  assert.throws(()=>appearance.setPreference('abstractSize',120),/Invalid/);
 });

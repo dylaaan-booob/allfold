@@ -443,7 +443,7 @@ availability and cannot permanently prevent an eligible new attempt.
 
 ## Projection, restart and evidence
 
-Archive and ARRAY share Download/Cancel and local body actions. Admission
+ARRAY and LIST share Download/Cancel and local body actions. Admission
 releases the page request lock; reader navigation, Reject and unrelated Run stay
 available. Body admission, changes in byte progress and source observations,
 cancel, cleanup and actual release invalidate the affected Paper. The renderer

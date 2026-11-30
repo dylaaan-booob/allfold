@@ -15,13 +15,13 @@ def patch_body(state, **changes):
 def test_autosave_patches_only_requested_fields_and_rejects_stale_revisions(tmp_path):
     config, _, _, _ = current_mapping_document(tmp_path)
     with TestClient(create_app(config, electron_bridge=OfflineBridge()), base_url='http://localhost') as client:
-        opened = client.get('/api/ui-next/settings').json()
-        saved = client.post('/api/ui-next/settings/autosave', json=patch_body(opened, name='Updated Monitor')).json()
+        opened = client.get('/api/ui/settings').json()
+        saved = client.post('/api/ui/settings/autosave', json=patch_body(opened, name='Updated Monitor')).json()
         assert saved['saved'] and saved['values']['name'] == 'Updated Monitor'
         assert saved['values']['keyword_expression'] == 'causal'
-        rejected = client.post('/api/ui-next/settings/autosave', json=patch_body(opened, log_level='DEBUG')).json()
+        rejected = client.post('/api/ui/settings/autosave', json=patch_body(opened, log_level='DEBUG')).json()
         assert rejected['outcome'] == 'REVISION_CONFLICT'
-        actual = client.get('/api/ui-next/settings').json()
+        actual = client.get('/api/ui/settings').json()
         assert actual['values']['name'] == 'Updated Monitor' and actual['values']['log_level'] == 'INFO'
 
 
@@ -47,9 +47,9 @@ def test_settings_subscription_reflects_only_saved_and_accepted_configuration(tm
                     assert event['context'] == initial['context']
                 return event['sequence']
 
-            snapshot = '/api/ui-next/settings?accepted=true'
+            snapshot = '/api/ui/settings?accepted=true'
             opened = client.get(snapshot).json()
-            saved = client.post('/api/ui-next/settings/autosave', json=patch_body(opened, name='Ordinary edit')).json()
+            saved = client.post('/api/ui/settings/autosave', json=patch_body(opened, name='Ordinary edit')).json()
             assert saved['saved']
             sequence = observe_configuration_change()
             assert client.get(snapshot).json()['values']['name'] == 'Ordinary edit'
@@ -89,7 +89,7 @@ def test_partial_save_publishes_the_committed_settings_and_structure(tmp_path, m
         with client.websocket_connect('ws://127.0.0.1:18767/api/business/ws', headers={'origin': origin}) as socket:
             socket.send_json({'type': 'auth', 'token': token})
             ready = socket.receive_json()
-            endpoint = '/api/ui-next/settings?accepted=true'
+            endpoint = '/api/ui/settings?accepted=true'
             opened = client.get(endpoint).json()
             groups = [*opened['values']['groups'], 'New group']
             request = form(opened) | {'name': 'Uncommitted monitor', 'settings_group': groups}
@@ -121,8 +121,8 @@ def test_saved_workspace_switch_advances_context_before_new_library_exists(tmp_p
         with client.websocket_connect('ws://127.0.0.1:18767/api/business/ws', headers={'origin': origin}) as socket:
             socket.send_json({'type': 'auth', 'token': token})
             ready = socket.receive_json()
-            assert client.get('/api/ui-next/workspace').json()['workspace_id'] == initial_library
-            baseline = client.get('/api/ui-next/settings?accepted=true').json()
+            assert client.get('/api/ui/workspace').json()['workspace_id'] == initial_library
+            baseline = client.get('/api/ui/settings?accepted=true').json()
             result = client.post('/settings/save', data=form(baseline) | {'output_dir': target.name})
             assert result.json()['saved']
             context = ready['context'] + 1
@@ -131,7 +131,7 @@ def test_saved_workspace_switch_advances_context_before_new_library_exists(tmp_p
             while event['context'] < context:
                 event = socket.receive_json()
             assert event['type'] == 'resync' and event['reason'] == 'context'
-            current = client.get('/api/ui-next/workspace').json()
+            current = client.get('/api/ui/workspace').json()
             assert current['workspace_id'] is None and not current['initialized']
             assert not target.exists()
             assert initial_path.is_dir()
@@ -157,7 +157,7 @@ def test_delayed_save_receipt_keeps_the_context_that_produced_its_state(tmp_path
 
     monkeypatch.setattr(web_app, 'run_in_threadpool', delay_first_save)
     with TestClient(create_app(config, electron_bridge=OfflineBridge()), base_url='http://localhost') as client:
-        endpoint = '/api/ui-next/settings?accepted=true'
+        endpoint = '/api/ui/settings?accepted=true'
         before = client.get(endpoint)
         with ThreadPoolExecutor(max_workers=1) as pool:
             old_save = pool.submit(client.post, '/settings/save', data=form(before.json()) | {'name': 'First Save'})
@@ -182,7 +182,7 @@ def test_read_only_settings_recovery_leaves_first_user_state_write_to_save(tmp_p
     config, _, _, _ = current_mapping_document(tmp_path)
     config.unlink()
     with TestClient(create_app(config, electron_bridge=OfflineBridge()), base_url='http://localhost') as client:
-        endpoint = '/api/ui-next/settings?accepted=true'
+        endpoint = '/api/ui/settings?accepted=true'
         opened = client.get(endpoint).json()
         assert any(issue['source'] == 'monitor_config' for issue in opened['issues'])
         assert not config.exists() and not user_state_path(config).exists()
@@ -199,28 +199,28 @@ def test_autosave_allows_unrelated_inputs_but_defers_overlapping_service_edits(t
     config, _, _, service = current_mapping_document(tmp_path, method="manual")
     app = create_app(config, electron_bridge=OfflineBridge())
     with TestClient(app, base_url='http://localhost') as client:
-        opened = client.get('/api/ui-next/settings').json()
+        opened = client.get('/api/ui/settings').json()
         saved_scope = BrowserServiceSnapshot.read(config)
         owner = app.state.browser_task_lock.acquire('login', scopes={saved_scope.service_scope(service.id)})
-        saved = client.post('/api/ui-next/settings/autosave', json=patch_body(opened, name='After edit')).json()
+        saved = client.post('/api/ui/settings/autosave', json=patch_body(opened, name='After edit')).json()
         assert saved['saved'] and saved['values']['name'] == 'After edit'
         services = saved['values']['access_services']
         services[0]['access_url'] = 'https://changed.example/'
-        pending = client.post('/api/ui-next/settings/autosave', json=patch_body(saved, access_services=services)).json()
+        pending = client.post('/api/ui/settings/autosave', json=patch_body(saved, access_services=services)).json()
         assert pending['outcome'] == 'TASK_ACTIVE' and not pending['saved']
         app.state.browser_task_lock.release(owner)
-        saved = client.post('/api/ui-next/settings/autosave', json=patch_body(saved, access_services=services)).json()
+        saved = client.post('/api/ui/settings/autosave', json=patch_body(saved, access_services=services)).json()
         assert saved['saved'] and saved['values']['access_services'][0]['access_url'] == 'https://changed.example/'
 
 
 def test_autosave_rejects_secrets_workspace_moves_and_service_removal(tmp_path):
     config, _, _, service = current_mapping_document(tmp_path)
     with TestClient(create_app(config, electron_bridge=OfflineBridge()), base_url='http://localhost') as client:
-        opened = client.get('/api/ui-next/settings').json()
+        opened = client.get('/api/ui/settings').json()
         for changes in ({'output_dir': 'other'}, {'openalex_key_action': 'clear'}, {'pubmed_key_action': 'clear'}, {'access_services': []}):
-            rejected = client.post('/api/ui-next/settings/autosave', json=patch_body(opened, **changes)).json()
+            rejected = client.post('/api/ui/settings/autosave', json=patch_body(opened, **changes)).json()
             assert not rejected['saved'] and rejected['outcome'] == 'INVALID_DRAFT'
-        actual = client.get('/api/ui-next/settings').json()
+        actual = client.get('/api/ui/settings').json()
         assert actual['values']['output_dir'] == 'workspace'
         assert actual['values']['access_services'][0]['id'] == service.id
 
@@ -230,13 +230,13 @@ def test_explicit_save_preserves_unrelated_browser_work(tmp_path):
     config, _, _, _ = current_mapping_document(tmp_path)
     app = create_app(config, electron_bridge=OfflineBridge())
     with TestClient(app, base_url='http://localhost') as client:
-        opened = client.get('/api/ui-next/settings').json()
+        opened = client.get('/api/ui/settings').json()
         owner = app.state.browser_task_lock.acquire('prepare')
         submitted = form(opened)
         submitted['name'] = 'Unsafe change'
         rejected = client.post('/settings/save', data=submitted).json()
         assert rejected['saved']
-        assert client.get('/api/ui-next/settings').json()['values']['name'] == 'Unsafe change'
+        assert client.get('/api/ui/settings').json()['values']['name'] == 'Unsafe change'
         app.state.browser_task_lock.release(owner)
 
 
@@ -252,14 +252,14 @@ def test_ordinary_run_allows_autosave_before_worker_settles(tmp_path, monkeypatc
     config, _, _, _ = current_mapping_document(tmp_path)
     app = create_app(config, electron_bridge=OfflineBridge())
     with TestClient(app, base_url='http://localhost') as client:
-        opened = client.get('/api/ui-next/settings').json()
+        opened = client.get('/api/ui/settings').json()
         try:
-            started = client.post('/api/ui-next/run', json={'csrf_token': opened['csrf_token']})
+            started = client.post('/api/ui/run', json={'csrf_token': opened['csrf_token']})
             assert started.status_code == 200 and entered.wait(2)
             assert app.state.browser_task_lock.owner is None
-            saved = client.post('/api/ui-next/settings/autosave', json=patch_body(opened, name='Later')).json()
+            saved = client.post('/api/ui/settings/autosave', json=patch_body(opened, name='Later')).json()
             assert saved['saved']
-            assert client.get('/api/ui-next/settings').json()['values']['name'] == 'Later'
+            assert client.get('/api/ui/settings').json()['values']['name'] == 'Later'
         finally:
             release.set()
 
@@ -299,11 +299,11 @@ def test_ordinary_save_allows_foreground_started_after_preflight(tmp_path, monke
         monkeypatch.setitem(integrated.BASE_URLS, 'openalex', origin.url)
         app = create_app(config, electron_bridge=OfflineBridge(), diagnostics_root=tmp_path / 'logs')
         with TestClient(app, base_url='http://localhost') as client:
-            opened = client.get('/api/ui-next/settings').json()
+            opened = client.get('/api/ui/settings').json()
 
             def save():
                 if save_path == 'autosave':
-                    return client.post('/api/ui-next/settings/autosave',
+                    return client.post('/api/ui/settings/autosave',
                         json=patch_body(opened, keyword_expression='inference')).json()
                 submitted = form(opened)
                 submitted['keyword_expression'] = 'inference'
@@ -313,14 +313,14 @@ def test_ordinary_save_allows_foreground_started_after_preflight(tmp_path, monke
                 saving = pool.submit(save)
                 try:
                     assert preflight.wait(2)
-                    started = client.post('/api/ui-next/run', json={'csrf_token': opened['csrf_token']})
+                    started = client.post('/api/ui/run', json={'csrf_token': opened['csrf_token']})
                     assert started.status_code == 200, started.text
                     assert requesting.wait(2)
                     resume_save.set()
                     saved = saving.result(timeout=2)
                     assert saved['saved']
-                    assert client.get('/api/ui-next/settings').json()['values']['keyword_expression'] == 'inference'
-                    active = client.get('/api/ui-next/run').json()
+                    assert client.get('/api/ui/settings').json()['values']['keyword_expression'] == 'inference'
+                    active = client.get('/api/ui/run').json()
                     assert active['snapshot']['inputs']['keyword_expression'] != 'inference'
                     assert active['next_run']['inputs']['keyword_expression'] == 'inference'
                     assert active['current_result'] is None
@@ -330,11 +330,11 @@ def test_ordinary_save_allows_foreground_started_after_preflight(tmp_path, monke
                     resume_save.set()
                     finish_request.set()
                     app.state.run_coordinator.join()
-            actual = client.get('/api/ui-next/run').json()
+            actual = client.get('/api/ui/run').json()
             assert actual['current_result']['outcome'] == 'COMPLETED'
             assert actual['latest_result'] == actual['current_result']
             assert origin.requests
-            assert client.get('/api/ui-next/settings').json()['values']['keyword_expression'] == 'inference'
+            assert client.get('/api/ui/settings').json()['values']['keyword_expression'] == 'inference'
 
 
 @pytest.mark.parametrize('resume_confirmed', [True, False])
@@ -356,12 +356,12 @@ def test_credentials_settle_without_canceling_unrelated_browser_work(tmp_path, r
     bridge = CredentialsBridge()
     app = create_app(config, electron_bridge=bridge)
     with TestClient(app, base_url='http://localhost') as client:
-        opened = client.get('/api/ui-next/settings').json()
+        opened = client.get('/api/ui/settings').json()
         body = {'csrf_token': opened['csrf_token'], 'operation': 'save', 'username': 'fixture',
                 'password': 'synthetic-only', 'expected_revision': 'missing'}
         owner = app.state.browser_task_lock.acquire('covers')
         try:
-            saved = client.post('/api/ui-next/settings/credentials', json=body).json()
+            saved = client.post('/api/ui/settings/credentials', json=body).json()
             assert {key: saved[key] for key in ('ok', 'configured', 'username', 'revision')} == {
                 'ok': True, 'configured': True, 'username': 'fixture', 'revision': 'new'}
             assert ('message' not in saved) is resume_confirmed
@@ -369,7 +369,7 @@ def test_credentials_settle_without_canceling_unrelated_browser_work(tmp_path, r
             assert app.state.browser_task_lock.owners == (owner,)
         finally:
             app.state.browser_task_lock.release(owner)
-        actual = client.get('/api/ui-next/settings').json()
+        actual = client.get('/api/ui/settings').json()
         assert actual['values']['monitor_revision_digest'] == opened['values']['monitor_revision_digest']
         assert 'synthetic-only' not in str(actual)
 
@@ -419,11 +419,11 @@ def test_access_save_waits_old_context_cleanup_without_holding_settings_lock(tmp
         app.state.login.start(config, manual_service_id=manual.id)
         app.state.login.join()
         old = BrowserServiceSnapshot.read(config)
-        opened = client.get('/api/ui-next/settings').json()
+        opened = client.get('/api/ui/settings').json()
         rows = opened['values']['access_services']
         rows[-1]['access_url'] = 'https://replacement.example/'
         with ThreadPoolExecutor(max_workers=1) as pool:
-            saving = pool.submit(client.post, '/api/ui-next/settings/autosave',
+            saving = pool.submit(client.post, '/api/ui/settings/autosave',
                 json=patch_body(opened, access_services=rows))
             try:
                 assert bridge.invalidating.wait(2)
@@ -474,14 +474,14 @@ def test_reload_accepts_external_service_edit_only_after_login_settles(tmp_path)
     bridge = Native()
     app = create_app(config, electron_bridge=bridge)
     with TestClient(app, base_url='http://localhost') as client:
-        settings = client.get('/api/ui-next/settings').json()
+        settings = client.get('/api/ui/settings').json()
         request = {'csrf_token': settings['csrf_token'], 'service_id': service.id}
         assert client.post('/api/login/start', json=request).status_code == 200
         assert bridge.dispatched.wait(2)
         current = read_user_state(config)
         replacement = service.model_copy(update={'access_url': 'https://replacement.example/'})
         compare_write_user_state(config, replace(current.state, access_services=(replacement,)), current.revision)
-        assert client.get('/api/ui-next/settings').json()['values']['access_services'][0]['access_url'] == replacement.access_url
+        assert client.get('/api/ui/settings').json()['values']['access_services'][0]['access_url'] == replacement.access_url
         assert not bridge.cancelled.is_set()
 
         from settings_api_helpers import form
@@ -520,7 +520,7 @@ def test_invalid_external_configuration_and_stale_cas_preflight_do_not_revoke(tm
     app = create_app(config, electron_bridge=StaleCredentials())
     host = app.state.workspace_tasks
     with TestClient(app, base_url='http://localhost') as client:
-        opened = client.get('/api/ui-next/settings').json()
+        opened = client.get('/api/ui/settings').json()
         captured = host.capture_inputs()
         config.write_text('invalid: [')
         reload = form(opened) | {'reload_step': 'confirm', 'reload_word': 'RELOAD'}
@@ -528,7 +528,7 @@ def test_invalid_external_configuration_and_stale_cas_preflight_do_not_revoke(tm
         captured.verify(providers=('openalex',), authentication=True)
         config.write_text(contents)
         write_credential(config, action='replace', key='fixture-new-key', revision='missing')
-        response = client.post('/api/ui-next/settings/credentials', json={
+        response = client.post('/api/ui/settings/credentials', json={
             'csrf_token': opened['csrf_token'], 'operation': 'clear', 'username': '',
             'password': '', 'expected_revision': 'stale',
         })
@@ -555,9 +555,9 @@ def test_institution_entry_settings_revoke_authentication_with_the_same_school(t
     app = create_app(config, electron_bridge=OfflineBridge())
     host = app.state.workspace_tasks
     with TestClient(app, base_url='http://localhost') as client:
-        opened = client.get('/api/ui-next/settings').json()
+        opened = client.get('/api/ui/settings').json()
         original = host.capture_inputs()
-        saved = client.post('/api/ui-next/settings/autosave', json=patch_body(opened, **{field: value})).json()
+        saved = client.post('/api/ui/settings/autosave', json=patch_body(opened, **{field: value})).json()
         assert saved['saved'] and saved['values'][field] == value
         with pytest.raises(InvalidPaperState):
             original.verify(authentication=True)
@@ -572,10 +572,10 @@ def test_invalid_access_draft_and_external_workspace_target_do_not_revoke(tmp_pa
     app = create_app(config, electron_bridge=OfflineBridge())
     host = app.state.workspace_tasks
     with TestClient(app, base_url='http://localhost') as client:
-        opened = client.get('/api/ui-next/settings').json()
+        opened = client.get('/api/ui/settings').json()
         captured = host.capture_inputs()
         access = [dict(row, access_url='') for row in opened['values']['access_services']]
-        invalid = client.post('/api/ui-next/settings/autosave', json=patch_body(opened, access_services=access))
+        invalid = client.post('/api/ui/settings/autosave', json=patch_body(opened, access_services=access))
         assert invalid.json()['outcome'] == 'INVALID_DRAFT'
         captured.verify(service_ids=(service.id,))
 
@@ -599,7 +599,7 @@ def test_reload_rejects_service_and_key_from_different_reads(tmp_path, monkeypat
     app = create_app(config, electron_bridge=OfflineBridge())
     host = app.state.workspace_tasks
     with TestClient(app, base_url='http://localhost') as client:
-        opened = client.get('/api/ui-next/settings').json()
+        opened = client.get('/api/ui/settings').json()
         confirm = form(opened) | {'reload_step': 'confirm', 'reload_word': 'RELOAD'}
         previous = host.capture_inputs()
         replacement = service.model_copy(update={'access_url': 'https://new.example/'})

@@ -1,4 +1,4 @@
-"""Isolated Registry data and Settings FormData from the UI Next JSON projection."""
+"""Isolated Registry data and Settings FormData from the UI JSON projection."""
 
 from contextlib import closing
 import sqlite3

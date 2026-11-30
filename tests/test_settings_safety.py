@@ -156,11 +156,11 @@ def test_settings_resolve_journal_before_claiming_write_admission(tmp_path, monk
     monkeypatch.setattr(settings_module, 'verify_journal', verify_journal)
     app = create_app(config, electron_bridge=OfflineBridge())
     with TestClient(app, base_url='http://localhost') as client, ThreadPoolExecutor(max_workers=1) as pool:
-        opened = client.get('/api/ui-next/settings').json()
+        opened = client.get('/api/ui/settings').json()
         original = app.state.workspace_tasks.capture_inputs()
         if save_path == 'autosave':
             journals = [{**row, 'name': 'Resolved Journal'} for row in opened['values']['journals']]
-            resolving = pool.submit(client.post, '/api/ui-next/settings/autosave', json=patch_body(opened,
+            resolving = pool.submit(client.post, '/api/ui/settings/autosave', json=patch_body(opened,
                 journals=journals, institution_product_tenant_id='new-tenant'))
         else:
             draft = form(opened)
@@ -172,7 +172,7 @@ def test_settings_resolve_journal_before_claiming_write_admission(tmp_path, monk
             app.state.settings_write_lock.release()
             with workspace_path_lock(tmp_path / 'workspace'):
                 original.verify(authentication=True)
-            saved = client.post('/api/ui-next/settings/autosave', json=patch_body(opened, name='Concurrent edit')).json()
+            saved = client.post('/api/ui/settings/autosave', json=patch_body(opened, name='Concurrent edit')).json()
             assert saved['saved']
         finally:
             release.set()

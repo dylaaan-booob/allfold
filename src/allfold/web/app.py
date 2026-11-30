@@ -70,9 +70,9 @@ from allfold.web.settings_form import (
     settings_form_from_submission,
 )
 from allfold.application.coordinators.login import LoginCoordinator
-from allfold.web.ui_next import install_ui_next, ui_next_page
+from allfold.web.ui import install_ui, ui_page
 
-_STATIC_DIR = Path(__file__).resolve().parent / "static"
+_UI_DIR = Path(__file__).resolve().parent / "static" / "ui"
 _ALLOWED_HOSTS = ["localhost", "127.0.0.1"]
 
 
@@ -80,7 +80,7 @@ class _UIStaticFiles(StaticFiles):
     async def get_response(self, path, scope):
         response = await super().get_response(path, scope)
         # Revalidate unversioned UI code after updates, including 304 responses.
-        if path.startswith("ui_next/") and Path(path).suffix in {".js", ".css"}:
+        if Path(path).suffix in {".js", ".css"}:
             response.headers["Cache-Control"] = "no-cache"
         return response
 
@@ -349,7 +349,7 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
         TrustedHostMiddleware,
         allowed_hosts=_ALLOWED_HOSTS,
     )
-    app.mount("/static", _UIStaticFiles(directory=_STATIC_DIR), name="static")
+    app.mount("/static/ui", _UIStaticFiles(directory=_UI_DIR), name="static")
 
 
     @app.get('/api/papers/{paper_id}/fields')
@@ -393,7 +393,7 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
 
     @app.get("/", include_in_schema=False)
     def workspace_page():
-        return ui_next_page()
+        return ui_page()
 
     from allfold.web.diagnostics_api import install_diagnostics_api
     logs_reset_preview = install_diagnostics_api(app, run_slot=run_slot)
@@ -829,5 +829,5 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
 
     install_settings_api(app, resolved_config_path, csrf_token,
                          reset_preview=reset_preview_context)
-    install_ui_next(app, csrf_token)
+    install_ui(app, csrf_token)
     return app

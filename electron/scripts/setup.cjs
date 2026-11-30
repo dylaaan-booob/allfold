@@ -28,7 +28,7 @@ function setup() {
   const binary=path.join(installed,'dist',fs.readFileSync(path.join(installed,'path.txt'),'utf8').trim());
   if(!fs.statSync(binary).isFile())throw Error('Electron binary missing');
   run('npm',['ci','--prefix','tools']);
-  run(process.execPath,['tools/build-ui-next.mjs']);
+  run(process.execPath,['tools/build-ui.mjs']);
   console.log('Setup complete. Start with: npm --prefix electron start');
 }
 if(require.main===module) {

@@ -27,8 +27,8 @@ window.workspaceSearch = (() => {
     if(!item){refresh();return;}
     dialog.close();
     Promise.resolve().then(()=>row.source.select(item)).then(result=>{
-      if(result===false)window.uiNext.notice('当前操作进行中，暂时无法打开此结果。');
-    }).catch(error=>window.uiNext.notice(error.message));
+      if(result===false)window.allfoldUI.notice('当前操作进行中，暂时无法打开此结果。');
+    }).catch(error=>window.allfoldUI.notice(error.message));
   }
   function refresh() {
     if(!dialog.open)return;

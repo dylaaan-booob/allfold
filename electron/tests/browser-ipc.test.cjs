@@ -15,7 +15,7 @@ test('Browser commands and presentation trust only the main Allfold document',as
     {sender:contents,senderFrame:{url:contents.mainFrame.url}},
     {sender:contents,senderFrame:{url:'https://remote.test/'}},
   ])for(const handler of handlers.values())assert.throws(()=>handler(bad,{}),/Untrusted/);
-  for(const url of ['http://127.0.0.1:18767/static/ui_next/index.html','https://remote.test/','about:blank']){
+  for(const url of ['http://127.0.0.1:18767/static/ui/index.html','https://remote.test/','about:blank']){
     contents.mainFrame.url=url;
     for(const handler of handlers.values())assert.throws(()=>handler(event,{}),/Untrusted/);
   }

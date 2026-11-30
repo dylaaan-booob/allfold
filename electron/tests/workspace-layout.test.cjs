@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
-const layoutKey='allfold.workbench-layout',archiveKey='inbox-rhine.archive-debug',snapshotKey='allfold.developer-snapshot';
-const modeKey='inbox-rhine.developer-mode';
+const layoutKey='allfold.workbench-layout',snapshotKey='allfold.developer-snapshot';
+const modeKey='allfold.developer-mode';
 const ui=path.join(__dirname,'../../frontend/ui');
 function load(context,...scripts){
   vm.createContext(context);
@@ -14,7 +14,7 @@ function visualFixture(storage=new Map(),blocked={}){
     getItem(key){if(blocked.read || blocked.readKey===key)throw Error('unavailable');return storage.get(key)??null;},
     setItem(key,value){if(blocked.write)throw Error('unavailable');storage.set(key,value);},
   };
-  load({window,localStorage},'workspace-layout-model.js','visual-debug-state.js');
+  load({window,localStorage},'appearance.js','workspace-layout-model.js','visual-debug-state.js');
   return window.visualDebug;
 }
 test('rails are allocated first; sidebar yields to the content minimum and overlays below its own minimum',()=>{
@@ -68,7 +68,7 @@ function fixture(preferences={}) {
   const context={window,document,localStorage:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value)},
     setTimeout:fn=>{timers.set(++timerId,fn);return timerId;},clearTimeout:id=>timers.delete(id),
     ResizeObserver:class{constructor(fn){observers.push(fn);}observe(){}},MutationObserver:class{observe(){}}};
-  load(context,'workspace-layout-model.js','visual-debug-state.js','workspace-layout.js');
+  load(context,'appearance.js','workspace-layout-model.js','visual-debug-state.js','workspace-layout.js');
   const root=get('root'),flyout=get('flyout'),sidebar=get('sidebar'),resize=get('resize'),input=get('draft'),reader=get('reader'),main=get('main');flyout.hidden=true;
   const index=get('index');index.dataset.flyout='index';const access=get('access');access.dataset.flyout='access';
   const info=get('info');info.dataset.sidebarView='info';const record=get('record');record.dataset.sidebarView='record';
@@ -158,11 +158,11 @@ test('mode changes preserve working overrides in session; Defaults previews sour
   const storage=new Map([[layoutKey,'{"sidebarPreferredWidth":420}']]);
   const debug=visualFixture(storage);
   const preferred=()=>debug.values('workbench').sidebarPreferredWidth;
-  const height=()=>debug.values('archive').height;
+  const height=()=>debug.values('array').height;
   assert.equal(preferred(),420);
   debug.setEnabled(true);
   assert.equal(debug.status().dirty,false);
-  debug.update({'workbench.sidebarPreferredWidth':460,'archive.height':520});
+  debug.update({'workbench.sidebarPreferredWidth':460,'array.height':520});
   assert.equal(debug.save(),true);
   const baseline=storage.get(snapshotKey);
   debug.defaults();
@@ -181,143 +181,87 @@ test('mode changes preserve working overrides in session; Defaults previews sour
   assert.equal(preferred(),460);
   assert.equal(height(),520);
   assert.equal(debug.status().dirty,false);
-  debug.update({'archive.height':540});
+  debug.update({'array.height':540});
   const off=visualFixture(storage);
-  assert.equal(off.values('archive').height,null);
+  assert.equal(off.values('array').height,null);
   assert.equal(off.values('workbench').sidebarPreferredWidth,420);
   storage.set(modeKey,'true');
   const reloaded=visualFixture(storage);
-  assert.equal(reloaded.values('archive').height,520);
+  assert.equal(reloaded.values('array').height,520);
   assert.equal(reloaded.values('workbench').sidebarPreferredWidth,460);
-});
-test('legacy migration splits Shelf and Rail/Flyout overrides from Sidebar preference and honors an empty new snapshot',()=>{
-  const storage=new Map([
-    [layoutKey,'{"railWidth":60,"flyoutPreferredWidth":320,"sidebarPreferredWidth":420}'],
-    [archiveKey,'{"height":600,"paneWidth":null,"shelfCapacity":0,"liftEndMs":800,"positions":{"count":{"x":-1,"y":2},"ruler":{"x":"0.1","y":0.2}}}'],
-    ['allfold.browser-services-width','460'],
-  ]);
-  const debug=visualFixture(storage);
-  assert.deepEqual({...debug.values('workbench')},{railWidth:48,flyoutPreferredWidth:280,sidebarPreferredWidth:420});
-  assert.equal(debug.values('archive').height,null);
-  assert.equal(debug.values('archive').liftEndMs,180);
-  assert.equal(debug.values('archive').positions.count,null);
-  assert.deepEqual(JSON.parse(storage.get(snapshotKey)),{version:1,overrides:{
-    'workbench.railWidth':60,'workbench.flyoutPreferredWidth':320,'archive.height':600,'archive.liftEndMs':800,
-    'archive.totalDurationMs':801,'archive.positions.count':{x:0,y:1},
-  }});
-  debug.setEnabled(true);
-  assert.equal(debug.values('archive').height,600);
-  assert.equal(debug.values('archive').paneWidth,null);
-  assert.equal(debug.values('archive').shelfCapacity,15);
-  assert.equal(debug.values('archive').totalDurationMs,801);
-  assert.deepEqual({...debug.values('archive').positions.count},{x:0,y:1});
-  assert.equal(debug.values('archive').positions.ruler,null);
-  assert.equal(storage.get('allfold.browser-services-width'),'460');
-  storage.set(snapshotKey,'{"version":1,"overrides":{}}');
-  const empty=visualFixture(storage);
-  empty.setEnabled(true);
-  assert.equal(empty.values('archive').height,null);
-  assert.deepEqual({...empty.values('workbench')},{railWidth:48,flyoutPreferredWidth:280,sidebarPreferredWidth:420});
-  assert.equal(empty.status().dirty,false);
-  assert.equal(storage.get(snapshotKey),'{"version":1,"overrides":{}}');
 });
 test('invalid fields, unreadable storage and failed writes keep accepted values and the last successful baseline',()=>{
   const storage=new Map([
     [layoutKey,'{"sidebarPreferredWidth":1,"railWidth":"60"}'],
-    [archiveKey,'{"height":600}'],
-    [snapshotKey,'{"version":1,"overrides":{"workbench.sidebarPreferredWidth":"500","archive.height":-1,"archive.liftEndMs":900,"archive.totalDurationMs":110,"archive.positions.count":{"x":2,"y":0.25},"unknown":"ignored"}}'],
+    [snapshotKey,'{"version":2,"overrides":{"workbench.sidebarPreferredWidth":"500","array.height":-1,"array.liftEndMs":900,"array.totalDurationMs":110,"array.positions.count":{"x":2,"y":0.25},"unknown":"ignored"}}'],
   ]);
   const blocked={};
   const debug=visualFixture(storage,blocked);
   debug.setEnabled(true);
   assert.equal(debug.values('workbench').sidebarPreferredWidth,320);
-  assert.equal(debug.values('archive').height,null);
-  assert.deepEqual({...debug.values('archive').positions.count},{x:1,y:0.25});
-  assert.equal(debug.values('archive').totalDurationMs,901);
+  assert.equal(debug.values('array').height,null);
+  assert.deepEqual({...debug.values('array').positions.count},{x:1,y:0.25});
+  assert.equal(debug.values('array').totalDurationMs,901);
   const baseline=storage.get(snapshotKey);
-  debug.update({'archive.height':450});
+  debug.update({'array.height':450});
   blocked.write=true;
   assert.equal(debug.save(),false);
   assert.equal(debug.status().dirty,true);
   assert.ok(debug.status().error);
-  assert.equal(debug.values('archive').height,450);
+  assert.equal(debug.values('array').height,450);
   assert.equal(storage.get(snapshotKey),baseline);
   debug.revert();
-  assert.equal(debug.values('archive').height,null);
-  assert.equal(debug.values('archive').totalDurationMs,901);
+  assert.equal(debug.values('array').height,null);
+  assert.equal(debug.values('array').totalDurationMs,901);
   storage.set(snapshotKey,'broken');
   const broken=visualFixture(storage);
   broken.setEnabled(true);
-  assert.equal(broken.values('archive').height,null);
+  assert.equal(broken.values('array').height,null);
   assert.ok(broken.status().error);
   const unreadable=visualFixture(storage,{read:true});
-  assert.equal(unreadable.values('archive').height,null);
+  assert.equal(unreadable.values('array').height,null);
   assert.ok(unreadable.status().error);
-  const migrationStorage=new Map([[archiveKey,'{"height":610}'],[layoutKey,'{"railWidth":60,"sidebarPreferredWidth":420}']]);
-  const migrationBlocked={write:true};
-  const migration=visualFixture(migrationStorage,migrationBlocked);
-  migration.setEnabled(true);
-  assert.equal(migration.values('archive').height,610);
-  assert.equal(migration.status().dirty,true);
-  assert.ok(migration.status().error);
-  assert.equal(migrationStorage.get(archiveKey),'{"height":610}');
-  assert.equal(migrationStorage.has(snapshotKey),false);
-  migrationBlocked.write=false;
-  migration.setEnabled(false);
-  migration.setSidebarPreference(450);
-  const migrated=visualFixture(migrationStorage);
-  migrated.setEnabled(true);
-  assert.equal(migrated.values('workbench').railWidth,60);
-  assert.equal(migrated.values('workbench').sidebarPreferredWidth,450);
-});
-test('Sidebar preference writes preserve unread legacy layout until the developer fields can migrate',()=>{
-  const legacy='{"railWidth":70,"flyoutPreferredWidth":410,"sidebarPreferredWidth":350}';
-  const storage=new Map([[layoutKey,legacy]]);
-  const blocked={readKey:layoutKey};
-  const debug=visualFixture(storage,blocked);
-  debug.setSidebarPreference(390);
-  assert.equal(debug.values('workbench').sidebarPreferredWidth,390);
-  assert.equal(storage.get(layoutKey),legacy);
+  blocked.write=true;
+  debug.setEnabled(false);
+  debug.setSidebarPreference(450);
   assert.match(debug.status().error,/Sidebar 偏好保存失败/);
-  delete blocked.readKey;
-  debug.setSidebarPreference(390);
-  assert.deepEqual(JSON.parse(storage.get(layoutKey)),{railWidth:70,flyoutPreferredWidth:410,sidebarPreferredWidth:390});
-  const reloaded=visualFixture(storage);
-  reloaded.setEnabled(true);
-  assert.deepEqual({...reloaded.values('workbench')},{railWidth:70,flyoutPreferredWidth:410,sidebarPreferredWidth:390});
+  assert.equal(debug.values('workbench').sidebarPreferredWidth,450);
+  blocked.write=false;
+  debug.setSidebarPreference(450);
+  assert.deepEqual(JSON.parse(storage.get(layoutKey)),{sidebarPreferredWidth:450});
 });
-test('Archive timing updates publish one consistent value per input and a separate finish; position/default updates remain typed',()=>{
+test('Array timing updates publish one consistent value per input and a separate finish; position/default updates remain typed',()=>{
   const debug=visualFixture();
   debug.setEnabled(true);
-  const archive=debug.values.bind(null,'archive');
+  const array=debug.values.bind(null,'array');
   const events=[];
-  debug.subscribe('archive',event=>events.push([event.phase,event.changed,archive().liftEndMs,archive().totalDurationMs]));
-  debug.update({'archive.liftEndMs':800},'input');
-  debug.finish(['archive.liftEndMs']);
+  debug.subscribe('array',event=>events.push([event.phase,event.changed,array().liftEndMs,array().totalDurationMs]));
+  debug.update({'array.liftEndMs':800},'input');
+  debug.finish(['array.liftEndMs']);
   assert.deepEqual(events,[['input',true,800,801],['finish',false,800,801]]);
   const position={x:0.5,y:0.75};
-  debug.update({'archive.height':300,'archive.positions.ruler':position});
+  debug.update({'array.height':300,'array.positions.ruler':position});
   position.x=1;
-  assert.equal(archive().positions.ruler.x,0.5);
-  assert.equal(Object.isFrozen(archive().positions.ruler),true);
-  assert.equal(debug.update({'archive.height':0,'archive.liftEndMs':'500'}),false);
-  assert.equal(archive().height,300);
-  assert.equal(archive().liftEndMs,800);
-  debug.update({'archive.height':null,'archive.positions.ruler':null});
-  assert.equal(archive().height,null);
-  assert.equal(archive().positions.ruler,null);
+  assert.equal(array().positions.ruler.x,0.5);
+  assert.equal(Object.isFrozen(array().positions.ruler),true);
+  assert.equal(debug.update({'array.height':0,'array.liftEndMs':'500'}),false);
+  assert.equal(array().height,300);
+  assert.equal(array().liftEndMs,800);
+  debug.update({'array.height':null,'array.positions.ruler':null});
+  assert.equal(array().height,null);
+  assert.equal(array().positions.ruler,null);
 });
 test('one continuous timing edit restores the whole sparse pair through one Undo and Redo',()=>{
   const debug=visualFixture();
   debug.setEnabled(true);
-  const archive=()=>debug.values('archive'),lift='archive.liftEndMs',total='archive.totalDurationMs';
+  const array=()=>debug.values('array'),lift='array.liftEndMs',total='array.totalDurationMs';
   const finished=[];
-  debug.subscribe('archive',({ids,phase,changed})=>{
-    if(phase==='finish')finished.push({ids:[...ids],changed,values:[archive().liftEndMs,archive().totalDurationMs]});
+  debug.subscribe('array',({ids,phase,changed})=>{
+    if(phase==='finish')finished.push({ids:[...ids],changed,values:[array().liftEndMs,array().totalDurationMs]});
   });
   const edit=debug.begin();
   for(const value of [550,650,720])assert.equal(debug.update({[lift]:value},'input',edit),true);
-  assert.deepEqual([archive().liftEndMs,archive().totalDurationMs],[720,721]);
+  assert.deepEqual([array().liftEndMs,array().totalDurationMs],[720,721]);
   assert.equal(debug.status().canUndo,true);
   debug.finish([lift],edit);
   debug.finish([lift],edit);
@@ -335,18 +279,18 @@ test('one continuous timing edit restores the whole sparse pair through one Undo
 });
 test('Save leaves visual history intact and Undo restores explicit defaults, Auto, positions and inheritance',()=>{
   const storage=new Map([[layoutKey,'{"sidebarPreferredWidth":420}'],[modeKey,'true']]);
-  const debug=visualFixture(storage),sidebar='workbench.sidebarPreferredWidth',count='archive.positions.count',height='archive.height';
+  const debug=visualFixture(storage),sidebar='workbench.sidebarPreferredWidth',count='array.positions.count',height='array.height';
   debug.update({[sidebar]:320,[count]:{x:0.25,y:0.75},[height]:480});
   assert.equal(debug.save(),true);
   const baseline=storage.get(snapshotKey);
   debug.defaults();
   assert.equal(debug.hasOverride(count),true);
-  assert.equal(debug.values('archive').positions.count,null);
+  assert.equal(debug.values('array').positions.count,null);
   assert.equal(debug.hasOverride(height),true);
-  assert.equal(debug.values('archive').height,null);
+  assert.equal(debug.values('array').height,null);
   assert.equal(debug.undo(),true);
-  assert.deepEqual({...debug.values('archive').positions.count},{x:0.25,y:0.75});
-  assert.equal(debug.values('archive').height,480);
+  assert.deepEqual({...debug.values('array').positions.count},{x:0.25,y:0.75});
+  assert.equal(debug.values('array').height,480);
   assert.equal(debug.status().dirty,false);
   assert.equal(debug.redo(),true);
   debug.inherit(sidebar);
@@ -358,18 +302,18 @@ test('Save leaves visual history intact and Undo restores explicit defaults, Aut
   debug.revert();
   assert.equal(debug.status().dirty,false);
   assert.equal(debug.undo(),true);
-  assert.equal(debug.values('archive').positions.count,null);
+  assert.equal(debug.values('array').positions.count,null);
   assert.equal(debug.status().dirty,true);
   assert.equal(storage.get(snapshotKey),baseline);
   assert.equal(storage.get(layoutKey),'{"sidebarPreferredWidth":420}');
   const reloaded=visualFixture(storage);
   assert.equal(reloaded.values('workbench').sidebarPreferredWidth,320);
-  assert.deepEqual({...reloaded.values('archive').positions.count},{x:0.25,y:0.75});
+  assert.deepEqual({...reloaded.values('array').positions.count},{x:0.25,y:0.75});
   assert.equal(reloaded.status().canUndo,false);
   assert.equal(reloaded.status().canRedo,false);
 });
 test('only a new sparse change branches history and interruption ends the active edit',()=>{
-  const panelShift='archive.panelShift',height='archive.height',debug=visualFixture();
+  const panelShift='array.panelShift',height='array.height',debug=visualFixture();
   debug.setEnabled(true);
   debug.update({[panelShift]:12});
   debug.update({[panelShift]:25});
@@ -399,11 +343,11 @@ test('only a new sparse change branches history and interruption ends the active
   assert.equal(debug.status().canUndo,false);
 });
 test('Shelf capacity finishes once even when a later operation interrupted its preview',()=>{
-  const cap='archive.shelfCapacity',debug=visualFixture();
+  const cap='array.shelfCapacity',debug=visualFixture();
   debug.setEnabled(true);
   const finished=[];
-  debug.subscribe('archive',({phase,ids})=>{
-    if(phase==='finish' && ids.includes(cap))finished.push(debug.values('archive').shelfCapacity);
+  debug.subscribe('array',({phase,ids})=>{
+    if(phase==='finish' && ids.includes(cap))finished.push(debug.values('array').shelfCapacity);
   });
   const first=debug.begin();
   debug.update({[cap]:16},'input',first);

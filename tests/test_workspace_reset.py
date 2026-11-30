@@ -207,8 +207,8 @@ def test_unsafe_external_lock_reports_failure_without_deletion(dedicated, monkey
 
 
 def reset_data(client):
-    state = client.get('/api/ui-next/settings').json()
-    preview = client.get('/api/ui-next/settings/reset-preview').json()
+    state = client.get('/api/ui/settings').json()
+    preview = client.get('/api/ui/settings/reset-preview').json()
     return {'csrf_token': state['csrf_token'], 'reset_token': preview['reset_token'],
             'reset_word': 'RESET'}
 
@@ -230,7 +230,7 @@ def test_reset_receipt_and_subscription_retire_the_actual_workspace(dedicated, m
         with client.websocket_connect('ws://' + authority + '/api/business/ws', headers={'origin': origin}) as socket:
             socket.send_json({'type': 'auth', 'token': token})
             ready = socket.receive_json()
-            previous = client.get('/api/ui-next/workspace')
+            previous = client.get('/api/ui/workspace')
             assert previous.json()['workspace_id']
             with monkeypatch.context() as patch:
                 if cleanup_fails:
@@ -245,7 +245,7 @@ def test_reset_receipt_and_subscription_retire_the_actual_workspace(dedicated, m
             while frame['context'] < context:
                 frame = socket.receive_json()
             assert (frame['type'], frame['reason']) == ('resync', 'context')
-            view = client.get('/api/ui-next/workspace')
+            view = client.get('/api/ui/workspace')
             assert view.headers['x-allfold-state-context'] == stamp
             assert view.json()['workspace_id'] is None and not view.json()['initialized']
             assert not workspace.exists()

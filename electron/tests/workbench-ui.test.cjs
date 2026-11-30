@@ -27,7 +27,7 @@ function fixture({preferences={},tabs=[],services={scope:{scope_id:'scope-a'},se
   const searchProviders=new Map();
   window.allfoldLayout={create:()=>({sync(){},closeFlyout(){}}),subscribe(){}};
   window.workspaceSearch={register:(domain,provider)=>searchProviders.set(domain,provider),registerCommand(){},refresh(){}};
-  window.uiNext={notice:message=>calls.push({notice:message})};
+  window.allfoldUI={notice:message=>calls.push({notice:message})};
   let receiveServices;
   window.businessState={watch(domain,listener){assert.equal(domain,'browser-services');receiveServices=listener;listener(services);}};
   let state={selected:null,tabs,taskPageId:null};

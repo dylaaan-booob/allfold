@@ -257,7 +257,7 @@ Ordinary Run completion and healthy focus only confirm pending Paper work.
 
 ## Workspace Paper reads
 
-`GET /api/ui-next/workspace` returns the Workspace identity, initialization
+`GET /api/ui/workspace` returns the Workspace identity, initialization
 state, library `revision`, live `observation`, one flat `papers` array, the
 accepted Journal and Group catalog, and summary counts. The Service directory
 is independently subscribed. The array
@@ -303,7 +303,7 @@ read remains queued. A fresh hint can recover a failed read with capped backoff.
 
 ## Local task cancellation and configuration writes
 
-The loopback `GET /api/ui-next/run` returns four independent views.
+The loopback `GET /api/ui/run` returns four independent views.
 
 | Field | Source |
 | --- | --- |
@@ -313,10 +313,10 @@ The loopback `GET /api/ui-next/run` returns four independent views.
 | `next_run` | Saved input preview and current start availability. The next independent admission checks the actual inputs and authority again. |
 
 Current and saved results use the same summary with real Discovery Provider facts.
-`POST /api/ui-next/run-expression` compiles the supplied draft for PubMed,
-OpenAlex and WoS and reports shared expression errors. `POST /api/ui-next/run`
+`POST /api/ui/run-expression` compiles the supplied draft for PubMed,
+OpenAlex and WoS and reports shared expression errors. `POST /api/ui/run`
 starts the saved Discovery selection and requires CSRF. The optional
-`enabled_providers` must match the accepted selection. `POST /api/ui-next/run/cancel` requires CSRF and a nonempty captured `task_id`.
+`enabled_providers` must match the accepted selection. `POST /api/ui/run/cancel` requires CSRF and a nonempty captured `task_id`.
 Missing identity is a validation error; a stale/nonrunning identity returns 409
 with `accepted: false`. The coordinator compares and sets cancellation under one
 lock and forwards the captured same ID to WoS after releasing it. Shutdown has its

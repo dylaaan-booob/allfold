@@ -3,7 +3,7 @@
 // Serialize only fixture state; evaluating this observer never starts an operation.
 function rendererDiagnostics() {
   const element=id=>document.getElementById(id);
-  const bridge=window.inboxKept;
+  const bridge=window.workspaceReader;
   const paperIds=bridge?{
     candidates:bridge.candidateJournals().flatMap(journal=>bridge.ids('candidates',journal.key)),
     downloaded:bridge.ids('downloaded'),trash:bridge.ids('trash'),
@@ -19,7 +19,7 @@ function rendererDiagnostics() {
     workspaceReady:window.uiWorkspace?.ready(),
     workspaceBusy:bridge?.busy(),workspaceAvailable:bridge?.available(),
     navigationDisabled:Object.fromEntries(['workspace','workflows','journals','settings'].map(page=>[page,element(page+'-open')?.disabled])),
-    runAvailable:window.inboxRun?.available(),
+    runAvailable:window.workspaceRun?.available(),
     runActive:window.uiRun?.active(),runDialog:dialog('run-view'),
     runCancelDisabled:element('run-cancel')?.disabled,
     paperIds,

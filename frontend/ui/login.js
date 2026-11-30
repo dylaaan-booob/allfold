@@ -96,11 +96,11 @@ async function mutate(action,body) {
   busy=true;render();
   try {
     if(action==='start' && window.allfoldAutosave && !await window.allfoldAutosave.flush()){
-      uiNext.notice('配置尚未保存，请处理保存状态后重试。');return;
+      allfoldUI.notice('配置尚未保存，请处理保存状态后重试。');return;
     }
     if(generation!==context || (action==='start' && state?.active))return;
-    submitted=true;await uiNext.request('/api/login/'+action,body);
-  }catch(error){if(generation===context)recovering=true;uiNext.notice(error.message);}
+    submitted=true;await allfoldUI.request('/api/login/'+action,body);
+  }catch(error){if(generation===context)recovering=true;allfoldUI.notice(error.message);}
   finally{
     if(submitted)await refresh();
     busy=false;render();

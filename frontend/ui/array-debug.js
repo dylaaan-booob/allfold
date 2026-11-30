@@ -1,12 +1,12 @@
 'use strict';
-function archiveDebugDimensions(values,width,maxHeight,defaultPane,defaultReader) {
+function arrayDebugDimensions(values,width,maxHeight,defaultPane,defaultReader) {
   const pane=value=>Math.max(1,Math.min(Math.max(1,width-1),value));
   return {paneWidth:pane(values.paneWidth??defaultPane),readerPaneWidth:pane(values.readerPaneWidth??defaultReader),
     height:Math.min(values.height??maxHeight,maxHeight)};
 }
 
 // The handles edit the same visual parameters as the Inspector.
-const archiveDebug=(()=>{
+const arrayDebug=(()=>{
   const $=id=>document.getElementById(id),stage=$('selected-view'),visual=window.visualDebug;
   const collection=stage.querySelector('.collection'),pane=stage.querySelector('.file-panel');
   const inspection=stage.querySelector('.review-left'),readerPane=stage.querySelector('.review-right');
@@ -40,7 +40,7 @@ const archiveDebug=(()=>{
   }
   for(const [id,axis] of [['debug-split','x'],['debug-bottom','y']]){
     const handle=$(id);
-    const parameter=()=>axis==='y'?'archive.height':view==='journal'?'archive.readerPaneWidth':'archive.paneWidth';
+    const parameter=()=>axis==='y'?'array.height':view==='journal'?'array.readerPaneWidth':'array.paneWidth';
     const resizeTo=(id,target,phase,owner)=>{
       const max=axis==='x'?Math.max(1,stage.clientWidth-1):maxHeight();
       return visual.update({[id]:clamp(target,1,max)},phase,owner);
@@ -58,8 +58,8 @@ const archiveDebug=(()=>{
       resizeTo(parameter(),(axis==='x'?panel.offsetWidth:stage.clientHeight)+direction*(event.shiftKey?40:10));
     });
   }
-  for(const handle of document.querySelectorAll('.archive-widget-handle')){
-    const widget=handle.parentElement,id='archive.positions.'+handle.dataset.widget;
+  for(const handle of document.querySelectorAll('.array-widget-handle')){
+    const widget=handle.parentElement,id='array.positions.'+handle.dataset.widget;
     const area=widget.closest('.review-left') || collection;
     const widgets=area===inspection?inspectionWidgets:browseWidgets;
     widgets[handle.dataset.widget]=widget;
@@ -86,7 +86,7 @@ const archiveDebug=(()=>{
     });
   }
   function layout(defaultPane,defaultReader) {
-    const width=stage.clientWidth,dimensions=archiveDebugDimensions(visual.values('archive'),width,maxHeight(),defaultPane,defaultReader);
+    const width=stage.clientWidth,dimensions=arrayDebugDimensions(visual.values('array'),width,maxHeight(),defaultPane,defaultReader);
     const {height}=dimensions,pane=view==='journal'?dimensions.readerPaneWidth:dimensions.paneWidth;
     stage.style.height=`${height}px`;
     for(const [id,value,max] of [['debug-split',width-pane,width],['debug-bottom',height,maxHeight()]]){
@@ -97,13 +97,13 @@ const archiveDebug=(()=>{
     return dimensions;
   }
   return {
-    get values(){return visual.values('archive');},
+    get values(){return visual.values('array');},
     get editable(){return editable;},
     get view(){return view;},
     measurementElements() {
       if(view==='none')return null;
       const journal=view==='journal';
-      return {root:stage,stage,canvas:$('archive'),content:journal?inspection:collection.hidden?$('empty-inbox'):collection,
+      return {root:stage,stage,canvas:$('array'),content:journal?inspection:collection.hidden?$('array-empty'):collection,
         pane:journal?null:pane,readerPane:journal?readerPane:null,widgets:journal?inspectionWidgets:browseWidgets};
     },
     layout,
@@ -118,7 +118,7 @@ const archiveDebug=(()=>{
       view=nextView;editable=canAdjust;
       stage.dataset.debugView=view;
       stage.classList.toggle('debug-editable',editable);
-      window.dispatchEvent(new Event('archive-editability-change'));
+      window.dispatchEvent(new Event('array-editability-change'));
     },
   };
 })();

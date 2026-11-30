@@ -61,7 +61,7 @@ def test_non_ascii_reset_confirmation_preserves_both_stores(tmp_path, scope):
     application.state.diagnostics.begin('run', 'protected_task', provider='crossref')
     application.state.diagnostics.finish('protected_task', 'completed')
     with TestClient(application, base_url='http://127.0.0.1') as client:
-        preview = client.get('/api/ui-next/settings/reset-preview', params={'scope': scope}).json()
+        preview = client.get('/api/ui/settings/reset-preview', params={'scope': scope}).json()
         assert preview['reset_token'], preview['reset_error']
         response = client.post(f'/settings/{scope}-reset', data={
             'csrf_token': application.state.csrf_token, 'reset_token': '无效',
@@ -85,7 +85,7 @@ def test_settings_reports_active_level_and_saved_changes_take_effect_after_resta
     config, *_ = current_mapping_document(tmp_path)
     application = create_app(config, electron_bridge=OfflineBridge(), diagnostics_root=tmp_path / 'logs')
     with TestClient(application, base_url='http://127.0.0.1') as client:
-        state = client.get('/api/ui-next/settings').json()
+        state = client.get('/api/ui/settings').json()
         assert state['logging']['effective_level'] == ('error' if override else 'info')
         submitted = form(state)
         submitted['log_level'] = 'WARNING'

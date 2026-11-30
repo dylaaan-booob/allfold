@@ -156,24 +156,24 @@ def test_app_projects_queued_running_cleanup_and_rejects_before_worker_finishes(
         registry = host.current()
         task = registry.admit(direct_ids=ExternalIds(doi='10.5555/host'), metadata=paper.metadata,
                               branches=(BranchSpec('date', branch),))
-        snapshot = client.get('/api/ui-next/workspace').json()
+        snapshot = client.get('/api/ui/workspace').json()
         projected = snapshot['papers'][0]
         assert projected['collection']['status'] == 'queued' and projected['occupancy']['collection']
         registry.register(task)
         assert entered.wait(2)
         body = {'csrf_token': app.state.csrf_token, 'workspace_id': str(paper.workspace_id)}
         try:
-            rejected = client.post(f'/api/ui-next/papers/{paper.id}/reject', json=body)
+            rejected = client.post(f'/api/ui/papers/{paper.id}/reject', json=body)
             assert rejected.status_code == 200 and rejected.json()['paper']['status'] == 'trash', rejected.text
             assert rejected.json()['paper']['occupancy']['collection'] and cleanup.wait(2)
-            restored = client.post(f'/api/ui-next/papers/{paper.id}/restore', json=body)
+            restored = client.post(f'/api/ui/papers/{paper.id}/restore', json=body)
             assert restored.status_code == 200
-            refused = client.post(f'/api/ui-next/papers/{paper.id}/clear-metadata', json=body)
+            refused = client.post(f'/api/ui/papers/{paper.id}/clear-metadata', json=body)
             assert refused.status_code == 409
         finally:
             release.set()
         assert task.future.result(timeout=3).collection_status == 'cancelled'
-        final = client.get('/api/ui-next/workspace').json()
+        final = client.get('/api/ui/workspace').json()
         projected = final['papers'][0]
         assert projected['collection']['status'] == 'cancelled' and not projected['occupancy']['collection']
         assert final['revision'] > snapshot['revision']
@@ -202,8 +202,8 @@ def test_delayed_http_reject_cannot_cancel_restored_paper_retry(tmp_path, monkey
 
     app = create_app(config, electron_bridge=OfflineBridge(), diagnostics_root=tmp_path / 'logs')
     with TestClient(app, base_url='http://localhost') as client:
-        import allfold.web.ui_next as ui_next
-        apply_action = ui_next.apply_paper_action
+        import allfold.web.ui as ui
+        apply_action = ui.apply_paper_action
         settings_lock = app.state.settings_write_lock
 
         def mark_reject(*args, **kwargs):
@@ -222,7 +222,7 @@ def test_delayed_http_reject_cannot_cancel_restored_paper_retry(tmp_path, monkey
                     rejected.set()
                     assert resume_reject.wait(5)
 
-        monkeypatch.setattr(ui_next, 'apply_paper_action', mark_reject)
+        monkeypatch.setattr(ui, 'apply_paper_action', mark_reject)
         app.state.settings_write_lock = PauseAfterSettingsUnlock()
         registry = app.state.workspace_tasks.current()
         old = registry.submit(direct_ids=ExternalIds(doi='10.5555/host'), metadata=paper.metadata,
@@ -231,14 +231,14 @@ def test_delayed_http_reject_cannot_cancel_restored_paper_retry(tmp_path, monkey
         try:
             assert entered.wait(2)
             with ThreadPoolExecutor(max_workers=1) as pool:
-                delayed = pool.submit(client.post, f'/api/ui-next/papers/{paper.id}/reject', json=body)
+                delayed = pool.submit(client.post, f'/api/ui/papers/{paper.id}/reject', json=body)
                 try:
                     assert rejected.wait(2)
                     with PaperRepository.open(workspace) as repository:
                         assert repository.get(paper.id).excluded
                     finish_old.set()
                     assert old.future.result(3).collection_status == 'cancelled'
-                    assert client.post(f'/api/ui-next/papers/{paper.id}/restore', json=body).status_code == 200
+                    assert client.post(f'/api/ui/papers/{paper.id}/restore', json=body).status_code == 200
                     replacement = registry.retry(paper.id, branches=(BranchSpec('date', retry_branch),))
                     assert retry_entered.wait(2) and replacement.token.attempt == 2
                     resume_reject.set()
@@ -360,14 +360,14 @@ def test_settings_ordinary_inputs_preserve_work_and_service_change_drains_only_a
         other_task = registry.submit(direct_ids=ExternalIds(doi='10.5555/other'), metadata=PaperMetadata(title='Other'),
             service_id=other.id, branches=(BranchSpec('date', unrelated),))
         try:
-            opened = client.get('/api/ui-next/settings').json()
-            ordinary = client.post('/api/ui-next/settings/autosave', json=patch_body(opened,
+            opened = client.get('/api/ui/settings').json()
+            ordinary = client.post('/api/ui/settings/autosave', json=patch_body(opened,
                 keyword_expression='new', from_month='2026-02', to_month='2026-03')).json()
             assert ordinary['saved'] and not task.cancel_event.is_set() and not other_task.cancel_event.is_set(), {key: ordinary.get(key) for key in ('outcome', 'message', 'issues')}
             rows = ordinary['values']['access_services']
             rows[0]['access_url'] = 'https://replacement.example/'
             with ThreadPoolExecutor(max_workers=1) as pool:
-                saving = pool.submit(client.post, '/api/ui-next/settings/autosave',
+                saving = pool.submit(client.post, '/api/ui/settings/autosave',
                     json=patch_body(ordinary, access_services=rows))
                 assert task.cancel_event.wait(2)
                 assert not saving.done() and not other_task.cancel_event.is_set()
@@ -409,7 +409,7 @@ def test_workspace_switch_drains_old_connections_before_save_and_rebinds_actual_
         task = registry.submit(direct_ids=ExternalIds(doi='10.5555/host'), metadata=paper.metadata,
             branches=(BranchSpec('date', branch),))
         assert entered.wait(2)
-        opened = client.get('/api/ui-next/settings').json()
+        opened = client.get('/api/ui/settings').json()
         submitted = form(opened)
         submitted['output_dir'] = 'other'
         try:
@@ -420,7 +420,7 @@ def test_workspace_switch_drains_old_connections_before_save_and_rebinds_actual_
                 assert load_config(config).output_dir == workspace
                 assert app.state.settings_write_lock.acquire(timeout=1)
                 app.state.settings_write_lock.release()
-                assert client.post('/api/ui-next/run', json={'csrf_token': app.state.csrf_token}).status_code == 409
+                assert client.post('/api/ui/run', json={'csrf_token': app.state.csrf_token}).status_code == 409
                 if late_revision:
                     config.write_text(config.read_text() + '\n# external edit in the drain window\n')
                 release.set()
@@ -450,7 +450,7 @@ def test_invalid_stale_and_unapproved_settings_do_not_revoke_registry_work(tmp_p
         registry = app.state.workspace_tasks.current()
         task = registry.admit(direct_ids=ExternalIds(doi='10.5555/host'), metadata=paper.metadata,
             branches=(BranchSpec('date', lambda context: None),))
-        opened = client.get('/api/ui-next/settings').json()
+        opened = client.get('/api/ui/settings').json()
         invalid = form(opened); invalid.update(output_dir='other', keyword_expression='a b')
         assert not client.post('/settings/save', data=invalid).json()['saved']
         assert not task.cancel_event.is_set() and not registry.stopped
@@ -458,7 +458,7 @@ def test_invalid_stale_and_unapproved_settings_do_not_revoke_registry_work(tmp_p
         stale_key.update(pubmed_key_action='clear', pubmed_key_revision='stale-credential-revision')
         assert not client.post('/settings/save', data=stale_key).json()['saved']
         assert not task.cancel_event.is_set() and not registry.stopped
-        saved = client.post('/api/ui-next/settings/autosave', json=patch_body(opened, name='Changed')).json()
+        saved = client.post('/api/ui/settings/autosave', json=patch_body(opened, name='Changed')).json()
         stale = form(opened); stale['output_dir'] = 'other'
         assert not client.post('/settings/save', data=stale).json()['saved']
         assert not task.cancel_event.is_set() and not registry.stopped
@@ -500,13 +500,13 @@ def test_workspace_reset_waits_for_foreground_run_and_background_cleanup(tmp_pat
         task = registry.submit(direct_ids=ExternalIds(doi='10.5555/host'), metadata=paper.metadata,
             branches=(BranchSpec('date', branch),))
         assert entered.wait(2)
-        assert client.post('/api/ui-next/run', json={'csrf_token': app.state.csrf_token}).status_code == 200
+        assert client.post('/api/ui/run', json={'csrf_token': app.state.csrf_token}).status_code == 200
         assert run_entered.wait(2)
-        preview = client.get('/api/ui-next/settings/reset-preview').json()
+        preview = client.get('/api/ui/settings/reset-preview').json()
         data = {'csrf_token': app.state.csrf_token, 'reset_token': preview['reset_token']}
         assert client.post('/settings/workspace-reset', data={**data, 'reset_token': 'stale'}).status_code == 409
         assert not task.cancel_event.is_set()
-        preview = client.get('/api/ui-next/settings/reset-preview').json()
+        preview = client.get('/api/ui/settings/reset-preview').json()
         data['reset_token'] = preview['reset_token']
         try:
             with ThreadPoolExecutor(max_workers=1) as pool:
@@ -528,7 +528,7 @@ def test_workspace_reset_waits_for_foreground_run_and_background_cleanup(tmp_pat
                 assert result.status_code == 200, result.text
             assert not workspace.exists() and app.state.workspace_tasks.peek() is None
             assert task.future.result().collection_status == 'cancelled'
-            assert not client.get('/api/ui-next/workspace').json()['initialized']
+            assert not client.get('/api/ui/workspace').json()['initialized']
             assert not workspace.exists()
         finally:
             release.set(); run_release.set()
@@ -557,7 +557,7 @@ def test_carsi_credentials_do_not_stop_unrelated_api_work(tmp_path):
             branches=(BranchSpec('date', branch, providers=('crossref',)),))
         assert entered.wait(2)
         try:
-            result = client.post('/api/ui-next/settings/credentials', json={
+            result = client.post('/api/ui/settings/credentials', json={
                 'csrf_token': app.state.csrf_token, 'operation': 'save',
                 'username': 'fixture', 'password': 'synthetic', 'expected_revision': 'missing'})
             assert result.status_code == 200 and result.json() == {'ok': True}, result.text
@@ -591,12 +591,12 @@ def test_logs_reset_refuses_api_queued_work_and_native_wait_releases_configurati
         registry = app.state.workspace_tasks.current()
         task = registry.admit(direct_ids=ExternalIds(doi='10.5555/host'), metadata=paper.metadata,
             branches=(BranchSpec('date', lambda context: None),))
-        preview = client.get('/api/ui-next/settings/reset-preview?scope=logs').json()
+        preview = client.get('/api/ui/settings/reset-preview?scope=logs').json()
         result = client.post('/settings/logs-reset', data={
             'csrf_token': app.state.csrf_token, 'reset_token': preview['reset_token']})
         assert result.status_code == 409 and not native.resetting.is_set()
         assert registry.register(task).future.result(timeout=2).collection_status == 'completed'
-        preview = client.get('/api/ui-next/settings/reset-preview?scope=logs').json()
+        preview = client.get('/api/ui/settings/reset-preview?scope=logs').json()
         with ThreadPoolExecutor(max_workers=1) as pool:
             resetting = pool.submit(client.post, '/settings/logs-reset', data={
                 'csrf_token': app.state.csrf_token, 'reset_token': preview['reset_token']})
@@ -630,7 +630,7 @@ def test_partial_output_save_rebinds_fresh_lifetime_to_actual_old_path(tmp_path,
         original = app.state.workspace_tasks.current()
         queued = original.admit(direct_ids=ExternalIds(doi='10.5555/host'), metadata=paper.metadata,
             branches=(BranchSpec('date', lambda context: None),))
-        opened = client.get('/api/ui-next/settings').json()
+        opened = client.get('/api/ui/settings').json()
         submitted = form(opened)
         submitted['output_dir'] = 'requested-but-not-saved'
         submitted['settings_group'] = [*opened['values']['groups'], 'Additional Group']
@@ -667,7 +667,7 @@ def test_provider_key_change_drains_only_declared_provider_attempts(tmp_path):
         other = registry.submit(direct_ids=ExternalIds(doi='10.5555/independent-provider'), metadata=PaperMetadata(title='Crossref'),
             branches=(BranchSpec('date', crossref, providers=('crossref',)),))
         assert pubmed_started.wait(2) and crossref_started.wait(2)
-        opened = client.get('/api/ui-next/settings').json()
+        opened = client.get('/api/ui/settings').json()
         submitted = form(opened)
         submitted['pubmed_key_action'] = 'clear'
         try:
@@ -699,12 +699,12 @@ def test_workspace_get_does_not_initialize_or_interrupt_a_late_appearing_library
             metadata=PaperMetadata(title='Late library'))
     with TestClient(app, base_url='http://localhost') as client:
         for _ in range(2):
-            state = client.get('/api/ui-next/workspace').json()
+            state = client.get('/api/ui/workspace').json()
             item = state['papers'][0]
             assert item['collection']['status'] == 'queued'
             assert app.state.workspace_tasks.peek() is None
         app.state.workspace_tasks.current()
-        state = client.get('/api/ui-next/workspace').json()
+        state = client.get('/api/ui/workspace').json()
         item = state['papers'][0]
         assert item['collection']['status'] == 'failed'
         with PaperRepository.open(workspace) as repository:

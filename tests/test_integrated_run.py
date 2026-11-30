@@ -153,17 +153,17 @@ def test_saved_provider_selection_reaches_request_coordinator_and_retired_entrie
     monkeypatch.setattr('allfold.application.coordinators.run_coordinator.run_integrated',monitor)
     app=create_app(path,electron_bridge=OfflineBridge())
     with TestClient(app,base_url='http://localhost') as client:
-        csrf=client.get('/api/ui-next/settings').json()['csrf_token']
-        before = client.get('/api/ui-next/run').json()
+        csrf=client.get('/api/ui/settings').json()['csrf_token']
+        before = client.get('/api/ui/run').json()
         assert 'providers' not in before and 'result' not in before['snapshot']
         assert before['latest_result']['availability'] == 'not_found'
         assert before['current_result'] is None
         assert before['next_run']['inputs']['enabled_providers'] == ['pubmed']
         for old in ('openalex','crossref','pubmed','wos'):
-            assert client.post('/api/ui-next/run',json={'csrf_token':csrf,'provider':old}).status_code==422
-        assert client.post('/api/ui-next/run',json={'csrf_token':csrf,'enabled_providers':['openalex']}).status_code==409
-        assert client.post('/api/ui-next/run',json={'csrf_token':csrf,'provider':'integrated'}).status_code==422
-        assert client.post('/api/ui-next/run',json={'csrf_token':csrf,'enabled_providers':['pubmed']}).status_code==200
+            assert client.post('/api/ui/run',json={'csrf_token':csrf,'provider':old}).status_code==422
+        assert client.post('/api/ui/run',json={'csrf_token':csrf,'enabled_providers':['openalex']}).status_code==409
+        assert client.post('/api/ui/run',json={'csrf_token':csrf,'provider':'integrated'}).status_code==422
+        assert client.post('/api/ui/run',json={'csrf_token':csrf,'enabled_providers':['pubmed']}).status_code==200
         app.state.run_coordinator.join()
         assert observed[0][1]['workspace_snapshot'].config.enabled_providers==('pubmed',)
         assert observed[0][1]['workspace_snapshot'] is not None and observed[0][1]['cancel_event'] is not None
@@ -194,9 +194,9 @@ def test_run_failure_keeps_its_current_result_separate_from_saved_run(tmp_path, 
     app = create_app(path, electron_bridge=OfflineBridge(), diagnostics_root=tmp_path / 'logs')
     with TestClient(app, base_url='http://localhost') as client:
         request = {'csrf_token': app.state.csrf_token}
-        assert client.post('/api/ui-next/run', json=request).status_code == 200
+        assert client.post('/api/ui/run', json=request).status_code == 200
         app.state.run_coordinator.join()
-        saved = client.get('/api/ui-next/run').json()['latest_result']
+        saved = client.get('/api/ui/run').json()['latest_result']
         history = run_state.last_run_snapshot_path(tmp_path / 'workspace')
         original = history.read_bytes()
 
@@ -212,11 +212,11 @@ def test_run_failure_keeps_its_current_result_separate_from_saved_run(tmp_path, 
                 patch.setattr(foreground, 'Thread', lambda **_: type('UnstartedWorker', (), {'start': fail})())
             else:
                 patch.setattr(run_coordinator, 'run_integrated', fail)
-            started = client.post('/api/ui-next/run', json=request)
+            started = client.post('/api/ui/run', json=request)
             assert started.status_code == (409 if failure == 'start' else 200)
             app.state.run_coordinator.join()
 
-        state = client.get('/api/ui-next/run').json()
+        state = client.get('/api/ui/run').json()
         assert state['snapshot']['status'] == 'FINISHED' and state['snapshot']['resources_released']
         assert state['latest_result'] == saved and history.read_bytes() == original
         current = state['current_result']
@@ -229,7 +229,7 @@ def test_run_failure_keeps_its_current_result_separate_from_saved_run(tmp_path, 
             if failure == 'start':
                 assert 'could not be started' in started.json()['current_result']['issues'][0]['message']
         assert state['next_run']['available']
-        assert client.post('/api/ui-next/run', json=request).status_code == 200
+        assert client.post('/api/ui/run', json=request).status_code == 200
         app.state.run_coordinator.join()
 
 

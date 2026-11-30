@@ -80,10 +80,10 @@ is free. They never change production configuration or bypass Main drain.
 Editable UI files are in [frontend/ui](../frontend/ui/). Build the complete delivery tree with:
 
 ```sh
-node tools/build-ui-next.mjs
+node tools/build-ui.mjs
 ```
 
-This copies static assets into ignored `src/allfold/web/static/ui_next/`. The served URL remains `/static/ui_next/`. Edit sources, not generated files; the application reports missing UI resources instead of using an old source location.
+This copies static assets into ignored `src/allfold/web/static/ui/`. The served URL is `/static/ui/`. Edit sources, not generated files; the application reports missing UI resources instead of using an old source location.
 
 The full Translator Runtime has no current production caller and is not assembled.
 Setup and CI no longer fetch vendor sources or assert that retired inventory.
@@ -151,7 +151,7 @@ node --test --test-concurrency=1 electron/tests/setup.test.cjs electron/tests/ui
 node --test --test-concurrency=1 --test-name-pattern='repeated setup' electron/tests/setup.test.cjs
 ```
 
-After UI source changes, build with `node tools/build-ui-next.mjs` before rendered
+After UI source changes, build with `node tools/build-ui.mjs` before rendered
 fixtures. Pick related files from the component guide below; these examples are
 not a compulsory list for every edit. Unrun relevant checks must be identified
 with their reason and impact. Live-site and large Zotero comparisons are outside
@@ -256,7 +256,7 @@ Do not change branch protection or create temporary PRs to exercise event varian
 
 ### Workbench manual acceptance reference
 
-ARRAY/Journals rails, Sidebar allocation, the isolated rendered DOM test and remaining pointer/touch/low-height checks are documented in [workspace layout](workspace-layout.md). The full Electron test command includes its hidden-window fixture after UI build; it uses synthetic HTTP responses and a temporary profile.
+LIST/Journals rails, Sidebar allocation, the isolated rendered DOM test and remaining pointer/touch/low-height checks are documented in [workspace layout](workspace-layout.md). The full Electron test command includes its hidden-window fixture after UI build; it uses synthetic HTTP responses and a temporary profile.
 
 For manual business-channel acceptance, switch between Workflows, Settings and
 Browser during an active task. Check progress and user waits across views,
@@ -274,7 +274,7 @@ Use a disposable configuration and Workspace. Browser control, external accounts
 3. Open and dismiss the Browser Tabs flyout using pointer and keyboard. Collapse a Service group and verify scroll and focus on return. Search for local Papers, Journals, Services and tabs from the four workspaces; use `>` for commands.
 4. With an authorized task, check background page creation/navigation does not switch or focus the user's current page, while explicit **查看任务页面** reaches the existing task page. Check that a managed page rejects toolbar navigation and close, and allows reload when idle. Inspect popup and context-menu behavior in the main host.
 5. Open Search and History while Browser is visible; verify the native view is hidden while needed and restores the same page. During a Discover or Login manual handoff, Browser remains usable and returning restores the workflow controls.
-6. Test Archive disabled on fresh preferences, legacy Paper links, missing Papers, Workspace refresh and busy guards. Re-enable Archive and verify its existing layout/resources and ARRAY's shared reader remain usable.
+6. Test ARRAY disabled on fresh preferences, Paper links, missing Papers, Workspace refresh and busy guards. Re-enable ARRAY and verify its existing layout/resources and LIST's shared reader remain usable.
 7. Run WoS-only, API-only and mixed selected-source Runs in both presentation modes, including cancellation and interrupted connection recovery. Verify inline mode allows safe navigation, records completion/history and refreshes results without forcing a workspace change.
 8. With authorized CARSI and Manual Services, check one login, independent
 preparation pages, partial results and the exact manual verification page.

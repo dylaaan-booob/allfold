@@ -30,7 +30,7 @@ def test_reading_a_failed_collection_does_not_construct_its_retry_plan(tmp_path,
             raise ValueError('private configuration detail')
 
         monkeypatch.setattr(app.state.collection_service, 'plan', unavailable)
-        snapshot = client.get('/api/ui-next/workspace').json()
+        snapshot = client.get('/api/ui/workspace').json()
         item = snapshot['papers'][0]
         assert item['collection']['retry_available']
         response = client.post(f'/api/papers/{paper.id}/collection/retry', json={
@@ -64,7 +64,7 @@ def test_retry_during_scoped_maintenance_blocks_only_a_pending_document_with_tha
         assert {requested.collection_status, independent.collection_status} == {'failed'}
 
         def papers():
-            data = client.get('/api/ui-next/workspace').json()
+            data = client.get('/api/ui/workspace').json()
             return {item['id']: item for item in data['papers']}
 
         change = host.begin_change(services=(service.id,))
@@ -171,7 +171,7 @@ def test_retry_projection_and_http_retain_original_qualification_after_unrelated
         failed = task.future.result(3)
         assert failed.collection_status == 'failed'
         def projected():
-            snapshot = client.get('/api/ui-next/workspace').json()
+            snapshot = client.get('/api/ui/workspace').json()
             return snapshot, snapshot['papers'][0]
         reservation = reserve_body(registry, paper.id)
         try:
@@ -265,11 +265,11 @@ def test_known_ended_collection_projects_storage_error_and_explicit_retry_recove
             with pytest.raises(LibraryError):
                 task.future.result(3)
         assert not registry.active
-        preview = client.get('/api/ui-next/settings/reset-preview?scope=logs').json()
+        preview = client.get('/api/ui/settings/reset-preview?scope=logs').json()
         reset = client.post('/settings/logs-reset', data={
             'csrf_token': app.state.csrf_token, 'reset_token': preview['reset_token']})
         assert reset.status_code == 200
-        snapshot = client.get('/api/ui-next/workspace').json()
+        snapshot = client.get('/api/ui/workspace').json()
         item = snapshot['papers'][0]
         assert item['collection']['status'] == 'failed' and item['collection']['reason'] == 'storage-error'
         assert item['occupancy'] == dict(collection=False, download=False, local=None) and item['collection']['retry_available']
@@ -313,11 +313,11 @@ def test_workspace_and_batch_reads_crossing_retry_admission_use_one_attempt(tmp_
         failed = registry.submit(direct_ids=ExternalIds(doi='10.5555/decision'), metadata=paper.metadata,
             branches=(BranchSpec('document', skip_reason='fixture'), BranchSpec('necessary-api'))).future.result(3)
         assert failed.collection_status == 'failed'
-        prior = client.get('/api/ui-next/workspace').json()['papers'][0]
+        prior = client.get('/api/ui/workspace').json()['papers'][0]
         monkeypatch.setattr(PaperRepository, read_method, hold_earlier_facts)
         monkeypatch.setattr(app.state.collection_service, 'plan', lambda **_: (
             BranchSpec('document', skip_reason='fixture'), BranchSpec('necessary-api', collect)))
-        route = '/api/papers' if batch else '/api/ui-next/workspace'
+        route = '/api/papers' if batch else '/api/ui/workspace'
         params = dict(workspace_id=str(paper.workspace_id), paper_id=str(paper.id)) if batch else None
         reading = pool.submit(client.get, route, params=params)
         try:
@@ -352,7 +352,7 @@ def test_projection_of_a_later_external_library_never_binds_or_normalizes_it(tmp
             queued = repository.admit_collection(repository.workspace_id, lifecycle_id=uuid4(),
                 branches=('document', 'necessary-api'), direct_ids=ExternalIds(pmid='43'), metadata=PaperMetadata(title='Queued'))
             before = repository.snapshot()
-        snapshot = client.get('/api/ui-next/workspace')
+        snapshot = client.get('/api/ui/workspace')
         assert snapshot.status_code == 200
         assert app.state.workspace_tasks.peek() is None
         items = {item['title']: item for item in snapshot.json()['papers']}
@@ -388,11 +388,11 @@ def test_state_reads_keep_the_accepted_workspace_until_an_explicit_boundary(tmp_
     contents = config.read_text().replace('output_dir: workspace', 'output_dir: different')
     config.write_text(contents.replace('keyword_expression: causal', 'keyword_expression: inference'))
     with TestClient(app, base_url='http://localhost') as client:
-        view = client.get('/api/ui-next/workspace').json()
+        view = client.get('/api/ui/workspace').json()
         assert view['workspace_id'] == str(paper.workspace_id) != str(other_id)
         assert client.get('/api/login/state').status_code == 200
         assert client.get('/settings/covers/search').status_code == 200
-        assert client.get('/api/ui-next/run').json()['next_run']['inputs']['keyword_expression'] == 'causal'
+        assert client.get('/api/ui/run').json()['next_run']['inputs']['keyword_expression'] == 'causal'
         assert host.accepted is accepted
         with PaperRepository.open(workspace, read_only=True) as repository:
             assert repository.snapshot() == original
@@ -407,21 +407,21 @@ def test_retry_never_forces_not_started_excluded_or_identity_only_metadata(tmp_p
             body = dict(csrf_token=snapshot['csrf_token'], workspace_id=snapshot['workspace_id'], **retry_qualification(item))
             body['attempt'] = max(1, body['attempt'])
             assert client.post(f'/api/papers/{paper.id}/collection/retry', json=body).status_code == 409
-        snapshot = client.get('/api/ui-next/workspace').json()
+        snapshot = client.get('/api/ui/workspace').json()
         assert snapshot['papers'][0]['status'] == 'candidate'
         denied(snapshot['papers'][0], snapshot)
         with PaperRepository.open(workspace) as repository:
             current = repository.get(paper.id)
             current = seed_body(repository, current.token, 'Documents/retained.pdf')
             repository.exclude(current.token)
-        snapshot = client.get('/api/ui-next/workspace').json()
+        snapshot = client.get('/api/ui/workspace').json()
         assert snapshot['papers'][0]['status'] == 'trash'
         denied(snapshot['papers'][0], snapshot)
         with PaperRepository.open(workspace) as repository:
             current = repository.get(paper.id)
             current = repository.clear_metadata(current.token)
             repository.unexclude(current.token)
-        snapshot = client.get('/api/ui-next/workspace').json()
+        snapshot = client.get('/api/ui/workspace').json()
         item = snapshot['papers'][0]
         assert item['status'] == 'downloaded' and not item['metadata_present']
         denied(item, snapshot)
@@ -440,10 +440,10 @@ def test_captured_retry_after_workspace_reset_cannot_rebind_to_a_recreated_libra
         registry = app.state.workspace_tasks.current()
         registry.submit(direct_ids=ExternalIds(doi='10.5555/decision'), metadata=paper.metadata,
             branches=app.state.collection_service.plan(paper=paper)).future.result(3)
-        snapshot = client.get('/api/ui-next/workspace').json()
+        snapshot = client.get('/api/ui/workspace').json()
         item = snapshot['papers'][0]
         request = dict(csrf_token=snapshot['csrf_token'], workspace_id=snapshot['workspace_id'], **retry_qualification(item))
-        preview = client.get('/api/ui-next/settings/reset-preview').json()
+        preview = client.get('/api/ui/settings/reset-preview').json()
         reset = client.post('/settings/workspace-reset', data=dict(csrf_token=snapshot['csrf_token'], reset_token=preview['reset_token']))
         assert reset.status_code == 200, reset.text
         assert not workspace.exists()

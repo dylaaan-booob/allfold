@@ -48,7 +48,7 @@ def test_shutdown_receives_native_result_while_credentials_own_admission(tmp_pat
         lifespan = application.router.lifespan_context(application)
         await lifespan.__aenter__()
         async with httpx.AsyncClient(transport=transport, base_url='http://localhost') as client:
-            path = '/api/ui-next/settings/credentials'
+            path = '/api/ui/settings/credentials'
             body = dict(csrf_token=application.state.csrf_token,
                 operation='save', username='fixture', password='synthetic-only', expected_revision='missing')
             request = asyncio.create_task(client.post(path, json=body))
@@ -151,17 +151,17 @@ def test_browser_maintenance_waits_for_run_export_and_page_release(tmp_path, mon
 
     with TestClient(app, base_url='http://localhost') as client, ThreadPoolExecutor(max_workers=1) as pool:
         csrf = {'csrf_token': app.state.csrf_token}
-        started = client.post('/api/ui-next/run', json=csrf)
+        started = client.post('/api/ui/run', json=csrf)
         assert started.status_code == 200
         first = started.json()['snapshot']['task_id']
         try:
             assert bridge.query_waiting.wait(3)
-            state = client.get('/api/ui-next/run').json()
+            state = client.get('/api/ui/run').json()
             assert state['snapshot']['task_id'] == first and state['snapshot']['waiting_for_user']
             assert 'Complete login or verification' in state['progress']['announcement_message']
             bridge.query.set_result(dict(page_id=71, total=1, batch_limit=1))
             assert bridge.export_started.wait(3)
-            state = client.get('/api/ui-next/run').json()
+            state = client.get('/api/ui/run').json()
             assert not state['snapshot']['waiting_for_user']
             assert 'Exporting 1–1/1' in state['progress']['announcement_message']
             if operation == 'shutdown':
@@ -194,13 +194,13 @@ def test_browser_maintenance_waits_for_run_export_and_page_release(tmp_path, mon
         assert history['task_id'] == first and history['outcome'] == 'cancelled'
         if operation == 'session_reset':
             assert result.status_code == 200 and bridge.calls[-1][0] == 'browser_session_reset'
-            started = client.post('/api/ui-next/run', json=csrf)
+            started = client.post('/api/ui/run', json=csrf)
             assert started.status_code == 200 and started.json()['snapshot']['task_id'] != first
             run.join()
             assert run.snapshot().result.facts.details['discovery_status'] == 'empty'
             assert bridge.workflow_ids == [first]
         else:
-            assert client.post('/api/ui-next/run', json=csrf).status_code == 409
+            assert client.post('/api/ui/run', json=csrf).status_code == 409
 
 
 def test_browser_session_reset_allows_active_api_only_run_to_finish(tmp_path, monkeypatch):
@@ -229,7 +229,7 @@ def test_browser_session_reset_allows_active_api_only_run_to_finish(tmp_path, mo
         lambda path, **kwargs: run_integrated(path, client_factory=client_for(rows), lookup_factory=EmptyLookup, **kwargs))
     with TestClient(app, base_url='http://localhost') as client:
         csrf = {'csrf_token': app.state.csrf_token}
-        assert client.post('/api/ui-next/run', json=csrf).status_code == 200
+        assert client.post('/api/ui/run', json=csrf).status_code == 200
         try:
             assert entered.wait(3)
             response = client.post('/api/browser/session/reset', json={**csrf, 'confirmation': 'reset'})
@@ -271,7 +271,7 @@ def test_browser_session_reset_cancels_run_before_wos_admission_resumes(tmp_path
     monkeypatch.setattr('allfold.application.coordinators.run_coordinator.run_integrated', run_with_cancel_signal)
     with TestClient(app, base_url='http://localhost') as client, ThreadPoolExecutor(max_workers=1) as pool:
         csrf = {'csrf_token': app.state.csrf_token}
-        assert client.post('/api/ui-next/run', json=csrf).status_code == 200
+        assert client.post('/api/ui/run', json=csrf).status_code == 200
         try:
             assert stage_entered.wait(3)
             reset = pool.submit(client.post, '/api/browser/session/reset', json={**csrf, 'confirmation': 'reset'})
@@ -311,19 +311,19 @@ def test_wos_page_loan_survives_a_disconnected_query_until_native_drain(tmp_path
         lambda path, **kwargs: run_integrated(path, lookup_factory=EmptyLookup, **kwargs))
 
     with TestClient(app, base_url='http://localhost') as client:
-        started = client.post('/api/ui-next/run', json={'csrf_token': app.state.csrf_token})
+        started = client.post('/api/ui/run', json={'csrf_token': app.state.csrf_token})
         assert started.status_code == 200
         try:
             assert bridge.dispatched.wait(2)
             bridge.connected = False
             bridge.query.set_result(dict(page_id=71, total=0, batch_limit=1))
             assert bridge.waiting_for_drain.wait(2)
-            state = client.get('/api/ui-next/run').json()
+            state = client.get('/api/ui/run').json()
             assert not state['snapshot']['resources_released']
             assert app.state.run_slot.locked() and app.state.browser_task_lock.owner is not None
         finally:
             bridge.native_drained.set()
         app.state.run_coordinator.join()
-        state = client.get('/api/ui-next/run').json()
+        state = client.get('/api/ui/run').json()
         assert state['current_result']['status'] == 'cancelled'
         assert state['snapshot']['resources_released'] and app.state.browser_task_lock.owner is None

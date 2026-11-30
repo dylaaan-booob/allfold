@@ -28,8 +28,8 @@ from allfold.web.run_presentation import build_run_presentation
 from allfold.web.settings_guard import accept_task_configuration
 
 
-def ui_next_page() -> FileResponse:
-    page = Path(__file__).parent / "static/ui_next/index.html"
+def ui_page() -> FileResponse:
+    page = Path(__file__).parent / "static/ui/index.html"
     if not page.is_file():
         raise RuntimeError("UI resources are missing; run npm --prefix electron run setup")
     return FileResponse(page,
@@ -105,7 +105,7 @@ class _RunCancel(_Action):
     task_id: str = Field(min_length=1, max_length=128)
 
 
-def install_ui_next(app: FastAPI, csrf_token: str) -> None:
+def install_ui(app: FastAPI, csrf_token: str) -> None:
     def valid(body: _Action) -> bool:
         return secrets.compare_digest((body.csrf_token or "").encode(), csrf_token.encode())
 
@@ -113,12 +113,7 @@ def install_ui_next(app: FastAPI, csrf_token: str) -> None:
         return JSONResponse(jsonable_encoder(data), status_code=status,
                             headers={"Cache-Control": "no-store"})
 
-    @app.get("/ui-next", include_in_schema=False)
-    @app.get("/ui-next/", include_in_schema=False)
-    def page():
-        return ui_next_page()
-
-    @app.get('/api/ui-next/workspace')
+    @app.get('/api/ui/workspace')
     def workspace_data():
         try:
             view = app.state.paper_projection.workspace()
@@ -183,7 +178,7 @@ def install_ui_next(app: FastAPI, csrf_token: str) -> None:
             require_paper_context(request)
             return app.state.workspace_tasks.capture_inputs()
 
-    @app.post('/api/ui-next/papers/{paper_id}/{action}')
+    @app.post('/api/ui/papers/{paper_id}/{action}')
     def decision(request: Request, paper_id: UUID, action: Literal['reject', 'restore', 'clear-metadata', 'unexclude'],
                  body: _Decision):
         if not valid(body):
@@ -278,11 +273,11 @@ def install_ui_next(app: FastAPI, csrf_token: str) -> None:
                     progress=build_run_presentation(snapshot),
                     start_outcome=start.outcome.value if start else None)
 
-    @app.get("/api/ui-next/run")
+    @app.get("/api/ui/run")
     def run_state():
         return response(run_data())
 
-    @app.post("/api/ui-next/run")
+    @app.post("/api/ui/run")
     def run_start(body: _RunStart):
         if not valid(body):
             return response({"message": "Invalid or missing CSRF token; refresh the page."}, 403)
@@ -299,14 +294,14 @@ def install_ui_next(app: FastAPI, csrf_token: str) -> None:
         except (LibraryError, ValueError, RuntimeError, OSError) as error:
             return response({"message": str(error)}, 409)
 
-    @app.post("/api/ui-next/run/cancel")
+    @app.post("/api/ui/run/cancel")
     def run_cancel(body: _RunCancel):
         if not valid(body):
             return response({"message":"Invalid CSRF token"},403)
         accepted = app.state.run_coordinator.cancel(body.task_id)
         return response({**run_data(), 'accepted': accepted}, 200 if accepted else 409)
 
-    @app.post("/api/ui-next/run-expression")
+    @app.post("/api/ui/run-expression")
     def run_expression(body: _RunExpression):
         if not valid(body):
             return response({"message": "Invalid CSRF token"}, 403)

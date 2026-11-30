@@ -8,7 +8,7 @@ function fixture(){
   const context={window:{businessState},document:{getElementById:()=>node},fetch:()=>new Promise(resolve=>requests.push((data,stamp='stream.0')=>resolve({ok:true,headers:{get:()=>stamp},json:async()=>data}))),URL,URLSearchParams,Error};
   for(const script of ['api.js','paper-store.js'])
     vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../../frontend/ui',script),'utf8'),context);
-  return {api:context.window.uiNext,store:context.window.paperStore,requests,reconnect:()=>generation++};
+  return {api:context.window.allfoldUI,store:context.window.paperStore,requests,reconnect:()=>generation++};
 }
 const workspace_id='library-a';
 const paper=(id,revision,observation,fields={})=>({workspace_id,id,revision,observation,...fields});

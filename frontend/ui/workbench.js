@@ -57,9 +57,9 @@ window.allfoldWorkbench=(()=>{
     publish();schedule();
   }
   async function show() {
-    if(!desktop){window.uiNext.notice('请在 Electron 桌面应用中使用 Browser');return false;}
+    if(!desktop){window.allfoldUI.notice('请在 Electron 桌面应用中使用 Browser');return false;}
     try {render(await desktop.showBrowser());present(true);return true;}
-    catch(error){window.uiNext.notice(error.message);return false;}
+    catch(error){window.allfoldUI.notice(error.message);return false;}
   }
   async function showTaskPage({workflowId,taskId,parentTaskId,pageId}={}) {
     if(!desktop || !(workflowId || taskId || parentTaskId || pageId))return false;
@@ -74,10 +74,10 @@ window.allfoldWorkbench=(()=>{
       const score=page=>(page.association?.active?100:0)+(page.id===snapshot.taskPageId?20:0)
         +({popup:30}[page.association?.role] || 0);
       pages.sort((a,b)=>score(b)-score(a) || b.id-a.id);
-      if(!pages.length){window.uiNext.notice('当前任务尚无可查看的网页，或页面已关闭。');return false;}
+      if(!pages.length){window.allfoldUI.notice('当前任务尚无可查看的网页，或页面已关闭。');return false;}
       // Selecting a Page controls presentation only.
       await selectPage(pages[0].id);return true;
-    }catch(error){window.uiNext.notice(error.message);return false;}
+    }catch(error){window.allfoldUI.notice(error.message);return false;}
   }
   async function selectPage(id) {
     layout.closeFlyout();

@@ -1,8 +1,13 @@
 'use strict';
 // Local presentation preferences are independent of configuration and task state.
 window.allfoldUIPreferences=(()=>{
-  const keys={archiveDisabled:'allfold.ui.archive-disabled',fullscreenDisabled:'allfold.ui.fullscreen-disabled'};
-  const values={archiveDisabled:true,fullscreenDisabled:false};
+  // Retire exactly the replaced presentation keys when this profile next opens.
+  try{
+    for(const key of ['inbox-rhine.archive-debug','inbox-rhine.developer-mode','allfold.ui.archive-disabled'])
+      localStorage.removeItem(key);
+  }catch{ /* Preferences are still usable when storage is unavailable. */ }
+  const keys={arrayDisabled:'allfold.ui.array-disabled',fullscreenDisabled:'allfold.ui.fullscreen-disabled'};
+  const values={arrayDisabled:true,fullscreenDisabled:false};
   for(const name of Object.keys(keys)){
     try {
       const saved=localStorage.getItem(keys[name]);
@@ -19,9 +24,9 @@ window.allfoldUIPreferences=(()=>{
     if(failure)throw failure;
   }
   return Object.freeze({
-    archiveDisabled:()=>values.archiveDisabled,
+    arrayDisabled:()=>values.arrayDisabled,
     fullscreenDisabled:()=>values.fullscreenDisabled,
-    setArchiveDisabled:value=>set('archiveDisabled',value),
+    setArrayDisabled:value=>set('arrayDisabled',value),
     setFullscreenDisabled:value=>set('fullscreenDisabled',value),
   });
 })();

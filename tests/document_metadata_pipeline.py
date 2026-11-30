@@ -243,7 +243,7 @@ def project_paper(path, native, *, api=False, with_dom=False):
     with PaperRepository.open(workspace) as reopened:
         assert reopened.get(result.id).metadata.abstract == expected
     with TestClient(create_app(config, electron_bridge=OfflineBridge(), diagnostics_root=path / 'logs'), base_url='http://localhost') as client:
-        response = client.get('/api/ui-next/workspace')
+        response = client.get('/api/ui/workspace')
         assert response.status_code == 200
         payload = response.json()
         paper, = payload['papers']

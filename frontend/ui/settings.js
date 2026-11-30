@@ -105,10 +105,10 @@ markup.innerHTML=`<header class="s-header">
 </label>
 <p class="s-help">开启后从顶部 INSPECTOR 调节界面。开发模式下拖动 Sidebar 只修改开发覆盖，关闭后恢复普通偏好。Paper 工具仍在底栏。</p>
 <label class="s-setting-row s-check s-field-wide">
-<input id="s-disable-archive" type="checkbox">
-<span class="s-setting-label">禁用 Archive 视图</span>
+<input id="s-disable-array" type="checkbox">
+<span class="s-setting-label">禁用 ARRAY 视图</span>
 </label>
-<p class="s-help">Workspace 使用 ARRAY；活动操作结束后再切换布局。此本地偏好立即生效。</p>
+<p class="s-help">Workspace 使用 LIST；活动操作结束后再切换布局。此本地偏好立即生效。</p>
 <label class="s-setting-row s-check s-field-wide">
 <input id="s-disable-fullscreen" type="checkbox">
 <span class="s-setting-label">禁用全屏运行界面</span>
@@ -226,12 +226,12 @@ markup.innerHTML=`<header class="s-header">
 </div>
 <p id="s-run-feedback" class="s-help" role="status" aria-live="polite">
 </p>
-<button id="s-run-retry" class="s-button" hidden>Retry Inbox refresh</button>
+<button id="s-run-retry" class="s-button" hidden>Retry Workspace refresh</button>
 <button id="s-run-refresh" class="s-button">Refresh</button>
 </aside>
 </section>
 <section id="s-journals-page" class="s-panel workbench-layout" aria-labelledby="journals-open" hidden>
-<nav class="navigation-rail" aria-label="Journals navigation"><div id="s-journal-scope" class="rail-group" role="group" aria-label="Journal scope"><button class="rail-button" data-scope="subject" data-flyout="subject" title="SUBJECT" aria-label="SUBJECT"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h7l2 3h9v12H3z"/></svg></button><button class="rail-button" data-scope="access" data-flyout="access" title="ACCESS" aria-label="ACCESS"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10h16v11H4zM8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg></button><button class="rail-button" data-scope="custom" data-flyout="custom" title="LABEL" aria-label="LABEL"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 3 9 1 9 9-8 8-9-9z"/><circle cx="8" cy="8" r="1"/></svg></button></div><div id="s-journal-layout" class="rail-group" role="group" aria-label="Journal layout"><button class="rail-button" data-layout="array" title="ARRAY" aria-label="ARRAY"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v4H4zM4 15h16v4H4z"/></svg></button><button class="rail-button" data-layout="grid" title="GRID" aria-label="GRID"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"/></svg></button></div></nav><aside id="journal-flyout" class="navigation-flyout" aria-label="Journal directory" tabindex="-1" hidden><div class="flyout-heading"><span id="journal-directory-title">SUBJECT</span><button data-flyout-close aria-label="Close Directory">×</button></div>
+<nav class="navigation-rail" aria-label="Journals navigation"><div id="s-journal-scope" class="rail-group" role="group" aria-label="Journal scope"><button class="rail-button" data-scope="subject" data-flyout="subject" title="SUBJECT" aria-label="SUBJECT"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h7l2 3h9v12H3z"/></svg></button><button class="rail-button" data-scope="access" data-flyout="access" title="ACCESS" aria-label="ACCESS"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10h16v11H4zM8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg></button><button class="rail-button" data-scope="custom" data-flyout="custom" title="LABEL" aria-label="LABEL"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 3 9 1 9 9-8 8-9-9z"/><circle cx="8" cy="8" r="1"/></svg></button></div><div id="s-journal-layout" class="rail-group" role="group" aria-label="Journal layout"><button class="rail-button" data-layout="list" title="LIST" aria-label="LIST"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v4H4zM4 15h16v4H4z"/></svg></button><button class="rail-button" data-layout="grid" title="GRID" aria-label="GRID"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"/></svg></button></div></nav><aside id="journal-flyout" class="navigation-flyout" aria-label="Journal directory" tabindex="-1" hidden><div class="flyout-heading"><span id="journal-directory-title">SUBJECT</span><button data-flyout-close aria-label="Close Directory">×</button></div>
 <div id="s-entities" class="s-directory-list" data-flyout-list></div>
 <div class="s-directory-order"><button id="s-edit-entity" class="s-button" title="Edit Group" aria-label="Edit Group">Edit</button><button id="s-new-entity" class="s-button">+</button><button id="s-delete-entity" class="s-button" disabled>−</button><button id="s-entity-up" class="s-button">↑</button><button id="s-entity-down" class="s-button">↓</button></div>
 </aside>
@@ -337,8 +337,26 @@ const applicationGroup=settingsPage.querySelector('.s-settings-main fieldset');a
 const workspaceApply=document.createElement('button');workspaceApply.id='s-workspace-apply';workspaceApply.className='s-button';workspaceApply.textContent='Review Workspace change';applicationGroup.append(workspaceApply);
 const pageLimitsGroup=concurrencyGroup(pageLimitFields,'Browser pages');pageLimitsGroup.dataset.settingsSection='application';settingsPage.querySelector('.s-settings-main').append(pageLimitsGroup);
 const appearanceGroup=document.createElement('fieldset');appearanceGroup.className='s-setting-group';appearanceGroup.dataset.settingsSection='appearance';appearanceGroup.innerHTML='<legend>Appearance</legend>';
+const appearance=window.allfoldAppearance,appearanceFields=new Map();
+for(const parameter of appearance.selections){
+  const row=document.createElement('label'),label=document.createElement('span'),select=document.createElement('select');
+  row.className='s-setting-row';label.className='s-setting-label';label.textContent=parameter.label;
+  select.id='s-appearance-'+parameter.name;
+  for(const {value,label} of parameter.options)select.append(new Option(label,String(value)));
+  select.addEventListener('change',()=>appearance.setPreference(parameter.name,parameter.options[select.selectedIndex].value));
+  row.append(label,select);appearanceGroup.append(row);appearanceFields.set(parameter,select);
+}
+const appearanceStatus=document.createElement('p');appearanceStatus.className='s-help';appearanceStatus.setAttribute('role','status');
+appearanceGroup.append(appearanceStatus);
+function syncAppearancePreferences(){
+  for(const [parameter,select] of appearanceFields)select.value=appearance.preference(parameter.name);
+  appearanceStatus.textContent=[appearance.storageError,appearance.current.hasActiveOverrides?'Inspector overrides active':''].filter(Boolean).join(' · ');
+  appearanceStatus.hidden=!appearanceStatus.textContent;
+}
+appearance.subscribe(syncAppearancePreferences);
+syncAppearancePreferences();
 const developerGroup=document.createElement('fieldset');developerGroup.className='s-setting-group';developerGroup.dataset.settingsSection='developer';developerGroup.innerHTML='<legend>Developer</legend>';
-for(const [id,group] of [['s-disable-archive',appearanceGroup],['s-disable-fullscreen',appearanceGroup],['s-developer-mode',developerGroup]]){const label=$(id).closest('label'),help=label.nextElementSibling;group.append(label);if(help?.matches('.s-help'))group.append(help);}
+for(const [id,group] of [['s-disable-array',appearanceGroup],['s-disable-fullscreen',appearanceGroup],['s-developer-mode',developerGroup]]){const label=$(id).closest('label'),help=label.nextElementSibling;group.append(label);if(help?.matches('.s-help'))group.append(help);}
 const dataGroup=document.createElement('section');dataGroup.dataset.settingsSection='data';dataGroup.innerHTML='<h2>Data</h2>';
 const files=$('s-files').closest('.s-files');dataGroup.append(files,$('s-reset-section') || settingsPage.querySelector('.s-reset'));
 settingsPage.querySelector('.s-settings-main').append(appearanceGroup,dataGroup,developerGroup);
@@ -362,7 +380,7 @@ mountWorkflowSettings();
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const copy=value=>structuredClone(value);
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
-const reduced=()=>matchMedia('(prefers-reduced-motion: reduce)').matches;
+const reduced=()=>window.allfoldAppearance.current.reducedMotion;
 const views=['journals-page','run','settings'];
 const navigation={'journals-page':'journals',run:'run',settings:'settings'};
 const transitions=new Map(views.map(view=>[view,new SurfaceTransition($('s-'+view),$('s-'+view),180,180)]));
@@ -375,7 +393,7 @@ const casAPI=typeof window.allfoldDesktop?.casStatus==='function'?window.allfold
 let casSaved={configured:false,username:'',revision:null},casDraft={username:'',password:''},casError='',casReadVersion=0,casHasBaseline=false;
 const casEditVersions={username:0,password:0};
 let selectedProvider='overview',queryPreview=null,runState=null,expressionTimer,expressionVersion=0;
-let journalLayout='array';
+let journalLayout='list';
 let journalTitleScroll=null;
 const ui={scope:'subject',directory:{subject:'all',access:'all',custom:'all'},journal:null,detail:'entity',search:''};
 let assignmentUndo=null;
@@ -548,7 +566,7 @@ function syncLayouts(){
   for(const button of root.querySelectorAll('[data-layout]'))button.setAttribute('aria-pressed',String(button.dataset.layout===journalLayout));
   for(const button of root.querySelectorAll('[data-scope]'))button.setAttribute('aria-pressed',String(button.dataset.scope===ui.scope));
 }
-// Match Kept's delayed, one-way title reveal without changing its controller or bundle.
+// Reveal overflowing Journal titles once while hovered.
 function stopJournalTitleScroll() {
   if(!journalTitleScroll)return;
   const {node,frame}=journalTitleScroll;
@@ -557,15 +575,16 @@ function stopJournalTitleScroll() {
 }
 function startJournalTitleScroll(node) {
   stopJournalTitleScroll();
-  const distance=node.scrollWidth-node.clientWidth;
-  if(distance<=0 || reduced())return;
+  if(node.scrollWidth<=node.clientWidth || reduced())return;
   node.style.textOverflow='clip';
   const state={node,frame:0};let started=null;
   journalTitleScroll=state;
   const step=now=>{
     started??=now;
-    node.scrollLeft=Math.min(distance,Math.max(0,now-started-400)*.04);
-    state.frame=node.scrollLeft<distance?requestAnimationFrame(step):0;
+    const distance=Math.max(0,node.scrollWidth-node.clientWidth);
+    const travel=Math.max(0,now-started-400)*.04;
+    node.scrollLeft=Math.min(distance,travel);
+    state.frame=travel<distance?requestAnimationFrame(step):0;
   };
   state.frame=requestAnimationFrame(step);
 }
@@ -575,9 +594,12 @@ function bindJournalTitleScroll(node) {
 }
 bindJournalTitleScroll($('s-journals-title'));
 window.addEventListener('resize',stopJournalTitleScroll);
+window.allfoldAppearance.subscribe(({motionChanged,fontsChanged})=>{
+  if((motionChanged && reduced()) || fontsChanged)stopJournalTitleScroll();
+});
 function closeLabelPicker() {const picker=$('s-journal-labels');if(picker)picker.open=false;}
 function setJournalLayout(layout) {
-  if(!['array','grid'].includes(layout) || layout===journalLayout)return;
+  if(!['list','grid'].includes(layout) || layout===journalLayout)return;
   journalLayout=layout;renderJournals();syncLayouts();
 }
 function setJournalScope(scope) {
@@ -662,7 +684,7 @@ function syncInstitution() {
 }
 async function loadInstitutionCatalog() {
   try {
-    const response=await fetch('/static/ui_next/carsi-institutions.json');
+    const response=await fetch('/static/ui/carsi-institutions.json');
     if(!response.ok)throw new Error('Institution catalog unavailable');
     institutions=await response.json();
     institutionCatalogMessage='';
@@ -767,7 +789,7 @@ function scheduleExpressions() {
   queryPreview=null;renderRun();
   expressionTimer=setTimeout(async()=>{
     try {
-      const data=await uiNext.request('/api/ui-next/run-expression',{keyword_expression:draft.monitor.expression});
+      const data=await allfoldUI.request('/api/ui/run-expression',{keyword_expression:draft.monitor.expression});
       if(version===expressionVersion){queryPreview=data;renderRun();window.dispatchEvent(new Event('settings-draft-changed'));}
     }catch(error){if(version===expressionVersion){queryPreview={error:error.message,expressions:{}};renderRun();}}
   },300);
@@ -775,7 +797,7 @@ function scheduleExpressions() {
 function renderRun() {
   if(!draft)return;
   const focusedProvider=document.activeElement?.dataset.provider;
-  $('s-providers').innerHTML=providerOrder().map((id,index)=>`<button class="kept-manager-row s-directory-row" data-provider="${id}" title="${esc(id==='overview'?'Overview':providerName(id))}" aria-current="${selectedProvider===id}"><span class="rhine-index-number">${String(index).padStart(2,'0')}</span><span class="rhine-index-name">${esc(id==='overview'?'Overview':providerName(id))}</span></button>`).join('');
+  $('s-providers').innerHTML=providerOrder().map((id,index)=>`<button class="list-manager-row s-directory-row" data-provider="${id}" title="${esc(id==='overview'?'Overview':providerName(id))}" aria-current="${selectedProvider===id}"><span class="rhine-index-number">${String(index).padStart(2,'0')}</span><span class="rhine-index-name">${esc(id==='overview'?'Overview':providerName(id))}</span></button>`).join('');
   if(focusedProvider)$('s-providers').querySelector(`[data-provider="${focusedProvider}"]`)?.focus({preventScroll:true});
   const position=providerOrder().indexOf(selectedProvider);
   $('s-provider-up').disabled=position<=0;$('s-provider-down').disabled=position<0 || position===providerOrder().length-1;
@@ -802,7 +824,7 @@ function updateRunButtons() {
   const button=root.querySelector('[data-run-start]'),entry=runState?.next_run;
   if(!button)return;
   const reason=runBlockReason() || (window.uiRun?.active()?'已有 Run 正在运行。':'') || queryPreview?.error ||
-    (!queryPreview?'正在生成表达式…':'') || (!window.inboxRun?.available()?'Workspace 或当前操作尚未就绪。':'') || (!entry?.available?entry?.message || '正在读取运行状态。':'');
+    (!queryPreview?'正在生成表达式…':'') || (!window.workspaceRun?.available()?'Workspace 或当前操作尚未就绪。':'') || (!entry?.available?entry?.message || '正在读取运行状态。':'');
   button.disabled=!!reason;button.title=reason || 'Run';button.dataset.blockReason=reason;
   const hint=$('s-run-reason');hint.textContent=reason;hint.hidden=!reason;
 }
@@ -879,7 +901,7 @@ function entityMembers(id=ui.directory[ui.scope],scope=ui.scope) {
 function selectedEntity(scope=ui.scope) {return scopeInfo(scope).items.find(item=>item.id===ui.directory[scope]);}
 function directoryRow(id,name,count,index,current,kind) {
   const rail=Math.round(6+18*Math.log10(count+1)/Math.log10(Math.max(10,sources().length)+1));
-  return `<button class="kept-manager-row s-directory-row" data-entity="${esc(id)}" data-kind="${kind}" title="${esc(name)}" style="--index-rail:${rail}px" aria-current="${current===id}" ${kind==='group' && !['all','none'].includes(id)?'draggable="true"':''}><span class="rhine-index-number">${String(index).padStart(2,'0')}</span><span class="rhine-index-name">${esc(name)}</span><span class="rhine-index-count">${count}</span></button>`;
+  return `<button class="list-manager-row s-directory-row" data-entity="${esc(id)}" data-kind="${kind}" title="${esc(name)}" style="--index-rail:${rail}px" aria-current="${current===id}" ${kind==='group' && !['all','none'].includes(id)?'draggable="true"':''}><span class="rhine-index-number">${String(index).padStart(2,'0')}</span><span class="rhine-index-name">${esc(name)}</span><span class="rhine-index-count">${count}</span></button>`;
 }
 function renderDirectory() {
   const info=scopeInfo(directoryScope),id=ui.directory[directoryScope],container=$('s-entities'),scroll=container.scrollTop,horizontal=container.scrollLeft,focused=document.activeElement?.dataset.entity;
@@ -913,7 +935,7 @@ function renderJournals() {
   container.className=journalLayout==='grid'?'s-journal-grid':'s-journal-list';
   container.innerHTML=items.length?items.map(j=>{
     const attrs=`data-journal="${esc(j.id)}" data-current="${ui.journal===j.id && ui.detail==='journal'}" draggable="true" tabindex="0" role="group" aria-label="${esc(j.name)} · Enter for details"`;
-    if(journalLayout==='array')return `<article class="s-journal-row" ${attrs}><div><strong data-journal-title title="${esc(j.name)}">${esc(j.name)}</strong><small>${esc(identifiers(j).join(' / '))} · ${esc(groupName(j.groupId))}</small></div></article>`;
+    if(journalLayout==='list')return `<article class="s-journal-row" ${attrs}><div><strong data-journal-title title="${esc(j.name)}">${esc(j.name)}</strong><small>${esc(identifiers(j).join(' / '))} · ${esc(groupName(j.groupId))}</small></div></article>`;
     const cover=coverOf(j);
     return `<article class="s-journal-card" ${attrs}><div class="s-card-art">${coverCard(j,cover)}</div><h3 data-journal-title title="${esc(j.name)}">${esc(j.name)}</h3><p class="s-card-meta">${esc(identifiers(j).join(' / '))}<br>${esc(groupName(j.groupId))}</p>${j.labels.length?`<p class="s-card-labels">${j.labels.map(esc).join(' · ')}</p>`:''}</article>`;
   }).join(''):`<p class="s-empty">${sources().length?'没有符合筛选的来源。':'关注列表为空，请添加来源。'}</p>`;
@@ -999,8 +1021,8 @@ function carsiOptions(resources) {
 }
 async function journalResources(j) {
   if(!await window.allfoldAutosave?.flush()){message('配置尚未保存，草稿保留；请重试或处理冲突。','error');return;}
-  const base='/api/ui-next/settings/journals/'+encodeURIComponent(j.id);
-  const {resources}=await formRequest('/api/ui-next/settings/catalog',{}, {draft:false});
+  const base='/api/ui/settings/journals/'+encodeURIComponent(j.id);
+  const {resources}=await formRequest('/api/ui/settings/catalog',{}, {draft:false});
   const current=list().services.find(s=>s.id===j.serviceId);
   const choice=async(method)=>{
     const extra={selection_method:method};
@@ -1104,7 +1126,7 @@ function deleteEntity() {
 }
 async function createEntity() {
   const scope=ui.scope,{entity:entityLabel}=scopeInfo(scope);
-  const access=scope==='access',resources=access?(await formRequest('/api/ui-next/settings/catalog',{}, {draft:false})).resources:[];
+  const access=scope==='access',resources=access?(await formRequest('/api/ui/settings/catalog',{}, {draft:false})).resources:[];
   if(scope!==ui.scope)return;
   const nameField=`<label>${entityLabel} name<input id="s-new-entity-name" autocomplete="off"></label>`;
   showDialog(`New ${entityLabel}`,`${access?`<label>Access Method<select id="s-new-service-method"><option value="carsi">CARSI</option><option value="manual">Manual Login</option></select></label><label>CARSI Resource<select id="s-new-service-catalog">${carsiOptions(resources)}</select></label>`:''}${nameField}${access?'<label>Service URL<input id="s-new-service-url" type="url"></label>':''}<p id="s-entity-error" role="alert"></p>`,[cancel,{label:'Create',primary:true,run:()=>{
@@ -1154,7 +1176,7 @@ $('s-add-journal').addEventListener('click',()=>{
       candidates=[];$('s-add-results').replaceChildren();$('s-add-error').textContent='';
       if(!query){$('s-add-error').textContent='请输入期刊名称、ISSN 或 eISSN。';return false;}
       try {
-        const response=await fetch('/api/ui-next/settings/journals/search?q='+encodeURIComponent(query),{cache:'no-store'});
+        const response=await fetch('/api/ui/settings/journals/search?q='+encodeURIComponent(query),{cache:'no-store'});
         const data=await response.json();
         if(!response.ok)throw new Error(data.message || 'Journal lookup failed');
         if(!dialog.open || $('s-add-query')?.value.trim()!==query)return false;
@@ -1413,7 +1435,7 @@ function refreshCoverImage(id) {
     while(read.dirty && context===window.businessState.currentContext() && coverReads.get(id)===read) {
       read.dirty=false;
       try {
-        const data=await uiNext.request('/settings/covers/'+encodeURIComponent(id)+'/detail',undefined,{businessSnapshot:true,signal:read.controller.signal});
+        const data=await allfoldUI.request('/settings/covers/'+encodeURIComponent(id)+'/detail',undefined,{businessSnapshot:true,signal:read.controller.signal});
         retried=false;
         if(context===window.businessState.currentContext() && coverReads.get(id)===read && !read.dirty)setCoverDetail(id,data.cover);
       } catch(error){
@@ -1456,7 +1478,7 @@ function initializeAutosave(data,{restore=false}={}) {
     autosave=createAutosave({storage,key:'allfold.configuration-draft:'+data.config_path,
       write:async patch=>{
         const context=window.businessState.currentContext();
-        const response=await fetch('/api/ui-next/settings/autosave',{method:'POST',cache:'no-store',headers:{Accept:'application/json','Content-Type':'application/json'},body:JSON.stringify({...patch,csrf_token:uiNext.csrf_token})});
+        const response=await fetch('/api/ui/settings/autosave',{method:'POST',cache:'no-store',headers:{Accept:'application/json','Content-Type':'application/json'},body:JSON.stringify({...patch,csrf_token:allfoldUI.csrf_token})});
         const result=await response.json();if(!response.ok)throw Error(result.message || 'Autosave failed');
         if(context!==window.businessState.currentContext()) {
           reconcileRequired=true;
@@ -1530,7 +1552,7 @@ casSaveButton.addEventListener('click',()=>{
     if(action!=='clear' && (!casDraft.username.trim() || (!casSaved.configured && action!=='replace'))){casError=casErrorText('cas_credentials_required');renderCAS();return false;}
     setOperationPending(true);
     try {
-      const response=await fetch('/api/ui-next/settings/credentials',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({csrf_token:uiNext.csrf_token,operation:action==='clear'?'clear':'save',username:casDraft.username.trim(),password:action==='replace'?casDraft.password:'',expected_revision:casSaved.revision})});
+      const response=await fetch('/api/ui/settings/credentials',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({csrf_token:allfoldUI.csrf_token,operation:action==='clear'?'clear':'save',username:casDraft.username.trim(),password:action==='replace'?casDraft.password:'',expected_revision:casSaved.revision})});
       const result=await response.json();
       if(!response.ok || !result.ok){credentialsRefreshDeferred=true;casError=casErrorText(result.error);renderCAS();message(result.message || casError,'error');return false;}
       casReadVersion++;casHasBaseline=true;casSaved={configured:result.configured,username:result.username,revision:result.revision};casDraft={username:result.username,password:result.configured?keyMask:''};casError='';renderCAS();updateDirty();
@@ -1544,7 +1566,7 @@ $('s-autosave-retry').addEventListener('click',()=>void autosave?.retry());
 $('s-autosave-reconcile').addEventListener('click',async()=>{
   if(autosave?.busy)return;
   try {
-    const actual=await uiNext.request('/api/ui-next/settings');
+    const actual=await allfoldUI.request('/api/ui/settings');
     const lines=Object.entries(ordinaryValues()).filter(([field,value])=>!same(value,ordinaryData(actual).values[field])).map(([field])=>field);
     showDialog('Review saved configuration',`<p>磁盘已重新读取。保留草稿与磁盘不同的字段：</p>${memberList(lines)}<p>重新应用会以当前磁盘版本再次验证；Reload 将丢弃草稿。</p>`,[cancel,{label:'Reload / discard draft',run:reloadSettings},{label:'Reapply retained draft',primary:true,run:async()=>{
       serverState=actual;saved=project(actual);draft.revisions=copy(saved.revisions);reconcileRequired=false;autosave.rebase(ordinaryData(actual));return await autosave.flush();
@@ -1557,7 +1579,7 @@ window.addEventListener('beforeunload',event=>{if(dirty() || autosave?.busy){eve
 function adoptState(data) {
   closeLabelPicker();
   const resetChanged=serverState && serverState.values.monitor_revision_digest!==data.values.monitor_revision_digest;
-  const firstLoad=!serverState;clearAssignmentUndo();serverState=data;uiNext.csrf_token=data.csrf_token;saved=project(data);draft=copy(saved);revision++;
+  const firstLoad=!serverState;clearAssignmentUndo();serverState=data;allfoldUI.csrf_token=data.csrf_token;saved=project(data);draft=copy(saved);revision++;
   loading=false;reconcileRequired=false;initializeAutosave(data,{restore:firstLoad});applyCoverDetails(data);reconcileSelections();syncMonitor();renderJournalsPage();setOperationPending(operationPending);
   if(resetChanged){clearReset();if($('s-reset-section').open)void refreshResetPreview();}
 }
@@ -1638,7 +1660,7 @@ async function formRequest(path,extra={},options={}) {
   closeLabelPicker();
   const form=options.draft===false?new FormData():submission(options.source || draft);
   if(path==='/settings/save')for(const provider of ['pubmed','openalex'])if((options.source || draft).monitor[provider+'KeyAction']==='replace')form.set(provider+'_api_key',(options.source || draft).monitor[provider+'Key']);
-  form.set('csrf_token',uiNext.csrf_token || '');for(const [key,value] of Object.entries(extra))form.set(key,value);
+  form.set('csrf_token',allfoldUI.csrf_token || '');for(const [key,value] of Object.entries(extra))form.set(key,value);
   const dispatchedContext=window.businessState.currentContext();
   setOperationPending(true);
   try {
@@ -1703,7 +1725,7 @@ async function saveDraft(after=()=>{}) {
 async function refreshDiagnostic(kind) {
   const button=root.querySelector(`[data-diagnostic="${kind}"]`);button.disabled=true;
   try {
-    const data=await uiNext.request('/api/ui-next/settings/diagnostics/'+kind);
+    const data=await allfoldUI.request('/api/ui/settings/diagnostics/'+kind);
     const summary=data.health_config_error || `${data.health_workspace?.issues?.length || 0} Workspace issues`;
     $('s-'+kind+'-summary').textContent=summary;$('s-'+kind+'-result').textContent=JSON.stringify(data,null,2);
   } catch(error){$('s-'+kind+'-summary').textContent='Unavailable';$('s-'+kind+'-result').textContent=error.message;}
@@ -1713,10 +1735,10 @@ root.querySelectorAll('[data-diagnostic]').forEach(button=>button.addEventListen
 $('s-browser-session-reset').addEventListener('click',()=>{
   confirm('Browser Session Reset','结束正在执行的 Browser 操作，关闭页面并清除 Cookie、站点数据和缓存。',async()=>{
     try {
-      await uiNext.request('/api/browser/session/reset',{confirmation:'reset'});
+      await allfoldUI.request('/api/browser/session/reset',{confirmation:'reset'});
       $('s-reset-result').textContent='Browser Session 已重置。';
       return true;
-    }catch(error){uiNext.notice(error.message);return false;}
+    }catch(error){allfoldUI.notice(error.message);return false;}
   });
 });
 let resetPlan=null,resetVersion=0;
@@ -1724,7 +1746,7 @@ async function refreshResetPreview() {
   const version=++resetVersion,scope=$('s-reset-scope').value;
   resetPlan=null;$('s-reset-workspace').disabled=true;$('s-reset-result').textContent='正在确认目标…';
   try {
-    const data=await uiNext.request('/api/ui-next/settings/reset-preview?scope='+scope);
+    const data=await allfoldUI.request('/api/ui/settings/reset-preview?scope='+scope);
     if(version!==resetVersion || scope!==$('s-reset-scope').value)return;
     resetPlan={...data,scope};$('s-reset-result').textContent=data.reset_error || resetImpact(scope,data.reset_plan);
     $('s-reset-path').textContent=scope==='logs'?'当前配置的 Logs':data.reset_plan?.workspace || 'Unavailable';
@@ -1777,7 +1799,7 @@ developerModeToggle.addEventListener('change',()=>{
   catch{message('Developer Mode 已切换，但浏览器不允许保存该设置。','error');}
 });
 const presentationPreferences=[
-  {id:'s-disable-archive',read:'archiveDisabled',write:'setArchiveDisabled'},
+  {id:'s-disable-array',read:'arrayDisabled',write:'setArrayDisabled'},
   {id:'s-disable-fullscreen',read:'fullscreenDisabled',write:'setFullscreenDisabled'},
 ];
 function syncPresentationPreferences() {

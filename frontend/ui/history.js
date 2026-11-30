@@ -3,8 +3,8 @@ const $=id=>document.getElementById(id),dialog=$('history-dialog');
 const business=window.businessState;
 let focus,state;
 async function csrfToken() {
-  if(uiNext.csrf_token)return uiNext.csrf_token;
-  const {token}=await uiNext.request('/api/business/bootstrap');
+  if(allfoldUI.csrf_token)return allfoldUI.csrf_token;
+  const {token}=await allfoldUI.request('/api/business/bootstrap');
   return token;
 }
 async function exportTask(taskId=null) {

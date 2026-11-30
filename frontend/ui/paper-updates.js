@@ -9,8 +9,8 @@ window.createPaperUpdates = ({sync, apply, report}) => {
   let pending = new Set(), availabilityPending = false, serviceChanges = new Set(), availability;
 
   function hasWork() {
-    return full || (!uiNext.libraryIdentity && initializationHint) ||
-      (uiNext.libraryIdentity && (pending.size || availabilityPending || serviceChanges.size || availability));
+    return full || (!allfoldUI.libraryIdentity && initializationHint) ||
+      (allfoldUI.libraryIdentity && (pending.size || availabilityPending || serviceChanges.size || availability));
   }
 
   function schedule() {
@@ -34,7 +34,7 @@ window.createPaperUpdates = ({sync, apply, report}) => {
 
   function invalidate(id) {
     queueIds([id]);
-    if (!uiNext.libraryIdentity) initializationHint = true;
+    if (!allfoldUI.libraryIdentity) initializationHint = true;
     scheduleChange();
   }
 
@@ -73,7 +73,7 @@ window.createPaperUpdates = ({sync, apply, report}) => {
 
   async function flush(request) {
     const {signal} = request.controller;
-    if (full || initializationHint && !uiNext.libraryIdentity) {
+    if (full || initializationHint && !allfoldUI.libraryIdentity) {
       request.syncing = true;
       full = initializationHint = false;
       const requestedSelection = selection;
@@ -83,9 +83,9 @@ window.createPaperUpdates = ({sync, apply, report}) => {
       finally {request.syncing = false;}
       return;
     }
-    if (signal.aborted || !uiNext.libraryIdentity) return;
+    if (signal.aborted || !allfoldUI.libraryIdentity) return;
 
-    const workspaceId = uiNext.libraryIdentity;
+    const workspaceId = allfoldUI.libraryIdentity;
     const queued = pending;
     pending = new Set();
     let ids = new Set();
@@ -114,7 +114,7 @@ window.createPaperUpdates = ({sync, apply, report}) => {
         if (!ids.size) break;
         const query = new URLSearchParams({workspace_id: workspaceId});
         for (const id of ids) query.append('paper_id', id);
-        const result = await read(() => uiNext.request(`/api/papers?${query}`, undefined, {signal}), request);
+        const result = await read(() => allfoldUI.request(`/api/papers?${query}`, undefined, {signal}), request);
         if (signal.aborted) return;
         await apply(result);
         ids = new Set();
@@ -162,7 +162,7 @@ window.createPaperUpdates = ({sync, apply, report}) => {
     if (reason !== 'change') return;
     if (resync) full = true;
     queueIds(resources);
-    if (resources.length && !uiNext.libraryIdentity) initializationHint = true;
+    if (resources.length && !allfoldUI.libraryIdentity) initializationHint = true;
     scheduleChange();
   });
   business.onChange('paper-availability', ({resources, resync, reason}) => {
@@ -221,7 +221,7 @@ window.createPaperUpdates = ({sync, apply, report}) => {
           window.addEventListener('business-connection', reconnect);
         });
         await drive();
-      } while (uiNext.libraryIdentity === undefined);
+      } while (allfoldUI.libraryIdentity === undefined);
     },
     async synchronize(nextSelection) {
       if (nextSelection !== undefined) selection = nextSelection;

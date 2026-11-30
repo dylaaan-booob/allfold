@@ -16,9 +16,9 @@ def test_retired_wos_routes_are_unavailable(tmp_path):
     app = create_app(path, electron_bridge=OfflineBridge())
     with TestClient(app, base_url='http://localhost') as client:
         csrf = {'csrf_token': app.state.csrf_token}
-        assert client.get('/api/ui-next/run-wos').status_code == 404
-        assert client.post('/api/ui-next/run-wos', json=csrf).status_code == 404
-        assert client.post('/api/ui-next/run-wos/cancel', json={**csrf, 'task_id': 'old'}).status_code == 404
+        assert client.get('/api/ui/run-wos').status_code == 404
+        assert client.post('/api/ui/run-wos', json=csrf).status_code == 404
+        assert client.post('/api/ui/run-wos/cancel', json={**csrf, 'task_id': 'old'}).status_code == 404
 
 
 def test_old_cancel_cannot_cancel_replacement_run_or_retarget_wos(tmp_path, monkeypatch):
@@ -83,18 +83,18 @@ def test_public_run_cancel_requires_captured_task_id(tmp_path, monkeypatch):
     app = create_app(path, electron_bridge=OfflineBridge())
     with TestClient(app, base_url='http://localhost') as client:
         csrf = {'csrf_token': app.state.csrf_token}
-        started = client.post('/api/ui-next/run', json=csrf).json()
+        started = client.post('/api/ui/run', json=csrf).json()
         assert entered.wait(2)
         try:
-            assert client.post('/api/ui-next/run/cancel', json=csrf).status_code == 422
-            assert client.post('/api/ui-next/run/cancel', json={'csrf_token': 'wrong',
+            assert client.post('/api/ui/run/cancel', json=csrf).status_code == 422
+            assert client.post('/api/ui/run/cancel', json={'csrf_token': 'wrong',
                 'task_id': started['snapshot']['task_id']}).status_code == 403
-            assert client.post('/api/ui-next/run/cancel', json={**csrf, 'task_id': 'old'}).status_code == 409
-            assert client.post('/api/ui-next/run/cancel', json={**csrf, 'task_id': started['snapshot']['task_id']}).json()['accepted']
+            assert client.post('/api/ui/run/cancel', json={**csrf, 'task_id': 'old'}).status_code == 409
+            assert client.post('/api/ui/run/cancel', json={**csrf, 'task_id': started['snapshot']['task_id']}).json()['accepted']
         finally:
             release.set()
         app.state.run_coordinator.join()
-        assert client.post('/api/ui-next/run/cancel',
+        assert client.post('/api/ui/run/cancel',
             json={**csrf, 'task_id': started['snapshot']['task_id']}).status_code == 409
 
 
