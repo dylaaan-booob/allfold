@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="run.css">
   <link rel="stylesheet" href="workspace-list.css">
+  <link rel="stylesheet" href="library-array.css">
   <link rel="stylesheet" href="notifications.css">
   <link rel="stylesheet" href="assets/vendor/cropperjs-1.7.0/cropper.min.css">
   <link rel="stylesheet" href="settings.css">
@@ -33,6 +34,7 @@
   <script defer src="workspace-navigation.js"></script>
   <script defer src="style-page.js"></script>
   <script defer src="array-debug.js"></script>
+  <script defer src="library-array.js"></script>
   <script defer src="workspace-layout.js"></script>
   <script defer src="justice.js"></script>
   <script defer src="paragraph-layout.js"></script>
@@ -54,7 +56,7 @@
       <span id="view-nav-plate" aria-hidden="true"><span class="nav-clip"><span class="nav-inverse"></span></span></span>
       <button id="workspace-open" aria-current="page" disabled><small>01</small><span class="nav-label">WORKSPACE</span></button>
       <button id="workflows-open" disabled><small>02</small><span class="nav-label">WORKFLOWS</span></button>
-      <button id="journals-open" disabled><small>03</small><span class="nav-label">JOURNALS</span></button>
+      <button id="library-open" disabled><small>03</small><span class="nav-label">LIBRARY</span></button>
       <button id="style-open" disabled><small>04</small><span class="nav-label">STYLE</span></button>
       <button id="settings-open" disabled><small>05</small><span class="nav-label">SETTINGS</span></button>
     </nav></div></div>
@@ -256,7 +258,30 @@
   </section>
   <section id="configuration-workspace" hidden class="configuration-ui" aria-label="Workspace configuration">
     <div class="s-content">
-      <section id="journals-view" hidden class="configuration-page" aria-label="Journals"></section>
+      <section id="library-view" hidden class="configuration-page" aria-label="Library"></section>
+      <template id="library-array-template">
+        <section id="library-array" data-inspection="browse" aria-label="Journal ARRAY">
+          <canvas id="array" tabindex="0" aria-label="期刊档案架"></canvas>
+          <div id="library-array-status" role="status" hidden></div>
+          <p id="array-empty" class="s-empty" role="status" hidden></p>
+          <div class="collection" hidden>
+            <div id="journal-tick-label" role="tooltip" hidden></div>
+            <div class="collection-bottom">
+              <div class="selection-count"><i class="array-widget-handle" data-widget="count" role="button" tabindex="0" aria-label="移动期刊计数">⠿</i><span>JOURNAL</span><div><strong id="selection-number">00</strong><small id="selection-total">/ 00</small></div></div>
+              <div class="journal-navigation"><i class="array-widget-handle" data-widget="ruler" role="button" tabindex="0" aria-label="移动期刊刻度">⠿</i><button id="previous-journal" aria-label="上一本期刊">↑</button><div id="journal-ticks" aria-label="期刊刻度"></div><button id="next-journal" aria-label="下一本期刊">↓</button></div>
+              <div class="group-navigation"><i class="array-widget-handle" data-widget="group" role="button" tabindex="0" aria-label="移动货架导航">⠿</i><button id="previous-group" aria-label="上一货架">←</button><div><small id="group-number"></small><strong id="group-name"></strong></div><button id="next-group" aria-label="下一货架">→</button></div>
+              <button id="open-journal-more" class="s-button" type="button" disabled>Inspect</button>
+            </div>
+          </div>
+          <section id="journal-view" aria-label="Journal Inspection" inert hidden>
+            <div class="inspection-controls">
+              <div class="inspection-heading" data-journal-widget="inspectionHeading"><i class="array-widget-handle" data-widget="inspectionHeading" role="button" tabindex="0" aria-label="移动 Inspection 标题">⠿</i><span>INSPECTION</span></div>
+              <div class="review-back" data-journal-widget="inspectionBack"><i class="array-widget-handle" data-widget="inspectionBack" role="button" tabindex="0" aria-label="移动 Return 按钮">⠿</i><button id="back" class="s-button" type="button">← RETURN TO ARRAY</button></div>
+            </div>
+          </section>
+          <div class="array-debug-handle" id="debug-bottom" role="separator" tabindex="0" aria-label="调整 ARRAY 高度" aria-orientation="horizontal"></div>
+        </section>
+      </template>
       <section id="run-page" hidden class="configuration-page" aria-label="Run"></section>
       <section id="settings-view" hidden class="configuration-page" aria-label="Settings"></section>
     </div>

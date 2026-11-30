@@ -156,7 +156,7 @@ window.allfoldAppearance=(()=>{
   function paletteColors(id,mode,custom=preferences.custom){
     return id==='custom'?deriveCustomMode(custom[mode],mode):{...palettes[id][mode]};
   }
-  const sizes=Object.freeze({caption:9,label:13,body:15,directoryMeta:18,directoryTitle:24,directoryHeading:26});
+  const sizes=Object.freeze({caption:9,label:13,body:15,coverIdentity:18,coverHeading:26});
   const textSizes={'caption':11,'small':12,'body':14,'abstract':16,'journal-title':25};
   const rules={thin:1,heavy:2};
   const systemSans='system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "MiSans", sans-serif';

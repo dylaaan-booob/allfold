@@ -28,15 +28,13 @@ window.visualDebug=(()=>{
     appearanceColors:group('Palette colors',appearance.colorParameters),
     array:group('ARRAY',[
       number('shelfCapacity','Slots per shelf',15,'',1),
-      dimension('paneWidth','Pane width'),dimension('readerPaneWidth','Reader pane width'),dimension('height','Height'),
+      dimension('height','Height'),
       number('liftEndMs','Lift end',180,'ms',50,1000),
       number('totalDurationMs','Total duration',600,'ms',51,3000),
-      number('panelShift','Panel shift',12,'px',0,80),
     ]),
     arrayPositions:group('ARRAY positions',[
       position('count','Count'),position('ruler','Ruler'),position('group','Group'),
       position('inspectionHeading','Inspection heading'),position('inspectionBack','Inspection back'),
-      position('inspectionActions','Inspection actions'),
     ]),
   });
   const parameters=Object.values(groups).flatMap(({parameters})=>parameters);
