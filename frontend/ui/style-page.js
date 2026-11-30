@@ -136,20 +136,22 @@
     caseAction?.status.replaceChildren();
     caseAction=null;
   }
-  function applyCustomCase(recipe,status,apply) {
+  function applyCustomCase(recipe,status,apply,preset=false) {
     cancelCaseAction();
-    const action={status},oldCase=preference('caseId'),oldRecipe=preference('customCase');
+    const keys=preset?['caseId','customCase','palette','mode','custom']:['caseId','customCase'];
+    const previous=keys.map(preference);
+    const action={status,preset,current:()=>keys.every((key,index)=>preference(key)===previous[index])};
     caseAction=action;
     status.textContent='Preparing CUSTOM…';
     const source=caseArtwork.selection('custom',recipe);
     Promise.all([source.hero(),source.array()]).then(()=>{
       if(caseAction!==action)return;
       cancelCaseAction();
-      if(oldCase===preference('caseId') && appearance.sameRecipe(oldRecipe,preference('customCase')))apply();
+      if(action.current())apply();
     },()=>{
       if(caseAction!==action)return;
       const retry=button('Retry','style-action');
-      retry.addEventListener('click',()=>applyCustomCase(recipe,status,apply));
+      retry.addEventListener('click',()=>applyCustomCase(recipe,status,apply,preset));
       status.replaceChildren('Custom case unavailable. ',retry);
     });
   }
@@ -287,12 +289,15 @@
         if(target.dataset.caseId==='custom')caseEditor.open();
         else {caseEditor.close();appearance.setPreference('caseId',target.dataset.caseId);}
       }
-      if(target.dataset.palette)appearance.setPreference('palette',target.dataset.palette);
+      if(target.dataset.palette){
+        if(caseAction?.preset)cancelCaseAction();
+        appearance.setPreference('palette',target.dataset.palette);
+      }
       if(target.dataset.presetId){
         cancelCaseAction();caseEditor.close();
         const id=target.dataset.presetId;
         const preset=appearance.userPresets.find(item=>item.id===id);
-        if(preset?.customCase)applyCustomCase(preset.customCase,$('style-preset-status'),()=>appearance.applyPreset(id));
+        if(preset?.customCase)applyCustomCase(preset.customCase,$('style-preset-status'),()=>appearance.applyPreset(id),true);
         else appearance.applyPreset(id);
       }
       if(target.dataset.deletePreset){
@@ -365,6 +370,7 @@
     }
   }
   function sync(){
+    if(caseAction && !caseAction.current())cancelCaseAction();
     if(page.hidden)return;
     renderUserPresets();
     for(const select of content.querySelectorAll('[data-appearance]'))select.value=String(preference(select.dataset.appearance));

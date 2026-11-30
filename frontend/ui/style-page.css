@@ -54,6 +54,7 @@
 .style-custom-case{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,9rem),1fr));gap:10px;min-width:0;margin:0;padding:12px;border:var(--rule-thin) solid var(--line-faint)}
 .style-custom-case legend{padding-inline:3px;font-size:var(--text-body)}
 .style-custom-case select[style]{box-shadow:inset 4px 0 var(--case-swatch)}
+.style-group-body:has(.style-custom-case:not([hidden])) .style-preview{position:sticky;top:12px}
 .style-custom-case>.style-action,.style-case-status{grid-column:1/-1}
 .style-case-status{font-size:var(--text-small);color:var(--fg-soft)}
 .style-case-status:empty{display:none}

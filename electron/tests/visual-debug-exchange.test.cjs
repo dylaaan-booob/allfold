@@ -402,4 +402,10 @@ test('ARRAY slot limits and decimal steps are validated together in edits and ex
   assert.deepEqual([reopened.values('array').minSlots,reopened.values('array').maxSlots,reopened.values('array').caseScale],[6,7,.63]);
   reopened.inherit(min);
   assert.deepEqual([reopened.values('array').minSlots,reopened.values('array').maxSlots],[10,10]);
+  assert.equal(reopened.update({[lift]:650}),true);
+  reopened.inherit(total);
+  assert.equal(reopened.hasOverride(total),false);
+  assert.deepEqual([reopened.values('array').liftEndMs,reopened.values('array').totalDurationMs],[599,600]);
+  reopened.undo();
+  assert.deepEqual([reopened.values('array').liftEndMs,reopened.values('array').totalDurationMs],[650,651]);
 });

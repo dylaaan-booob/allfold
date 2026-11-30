@@ -386,6 +386,12 @@ async function navigateInRenderer(view) {
   throw Error('Navigation did not reach '+view+' from '+window.workspaceNavigation.current());
 }
 async function navigate(view){await js(`(${navigateInRenderer.toString()})(${JSON.stringify(view)})`);}
+async function reloadWorkspace() {
+  const loaded=new Promise(resolve=>win.webContents.once('did-finish-load',resolve));
+  win.reload();
+  await loaded;
+  await ready('window.uiWorkspace?.ready()');
+}
 function dragInRenderer(target,from,to) {
   // The hidden fixture has no system pointer. Chromium still handles the DOM events and geometry.
   target.setPointerCapture=()=>{};
@@ -866,8 +872,15 @@ async function verifyArtworkRecovery() {
   failImage(false);
   await navigate('library');
   await ready("document.querySelector('#library-array-status button')");
+  const delayedRetry=new Promise(resolve=>{holdArtwork={resolve,path:'assets/cases/white/array-frost.webp'};});
   await click('#library-array-status button');
-  await ready(`${arrayReady} && ${canvasSignature}!==0`);
+  const releaseRetry=await delayedRetry;
+  await click(gridSelector);
+  releaseRetry();
+  await ready("performance.getEntriesByType('resource').filter(entry=>entry.name.endsWith('/white/array-frost.webp')).length===2");
+  await wait(120);
+  await click(arraySelector);
+  await ready(`${arrayReady} && ${canvasSignature}!==0 && !document.getElementById('open-journal-more').disabled`);
   const whiteCase=await js(canvasSignature);
   assert.equal(artworkRequests.filter(path=>path==='assets/cases/white/array-frost.webp').length,2);
   assert.equal(artworkRequests.filter(path=>path==='assets/cases/white/array-clear.webp').length,1);
@@ -963,7 +976,7 @@ async function verifyStyle() {
   await navigate('style');await group('presets');await click('[data-delete-preset]');
   assert.equal(await js("document.querySelectorAll('#style-user-presets [data-preset-id]').length"),0);
   assert.equal(reads(),workspaceReads,'Style actions fetched the Workspace again');
-  await win.reload();await ready("window.uiWorkspace?.ready()");
+  await reloadWorkspace();
   const restored=await js("['palette','mode','caseId','uiTextSize','custom'].map(key=>allfoldAppearance.preference(key))");
   assert.deepEqual(restored.slice(0,4),['custom','system','blackout',125]);
   assert.equal(restored[4].dark.bg,'#301542');assert.equal(restored[4].light.bg,'#e8fbcc');
@@ -995,7 +1008,13 @@ async function verifyCustomCase() {
   releaseFailedMask(false);
   const retry='#style-custom-case .style-case-status button';
   await ready(`document.querySelector(${JSON.stringify(retry)})`);
+  const busyShelf=new Promise(resolve=>{holdArtwork={resolve,path:'assets/cases/custom-masks/array-clear-m1.webp'};});
   await click(retry);
+  const finishShelf=await busyShelf;
+  try {
+    await js(`Promise.all(allfoldAppearance.caseColors.slice(0,9).map(base=>
+      caseArtwork.selection('custom',{base,accent:'#b7372b',pattern:'stripes'}).hero())).then(()=>true)`);
+  } finally {finishShelf();}
   await ready(`${isCustom} && ${match(first)}`);
   await capture('ui03-custom-style');
   await js("document.getElementById('style-preset-name').value='Green blocks'");
@@ -1044,6 +1063,16 @@ async function verifyCustomCase() {
   await navigate('library');
   await ready(`${arrayReady} && ${canvasSignature}!==${frosted}`);
   await capture('ui03-custom-clear');
+  const pendingInspection=new Promise(resolve=>{holdArtwork={resolve,path:'assets/cases/custom-masks/inspect-00-m1.webp'};});
+  await js("document.getElementById('open-journal-more').focus(),document.getElementById('open-journal-more').click()");
+  const releaseInspection=await pendingInspection;
+  await js(`(()=>{
+    const back=document.querySelector('#library-array-status button:last-child');
+    back.focus();back.click();
+  })()`);
+  assert.equal(await js("document.activeElement.id"),'open-journal-more');
+  assert.equal(await js("document.getElementById('journal-view').hidden"),true);
+  releaseInspection();
   await click('#open-journal-more');
   await ready(inspectionOpen);
   assert.ok(inspections()>before);
@@ -1065,10 +1094,19 @@ async function verifyCustomCase() {
   await click('#style-user-presets [data-preset-id]');
   await ready(`${isCustom} && ${match(first)}`);
   assert.equal(await js("allfoldAppearance.preference('frost')"),false,'Preset restored Frost');
-  await win.reload();await ready('window.uiWorkspace?.ready()');
+  await reloadWorkspace();
   assert.ok(await js(`${isCustom} && ${match(first)}`));
   await navigate('style');
   await ready(`${hero}?.naturalWidth>0`);
+  await click('[data-case-id="white"]');
+  const pendingPreset=new Promise(resolve=>{holdArtwork={resolve,path:'assets/cases/custom-masks/array-clear-m2.webp'};});
+  await click('#style-user-presets [data-preset-id]');
+  const releasePreset=await pendingPreset;
+  await click('[data-palette="field"]');
+  releasePreset();
+  await js(`caseArtwork.selection('custom',${JSON.stringify(first)}).array().then(()=>true)`);
+  assert.deepEqual(await js("['caseId','palette'].map(allfoldAppearance.preference)"),['white','field'],
+    'A delayed CUSTOM preset overwrote a newer palette choice');
 }
 
 async function verifyInspectionReplay() {
@@ -1083,9 +1121,30 @@ async function verifyInspectionReplay() {
   const delayedFrame=new Promise(resolve=>{holdArtwork={resolve,path:'assets/cases/blackout/inspect-59.webp'};});
   await wait(180);
   const browse=await js(canvasSignature);
-  await click('#open-journal-more');
+  await js(`(()=>{
+    const context=document.getElementById('array').getContext('2d'),draw=context.drawImage;
+    context.drawImage=function(image,x,y,width,height){
+      if(image.src?.endsWith('/blackout/array-clear.webp'))window.fixtureLiftSprite={x,y,width,height};
+      return draw.apply(this,arguments);
+    };
+    document.querySelector('#journal-ticks button[aria-current=true]').dispatchEvent(
+      new KeyboardEvent('keydown',{key:'End',bubbles:true,cancelable:true}));
+    document.getElementById('open-journal-more').click();
+  })()`);
   const releaseFrame=await delayedFrame;
   await ready("document.getElementById('library-array').dataset.inspection==='waiting'");
+  const [sprite,width,height]=await js(`(()=>{
+    const canvas=document.getElementById('array'),sprite=window.fixtureLiftSprite;
+    delete canvas.getContext('2d').drawImage;
+    delete window.fixtureLiftSprite;
+    return [sprite,canvas.clientWidth,canvas.clientHeight];
+  })()`);
+  assert.ok(sprite,'The selected case never drew while waiting after a ruler jump');
+  const {array:{cover},array_res:resolution}=JSON.parse(fs.readFileSync(path.join(ui,'assets/cases/blackout/case.json')));
+  const xs=cover.map(([x])=>sprite.x+x*sprite.width/resolution[0]);
+  const ys=cover.map(([,y])=>sprite.y+y*sprite.height/resolution[1]);
+  assert.ok(Math.min(...xs)<width && Math.max(...xs)>0 && Math.min(...ys)<height && Math.max(...ys)>0,
+    'A ruler jump left the lifted cover outside the Canvas');
   const lifted=await js(canvasSignature);
   assert.notEqual(lifted,browse,'Inspection did not lift before its final frame was available');
   const idleFrames=await js(`(async()=>{
@@ -1106,6 +1165,8 @@ async function verifyInspectionReplay() {
   await ready(`document.querySelector(${JSON.stringify(retryFrame)})`);
   await click('#library-array-status button:last-child');
   await ready("document.getElementById('journal-view').hidden");
+  await chooseGridJournal(emptyJournal.key);
+  await click(arraySelector);
   await click('#open-journal-more');
   await ready(`document.querySelector(${JSON.stringify(retryFrame)})`);
   await click(retryFrame);

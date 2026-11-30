@@ -419,6 +419,10 @@ window.visualDebug=(()=>{
       if(!enabled || !Object.hasOwn(working,id))return;
       const inherited={...working};
       delete inherited[id];
+      if(id===totalId){
+        const {lift,total}=inspectionTiming(inherited);
+        if(lift>=total)inherited[liftId]=total-1;
+      }
       replaceOverrides(constrainArray(inherited));
     },
   });

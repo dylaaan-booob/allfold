@@ -9,6 +9,7 @@ const libraryArray = (() => {
   const collectionControls = arrayStage.querySelector('.collection-bottom');
   const inspectionControls = arrayStage.querySelector('.inspection-controls');
   const journalView = $('journal-view'), inspectButton = $('open-journal-more');
+  const artworkStatus=$('library-array-status');
   const canvas = $('array'), ctx = canvas.getContext('2d');
   const browseLabel = '期刊档案架：上下键选期刊，左右键切换货架，Enter 查看';
   canvas.setAttribute('aria-label', browseLabel);
@@ -193,6 +194,11 @@ const libraryArray = (() => {
   function caseLift(c) {
     return c.lift.x+c.hover.x*debug.values.hoverLift;
   }
+  function caseOutline(group,index,lift,gap) {
+    const [x,y]=projection(group,index,lift,gap),{k}=scene;
+    const [originX,originY]=journalMeta.array.origin;
+    return transformedQuad(casePoly(),x-originX*k,y-originY*k,k);
+  }
   function cornerMarks(quad,alpha=1) {
     ctx.save();ctx.globalAlpha*=alpha;ctx.fillStyle=effectiveAppearance.colors.accent;
     quad.forEach(([x,y])=>ctx.fillRect(x-2.5,y-2.5,5,5));ctx.restore();
@@ -242,8 +248,7 @@ const libraryArray = (() => {
     }
     if(frame===inspection && !inspecting() && ctx.globalAlpha>=.08){
       // Use the moving shelf/slot and its lift spring before the hover offset.
-      const [rx,ry]=projection(group,index,c.lift.x,c.gap.x);
-      hitAreas.push({group,index,quad:transformedQuad(casePoly(),rx-m.origin[0]*k,ry-m.origin[1]*k,k)});
+      hitAreas.push({group,index,quad:caseOutline(group,index,c.lift.x,c.gap.x)});
     }
     if(lifted)ctx.restore();
   }
@@ -512,6 +517,7 @@ const libraryArray = (() => {
     hideTickLabel();
     window.dispatchEvent(new Event('array-layout-change'));
     wake();
+    return true;
   }
   function applyInspectionTiming() {
     const {totalDurationMs,liftEndMs}=debug.values;
@@ -910,7 +916,8 @@ const libraryArray = (() => {
       applyInspectionTiming();
       if(shelfReallocationPending)applyShelfLimits();
       syncInspectionControls();
-      if(document.activeElement===canvas || document.activeElement===document.body)$('back').focus({preventScroll:true});
+      const active=document.activeElement;
+      if(active===canvas || active===document.body || artworkStatus.contains(active))$('back').focus({preventScroll:true});
     }
     return false;
   }
@@ -923,8 +930,11 @@ const libraryArray = (() => {
     focusSource=source;
     // Keyboard and ruler selection can get ahead of a moving strip. Keep a
     // clicked case in place, but give an off-screen selection a real start pose.
-    const [first,last]=caseWindow(selectedShelf,shelves[selectedShelf].slots);
-    if(!rowAlpha(selectedShelf-strip.x) || selectedRow().sel<first || selectedRow().sel>last)aimShelves(true);
+    const {sel}=selectedRow(),c=caseState(selectedShelf,sel);
+    const quad=caseOutline(selectedShelf,sel,caseLift(c),c.gap.x);
+    const outside=quad.every(([x])=>x<0) || quad.every(([x])=>x>W) ||
+      quad.every(([,y])=>y<0) || quad.every(([,y])=>y>H);
+    if(outside || rowAlpha(selectedShelf-strip.x)<.08)aimShelves(true);
     inspection.target=1;
     collectionControls.inert=true;
     journalView.hidden=false;
@@ -954,7 +964,9 @@ const libraryArray = (() => {
     canvas.setAttribute('aria-label',browseLabel);
     if(shelfReallocationPending)applyShelfLimits();
     syncInspectionControls();
-    if(restoreFocus && arrayActive() && !blocked() && (document.activeElement===document.body || document.activeElement===canvas || journalView.contains(document.activeElement))) {
+    const active=document.activeElement;
+    if(restoreFocus && arrayActive() && !blocked() &&
+        (active===document.body || active===canvas || journalView.contains(active) || artworkStatus.contains(active))) {
       const source=focusSource;
       (source?.isConnected && !source.disabled?source:canvas).focus({preventScroll:true});
     }
@@ -1139,29 +1151,18 @@ const libraryArray = (() => {
     hitAreas.length=0;
     $('journal-ticks').dataset.group='';arrayControlsKey='';
   }
-  function sceneFile(cache,path,read=caseArtwork.loadImage){
-    if(!cache.has(path))cache.set(path,read(path).catch(error=>{
-      cache.delete(path);throw error;
-    }));
-    return cache.get(path);
-  }
-  const sharedSceneFiles=new Map();
   function makeArtworkSelection() {
     const source=caseArtwork.selection(effectiveAppearance.caseId,effectiveAppearance.customCase);
     const controller=new AbortController();
-    const shared=(path,read)=>sceneFile(sharedSceneFiles,path,read);
     return {
       dispose(){
         controller.abort();
         for(const image of inspectionFrames)image.close?.();
       },
-      array:{label:'ARRAY',status:'idle',async read(){
-        const railNames=['front','mid','back'];
-        return Promise.all([source.array(),shared('assets/rail/rail.json',caseArtwork.loadJSON),
-          Promise.all(railNames.map(async name=>[name,await shared(`assets/rail/rail-${name}.png`)]))]);
-      },install([{meta,images},rail,rails]){
-        journalMeta=meta;railMeta=rail;[arrayClear,arrayFrost]=images;
-        railImages=Object.fromEntries(rails);
+      array:{label:'ARRAY',status:'idle',read:()=>Promise.all([source.array(),caseArtwork.rails()]),
+      install([shell,rail]){
+        journalMeta=shell.meta;[arrayClear,arrayFrost]=shell.images;
+        railMeta=rail.meta;railImages=rail.images;
       }},
       inspection:{label:'Inspection',status:'idle',
         read:()=>source.inspection(journalMeta,controller.signal),
@@ -1182,7 +1183,7 @@ const libraryArray = (() => {
   }
   function presentArtwork(){
     if(!arrayActive())return;
-    const status=$('library-array-status');
+    const status=artworkStatus;
     if(!dataReady || !shelves.length){status.hidden=true;return;}
     // Inspection also draws its shelf during the lift and return.
     const selection=artwork;
@@ -1211,12 +1212,13 @@ const libraryArray = (() => {
       }
       resource.install(data);
       resource.status='ready';
-      presentArtwork();
       if(arrayActive()){
-        if(resource===selection.array && shelves.length){resizeArray();syncScene(true);updateJournal();}
-        if(inspecting())syncInspectionControls();
-        else refreshArrayControls();
-        wake();
+        if(resource===selection.array)present();
+        else {
+          presentArtwork();
+          syncInspectionControls();
+          wake();
+        }
       }
     },()=>{
       if(selection!==artwork)return;
@@ -1262,11 +1264,11 @@ const libraryArray = (() => {
     wake();
   }
   function present() {
-    refreshArrayControls();
-    if(!arrayActive())return;
+    if(!arrayActive()){refreshArrayControls();return;}
     presentArtwork();
-    resizeArray();
+    if(!resizeArray() && !scene)syncScene(true);
     if(shelves.length)updateJournal();
+    refreshArrayControls();
     wake();
   }
   window.addEventListener('workspace-navigation-state',present);

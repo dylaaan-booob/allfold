@@ -4,7 +4,9 @@
 const caseArtwork=(()=>{
   const root='assets/cases/';
   const maskRevision='rhine-2.4.1';
-  const customCache=new Map();
+  const customCache=new Map(),customJobs=new Map(),queued=[];
+  const railFiles=new Map();
+  let activeJobs=0;
 
   async function loadImage(url) {
     const image=new Image();
@@ -26,14 +28,14 @@ const caseArtwork=(()=>{
   }
   function generate(recipe,names,signal) {
     return new Promise((resolve,reject)=>{
-      if(signal.aborted){reject(signal.reason);return;}
+      if(signal?.aborted){reject(signal.reason);return;}
       const worker=new Worker('custom-case-worker.js');
       function finish() {
-        signal.removeEventListener('abort',abort);
+        signal?.removeEventListener('abort',abort);
         worker.terminate();
       }
       function abort() {finish();reject(signal.reason);}
-      signal.addEventListener('abort',abort,{once:true});
+      signal?.addEventListener('abort',abort,{once:true});
       worker.onmessage=({data})=>{
         finish();
         if(data.error)reject(Error(data.error));
@@ -43,18 +45,37 @@ const caseArtwork=(()=>{
       worker.postMessage({recipe,names});
     });
   }
+  function startBasicJob() {
+    if(activeJobs>=3 || !queued.length)return;
+    const {recipe,names,resolve,reject}=queued.shift();
+    activeJobs++;
+    generate(recipe,names).then(resolve,reject).finally(()=>{
+      activeJobs--;
+      startBasicJob();
+    });
+  }
   function customStage(recipe,key,names) {
-    const id=JSON.stringify([maskRevision,recipe.base,recipe.accent,recipe.pattern]);
-    let entry=customCache.get(id);
-    if(!entry)entry={files:new Map(),controller:new AbortController()};
-    customCache.delete(id);
-    customCache.set(id,entry);
-    if(customCache.size>8){
-      const oldest=customCache.keys().next().value;
-      customCache.get(oldest).controller.abort();
-      customCache.delete(oldest);
+    const id=JSON.stringify([maskRevision,recipe.base,recipe.accent,recipe.pattern,key]);
+    if(customCache.has(id)){
+      const images=customCache.get(id);
+      customCache.delete(id);
+      customCache.set(id,images);
+      return Promise.resolve(images);
     }
-    return memoize(entry.files,key,()=>generate(recipe,names,entry.controller.signal));
+    if(!customJobs.has(id)){
+      // Scroll and preview requests share work. Only finished results are
+      // evictable, and at most three basic jobs decode artwork at once.
+      const result=new Promise((resolve,reject)=>{
+        queued.push({recipe,names,resolve,reject});
+        startBasicJob();
+      }).then(images=>{
+        customCache.set(id,images);
+        if(customCache.size>12)customCache.delete(customCache.keys().next().value);
+        return images;
+      }).finally(()=>customJobs.delete(id));
+      customJobs.set(id,result);
+    }
+    return customJobs.get(id);
   }
 
   function selection(id,recipe) {
@@ -80,5 +101,11 @@ const caseArtwork=(()=>{
       },
     };
   }
-  return Object.freeze({selection,loadImage,loadJSON});
+  async function rails() {
+    const file=(name,read=loadImage)=>memoize(railFiles,name,()=>read('assets/rail/'+name));
+    const [meta,images]=await Promise.all([file('rail.json',loadJSON),
+      Promise.all(['front','mid','back'].map(async end=>[end,await file(`rail-${end}.png`)]))]);
+    return {meta,images:Object.fromEntries(images)};
+  }
+  return Object.freeze({selection,loadImage,rails});
 })();
