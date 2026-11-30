@@ -1904,6 +1904,14 @@ app.whenReady().then(async()=>{
     assert.deepEqual(await js("document.getElementById('list-content').getBoundingClientRect().toJSON()"),listContentBounds,'Observing the Sidebar moved the main content');
     assert.deepEqual(await js(visualObservation),beforeObserving,'Component observation changed visual history or preferences');
     await capture('list-developer');
+    await check(async()=>{
+      const status=document.getElementById('paper-collection'),scroll=layoutReader.scrollTop;
+      status.style.paddingBlockEnd='12px';
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+      const moved=layoutAnchorTop();
+      if(layoutReader.scrollTop!==scroll || Math.abs(moved-layoutPosition-12)>1)throw Error('Collection status did not shift the reading anchor independently of scroll');
+      window.layoutPosition=moved;
+    });
     await setMode('overlay');
     await ready(`${modeValue}==='overlay' && ${measurement('sidebarMode')}==='overlay'`);
     await verifyViewportAndContent('#list-content');
@@ -1914,6 +1922,7 @@ app.whenReady().then(async()=>{
       const reader=document.getElementById('paper-detail'),inspector=document.getElementById('developer-inspector');
       if(reader!==window.layoutReader || reader.parentElement!==layoutParent || reader.dataset.paperId!==layoutPaper ||
         Math.abs(layoutAnchorTop()-layoutPosition)>1 || inspector.hidden)throw Error('Overlay mode displaced the Reader anchor: '+layoutPosition+' → '+layoutAnchorTop());
+      document.getElementById('paper-collection').style.removeProperty('padding-block-end');
     });
     await withChromiumInput(async cdp=>{
       await realDrag(cdp,'#list-index-sidebar .sidebar-resize',async move=>{await move(20,0);});
