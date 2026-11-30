@@ -1,7 +1,7 @@
 """Application-owned Workspace lifetimes and exact Paper operations.
 
-Only work admission and initialization bind a library. Read projections copy
-finite observations from the current binding when it matches the physical library.
+Only work admission and initialization bind a Paper database. Read projections copy
+finite observations from the current binding when it matches the physical database.
 """
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
@@ -16,13 +16,14 @@ import yaml
 from allfold.application.browser_services import BrowserServiceSnapshot, service_access
 from allfold.application.collection_runtime import WorkspaceRegistry
 from allfold.application.paper_task_state import PaperAdmission, PaperRead
+from allfold.application.run_inputs import RunInputs
 from allfold.application.task_authority import TaskAuthority
 from allfold.application.task_clients import IndependentClientFactory, new_provider_pacing
 from allfold.application.workspace_reset import workspace_target_identity
 from allfold.config import ConfigurationError, LoadedConfig, load_config, validate_runtime_config
 from allfold.integrations.openalex_credentials import CREDENTIAL_PROVIDERS, OpenAlexCredentialError, read_credential
-from allfold.persistence.paper_repository import InvalidPaperState, LibraryError, StaleWriteError
-from allfold.persistence.library_database import UnsafeLibraryPath
+from allfold.persistence.paper_repository import InvalidPaperState, PaperStorageError, StaleWriteError
+from allfold.persistence.paper_database import UnsafePaperDatabase
 from allfold.persistence.safe_write import ContentChangedError, read_text_exact
 from allfold.persistence.user_state import read_user_state
 
@@ -84,8 +85,8 @@ class CapturedTaskInputs:
             self.verify(**scope)
             yield
 
-    def library_initialized(self, library_identity):
-        self._host._library_initialized(self, library_identity)
+    def papers_initialized(self, database_identity):
+        self._host._papers_initialized(self, database_identity)
 
 
 @dataclass(eq=False)
@@ -210,14 +211,14 @@ class WorkspaceTaskHost:
         self._publish_authority()
 
     def initialize(self):
-        """Normalize an existing library once at application lifetime startup."""
+        """Normalize an existing Paper database once at application lifetime startup."""
         try:
             with self.settings_lock:
                 self._initialize_configuration()
                 return self.current()
-        except (ConfigurationError, ContentChangedError, LibraryError, OSError, ValueError):
-            # Invalid configuration/library remains an ordinary visible read
-            # error. Missing libraries are still initialized explicitly by Run.
+        except (ConfigurationError, ContentChangedError, PaperStorageError, OSError, ValueError):
+            # Invalid configuration or Paper database remains an ordinary visible read
+            # error. Missing Paper databases are still initialized explicitly by Run.
             return None
 
     def peek(self):
@@ -323,31 +324,42 @@ class WorkspaceTaskHost:
 
     def _configuration_changed(self, before, actual):
         self._publish_change('settings')
-        if (before is None or before.config != actual.config or before.credentials != actual.credentials
-                or before.unavailable_credentials != actual.unavailable_credentials):
+        journals = actual.browser.journals
+        previous_journals = before.browser.journals if before is not None else ()
+        if (before is None or before.browser.revision != actual.browser.revision
+                or before.config.journal_registry != actual.config.journal_registry
+                or before.config.cover_assets_dir != actual.config.cover_assets_dir):
+            self._publish_change('library')
+        if (before is None or before.browser.config_contents != actual.browser.config_contents
+                or RunInputs.from_config(before.config) != RunInputs.from_config(actual.config)
+                or before.credentials != actual.credentials or before.unavailable_credentials != actual.unavailable_credentials):
             self._publish_change('run')
-        if before is None or before.browser.services != actual.browser.services:
+        services_changed = before is None or before.browser.services != actual.browser.services
+        login_changed = services_changed or before.browser.institution != actual.browser.institution
+        if services_changed:
             self._publish_change('browser-services')
-        if before is None or (before.browser.services != actual.browser.services
-                             or before.browser.institution != actual.browser.institution):
+        if login_changed:
             self._publish_change('login')
+        if (login_changed
+                or {(journal.key, journal.access_service_id) for journal in journals if journal.access_service_id}
+                != {(journal.key, journal.access_service_id) for journal in previous_journals if journal.access_service_id}):
             self._publish_change('paper-availability')
-        if (before is None or before.config.venue_whitelist != actual.config.venue_whitelist
-                or before.browser.journals != actual.browser.journals
-                or before.browser.groups != actual.browser.groups):
+        if (before is None
+                or {(journal.key, journal.name, journal.identifiers) for journal in journals}
+                != {(journal.key, journal.name, journal.identifiers) for journal in previous_journals}):
             self._publish_change('workspace-structure')
 
-    def _library_initialized(self, inputs, library_identity):
+    def _papers_initialized(self, inputs, database_identity):
         with self._lock:
             try:
                 inputs.verify()
                 accepted = self._paper_configuration
                 if (self._publish_change is not None and accepted is not None
                         and accepted.config.output_dir == inputs.config.output_dir
-                        and library_identity == WorkspaceRegistry.path_identity(inputs.config.output_dir)):
-                    self._publish_change('workspace-structure', 'library-initialized')
+                        and database_identity == WorkspaceRegistry.path_identity(inputs.config.output_dir)):
+                    self._publish_change('workspace-structure', 'papers-initialized')
             except Exception:
-                # Creating the library succeeded irrespective of the wake.
+                # Creating the Paper database succeeded irrespective of the wake.
                 pass
 
     def _paper_changes(self, binding, registry, paper_ids):
@@ -356,7 +368,7 @@ class WorkspaceTaskHost:
                 return
             if self._paper_configuration is None or self._paper_configuration.config.output_dir.absolute() != registry.workspace:
                 return
-            if registry.library_is_current():
+            if registry.database_is_current():
                 self._publish_paper_changes('paper', map(str, paper_ids))
 
     def _initialize_configuration(self):
@@ -395,7 +407,7 @@ class WorkspaceTaskHost:
                         registry = self._registry = WorkspaceRegistry(workspace, factory=self.factory,
                             browser_lock=self.browser_lock, bridge=self.bridge, diagnostics=self.diagnostics,
                             authority_capture=self._capture_authority, inputs_capture=self.capture_inputs,
-                            expected_library=expected,
+                            expected_database=expected,
                             on_papers_changed=lambda source, ids: self._paper_changes(binding, source, ids))
                     except BaseException:
                         self._registry_binding = None
@@ -445,37 +457,37 @@ class WorkspaceTaskHost:
         return owner
 
     def read_papers(self, accepted, epoch, repository, *, paper_id=None, paper_ids=None):
-        """Capture saved facts and live observations from one library lifetime."""
+        """Capture saved facts and live observations from one Paper database lifetime."""
         config, browser = accepted.config, accepted.browser
         read = (partial(repository.snapshot, paper_id=paper_id) if paper_ids is None
                 else partial(repository.snapshot_many, paper_ids))
         revision, papers = read()
         registry = self.peek()
         with registry.paper_gate() if registry else self._unbound_paper_gate:
-            # The optimistic snapshot avoids loading a full library under
+            # The optimistic snapshot avoids loading every Paper under
             # the gate. A Retry or any intervening commit requires fresh
             # facts before matching its exact attempt to live operations.
             if repository.revision != revision:
                 revision, papers = read()
             snapshot = None
             if registry is not None and registry.workspace == config.output_dir and registry.workspace_id == repository.workspace_id:
-                snapshot = registry.paper_states(repository.library_identity, papers)
+                snapshot = registry.paper_states(repository.database_identity, papers)
             with self._lock:
                 self._require_paper_configuration(accepted, epoch)
                 if self._registry is not registry:
                     raise ContentChangedError('Workspace task state changed while reading Paper state')
                 change = self._change
-                identity = (epoch, repository.workspace_id, repository.library_identity)
+                identity = (epoch, repository.workspace_id, repository.database_identity)
                 known = self._paper_read_identity
                 if known is not None and known[0] == epoch and known != identity:
-                    raise UnsafeLibraryPath('Observed Workspace database was replaced')
+                    raise UnsafePaperDatabase('Observed Workspace database was replaced')
                 admission = PaperAdmission(self.admission_open(), self.admission_open(browser=True),
                     change.services if change else frozenset(), bool(change and change.authentication),
                     bool(change and change.all_access))
                 states = {}
                 if registry is not None:
                     if snapshot is None:
-                        raise UnsafeLibraryPath('Workspace library changed while reading Paper state')
+                        raise UnsafePaperDatabase('Workspace database changed while reading Paper state')
                     stopped, states = snapshot
                     if stopped:
                         admission = PaperAdmission(False, False)
@@ -486,7 +498,7 @@ class WorkspaceTaskHost:
                 return PaperRead(revision, self._paper_observation, papers, admission, connected, states,
                                  opened_manual_services)
 
-    def has_observed_library(self, accepted, epoch):
+    def has_observed_database(self, accepted, epoch):
         with self._lock:
             self._require_paper_configuration(accepted, epoch)
             return ((self._registry is not None and self._registry.workspace == accepted.config.output_dir) or
@@ -627,7 +639,7 @@ class WorkspaceTaskHost:
 
     def _maintenance_changed(self):
         if self._publish_change is not None:
-            for domain in ('settings', 'run', 'login', 'cover', 'paper-availability'):
+            for domain in ('settings', 'run', 'login', 'library-cover-search', 'paper-availability'):
                 self._publish_change(domain)
 
     def close_admission(self):

@@ -241,7 +241,7 @@ def test_retry_projection_and_http_retain_original_qualification_after_unrelated
 
 
 def test_known_ended_collection_projects_storage_error_and_explicit_retry_recovers(tmp_path, monkeypatch):
-    from allfold.persistence.paper_repository import LibraryError
+    from allfold.persistence.paper_repository import PaperStorageError
     config, workspace, paper = create_paper(tmp_path)
     attempts = []
     def api(_):
@@ -258,11 +258,11 @@ def test_known_ended_collection_projects_storage_error_and_explicit_retry_recove
         registry = app.state.workspace_tasks.current()
         with monkeypatch.context() as patch:
             def failed_finish(*args, **kwargs):
-                raise LibraryError('controlled terminal store failure')
+                raise PaperStorageError('controlled terminal store failure')
             patch.setattr(PaperRepository, 'finish_collection', failed_finish)
             task = registry.submit(direct_ids=ExternalIds(doi='10.5555/decision'), metadata=paper.metadata,
                 branches=app.state.collection_service.plan(paper=paper))
-            with pytest.raises(LibraryError):
+            with pytest.raises(PaperStorageError):
                 task.future.result(3)
         assert not registry.active
         preview = client.get('/api/ui/settings/reset-preview?scope=logs').json()
@@ -391,7 +391,7 @@ def test_state_reads_keep_the_accepted_workspace_until_an_explicit_boundary(tmp_
         view = client.get('/api/ui/workspace').json()
         assert view['workspace_id'] == str(paper.workspace_id) != str(other_id)
         assert client.get('/api/login/state').status_code == 200
-        assert client.get('/settings/covers/search').status_code == 200
+        assert client.get('/api/ui/library/covers/search').status_code == 200
         assert client.get('/api/ui/run').json()['next_run']['inputs']['keyword_expression'] == 'causal'
         assert host.accepted is accepted
         with PaperRepository.open(workspace, read_only=True) as repository:

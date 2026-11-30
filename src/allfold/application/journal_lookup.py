@@ -12,11 +12,11 @@ def normalized_title(value):
     return " ".join(unicodedata.normalize("NFKC", value).casefold().split())
 
 
-def search_journals(list_path: Path, query: str, *, client=None, limit: int | None = 50) -> list[dict]:
+def search_journals(registry_path: Path, query: str, *, client=None, limit: int | None = 50) -> list[dict]:
     query = query.strip()
     if not query:
         return []
-    local = local_candidates(list_path, query)
+    local = local_candidates(registry_path, query)
     if local:
         return local[:limit] if limit is not None else local
     from allfold.providers.openalex import OpenAlexClient, OpenAlexNotFoundError
@@ -53,8 +53,8 @@ def search_journals(list_path: Path, query: str, *, client=None, limit: int | No
     return results
 
 
-def verify_journal(list_path: Path, journal: JournalConfig, *, client=None) -> JournalConfig:
-    candidates = search_journals(list_path, journal.key, client=client)
+def verify_journal(registry_path: Path, journal: JournalConfig, *, client=None) -> JournalConfig:
+    candidates = search_journals(registry_path, journal.key, client=client)
     matches = [c for c in candidates if set(journal.identifiers).issubset(c.get("identifiers") or {c["issn"], c["eissn"]})]
     if len(matches) != 1:
         raise ConfigurationError(f"Journal {journal.key}: select a matching ISSN/eISSN candidate",
@@ -71,14 +71,14 @@ def verify_journal(list_path: Path, journal: JournalConfig, *, client=None) -> J
     return journal
 
 
-def journal_metadata(list_path: Path, journals) -> dict[str, dict]:
+def journal_metadata(registry_path: Path, journals) -> dict[str, dict]:
     metadata = {}
     for journal in journals:
-        rows = local_candidates(list_path, journal.key)
+        rows = local_candidates(registry_path, journal.key)
         if not rows:
             from allfold.providers.openalex import OpenAlexError
             try:
-                rows = search_journals(list_path, journal.key)
+                rows = search_journals(registry_path, journal.key)
             except OpenAlexError as error:
                 raise ConfigurationError(f"Journal {journal.key}: metadata unavailable: {error}",
                                          field="journal_registry") from error

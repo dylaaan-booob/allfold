@@ -13,13 +13,11 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictInt
 
 from allfold.application.decisions import apply_paper_action
-from allfold.application.journal_covers import cover_details
 from allfold.application.workspace import PaperStatus
-from allfold.application.journal_lookup import journal_metadata
 from allfold.config import ConfigurationError
-from allfold.persistence.library_database import UnsafeLibraryPath
-from allfold.persistence.paper_repository import InvalidPaperState, LibraryBusyError, LibraryError, LibraryMissingError, StaleWriteError
-from allfold.persistence.library_models import RetryToken
+from allfold.persistence.paper_database import UnsafePaperDatabase
+from allfold.persistence.paper_repository import InvalidPaperState, PaperDatabaseBusy, PaperStorageError, PaperDatabaseMissing, StaleWriteError
+from allfold.persistence.paper_models import RetryToken
 from allfold.persistence.safe_write import ContentChangedError
 from allfold.application.coordinators.run_coordinator import StartOutcome
 from allfold.application.run_projection import preview_run_queries, project_run
@@ -86,9 +84,9 @@ def _retry_failure(error):
         return 'stale', 'Paper 或采集 attempt 已变化；请刷新后重试。'
     if isinstance(error, InvalidPaperState):
         return 'ineligible', 'Paper 仍有未结束的工作，或尚不具备重试资格。'
-    if isinstance(error, LibraryBusyError):
+    if isinstance(error, PaperDatabaseBusy):
         return 'storage_busy', 'Paper 数据库正忙；当前写入结束后可重试。'
-    if isinstance(error, LibraryError):
+    if isinstance(error, PaperStorageError):
         return 'storage_error', 'Paper 数据库读写失败；存储恢复后可重试采集。'
     return 'access_unavailable', '采集所需的配置或访问条件不可用；请检查后重试。'
 
@@ -117,37 +115,19 @@ def install_ui(app: FastAPI, csrf_token: str) -> None:
     def workspace_data():
         try:
             view = app.state.paper_projection.workspace()
-            workspace = view.library
-            journals = workspace.journals
-            registry_issues = []
-            try:
-                metadata = journal_metadata(view.list_path, journals)
-            except ConfigurationError as error:
-                metadata = {}
-                registry_issues.append(str(error))
-            catalog = []
-            for journal in journals:
-                info = metadata.get(journal.key, {})
-                entry = dict(key=journal.key, source_type='journal', issn=journal.issn, eissn=journal.eissn,
-                    name=journal.name, group=journal.group, labels=list(journal.labels), publisher=info.get('publisher'),
-                    sources=info.get('sources', []), service_id=journal.access_service_id,
-                    cover=f'/settings/covers/{journal.key}/image',
-                    cover_detail=cover_details(view.list_path, journal.key))
-                catalog.append(entry)
+            workspace = view.workspace
             papers = list(view.papers.values())
             counts = Counter(paper['status'] for paper in papers)
-            active_journals = {paper['journal_key'] or f"unmapped:{paper['conference'] or paper['journal'] or 'Unassigned'}"
-                               for paper in papers if paper['status'] == PaperStatus.CANDIDATE}
             return response(dict(workspace_id=workspace.workspace_id, revision=workspace.revision, observation=view.observation,
-                initialized=workspace.initialized, papers=papers, journals=catalog, groups=view.groups,
-                csrf_token=csrf_token, issues=registry_issues,
+                initialized=workspace.initialized, papers=papers,
+                sources=[dict(key=key, name=name) for key, name in view.sources], csrf_token=csrf_token,
                 counts=dict(candidates=counts[PaperStatus.CANDIDATE], downloaded=counts[PaperStatus.DOWNLOADED],
-                            trash=counts[PaperStatus.TRASH], active_journals=len(active_journals))))
-        except UnsafeLibraryPath as error:
+                            trash=counts[PaperStatus.TRASH])))
+        except UnsafePaperDatabase as error:
             return response(dict(message=str(error), code='workspace_identity_changed', workspace_invalidated=True), 409)
-        except (ContentChangedError, LibraryBusyError) as error:
+        except (ContentChangedError, PaperDatabaseBusy) as error:
             return response({'message': str(error)}, 503)
-        except (ConfigurationError, LibraryError, OSError) as error:
+        except (ConfigurationError, PaperStorageError, OSError) as error:
             return response({'message': str(error)}, 409)
 
     @app.get('/api/papers')
@@ -156,11 +136,11 @@ def install_ui(app: FastAPI, csrf_token: str) -> None:
             return response({'message': 'Duplicate Paper IDs'}, 422)
         try:
             return response(app.state.paper_projection.batch(workspace_id, tuple(paper_id)))
-        except (UnsafeLibraryPath, LibraryMissingError) as error:
+        except (UnsafePaperDatabase, PaperDatabaseMissing) as error:
             return response(dict(message=str(error), code='workspace_identity_changed', workspace_invalidated=True), 409)
-        except (ContentChangedError, LibraryBusyError) as error:
+        except (ContentChangedError, PaperDatabaseBusy) as error:
             return response({'message': str(error)}, 503)
-        except (ConfigurationError, LibraryError, OSError) as error:
+        except (ConfigurationError, PaperStorageError, OSError) as error:
             return response({'message': str(error)}, 409)
 
     def paper_response(request, paper_id, workspace_id, *, status=200, **receipt):
@@ -168,7 +148,7 @@ def install_ui(app: FastAPI, csrf_token: str) -> None:
             with app.state.settings_write_lock:
                 require_paper_context(request)
                 payload = app.state.paper_projection.single(paper_id, workspace_id)
-        except (LibraryError, ConfigurationError, ContentChangedError, ValueError, OSError, RuntimeError):
+        except (PaperStorageError, ConfigurationError, ContentChangedError, ValueError, OSError, RuntimeError):
             payload = dict(workspace_id=workspace_id,
                 refresh_error='操作结果已确认，但 Paper 状态读取失败。请刷新状态，无需重复操作。')
         return response(dict(payload, **receipt), status)
@@ -195,7 +175,7 @@ def install_ui(app: FastAPI, csrf_token: str) -> None:
                     workspace_registry=registry, cancel=False)
             result.signal_cancellation()
             return paper_response(request, paper_id, body.workspace_id, outcome=action)
-        except (ConfigurationError, ContentChangedError, LibraryError, ValueError, OSError, RuntimeError) as error:
+        except (ConfigurationError, ContentChangedError, PaperStorageError, ValueError, OSError, RuntimeError) as error:
             return response({'message': str(error)}, 409)
 
     @app.post('/api/papers/{paper_id}/body/download')
@@ -212,7 +192,7 @@ def install_ui(app: FastAPI, csrf_token: str) -> None:
                 **({'status':409, 'message':'PDF 本地操作失败，请刷新状态后重试。'} if getattr(result, 'failed', False) else {}))
         except (StaleWriteError, InvalidPaperState, ConfigurationError, ValueError, RuntimeError):
             return response({'message':'当前 Paper 无法下载，请刷新状态后重试。'}, 409)
-        except LibraryError:
+        except PaperStorageError:
             return response({'message':'Paper 数据库读写失败；存储恢复后可重新下载。'}, 409)
         except OSError:
             return response({'message':'正文文件无法创建或清理；请检查目标文件与目录权限。'}, 409)
@@ -244,7 +224,7 @@ def install_ui(app: FastAPI, csrf_token: str) -> None:
                     if result.status == 'association_failure' else 'PDF 本地操作失败，原正文关联已保留。')} if result.failed else {}))
         except (StaleWriteError, InvalidPaperState, ConfigurationError, ValueError, RuntimeError):
             return response({'message':'当前 PDF 操作失败，请刷新状态后重试。', 'outcome':'local_failure'}, 409)
-        except LibraryError:
+        except PaperStorageError:
             return response({'message':'Paper 数据库读写失败，正文关联未能更新。请在存储恢复后重试。', 'outcome':'association_failure'}, 409)
         except OSError:
             return response({'message':'PDF 文件操作失败，请检查文件与目录权限。', 'outcome':'file_failure'}, 409)
@@ -262,7 +242,7 @@ def install_ui(app: FastAPI, csrf_token: str) -> None:
                 app.state.collection_service.retry(paper_id, workspace_id=body.workspace_id,
                     expected_token=token, expected_attempt=body.attempt)
             return paper_response(request, paper_id, body.workspace_id, outcome='accepted')
-        except (LibraryError, ConfigurationError, ContentChangedError, ValueError, OSError, RuntimeError) as error:
+        except (PaperStorageError, ConfigurationError, ContentChangedError, ValueError, OSError, RuntimeError) as error:
             code, message = _retry_failure(error)
             return response({'code': code, 'message': message}, 409)
 
@@ -291,7 +271,7 @@ def install_ui(app: FastAPI, csrf_token: str) -> None:
                 start = app.state.run_coordinator.start(inputs=inputs)
                 snapshot = app.state.run_coordinator.snapshot()
             return response(run_data(snapshot=snapshot, start=start), 200 if start.outcome is StartOutcome.STARTED else 409)
-        except (LibraryError, ValueError, RuntimeError, OSError) as error:
+        except (PaperStorageError, ValueError, RuntimeError, OSError) as error:
             return response({"message": str(error)}, 409)
 
     @app.post("/api/ui/run/cancel")

@@ -13,8 +13,8 @@ from pathlib import Path
 import stat
 from uuid import UUID, uuid4
 
-from allfold.persistence.library_models import OutputOwnership
-from allfold.persistence.library_database import UnsafeLibraryPath
+from allfold.persistence.paper_models import OutputOwnership
+from allfold.persistence.paper_database import UnsafePaperDatabase
 from allfold.persistence.safe_write import _open_directory_nofollow
 
 
@@ -59,7 +59,7 @@ class ManagedBodyFiles:
                 descriptor = self._directory(component, descriptor)
             self.root = descriptor
             if self.expected_workspace is not None and identity(os.fstat(self.root)) != self.expected_workspace:
-                raise UnsafeLibraryPath('Captured Workspace directory changed')
+                raise UnsafePaperDatabase('Captured Workspace directory changed')
             return self
         except BaseException:
             self._stack.close()
@@ -84,11 +84,11 @@ class ManagedBodyFiles:
         disposal = self._directory('.cleanup', staging, create=proof is None)
         private = os.fstat(disposal)
         if private.st_uid != os.getuid() or stat.S_IMODE(private.st_mode) != 0o700:
-            raise UnsafeLibraryPath('Disposal directory must remain private')
+            raise UnsafePaperDatabase('Disposal directory must remain private')
         if proof is not None and (identity(os.fstat(self.root)) != proof.workspace
                 or identity(os.fstat(documents)) != proof.documents or identity(os.fstat(staging)) != proof.staging
                 or identity(os.fstat(disposal)) != proof.disposal):
-            raise UnsafeLibraryPath('Managed output directories changed')
+            raise UnsafePaperDatabase('Managed output directories changed')
         # A directory rename/replacement is a refusal, even though these fds
         # would still address the old objects. Recheck again before each action.
         self._live(documents, staging, disposal)
@@ -98,19 +98,19 @@ class ManagedBodyFiles:
         current = _open_directory_nofollow(self.workspace)
         try:
             if identity(os.fstat(current)) != identity(os.fstat(self.root)):
-                raise UnsafeLibraryPath('Workspace directory changed')
+                raise UnsafePaperDatabase('Workspace directory changed')
         finally:
             os.close(current)
         info = os.stat('Documents', dir_fd=self.root, follow_symlinks=False)
         if not stat.S_ISDIR(info.st_mode) or identity(info) != identity(os.fstat(documents)):
-            raise UnsafeLibraryPath('Managed body directory changed')
+            raise UnsafePaperDatabase('Managed body directory changed')
 
     def _live(self, documents, staging, disposal):
         self._live_documents(documents)
         for name, parent, descriptor in [('.downloads', documents, staging), ('.cleanup', staging, disposal)]:
             info = os.stat(name, dir_fd=parent, follow_symlinks=False)
             if not stat.S_ISDIR(info.st_mode) or identity(info) != identity(os.fstat(descriptor)):
-                raise UnsafeLibraryPath('Managed directory changed')
+                raise UnsafePaperDatabase('Managed directory changed')
 
     def _names(self):
         return f'{self.paper_id}.{self.attempt}.part', f'{self.paper_id}.pdf'
@@ -121,10 +121,10 @@ class ManagedBodyFiles:
             match = re.fullmatch(r'Documents/\.downloads/(' + re.escape(f'{self.paper_id}.{self.attempt}')
                 + r'(?:\.[a-f0-9]{32})?\.native/body\.part)', proof.temporary)
             if match is None:
-                raise UnsafeLibraryPath('Native output does not belong to this Paper/attempt')
+                raise UnsafePaperDatabase('Native output does not belong to this Paper/attempt')
             temporary = match[1]
         if (proof.temporary != f'Documents/.downloads/{temporary}' or proof.target != f'Documents/{target}'):
-            raise UnsafeLibraryPath('Output does not belong to this Paper/attempt')
+            raise UnsafePaperDatabase('Output does not belong to this Paper/attempt')
         return temporary, target
 
     def _native(self, staging, proof):
@@ -136,7 +136,7 @@ class ManagedBodyFiles:
         if (identity(info) != proof.native_directory or identity(live) != proof.native_directory
                 or not stat.S_ISDIR(live.st_mode) or info.st_uid != os.getuid()
                 or stat.S_IMODE(info.st_mode) != 0o700):
-            raise UnsafeLibraryPath('Native output directory changed')
+            raise UnsafePaperDatabase('Native output directory changed')
         return descriptor
 
     def _location(self, staging, proof):
@@ -154,7 +154,7 @@ class ManagedBodyFiles:
                 return None
             raise
         if not stat.S_ISREG(info.st_mode) or identity(info) != proof.file or info.st_nlink not in {1, 2}:
-            raise UnsafeLibraryPath('Output is no longer the owned regular file')
+            raise UnsafePaperDatabase('Output is no longer the owned regular file')
         return info
 
     def prepare(self):
@@ -172,7 +172,7 @@ class ManagedBodyFiles:
         try:
             info = os.fstat(descriptor)
             if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-                raise UnsafeLibraryPath('Output is not an exclusive regular file')
+                raise UnsafePaperDatabase('Output is not an exclusive regular file')
             proof = OutputOwnership(temporary=f'Documents/.downloads/{temporary}', target=f'Documents/{target}',
                 workspace=identity(os.fstat(self.root)), documents=identity(os.fstat(documents)),
                 staging=identity(os.fstat(staging)), disposal=identity(os.fstat(disposal)), file=identity(info))
@@ -210,16 +210,16 @@ class ManagedBodyFiles:
     def adopt_native(self, proof, observed_file):
         """Qualify Main's observed native inode, never a planned filename alone."""
         if proof.native_directory is None or proof.file is not None:
-            raise UnsafeLibraryPath('A pending native capability is required')
+            raise UnsafePaperDatabase('A pending native capability is required')
         self._validate_names(proof)
         documents, staging, disposal = self._directories(proof)
         directory = self._native(staging, proof)
         if os.listdir(directory) != ['body.part']:
-            raise UnsafeLibraryPath('Native output contains unknown objects')
+            raise UnsafePaperDatabase('Native output contains unknown objects')
         actual = proof.model_copy(update={'file': tuple(observed_file)})
         info = self._owned('body.part', directory, actual)
         if info.st_nlink != 1:
-            raise UnsafeLibraryPath('Native output has an unrelated link')
+            raise UnsafePaperDatabase('Native output has an unrelated link')
         self._live(documents, staging, disposal)
         self._native(staging, proof)
         return actual
@@ -230,7 +230,7 @@ class ManagedBodyFiles:
         temporary, source = self._location(staging, proof)
         info = self._owned(temporary, source, proof)
         if info.st_nlink != 1:
-            raise UnsafeLibraryPath('Temporary output has an external link')
+            raise UnsafePaperDatabase('Temporary output has an external link')
         self._live(documents, staging, disposal)
         # linkat is atomic no-clobber, including a target that appeared after
         # prepare. Both fds remain pinned; no path-based rename/replace occurs.
@@ -244,12 +244,12 @@ class ManagedBodyFiles:
         # turn it into an unassociated failed transfer.
         try:
             self._retire(temporary, source, disposal, proof)
-        except (OSError, UnsafeLibraryPath) as error:
+        except (OSError, UnsafePaperDatabase) as error:
             self.cleanup_errors.append(error)
         if proof.native_directory is not None:
             try:
                 self._remove_native(staging, disposal, proof)
-            except (OSError, UnsafeLibraryPath) as error:
+            except (OSError, UnsafePaperDatabase) as error:
                 self.cleanup_errors.append(error)
         return info.st_size
 
@@ -286,7 +286,7 @@ class ManagedBodyFiles:
             self._live(documents, staging, disposal)
             if proof.file is None:
                 if os.listdir(source):
-                    raise UnsafeLibraryPath('Unobserved native output remains unknown')
+                    raise UnsafePaperDatabase('Unobserved native output remains unknown')
             else:
                 self._retire(name, descriptor, disposal, proof)
         if proof.native_directory is not None and source is not None:
@@ -296,13 +296,13 @@ class ManagedBodyFiles:
         directory = self._native(staging, proof)
         name = proof.temporary.split('/')[-2]
         if os.listdir(directory):
-            raise UnsafeLibraryPath('Native output contains unknown objects')
+            raise UnsafePaperDatabase('Native output contains unknown objects')
         slot = name + '.removed'
         _move_exclusive(name, slot, staging, disposal)
         moved = os.stat(slot, dir_fd=disposal, follow_symlinks=False)
         if not stat.S_ISDIR(moved.st_mode) or identity(moved) != proof.native_directory:
             _move_exclusive(slot, name, disposal, staging)
-            raise UnsafeLibraryPath('Native directory was replaced during cleanup')
+            raise UnsafePaperDatabase('Native directory was replaced during cleanup')
         try:
             os.rmdir(slot, dir_fd=disposal)
         except BaseException:

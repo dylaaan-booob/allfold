@@ -195,7 +195,7 @@ class WoSDiscoveryStage:
         not_listed, warnings = {}, []
         try:
             for journal in config.journals:
-                candidates = local_candidates(config.venue_whitelist, journal.key)
+                candidates = local_candidates(config.journal_registry, journal.key)
                 sources = {source['source'] for candidate in candidates
                            if (candidate['issn'], candidate['eissn']) == (journal.issn, journal.eissn)
                            for source in candidate['sources']}

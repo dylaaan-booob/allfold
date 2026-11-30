@@ -12,7 +12,7 @@ from starlette.concurrency import run_in_threadpool
 
 from allfold.diagnostics import DiagnosticRefused
 from allfold.browser_diagnostics import format_browser_diagnostic
-from allfold.persistence.paper_repository import LibraryError
+from allfold.persistence.paper_repository import PaperStorageError
 from allfold.persistence.safe_write import _open_directory_nofollow
 
 
@@ -147,7 +147,7 @@ def install_diagnostics_api(app, *, run_slot):
                 status = 200 if python_result['success'] else 409
                 message = ('Logs cleared for this configuration.' if status == 200 else
                            'Logs Reset incomplete; some diagnostic files remain. Reopen Reset to inspect the current target.')
-        except (OSError, ValueError, RuntimeError, TimeoutError, LibraryError) as error:
+        except (OSError, ValueError, RuntimeError, TimeoutError, PaperStorageError) as error:
             message = (('Logs Reset could not complete. Some files may have been deleted; '
                         'the result is unconfirmed. No automatic retry was performed.') if result else str(error))
         finally:

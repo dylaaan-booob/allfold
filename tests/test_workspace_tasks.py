@@ -7,15 +7,15 @@ import pytest
 from allfold.application.collection_runtime import BranchSpec
 from allfold.application.workspace_tasks import WorkspaceTaskHost
 from allfold.models import ExternalIds
-from allfold.persistence.library_models import MetadataDelta, PaperMetadata
+from allfold.persistence.paper_models import MetadataDelta, PaperMetadata
 from allfold.persistence.paper_repository import InvalidPaperState, PaperRepository
 from body_reservation_helpers import end_body, reserve_body
 from library_helpers import seed_uncollected_paper
-from safety_config_helpers import current_mapping_document
+from safety_config_helpers import current_library
 
 
 def library(tmp_path):
-    config, _, _, _ = current_mapping_document(tmp_path)
+    config, _, _, _ = current_library(tmp_path)
     workspace = tmp_path / 'workspace'
     workspace.mkdir()
     with PaperRepository.create(workspace) as repository:
@@ -25,7 +25,7 @@ def library(tmp_path):
 
 
 def test_host_binds_existing_lifetime_once_and_never_creates_missing_library(tmp_path):
-    config, _, _, _ = current_mapping_document(tmp_path)
+    config, _, _, _ = current_library(tmp_path)
     host = WorkspaceTaskHost(config)
     try:
         assert host.initialize() is None and host.peek() is None
@@ -56,12 +56,12 @@ def test_host_binds_existing_lifetime_once_and_never_creates_missing_library(tmp
 def test_first_run_reports_created_library_at_admission(tmp_path):
     from allfold.application.run_commit import capture_run_workspace
 
-    config, _, _, _ = current_mapping_document(tmp_path)
+    config, _, _, _ = current_library(tmp_path)
     changes = []
     host = WorkspaceTaskHost(config, publish_change=lambda *change: changes.append(change))
     try:
         assert host.initialize() is None
-        hint = ('workspace-structure', 'library-initialized')
+        hint = ('workspace-structure', 'papers-initialized')
         assert hint not in changes
         with capture_run_workspace(config, inputs=host.capture_inputs()) as first:
             assert changes.count(hint) == 1
@@ -182,7 +182,7 @@ def test_app_projects_queued_running_cleanup_and_rejects_before_worker_finishes(
 def test_delayed_http_reject_cannot_cancel_restored_paper_retry(tmp_path, monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
     from fastapi.testclient import TestClient
-    from allfold.persistence.library_models import MetadataDelta
+    from allfold.persistence.paper_models import MetadataDelta
     from allfold.web.app import create_app
     from electron_test_helpers import OfflineBridge
 
@@ -364,7 +364,7 @@ def test_settings_ordinary_inputs_preserve_work_and_service_change_drains_only_a
             ordinary = client.post('/api/ui/settings/autosave', json=patch_body(opened,
                 keyword_expression='new', from_month='2026-02', to_month='2026-03')).json()
             assert ordinary['saved'] and not task.cancel_event.is_set() and not other_task.cancel_event.is_set(), {key: ordinary.get(key) for key in ('outcome', 'message', 'issues')}
-            rows = ordinary['values']['access_services']
+            rows = ordinary['values']['library']['access_services']
             rows[0]['access_url'] = 'https://replacement.example/'
             with ThreadPoolExecutor(max_workers=1) as pool:
                 saving = pool.submit(client.post, '/api/ui/settings/autosave',
@@ -633,7 +633,7 @@ def test_partial_output_save_rebinds_fresh_lifetime_to_actual_old_path(tmp_path,
         opened = client.get('/api/ui/settings').json()
         submitted = form(opened)
         submitted['output_dir'] = 'requested-but-not-saved'
-        submitted['settings_group'] = [*opened['values']['groups'], 'Additional Group']
+        submitted['settings_group'] = [*opened['values']['library']['groups'], 'Additional Group']
         result = client.post('/settings/save', data=submitted).json()
         assert result['save']['outcome'] == 'PARTIAL_SAVE' and not result['saved']
         assert result['values']['output_dir'] == 'requested-but-not-saved'
@@ -689,7 +689,7 @@ def test_workspace_get_does_not_initialize_or_interrupt_a_late_appearing_library
     from fastapi.testclient import TestClient
     from allfold.web.app import create_app
     from electron_test_helpers import OfflineBridge
-    config, _, _, _ = current_mapping_document(tmp_path)
+    config, _, _, _ = current_library(tmp_path)
     app = create_app(config, electron_bridge=OfflineBridge(), diagnostics_root=tmp_path / 'logs')
     workspace = tmp_path / 'workspace'
     workspace.mkdir()

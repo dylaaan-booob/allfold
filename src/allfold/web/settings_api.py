@@ -9,12 +9,13 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 
 from allfold.application.journal_covers import cover_details
-from allfold.application.settings import accepted_settings, load_settings, _read_journal_snapshot, SettingsIssueSource, SettingsIssue
+from allfold.application.settings import accepted_settings, load_settings, SettingsIssueSource, SettingsIssue
 from allfold.application.journal_lookup import journal_metadata, search_journals
 from allfold.providers.openalex import OpenAlexError
-from allfold.config import ConfigurationError, WORKFLOW_CONCURRENCY_FIELDS, render_settings_list_text
-from allfold.persistence.paper_repository import LibraryError
+from allfold.config import ConfigurationError, WORKFLOW_CONCURRENCY_FIELDS
+from allfold.persistence.paper_repository import PaperStorageError
 from allfold.web.settings_form import settings_form_from_draft
+from allfold.web.business_state import require_library_context
 from allfold.web.settings_guard import (
     ConfigurationBusy, accept_task_configuration, commit_settings_plan, commit_user_state,
     drain_settings_effects, prepare_authentication_change, settings_input_active, settle_settings_effects,
@@ -32,44 +33,38 @@ def settings_error(message: str, status_code=403):
 
 def saved_cover_path(app, journal_key: str) -> Path:
     accepted = app.state.workspace_tasks.accepted
-    if accepted is not None:
-        journals, path = accepted.browser.journals, accepted.config.venue_whitelist
-    else:
-        disk = load_settings(app.state.config_path, read_only=True)
-        journals, path = disk.draft.journals, disk.journal_path
-    if not any(journal.key == journal_key for journal in journals):
+    if accepted is None or not any(journal.key == journal_key for journal in accepted.browser.journals):
         raise ValueError('Saved Journal is unavailable.')
-    return path
+    return accepted.config.cover_assets_dir
 
 
-def settings_state(config_path: Path, csrf_token: str, *, disk=None, accepted=False):
+def settings_state(config_path: Path, csrf_token: str, *, disk=None):
     disk = disk or load_settings(config_path)
-    draft = disk.draft
-    if accepted:
-        list_text = (None if disk.issues else render_settings_list_text(None, draft.journals, path=disk.journal_path,
-            access_services=draft.access_services, groups=draft.groups, custom_labels=draft.custom_labels))
-    else:
-        list_text = _read_journal_snapshot(config_path, disk.journal_path).contents
-    issues = list(disk.issues)
-    metadata = {}
-    try:
-        metadata = journal_metadata(disk.journal_path, disk.draft.journals)
-    except ConfigurationError as error:
-        issues.append(SettingsIssue(SettingsIssueSource.JOURNAL_DATA, str(error), field="journal_registry"))
-    return dict(values=settings_form_from_draft(disk.draft), issues=tuple(issues),
+    return dict(values=settings_form_from_draft(disk.draft), issues=disk.issues,
                 csrf_token=csrf_token, config_path=disk.config_path,
-                journal_path=disk.journal_path, journal_metadata=metadata,
-                list_text=list_text,
                 saved_workspace=None if any(i.source == SettingsIssueSource.MONITOR_CONFIG for i in disk.issues)
-                else (disk.config_path.parent / disk.draft.output_dir).absolute(),
-                covers={j.key: cover_details(disk.journal_path, j.key)
-                        for j in disk.draft.journals})
+                else (disk.config_path.parent / disk.draft.output_dir).absolute())
 
 
-def settings_response(request: Request, context, *, status_code=200, saved=False, accepted=False):
+def library_state(disk, csrf_token):
+    values = settings_form_from_draft(disk.draft)
+    journals = disk.draft.journals
+    issues = list(disk.issues)
+    try:
+        metadata = journal_metadata(disk.journal_registry, journals)
+    except ConfigurationError as error:
+        metadata = {}
+        issues.append(SettingsIssue(SettingsIssueSource.LIBRARY, str(error), field="journal_registry"))
+    return dict(library=values.library, library_revision_exists=values.library_revision_exists,
+                library_revision_digest=values.library_revision_digest, journal_metadata=metadata,
+                covers={journal.key: cover_details(disk.cover_assets_dir, journal.key) for journal in journals},
+                issues=issues, csrf_token=csrf_token)
+
+
+def settings_response(request: Request, context, *, status_code=200, saved=False):
     """Project the existing Settings result onto the UI JSON contract."""
     state = settings_state(request.app.state.config_path, context["csrf_token"],
-                           disk=context.get("settings_disk_state"), accepted=accepted)
+                           disk=context.get("settings_disk_state"))
     state['logging'] = logging_state(request.app)
     state.update(saved=saved, values=replace(context["settings_form"], openalex_api_key=None, pubmed_api_key=None), issues=tuple((*state["issues"], *context["settings_issues"])),
                  message=context["settings_message"], save=context["settings_save"],
@@ -100,15 +95,24 @@ def install_settings_api(app, config_path, csrf_token, *, reset_preview):
     def get_settings(accepted: bool = False):
         with app.state.settings_write_lock:
             configuration = app.state.workspace_tasks.accepted if accepted else None
-            disk = accepted_settings(configuration) if configuration else load_settings(config_path, read_only=accepted)
+            disk = accepted_settings(configuration) if configuration else load_settings(config_path)
             maintenance = settings_input_active(app)
-        state = settings_state(config_path, csrf_token, disk=disk, accepted=accepted)
+        state = settings_state(config_path, csrf_token, disk=disk)
         state.update(logging=logging_state(app), maintenance=maintenance)
-        if not accepted:
-            state['cover_search'] = app.state.journal_cover_search.state()
         return json_response(state)
 
-    @app.get('/settings/covers/{journal_key}/detail')
+    @app.get("/api/ui/library")
+    def get_library():
+        with app.state.settings_write_lock:
+            configuration = app.state.workspace_tasks.accepted
+            if configuration is None:
+                disk = load_settings(config_path)
+                return settings_error(disk.issues[0].message if disk.issues
+                                      else 'Library configuration has not been accepted.', 409)
+            disk = accepted_settings(configuration)
+        return json_response(library_state(disk, csrf_token))
+
+    @app.get('/api/ui/library/covers/{journal_key}/detail')
     def saved_cover_detail(journal_key: str):
         try:
             path = saved_cover_path(app, journal_key)
@@ -129,11 +133,13 @@ def install_settings_api(app, config_path, csrf_token, *, reset_preview):
             return settings_error('Saved Browser Services are unavailable; check Settings.', 409)
 
 
-    @app.get("/api/ui/settings/journals/search")
+    @app.get("/api/ui/library/journals/search")
     def lookup_journals(q: str):
-        disk = load_settings(config_path)
+        configuration = app.state.workspace_tasks.accepted
+        if configuration is None:
+            return settings_error('Library configuration has not been accepted.', 409)
         try:
-            return json_response({"candidates": search_journals(disk.journal_path, q)})
+            return json_response({"candidates": search_journals(configuration.config.journal_registry, q)})
         except (ConfigurationError, OpenAlexError) as error:
             return json_response({"message": str(error)}, 409)
 
@@ -155,7 +161,6 @@ def install_resource_api(app, config_path, csrf_token):
     from starlette.concurrency import run_in_threadpool
     from allfold.application.carsi_catalog import get_carsi_catalog
     from allfold.application.journal_resolver import resolve_journal
-    from allfold.persistence.user_state import read_user_state
     from allfold.persistence.safe_write import ContentChangedError
     from allfold.application.journal_services import choose_journal_service
     from allfold.web.settings_form import settings_form_from_submission, settings_draft_from_form
@@ -166,7 +171,7 @@ def install_resource_api(app, config_path, csrf_token):
             raise PermissionError('Invalid CSRF token')
         return form
 
-    @app.post('/api/ui/settings/catalog')
+    @app.post('/api/ui/library/catalog')
     async def catalog(request: Request):
         try:
             await validated_form(request)
@@ -177,21 +182,23 @@ def install_resource_api(app, config_path, csrf_token):
         except (ConfigurationError, ValueError, OSError) as error:
             return settings_error(str(error), 409)
 
-    @app.post('/api/ui/settings/journals/{key}/resolve')
+    @app.post('/api/ui/library/journals/{key}/resolve')
     async def resolve(request: Request, key: str):
         try:
             await validated_form(request)
-            state = read_user_state(config_path)
-            journal = next((j for j in state.state.journals if j.key == key), None)
+            configuration = app.state.workspace_tasks.accepted
+            journal = next((j for j in configuration.browser.journals if j.key == key), None) if configuration else None
             if journal is None:
                 return settings_error('Save the Journal before querying resources', 409)
-            return json_response(await run_in_threadpool(resolve_journal, journal))
+            result = await run_in_threadpool(resolve_journal, journal)
+            require_library_context(request)
+            return json_response(result)
         except PermissionError as error:
             return settings_error(str(error))
-        except (ConfigurationError, ValueError, OSError) as error:
+        except (ContentChangedError, ConfigurationError, ValueError, OSError) as error:
             return settings_error(str(error), 409)
 
-    @app.post('/api/ui/settings/journals/{key}/service')
+    @app.post('/api/ui/library/journals/{key}/service')
     async def choose(request: Request, key: str):
         try:
             form = await validated_form(request)
@@ -203,14 +210,15 @@ def install_resource_api(app, config_path, csrf_token):
             def commit_choice():
                 choose_journal_service(config_path, key,
                     method=str(form.get('selection_method', '')), name=str(form.get('selection_name', '')),
-                    url=str(form.get('selection_url', '')), expected_revision=disk.draft.journal_revision,
+                    url=str(form.get('selection_url', '')), expected_revision=disk.draft.library_revision,
                     expected_monitor_revision=disk.draft.monitor_revision,
-                    commit=lambda **change: commit_user_state(app, **change))
+                    commit=lambda **change: commit_user_state(app, **change,
+                        verify_context=lambda: require_library_context(request)))
             await run_in_threadpool(commit_choice)
             return json_response(dict(settings_state(config_path, csrf_token), saved=True, message='Journal Service saved'))
         except PermissionError as error:
             return settings_error(str(error))
-        except (ConfigurationError, ContentChangedError, ValueError, OSError, RuntimeError, LibraryError) as error:
+        except (ConfigurationError, ContentChangedError, ValueError, OSError, RuntimeError, PaperStorageError) as error:
             return settings_error(str(error), 409)
 
 
@@ -222,17 +230,17 @@ AUTOSAVE_FIELDS = frozenset({
     *WORKFLOW_CONCURRENCY_FIELDS,
     'institution_name', 'institution_idp_entity_id', 'institution_use_shibboleth',
     'institution_product_tenant_id', 'institution_gale_location_id', 'institution_resource_url',
-    'journals', 'access_services', 'groups', 'custom_labels',
+    'library',
 })
 REVISION_FIELDS = ('monitor_revision_exists', 'monitor_revision_digest',
-                   'journal_revision_exists', 'journal_revision_digest')
+                   'library_revision_exists', 'library_revision_digest')
 
 
 def install_autosave_api(app, config_path, csrf_token):
     import hmac
     from starlette.concurrency import run_in_threadpool
     from allfold.application.settings import prepare_settings_save, SettingsSaveOutcome, plan_settings_deletions
-    from allfold.web.settings_form import settings_draft_from_form, SettingsJournalRow, SettingsAccessServiceRow
+    from allfold.web.settings_form import LibraryFormValues, settings_draft_from_form, SettingsJournalRow, SettingsAccessServiceRow
 
     def apply_patch(body, effects):
         with app.state.settings_write_lock:
@@ -254,10 +262,17 @@ def install_autosave_api(app, config_path, csrf_token):
                    for key in ('institution_name', 'institution_idp_entity_id')):
                 for key in ('institution_product_tenant_id', 'institution_gale_location_id', 'institution_resource_url'):
                     updates.setdefault(key, '')
-            for key, row_type in (('journals', SettingsJournalRow), ('access_services', SettingsAccessServiceRow)):
-                if key in updates:
-                    updates[key] = tuple(row_type(**row) for row in updates[key])
-            for key in ('provider_order', 'enabled_providers', 'groups', 'custom_labels'):
+            if 'library' in updates:
+                library = updates['library']
+                fields = {'journals', 'access_services', 'groups', 'custom_labels'}
+                if (not isinstance(library, dict) or set(library) != fields
+                        or any(not isinstance(library[field], list) for field in fields)):
+                    raise ValueError('Invalid Library collections')
+                updates['library'] = LibraryFormValues(
+                    journals=tuple(SettingsJournalRow(**row) for row in library['journals']),
+                    access_services=tuple(SettingsAccessServiceRow(**row) for row in library['access_services']),
+                    groups=tuple(library['groups']), custom_labels=tuple(library['custom_labels']))
+            for key in ('provider_order', 'enabled_providers'):
                 if key in updates:
                     updates[key] = tuple(updates[key])
             values = replace(values, **updates)
@@ -297,7 +312,7 @@ def install_autosave_api(app, config_path, csrf_token):
             effects = {}
             try:
                 return apply_patch(body, effects)
-            except (ValueError, RuntimeError, OSError, LibraryError) as error:
+            except (ValueError, RuntimeError, OSError, PaperStorageError) as error:
                 return settings_error(str(error), 409)
         return await run_in_threadpool(commit)
 
@@ -356,7 +371,7 @@ def install_credential_api(app, csrf_token):
             return json_response(reply)
         except ConfigurationBusy:
             return json_response({'ok': False, 'error': 'cas_task_active'}, 409)
-        except (ElectronDisconnected, ValueError, RuntimeError, OSError, LibraryError):
+        except (ElectronDisconnected, ValueError, RuntimeError, OSError, PaperStorageError):
             return json_response({'ok': False, 'error': 'cas_store_unavailable',
                 'message': 'Credential result could not be confirmed. Re-read status before retrying.'}, 409)
 

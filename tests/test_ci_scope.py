@@ -93,7 +93,7 @@ def test_document_pr_excludes_changes_only_on_base_branch(repo):
     ({'uv.lock': 'changed'}, True),
     ({'config.template.yaml': 'changed'}, True),
     ({'README.md': 'package description'}, True),
-    ({'list.md': 'journal seed'}, True),
+    ({'examples/research-scope.md': 'research scope exchange'}, True),
     ({'docs/unclassified.md': 'unknown purpose'}, True),
 ])
 def test_push_classifies_complete_changes_including_deletions_and_renames(repo, changes, full):

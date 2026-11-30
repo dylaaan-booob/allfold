@@ -19,7 +19,7 @@ from allfold.application.run_commit import RunWorkspaceSnapshot, capture_run_wor
 from allfold.application.run_inputs import RunInputs
 from allfold.application.wos_discovery import WoSDiscoveryStage
 from allfold.config import load_config
-from allfold.persistence.paper_repository import LibraryError
+from allfold.persistence.paper_repository import PaperStorageError
 from allfold.persistence.safe_write import CompareReadError, ContentChangedError
 from allfold.progress import (
     PROGRESS_STAGES,
@@ -138,7 +138,7 @@ class RunCoordinator:
                     inputs.verify(browser='wos' in config.enabled_providers)
                 workspace = capture_run_workspace(self._config_path, config, inputs=inputs)
             except Exception as error:
-                known = isinstance(error, (LibraryError, ValueError, CompareReadError, ContentChangedError, OSError))
+                known = isinstance(error, (PaperStorageError, ValueError, CompareReadError, ContentChangedError, OSError))
                 self._unexpected_error = UnexpectedRunError(type(error).__name__,
                     str(error) if known else "The monitor could not be prepared.")
                 self._execution.finish(task)

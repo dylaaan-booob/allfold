@@ -35,7 +35,7 @@ def test_run_first_collection_uses_new_verified_doi_without_replacing_saved_prim
     from allfold.application.run_commit import capture_run_workspace
     from allfold.application.task_clients import IndependentClientFactory
     from allfold.application.workspace_tasks import WorkspaceTaskHost
-    from allfold.persistence.library_models import DirectIdentity
+    from allfold.persistence.paper_models import DirectIdentity
     from integrated_run_helpers import EmptyLookup
     from test_document_metadata import envelope
     from test_integrated_run import config, evidence, client_for
@@ -127,7 +127,7 @@ def test_doi_free_run_collects_saved_pmid_aliases_when_only_one_is_rediscovered(
     from allfold.application.run_commit import capture_run_workspace
     from allfold.application.task_clients import IndependentClientFactory
     from allfold.application.workspace_tasks import WorkspaceTaskHost
-    from allfold.persistence.library_models import DirectIdentity
+    from allfold.persistence.paper_models import DirectIdentity
     from integrated_run_helpers import EmptyLookup
     from test_integrated_run import config, evidence, client_for
 
@@ -672,10 +672,10 @@ def test_public_retry_service_checks_exact_attempt_and_only_pending_api_access(t
     from allfold.application.task_clients import IndependentClientFactory
     from allfold.application.workspace_tasks import WorkspaceTaskHost
     from allfold.persistence.paper_repository import StaleWriteError
-    from safety_config_helpers import current_mapping_document
+    from safety_config_helpers import current_library
     from test_document_metadata import envelope
     from integrated_run_helpers import EmptyLookup
-    path,_,_,_=current_mapping_document(tmp_path)
+    path,_,_,_=current_library(tmp_path)
     with capture_run_workspace(path): pass
     fail_api=[True]
     def response(request):

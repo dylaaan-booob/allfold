@@ -12,7 +12,7 @@ from allfold.web.app import create_app
 from allfold.web.electron_server import drain_application
 from electron_test_helpers import OfflineBridge
 from integrated_run_helpers import EmptyLookup
-from safety_config_helpers import current_mapping_document
+from safety_config_helpers import current_library
 from test_wos import PreparedWoS, wos_run_config
 
 
@@ -35,7 +35,7 @@ def test_shutdown_receives_native_result_while_credentials_own_admission(tmp_pat
             return result
 
     async def scenario():
-        config, _, _, _ = current_mapping_document(tmp_path)
+        config, _, _, _ = current_library(tmp_path)
         bridge = NativeBridge()
         application = create_app(config, electron_bridge=bridge, diagnostics_root=tmp_path / 'logs')
         watchdog_fired = threading.Event()
@@ -215,7 +215,7 @@ def test_browser_session_reset_allows_active_api_only_run_to_finish(tmp_path, mo
             result.set_result({'ok': True})
             return result
 
-    config, _, _, _ = current_mapping_document(tmp_path)
+    config, _, _, _ = current_library(tmp_path)
     config.write_text(config.read_text() + '\nenabled_providers: [pubmed]\n')
     app = create_app(config, electron_bridge=Bridge(), diagnostics_root=tmp_path / 'logs')
     entered, release = threading.Event(), threading.Event()

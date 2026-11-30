@@ -14,13 +14,13 @@ from allfold.application.settings import (
 )
 from allfold.config import (
     AccessService, JournalConfig, load_config,
-    parse_settings_list_text, render_settings_list_text,
+    parse_research_scope_text, render_research_scope,
 )
 from allfold.web.app import create_app
 from allfold.web.settings_form import (
     settings_draft_from_form, settings_form_from_draft, settings_form_from_submission,
 )
-from safety_config_helpers import A, B, P1, P2, current_mapping_document
+from safety_config_helpers import A, B, P1, P2, current_library
 
 
 def stamp(path: Path):
@@ -29,7 +29,7 @@ def stamp(path: Path):
 
 
 def start(tmp_path: Path):
-    config, path, journal, service = current_mapping_document(tmp_path)
+    config, path, journal, service = current_library(tmp_path)
     return config, path, load_settings(config).draft
 
 
@@ -59,14 +59,14 @@ def test_creation_race_at_exclusive_write_boundary_preserves_external_file(tmp_p
     result = save_settings(config, draft)
 
     assert result.outcome is SettingsSaveOutcome.REVISION_CONFLICT
-    assert not result.journal_written and not result.monitor_written
+    assert not result.library_written and not result.monitor_written
     assert config.read_text() == "name: External writer\n"
     assert stamp(path) == before_list
 
 
 def test_corrupt_existing_monitor_is_not_replaced_by_recovered_defaults(tmp_path: Path):
     config, path, draft = missing_monitor(tmp_path)
-    config.write_text("venue_whitelist: [\n", encoding="utf-8")
+    config.write_text("journal_registry: [\n", encoding="utf-8")
     opened = load_settings(config)
     assert opened.draft.monitor_revision.exists
     assert any(issue.source is SettingsIssueSource.MONITOR_CONFIG for issue in opened.issues)
@@ -77,7 +77,7 @@ def test_corrupt_existing_monitor_is_not_replaced_by_recovered_defaults(tmp_path
     ))
 
     assert rejected.outcome is SettingsSaveOutcome.INVALID_DRAFT
-    assert not rejected.journal_written and not rejected.monitor_written
+    assert not rejected.library_written and not rejected.monitor_written
     assert (stamp(path), stamp(config)) == (before_list, before_monitor)
 
 
@@ -88,8 +88,8 @@ def form_data(values):
         ("from_month", values.from_month), ("to_month", values.to_month),
         ("monitor_revision_exists", values.monitor_revision_exists),
         ("monitor_revision_digest", values.monitor_revision_digest),
-        ("journal_revision_exists", values.journal_revision_exists),
-        ("journal_revision_digest", values.journal_revision_digest),
+        ("library_revision_exists", values.library_revision_exists),
+        ("library_revision_digest", values.library_revision_digest),
         ("institution_name", values.institution_name),
         ("institution_idp_entity_id", values.institution_idp_entity_id),
         ("institution_use_shibboleth", "1" if values.institution_use_shibboleth else ""),
@@ -104,23 +104,26 @@ def form_data(values):
     return FormData(entries)
 
 
-def test_monitor_conflict_after_target_preparation_blocks_journal_write(tmp_path: Path, monkeypatch):
-    config, path, draft = start(tmp_path)
+def test_monitor_conflict_after_target_preparation_blocks_library_write(tmp_path: Path, monkeypatch):
+    from allfold.persistence.user_state import read_user_state
+
+    config, _, draft = start(tmp_path)
+    original = read_user_state(config)
     draft = replace(draft, groups=(*draft.groups, "Additional Group"))
-    journal_before = stamp(path)
-    original_render = settings_module.render_settings_list_text
-    def render(*args, **kwargs):
-        target = original_render(*args, **kwargs)
+    prepare = settings_module.prepare_settings_save
+    def prepare_during_external_edit(*args, **kwargs):
+        target = prepare(*args, **kwargs)
         config.write_bytes(config.read_bytes() + b"# concurrent monitor edit\n")
         return target
-    monkeypatch.setattr(settings_module, "render_settings_list_text", render)
+    monkeypatch.setattr(settings_module, "prepare_settings_save", prepare_during_external_edit)
+
     result = save_settings(config, draft)
     assert result.outcome is SettingsSaveOutcome.REVISION_CONFLICT
-    assert not result.journal_written and not result.monitor_written
-    assert stamp(path) == journal_before
+    assert not result.library_written and not result.monitor_written
+    assert read_user_state(config) == original
 
 
-def test_second_file_cas_conflict_reports_written_list(tmp_path: Path, monkeypatch):
+def test_monitor_cas_conflict_reports_committed_library(tmp_path: Path, monkeypatch):
     config, path, draft = start(tmp_path)
     draft = replace(draft, name="Edited Monitor", groups=(*draft.groups, "Additional Group"))
     original = settings_module.compare_write_user_state
@@ -131,7 +134,7 @@ def test_second_file_cas_conflict_reports_written_list(tmp_path: Path, monkeypat
     monkeypatch.setattr(settings_module, "compare_write_user_state", change_monitor_after_state)
     result = save_settings(config, draft)
     assert result.outcome is SettingsSaveOutcome.PARTIAL_SAVE
-    assert result.journal_written and not result.monitor_written
+    assert result.library_written and not result.monitor_written
     assert "Additional Group" in result.state.draft.groups
     assert result.state.draft.name != "Edited Monitor"
 
@@ -159,7 +162,7 @@ def test_settings_resolve_journal_before_claiming_write_admission(tmp_path, monk
         opened = client.get('/api/ui/settings').json()
         original = app.state.workspace_tasks.capture_inputs()
         if save_path == 'autosave':
-            journals = [{**row, 'name': 'Resolved Journal'} for row in opened['values']['journals']]
+            journals = [{**row, 'name': 'Resolved Journal'} for row in opened['values']['library']['journals']]
             resolving = pool.submit(client.post, '/api/ui/settings/autosave', json=patch_body(opened,
                 journals=journals, institution_product_tenant_id='new-tenant'))
         else:
@@ -182,5 +185,5 @@ def test_settings_resolve_journal_before_claiming_write_admission(tmp_path, monk
         original.verify(authentication=True)
         actual = load_settings(config).draft
         assert actual.name == 'Concurrent edit'
-        assert actual.journals[0].name == opened['values']['journals'][0]['name']
+        assert actual.journals[0].name == opened['values']['library']['journals'][0]['name']
         assert actual.output_dir == Path('workspace') and actual.institution is None

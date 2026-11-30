@@ -8,11 +8,11 @@ from allfold.application.coordinators.run_coordinator import RunCoordinator
 from allfold.progress import ActivityKind, ActivityUpdate, ProgressEvent
 from allfold.web.app import create_app
 from electron_test_helpers import OfflineBridge
-from safety_config_helpers import current_mapping_document
+from safety_config_helpers import current_library
 
 
 def test_retired_wos_routes_are_unavailable(tmp_path):
-    path, _, _, _ = current_mapping_document(tmp_path)
+    path, _, _, _ = current_library(tmp_path)
     app = create_app(path, electron_bridge=OfflineBridge())
     with TestClient(app, base_url='http://localhost') as client:
         csrf = {'csrf_token': app.state.csrf_token}
@@ -22,7 +22,7 @@ def test_retired_wos_routes_are_unavailable(tmp_path):
 
 
 def test_old_cancel_cannot_cancel_replacement_run_or_retarget_wos(tmp_path, monkeypatch):
-    path, _, _, _ = current_mapping_document(tmp_path)
+    path, _, _, _ = current_library(tmp_path)
     path.write_text(path.read_text() + '\nenabled_providers: [wos]\n')
     entered, release = threading.Event(), threading.Event()
     signals = []
@@ -74,7 +74,7 @@ def test_old_cancel_cannot_cancel_replacement_run_or_retarget_wos(tmp_path, monk
 
 
 def test_public_run_cancel_requires_captured_task_id(tmp_path, monkeypatch):
-    path, _, _, _ = current_mapping_document(tmp_path)
+    path, _, _, _ = current_library(tmp_path)
     entered, release = threading.Event(), threading.Event()
     def isolated_run(*args, **kwargs):
         entered.set()
@@ -99,7 +99,7 @@ def test_public_run_cancel_requires_captured_task_id(tmp_path, monkeypatch):
 
 
 def test_shutdown_stops_new_run_admission(tmp_path, monkeypatch):
-    path, _, _, _ = current_mapping_document(tmp_path)
+    path, _, _, _ = current_library(tmp_path)
     dispatched = []
     monkeypatch.setattr('allfold.application.coordinators.run_coordinator.run_integrated',
         lambda *args, **kwargs: dispatched.append(True))
@@ -111,7 +111,7 @@ def test_shutdown_stops_new_run_admission(tmp_path, monkeypatch):
 
 
 def test_late_progress_cannot_update_a_replacement_run(tmp_path, monkeypatch):
-    path, _, _, _ = current_mapping_document(tmp_path)
+    path, _, _, _ = current_library(tmp_path)
     callbacks = []
     entered, release = threading.Event(), threading.Event()
 
@@ -139,7 +139,7 @@ def test_late_progress_cannot_update_a_replacement_run(tmp_path, monkeypatch):
 def test_run_releases_its_slot_before_a_delayed_history_observer(tmp_path, monkeypatch):
     from allfold.application.workspace_tasks import WorkspaceTaskHost
 
-    path, _, _, _ = current_mapping_document(tmp_path)
+    path, _, _, _ = current_library(tmp_path)
     running, finish_run = threading.Event(), threading.Event()
     observing, release_observer, observed = threading.Event(), threading.Event(), threading.Event()
 

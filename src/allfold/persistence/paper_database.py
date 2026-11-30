@@ -1,4 +1,4 @@
-"""Bounded SQLite connections and versioned schema for a Workspace Paper library."""
+"""Bounded SQLite connections and versioned schema for a Workspace Paper database."""
 
 from __future__ import annotations
 
@@ -19,35 +19,35 @@ APPLICATION_ID = 0x41464C44  # AFLD; unrelated to configuration-level UserState.
 @dataclass(frozen=True)
 class PaperCommit:
     workspace_id: UUID
-    library_identity: tuple[tuple[int, int], tuple[int, int]]
+    database_identity: tuple[tuple[int, int], tuple[int, int]]
     paper_ids: frozenset[UUID]
 
 
-class LibraryError(Exception):
-    """A library operation failed without a fallback store or destructive repair."""
+class PaperStorageError(Exception):
+    """A Paper database operation failed without a fallback store or destructive repair."""
 
 
-class LibraryMissingError(LibraryError):
+class PaperDatabaseMissing(PaperStorageError):
     pass
 
 
-class LibraryExistsError(LibraryError):
+class PaperDatabaseExists(PaperStorageError):
     pass
 
 
-class UnsafeLibraryPath(LibraryError):
+class UnsafePaperDatabase(PaperStorageError):
     pass
 
 
-class LibraryCorruptError(LibraryError):
+class PaperDatabaseCorrupt(PaperStorageError):
     pass
 
 
-class UnsupportedLibrarySchema(LibraryError):
+class UnsupportedPaperSchema(PaperStorageError):
     pass
 
 
-class LibraryBusyError(LibraryError):
+class PaperDatabaseBusy(PaperStorageError):
     pass
 
 
@@ -137,9 +137,9 @@ def _expected_schema(statements):
 def _validate_paths(workspace: Path) -> Path:
     path = workspace / DATABASE_NAME
     if any(part.is_symlink() for part in (path, *path.parents)):
-        raise UnsafeLibraryPath("Library path and parents must not contain symlinks")
+        raise UnsafePaperDatabase("Paper database path and parents must not contain symlinks")
     if not workspace.is_dir():
-        raise LibraryMissingError("An existing Workspace directory is required")
+        raise PaperDatabaseMissing("An existing Workspace directory is required")
     for candidate in (path, *(path.with_name(path.name + suffix) for suffix in ("-journal", "-wal", "-shm"))):
         try:
             info = candidate.lstat()
@@ -150,20 +150,20 @@ def _validate_paths(workspace: Path) -> Path:
         except FileNotFoundError:
             continue
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-            raise UnsafeLibraryPath("Library and sidecars must be single-link regular files")
+            raise UnsafePaperDatabase("Paper database and sidecars must be single-link regular files")
     return path
 
 
-def _sqlite_error(error: sqlite3.Error) -> LibraryError:
+def _sqlite_error(error: sqlite3.Error) -> PaperStorageError:
     code = getattr(error, "sqlite_errorcode", 0) & 0xFF
     if code in {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED}:
-        return LibraryBusyError("Library is busy; the bounded wait expired")
+        return PaperDatabaseBusy("Paper database is busy; the bounded wait expired")
     if code in {sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB}:
-        return LibraryCorruptError("Library is not a valid SQLite database")
-    return LibraryError(f"SQLite library operation failed: {error}")
+        return PaperDatabaseCorrupt("Paper database is not a valid SQLite database")
+    return PaperStorageError(f"Paper database operation failed: {error}")
 
 
-class LibraryDatabase:
+class PaperDatabase:
     """One thread-confined connection. Concurrent workers open separate repositories."""
 
     def __init__(self, workspace: Path, *, create: bool, timeout: float, read_only=False, on_paper_commit=None,
@@ -172,7 +172,7 @@ class LibraryDatabase:
             raise ValueError("SQLite timeout must be between zero and five seconds")
         workspace = Path(workspace).absolute()
         if ".." in workspace.parts:
-            raise UnsafeLibraryPath("Workspace path must not contain traversal")
+            raise UnsafePaperDatabase("Workspace path must not contain traversal")
         self.workspace = workspace
         self.path = _validate_paths(workspace)
         self.connection = None
@@ -182,18 +182,18 @@ class LibraryDatabase:
         try:
             if create:
                 if any(self.path.with_name(self.path.name + suffix).exists() for suffix in ("-journal", "-wal", "-shm")):
-                    raise LibraryExistsError("Creation refuses existing SQLite sidecars")
+                    raise PaperDatabaseExists("Creation refuses existing SQLite sidecars")
                 try:
                     descriptor = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
                 except FileExistsError as error:
-                    raise LibraryExistsError("Library already exists; open it explicitly") from error
+                    raise PaperDatabaseExists("Paper database already exists; open it explicitly") from error
                 os.close(descriptor)
             elif not self.path.exists():
-                raise LibraryMissingError("Paper library is missing; creation must be explicit")
+                raise PaperDatabaseMissing("Paper database is missing; creation must be explicit")
             _validate_paths(workspace)  # Before SQLite can recover or touch any sidecar.
             self._file_identity = self._identity()
             if expected_identity is not None and self._file_identity != expected_identity:
-                raise UnsafeLibraryPath("Workspace or database was replaced before opening")
+                raise UnsafePaperDatabase("Workspace or database was replaced before opening")
             mode = "ro" if read_only else "rw"
             self.connection = sqlite3.connect(self.path.as_uri() + f"?mode={mode}", uri=True,
                                               timeout=timeout, isolation_level=None)
@@ -237,10 +237,10 @@ class LibraryDatabase:
 
     def _schema_version(self, connection):
         if connection.execute("PRAGMA application_id").fetchone()[0] != APPLICATION_ID:
-            raise LibraryCorruptError("Not an Allfold Paper library")
+            raise PaperDatabaseCorrupt("Not an Allfold Paper database")
         version = connection.execute("PRAGMA user_version").fetchone()[0]
         if version not in {3, 4, SCHEMA_VERSION}:
-            raise UnsupportedLibrarySchema(f"Unsupported library schema {version}; supported version is {SCHEMA_VERSION}")
+            raise UnsupportedPaperSchema(f"Unsupported Paper database schema {version}; supported version is {SCHEMA_VERSION}")
         return version
 
     def _workspace_identity(self, connection):
@@ -250,14 +250,14 @@ class LibraryDatabase:
                 raise ValueError("Missing Workspace identity")
             return UUID(rows[0][0])
         except (ValueError, sqlite3.Error) as error:
-            raise LibraryCorruptError("Invalid library schema or Workspace identity") from error
+            raise PaperDatabaseCorrupt("Invalid Paper database schema or Workspace identity") from error
 
     @staticmethod
     def _validate_legacy_schema(connection, version):
         if _schema_definitions(connection) != _expected_schema(V3_SCHEMA if version == 3 else V4_SCHEMA):
-            raise LibraryCorruptError("Library schema does not match its recorded version")
+            raise PaperDatabaseCorrupt("Paper database schema does not match its recorded version")
         if connection.execute("PRAGMA quick_check").fetchone()[0] != "ok" or connection.execute("PRAGMA foreign_key_check").fetchone():
-            raise LibraryCorruptError("Library integrity check failed")
+            raise PaperDatabaseCorrupt("Paper database integrity check failed")
 
     def _validate_schema(self, connection):
         version = self._schema_version(connection)
@@ -269,18 +269,18 @@ class LibraryDatabase:
                 connection.execute(statement)
             connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         if _schema_definitions(connection) != _expected_schema(SCHEMA):
-            raise LibraryCorruptError("Library schema does not match its recorded version")
+            raise PaperDatabaseCorrupt("Paper database schema does not match its recorded version")
         if connection.execute("PRAGMA quick_check").fetchall()[0][0] != "ok":
-            raise LibraryCorruptError("Library integrity check failed")
+            raise PaperDatabaseCorrupt("Paper database integrity check failed")
         if connection.execute("PRAGMA foreign_key_check").fetchone() is not None:
-            raise LibraryCorruptError("Library contains broken references")
+            raise PaperDatabaseCorrupt("Paper database contains broken references")
         return self._workspace_identity(connection)
 
     def validate(self):
         """Explicit full diagnostic; ordinary current-format opens only read identity."""
         with self.transaction(write=True) as connection:
             if self._validate_schema(connection) != self.workspace_id:
-                raise LibraryCorruptError("Workspace identity changed after opening")
+                raise PaperDatabaseCorrupt("Workspace identity changed after opening")
 
     def record_paper_change(self, paper_id: UUID) -> None:
         if self._paper_changes is not None:
@@ -289,10 +289,10 @@ class LibraryDatabase:
     @contextmanager
     def transaction(self, *, write=False):
         if self.connection is None:
-            raise LibraryError("Library is closed")
+            raise PaperStorageError("Paper database is closed")
         _validate_paths(self.workspace)
         if self._identity() != self._file_identity:
-            raise UnsafeLibraryPath("Workspace or database was replaced after opening")
+            raise UnsafePaperDatabase("Workspace or database was replaced after opening")
         try:
             self.connection.execute("BEGIN IMMEDIATE" if write else "BEGIN")
             changes = set() if write and self._on_paper_commit is not None else None
@@ -305,10 +305,10 @@ class LibraryDatabase:
                     self.schema_version = version
                 yield self.connection
                 # A replacement during the short operation must roll back the
-                # original handle rather than committing into a retired library.
+                # original handle rather than committing into a retired database.
                 _validate_paths(self.workspace)
                 if self._identity() != self._file_identity:
-                    raise UnsafeLibraryPath("Workspace or database was replaced during operation")
+                    raise UnsafePaperDatabase("Workspace or database was replaced during operation")
                 self.connection.commit()
             except BaseException:
                 self.connection.rollback()

@@ -11,11 +11,11 @@ from allfold.application.coordinators.login import LoginCoordinator
 from allfold.application.workspace_tasks import WorkspaceTaskHost
 from allfold.config import AccessService
 from allfold.persistence.user_state import compare_write_user_state, load_user_state
-from safety_config_helpers import current_mapping_document
+from safety_config_helpers import current_library
 
 
 def login_fixture(tmp_path, count=7):
-    path, _, _, first = current_mapping_document(tmp_path)
+    path, _, _, first = current_library(tmp_path)
     path.write_text(path.read_text() + '\ninstitution:\n  name: Fixture University\n')
     services = (first, AccessService.create('Web of Science'), *(
         AccessService.create(f'Publisher {i}', 'https://publisher.example/') for i in range(count - 2)

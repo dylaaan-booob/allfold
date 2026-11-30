@@ -358,7 +358,7 @@ def test_selected_native_disconnect_revokes_http_but_waits_native_settlement(tmp
     import threading
     from concurrent.futures import Future
     import httpx
-    from safety_config_helpers import current_mapping_document
+    from safety_config_helpers import current_library
     from allfold.config import AccessService
     from allfold.persistence.user_state import load_user_state, compare_write_user_state
     from allfold.application.browser_runtime import BrowserTaskLock
@@ -366,7 +366,7 @@ def test_selected_native_disconnect_revokes_http_but_waits_native_settlement(tmp
     from allfold.application.wos_discovery import WoSDiscoveryStage
     from allfold.providers.integrated import DiscoveryClient
     from allfold.web.electron_bridge import ElectronDisconnected
-    path,_,_,_=current_mapping_document(tmp_path)
+    path,_,_,_=current_library(tmp_path)
     path.write_text(path.read_text()+'institution:\n  name: Test University\nenabled_providers: [wos,pubmed]\n')
     initial=load_user_state(path)
     compare_write_user_state(path,replace(initial.state,access_services=(*initial.state.access_services,
@@ -420,7 +420,7 @@ def test_work_guard_settles_native_after_disconnect_before_parent_finishes(tmp_p
     import threading
     from concurrent.futures import Future
     import httpx
-    from safety_config_helpers import current_mapping_document
+    from safety_config_helpers import current_library
     from allfold.config import AccessService
     from allfold.persistence.user_state import load_user_state, compare_write_user_state
     from allfold.application.browser_runtime import BrowserTaskLock
@@ -431,7 +431,7 @@ def test_work_guard_settles_native_after_disconnect_before_parent_finishes(tmp_p
     from allfold.web.electron_bridge import ElectronDisconnected
     from allfold.diagnostics import DiagnosticStore
     from test_pubmed_discovery import article
-    path, _, _, _ = current_mapping_document(tmp_path)
+    path, _, _, _ = current_library(tmp_path)
     path.write_text(path.read_text() + 'institution:\n  name: Test University\nenabled_providers: [wos,pubmed]\n')
     initial = load_user_state(path)
     compare_write_user_state(path, replace(initial.state, access_services=(*initial.state.access_services,

@@ -6,8 +6,8 @@ import stat
 from uuid import uuid4
 
 from allfold.persistence.body_files import identity, _move_exclusive
-from allfold.persistence.library_database import UnsafeLibraryPath
-from allfold.persistence.library_models import BodyReference
+from allfold.persistence.paper_database import UnsafePaperDatabase
+from allfold.persistence.paper_models import BodyReference
 from allfold.persistence.safe_write import _open_directory_nofollow
 
 
@@ -15,7 +15,7 @@ class CurrentBodyFile:
     def __init__(self, workspace, body, *, expected_workspace):
         self.workspace = Path(workspace).absolute()
         if '..' in self.workspace.parts:
-            raise UnsafeLibraryPath('Canonical Workspace required')
+            raise UnsafePaperDatabase('Canonical Workspace required')
         self.relative_path = BodyReference.model_validate(body).relative_path
         self.parts = self.relative_path.split('/')
         self.expected_workspace = expected_workspace
@@ -29,7 +29,7 @@ class CurrentBodyFile:
             self.root = _open_directory_nofollow(self.workspace)
             self._stack.callback(os.close, self.root)
             if identity(os.fstat(self.root)) != self.expected_workspace:
-                raise UnsafeLibraryPath('Workspace directory changed')
+                raise UnsafePaperDatabase('Workspace directory changed')
             parent = self.root
             for name in self.parts[:-1]:
                 try:
@@ -63,19 +63,19 @@ class CurrentBodyFile:
     @staticmethod
     def _regular(info):
         if not stat.S_ISREG(info.st_mode):
-            raise UnsafeLibraryPath('Body must remain a regular file')
+            raise UnsafePaperDatabase('Body must remain a regular file')
 
     def _live(self):
         current = _open_directory_nofollow(self.workspace)
         try:
             if identity(os.fstat(current)) != self.expected_workspace:
-                raise UnsafeLibraryPath('Workspace directory changed')
+                raise UnsafePaperDatabase('Workspace directory changed')
         finally:
             os.close(current)
         for name, parent, descriptor in self.directories:
             info = os.stat(name, dir_fd=parent, follow_symlinks=False)
             if not stat.S_ISDIR(info.st_mode) or identity(info) != identity(os.fstat(descriptor)):
-                raise UnsafeLibraryPath('Body directory changed')
+                raise UnsafePaperDatabase('Body directory changed')
 
     def verify(self):
         """Return False only for confirmed absence in the original live parents."""
@@ -86,7 +86,7 @@ class CurrentBodyFile:
             except FileNotFoundError:
                 self._live()
                 return False
-            raise UnsafeLibraryPath('Missing body location changed')
+            raise UnsafePaperDatabase('Missing body location changed')
         try:
             info = os.stat(self.parts[-1], dir_fd=self.parent, follow_symlinks=False)
         except FileNotFoundError:
@@ -94,7 +94,7 @@ class CurrentBodyFile:
             return False
         self._regular(info)
         if identity(info) != self.file:
-            raise UnsafeLibraryPath('Body file changed')
+            raise UnsafePaperDatabase('Body file changed')
         self._live()
         return True
 
@@ -126,7 +126,7 @@ class CurrentBodyFile:
             parent = descriptor
         private = os.fstat(parent)
         if private.st_uid != os.getuid() or stat.S_IMODE(private.st_mode) != 0o700:
-            raise UnsafeLibraryPath('Body disposal directory must remain private')
+            raise UnsafePaperDatabase('Body disposal directory must remain private')
         slot = f'body-{uuid4().hex}.removed'
         guard()
         if not self.verify():
@@ -136,7 +136,7 @@ class CurrentBodyFile:
             info = os.stat(slot, dir_fd=parent, follow_symlinks=False)
             self._regular(info)
             if identity(info) != self.file:
-                raise UnsafeLibraryPath('Body was replaced before deletion')
+                raise UnsafePaperDatabase('Body was replaced before deletion')
             self._live()
             guard()
             os.unlink(slot, dir_fd=parent)

@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from typing import Literal
 from uuid import UUID
 
-from allfold.persistence.library_models import PaperRecord
+from allfold.persistence.paper_models import PaperRecord
 
 
 @dataclass(frozen=True)

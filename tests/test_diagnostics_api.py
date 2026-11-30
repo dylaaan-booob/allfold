@@ -9,7 +9,7 @@ from allfold.web.app import create_app
 
 def configuration(tmp_path):
     config = tmp_path / 'monitor.yaml'
-    config.write_text('keyword_expression: synthetic\noutput_dir: workspace\nvenue_whitelist: list.md\nfrom_month: 2026-01\nto_month: 2026-01\n')
+    config.write_text('keyword_expression: synthetic\noutput_dir: workspace\nfrom_month: 2026-01\nto_month: 2026-01\n')
     return config
 
 

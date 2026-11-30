@@ -514,7 +514,7 @@ def test_cancel_is_exact_and_retains_occupancy_until_actual_terminal(tmp_path):
 
 
 def test_terminal_storage_failure_is_idle_and_explicit_download_recovers_exact_attempt(tmp_path, monkeypatch):
-    from allfold.persistence.paper_repository import LibraryError
+    from allfold.persistence.paper_repository import PaperStorageError
     fact = PdfDiscoveryFacts(source='document', capability='document-pdf', status='complete',
         observed_at=datetime.now(timezone.utc), target_doi='10.5555/decision',
         landing_url='https://link.springer.com/article/10.5555/decision', platform='springer')
@@ -532,10 +532,10 @@ def test_terminal_storage_failure_is_idle_and_explicit_download_recovers_exact_a
         old = registry._reservations[paper.id]
         with monkeypatch.context() as patch:
             def failed_write(*args, **kwargs):
-                raise LibraryError('controlled private terminal store error')
+                raise PaperStorageError('controlled private terminal store error')
             patch.setattr(PaperRepository, 'finish_download', failed_write)
             bridge.future.set_result(dict(kind='local_failure', outcome='local_failure'))
-            with pytest.raises(LibraryError):
+            with pytest.raises(PaperStorageError):
                 old.future.result(3)
             assert not registry.active
             with PaperRepository.open(workspace) as repository:
@@ -590,7 +590,7 @@ def test_existing_identity_only_trash_body_precedes_all_download_eligibility(tmp
 def test_public_download_refuses_preprint_before_reserving_or_reading_sources(tmp_path):
     import httpx
     from allfold.models import ExternalIds
-    from allfold.persistence.library_models import PaperMetadata
+    from allfold.persistence.paper_models import PaperMetadata
     from library_helpers import seed_paper
     from test_web_app import write_valid_config
 

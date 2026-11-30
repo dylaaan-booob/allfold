@@ -17,7 +17,7 @@ from allfold.paper_dates import (
     collect_dates, date_value, first_public_date, first_public_status, preprint_date_coverage,
     preprint_identity, preprint_query_refs,
 )
-from allfold.persistence.library_models import MetadataDelta
+from allfold.persistence.paper_models import MetadataDelta
 from allfold.persistence.safe_write import ContentChangedError
 from allfold.pdf_facts import PdfDiscoveryFacts, discovery_facts_from_records
 from allfold.providers.integrated import Cancelled, DiscoveryError, IdentityMismatch

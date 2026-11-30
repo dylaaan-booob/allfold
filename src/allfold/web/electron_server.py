@@ -37,9 +37,10 @@ def main():
     config_path = Path(sys.argv[1]).resolve()
     # Runtime configuration and data must remain inside this project root.
     config_path.relative_to(root)
-    config = load_config(config_path)
+    config = load_config(config_path, read_only=True)
     config.output_dir.resolve().relative_to(root)
-    config.venue_whitelist.resolve().relative_to(root)
+    config.journal_registry.resolve().relative_to(root)
+    config.cover_assets_dir.resolve().relative_to(root)
     listener = socket.socket()
     # Allow immediate restarts after TCP TIME_WAIT, but never SO_REUSEPORT:
     # a second live application must still fail to bind this origin.

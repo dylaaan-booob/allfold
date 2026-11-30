@@ -60,7 +60,7 @@ class JournalCoverSearch:
                     state.update(message='Stopping; waiting for the browser request to settle', waiting_for_user=False)
             return state
 
-    def start(self, list_path: Path, journals, journal_key, *, config_path: Path, inputs=None):
+    def start(self, assets_dir: Path, journals, journal_key, *, config_path: Path, inputs=None):
         if not isinstance(journal_key, str) or not journal_key.strip():
             raise ValueError('journal_key is required')
         journal = next((j for j in journals if j.key == journal_key), None)
@@ -73,13 +73,13 @@ class JournalCoverSearch:
                 raise ValueError('Cover assets are busy or admission is closed')
             if not self.bridge or not self.bridge.connected:
                 raise ValueError('Electron runtime is unavailable')
-            authority = capture_cover_authority(list_path, journal, config_path=config_path)
+            authority = capture_cover_authority(assets_dir, journal, config_path=config_path)
             owner = self.browser_lock.acquire('covers')
             if owner is None:
                 raise ValueError('Another browser workflow is active')
             task = self._task = dict(journal_key=journal.key, result=None, phase='Running',
                 message='Searching this Journal', waiting_for_user=False, cleanup_failed=False,
-                list_path=list_path, config_path=config_path, authority=authority)
+                assets_dir=assets_dir, config_path=config_path, authority=authority)
             execution = self._execution.begin(
                 cancel_native=lambda task_id: self.bridge.cancel_task(task_id, task_id),
                 release_resources=lambda _: self._release_search(task, owner))
@@ -144,10 +144,12 @@ class JournalCoverSearch:
                     if execution.stop.is_set():
                         raise InterruptedError()
                     if inputs is not None:
-                        inputs.verify(browser=True, workspace=False)
-                    _save_cover(task['list_path'], journal.key, data, source_type='downloaded', source_url=source,
+                        inputs.verify(browser=True)
+                        if self.workspace_tasks.accepted.config.cover_assets_dir != task['assets_dir']:
+                            raise InvalidPaperState('Cover assets directory changed')
+                    _save_cover(task['assets_dir'], journal.key, data, source_type='downloaded', source_url=source,
                         config_path=task['config_path'], authority=task['authority'], on_change=self._on_cover_change)
-                    task.update(phase='Completed', message='Saved', result=cover_details(task['list_path'], journal.key))
+                    task.update(phase='Completed', message='Saved', result=cover_details(task['assets_dir'], journal.key))
         except (InterruptedError, InvalidPaperState):
             with self._lock:
                 task.update(phase='Cancelled', message='Cancelled')
@@ -204,10 +206,10 @@ class JournalCoverSearch:
                 self._writing_asset = False
                 self._execution.changed()
 
-    def upload(self, list_path, journal_key, data, *, config_path: Path):
+    def upload(self, assets_dir, journal_key, data, *, config_path: Path):
         with self._write_asset():
-            return upload_cover(list_path, journal_key, data, config_path=config_path, on_change=self._on_cover_change)
+            return upload_cover(assets_dir, journal_key, data, config_path=config_path, on_change=self._on_cover_change)
 
-    def crop(self, list_path, journal_key, sha256, crop, *, config_path: Path):
+    def crop(self, assets_dir, journal_key, sha256, crop, *, config_path: Path):
         with self._write_asset():
-            return save_crop(list_path, journal_key, sha256, crop, config_path=config_path, on_change=self._on_cover_change)
+            return save_crop(assets_dir, journal_key, sha256, crop, config_path=config_path, on_change=self._on_cover_change)

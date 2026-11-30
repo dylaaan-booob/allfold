@@ -7,11 +7,11 @@ from pydantic import SecretStr
 from allfold.application.settings import load_settings, save_settings, SettingsSaveOutcome
 from allfold.config import ConfigurationError, load_config, parse_monitor_definition
 from allfold.integrations.openalex_credentials import credential_path, read_credential
-from safety_config_helpers import current_mapping_document
+from safety_config_helpers import current_library
 
 
 def test_optional_pubmed_credentials_use_revision_checked_explicit_storage(tmp_path):
-    config, _, _, _ = current_mapping_document(tmp_path)
+    config, _, _, _ = current_library(tmp_path)
     state = load_settings(config)
     assert not state.draft.pubmed_key_configured
     saved = save_settings(config, replace(state.draft, pubmed_key_action="replace",
@@ -29,7 +29,7 @@ def test_optional_pubmed_credentials_use_revision_checked_explicit_storage(tmp_p
 
 
 def test_openalex_explicit_credentials_keep_revision_and_clear_contract(tmp_path):
-    config, _, _, _ = current_mapping_document(tmp_path)
+    config, _, _, _ = current_library(tmp_path)
     state = load_settings(config)
     saved = save_settings(config, replace(state.draft, openalex_key_action="replace",
                                           openalex_api_key=SecretStr("synthetic-key-123")))
@@ -45,7 +45,7 @@ def test_openalex_explicit_credentials_keep_revision_and_clear_contract(tmp_path
 
 
 def test_selected_providers_survive_settings_save_and_runtime_load(tmp_path):
-    config, _, _, _ = current_mapping_document(tmp_path)
+    config, _, _, _ = current_library(tmp_path)
     selected = ("pubmed",)
     order = ("wos", *load_settings(config).draft.provider_order[:-1])
     aliases = {"wos": "Web of Science", "crossref": "Crossref Dates"}
@@ -90,7 +90,7 @@ def test_pubmed_secret_never_enters_settings_json_or_ordinary_autosave(tmp_path)
     from fastapi.testclient import TestClient
     from allfold.web.app import create_app
     from electron_test_helpers import OfflineBridge
-    config, _, _, _ = current_mapping_document(tmp_path)
+    config, _, _, _ = current_library(tmp_path)
     saved = save_settings(config, replace(load_settings(config).draft, pubmed_key_action='replace',
         pubmed_api_key=SecretStr('synthetic-ncbi-secret')))
     assert saved.outcome is SettingsSaveOutcome.SAVED
@@ -99,7 +99,7 @@ def test_pubmed_secret_never_enters_settings_json_or_ordinary_autosave(tmp_path)
         assert state['values']['pubmed_key_configured'] is True
         assert 'synthetic-ncbi-secret' not in str(state)
         result = client.post('/api/ui/settings/autosave',json={'csrf_token':state['csrf_token'],
-            'base':{key:state['values'][key] for key in ('monitor_revision_exists','monitor_revision_digest','journal_revision_exists','journal_revision_digest')},
+            'base':{key:state['values'][key] for key in ('monitor_revision_exists','monitor_revision_digest','library_revision_exists','library_revision_digest')},
             'changes':{'pubmed_api_key':'synthetic-ncbi-secret'}})
         assert result.status_code == 200
         assert result.json()['outcome'] == 'INVALID_DRAFT' and not result.json()['saved']

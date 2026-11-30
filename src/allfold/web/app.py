@@ -46,12 +46,12 @@ from allfold.application.settings import (
 from allfold.application.workspace_tasks import WorkspaceTaskHost
 from allfold.application.paper_projection import PaperProjection
 from allfold.application.task_clients import new_provider_pacing
-from allfold.config import ConfigurationError, LoadedConfig, load_config, parse_settings_list_text
-from allfold.application.full_markdown_import import (
-    MAX_MARKDOWN_BYTES, preview_research_scope, confirm_research_scope, export_user_data,
+from allfold.config import ConfigurationError, LoadedConfig, load_config, parse_research_scope_text
+from allfold.application.research_scope import (
+    MAX_MARKDOWN_BYTES, preview_research_scope, confirm_research_scope, export_research_scope,
 )
 from allfold.web.electron_bridge import ElectronBridge
-from allfold.web.business_state import BusinessChanges, CONTEXT_HEADER, install_business_state, require_paper_context
+from allfold.web.business_state import BusinessChanges, CONTEXT_HEADER, install_business_state, require_library_context, require_paper_context
 from allfold.application.coordinators.journal_covers import JournalCoverSearch
 from allfold.providers.openalex import OpenAlexError
 from allfold.persistence.safe_write import CompareReadError
@@ -86,7 +86,7 @@ class _UIStaticFiles(StaticFiles):
 
 
 from allfold.application.paper_fields import edit_paper_fields
-from allfold.persistence.paper_repository import LibraryBusyError, LibraryError
+from allfold.persistence.paper_repository import PaperDatabaseBusy, PaperStorageError
 
 
 class _PaperFieldEdit(BaseModel):
@@ -213,7 +213,7 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
     app.state.electron_bridge = electron_bridge
     electron_bridge.diagnostics = app.state.diagnostics
     def native_connection_changed():
-        for domain in ('run', 'login', 'cover', 'settings', 'credentials', 'history', 'paper-availability'):
+        for domain in ('run', 'login', 'library-cover-search', 'settings', 'credentials', 'history', 'paper-availability'):
             changes.publish(domain)
     electron_bridge.connection_changed = native_connection_changed
 
@@ -236,8 +236,8 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
     pacing = new_provider_pacing()
     app.state.journal_cover_search = JournalCoverSearch(electron_bridge, app.state.browser_task_lock,
         diagnostics=app.state.diagnostics, settings_lock=app.state.settings_write_lock,
-        on_change=lambda: changes.publish('cover'),
-        on_cover_change=lambda journal_key: changes.publish('cover-image', journal_key))
+        on_change=lambda: changes.publish('library-cover-search'),
+        on_cover_change=lambda journal_key: changes.publish('library-cover-image', journal_key))
     app.state.login = LoginCoordinator(electron_bridge, app.state.browser_task_lock, diagnostics=app.state.diagnostics,
         on_change=lambda: changes.publish('login'),
         on_manual_preparation_change=lambda services: changes.publish_resources('paper-availability', services))
@@ -289,7 +289,7 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
     def read_login():
         try:
             return login_state()
-        except (ValueError, OSError, RuntimeError, LibraryError) as error:
+        except (ValueError, OSError, RuntimeError, PaperStorageError) as error:
             return JSONResponse({"message": str(error)}, status_code=409)
 
     @app.post("/api/login/start")
@@ -304,7 +304,7 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
                 result = app.state.login.start(resolved_config_path, manual_service_id=body.service_id,
                     service_ids=body.service_ids, inputs=app.state.workspace_tasks.capture_inputs(credentials=False))
             return JSONResponse(jsonable_encoder(result))
-        except (ValueError, OSError, RuntimeError, LibraryError) as error:
+        except (ValueError, OSError, RuntimeError, PaperStorageError) as error:
             return JSONResponse({"message": str(error)}, status_code=409)
 
     @app.post("/api/login/cancel")
@@ -334,7 +334,7 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
                 raise ValueError('Browser Session reset did not complete')
             app.state.login.reset()
             return JSONResponse({'ok': True})
-        except (OSError, RuntimeError, ValueError, LibraryError) as error:
+        except (OSError, RuntimeError, ValueError, PaperStorageError) as error:
             return settings_error(str(error), 409)
         finally:
             with admission_lock:
@@ -357,9 +357,9 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
         try:
             return JSONResponse(app.state.paper_projection.fields(paper_id, workspace_id),
                                 headers={'Cache-Control': 'no-store'})
-        except (ContentChangedError, LibraryBusyError) as error:
+        except (ContentChangedError, PaperDatabaseBusy) as error:
             return JSONResponse({'error': str(error)}, status_code=503)
-        except (ConfigurationError, LibraryError, ValueError, OSError) as error:
+        except (ConfigurationError, PaperStorageError, ValueError, OSError) as error:
             return JSONResponse({'error': str(error)}, status_code=409)
 
     def write_paper_fields(request, paper_id, body, **changes):
@@ -375,11 +375,11 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
                                       workspace_registry=registry, **changes)
                     try:
                         payload = app.state.paper_projection.single(paper_id, body.workspace_id, fields=True)
-                    except (ConfigurationError, ContentChangedError, LibraryError, ValueError, OSError, RuntimeError):
+                    except (ConfigurationError, ContentChangedError, PaperStorageError, ValueError, OSError, RuntimeError):
                         payload = dict(workspace_id=body.workspace_id,
                             refresh_error='字段已保存，但 Paper 状态读取失败。请刷新状态，无需重复操作。')
             return JSONResponse(jsonable_encoder(dict(saved=True, **payload)))
-        except (ConfigurationError, LibraryError, ValueError, OSError, RuntimeError) as error:
+        except (ConfigurationError, PaperStorageError, ValueError, OSError, RuntimeError) as error:
             return JSONResponse({'error': str(error)}, status_code=409)
 
     @app.post('/api/papers/{paper_id}/fields/reset')
@@ -457,7 +457,7 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
                 message, status = result.message, 200 if result.success else 409
                 if result.success or result.workspace_invalidated:
                     app.state.diagnostics.workspace_reset()
-        except (ResetRefused, LibraryError, ValueError, RuntimeError, OSError) as error:
+        except (ResetRefused, PaperStorageError, ValueError, RuntimeError, OSError) as error:
             message = str(error)
         finally:
             if change is not None:
@@ -490,7 +490,7 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
                 markdown_export_guard=export_guard,
                 markdown_reload_guard=reload_guard,
                 disk_state=accepted_state,
-                ), saved=saved, accepted=accepted_state is not None)
+                ), saved=saved)
 
     def submitted_settings(form):
         values = settings_form_from_submission(form)
@@ -503,7 +503,7 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
         supplied = form.get("csrf_token")
         return _csrf_valid(str(supplied) if supplied is not None else None, csrf_token)
 
-    @app.get("/settings/covers/{journal_key}/image")
+    @app.get("/api/ui/library/covers/{journal_key}/image")
     def local_journal_cover(journal_key: str) -> Response:
         try:
             found = cover_image(saved_cover_path(app, journal_key), journal_key)
@@ -515,11 +515,11 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
         data, content_type = found
         return Response(content=data, media_type=content_type, headers=headers)
 
-    @app.get("/settings/covers/search")
+    @app.get("/api/ui/library/covers/search")
     def cover_search_state():
         return JSONResponse(app.state.journal_cover_search.state())
 
-    @app.post("/settings/covers/search")
+    @app.post("/api/ui/library/covers/search")
     async def start_cover_search(request: Request):
         form = await request.form()
         if not require_settings_csrf(form):
@@ -528,26 +528,34 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
         if not journal_key:
             return JSONResponse({'message': 'journal_key is required'}, status_code=400)
         def begin_cover():
+            with admission_lock:
+                require_library_context(request)
             accept_task_configuration(app)
-            with app.state.settings_write_lock:
+            with admission_lock:
+                require_library_context(request)
                 inputs = app.state.workspace_tasks.capture_inputs(credentials=False)
                 config = inputs.config
-                return app.state.journal_cover_search.start(config.venue_whitelist, config.journals,
+                return app.state.journal_cover_search.start(config.cover_assets_dir, config.journals,
                     journal_key, config_path=resolved_config_path, inputs=inputs)
         try:
             return JSONResponse(await run_in_threadpool(begin_cover))
-        except (ValueError, OSError, RuntimeError, LibraryError) as error:
+        except (ContentChangedError, ValueError, OSError, RuntimeError, PaperStorageError) as error:
             return JSONResponse({'message': str(error)}, status_code=409)
 
-    @app.post("/settings/covers/search/cancel")
+    @app.post("/api/ui/library/covers/search/cancel")
     async def cancel_cover_search(request: Request):
         form = await request.form()
         if not require_settings_csrf(form):
             return JSONResponse({'message': 'Invalid CSRF token'}, status_code=403)
-        accepted = app.state.journal_cover_search.cancel(str(form.get('request_id', '')))
+        try:
+            with admission_lock:
+                require_library_context(request)
+                accepted = app.state.journal_cover_search.cancel(str(form.get('request_id', '')))
+        except ContentChangedError as error:
+            return settings_error(str(error), 409)
         return JSONResponse({'accepted': accepted}, status_code=200 if accepted else 409)
 
-    @app.post("/settings/covers/{journal_key}/crop")
+    @app.post("/api/ui/library/covers/{journal_key}/crop")
     async def crop_journal_cover(request: Request, journal_key: str) -> JSONResponse:
         form = await request.form()
         if not require_settings_csrf(form):
@@ -555,16 +563,18 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
         try:
             crop = {key: float(form.get(key, "")) for key in ("x", "y", "size")}
             def crop_saved_cover():
-                return app.state.journal_cover_search.crop(saved_cover_path(app, journal_key), journal_key,
-                    str(form.get("sha256", "")), crop, config_path=resolved_config_path)
+                with admission_lock:
+                    require_library_context(request)
+                    return app.state.journal_cover_search.crop(saved_cover_path(app, journal_key), journal_key,
+                        str(form.get("sha256", "")), crop, config_path=resolved_config_path)
             detail = await run_in_threadpool(crop_saved_cover)
             return JSONResponse({"ok": True, "cover": detail})
-        except CoverConflict as error:
+        except (ContentChangedError, CoverConflict) as error:
             return JSONResponse({"ok": False, "message": str(error)}, status_code=409)
         except (OSError, ValueError, TypeError, ConfigurationError) as error:
             return JSONResponse({"ok": False, "message": str(error)}, status_code=400)
 
-    @app.post("/settings/covers/{journal_key}/upload")
+    @app.post("/api/ui/library/covers/{journal_key}/upload")
     async def upload_journal_cover(request: Request, journal_key: str) -> JSONResponse:
         if app.state.journal_cover_search.state()["busy"]:
             return JSONResponse({"ok": False, "message": "Cover search is running"}, status_code=409)
@@ -577,17 +587,21 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
             data = await upload.read(MAX_IMAGE_BYTES + 1)
         try:
             def upload_saved_cover():
-                path = saved_cover_path(app, journal_key)
-                outcome = app.state.journal_cover_search.upload(path, journal_key, data, config_path=resolved_config_path)
-                return outcome, cover_details(path, journal_key)
+                with admission_lock:
+                    require_library_context(request)
+                    path = saved_cover_path(app, journal_key)
+                    outcome = app.state.journal_cover_search.upload(path, journal_key, data, config_path=resolved_config_path)
+                    return outcome, cover_details(path, journal_key)
             outcome, state = await run_in_threadpool(upload_saved_cover)
             return JSONResponse({"ok": True, "result": outcome, "state": state["state"]})
+        except (ContentChangedError, CoverConflict) as error:
+            return JSONResponse({"ok": False, "message": str(error)}, status_code=409)
         except (OSError, ValueError, ConfigurationError) as error:
             return JSONResponse({"ok": False, "message": str(error)}, status_code=400)
 
     scope_previews = {}
 
-    @app.post("/settings/import/preview", response_class=JSONResponse)
+    @app.post("/api/ui/library/import/preview", response_class=JSONResponse)
     async def preview_markdown_import(request: Request) -> JSONResponse:
         form = await request.form()
         if not require_settings_csrf(form):
@@ -596,7 +610,7 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
         upload = form.get("markdown_file")
         try:
             if draft is None or issues or disk.issues:
-                raise ConfigurationError("Resolve Settings errors before Import")
+                raise ConfigurationError("Resolve configuration errors before Import")
             if not isinstance(upload, UploadFile) or not upload.filename:
                 raise ConfigurationError("Choose a UTF-8 .md file")
             blob = await upload.read(MAX_MARKDOWN_BYTES + 1)
@@ -607,20 +621,21 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
             if not isinstance(choices, dict):
                 raise ValueError("Import choices must be an object")
             plan = await run_in_threadpool(preview_research_scope, resolved_config_path,
-                disk.journal_path, contents, filename=upload.filename, choices=choices,
+                disk.journal_registry, contents, filename=upload.filename, choices=choices,
                 query_gokb=form.get("query_gokb") == "yes")
+            require_library_context(request)
             proof = secrets.token_urlsafe(32)
             # A server-held preview binds the exact verified selections and remote
             # evidence; Confirm never re-resolves them against a changed network.
             if len(scope_previews) >= 32:
                 scope_previews.pop(next(iter(scope_previews)))
-            scope_previews[proof] = (plan, draft, contents, upload.filename, choices)
+            scope_previews[proof] = (plan, draft, contents, upload.filename, choices, request.state.library_context)
             return markdown_reply(request, values, message="Research Scope Preview; no user data changed.",
                 plan=plan, contents=contents, filename=upload.filename, proof=proof, dirty=dirty)
         except (ConfigurationError, ContentChangedError, OSError, UnicodeError, ValueError) as error:
             return markdown_reply(request, values, message=f"Import Preview blocked: {error}", issues=issues)
 
-    @app.post("/settings/import/confirm", response_class=JSONResponse)
+    @app.post("/api/ui/library/import/confirm", response_class=JSONResponse)
     async def confirm_markdown_import(request: Request) -> JSONResponse:
         form = await request.form()
         if not require_settings_csrf(form):
@@ -628,7 +643,7 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
         values, draft, issues, disk, dirty = submitted_settings(form)
         try:
             if draft is None or issues or disk.issues:
-                raise ConfigurationError("Resolve Settings errors before Import")
+                raise ConfigurationError("Resolve configuration errors before Import")
             if form.get("confirm_full_import") != "yes":
                 raise ConfigurationError("Explicit Confirm Import required")
             if dirty and form.get("import_discard") != "yes":
@@ -637,13 +652,15 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
             stored = scope_previews.get(proof)
             if stored is None:
                 raise ContentChangedError("Import Preview is no longer valid; Preview again")
-            plan, preview_draft, contents, filename, choices = stored
+            plan, preview_draft, contents, filename, choices, context = stored
+            if context != request.state.library_context:
+                raise ContentChangedError("Library context changed; Preview again")
             expected_payload = base64.b64encode(contents.encode()).decode()
             if (draft != preview_draft or form.get("markdown_import_payload") != expected_payload
                     or form.get("markdown_import_filename") != filename
                     or (form.get("import_choices") is not None and json.loads(str(form.get("import_choices"))) != choices)):
                 raise ContentChangedError("Import source, draft or choices changed; Preview again")
-            if draft.journal_revision != disk.draft.journal_revision or draft.monitor_revision != disk.draft.monitor_revision:
+            if draft.library_revision != disk.draft.library_revision or draft.monitor_revision != disk.draft.monitor_revision:
                 raise ContentChangedError("Settings revisions changed; Reload and Preview again")
             def verify_monitor_before_write():
                 current = _read_snapshot(resolved_config_path, source=SettingsIssueSource.MONITOR_CONFIG)
@@ -655,15 +672,16 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
                 if read_user_state(resolved_config_path).revision != plan.revision:
                     raise ContentChangedError('Journal scope changed; Preview again')
             await run_in_threadpool(commit_user_state, app, services=plan.proposed.access_services,
-                preflight=verify_import, write=lambda: confirm_research_scope(plan, before_write=verify_monitor_before_write))
+                preflight=verify_import, write=lambda: confirm_research_scope(plan, before_write=verify_monitor_before_write),
+                verify_context=lambda: require_library_context(request))
             scope_previews.pop(proof, None)
             saved = load_settings(resolved_config_path)
             return markdown_reply(request, settings_form_from_draft(saved.draft),
-                message="Research Scope added to saved User Data.", saved=True)
-        except (ConfigurationError, ContentChangedError, CompareReadError, OSError, UnicodeError, ValueError, RuntimeError, LibraryError) as error:
+                message="Research Scope added to Library.", saved=True)
+        except (ConfigurationError, ContentChangedError, CompareReadError, OSError, UnicodeError, ValueError, RuntimeError, PaperStorageError) as error:
             return markdown_reply(request, values, message=f"Import not written: {error}", issues=issues)
 
-    @app.post("/settings/export", response_class=JSONResponse)
+    @app.post("/api/ui/library/export", response_class=JSONResponse)
     async def export_markdown(request: Request):
         form = await request.form()
         if not require_settings_csrf(form):
@@ -674,10 +692,10 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
                 issues=issues, export_guard=True)
         try:
             if disk.issues:
-                raise ConfigurationError("Resolve Settings errors before Export")
-            return Response(content=export_user_data(resolved_config_path).encode("utf-8"),
+                raise ConfigurationError("Resolve configuration errors before Export")
+            return Response(content=export_research_scope(resolved_config_path).encode("utf-8"),
                 media_type="text/markdown; charset=utf-8",
-                headers={"Content-Disposition": 'attachment; filename="allfold-user-data.md"',
+                headers={"Content-Disposition": 'attachment; filename="research-scope.md"',
                          "Cache-Control": "no-store"})
         except (ConfigurationError, OSError) as error:
             return markdown_reply(request, values, message=f"Export blocked: {error}", issues=issues)
@@ -690,7 +708,7 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
         values, draft, issues, disk, dirty = submitted_settings(form)
         if form.get("reload_step") != "confirm" or form.get("reload_word") != "RELOAD":
             return markdown_reply(request, values,
-                message="Reload discards unsaved Journals, Groups, Mapping, Monitor, Institution and workflow edits. Confirm explicitly.",
+                message="Reload discards unsaved Library, Monitor, Institution and workflow edits. Confirm explicitly.",
                 reload_guard=True)
         try:
             def reload_saved_settings():
@@ -702,12 +720,12 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
                 return warnings, stamp, saved
             warnings, stamp, saved = await run_in_threadpool(reload_saved_settings)
             response = markdown_reply(request, settings_form_from_draft(saved.draft),
-                message=" ".join(("Reloaded saved User Data and monitor configuration. Prior unsaved edits discarded.",
+                message=" ".join(("Reloaded saved Library and monitor configuration. Prior unsaved edits discarded.",
                     *(warnings or ()))),
                 issues=saved.issues, saved=True, accepted_state=saved)
             response.headers[CONTEXT_HEADER] = stamp
             return response
-        except (ValueError, RuntimeError, OSError, LibraryError) as error:
+        except (ValueError, RuntimeError, OSError, PaperStorageError) as error:
             return markdown_reply(request, values, message=f"Reload blocked: {error}", issues=issues)
 
     @app.post("/settings/save", response_class=JSONResponse)
@@ -727,7 +745,7 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
         effects = {}
         try:
             response = respond_to_save(request, form, effects)
-        except (ValueError, RuntimeError, OSError, LibraryError) as error:
+        except (ValueError, RuntimeError, OSError, PaperStorageError) as error:
             response = settings_error(str(error), 409)
         response.headers[CONTEXT_HEADER] = effects.get('workspace_context_stamp') or stamp
         return response
@@ -766,7 +784,7 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
                 ),
             )
         approval = SettingsDeletionApproval(
-            draft.monitor_revision, draft.journal_revision,
+            draft.monitor_revision, draft.library_revision,
             tuple(service.id for service in plan.services),
         ) if approved else None
         try:
@@ -796,7 +814,7 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
             form_values = values
             message = (
                 "Settings were partially saved: "
-                f"journal data written: {'yes' if result.journal_written else 'no'}, "
+                f"Library written: {'yes' if result.library_written else 'no'}, "
                 f"monitor configuration written: {'yes' if result.monitor_written else 'no'}, "
                 f"PubMed API Key written: {'yes' if result.pubmed_key_written else 'no'}, "
                 f"OpenAlex API Key written: {'yes' if result.openalex_key_written else 'no'}. "

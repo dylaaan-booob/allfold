@@ -4,13 +4,13 @@ import pytest
 
 from allfold.application.browser_services import BrowserServiceSnapshot
 from allfold.persistence.user_state import load_user_state, compare_write_user_state
-from safety_config_helpers import current_mapping_document
+from safety_config_helpers import current_library
 
 
 
 
 def test_scope_is_canonical_config_specific_and_snapshot_never_hot_migrates(tmp_path):
-    config, _, _, service = current_mapping_document(tmp_path)
+    config, _, _, service = current_library(tmp_path)
     first = BrowserServiceSnapshot.read(config)
     assert first.scope == BrowserServiceSnapshot.read(config.parent / '.' / config.name).scope
     other = config.with_name('other.yaml')
@@ -138,7 +138,7 @@ def test_access_revocation_preserves_unrelated_captured_service(tmp_path):
     from allfold.application.workspace_tasks import WorkspaceTaskHost
     from allfold.config import AccessService
     from allfold.persistence.paper_repository import InvalidPaperState
-    config, _, journal, service = current_mapping_document(tmp_path)
+    config, _, journal, service = current_library(tmp_path)
     saved = load_user_state(config)
     other = AccessService.create('Other Publisher', 'https://other.example/')
     compare_write_user_state(config, replace(saved.state, access_services=(service, other)), saved.revision)

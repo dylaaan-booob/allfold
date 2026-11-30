@@ -50,21 +50,26 @@ class SettingsAccessServiceRow:
 
 
 @dataclass(frozen=True)
+class LibraryFormValues:
+    journals: tuple[SettingsJournalRow, ...]
+    access_services: tuple[SettingsAccessServiceRow, ...]
+    groups: tuple[str, ...]
+    custom_labels: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class SettingsFormValues:
     name: str
     keyword_expression: str
-    journals: tuple[SettingsJournalRow, ...]
+    library: LibraryFormValues
     from_month: str
     to_month: str
     output_dir: str
     log_level: str
     monitor_revision_exists: str
     monitor_revision_digest: str
-    journal_revision_exists: str
-    journal_revision_digest: str
-    access_services: tuple[SettingsAccessServiceRow, ...] = ()
-    groups: tuple[str, ...] = ()
-    custom_labels: tuple[str, ...] = ()
+    library_revision_exists: str
+    library_revision_digest: str
     institution_name: str = ""
     institution_idp_entity_id: str = ""
     institution_use_shibboleth: bool = False
@@ -99,7 +104,7 @@ def settings_form_from_draft(draft: MonitorDraft) -> SettingsFormValues:
     """Project a structured draft into browser-editable field values."""
 
     monitor_exists, monitor_digest = _revision_fields(draft.monitor_revision)
-    journal_exists, journal_digest = _revision_fields(draft.journal_revision)
+    library_exists, library_digest = _revision_fields(draft.library_revision)
     rows = tuple(
         SettingsJournalRow(
             name=journal.name,
@@ -126,18 +131,17 @@ def settings_form_from_draft(draft: MonitorDraft) -> SettingsFormValues:
         openalex_key_error=draft.openalex_key_error,
         pubmed_key_configured=draft.pubmed_key_configured, pubmed_key_revision=draft.pubmed_key_revision,
         pubmed_key_error=draft.pubmed_key_error,
-        journals=rows,
-        access_services=tuple(SettingsAccessServiceRow(s.id, s.name, s.access_url or "", s.access_method) for s in draft.access_services),
-        groups=draft.groups,
-        custom_labels=draft.custom_labels,
+        library=LibraryFormValues(
+            rows, tuple(SettingsAccessServiceRow(s.id, s.name, s.access_url or "", s.access_method)
+                        for s in draft.access_services), draft.groups, draft.custom_labels),
         from_month=draft.date_spec.from_month,
         to_month=draft.date_spec.to_month,
         output_dir=str(draft.output_dir),
         log_level=log_level,
         monitor_revision_exists=monitor_exists,
         monitor_revision_digest=monitor_digest,
-        journal_revision_exists=journal_exists,
-        journal_revision_digest=journal_digest,
+        library_revision_exists=library_exists,
+        library_revision_digest=library_digest,
         **{name: str(getattr(draft.workflow, name)) for name in WORKFLOW_CONCURRENCY_FIELDS},
         institution_name=draft.institution.name or "" if draft.institution else "",
         institution_idp_entity_id=draft.institution.idp_entity_id or "" if draft.institution else "",
@@ -182,7 +186,7 @@ def settings_form_from_submission(form: FormData) -> SettingsFormValues:
         *(f"provider_alias_{provider}" for provider in DEFAULT_PROVIDER_ORDER),
         "openalex_key_action", "openalex_api_key", "openalex_key_revision",
         "pubmed_key_action", "pubmed_api_key", "pubmed_key_revision",
-        "monitor_revision_exists", "monitor_revision_digest", "journal_revision_exists", "journal_revision_digest",
+        "monitor_revision_exists", "monitor_revision_digest", "library_revision_exists", "library_revision_digest",
         "journal_name", "journal_issn", "journal_eissn", "journal_access_service_id", "journal_group", "journal_labels", "journal_order", "provider_order", "enabled_providers", "settings_group", "settings_custom_label",
         "service_id", "service_name", "service_access_url", "service_access_method",
         "settings_deletion_proof", "confirm_settings_deletions",
@@ -221,22 +225,25 @@ def settings_form_from_submission(form: FormData) -> SettingsFormValues:
         openalex_key_action=str(form.get("openalex_key_action", "keep")),
         openalex_key_revision=str(form.get("openalex_key_revision", "missing")),
         openalex_api_key=SecretStr(str(form.get("openalex_api_key", ""))) if form.get("openalex_api_key") else None,
-        journals=rows,
-        access_services=tuple(SettingsAccessServiceRow(identity, name, url, method) for identity, name, url, method in zip_longest(
-            (str(v) for v in form.getlist("service_id")),
-            (str(v) for v in form.getlist("service_name")),
-            (str(v) for v in form.getlist("service_access_url")),
-            (str(v) for v in form.getlist("service_access_method")), fillvalue="")),
-        groups=group_names,
-        custom_labels=tuple(str(value) for value in form.getlist("settings_custom_label")),
+        library=LibraryFormValues(
+            journals=rows,
+            access_services=tuple(SettingsAccessServiceRow(identity, name, url, method)
+                for identity, name, url, method in zip_longest(
+                    (str(v) for v in form.getlist("service_id")),
+                    (str(v) for v in form.getlist("service_name")),
+                    (str(v) for v in form.getlist("service_access_url")),
+                    (str(v) for v in form.getlist("service_access_method")), fillvalue="")),
+            groups=group_names,
+            custom_labels=tuple(str(value) for value in form.getlist("settings_custom_label")),
+        ),
         from_month=str(form.get("from_month", "")),
         to_month=str(form.get("to_month", "")),
         output_dir=str(form.get("output_dir", "")),
         log_level=str(form.get("log_level", "")),
         monitor_revision_exists=str(form.get("monitor_revision_exists", "")),
         monitor_revision_digest=str(form.get("monitor_revision_digest", "")),
-        journal_revision_exists=str(form.get("journal_revision_exists", "")),
-        journal_revision_digest=str(form.get("journal_revision_digest", "")),
+        library_revision_exists=str(form.get("library_revision_exists", "")),
+        library_revision_digest=str(form.get("library_revision_digest", "")),
         institution_name=str(form.get("institution_name", "")),
         institution_idp_entity_id=str(form.get("institution_idp_entity_id", "")),
         institution_use_shibboleth=form.get("institution_use_shibboleth") == "1",
@@ -308,10 +315,10 @@ def settings_draft_from_form(
     )
     if issue is not None:
         issues.append(issue)
-    journal_revision, issue = _parse_revision(
-        values.journal_revision_exists,
-        values.journal_revision_digest,
-        field="journal_revision",
+    library_revision, issue = _parse_revision(
+        values.library_revision_exists,
+        values.library_revision_digest,
+        field="library_revision",
     )
     if issue is not None:
         issues.append(issue)
@@ -323,11 +330,11 @@ def settings_draft_from_form(
     access_services = []
     try:
         access_services = [AccessService(id=s.id, name=s.name, access_url=s.access_url, access_method=s.access_method)
-                           for s in values.access_services]
+                           for s in values.library.access_services]
     except ValueError as error:
         issues.append(_form_issue("access_services", str(error)))
     journals = []
-    for row in values.journals:
+    for row in values.library.journals:
         try:
             journals.append(JournalConfig(name=row.name, issn=row.issn or None, eissn=row.eissn or None,
                                           access_service_id=row.access_service_id or None,
@@ -338,7 +345,7 @@ def settings_draft_from_form(
     if issues:
         return None, tuple(issues)
     assert monitor_revision is not None
-    assert journal_revision is not None
+    assert library_revision is not None
     return (
         MonitorDraft(
             name=values.name,
@@ -351,13 +358,13 @@ def settings_draft_from_form(
             pubmed_api_key=values.pubmed_api_key,
             journals=tuple(journals),
             access_services=tuple(access_services),
-            groups=values.groups,
-            custom_labels=values.custom_labels,
+            groups=values.library.groups,
+            custom_labels=values.library.custom_labels,
             date_spec=date_spec,
             output_dir=Path(values.output_dir.strip()),
             log_level=values.log_level,
             monitor_revision=monitor_revision,
-            journal_revision=journal_revision,
+            library_revision=library_revision,
             institution=institution,
             workflow=workflow,
         ),

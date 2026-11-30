@@ -3,17 +3,21 @@ import pytest
 from fastapi.testclient import TestClient
 from allfold.web.app import create_app
 from electron_test_helpers import OfflineBridge
-from safety_config_helpers import current_mapping_document
+from safety_config_helpers import current_library
 
 
 def patch_body(state, **changes):
+    library = {key: changes.pop(key) for key in ('journals', 'access_services', 'groups', 'custom_labels')
+               if key in changes}
+    if library:
+        changes['library'] = state['values']['library'] | library
     return {'csrf_token': state['csrf_token'], 'base': {
         key: state['values'][key] for key in ('monitor_revision_exists', 'monitor_revision_digest',
-        'journal_revision_exists', 'journal_revision_digest')}, 'changes': changes}
+        'library_revision_exists', 'library_revision_digest')}, 'changes': changes}
 
 
 def test_autosave_patches_only_requested_fields_and_rejects_stale_revisions(tmp_path):
-    config, _, _, _ = current_mapping_document(tmp_path)
+    config, _, _, _ = current_library(tmp_path)
     with TestClient(create_app(config, electron_bridge=OfflineBridge()), base_url='http://localhost') as client:
         opened = client.get('/api/ui/settings').json()
         saved = client.post('/api/ui/settings/autosave', json=patch_body(opened, name='Updated Monitor')).json()
@@ -29,7 +33,7 @@ def test_autosave_patches_only_requested_fields_and_rejects_stale_revisions(tmp_
 def test_settings_subscription_reflects_only_saved_and_accepted_configuration(tmp_path, accept_at):
     from settings_api_helpers import form
 
-    config, _, _, service = current_mapping_document(tmp_path)
+    config, _, _, service = current_library(tmp_path)
     origin = 'http://127.0.0.1:18767'
     websocket = 'ws://127.0.0.1:18767/api/business/ws'
     with TestClient(create_app(config, electron_bridge=OfflineBridge()), base_url=origin) as client:
@@ -74,7 +78,7 @@ def test_partial_save_publishes_the_committed_settings_and_structure(tmp_path, m
     import allfold.application.settings as settings
     from settings_api_helpers import form
 
-    config, _, _, _ = current_mapping_document(tmp_path)
+    config, _, _, _ = current_library(tmp_path)
     original_write = settings.compare_write_user_state
 
     def change_monitor_after_user_state_commit(*args, **kwargs):
@@ -91,29 +95,29 @@ def test_partial_save_publishes_the_committed_settings_and_structure(tmp_path, m
             ready = socket.receive_json()
             endpoint = '/api/ui/settings?accepted=true'
             opened = client.get(endpoint).json()
-            groups = [*opened['values']['groups'], 'New group']
+            groups = [*opened['values']['library']['groups'], 'New group']
             request = form(opened) | {'name': 'Uncommitted monitor', 'settings_group': groups}
             saved = client.post('/settings/save', data=request).json()
             assert saved['save']['outcome'] == 'PARTIAL_SAVE'
-            required = {'settings', 'workspace-structure'}
+            required = {'settings', 'library'}
             while required:
                 event = socket.receive_json()
                 assert event['context'] == ready['context']
                 required -= {change['domain'] for change in event['changes']}
             actual = client.get(endpoint).json()['values']
             assert actual['name'] == opened['values']['name']
-            assert actual['groups'] == groups
+            assert actual['library']['groups'] == groups
 
 
 def test_saved_workspace_switch_advances_context_before_new_library_exists(tmp_path):
     from allfold.persistence.paper_repository import PaperRepository
     from settings_api_helpers import form
 
-    config, _, _, _ = current_mapping_document(tmp_path)
+    config, _, _, _ = current_library(tmp_path)
     initial_path = tmp_path / 'workspace'
     initial_path.mkdir()
     with PaperRepository.create(initial_path) as repository:
-        initial_library = str(repository.workspace_id)
+        initial_workspace = str(repository.workspace_id)
     target = tmp_path / 'new-workspace'
     origin = 'http://127.0.0.1:18767'
     with TestClient(create_app(config, electron_bridge=OfflineBridge()), base_url=origin) as client:
@@ -121,7 +125,11 @@ def test_saved_workspace_switch_advances_context_before_new_library_exists(tmp_p
         with client.websocket_connect('ws://127.0.0.1:18767/api/business/ws', headers={'origin': origin}) as socket:
             socket.send_json({'type': 'auth', 'token': token})
             ready = socket.receive_json()
-            assert client.get('/api/ui/workspace').json()['workspace_id'] == initial_library
+            assert client.get('/api/ui/workspace').json()['workspace_id'] == initial_workspace
+            library = client.get('/api/ui/library')
+            old_context = library.headers['x-allfold-state-context']
+            cover = '/api/ui/library/covers/0006-341X'
+            assert client.get(cover + '/detail', headers={'x-allfold-state-context': old_context}).status_code == 200
             baseline = client.get('/api/ui/settings?accepted=true').json()
             result = client.post('/settings/save', data=form(baseline) | {'output_dir': target.name})
             assert result.json()['saved']
@@ -133,6 +141,16 @@ def test_saved_workspace_switch_advances_context_before_new_library_exists(tmp_p
             assert event['type'] == 'resync' and event['reason'] == 'context'
             current = client.get('/api/ui/workspace').json()
             assert current['workspace_id'] is None and not current['initialized']
+            stale = {'x-allfold-state-context': old_context}
+            assert client.get('/api/ui/library', headers=stale).status_code == 409
+            assert client.get(cover + '/detail', headers=stale).status_code == 409
+            assert client.post(cover + '/upload', headers=stale, data={'csrf_token': library.json()['csrf_token']}).status_code == 409
+            with client.websocket_connect('ws://127.0.0.1:18767/api/business/ws', headers={'origin': origin}) as second:
+                second.send_json({'type': 'auth', 'token': token})
+                reconnected = second.receive_json()
+                assert reconnected['context'] == context
+                fresh = client.get('/api/ui/library', headers={'x-allfold-state-context': f'{ready["stream"]}.{context}'})
+                assert fresh.json()['library'] == library.json()['library']
             assert not target.exists()
             assert initial_path.is_dir()
 
@@ -144,7 +162,7 @@ def test_delayed_save_receipt_keeps_the_context_that_produced_its_state(tmp_path
     import allfold.web.app as web_app
     from settings_api_helpers import form
 
-    config, _, _, _ = current_mapping_document(tmp_path)
+    config, _, _, _ = current_library(tmp_path)
     original = web_app.run_in_threadpool
     receipt_built, release_receipt = Event(), Event()
 
@@ -179,8 +197,7 @@ def test_read_only_settings_recovery_leaves_first_user_state_write_to_save(tmp_p
     from allfold.persistence.user_state import user_state_path
     from settings_api_helpers import form
 
-    config, _, _, _ = current_mapping_document(tmp_path)
-    config.unlink()
+    config = tmp_path / "monitor.yaml"
     with TestClient(create_app(config, electron_bridge=OfflineBridge()), base_url='http://localhost') as client:
         endpoint = '/api/ui/settings?accepted=true'
         opened = client.get(endpoint).json()
@@ -188,7 +205,8 @@ def test_read_only_settings_recovery_leaves_first_user_state_write_to_save(tmp_p
         assert not config.exists() and not user_state_path(config).exists()
         patched = form(opened) | {'name': 'Recovered', 'keyword_expression': 'causal',
                                   'from_month': '2026-01', 'to_month': '2026-01'}
-        assert client.post('/settings/save', data=patched).json()['saved']
+        saved = client.post('/settings/save', data=patched).json()
+        assert saved['saved'] and saved['values']['library_revision_exists'] == '1'
         assert config.exists() and user_state_path(config).exists()
         assert client.get(endpoint).json()['values']['name'] == 'Recovered'
         assert not (tmp_path / 'workspace').exists()
@@ -196,7 +214,7 @@ def test_read_only_settings_recovery_leaves_first_user_state_write_to_save(tmp_p
 
 def test_autosave_allows_unrelated_inputs_but_defers_overlapping_service_edits(tmp_path):
     from allfold.application.browser_services import BrowserServiceSnapshot
-    config, _, _, service = current_mapping_document(tmp_path, method="manual")
+    config, _, _, service = current_library(tmp_path, method="manual")
     app = create_app(config, electron_bridge=OfflineBridge())
     with TestClient(app, base_url='http://localhost') as client:
         opened = client.get('/api/ui/settings').json()
@@ -204,17 +222,17 @@ def test_autosave_allows_unrelated_inputs_but_defers_overlapping_service_edits(t
         owner = app.state.browser_task_lock.acquire('login', scopes={saved_scope.service_scope(service.id)})
         saved = client.post('/api/ui/settings/autosave', json=patch_body(opened, name='After edit')).json()
         assert saved['saved'] and saved['values']['name'] == 'After edit'
-        services = saved['values']['access_services']
+        services = saved['values']['library']['access_services']
         services[0]['access_url'] = 'https://changed.example/'
         pending = client.post('/api/ui/settings/autosave', json=patch_body(saved, access_services=services)).json()
         assert pending['outcome'] == 'TASK_ACTIVE' and not pending['saved']
         app.state.browser_task_lock.release(owner)
         saved = client.post('/api/ui/settings/autosave', json=patch_body(saved, access_services=services)).json()
-        assert saved['saved'] and saved['values']['access_services'][0]['access_url'] == 'https://changed.example/'
+        assert saved['saved'] and saved['values']['library']['access_services'][0]['access_url'] == 'https://changed.example/'
 
 
 def test_autosave_rejects_secrets_workspace_moves_and_service_removal(tmp_path):
-    config, _, _, service = current_mapping_document(tmp_path)
+    config, _, _, service = current_library(tmp_path)
     with TestClient(create_app(config, electron_bridge=OfflineBridge()), base_url='http://localhost') as client:
         opened = client.get('/api/ui/settings').json()
         for changes in ({'output_dir': 'other'}, {'openalex_key_action': 'clear'}, {'pubmed_key_action': 'clear'}, {'access_services': []}):
@@ -222,12 +240,12 @@ def test_autosave_rejects_secrets_workspace_moves_and_service_removal(tmp_path):
             assert not rejected['saved'] and rejected['outcome'] == 'INVALID_DRAFT'
         actual = client.get('/api/ui/settings').json()
         assert actual['values']['output_dir'] == 'workspace'
-        assert actual['values']['access_services'][0]['id'] == service.id
+        assert actual['values']['library']['access_services'][0]['id'] == service.id
 
 
 def test_explicit_save_preserves_unrelated_browser_work(tmp_path):
     from settings_api_helpers import form
-    config, _, _, _ = current_mapping_document(tmp_path)
+    config, _, _, _ = current_library(tmp_path)
     app = create_app(config, electron_bridge=OfflineBridge())
     with TestClient(app, base_url='http://localhost') as client:
         opened = client.get('/api/ui/settings').json()
@@ -249,7 +267,7 @@ def test_ordinary_run_allows_autosave_before_worker_settles(tmp_path, monkeypatc
         assert release.wait(5)
         return None
     monkeypatch.setattr(run_module, 'run_integrated', isolated_run)
-    config, _, _, _ = current_mapping_document(tmp_path)
+    config, _, _, _ = current_library(tmp_path)
     app = create_app(config, electron_bridge=OfflineBridge())
     with TestClient(app, base_url='http://localhost') as client:
         opened = client.get('/api/ui/settings').json()
@@ -275,7 +293,7 @@ def test_ordinary_save_allows_foreground_started_after_preflight(tmp_path, monke
     from settings_api_helpers import form
 
     isolate_proxy_environment(monkeypatch)
-    config, _, _, _ = current_mapping_document(tmp_path)
+    config, _, _, _ = current_library(tmp_path)
     config.write_text(config.read_text() + 'enabled_providers: [openalex]\n')
     preflight, resume_save, requesting, finish_request = (Event() for _ in range(4))
     drain = settings_guard.drain_settings_effects
@@ -352,7 +370,7 @@ def test_credentials_settle_without_canceling_unrelated_browser_work(tmp_path, r
             else:
                 result.set_result({'ok': True, 'configured': True, 'username': 'fixture', 'revision': 'new'})
             return result
-    config, _, _, _ = current_mapping_document(tmp_path)
+    config, _, _, _ = current_library(tmp_path)
     bridge = CredentialsBridge()
     app = create_app(config, electron_bridge=bridge)
     with TestClient(app, base_url='http://localhost') as client:
@@ -409,7 +427,7 @@ def test_access_save_waits_old_context_cleanup_without_holding_settings_lock(tmp
             done = Future()
             done.set_result({'outcome': 'Opened', 'target_page_id': 17})
             return done
-    config, _, _, service = current_mapping_document(tmp_path)
+    config, _, _, service = current_library(tmp_path)
     initial = load_user_state(config)
     manual = AccessService.create('Manual', 'https://publisher.example/', access_method='manual')
     compare_write_user_state(config, replace(initial.state, access_services=(*initial.state.access_services, manual)), initial.revision)
@@ -420,7 +438,7 @@ def test_access_save_waits_old_context_cleanup_without_holding_settings_lock(tmp
         app.state.login.join()
         old = BrowserServiceSnapshot.read(config)
         opened = client.get('/api/ui/settings').json()
-        rows = opened['values']['access_services']
+        rows = opened['values']['library']['access_services']
         rows[-1]['access_url'] = 'https://replacement.example/'
         with ThreadPoolExecutor(max_workers=1) as pool:
             saving = pool.submit(client.post, '/api/ui/settings/autosave',
@@ -470,7 +488,7 @@ def test_reload_accepts_external_service_edit_only_after_login_settles(tmp_path)
         def cancel_task(self, workflow_id, task_id):
             self.cancelled.set()
 
-    config, _, _, service = current_mapping_document(tmp_path, method='manual')
+    config, _, _, service = current_library(tmp_path, method='manual')
     bridge = Native()
     app = create_app(config, electron_bridge=bridge)
     with TestClient(app, base_url='http://localhost') as client:
@@ -481,7 +499,7 @@ def test_reload_accepts_external_service_edit_only_after_login_settles(tmp_path)
         current = read_user_state(config)
         replacement = service.model_copy(update={'access_url': 'https://replacement.example/'})
         compare_write_user_state(config, replace(current.state, access_services=(replacement,)), current.revision)
-        assert client.get('/api/ui/settings').json()['values']['access_services'][0]['access_url'] == replacement.access_url
+        assert client.get('/api/ui/settings').json()['values']['library']['access_services'][0]['access_url'] == replacement.access_url
         assert not bridge.cancelled.is_set()
 
         from settings_api_helpers import form
@@ -515,7 +533,7 @@ def test_invalid_external_configuration_and_stale_cas_preflight_do_not_revoke(tm
             result.set_result({'ok': False, 'error': 'cas_credentials_conflict'})
             return result
 
-    config, _, _, _ = current_mapping_document(tmp_path)
+    config, _, _, _ = current_library(tmp_path)
     contents = config.read_text()
     app = create_app(config, electron_bridge=StaleCredentials())
     host = app.state.workspace_tasks
@@ -550,7 +568,7 @@ def test_invalid_external_configuration_and_stale_cas_preflight_do_not_revoke(tm
 def test_institution_entry_settings_revoke_authentication_with_the_same_school(tmp_path, field, value):
     from allfold.persistence.paper_repository import InvalidPaperState
 
-    config, _, _, _ = current_mapping_document(tmp_path)
+    config, _, _, _ = current_library(tmp_path)
     config.write_text(config.read_text() + '\ninstitution:\n  name: Fixture University\n')
     app = create_app(config, electron_bridge=OfflineBridge())
     host = app.state.workspace_tasks
@@ -568,13 +586,13 @@ def test_institution_entry_settings_revoke_authentication_with_the_same_school(t
 def test_invalid_access_draft_and_external_workspace_target_do_not_revoke(tmp_path):
     from settings_api_helpers import form
 
-    config, _, _, service = current_mapping_document(tmp_path, method='manual')
+    config, _, _, service = current_library(tmp_path, method='manual')
     app = create_app(config, electron_bridge=OfflineBridge())
     host = app.state.workspace_tasks
     with TestClient(app, base_url='http://localhost') as client:
         opened = client.get('/api/ui/settings').json()
         captured = host.capture_inputs()
-        access = [dict(row, access_url='') for row in opened['values']['access_services']]
+        access = [dict(row, access_url='') for row in opened['values']['library']['access_services']]
         invalid = client.post('/api/ui/settings/autosave', json=patch_body(opened, access_services=access))
         assert invalid.json()['outcome'] == 'INVALID_DRAFT'
         captured.verify(service_ids=(service.id,))
@@ -595,7 +613,7 @@ def test_reload_rejects_service_and_key_from_different_reads(tmp_path, monkeypat
     from allfold.persistence.user_state import compare_write_user_state, read_user_state
     from settings_api_helpers import form
 
-    config, _, _, service = current_mapping_document(tmp_path, method='manual')
+    config, _, _, service = current_library(tmp_path, method='manual')
     app = create_app(config, electron_bridge=OfflineBridge())
     host = app.state.workspace_tasks
     with TestClient(app, base_url='http://localhost') as client:

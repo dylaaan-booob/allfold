@@ -1,4 +1,4 @@
-"""Values for the independent Paper library, without Markdown workflow state."""
+"""Values for the independent Paper database, without Markdown workflow state."""
 
 from __future__ import annotations
 

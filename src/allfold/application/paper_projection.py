@@ -1,7 +1,6 @@
 """Application-owned Paper response assembled from saved facts and exact task observations."""
 
 from dataclasses import asdict, dataclass
-from pathlib import Path
 from uuid import UUID
 
 from allfold.application.body_downloads import body_generations, body_qualification
@@ -14,8 +13,8 @@ from allfold.config import ConfigurationError, load_config
 from allfold.models import EvidenceDate
 from allfold.paper_dates import date_value
 from allfold.pdf_facts import stable_discovery_url
-from allfold.persistence.library_database import UnsafeLibraryPath
-from allfold.persistence.paper_repository import LibraryError, LibraryMissingError, PaperRepository, StaleWriteError
+from allfold.persistence.paper_database import UnsafePaperDatabase
+from allfold.persistence.paper_repository import PaperStorageError, PaperDatabaseMissing, PaperRepository, StaleWriteError
 from allfold.url_safety import normalize_public_http_url
 
 
@@ -153,9 +152,8 @@ def paper_payload(paper: WorkspacePaper, tasks: PaperTaskState, *, workspace_ope
 
 @dataclass(frozen=True)
 class WorkspaceView:
-    library: WorkspaceSnapshot
-    list_path: Path
-    groups: tuple[str, ...]
+    workspace: WorkspaceSnapshot
+    sources: tuple[tuple[str, str], ...]
     papers: dict[UUID, dict]
     observation: int
 
@@ -180,16 +178,18 @@ class PaperProjection:
         try:
             with PaperRepository.open(config.output_dir, read_only=True) as repository:
                 read = self._host.read_papers(accepted, epoch, repository)
-                workspace = workspace_snapshot(read.papers, journals=saved.journals, workspace_id=repository.workspace_id,
+                workspace = workspace_snapshot(read.papers, workspace_id=repository.workspace_id,
                                                revision=read.revision)
             items = self._project(workspace.papers, read, saved)
             observation = read.observation
-        except LibraryMissingError as error:
-            if self._host.has_observed_library(accepted, epoch):
-                raise UnsafeLibraryPath('Bound Workspace database is missing') from error
-            workspace, items = WorkspaceSnapshot((), journals=saved.journals), {}
+        except PaperDatabaseMissing as error:
+            if self._host.has_observed_database(accepted, epoch):
+                raise UnsafePaperDatabase('Bound Workspace database is missing') from error
+            workspace, items = WorkspaceSnapshot(()), {}
             observation = 0
-        return WorkspaceView(workspace, config.venue_whitelist, saved.groups, items, observation)
+        sources = tuple((journal.key, journal.name) for journal in
+                        sorted(saved.journals, key=lambda journal: (journal.name.casefold(), journal.key)))
+        return WorkspaceView(workspace, sources, items, observation)
 
     def single(self, paper_id, workspace_id, *, fields=False):
         accepted, epoch = self._capture_configuration()
@@ -207,7 +207,7 @@ class PaperProjection:
         try:
             repository = PaperRepository.open(accepted.config.output_dir, expected_workspace_id=workspace_id, read_only=True)
         except StaleWriteError as error:
-            raise UnsafeLibraryPath('Different Workspace identity') from error
+            raise UnsafePaperDatabase('Different Workspace identity') from error
         with repository:
             read = self._host.read_papers(accepted, epoch, repository, paper_ids=paper_ids)
         items = self._project((WorkspacePaper(paper) for paper in read.papers), read, accepted.browser)
@@ -224,7 +224,7 @@ class PaperProjection:
     def health(self):
         try:
             workspace = load_workspace(self._config().output_dir)
-        except (ConfigurationError, LibraryError, OSError) as error:
+        except (ConfigurationError, PaperStorageError, OSError) as error:
             return dict(health_workspace=None, health_config_error=str(error))
         return dict(health_workspace=dict(initialized=workspace.initialized, issues=workspace.issues),
                     health_config_error=None)

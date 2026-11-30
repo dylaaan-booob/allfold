@@ -1,4 +1,4 @@
-"""Read-only production projections of the single SQLite Paper library."""
+"""Read-only production projections of the single SQLite Paper database."""
 from __future__ import annotations
 
 from collections.abc import Sequence
@@ -9,8 +9,8 @@ from uuid import UUID
 
 from allfold.config import JournalConfig
 from allfold.models import ExternalIds
-from allfold.persistence.library_models import PaperRecord
-from allfold.persistence.paper_repository import LibraryMissingError, PaperRepository
+from allfold.persistence.paper_models import PaperRecord
+from allfold.persistence.paper_repository import PaperDatabaseMissing, PaperRepository
 
 
 class PaperStatus(str, Enum):
@@ -82,7 +82,6 @@ class WorkspaceIssue:
 class WorkspaceSnapshot:
     papers: tuple[WorkspacePaper, ...]
     issues: tuple[WorkspaceIssue, ...] = ()
-    journals: tuple[JournalConfig, ...] = ()
     workspace_id: UUID | None = None
     revision: int = 0
     initialized: bool = False
@@ -106,20 +105,20 @@ def paper_service_assignment(paper, journals):
     return None, 'ambiguous' if len(choices) > 1 else 'unassigned'
 
 
-def load_workspace(output_dir: Path, journals: Sequence[JournalConfig] = ()) -> WorkspaceSnapshot:
-    """An absent library is a read-only empty state; invalid libraries raise."""
+def load_workspace(output_dir: Path) -> WorkspaceSnapshot:
+    """An absent Paper database is a read-only empty state; invalid databases raise."""
     try:
         with PaperRepository.open(output_dir, read_only=True) as repository:
             revision, records = repository.snapshot()
-            return workspace_snapshot(records, journals=journals, workspace_id=repository.workspace_id, revision=revision)
-    except LibraryMissingError:
-        return WorkspaceSnapshot((), journals=tuple(journals))
+            return workspace_snapshot(records, workspace_id=repository.workspace_id, revision=revision)
+    except PaperDatabaseMissing:
+        return WorkspaceSnapshot(())
 
 
-def workspace_snapshot(records, *, journals, workspace_id, revision):
+def workspace_snapshot(records, *, workspace_id, revision):
     papers = [WorkspacePaper(record) for record in records]
     papers.sort(key=lambda paper: paper.title or paper.identity_label)
     papers.sort(key=lambda paper: paper.publication_date or '', reverse=True)
     papers.sort(key=lambda paper: paper.discovered_at.isoformat() if paper.discovered_at else '', reverse=True)
-    return WorkspaceSnapshot(tuple(papers), journals=tuple(journals), workspace_id=workspace_id,
+    return WorkspaceSnapshot(tuple(papers), workspace_id=workspace_id,
                              revision=revision, initialized=True)

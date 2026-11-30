@@ -12,7 +12,7 @@ from allfold.pdf_discovery import CandidateResult, CurrentResponse, PdfDiscovery
 from allfold.pdf_rules import PdfCandidate, PdfTarget, PdfRuleInputs
 from allfold.pdf_responses import access_limited, parse_current_response, reader_context
 from allfold.persistence.body_files import ManagedBodyFiles
-from allfold.persistence.paper_repository import PaperRecord, StaleWriteError, InvalidPaperState, LibraryError
+from allfold.persistence.paper_repository import PaperRecord, StaleWriteError, InvalidPaperState, PaperStorageError
 from allfold.providers.provider_http import Cancelled, ProviderBudgetExceeded
 
 
@@ -510,7 +510,7 @@ def _run(reservation, request, progress):
                 result = BodyResult('cancelled' if reservation.cancel_event.is_set() or registry.stopped else 'stale')
             except FileExistsError:
                 result = BodyResult('local_failure', candidate_result=CandidateResult('local_failure', diagnostic='path-conflict'))
-            except LibraryError:
+            except PaperStorageError:
                 if result.status != 'completed':
                     result = BodyResult('local_failure', candidate_result=CandidateResult('local_failure', diagnostic='storage-error'))
             except Exception:
@@ -528,7 +528,7 @@ def _run(reservation, request, progress):
                                 files.cleanup(reservation.output)
                             repository.record_download_output(reservation.download_token, None)
                             reservation.output = None
-                        except (OSError, ValueError, LibraryError) as error:
+                        except (OSError, ValueError, PaperStorageError) as error:
                             registry._fault(reservation, 'body-file-cleanup', error)
                             cleanup_reason = 'output-cleanup'
                             result = BodyResult('local_failure', candidate_result=CandidateResult('local_failure', diagnostic=cleanup_reason))

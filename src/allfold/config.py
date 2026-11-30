@@ -1,4 +1,4 @@
-"""Project configuration and journal whitelist loading."""
+"""Project configuration, Library entities and Research Scope exchange."""
 
 from __future__ import annotations
 
@@ -30,6 +30,10 @@ NonEmptyStr = Annotated[str, StringConstraints(strip_whitespace=True, min_length
 _ISSN_PATTERN = re.compile(r"^[0-9]{4}-[0-9]{3}[0-9X]$")
 _HEADING_PATTERN = re.compile(r"^##\s+")
 _SEPARATOR_PATTERN = re.compile(r"^:?-{3,}:?$")
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+BUNDLED_JOURNAL_REGISTRY = PROJECT_ROOT / "resources" / "journal-registry.sqlite"
+DEFAULT_COVER_ASSETS_DIR = Path("journal-assets")
 
 
 class ConfigurationError(ValueError):
@@ -251,7 +255,8 @@ class _Settings(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     name: NonEmptyStr | None = None
-    venue_whitelist: Path | None = None
+    journal_registry: Path | None = None
+    cover_assets_dir: Path = DEFAULT_COVER_ASSETS_DIR
     keyword_expression: NonEmptyStr
     output_dir: Path | None = None
     from_month: str
@@ -299,7 +304,8 @@ class _Settings(BaseModel):
 
     @field_validator(
         "name",
-        "venue_whitelist",
+        "journal_registry",
+        "cover_assets_dir",
         "keyword_expression",
         "output_dir",
         "from_month",
@@ -313,6 +319,13 @@ class _Settings(BaseModel):
             raise ValueError("must not be null")
         return value
 
+    @field_validator("journal_registry", "cover_assets_dir")
+    @classmethod
+    def valid_resource_path(cls, value: Path | None) -> Path | None:
+        if value is not None and (not value.name or '..' in value.parts):
+            raise ValueError("must name a resource without parent traversal")
+        return value
+
     @field_validator("log_level", mode="before")
     @classmethod
     def normalize_log_level(cls, value: Any) -> Any:
@@ -322,7 +335,8 @@ class _Settings(BaseModel):
 @dataclass(frozen=True)
 class LoadedConfig:
     name: str
-    venue_whitelist: Path
+    journal_registry: Path
+    cover_assets_dir: Path
     keyword_expression: str
     keyword_ast: KeywordExpression
     output_dir: Path
@@ -343,7 +357,8 @@ class MonitorDefinition:
     """Validated monitor fields before config-relative paths are resolved."""
 
     name: str
-    venue_whitelist: Path
+    journal_registry: Path | None
+    cover_assets_dir: Path
     keyword_expression: str
     keyword_ast: KeywordExpression
     output_dir: Path
@@ -447,7 +462,7 @@ def validate_journal_configs(
     return tuple(normalized)
 
 
-def journal_whitelist_table(
+def research_scope_journal_table(
     contents: str,
     *,
     path: Path,
@@ -493,9 +508,9 @@ def journal_whitelist_table(
     return columns, tuple(section[2:])
 
 
-def parse_journal_whitelist_text(contents: str, *, path: Path) -> tuple[JournalConfig, ...]:
+def parse_research_scope_journal_text(contents: str, *, path: Path) -> tuple[JournalConfig, ...]:
     """Read the direct Journal → Access Service configuration."""
-    columns, rows = journal_whitelist_table(contents, path=path)
+    columns, rows = research_scope_journal_table(contents, path=path)
     journals, numbers = [], []
     for number, row in rows:
         name, issn, eissn, service, group, labels = parse_journal_table_cells(row, path, number, columns)
@@ -509,13 +524,13 @@ def parse_journal_whitelist_text(contents: str, *, path: Path) -> tuple[JournalC
     return validate_journal_configs(journals, path=path, line_numbers=numbers)
 
 
-def parse_journal_whitelist(path: Path) -> tuple[JournalConfig, ...]:
+def parse_research_scope_journals(path: Path) -> tuple[JournalConfig, ...]:
     path = path.resolve()
-    return parse_journal_whitelist_text(_read_text(path), path=path)
+    return parse_research_scope_journal_text(_read_text(path), path=path)
 
 
-def validate_journal_storage(journals: Sequence[JournalConfig]) -> None:
-    """Validate constraints of the current Markdown table storage adapter."""
+def validate_exchange_journals(journals: Sequence[JournalConfig]) -> None:
+    """Validate Journal fields used in the Research Scope exchange format."""
 
     for journal in journals:
         try:
@@ -547,7 +562,7 @@ def _markdown_cell_safe(value: str) -> bool:
     )
 
 
-def render_journal_whitelist_text(
+def render_research_scope_journals(
     existing_contents: str | None,
     journals: Sequence[JournalConfig],
     *,
@@ -556,7 +571,7 @@ def render_journal_whitelist_text(
     """Render only the current Journals section while preserving other content."""
 
     normalized = validate_journal_configs(journals)
-    validate_journal_storage(normalized)
+    validate_exchange_journals(normalized)
     lines = (existing_contents or "").splitlines(keepends=True)
     headings = [
         index
@@ -582,7 +597,7 @@ def render_journal_whitelist_text(
         rows.append(f"| {journal.name} | {journal.issn or ''} | {journal.eissn or ''} | {journal.access_service_id or ''} | {journal.group or ''} | {'; '.join(journal.labels)} |")
     section = "\n".join(rows) + "\n\n"
     if existing_contents is None:
-        return "# List\n\n" + section
+        return "# Allfold Research Scope\n\n" + section
 
     if not headings:
         prefix = existing_contents
@@ -610,6 +625,14 @@ def resolve_config_path(config_path: Path, value: Path | None, default_name: str
     if not candidate.is_absolute():
         candidate = config_path.parent / candidate
     return candidate.resolve()
+
+
+def library_resource_paths(config_path: Path, journal_registry: Path | None,
+                           cover_assets_dir: Path) -> tuple[Path, Path]:
+    """Resolve configuration-relative resources without following links."""
+    registry = (config_path.parent / journal_registry).absolute() if journal_registry else BUNDLED_JOURNAL_REGISTRY
+    covers = (config_path.parent / cover_assets_dir).absolute()
+    return registry, covers
 
 
 def parse_monitor_definition(path: Path, raw: Any) -> MonitorDefinition:
@@ -660,11 +683,8 @@ def parse_monitor_definition(path: Path, raw: Any) -> MonitorDefinition:
 
     return MonitorDefinition(
         name=settings.name if settings.name is not None else path.stem,
-        venue_whitelist=(
-            settings.venue_whitelist
-            if settings.venue_whitelist is not None
-            else Path("list.md")
-        ),
+        journal_registry=settings.journal_registry,
+        cover_assets_dir=settings.cover_assets_dir,
         keyword_expression=settings.keyword_expression,
         keyword_ast=keyword_ast,
         output_dir=(
@@ -690,13 +710,15 @@ def build_loaded_config(
 
     path = path.resolve()
     normalized_journals = validate_journal_configs(journals)
+    registry, covers = library_resource_paths(path, definition.journal_registry, definition.cover_assets_dir)
+    if path.is_relative_to(PROJECT_ROOT):
+        for field, resource in (("journal_registry", registry), ("cover_assets_dir", covers)):
+            if not resource.resolve().is_relative_to(PROJECT_ROOT):
+                raise ConfigurationError(f"{field} must stay inside the project", field=field, path=path)
     return LoadedConfig(
         name=definition.name,
-        venue_whitelist=resolve_config_path(
-            path,
-            definition.venue_whitelist,
-            "list.md",
-        ),
+        journal_registry=registry,
+        cover_assets_dir=covers,
         keyword_expression=definition.keyword_expression,
         keyword_ast=definition.keyword_ast,
         output_dir=resolve_config_path(path, definition.output_dir, "workspace"),
@@ -756,22 +778,10 @@ def load_config(path: Path, *, contents: str | None = None, read_only: bool = Fa
         ) from error
 
     definition = parse_monitor_definition(path, raw)
-    # Retain the lexical source until migration has rejected symlinks.
-    whitelist = definition.venue_whitelist
-    if not whitelist.is_absolute():
-        whitelist = path.parent / whitelist
-    try:
-        # Normal Runs read only the local authoritative state, without Resolver/network work.
-        from allfold.persistence.user_state import load_user_state, read_user_state
-        snapshot = read_user_state(path) if read_only else load_user_state(path, whitelist)
-        journals = snapshot.state.journals
-    except ConfigurationError as error:
-        raise ConfigurationError(
-            f"{path}: field 'venue_whitelist': {error}",
-            field="venue_whitelist",
-            path=path,
-        ) from error
-    return replace(build_loaded_config(path, definition, journals), user_state_revision=snapshot.revision.digest)
+    config = build_loaded_config(path, definition, ())
+    from allfold.persistence.user_state import load_user_state
+    snapshot = load_user_state(path, read_only=read_only)
+    return replace(config, journals=snapshot.state.journals, user_state_revision=snapshot.revision.digest)
 
 
 def validate_access_services(services: Sequence[AccessService]) -> tuple[AccessService, ...]:
@@ -853,7 +863,7 @@ def parse_access_services_text(contents: str, *, path: Path) -> tuple[AccessServ
 
 
 @dataclass(frozen=True)
-class SettingsList:
+class LibraryState:
     journals: tuple[JournalConfig, ...]
     groups: tuple[str, ...]
     custom_labels: tuple[str, ...]
@@ -896,32 +906,32 @@ def validate_entity_mapping(journals: Sequence[JournalConfig], groups: Sequence[
                 raise ConfigurationError(f"Journal {journal.name}: unknown Custom Label {label!r}", field="custom_labels")
 
 
-def parse_settings_list_text(contents: str, *, path: Path) -> SettingsList:
+def parse_research_scope_text(contents: str, *, path: Path) -> LibraryState:
     if any(line.strip() == "## Publishers" for line in contents.splitlines()):
         raise ConfigurationError("Publishers configuration is no longer supported", path=path)
-    journals = parse_journal_whitelist_text(contents, path=path)
+    journals = parse_research_scope_journal_text(contents, path=path)
     services = parse_access_services_text(contents, path=path)
     groups = parse_entity_registry(contents, path=path)
     labels = parse_entity_registry(contents, path=path, labels=True)
-    validate_journal_storage(journals)
+    validate_exchange_journals(journals)
     validate_access_mapping(journals, services)
     validate_entity_mapping(journals, groups, labels)
-    return SettingsList(journals, groups, labels, services)
+    return LibraryState(journals, groups, labels, services)
 
 
-def render_settings_list_text(existing_contents: str | None, journals: Sequence[JournalConfig],
+def render_research_scope(existing_contents: str | None, journals: Sequence[JournalConfig],
                               *, path: Path, groups: Sequence[str], custom_labels: Sequence[str],
                               access_services: Sequence[AccessService]) -> str:
     """Render changed managed tables; preserve unchanged tables and all other text."""
     journals = validate_journal_configs(journals)
-    validate_journal_storage(journals)
+    validate_exchange_journals(journals)
     services = validate_access_services(access_services)
     validate_access_mapping(journals, services)
     validate_entity_mapping(journals, groups, custom_labels)
-    target = existing_contents if existing_contents is not None else "# List\n\n"
+    target = existing_contents if existing_contents is not None else "# Allfold Research Scope\n\n"
     sections = (
-        ("Journals", journals, parse_journal_whitelist_text,
-         render_journal_whitelist_text(None, journals, path=path).split("# List\n\n", 1)[1]),
+        ("Journals", journals, parse_research_scope_journal_text,
+         render_research_scope_journals(None, journals, path=path).split("# Allfold Research Scope\n\n", 1)[1]),
         ("Groups", tuple(groups), lambda text, **kw: parse_entity_registry(text, **kw),
          "## Groups\n\n| Group |\n| --- |\n" + "".join(f"| {name} |\n" for name in groups) + "\n"),
         ("Custom Labels", tuple(custom_labels), lambda text, **kw: parse_entity_registry(text, labels=True, **kw),

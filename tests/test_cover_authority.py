@@ -10,7 +10,7 @@ from allfold.application.coordinators.journal_covers import JournalCoverSearch
 from allfold.application.journal_covers import CoverConflict, cover_details, upload_cover
 from allfold.persistence.user_state import load_user_state, compare_write_user_state
 from electron_test_helpers import PendingBridge
-from safety_config_helpers import current_mapping_document
+from safety_config_helpers import current_library
 
 
 def image_data(color='red'):
@@ -21,8 +21,9 @@ def image_data(color='red'):
 
 @pytest.mark.parametrize('change', ['unrelated', 'display', 'journal', 'asset'])
 def test_cover_result_survives_unrelated_edits_but_cannot_replace_changed_target(tmp_path, change):
-    config, path, journal, _ = current_mapping_document(tmp_path)
-    state = load_user_state(config, path)
+    config, _, journal, _ = current_library(tmp_path)
+    path = tmp_path / "journal-assets"
+    state = load_user_state(config)
     bridge, lock = PendingBridge(), BrowserTaskLock()
     saved_images = []
     search = JournalCoverSearch(bridge, lock, on_cover_change=saved_images.append)
@@ -50,7 +51,8 @@ def test_cover_result_survives_unrelated_edits_but_cannot_replace_changed_target
 
 
 def test_upload_and_crop_notify_after_the_saved_cover_changes(tmp_path):
-    config, path, journal, _ = current_mapping_document(tmp_path)
+    config, _, journal, _ = current_library(tmp_path)
+    path = tmp_path / "journal-assets"
     covers = None
     writing, saved = [], []
 
@@ -82,17 +84,17 @@ def test_cover_http_resources_share_the_accepted_asset_root(tmp_path):
     from allfold.web.app import create_app
     from electron_test_helpers import OfflineBridge
 
-    config, path, journal, _ = current_mapping_document(tmp_path)
-    other_list = tmp_path / 'other' / path.name
-    other_list.parent.mkdir()
-    other_list.write_bytes(path.read_bytes())
+    config, _, journal, _ = current_library(tmp_path)
+    path = tmp_path / "journal-assets"
+    other_assets = tmp_path / 'other' / path.name
+    other_assets.parent.mkdir()
     upload_cover(path, journal.key, image_data('red'), config_path=config)
-    upload_cover(other_list, journal.key, image_data('blue'), config_path=config)
+    upload_cover(other_assets, journal.key, image_data('blue'), config_path=config)
     with TestClient(create_app(config, electron_bridge=OfflineBridge()), base_url='http://localhost') as client:
-        config.write_text(config.read_text().replace(f'venue_whitelist: {path.name}',
-                                                     f'venue_whitelist: other/{path.name}'))
-        assert 'venue_whitelist: other/' in config.read_text()
-        route = f'/settings/covers/{journal.key}'
+        config.write_text(config.read_text().replace(f'cover_assets_dir: {path.name}',
+                                                     f'cover_assets_dir: other/{path.name}'))
+        assert 'cover_assets_dir: other/' in config.read_text()
+        route = f'/api/ui/library/covers/{journal.key}'
         original = client.get(route + '/detail').json()['cover']
         assert original == cover_details(path, journal.key)
         image = client.get(route + '/image')
@@ -103,14 +105,15 @@ def test_cover_http_resources_share_the_accepted_asset_root(tmp_path):
         assert client.post(route + '/upload', data={'csrf_token': token},
                            files={'file': ('synthetic.png', image_data('green'), 'image/png')}).json()['ok']
         assert client.get(route + '/detail').json()['cover'] == cover_details(path, journal.key)
-        assert cover_details(other_list, journal.key)['sha256'] != cover_details(path, journal.key)['sha256']
+        assert cover_details(other_assets, journal.key)['sha256'] != cover_details(path, journal.key)['sha256']
 
 
 def test_cover_reports_durability_failure_and_notifies_the_visible_replacement(tmp_path, monkeypatch):
     import os
     import stat
 
-    config, path, journal, _ = current_mapping_document(tmp_path)
+    config, _, journal, _ = current_library(tmp_path)
+    path = tmp_path / "journal-assets"
     upload_cover(path, journal.key, image_data(), config_path=config)
     uploaded = cover_details(path, journal.key)
     saved = []
@@ -131,7 +134,8 @@ def test_cover_reports_durability_failure_and_notifies_the_visible_replacement(t
 
 
 def test_cancel_cover_uses_its_captured_identity_and_retains_admission_until_native_settles(tmp_path):
-    config, path, journal, _ = current_mapping_document(tmp_path)
+    config, _, journal, _ = current_library(tmp_path)
+    path = tmp_path / "journal-assets"
     bridge, lock = PendingBridge(), BrowserTaskLock()
     search = JournalCoverSearch(bridge, lock)
     current = search.start(path, (journal,), journal.key, config_path=config)
@@ -159,7 +163,8 @@ def test_cancel_cover_uses_its_captured_identity_and_retains_admission_until_nat
 
 
 def test_cover_terminal_without_resource_confirmation_keeps_its_owner(tmp_path):
-    config, path, journal, _ = current_mapping_document(tmp_path)
+    config, _, journal, _ = current_library(tmp_path)
+    path = tmp_path / "journal-assets"
     bridge, lock = PendingBridge(), BrowserTaskLock()
     search = JournalCoverSearch(bridge, lock)
     search.start(path, (journal,), journal.key, config_path=config)
@@ -175,7 +180,8 @@ def test_cover_terminal_without_resource_confirmation_keeps_its_owner(tmp_path):
 
 @pytest.mark.parametrize('during_search', ['missing', 'restored', 'replaced', 'symlink'])
 def test_cover_search_repairs_a_missing_saved_image_only_while_it_remains_missing(tmp_path, during_search):
-    config, path, journal, _ = current_mapping_document(tmp_path)
+    config, _, journal, _ = current_library(tmp_path)
+    path = tmp_path / "journal-assets"
     upload_cover(path, journal.key, image_data('blue'), config_path=config)
     asset, = (tmp_path / 'journal-assets' / 'covers').iterdir()
     original = asset.read_bytes()
@@ -208,3 +214,31 @@ def test_cover_search_repairs_a_missing_saved_image_only_while_it_remains_missin
             assert asset.read_bytes() == image_data('green')
         else:
             assert asset.is_symlink() and other.read_bytes() == original
+
+
+def test_late_cover_search_cannot_write_after_reloading_the_asset_location(tmp_path):
+    from fastapi.testclient import TestClient
+    from allfold.web.app import create_app
+    from settings_api_helpers import form
+
+    config, _, journal, _ = current_library(tmp_path)
+    original = tmp_path / 'journal-assets'
+    replacement = tmp_path / 'new-assets'
+    bridge = PendingBridge()
+    app = create_app(config, electron_bridge=bridge)
+    with TestClient(app, base_url='http://localhost') as client:
+        opened = client.get('/api/ui/settings?accepted=true').json()
+        search = '/api/ui/library/covers/search'
+        started = client.post(search, data={'csrf_token': opened['csrf_token'], 'journal_key': journal.key})
+        assert started.status_code == 200 and bridge.dispatched.wait(2)
+        try:
+            config.write_text(config.read_text().replace('cover_assets_dir: journal-assets', 'cover_assets_dir: new-assets'))
+            saved = client.post('/settings/reload', data=form(opened) | {'reload_step': 'confirm', 'reload_word': 'RELOAD'})
+            assert saved.json()['saved']
+        finally:
+            bridge.future.set_result({'source_url': 'https://publisher.example/cover.png',
+                                      'image_base64': base64.b64encode(image_data()).decode()})
+            app.state.journal_cover_search.join()
+        state = client.get(search).json()
+        assert state['phase'] == 'Cancelled' and state['resources_released']
+        assert not original.exists() and not replacement.exists()
