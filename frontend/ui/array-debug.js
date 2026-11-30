@@ -87,7 +87,7 @@ window.createArrayDebug=stage=>{
     measurementElements() {
       if(view==='none')return null;
       const journal=view==='journal';
-      return {root:stage,stage,canvas:$('array'),content:journal?inspection:collection.hidden?$('array-empty'):collection,
+      return {stage,canvas:$('array'),widgetContainer:journal?inspection:collection,
         widgets:journal?inspectionWidgets:browseWidgets};
     },
     layout,

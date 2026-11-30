@@ -13,7 +13,6 @@
 #run-description{font-size:var(--text-caption);color:var(--text-muted);margin:0;line-height:1.5}
 #run-inputs{font-size:var(--text-caption);max-width:min(65vw,48rem);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #run-wash{background:var(--bg);pointer-events:none}
-@media(max-height:800px){.run-stage-layer{padding:40px 48px}.run-status-area{left:48px;bottom:42px}}
 html[data-reduced-motion=true] .run-intro{transition:none}
 
 .run-controls{position:absolute;left:0;bottom:calc(100% + 12px);display:flex;gap:8px;max-width:100%}

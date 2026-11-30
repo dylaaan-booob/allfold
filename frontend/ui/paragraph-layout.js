@@ -6,7 +6,7 @@
     let source = null, segments = null, fontKey = null, width = -1;
     let records = [], frame = 0, fontsChanged = false, destroyed = false;
 
-    let suspended = false, readingState = null;
+    let suspended = false, readingState = null, stablePosition;
 
     // Every rendered text node is an unchanged source slice. Visual line breaks
     // are block boundaries, while original spaces/newlines remain text nodes.
@@ -92,9 +92,9 @@
       scrollRoot.scrollTop += top - saved.top;
     }
 
-    function rememberReadingState() {
+    function rememberReadingState(position) {
       if (!readingState && source !== null && root.getClientRects().length) {
-        readingState = {selection:rememberSelection(), position:rememberPosition()};
+        readingState = {selection:rememberSelection(), position:position === undefined ? rememberPosition() : position};
       }
     }
 
@@ -217,9 +217,11 @@
       if (!force && width === nextWidth && fontKey === nextFont) {
         restoreReadingState(readingState);
         readingState = null;
+        stablePosition = rememberPosition();
         return;
       }
-      rememberReadingState();
+      // CSS can rewrap native text before the ResizeObserver delivers the new width.
+      rememberReadingState(nextWidth === width ? undefined : stablePosition);
       width = nextWidth;
       const narrow = width < 20 * parseFloat(style.fontSize);
       try {
@@ -235,6 +237,7 @@
       fontKey = nextFont;
       restoreReadingState(readingState);
       readingState = null;
+      stablePosition = rememberPosition();
       onLayout();
     }
 
@@ -286,6 +289,7 @@
       fontsChanged = false;
       if (source !== null) root.textContent = source;
       readingState = null;
+      stablePosition = undefined;
       source = segments = fontKey = null;
       width = -1;
       records = [];
@@ -294,6 +298,12 @@
 
     const observer = new ResizeObserver(() => schedule());
     observer.observe(root);
+    // Status and date rows can move the Abstract without resizing it.
+    for (let preceding = root.previousElementSibling; preceding; preceding = preceding.previousElementSibling) {
+      observer.observe(preceding, {box:'border-box'});
+    }
+    const onScroll = () => schedule();
+    scrollRoot.addEventListener('scroll', onScroll, {passive:true});
     const fontLoaded = () => schedule(true);
     document.fonts?.addEventListener('loadingdone', fontLoaded);
     const beforeAppearance = window.allfoldAppearance.subscribeBefore(change => {
@@ -330,6 +340,7 @@
         clear();
         destroyed = true;
         observer.disconnect();
+        scrollRoot.removeEventListener('scroll', onScroll);
         beforeAppearance();
         afterAppearance();
         document.fonts?.removeEventListener('loadingdone', fontLoaded);

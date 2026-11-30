@@ -7,8 +7,15 @@ window.visualDebug=(()=>{
   const snapshotKey='allfold.developer-snapshot',snapshotVersion=2;
   const schemaVersion=2,maxExchangeBytes=64*1024;
   const layoutKey='allfold.workbench-layout';
-  const sidebarId='workbench.sidebarPreferredWidth',liftId='array.liftEndMs',totalId='array.totalDurationMs';
-  const workbenchLabels={railWidth:'Rail preferred width',flyoutPreferredWidth:'Flyout preferred width',sidebarPreferredWidth:'Sidebar preferred width'};
+  const widthNames=Object.values(layout.sidebarWidths);
+  const liftId='array.liftEndMs',totalId='array.totalDurationMs';
+  const workbenchLabels={railWidth:'Rail preferred width',flyoutPreferredWidth:'Left Sidebar preferred width',sidebarPreferredWidth:'Right Sidebar preferred width',sidebarMode:'Sidebar mode'};
+  const workbenchParameter=([name,defaultValue])=>{
+    const parameter={id:'workbench.'+name,name,label:workbenchLabels[name],defaultValue};
+    if(name==='sidebarMode')return Object.freeze({...parameter,type:'enum',options:layout.modes});
+    const [min,max]=layout.limits[name];
+    return Object.freeze({...parameter,type:'number',unit:'px',min,max,step:1});
+  };
   const number=(name,label,defaultValue,unit,min,max)=>Object.freeze({
     id:'array.'+name,name,label,defaultValue,type:'number',unit,min,max,step:1,
   });
@@ -20,10 +27,7 @@ window.visualDebug=(()=>{
   });
   const group=(label,parameters)=>Object.freeze({label,parameters:Object.freeze(parameters)});
   const groups=Object.freeze({
-    workbench:group('Workbench Layout',Object.entries(layout.defaults).map(([name,defaultValue])=>Object.freeze({
-      id:'workbench.'+name,name,label:workbenchLabels[name],defaultValue,type:'number',unit:'px',
-      min:layout.limits[name][0],max:layout.limits[name][1],step:1,
-    }))),
+    workbench:group('Workbench Layout',Object.entries(layout.defaults).map(workbenchParameter)),
     appearance:group('Appearance',appearance.selections),
     appearanceColors:group('Palette colors',appearance.colorParameters),
     array:group('ARRAY',[
@@ -42,7 +46,8 @@ window.visualDebug=(()=>{
   const definitions=new Map(parameters.map(parameter=>[parameter.id,parameter]));
   const subscribers={workbench:new Set(),array:new Set(),status:new Set()};
   let importPreviews=new WeakMap();
-  let enabled=false,sidebarPreference,working={},saved={},effective;
+  let enabled=false,working={},saved={},effective;
+  const widthPreferences={},savedWidths={},widthSaveErrors=new Set();
   let snapshotError='',preferenceError='';
   const historyLimit=100,undoStack=[],redoStack=[];
   let revision=0,pending=null,continuousOwners=new WeakSet();
@@ -160,7 +165,7 @@ window.visualDebug=(()=>{
   function resolve() {
     const workbench={},array={positions:{}},overrides=enabled?working:{};
     for(const {id,name,type,defaultValue} of layoutParameters){
-      const inherited=id===sidebarId?(sidebarPreference??defaultValue):defaultValue;
+      const inherited=id.startsWith('workbench.')?(widthPreferences[name]??defaultValue):defaultValue;
       const value=Object.hasOwn(overrides,id)?overrides[id]:inherited;
       if(id.startsWith('workbench.'))workbench[name]=value;
       else if(type==='position')array.positions[name]=value;
@@ -180,7 +185,7 @@ window.visualDebug=(()=>{
       dirty:changedIds(working,saved).length>0,
       canUndo:undoStack.length>0 || Boolean(pendingChange),
       canRedo:redoStack.length>0 && !pendingChange,
-      error:[snapshotError,preferenceError].filter(Boolean).join(' · '),
+      error:[snapshotError,preferenceError,widthSaveErrors.size?'Sidebar 偏好保存失败':''].filter(Boolean).join(' · '),
     };
   }
   function publishStatus() {
@@ -215,9 +220,12 @@ window.visualDebug=(()=>{
   }
   function load() {
     try{enabled=localStorage.getItem(developerModeKey)==='true';}catch{}
-    const sidebar=readRecord(layoutKey);
-    sidebarPreference=layout.validateTarget('sidebarPreferredWidth',sidebar.value?.sidebarPreferredWidth);
-    if(sidebar.unavailable)preferenceError='无法读取 Sidebar 偏好';
+    const widths=readRecord(layoutKey);
+    for(const name of widthNames){
+      const value=layout.validateTarget(name,widths.value?.[name]);
+      if(value!==undefined)widthPreferences[name]=savedWidths[name]=value;
+    }
+    if(widths.unavailable)preferenceError='无法读取 Sidebar 偏好';
     const snapshot=readRecord(snapshotKey);
     if(snapshot.unavailable){snapshotError='无法读取开发快照';return;}
     if(!snapshot.present)return;
@@ -313,22 +321,30 @@ window.visualDebug=(()=>{
     publish(touched,'input');
     return true;
   }
-  function setSidebarPreference(value,phase='finish') {
-    const preferred=validate(definitions.get(sidebarId),value);
-    if(enabled || preferred===undefined)return false;
-    sidebarPreference=preferred;
-    if(phase==='finish'){
-      try{
-        localStorage.setItem(layoutKey,JSON.stringify({sidebarPreferredWidth:preferred}));
-        preferenceError='';
-      }catch{preferenceError='Sidebar 偏好保存失败';}
-    }
-    publish([sidebarId],phase);
+  function persistSidebarWidth(name) {
+    if(!Object.hasOwn(widthPreferences,name))return;
+    const value=widthPreferences[name];
+    try{
+      localStorage.setItem(layoutKey,JSON.stringify({...savedWidths,[name]:value}));
+      savedWidths[name]=value;
+      preferenceError='';widthSaveErrors.delete(name);
+    }catch{widthSaveErrors.add(name);}
+  }
+  function finishSidebarPreference(name) {
+    persistSidebarWidth(name);publishStatus();
+  }
+  function setSidebarPreference(name,value,phase='finish') {
+    if(enabled || !widthNames.includes(name))return false;
+    const preferred=layout.validateTarget(name,value);
+    if(preferred===undefined)return false;
+    widthPreferences[name]=preferred;
+    if(phase==='finish')persistSidebarWidth(name);
+    publish(['workbench.'+name],phase);
     return true;
   }
   return Object.freeze({
     maxExchangeBytes,exportParameters,previewImport,applyImport,
-    developerModeKey,groups,status,update,setSidebarPreference,begin,finish,
+    developerModeKey,groups,status,update,setSidebarPreference,finishSidebarPreference,begin,finish,
     undo:()=>moveHistory(undoStack,redoStack),
     redo:()=>moveHistory(redoStack,undoStack),
     get revision(){return revision;},

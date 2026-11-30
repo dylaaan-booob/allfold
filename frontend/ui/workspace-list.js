@@ -3,11 +3,23 @@ const $=id=>document.getElementById(id),reader=window.workspaceReader;
 const statuses=['candidates','downloaded','trash'];
 const emptyMessages={candidates:'当前没有待审阅文献。可选择 Run 检索新文献。',downloaded:'尚无已关联正文的文献。',trash:'回收区为空。'};
 const index=$('list-index'),filterInput=$('list-source-filter'),indexToggle=$('list-index-toggle');
-const layoutHost=window.allfoldLayout.create({root:$('list-view'),workspace:'workspace',minContentWidth:window.allfoldLayoutModel.minOperationalSize.list});
 let link=window.allfoldUIInitialLink;
 let status='candidates',filter='',filterName='',selected=null,missingPaper=false,ids=[];
 let sourceOptions;
-const indexRows=new Map();
+const indexRows=new Map(),indexPositions=new Map();
+let indexResult,restorePending=false;
+function rememberIndex(){
+  if(indexResult!==undefined && index.clientHeight)indexPositions.set(indexResult,index.scrollTop);
+}
+function restoreIndex(){
+  if(!restorePending || !index.clientHeight)return;
+  index.scrollTop=indexPositions.get(indexResult) ?? 0;
+  restorePending=false;
+}
+window.allfoldLayout.create({root:$('list-view'),onPanelToggle(side,open){
+  if(side!=='left')return;
+  if(open)restoreIndex();else rememberIndex();
+}});
 const shown=()=>window.workspaceNavigation.current()==='workspace';
 const busy=()=>!reader.ready() || reader.busy() || $('run-view').open;
 
@@ -85,10 +97,11 @@ function renderSelection({reveal=false}={}) {
   const reading=Boolean(selected);
   syncIndexSelection();
   for(const id of ['list-reader','list-reading-tools','paper-metadata-details'])$(id).hidden=!reading;
+  $('list-info-empty').hidden=reading;
   $('list-empty-state').hidden=$('list-empty').hidden=reading || !reader.ready();
   if(reading){
     reader.renderReader(selected,ids);
-    if(reveal && shown() && !$('list-flyout').hidden)indexRows.get(selected)?.scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'});
+    if(reveal && shown() && !$('list-index-sidebar').hidden)indexRows.get(selected)?.scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'});
   }else{
     reader.closeReader();
     const text=missingPaper?'该 Paper 不在当前 Workspace 中。':ids.length?'从 Index 选择 Paper。':filter?'当前来源没有 Paper。':emptyMessages[status];
@@ -97,33 +110,34 @@ function renderSelection({reveal=false}={}) {
   $('list-clear-source').hidden=reading || missingPaper || Boolean(ids.length) || !filter;
 }
 function renderIndex({preserveViewport=false,reordered}={}) {
+  const result=JSON.stringify([status,filter]);
+  if(result!==indexResult){
+    rememberIndex();indexResult=result;restorePending=true;
+  }
   ids=reader.ids(status,filter);
   if(!ids.includes(selected))selected=null;
-  patchFilter();patchIndex({preserveViewport,reordered});
+  patchFilter();patchIndex({preserveViewport,reordered});restoreIndex();
   $('list-view').dataset.status=status;
   index.setAttribute('aria-label',`${$('list-'+status).getAttribute('aria-label') || status} Papers`);
-  indexToggle.dataset.flyout=`${allfoldUI.workspaceEpoch}:${status}:${filter}`;
   if(shown())$('mode-label').textContent=`LIST / ${status.toUpperCase()}`;
   renderSelection();refreshActions();
 }
-function selectPaper(id,{closeFlyout=true}={}) {
+function selectPaper(id) {
   if(busy() || !ids.includes(id))return false;
   selected=id;missingPaper=false;
   renderSelection({reveal:true});
-  if(closeFlyout)layoutHost.closeFlyout();
   return true;
 }
 function moveSelection(delta,{focusIndex=false}={}) {
   if(!shown() || busy() || !ids.length)return false;
   const current=ids.indexOf(selected);
   const next=current<0?(delta<0?ids.length-1:0):(current+delta+ids.length)%ids.length;
-  if(!selectPaper(ids[next],{closeFlyout:false}))return false;
-  if(focusIndex && !$('list-flyout').hidden)indexRows.get(selected).focus({preventScroll:true});
+  if(!selectPaper(ids[next]))return false;
+  if(focusIndex && !$('list-index-sidebar').hidden)indexRows.get(selected).focus({preventScroll:true});
   return true;
 }
 function changeResult(nextStatus,nextFilter) {
   if(!shown() || busy() || (status===nextStatus && filter===nextFilter))return;
-  layoutHost.closeFlyout({restoreFocus:false});
   status=nextStatus;filter=nextFilter;missingPaper=false;
   renderIndex();
 }
@@ -133,7 +147,6 @@ function revealEntry(entry) {
 }
 function openPaper(id) {
   if(busy() || !window.workspaceNavigation.go('workspace'))return false;
-  layoutHost.closeFlyout({restoreFocus:false});
   const entry=reader.entry(id);
   missingPaper=!entry;
   selected=entry?id:null;
@@ -145,7 +158,6 @@ function openPaper(id) {
 }
 window.workspaceList={
   openPaper,
-  leave(){layoutHost.closeFlyout({restoreFocus:false});},
   enter(){
     if(reader.ready()){$('mode-label').textContent=`LIST / ${status.toUpperCase()}`;renderSelection();}
     else $('mode-label').textContent='LIST';
@@ -159,15 +171,14 @@ window.addEventListener('workspace-data-changed',({detail})=>{
   if(entry)revealEntry(entry);
   else selected=null;
   const sameResult=status===priorStatus && filter===priorFilter;
-  if(!sameResult)layoutHost.closeFlyout({restoreFocus:false});
   if(!sameResult || !detail || detail.sourcesChanged || detail.statuses.has(status))
     renderIndex({preserveViewport:sameResult,reordered:detail?.reordered});
   else if(selected && detail.changedIds.has(selected))reader.renderReader(selected,ids);
 });
 window.addEventListener('business-workspace-context',()=>{
-  layoutHost.closeFlyout({restoreFocus:false});
   status='candidates';filter=filterName='';selected=null;missingPaper=false;ids=[];sourceOptions=undefined;
-  indexRows.clear();index.replaceChildren();patchFilter();renderSelection();refreshActions();
+  indexResult=undefined;restorePending=false;
+  indexRows.clear();indexPositions.clear();index.replaceChildren();patchFilter();renderSelection();refreshActions();
   if(shown())$('mode-label').textContent='LIST';
 });
 for(const next of statuses)$('list-'+next).addEventListener('click',()=>changeResult(next,filter));

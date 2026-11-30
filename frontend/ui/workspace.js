@@ -531,7 +531,7 @@ window.addEventListener('pagehide',event=>{
 window.workspaceNavigation.register('workspace',{
   canNavigate:()=>!readerBusy() && !explicitSync,
   leave(){
-    paragraphLayout?.suspend();window.workspaceList?.leave();
+    paragraphLayout?.suspend();
   },
   enter(){
     paragraphLayout?.resume();window.workspaceList?.enter();renderReadingControls();

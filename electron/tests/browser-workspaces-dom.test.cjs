@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),path=require('node:path');
 const runFixture=require('./fixture-process.cjs');
-test('shipped Workflows, Quick Open and grouped Browser work across workspaces and sizes',{timeout:180000},async t=>{
+test('shipped Workflows, Quick Open and native Browser share layout and preserve task state',{timeout:180000},async t=>{
   for(const scrollbar of ['WhenScrolling','Always']){
     // Cocoa's argument-domain preference changes only this fixture process.
     const {stdout,stderr}=await runFixture(t,require('electron'),[path.join(__dirname,'browser-workspaces-dom.fixture.cjs'),'-AppleShowScrollBars',scrollbar],

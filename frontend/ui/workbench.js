@@ -2,15 +2,15 @@
 // Browser presentation uses the shared workspace rail. Native pages keep their own authority.
 window.allfoldWorkbench=(()=>{
   const $=id=>document.getElementById(id),desktop=window.allfoldDesktop;
-  const pane=$('browser-pane'),tabList=$('browser-tabs');
+  const pane=$('browser-pane'),tabList=$('browser-tabs'),inspector=$('developer-inspector');
   let visible=false,returning=false,returnFocus=null,sequence=0,frame=null,state={tabs:[],selected:null};
   let scrollSnapshot=[],workspaceAtShow=null;
   let savedServices={scope:null,services:[]};
 
   function suspended(rect){
-    if([...document.querySelectorAll('dialog[open]')].some(dialog=>dialog.id!=='run-view'))return true;
-    return [...document.querySelectorAll('.navigation-flyout:not([hidden]),[data-sidebar-mode="overlay"] .functional-sidebar:not([hidden]),:popover-open')].some(overlay=>{
-      if(overlay.closest('[hidden],[inert]'))return false;
+    if(layout.modalActive())return true;
+    return [...document.querySelectorAll('[data-sidebar-mode="overlay"] > [data-sidebar],#developer-inspector,:popover-open')].some(overlay=>{
+      if(overlay.closest('[hidden],[inert]') || !overlay.checkVisibility({visibilityProperty:true}))return false;
       const box=overlay.getBoundingClientRect();
       return box.width>0 && box.height>0 && box.left<rect.right && box.right>rect.left
         && box.top<rect.bottom && box.bottom>rect.top;
@@ -26,8 +26,9 @@ window.allfoldWorkbench=(()=>{
   }
   function schedule(){if(frame!==null)return;frame=requestAnimationFrame(()=>{frame=null;publish();});}
 
-  const layout=window.allfoldLayout.create({root:pane,minContentWidth:320,visible:()=>visible});
-  function present(value) {
+  const layout=window.allfoldLayout;
+  layout.create({root:pane});
+  function present(value,{restore=true}={}) {
     if(visible===value)return;
     if(value){
       returnFocus=document.activeElement;workspaceAtShow=window.workspaceNavigation.current();
@@ -38,19 +39,26 @@ window.allfoldWorkbench=(()=>{
     visible=value;document.body.dataset.workbench=value?'browser':'allfold';
     $('allfold-pane').inert=value;pane.hidden=!value;
     $('browser-open').setAttribute('aria-pressed',String(value));
+    if(value){
+      inspectorPosition.observe(inspector,{attributes:true,attributeFilter:['style']});
+      layoutObserver.observe(inspector);
+    }else{
+      inspectorPosition.disconnect();
+      layoutObserver.unobserve(inspector);
+    }
     layout.sync();
     if(!value){
       $('app-notice-popover')?.hidePopover?.();
       returning=true;
       const target=returnFocus?.isConnected && !returnFocus.disabled && !returnFocus.closest('[hidden]')?returnFocus:$('browser-open');
-      target.focus({preventScroll:true});
+      if(restore)target.focus({preventScroll:true});
       requestAnimationFrame(()=>{
-        if(!visible && window.workspaceNavigation.current()===workspaceAtShow){
+        if(restore && !visible && window.workspaceNavigation.current()===workspaceAtShow){
           for(const saved of scrollSnapshot)if(saved.node.isConnected && saved.node.firstChild===saved.firstChild && saved.node.dataset.paperId===saved.paper){
             saved.node.scrollTop=saved.top;saved.node.scrollLeft=saved.left;
           }
-          scrollSnapshot=[];
         }
+        scrollSnapshot=[];
         returning=false;
       });
     }
@@ -80,7 +88,6 @@ window.allfoldWorkbench=(()=>{
     }catch(error){window.allfoldUI.notice(error.message);return false;}
   }
   async function selectPage(id) {
-    layout.closeFlyout();
     render(await desktop.browserCommand({action:'select',id}));
     present(true);
   }
@@ -211,6 +218,7 @@ window.allfoldWorkbench=(()=>{
   desktop?.onBrowserLayout(schedule);
   if(desktop)void desktop.browserState().then(render).catch(()=>{});
   new MutationObserver(()=>{if(visible)publish();}).observe(document.body,{subtree:true,attributes:true,attributeFilter:['open','hidden','data-sidebar-mode']});
+  const inspectorPosition=new MutationObserver(schedule);
   const layoutObserver=new ResizeObserver(schedule);
   for(const element of [$('browser-body'),document.querySelector('.browser-controls'),document.querySelector('.masthead')])layoutObserver.observe(element);
   window.addEventListener('resize',schedule);
@@ -221,7 +229,7 @@ window.allfoldWorkbench=(()=>{
     label:'Service',
     items:()=>savedServices.services.map(service=>({id:service.id,name:service.name,keywords:service.access_url})),
     select:item=>{
-      if(!window.workspaceNavigation.go('login',{instant:true}))return false;
+      if(!window.workspaceNavigation.go('workflows',{instant:true,section:'login'}))return false;
       window.dispatchEvent(new CustomEvent('workflow-service-selected',{detail:{serviceId:item.id}}));
       return true;
     },
@@ -237,5 +245,5 @@ window.allfoldWorkbench=(()=>{
     if(JSON.stringify(next)===JSON.stringify(savedServices))return;
     savedServices=next;render(state);
   });
-  return {show,showTaskPage,hide:()=>present(false),visible:()=>visible,presentationChanging:()=>visible || returning};
+  return {show,showTaskPage,hide:options=>present(false,options),visible:()=>visible,presentationChanging:()=>visible || returning};
 })();

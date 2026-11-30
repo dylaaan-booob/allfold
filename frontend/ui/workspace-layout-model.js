@@ -1,24 +1,21 @@
 'use strict';
-// Target sizes are preferences; measured sizes never flow back into them.
+// Existing width IDs also identify the left and right targets in saved snapshots.
 window.allfoldLayoutModel=(()=>{
-  const defaults=Object.freeze({railWidth:48,flyoutPreferredWidth:280,sidebarPreferredWidth:320});
+  const sidebarWidths=Object.freeze({left:'flyoutPreferredWidth',right:'sidebarPreferredWidth'});
+  const modes=Object.freeze([
+    Object.freeze({value:'docked',label:'Docked'}),
+    Object.freeze({value:'overlay',label:'Overlay'}),
+  ]);
+  const defaults=Object.freeze({railWidth:48,flyoutPreferredWidth:280,sidebarPreferredWidth:320,sidebarMode:'docked'});
   const limits=Object.freeze({
     railWidth:Object.freeze([36,72]),
     flyoutPreferredWidth:Object.freeze([220,480]),
     sidebarPreferredWidth:Object.freeze([260,560]),
   });
-  const minOperationalSize=Object.freeze({list:360,library:320,sidebar:260});
   function validateTarget(name,value) {
+    if(name==='sidebarMode')return modes.find(option=>option.value===value)?.value;
     const [min,max]=limits[name];
     if(Number.isFinite(value) && value>=min && value<=max)return Math.round(value);
   }
-  function measure(width,preferred,contentMinimum,expanded) {
-    const available=Math.max(0,width-2*preferred.railWidth);
-    const docked=available>=contentMinimum+minOperationalSize.sidebar;
-    const sidebarEffectiveWidth=expanded?Math.min(preferred.sidebarPreferredWidth,docked?available-contentMinimum:available):0;
-    return {sidebarMode:!expanded?'closed':docked?'docked':'overlay',sidebarEffectiveWidth,
-      contentWidth:available-(expanded && docked?sidebarEffectiveWidth:0),
-      flyoutEffectiveWidth:Math.min(preferred.flyoutPreferredWidth,available)};
-  }
-  return Object.freeze({defaults,limits,minOperationalSize,validateTarget,measure});
+  return Object.freeze({defaults,limits,sidebarWidths,modes,validateTarget});
 })();

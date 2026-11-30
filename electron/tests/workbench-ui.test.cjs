@@ -16,6 +16,7 @@ function fixture({preferences={},tabs=[],services={scope:{scope_id:'scope-a'},se
     focus(){for(let parent=this.parentElement;parent;parent=parent.parentElement)if(parent.localName==='details' && !parent.open && !parent.children[0].contains(this))return;document.activeElement=this;}
     getBoundingClientRect(){return this.id==='browser-body'?{x:0,y:160,left:0,top:160,width:720,height:600,right:720,bottom:760}:{x:0,y:0,left:0,top:0,width:1000,height:600};}
     querySelectorAll(){return [];}
+    checkVisibility(){return !this.hidden;}
     scrollIntoView(){}
   }
   const document={addEventListener(){},body:new Element('body'),documentElement:new Element('html'),activeElement:null,
@@ -25,7 +26,8 @@ function fixture({preferences={},tabs=[],services={scope:{scope_id:'scope-a'},se
     querySelectorAll:selector=>selector==='dialog[open]'?[...elements.values()].filter(node=>node.open):[]};
   const window=new EventTarget();window.window=window;window.workspaceNavigation={current:()=>window.workspace || 'workspace'};
   const searchProviders=new Map();
-  window.allfoldLayout={create:()=>({sync(){},closeFlyout(){}}),subscribe(){}};
+  window.allfoldLayout={create(){},sync(){},subscribe(){},
+    modalActive:()=>[...elements.values()].some(node=>node.id!=='run-view' && node.open)};
   window.workspaceSearch={register:(domain,provider)=>searchProviders.set(domain,provider),registerCommand(){},refresh(){}};
   window.allfoldUI={notice:message=>calls.push({notice:message})};
   let receiveServices;
@@ -38,7 +40,7 @@ function fixture({preferences={},tabs=[],services={scope:{scope_id:'scope-a'},se
   const context=vm.createContext({window,document,Event,CustomEvent,URL,Map,Set,console,
     localStorage:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value)},
     requestAnimationFrame:fn=>{frames.push(fn);return frames.length;},cancelAnimationFrame(){},
-    ResizeObserver:class {constructor(fn){resizers.push(fn);}observe(){}},MutationObserver:class {constructor(fn){observers.push(fn);}observe(){}},
+    ResizeObserver:class {constructor(fn){resizers.push(fn);}observe(){}unobserve(){}},MutationObserver:class {constructor(fn){observers.push(fn);}observe(){}disconnect(){}},
   });
   vm.runInContext(fs.readFileSync(path.join(__dirname,'../../frontend/ui/workbench.js'),'utf8'),context);
   const flush=()=>{while(frames.length)frames.shift()();};
@@ -69,10 +71,10 @@ test('Discover task handoff uses shared Focus Browser and restores the source co
   f.window.allfoldWorkbench.hide();f.flush();assert.equal(f.document.activeElement,input);
   assert.equal(f.window.workspace,'run');assert.equal(f.calls.filter(call=>call.action==='select').at(-1).id,8);
 });
-test('overlapping Flyout and Overlay Sidebar suspend the native Page; hidden and docked panes do not',async()=>{
+test('overlapping Overlay Sidebar suspends the native Page; hidden and non-overlapping panes do not',async()=>{
   const f=fixture();await f.window.allfoldWorkbench.show();f.flush();
-  const overlay=f.document.getElementById('flyout');overlay.getBoundingClientRect=()=>({left:30,top:170,width:280,height:300,right:310,bottom:470});
-  const queries=f.document.querySelectorAll;f.document.querySelectorAll=selector=>selector.startsWith('.navigation-flyout')?[overlay]:queries(selector);
+  const overlay=f.document.getElementById('tabs-sidebar');overlay.getBoundingClientRect=()=>({left:30,top:170,width:280,height:300,right:310,bottom:470});
+  const queries=f.document.querySelectorAll;f.document.querySelectorAll=selector=>selector.includes('[data-sidebar]')?[overlay]:queries(selector);
   f.mutate();f.flush();assert.equal(f.calls.at(-1).suspended,true);
   overlay.hidden=true;f.mutate();f.flush();assert.equal(f.calls.at(-1).suspended,false);
   overlay.hidden=false;overlay.getBoundingClientRect=()=>({left:800,top:170,width:200,height:300});

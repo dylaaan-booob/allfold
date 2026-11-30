@@ -1,6 +1,6 @@
 import {recoveryLabel} from './business-results.js';
 const $=id=>document.getElementById(id);
-const layout=window.allfoldLayout.create({root:$('login-page'),workspace:'login',minContentWidth:360});
+window.allfoldLayout.create({root:$('workflows-page')});
 const business=window.businessState;
 const excludedServices=new Set();
 let state=null,busy=false,recovering=false,context=0,selectedService=null,readError='';
@@ -66,7 +66,7 @@ function render() {
   const batch=state.workflow_id?state.services.filter(service=>service.preparation?.workflow_id===state.workflow_id):[];
   const opened=batch.filter(service=>service.preparation.status==='Opened').length;
   $('login-status').textContent=readError || (state.services.length?[phase,batch.length && `${opened} / ${batch.length} Services opened`,availability].filter(Boolean).join(' · '):
-    '请先在 Journals 的 Access 中保存 Service。');
+    '请先在 Library 的 Service 目录中保存 Service。');
   const focused=document.activeElement,action=focused?.dataset.loginAction;
   const focusedKey=focused?.closest('[data-login-key]')?.dataset.loginKey;
   const expanded=new Set([...$('login-main').querySelectorAll('.login-service-row details[open]')]
@@ -108,12 +108,13 @@ async function mutate(action,body) {
 }
 $('login-start').addEventListener('click',()=>mutate('start',{service_ids:selection()}));
 $('login-cancel').addEventListener('click',()=>{if(state?.workflow_id)void mutate('cancel',{workflow_id:state.workflow_id});});
-window.workspaceNavigation.register('login',{
-  enter(){
-    window.dispatchEvent(new Event('login-settings-mount'));
-    layout.sync();$('login-main').focus({preventScroll:true});
+let workflowActive=false;
+window.addEventListener('workspace-navigation-state',()=>{
+  const active=window.workspaceNavigation.current()==='workflows';
+  if(active && !workflowActive){
     if(recovering)void refresh();else business.activate('login');
-  },
+  }
+  workflowActive=active;
 });
 window.addEventListener('workflow-service-selected',event=>{selectedService=event.detail.serviceId;render();});
 business.watch('login',(next,metadata)=>{

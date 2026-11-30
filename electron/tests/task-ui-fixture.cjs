@@ -35,7 +35,7 @@ async function taskUI(script,{inline=true,request,ready=true,reduced=false,page=
   papers=[{paper:{id:'paper-1',title:'A synthetic paper',status:'candidate'},journal:{key:'journal-1',name:'Test Journal'}}]}={}){
   const elements=new Map(),get=id=>{const find=node=>node.id===id?node:node.children.map(find).find(Boolean);for(const node of elements.values()){const found=find(node);if(found)return found;}if(!elements.has(id)){const node=new Element();node.id=id;elements.set(id,node);}return elements.get(id);};
   get('allfold-pane').append(get('selected-view'));get('selected-view').append(get('list-view'));
-  get('s-run').append(Object.assign(new Element(),{className:'s-run-body'}));get('run-view').querySelector=selector=>selector==='.run-status-area'?get('run-status-area'):new Element();get('run-stage-layer').append(get('run-title'));get('run-stage-layer').append(get('run-status-area'));get('run-view').append(get('run-stage-layer'));get('run-status-area').append(get('run-elapsed'),get('run-stage'),get('run-description'),get('run-cancel'));
+  get('s-run-inline-host');get('run-view').querySelector=selector=>selector==='.run-status-area'?get('run-status-area'):new Element();get('run-stage-layer').append(get('run-title'));get('run-stage-layer').append(get('run-status-area'));get('run-view').append(get('run-stage-layer'));get('run-status-area').append(get('run-elapsed'),get('run-stage'),get('run-description'),get('run-cancel'));
   get('run-cancel').textContent='取消 Run';
   const window=new Target(),document=new Target(),timers=new Map(),intervals=new Map(),calls=[],presentations=[];
   document.getElementById=get;document.createElement=tag=>new Element(tag);document.querySelector=()=>null;document.querySelectorAll=()=>[];document.baseURI='http://allfold.test/static/ui/';document.activeElement=null;document.hidden=false;
@@ -62,8 +62,7 @@ async function taskUI(script,{inline=true,request,ready=true,reduced=false,page=
   };
   window.workspaceNavigation={current:()=>currentPage,go:page=>{currentPage=page;return true;},register(){},refresh(){}};
   window.allfoldWorkbench={showTaskPage:async identity=>{presentations.push(identity);return true;}};
-  window.allfoldLayoutModel={minOperationalSize:{list:360}};
-  window.allfoldLayout={create:()=>({sync(){},closeFlyout(){}})};
+  window.allfoldLayout={create(){}};
   const allfoldUI={workspaceId:'library-fixture',workspaceEpoch:0,data:{},notice:message=>calls.push(['notice',message]),request:async(url,body)=>{calls.push([String(url),body]);return request(String(url),body);}};
   window.allfoldUI=allfoldUI;
   const paths={run:'/api/ui/run',login:'/api/login/state',history:'/api/history',settings:'/api/ui/settings'};

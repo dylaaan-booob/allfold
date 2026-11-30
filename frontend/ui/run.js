@@ -21,9 +21,8 @@ taskPageButton.addEventListener('click',async()=>{
 });
 function present(run) {
   if(run.inline){
-    const host=$('s-run')?.querySelector('.s-run-body') || $('run-page');
     dialog.close();
-    host.prepend(inline);inline.hidden=false;inline.append($('run-stage-layer'));
+    $('s-run-inline-host').append(inline);inline.hidden=false;inline.append($('run-stage-layer'));
   }else {
     inline.hidden=true;dialog.append($('run-stage-layer'),$('run-wash'));
     dialog.show();
@@ -126,7 +125,7 @@ async function finish(run,data) {
   reconcile(business.peek('run'));
 }
 function open(data,trigger=null) {
-  if(opening || !window.uiWorkspace.ready())return;
+  if(opening || !window.uiRunPage || !window.uiWorkspace.ready())return;
   const useInline=window.allfoldUIPreferences?.fullscreenDisabled()===true;
   if(!useInline){
     opening=true;
