@@ -9,6 +9,7 @@ window.visualDebug=(()=>{
   const layoutKey='allfold.workbench-layout';
   const widthNames=Object.values(layout.sidebarWidths);
   const liftId='array.liftEndMs',totalId='array.totalDurationMs';
+  const minSlotsId='array.minSlots',maxSlotsId='array.maxSlots';
   const workbenchLabels={railWidth:'Rail preferred width',flyoutPreferredWidth:'Left Sidebar preferred width',sidebarPreferredWidth:'Right Sidebar preferred width',sidebarMode:'Sidebar mode'};
   const workbenchParameter=([name,defaultValue])=>{
     const parameter={id:'workbench.'+name,name,label:workbenchLabels[name],defaultValue};
@@ -16,8 +17,8 @@ window.visualDebug=(()=>{
     const [min,max]=layout.limits[name];
     return Object.freeze({...parameter,type:'number',unit:'px',min,max,step:1});
   };
-  const number=(name,label,defaultValue,unit,min,max)=>Object.freeze({
-    id:'array.'+name,name,label,defaultValue,type:'number',unit,min,max,step:1,
+  const number=(name,label,defaultValue,unit,min,max,step=1)=>Object.freeze({
+    id:'array.'+name,name,label,defaultValue,type:'number',unit,min,max,step,
   });
   const dimension=(name,label)=>Object.freeze({
     id:'array.'+name,name,label,defaultValue:null,type:'dimension',unit:'px',min:0,
@@ -31,8 +32,19 @@ window.visualDebug=(()=>{
     appearance:group('Appearance',appearance.selections),
     appearanceColors:group('Palette colors',appearance.colorParameters),
     array:group('ARRAY',[
-      number('shelfCapacity','Slots per shelf',15,'',1),
+      number('minSlots','Minimum shelf slots',10,'',1,120),
+      number('maxSlots','Maximum shelf slots',30,'',1,120),
       dimension('height','Height'),
+      number('caseScale','Base case scale',.54,'×',.2,1.2,.01),
+      number('casePitch','Case spacing',1,'',.5,2.5,.05),
+      number('shelfPitch','Shelf spacing',4.7,'',2,10,.1),
+      number('originX','Ordinary origin X',.37,'',.15,.85,.01),
+      number('originBottom','Ordinary origin bottom',87,'px',40,250),
+      number('selectedLift','Selected lift',1.35,'',0,4,.05),
+      number('shoulderLift','Neighbour lift',1.1,'',0,3,.05),
+      number('hoverLift','Hover lift',.5,'',0,2,.05),
+      number('inspectionLift','Inspection lift',2.2,'',0,5,.05),
+      number('inspectionZoom','Inspection zoom',2.05,'×',1,3,.05),
       number('liftEndMs','Lift end',180,'ms',50,1000),
       number('totalDurationMs','Total duration',600,'ms',51,3000),
     ]),
@@ -53,7 +65,7 @@ window.visualDebug=(()=>{
   let revision=0,pending=null,continuousOwners=new WeakSet();
 
   function validate(parameter,value) {
-    const {id,name,type,min,max}=parameter;
+    const {id,name,type,min,max,step}=parameter;
     if(id.startsWith('appearance.'))return appearance.validate(parameter,value);
     if(id.startsWith('workbench.'))return layout.validateTarget(name,value);
     if(type==='dimension'){
@@ -64,7 +76,10 @@ window.visualDebug=(()=>{
         const clamp=coordinate=>Math.max(min,Math.min(max,coordinate));
         return Object.freeze({x:clamp(value.x),y:clamp(value.y)});
       }
-    }else if(Number.isSafeInteger(value) && value>=min && (max===undefined || value<=max))return value;
+    }else if(Number.isFinite(value) && value>=min && value<=max){
+      const steps=(value-min)/step;
+      if(Math.abs(steps-Math.round(steps))<1e-8)return value;
+    }
   }
   function sameValue(a,b) {
     if(a===b)return true;
@@ -75,9 +90,21 @@ window.visualDebug=(()=>{
     const total=overrides[totalId]??definitions.get(totalId).defaultValue;
     return {lift,total};
   }
-  function constrainTiming(overrides) {
+  function shelfLimits(overrides) {
+    return [minSlotsId,maxSlotsId].map(id=>overrides[id]??definitions.get(id).defaultValue);
+  }
+  function shelvesValid(overrides) {
+    const [min,max]=shelfLimits(overrides);
+    return min<=max;
+  }
+  function constrainArray(overrides) {
     const {lift,total}=inspectionTiming(overrides);
     if(total<=lift)overrides[totalId]=lift+1;
+    const [min,max]=shelfLimits(overrides);
+    if(min>max){
+      if(Object.hasOwn(overrides,minSlotsId))overrides[minSlotsId]=max;
+      else overrides[maxSlotsId]=min;
+    }
     return overrides;
   }
   function validateOverrides(record) {
@@ -135,6 +162,7 @@ window.visualDebug=(()=>{
     }
     const {lift,total}=inspectionTiming(overrides);
     if(total<=lift)throw Error(`${totalId} must be greater than ${liftId}.`);
+    if(!shelvesValid(overrides))throw Error(`${minSlotsId} must be at most ${maxSlotsId}.`);
     const removed=Object.entries(working).filter(([id])=>!Object.hasOwn(overrides,id)).map(([id,value])=>({id,value}));
 
     const baseline=isRecord(file.baseline)?file.baseline:{};
@@ -238,7 +266,7 @@ window.visualDebug=(()=>{
       snapshotError='开发快照格式无效';
       return;
     }
-    working=saved=constrainTiming(validateOverrides(record.overrides));
+    working=saved=constrainArray(validateOverrides(record.overrides));
   }
   load();
   effective=resolve();
@@ -306,13 +334,17 @@ window.visualDebug=(()=>{
     const overrides=validateOverrides(patch);
     if(ids.some(id=>!Object.hasOwn(overrides,id)))return false;
     if(phase==='input' && owner!==undefined && !continuousOwners.has(owner))return false;
-    let next=constrainTiming({...working,...overrides});
+    let next={...working,...overrides};
+    if(!shelvesValid(next))return false;
+    next=constrainArray(next);
     if(!changedIds(working,next).length)return true;
     if(phase!=='input')return replaceOverrides(next);
     if(pending && pending.owner!==owner){
       publish(commitPending(),'finish');
       if(!enabled || (owner!==undefined && !continuousOwners.has(owner)))return false;
-      next=constrainTiming({...working,...overrides});
+      next={...working,...overrides};
+      if(!shelvesValid(next))return false;
+      next=constrainArray(next);
     }
     const before=working,touched=setWorking(next);
     if(!touched.length)return true;
@@ -357,7 +389,12 @@ window.visualDebug=(()=>{
       publish([...touched,...Object.keys(working)],'finish');
     },
     values:group=>group==='appearance'?appearance.current:effective[group],
-    minimum:id=>id===totalId?effective.array.liftEndMs+1:definitions.get(id)?.min,
+    minimum(id){
+      if(id===totalId)return effective.array.liftEndMs+1;
+      if(id===maxSlotsId)return effective.array.minSlots;
+      return definitions.get(id)?.min;
+    },
+    maximum:id=>id===minSlotsId?effective.array.maxSlots:definitions.get(id)?.max,
     hasOverride:id=>Object.hasOwn(working,id),
     subscribe(group,callback) {
       if(group==='appearance')return appearance.subscribe(callback);
@@ -382,7 +419,11 @@ window.visualDebug=(()=>{
       if(!enabled || !Object.hasOwn(working,id))return;
       const inherited={...working};
       delete inherited[id];
-      replaceOverrides(inherited);
+      if(id===totalId){
+        const {lift,total}=inspectionTiming(inherited);
+        if(lift>=total)inherited[liftId]=total-1;
+      }
+      replaceOverrides(constrainArray(inherited));
     },
   });
 })();

@@ -4,7 +4,7 @@ function arrayDebugDimensions(values,maxHeight) {
 }
 
 // The handles edit the same visual parameters as the Inspector.
-window.createArrayDebug=stage=>{
+window.createArrayDebug=(stage,measureScene)=>{
   const $=id=>stage.querySelector('#'+id),visual=window.visualDebug;
   const collection=stage.querySelector('.collection'),inspection=stage.querySelector('.inspection-controls');
   const browseWidgets={},inspectionWidgets={};
@@ -87,7 +87,7 @@ window.createArrayDebug=stage=>{
     measurementElements() {
       if(view==='none')return null;
       const journal=view==='journal';
-      return {stage,canvas:$('array'),widgetContainer:journal?inspection:collection,
+      return {stage,canvas:$('array'),scene:measureScene(),widgetContainer:journal?inspection:collection,
         widgets:journal?inspectionWidgets:browseWidgets};
     },
     layout,

@@ -10,6 +10,13 @@
   const modes=['light','dark'];
   const colorNames={bg:'Background',fg:'Foreground',accent:'Accent'};
   const sections=new Map(),previewAttempts=new Map();
+  const imageRecipes=new WeakMap(),imageRequests=new WeakMap();
+  let caseEditor,caseDraft,caseAction;
+  const lazyHeroes=new IntersectionObserver(entries=>{
+    for(const {target,isIntersecting} of entries)if(isIntersecting){
+      lazyHeroes.unobserve(target);loadHero(target);
+    }
+  },{root:content,rootMargin:'160px'});
   let displayField='uiFont';
   function element(tag,className,text){
     const node=document.createElement(tag);
@@ -25,6 +32,7 @@
   function prefSelect(name){
     const parameter=definition(name),label=element('label','style-field',parameter.label),select=element('select');
     select.id='style-'+name;
+    select.dataset.appearance=name;
     for(const option of parameter.options)select.add(new Option(option.label,String(option.value)));
     select.addEventListener('change',()=>{
       appearance.setPreference(name,parameter.options[select.selectedIndex].value);
@@ -32,19 +40,34 @@
     label.append(select);
     return label;
   }
-  function imageURL(caseId){
-    const attempt=previewAttempts.get(caseId);
-    return 'assets/cases/'+caseId+'/hero.webp'+(attempt?'?retry='+attempt:'');
+  function loadHero(image) {
+    const id=image.dataset.caseImage,source=caseArtwork.selection(id,imageRecipes.get(image));
+    const hero=source.hero(previewAttempts.get(id));
+    if(typeof hero==='string'){image.src=hero;return;}
+    const token={};
+    imageRequests.set(image,token);
+    const current=()=>image.isConnected && imageRequests.get(image)===token;
+    hero.then(blob=>{
+      if(!current())return;
+      const url=URL.createObjectURL(blob);
+      image.src=url;
+      const release=()=>URL.revokeObjectURL(url);
+      image.decode().then(release,release);
+    },()=>{if(current())image.dispatchEvent(new Event('error'));});
   }
-  function imageFor(caseId,lazy=false){
+  function imageFor(caseId,lazy=false,recipe=preference('customCase')){
     const image=element('img');
     image.alt='';image.decoding='async';if(lazy)image.loading='lazy';
     image.dataset.caseImage=caseId;
-    image.src=imageURL(caseId);
+    if(caseId==='custom'){
+      imageRecipes.set(image,recipe);
+      if(lazy)lazyHeroes.observe(image);
+      else loadHero(image);
+    }else loadHero(image);
     return image;
   }
-  function casePreview(caseId,className,count=1,source=null){
-    const stage=element('div',className),hero=imageFor(caseId);
+  function casePreview(caseId,className,count=1,source=null,recipe=preference('customCase')){
+    const stage=element('div',className),hero=imageFor(caseId,false,recipe);
     const failed=element('div','style-image-error'),again=button('Retry','style-action');
     failed.hidden=true;
     hero.addEventListener('error',()=>{failed.hidden=false;});
@@ -55,12 +78,13 @@
     });
     again.addEventListener('click',()=>{
       previewAttempts.set(caseId,(previewAttempts.get(caseId) ?? 0)+1);
-      const src=imageURL(caseId);
-      for(const image of page.querySelectorAll('img[data-case-image]'))if(image.dataset.caseImage===caseId)image.src=src;
+      for(const image of page.querySelectorAll('img[data-case-image]'))
+        if(image.dataset.caseImage===caseId && (caseId!=='custom' || appearance.sameRecipe(recipe,imageRecipes.get(image))))
+          loadHero(image);
     });
     failed.append(element('span','','Preview unavailable'),again);
     stage.append(hero);
-    for(let index=1;index<count;index++)stage.append(imageFor(caseId));
+    for(let index=1;index<count;index++)stage.append(imageFor(caseId,false,recipe));
     stage.append(failed);
     return stage;
   }
@@ -108,10 +132,88 @@
     }
     return editor;
   }
+  function cancelCaseAction(){
+    caseAction?.status.replaceChildren();
+    caseAction=null;
+  }
+  function applyCustomCase(recipe,status,apply,preset=false) {
+    cancelCaseAction();
+    const keys=preset?['caseId','customCase','palette','mode','custom']:['caseId','customCase'];
+    const previous=keys.map(preference);
+    const action={status,preset,current:()=>keys.every((key,index)=>preference(key)===previous[index])};
+    caseAction=action;
+    status.textContent='Preparing CUSTOM…';
+    const source=caseArtwork.selection('custom',recipe);
+    Promise.all([source.hero(),source.array()]).then(()=>{
+      if(caseAction!==action)return;
+      cancelCaseAction();
+      if(action.current())apply();
+    },()=>{
+      if(caseAction!==action)return;
+      const retry=button('Retry','style-action');
+      retry.addEventListener('click',()=>applyCustomCase(recipe,status,apply,preset));
+      status.replaceChildren('Custom case unavailable. ',retry);
+    });
+  }
+  function customCaseEditor(group){
+    const editor=element('fieldset','style-custom-case');
+    editor.id='style-custom-case';editor.hidden=true;
+    const tile=group.options.querySelector('[data-case-id=custom]');
+    tile.setAttribute('aria-controls',editor.id);
+    tile.setAttribute('aria-expanded','false');
+    editor.append(element('legend','','CUSTOM'));
+    const status=element('div','style-case-status');
+    status.setAttribute('role','status');
+    const fields=new Map();
+    const spec=[
+      ['base','Base colour',appearance.caseColors.map(color=>[color,color.toUpperCase()])],
+      ['accent','Accent colour',appearance.caseColors.map(color=>[color,color.toUpperCase()])],
+      ['pattern','Pattern',Object.entries(appearance.casePatterns)],
+    ];
+    for(const [key,name,choices] of spec){
+      const label=element('label','style-field',name),select=element('select');
+      select.id='style-case-'+key;
+      for(const [value,text] of choices)select.add(new Option(text,value));
+      fields.set(key,select);
+      select.addEventListener('change',()=>{
+        cancelCaseAction();
+        caseDraft={...caseDraft,[key]:select.value};
+        if(key!=='pattern')select.style.setProperty('--case-swatch',select.value);
+        renderPreview(group);
+      });
+      label.append(select);editor.append(label);
+    }
+    const apply=button('Apply CUSTOM','style-action');
+    apply.id='style-case-apply';
+    apply.addEventListener('click',()=>{
+      const recipe=caseDraft;
+      applyCustomCase(recipe,status,()=>appearance.setCustomCase(recipe));
+    });
+    editor.append(apply,status);
+    return {
+      editor,
+      open(){
+        if(!editor.hidden)return;
+        caseDraft=preference('customCase');
+        editor.hidden=false;
+        tile.setAttribute('aria-expanded','true');
+        for(const [key,select] of fields){
+          select.value=caseDraft[key];
+          if(key!=='pattern')select.style.setProperty('--case-swatch',select.value);
+        }
+        renderPreview(group);
+      },
+      close(){
+        editor.hidden=true;caseDraft=null;
+        tile.setAttribute('aria-expanded','false');
+        renderPreview(group);
+      },
+    };
+  }
   function presetCards(items,user){
     const grid=element('div','style-grid');
     for(const preset of items){
-      const tile=card(preset.name,'presetId',preset.id,imageFor(preset.caseId,true)),wrap=element('div','style-preset-card');
+      const tile=card(preset.name,'presetId',preset.id,imageFor(preset.caseId,true,preset.customCase)),wrap=element('div','style-preset-card');
       wrap.append(tile);
       if(user){
         const remove=button('×','style-delete');
@@ -127,6 +229,7 @@
     const list=$('style-user-presets'),presets=appearance.userPresets;
     const ids=JSON.stringify(presets.map(preset=>preset.id));
     if(list.dataset.ids===ids)return;
+    for(const image of list.querySelectorAll('img'))lazyHeroes.unobserve(image);
     list.dataset.ids=ids;list.replaceChildren();
     if(presets.length)list.append(element('h3','','Saved'),presetCards(presets,true));
   }
@@ -141,8 +244,12 @@
     });
     const saved=element('section');saved.id='style-user-presets';
     const restore=button('Restore default combination','style-action');restore.id='style-restore-default';
-    restore.addEventListener('click',()=>appearance.restoreDefaultPreset());
-    options.append(form,saved,element('h3','','Built-in'),presetCards(appearance.builtinPresets,false),restore);
+    restore.addEventListener('click',()=>{
+      cancelCaseAction();caseEditor.close();appearance.restoreDefaultPreset();
+    });
+    const status=element('div','style-case-status');
+    status.id='style-preset-status';status.setAttribute('role','status');
+    options.append(form,saved,element('h3','','Built-in'),presetCards(appearance.builtinPresets,false),restore,status);
   }
   function mountSection(key,title){
     const section=element('section','style-section'),heading=element('h2','',title);
@@ -158,22 +265,43 @@
         grid.append(card(label,cases?'caseId':'palette',value,cases?imageFor(value,true):palettePair(value)));
       }
       options.append(grid);
-      if(!cases)options.append(customEditor());
+      if(cases){
+        caseEditor=customCaseEditor(group);
+        options.append(caseEditor.editor);
+      }else options.append(customEditor());
     }else if(key==='presets')presetControls(options);
     else{
       const controls=element('div','style-display');
       for(const name of ['uiFont','readingFont','uiTextSize','abstractSize','arrayScale','inspectionScale','motion'])
         controls.append(prefSelect(name));
+      const label=element('label','style-field','Frost'),input=element('input');
+      input.type='checkbox';input.id='style-frost';input.setAttribute('role','switch');
+      input.addEventListener('change',()=>appearance.setPreference('frost',input.checked));
+      label.append(input);controls.append(label);
       options.append(controls);
     }
     body.append(options,preview);section.append(heading,body);content.append(section);
     options.addEventListener('click',event=>{
       const target=event.target.closest('button');
       if(!target)return;
-      if(target.dataset.caseId)appearance.setPreference('caseId',target.dataset.caseId);
-      if(target.dataset.palette)appearance.setPreference('palette',target.dataset.palette);
-      if(target.dataset.presetId)appearance.applyPreset(target.dataset.presetId);
+      if(target.dataset.caseId){
+        cancelCaseAction();
+        if(target.dataset.caseId==='custom')caseEditor.open();
+        else {caseEditor.close();appearance.setPreference('caseId',target.dataset.caseId);}
+      }
+      if(target.dataset.palette){
+        if(caseAction?.preset)cancelCaseAction();
+        appearance.setPreference('palette',target.dataset.palette);
+      }
+      if(target.dataset.presetId){
+        cancelCaseAction();caseEditor.close();
+        const id=target.dataset.presetId;
+        const preset=appearance.userPresets.find(item=>item.id===id);
+        if(preset?.customCase)applyCustomCase(preset.customCase,$('style-preset-status'),()=>appearance.applyPreset(id),true);
+        else appearance.applyPreset(id);
+      }
       if(target.dataset.deletePreset){
+        cancelCaseAction();
         group.hoverCard=null;appearance.deletePreset(target.dataset.deletePreset);$('style-preset-name').focus();
       }
     });
@@ -198,6 +326,7 @@
   function matches(preset){
     if(preference('caseId')!==preset.caseId || preference('palette')!==preset.palette ||
         (preset.mode && preference('mode')!==preset.mode))return false;
+    if(preset.customCase && !appearance.sameRecipe(preset.customCase,preference('customCase')))return false;
     const custom=preference('custom');
     return !preset.custom || modes.every(mode=>Object.keys(colorNames).every(key=>custom[mode][key]===preset.custom[mode][key]));
   }
@@ -208,21 +337,23 @@
     const tile=options.contains(hoverCard)?hoverCard:options.contains(focused)?focused:null;
     const presets=section==='presets'?[...appearance.userPresets,...appearance.builtinPresets]:[];
     const preset=presets.find(item=>item.id===tile?.dataset.presetId) || presets.find(matches);
-    const caseId=tile?.dataset.caseId || preset?.caseId || preference('caseId');
+    const editingCase=section==='case' && caseDraft && (!tile || tile.dataset.caseId==='custom');
+    const caseId=editingCase?'custom':tile?.dataset.caseId || preset?.caseId || preference('caseId');
     const palette=tile?.dataset.palette || preset?.palette || preference('palette');
     const mode=appearance.resolveMode(preset?.mode || preference('mode'));
     const custom=preset?.custom || preference('custom');
+    const recipe=caseId==='custom'?(editingCase?caseDraft:preset?.customCase || preference('customCase')):null;
     const scalePreview=section==='display' && ['arrayScale','inspectionScale'].includes(displayField);
     const key=JSON.stringify({
-      case:[caseId],colour:[palette,custom],display:[displayField,scalePreview && [caseId,preference(displayField)]],
-      presets:[caseId,palette,mode,custom,preset?.id],
+      case:[caseId,recipe],colour:[palette,custom],display:[displayField,scalePreview && [caseId,recipe,preference(displayField)]],
+      presets:[caseId,recipe,palette,mode,custom,preset?.id],
     }[section]);
     if(group.previewKey===key)return;
     group.previewKey=key;preview.replaceChildren();
     if(section==='colour'){
       preview.append(palettePair(palette,custom,true),element('h3','style-preview-name',labelOf('palette',palette)));
     }else if(scalePreview){
-      const shelf=displayField==='arrayScale',sample=casePreview(caseId,shelf?'style-scale-shelf':'style-scale-inspection',shelf?5:1);
+      const shelf=displayField==='arrayScale',sample=casePreview(caseId,shelf?'style-scale-shelf':'style-scale-inspection',shelf?5:1,null,recipe);
       sample.style.setProperty('--sample-scale',preference(displayField)/100);
       preview.append(sample,element('h3','style-preview-name',definition(displayField).label+' · '+preference(displayField)+'%'));
     }else if(section==='display'){
@@ -230,7 +361,7 @@
       sample.append(element('strong','','Journal'),element('span','','Abstract'),element('p','','Reading typography · 阅读字体'));
       preview.append(sample);
     }else{
-      const stage=casePreview(caseId,'style-hero',1,tile);
+      const stage=casePreview(caseId,'style-hero',1,tile,recipe);
       if(section==='presets')presetSurface(stage,{palette,custom},mode);
       preview.append(stage,element('h3','style-preview-name',preset?.name || labelOf('caseId',caseId)));
       if(section==='presets')preview.append(element('p','style-preset-summary',[
@@ -239,9 +370,11 @@
     }
   }
   function sync(){
+    if(caseAction && !caseAction.current())cancelCaseAction();
     if(page.hidden)return;
     renderUserPresets();
-    for(const select of content.querySelectorAll('select'))select.value=String(preference(select.id.slice(6)));
+    for(const select of content.querySelectorAll('[data-appearance]'))select.value=String(preference(select.dataset.appearance));
+    $('style-frost').checked=preference('frost');
     const custom=preference('custom');
     $('style-custom').hidden=preference('palette')!=='custom';
     for(const input of $('style-custom').querySelectorAll('input[type=color]')){
@@ -254,6 +387,13 @@
       const preset=presets.get(presetId);
       const active=preset?matches(preset):palette?palette===preference('palette'):caseId===preference('caseId');
       tile.setAttribute('aria-pressed',String(active));
+      if(caseId==='custom'){
+        const image=tile.querySelector('img'),recipe=preference('customCase');
+        if(!appearance.sameRecipe(recipe,imageRecipes.get(image))){
+          imageRecipes.set(image,recipe);imageRequests.delete(image);
+          image.removeAttribute('src');lazyHeroes.observe(image);
+        }
+      }
       if(palette==='custom')tile.firstElementChild.replaceChildren(palettePair(palette,custom));
       if(preset)presetSurface(tile.firstElementChild,preset,appearance.resolveMode(preset.mode || preference('mode')));
     }

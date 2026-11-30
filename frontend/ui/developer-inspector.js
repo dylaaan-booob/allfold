@@ -39,7 +39,7 @@
       if(parameter.type==='number' || parameter.type==='color'){
         field.type=parameter.type;
         if(parameter.type==='number'){
-          field.inputMode='numeric';field.step=parameter.step;
+          field.inputMode=parameter.step<1?'decimal':'numeric';field.step=parameter.step;
           if(parameter.max!==undefined)field.max=parameter.max;
           if(parameter.unit){const unit=document.createElement('span');unit.textContent=parameter.unit;valueBox.append(unit);}
           field.addEventListener('keydown',event=>{
@@ -105,7 +105,9 @@
   measurementRows({viewport:'Viewport',devicePixelRatio:'DPR',visualViewportScale:'Visual viewport scale',content:'Content'});
   measurementRows({leftRailWidth:'Left rail',rightRailWidth:'Right rail',leftSidebarWidth:'Left Sidebar',
     rightSidebarWidth:'Right Sidebar',sidebarMode:'Sidebar mode'},'workbench');
-  measurementRows({stage:'Stage',canvas:'Canvas (CSS size)'},'array');
+  measurementRows({stage:'Stage',canvas:'Canvas (CSS size)',sceneMode:'Composition',sceneScale:'Case scale',
+    sceneOrigin:'Origin (CSS px)',sceneShelves:'Shelves in view',sceneSlots:'Selected shelf slots in view',
+    sceneCaseSpacing:'Case offset (CSS px)',sceneShelfSpacing:'Shelf offset (CSS px)'},'array');
   componentPicker.id='developer-inspector-component';componentPicker.append(new Option('None',''));
   measurementRow('Component',componentPicker);
   measurementRows({componentBounds:'Viewport bounds (CSS px)',componentOverflow:'Overflow'},'component');
@@ -145,6 +147,8 @@
       if(parameter.type==='number'){
         const minimum=String(visual.minimum(parameter.id));
         if(field.min!==minimum)field.min=minimum;
+        const maximum=String(visual.maximum(parameter.id)??'');
+        if(field.max!==maximum)field.max=maximum;
         if(field!==typing && String(value)!==field.value)field.value=value;
       }else if(value===null)field.value='Auto';
       else if(parameter.type==='position')field.value=`${(100*value.x).toFixed(1)}%, ${(100*value.y).toFixed(1)}%`;
@@ -214,7 +218,7 @@
     const content=read(elements.content),{viewportWidth,viewportHeight,devicePixelRatio,visualViewportScale}=viewport();
     const values={viewport:size({width:viewportWidth,height:viewportHeight}),devicePixelRatio,visualViewportScale,content:size(content)};
     if(array){
-      Object.assign(values,{stage:size(read(elements.stage)),canvas:size(read(elements.canvas))});
+      Object.assign(values,{stage:size(read(elements.stage)),canvas:size(read(elements.canvas))},elements.scene);
     }
     for(const side of ['left','right']){
       const rail=read(elements[side+'Rail']),sidebar=elements[side+'Sidebar'];

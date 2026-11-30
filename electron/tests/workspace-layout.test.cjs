@@ -247,19 +247,19 @@ test('Save leaves visual history intact and Undo restores explicit defaults, Aut
   assert.equal(reloaded.status().canRedo,false);
 });
 test('only a new sparse change branches history and interruption ends the active edit',()=>{
-  const capacity='array.shelfCapacity',height='array.height',debug=visualFixture();
+  const minimum='array.minSlots',height='array.height',debug=visualFixture();
   debug.setEnabled(true);
-  debug.update({[capacity]:12});
-  debug.update({[capacity]:15});
+  debug.update({[minimum]:12});
+  debug.update({[minimum]:15});
   debug.undo();
-  assert.equal(debug.update({[capacity]:-1}),false);
-  assert.equal(debug.update({[capacity]:12}),true);
+  assert.equal(debug.update({[minimum]:-1}),false);
+  assert.equal(debug.update({[minimum]:12}),true);
   assert.equal(debug.update({}),true);
   const noChange=debug.begin();
-  debug.update({[capacity]:20},'input',noChange);
+  debug.update({[minimum]:20},'input',noChange);
   assert.equal(debug.status().canRedo,false);
-  debug.update({[capacity]:12},'input',noChange);
-  debug.finish([capacity],noChange);
+  debug.update({[minimum]:12},'input',noChange);
+  debug.finish([minimum],noChange);
   assert.equal(debug.status().canRedo,true);
   const interrupted=debug.begin();
   debug.update({[height]:null},'input',interrupted);
@@ -273,15 +273,15 @@ test('only a new sparse change branches history and interruption ends the active
   assert.equal(debug.undo(),true);
   assert.equal(debug.hasOverride(height),false);
   assert.equal(debug.undo(),true);
-  assert.equal(debug.hasOverride(capacity),false);
+  assert.equal(debug.hasOverride(minimum),false);
   assert.equal(debug.status().canUndo,false);
 });
-test('Shelf capacity finishes once even when a later operation interrupted its preview',()=>{
-  const cap='array.shelfCapacity',debug=visualFixture();
+test('Shelf slot editing finishes once even when a later operation interrupted its preview',()=>{
+  const cap='array.minSlots',debug=visualFixture();
   debug.setEnabled(true);
   const finished=[];
   debug.subscribe('array',({phase,ids})=>{
-    if(phase==='finish' && ids.includes(cap))finished.push(debug.values('array').shelfCapacity);
+    if(phase==='finish' && ids.includes(cap))finished.push(debug.values('array').minSlots);
   });
   const first=debug.begin();
   debug.update({[cap]:16},'input',first);

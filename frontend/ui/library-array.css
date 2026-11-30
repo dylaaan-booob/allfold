@@ -31,8 +31,7 @@
 #library-array .group-navigation{position:absolute;display:grid;grid-template-columns:36px minmax(0,1fr) 36px;align-items:center;width:min(232px,48%);min-height:var(--array-control-height)}
 #library-array .group-navigation>div{min-width:0;text-align:center}
 #library-array .group-navigation small{display:block;color:var(--text-muted);font-size:.5625rem;line-height:.75rem;letter-spacing:.08em;margin-bottom:3px;white-space:nowrap}
-#library-array .group-navigation strong{display:block;font-size:var(--text-caption);font-weight:600;line-height:1rem}
-#library-array .group-navigation strong>span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#library-array .group-navigation strong{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-size:var(--text-caption);font-weight:600;line-height:1rem;overflow-wrap:anywhere}
 #library-array .group-navigation>button{width:36px;height:36px;padding:0;font-size:1rem}
 
 #journal-view{z-index:3}

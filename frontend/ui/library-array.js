@@ -4,11 +4,12 @@
 const libraryArray = (() => {
   const arrayStage = document.getElementById('library-array-template').content.firstElementChild.cloneNode(true);
   const $ = id => arrayStage.querySelector('#'+id);
-  const debug = window.createArrayDebug(arrayStage);
+  const debug = window.createArrayDebug(arrayStage,measureScene);
   const collection = arrayStage.querySelector('.collection');
   const collectionControls = arrayStage.querySelector('.collection-bottom');
   const inspectionControls = arrayStage.querySelector('.inspection-controls');
   const journalView = $('journal-view'), inspectButton = $('open-journal-more');
+  const artworkStatus=$('library-array-status');
   const canvas = $('array'), ctx = canvas.getContext('2d');
   const browseLabel = '期刊档案架：上下键选期刊，左右键切换货架，Enter 查看';
   canvas.setAttribute('aria-label', browseLabel);
@@ -16,9 +17,8 @@ const libraryArray = (() => {
   function canvasFont(role, size, weight = 400) {
     return `${weight} ${effectiveAppearance.sizes[size]}px ${effectiveAppearance.fonts[role]}`;
   }
-  let shelfCapacity = debug.values.shelfCapacity;
-  // Only the artwork is scaled; the array origin stays independent of Journal selection.
-  const arrayScale = 1.2;
+  let {minSlots,maxSlots}=debug.values;
+  let scene;
   const mix = (a, b, t) => a + (b - a) * t;
   const easeInOut = t => t < .5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
   const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
@@ -35,75 +35,13 @@ const libraryArray = (() => {
       return true;
   }
 
-  // Whole, ordered Group segments are the units of packing and balancing.
-  function allocateShelves(logicalGroups, capacity) {
-    if(!Number.isSafeInteger(capacity) || capacity<1)throw new RangeError('Invalid shelf capacity');
-    const segments=[];
-    logicalGroups.map((group,order)=>({group,order}))
-      .sort((a,b)=>b.group.journals.length-a.group.journals.length || a.order-b.order)
-      .forEach(({group,order})=>{
-        const parts=Math.ceil(group.journals.length/capacity);
-        for(let part=0;part<parts;part++)segments.push({groupId:group.id??order,name:group.name,order,
-          originalPart:part,part:part+1,parts,journals:group.journals.slice(part*capacity,(part+1)*capacity)});
-      });
-    const order=(a,b)=>a.order-b.order || a.originalPart-b.originalPart;
-    segments.sort((a,b)=>b.journals.length-a.journals.length || order(a,b));
-    const result=[],loads=[];
-    for(const segment of segments){
-      let index=loads.findIndex(load=>load+segment.journals.length<=capacity);
-      if(index<0){index=result.length;result.push({segments:[]});loads.push(0);}
-      result[index].segments.push(segment);loads[index]+=segment.journals.length;
-    }
-    for(;;){
-      let best=null;
-      const consider=(from,to,a,b=null)=>{
-        const left=loads[from]-a.journals.length+(b?.journals.length||0);
-        const right=loads[to]+a.journals.length-(b?.journals.length||0);
-        if(left>capacity || right>capacity)return;
-        const removed=left===0?1:0,delta=left*left+right*right-loads[from]**2-loads[to]**2;
-        if(!removed && delta>=0)return;
-        if(!best || removed>best.removed || (removed===best.removed && delta<best.delta))best={from,to,a,b,left,right,removed,delta};
-      };
-      // This stable scan order also breaks ties between equally good operations.
-      for(let from=0;from<result.length;from++)for(let to=0;to<result.length;to++){
-        if(from===to)continue;
-        for(const a of [...result[from].segments].sort(order)){
-          consider(from,to,a);
-          if(from<to)for(const b of [...result[to].segments].sort(order))consider(from,to,a,b);
-        }
-      }
-      if(!best)break;
-      const {from,to,a,b,left,right}=best;
-      result[from].segments.splice(result[from].segments.indexOf(a),1);
-      if(b){result[to].segments.splice(result[to].segments.indexOf(b),1);result[from].segments.push(b);}
-      result[to].segments.push(a);loads[from]=left;loads[to]=right;
-      if(!left){result.splice(from,1);loads.splice(from,1);}
-    }
-    for(const shelf of result)shelf.segments.sort(order);
-    refreshShelfSegments(result);
-    return result;
-  }
-  function refreshShelfSegments(shelves) {
-    const byGroup=new Map();
-    for(const shelf of shelves){
-      shelf.segments=shelf.segments.filter(segment=>segment.journals.length);
-      shelf.journals=shelf.segments.flatMap(segment=>segment.journals);
-      for(const segment of shelf.segments){
-        if(!byGroup.has(segment.groupId))byGroup.set(segment.groupId,[]);
-        byGroup.get(segment.groupId).push(segment);
-      }
-    }
-    for(const segments of byGroup.values())segments.sort((a,b)=>a.originalPart-b.originalPart)
-      .forEach((segment,index)=>{segment.part=index+1;segment.parts=segments.length;});
-  }
-
-
   let logicalGroups = [], shelves = [], rows = [], journalMeta, railMeta, arrayClear, arrayFrost, railImages;
-  const covers = new Map(), hitAreas = [], fadedSprites = new Map();
+  const covers=new Map(),hitAreas=[];
+  let tintContours=new WeakMap(), accentedRails=new WeakMap();
   let placeholderRevision=0, structure='', dataReady=false, onSelect;
   let journalByKey=new Map();
-  const state = {shelf:0,track:0,focusSource:null};
-  const strip = Spring(0, 9);
+  let selectedShelf=0,focusSource=null;
+  const strip = Spring(0, 9), selectedDepth=Spring(0,9);
   let inspectionFrames = [];
   const inspection = {time:0,target:0,duration:debug.values.totalDurationMs / 1000,liftEndMs:debug.values.liftEndMs};
   let inspectionReplay=null, replayInspectorAvailable=false, shelfReallocationPending=false;
@@ -112,10 +50,11 @@ const libraryArray = (() => {
   const arrayActive=()=>arrayStage.isConnected && !arrayStage.closest('[hidden],[inert]') && window.workspaceNavigation.current()==='library';
   const inspecting=()=>!journalView.hidden;
   const inspectionMoving=()=>inspection.time!==(inspection.target?inspection.duration:0);
-  const waitingForInspection=()=>Boolean(inspection.target && !inspection.time && !inspectionFrames.length && !effectiveAppearance.reducedMotion);
+  const missingFrames=()=>Boolean(inspection.target && !inspectionFrames.length);
+  const holdingLift=()=>missingFrames() && (effectiveAppearance.reducedMotion || inspection.time>=liftDuration());
   const blocked=()=>window.allfoldLayout.modalActive() || arrayStage.closest('[inert]');
   function refreshArrayControls() {
-    const active=arrayActive(), available=active && !blocked() && dataReady && Boolean(journalMeta) && shelves.length>0;
+    const active=arrayActive(), available=active && !blocked() && dataReady && Boolean(scene);
     inspectButton.disabled=!available || inspecting();
     const view=active?(inspecting()?'journal':'selected'):'none';
     debug.setContext(view,available && !inspectionMoving());
@@ -123,25 +62,26 @@ const libraryArray = (() => {
   }
   window.addEventListener('workbench-overlay-change',present);
 
-  const activeSlots = group => shelves[group].journals.flatMap((j, i) => j ? [i] : []);
   const liftDuration = (frame=inspection) => frame.liftEndMs / 1000;
   const phaseTurn = (frame=inspection) => easeInOut(clamp((frame.time - liftDuration(frame)) / (frame.duration - liftDuration(frame))));
   const phaseLift = (frame=inspection) => easeInOut(clamp(frame.time / liftDuration(frame)));
-  const AR = { hover: -1, hoverTick: -1, focusTick: -1, rulerDrag: null, rulerStart: Spring(0, 14), ticks: new Map() };
-  // Empty slots are presentation only; allocation and navigation use real Journals.
-  const slotCount = () => shelfCapacity;
-  const selectedRow = () => rows[state.shelf];
-  const selectedJournal = () => shelves[state.shelf]?.journals[selectedRow()?.sel];
+  const AR = { hover: null, pointer: null, hoverTick: -1, focusTick: -1, rulerDrag: null, rulerStart: Spring(0, 14), ticks: new Map() };
+  const selectedRow = () => rows[selectedShelf];
+  const selectedJournal = () => shelves[selectedShelf]?.journals[selectedRow()?.sel];
   let W = 0, H = 0, ratio = 1, running = false, lastTime = 0, lastWheel = 0;
-  function caseTargets(i, row, active, hover = AR.hover) {
-      const d = i - row.sel, bell = Math.exp(-d * d / 4.5) - .32 * Math.exp(-d * d / 18);
-      const isSel = active && i === row.sel;
-      const hd = i - hover, hov = active && hover >= 0 ? .5 * Math.exp(-hd * hd / 2.2) : 0;
-      return {
-          lift: (active ? 1.1 : .65) * bell + hov + (isSel ? 1.35 : 0),
-          clear: isSel ? 1 : 0,
-          gap: active ? (i > row.sel ? .55 : i < row.sel ? -.25 : 0) : 0,
-      };
+  function caseTargets(i,row,group) {
+    const active=group===selectedShelf, d=i-row.sel;
+    const {selectedLift,shoulderLift}=debug.values;
+    const bell=Math.exp(-d*d/4.5)-.32*Math.exp(-d*d/18);
+    return {
+      lift:(active?shoulderLift:shoulderLift*.59)*bell+(active && !d?selectedLift:0),
+      clear:active && !d?1:0,
+      gap:active?(d>0?.55:d<0?-.25:0):0,
+    };
+  }
+  function hoverWeight(group,i) {
+    if(AR.hover?.group!==group || inspecting())return 0;
+    return Math.exp(-((i-AR.hover.index)**2)/2.2);
   }
 
   let CASE_POLY = null;
@@ -154,33 +94,45 @@ const libraryArray = (() => {
   }
 
 
-  function arrayFrame(width = W, height = H) {
-    const ax=journalMeta.axes, m=journalMeta.array, points=casePoly();
-    const boxWidth=Math.max(...points.map(p=>p[0]))-Math.min(...points.map(p=>p[0]));
-    const boxHeight=Math.max(...points.map(p=>p[1]))-Math.min(...points.map(p=>p[1]));
-    const preferred=.54 * arrayScale * clamp(Math.min(width/936,height/731),1,1.6);
-    const available=Math.max(.05,Math.min((width-dp(48))/boxWidth,(height-dp(106))/boxHeight));
-    const baseK=Math.min(preferred,available);
-    const k=Math.min(preferred * effectiveAppearance.arrayScale/100,available);
-    const lift=caseTargets(0,{sel:0},true,-1).lift;
-    const center=m.cover.reduce((p,q)=>[p[0]+q[0]/4,p[1]+q[1]/4],[0,0]);
-    const offset=[(center[0]-m.origin[0])*k,(center[1]-m.origin[1]+lift*ax.z[1])*k];
-    // RhinE's whole-scene origin leaves room in front of the shelves. Moving this
-    // origin also moves every rail/case; the sprite axes and camera remain intact.
-    const y=Math.max(height-dp(87),(height-dp(56))/2-offset[1]);
-    const anchor=Math.max(0,((height-dp(56))/2-y-offset[1])/(ax.y[1]*k));
-    // The resting cover center passes through the center of the artwork area.
-    // This origin depends on the viewport only, never on the selected Journal.
-    return {k,baseK,x:width/2-offset[0]-anchor*ax.y[0]*k,y,anchor,width,height};
+  function syncScene(snap=false) {
+    if(!journalMeta || !W || !H || !shelves.length){scene=null;return;}
+    const longest=Math.max(...shelves.map(shelf=>shelf.slots));
+    scene=arrayScene.geometry(W,H,journalMeta,casePoly(),debug.values,effectiveAppearance.arrayScale,longest,shelves.length);
+    aimShelves(snap);
+    window.dispatchEvent(new Event('array-layout-change'));
   }
-  function geometry() {
-    return arrayFrame();
+  function aimShelves(snap=false) {
+    if(!scene)return;
+    strip.to=arrayScene.viewportStart(scene,shelves.length,selectedShelf,strip.to);
+    selectedDepth.to=selectedShelf;
+    rows.forEach((row,group)=>{
+      const position=clamp(group-strip.to,0,scene.count-1);
+      const {slots}=shelves[group];
+      row.scroll.to=arrayScene.scrollTarget(row.sel,slots,arrayScene.visibleSlots(scene,position,slots),row.scroll.to);
+      if(snap){row.scroll.x=row.scroll.to;row.scroll.v=0;}
+    });
+    if(snap){
+      for(const spring of [strip,selectedDepth]){spring.x=spring.to;spring.v=0;}
+    }
   }
-  function projection(group, index, lift, gap = 0, position = state.track - strip.x) {
-    const g = geometry(), ax = journalMeta.axes;
-    const y = index - rows[group].scroll.x + gap, x = -position * 4.7;
-    return [g.x + (x * ax.x[0] + y * ax.y[0] + lift * ax.z[0]) * g.k,
-            g.y + (x * ax.x[1] + y * ax.y[1] + lift * ax.z[1]) * g.k];
+  function measureScene() {
+    if(!scene)return null;
+    const {wide,x,y,k,count,slotDx,slotDy,rowDx,rowDy}=scene;
+    const start=strip.to,{slots}=shelves[selectedShelf];
+    const pairs=(a,b)=>`${a.toFixed(1)}, ${b.toFixed(1)}`;
+    const last=Math.min(start+count,shelves.length);
+    return {
+      sceneMode:wide?'Wide':'Ordinary',sceneScale:`${k.toFixed(3)}×`,sceneOrigin:pairs(x,y),
+      sceneShelves:`${last-start} (${start+1}–${last})`,
+      sceneSlots:`${arrayScene.visibleSlots(scene,selectedShelf-start,slots)} / ${slots}`,
+      sceneCaseSpacing:pairs(slotDx,-slotDy),sceneShelfSpacing:pairs(-rowDx,-rowDy),
+    };
+  }
+  function projection(group,index,lift=0,gap=0) {
+    const g=scene,ax=journalMeta.axes,position=group-strip.x;
+    const slot=index-rows[group].scroll.x+gap;
+    return [g.x-position*g.rowDx+slot*g.slotDx+lift*ax.z[0]*g.k,
+            g.y-position*g.rowDy-slot*g.slotDy+lift*ax.z[1]*g.k];
   }
   function transformedQuad(q, ox, oy, k) { return q.map(([x, y]) => [ox + x * k, oy + y * k]); }
   function quadImage(image, q, ox, oy, k, alpha = 1) {
@@ -199,104 +151,205 @@ const libraryArray = (() => {
     ctx.fillStyle = journalMeta.skin.labelInk ?? effectiveAppearance.colors.fg; ctx.font = canvasFont('ui','label',500); ctx.fillText(label, 8, 21, 84);
     ctx.font = canvasFont('mono','body'); ctx.fillText(identifier, 8, 48, 84); ctx.restore();
   }
-  function topTitle(group, index, ox, oy, k) {
-    const ax = journalMeta.axes, m = journalMeta.array.origin;
-    const map = (x, y, z) => [ox + (m[0] + x * ax.x[0] + y * ax.y[0] + z * ax.z[0]) * k, oy + (m[1] + x * ax.x[1] + y * ax.y[1] + z * ax.z[1]) * k];
-    const a = map(-1.8, .15, 3.5), b = map(1.1, .15, 3.5), c = map(-1.8, -.15, 3.5);
-    ctx.save(); ctx.transform((b[0] - a[0]) / 290, (b[1] - a[1]) / 290, (c[0] - a[0]) / 33, (c[1] - a[1]) / 33, ...a);
-    ctx.fillStyle = journalMeta.skin.topPaper ?? effectiveAppearance.colors.panel; ctx.fillRect(0, 0, 290, 33);
-    ctx.fillStyle = journalMeta.skin.topInk ?? effectiveAppearance.colors.fg;
-    ctx.font = canvasFont('ui','label',500);
-    let title = shelves[group].journals[index].name.toUpperCase();
-    if (ctx.measureText(title).width > 275) {
-      while (ctx.measureText(title + '…').width > 275) title = title.slice(0, -1);
-      title += '…';
-    }
-    ctx.fillText(title, 8, 23); ctx.restore();
+  const titleCache=new Map();
+  function surface(width,height) {
+    const image=document.createElement('canvas');
+    image.width=width;image.height=height;
+    return image;
   }
-  function arrayCase(group, index, track, frame) {
-    const journal = shelves[group].journals[index];
-    const isInspected = group === state.shelf && track === state.track && index === selectedRow().sel && frame.time > 0;
-    if (isInspected && phaseTurn(frame) > 0) return;
-    const active = track === state.track, position = track - strip.x;
-    // Empty cases are drawing slots only, with no Journal or selection state.
-    const c = rows[group].cases.get(index) || { lift: { x: 0 }, clear: { x: 0 }, gap: { x: active ? .55 : 0 } };
-    const clear = active ? c.clear.x : 0;
-    const g = geometry(), m = journalMeta.array;
-    const [sx, sy] = projection(group, index, c.lift.x + (isInspected ? 2.2 * phaseLift(frame) : 0), c.gap.x, position);
-    const ox = sx - m.origin[0] * g.k, oy = sy - m.origin[1] * g.k, [width,height] = journalMeta.array_res.map(size=>size*g.k);
-    ctx.save();
-    const artworkPair = journal && journalCover(journal);
-    const tint = rowTint(position);
-    if (artworkPair) quadImage(artworkPair.blur, m.cover, ox, oy, g.k);
-    else {
-      ctx.beginPath(); transformedQuad(m.cover, ox, oy, g.k).forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y));
-      ctx.closePath(); ctx.fillStyle = effectiveAppearance.colors.case; ctx.fill();
+  function titleImage(name) {
+    const font=`500 ${effectiveAppearance.sizes.label*1.45}px ${effectiveAppearance.fonts.ui}`;
+    const paper=journalMeta.skin.topPaper??effectiveAppearance.colors.panel;
+    const ink=journalMeta.skin.topInk??effectiveAppearance.colors.fg;
+    const key=JSON.stringify([name,font,paper,ink]);
+    const cached=titleCache.get(key);
+    if(cached){titleCache.delete(key);titleCache.set(key,cached);return cached;}
+    const image=surface(290,33),g=image.getContext('2d');
+    g.fillStyle=paper;g.fillRect(0,0,image.width,image.height);
+    g.fillStyle=ink;g.font=font;g.textBaseline='middle';
+    let title=name.toUpperCase();
+    if(g.measureText(title).width>274){
+      const chars=Array.from(title);
+      while(chars.length && g.measureText(chars.join('')+'…').width>274)chars.pop();
+      title=chars.join('')+'…';
     }
-    if (tint > 0) {
-      ctx.save(); ctx.globalAlpha *= tint;
-      ctx.beginPath(); transformedQuad(m.cover, ox, oy, g.k).forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y));
-      ctx.closePath(); ctx.fillStyle = effectiveAppearance.colors.bg; ctx.fill(); ctx.restore();
-      ctx.drawImage(tintedSprite(arrayFrost, tint, 'case'), ox, oy, width, height);
-    } else {
-      if (artworkPair && clear > .01) quadImage(artworkPair.image, m.cover, ox, oy, g.k, clamp(clear));
-      ctx.save(); ctx.globalAlpha *= 1 - clamp(clear); ctx.drawImage(arrayFrost, ox, oy, width, height); ctx.restore();
-      ctx.save(); ctx.globalAlpha *= clamp(clear); ctx.drawImage(arrayClear, ox, oy, width, height); ctx.restore();
-    }
-    ctx.restore();
-    ctx.save();
-    if (journal && active) {const identity=sourceIdentity(journal);spine(m.label, ox, oy, g.k, identity.value,identity.label);}
-    if (journal && tint < .5) topTitle(group, index, ox, oy, g.k);
-    ctx.restore();
-    const quad = transformedQuad(m.cover, ox, oy, g.k);
-    if (journal && active && index === selectedRow().sel && clear > .6 && frame.time === 0) {
-      ctx.fillStyle = effectiveAppearance.colors.accent; quad.forEach(([x, y]) => ctx.fillRect(x - 2.5, y - 2.5, 5, 5));
-      const [x, y] = quad[1], lx = x + 22, ly = y - 27;
-      ctx.strokeStyle = effectiveAppearance.colors.fg; ctx.lineWidth = .8; ctx.beginPath(); ctx.moveTo(x + 4, y - 4); ctx.lineTo(lx, ly); ctx.lineTo(lx + 24, ly); ctx.stroke();
-      const identity=sourceIdentity(journal),label=`${identity.label} ${identity.value}`;
-      ctx.font = canvasFont('mono','caption');
-      ctx.fillStyle = effectiveAppearance.colors.fg; ctx.fillRect(lx + 24, ly - 9, ctx.measureText(label).width + 14, 18);
-      ctx.fillStyle = effectiveAppearance.colors.bg; ctx.fillText(label, lx + 31, ly + 3);
-    }
-    // Original resting hit polygon avoids moving the target under the pointer.
-    if (frame===inspection && active && journal) {
-      const target = caseTargets(index, rows[group], active, -1);
-      const rest = projection(group, index, target.lift, target.gap, position);
-      hitAreas.push({ group, index, quad: transformedQuad(casePoly(), rest[0] - m.origin[0] * g.k, rest[1] - m.origin[1] * g.k, g.k) });
-    }
+    g.fillText(title,8,17);
+    titleCache.set(key,image);
+    if(titleCache.size>160)titleCache.delete(titleCache.keys().next().value);
+    return image;
   }
-  const rowAlpha = position => clamp(1 + position);
-  const rowTint = position => Math.round(clamp(.38 * clamp(position) + .14 * Math.max(0, position), 0, .8) * 10) / 10;
-  function tintedSprite(source, f, type) {
-    // Canvas equivalent of RhinE's Direct2D colour matrix: RGB*(1-f)+background*f,
-    // preserving source alpha. Cached at the original 0.1 tint steps.
-    const key = `${type}-${f}`;
-    if (fadedSprites.has(key)) return fadedSprites.get(key);
-    const image = document.createElement('canvas'); image.width = source.width; image.height = source.height;
-    const g = image.getContext('2d'); g.drawImage(source, 0, 0);
-    const pixels = g.getImageData(0, 0, image.width, image.height);
-    const bg = effectiveAppearance.colors.bg.slice(1).match(/../g).map(byte=>parseInt(byte,16));
-    for (let i = 0; i < pixels.data.length; i += 4)
-      for (let c = 0; c < 3; c++) pixels.data[i + c] = pixels.data[i + c] * (1 - f) + bg[c] * f;
-    g.putImageData(pixels, 0, 0); fadedSprites.set(key, image); return image;
+  function topTitle(name,ox,oy,k,alpha) {
+    const ax=journalMeta.axes,origin=journalMeta.array.origin;
+    const map=(x,y)=>origin.map((v,i)=>v+x*ax.x[i]+y*ax.y[i]+3.5*ax.z[i]);
+    const quad=[map(-1.8,.15),map(1.1,.15),map(1.1,-.15),map(-1.8,-.15)];
+    const [a,b,,d]=quad,dx=b[0]-a[0],dy=b[1]-a[1],length=Math.hypot(dx,dy);
+    const height=Math.abs(dx*(d[1]-a[1])-dy*(d[0]-a[0]))/length;
+    if(length*k>=65 && height*k>=7)quadImage(titleImage(name),quad,ox,oy,k,alpha);
   }
-  function drawRail(group, slot, slots, position) {
-    const g = geometry(), [sx, sy] = projection(group, slot, 0, 0, position), type = slot < 0 ? 'front' : slot >= slots ? 'back' : 'mid';
-    ctx.save();
-    const ox = sx - railMeta.origin[0] * g.k, oy = sy - railMeta.origin[1] * g.k;
-    const tint = rowTint(position), image = railImages[type];
-    ctx.drawImage(tint > 0 ? tintedSprite(image, tint, `rail-${type}`) : image, ox, oy, 900 * g.k, 900 * g.k);
-    ctx.restore();
+  function polygonPath(points) {
+    ctx.beginPath();
+    points.forEach(([x,y],i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y));
+    ctx.closePath();
+  }
+  function caseLift(c) {
+    return c.lift.x+c.hover.x*debug.values.hoverLift;
+  }
+  function caseOutline(group,index,lift,gap) {
+    const [x,y]=projection(group,index,lift,gap),{k}=scene;
+    const [originX,originY]=journalMeta.array.origin;
+    return transformedQuad(casePoly(),x-originX*k,y-originY*k,k);
+  }
+  function cornerMarks(quad,alpha=1) {
+    ctx.save();ctx.globalAlpha*=alpha;ctx.fillStyle=effectiveAppearance.colors.accent;
+    quad.forEach(([x,y])=>ctx.fillRect(x-2.5,y-2.5,5,5));ctx.restore();
+  }
+  function selectionPlate(identity,[x,y]) {
+    const lx=x+22,ly=y-27;
+    ctx.strokeStyle=effectiveAppearance.colors.fg;ctx.lineWidth=.8;
+    ctx.beginPath();ctx.moveTo(x+4,y-4);ctx.lineTo(lx,ly);ctx.lineTo(lx+24,ly);ctx.stroke();
+    const label=`${identity.label} ${identity.value}`;
+    ctx.font=canvasFont('mono','caption');
+    ctx.fillStyle=effectiveAppearance.colors.fg;ctx.fillRect(lx+24,ly-9,ctx.measureText(label).width+14,18);
+    ctx.fillStyle=effectiveAppearance.colors.bg;ctx.fillText(label,lx+31,ly+3);
+  }
+  function arrayCase(group,index,frame,tint,focus) {
+    const journal=shelves[group].journals[index],c=caseState(group,index);
+    const selected=group===selectedShelf && index===selectedRow().sel;
+    const lifted=selected && frame.time>0;
+    if(lifted && phaseTurn(frame)>0)return;
+    const lift=lifted?phaseLift(frame):0;
+    const extraLift=debug.values.inspectionLift*lift;
+    const clear=effectiveAppearance.frost?mix(clamp(c.clear.x),1,lift):1;
+    const {k}=scene,m=journalMeta.array;
+    const [sx,sy]=projection(group,index,caseLift(c)+extraLift,c.gap.x);
+    const ox=sx-m.origin[0]*k,oy=sy-m.origin[1]*k;
+    const [width,height]=journalMeta.array_res.map(size=>size*k);
+    if(ox>W || ox+width<0 || oy>H || oy+height<0)return;
+    if(lifted){
+      ctx.save();ctx.globalAlpha=mix(ctx.globalAlpha,1,lift);
+      tint*=1-lift;focus=mix(focus,1,lift);
+    }
+    paintCover(journalCover(journal),m.cover,ox,oy,k,clear,tint);
+    drawMaterial(arrayFrost,ox,oy,width,height,tint,arrayClear,clear);
+    const identity=sourceIdentity(journal);
+    if(focus>0){
+      ctx.save();ctx.globalAlpha*=focus;spine(m.label,ox,oy,k,identity.value,identity.label);ctx.restore();
+    }
+    const titleAlpha=(1-lift)*Math.max(clamp((.55-tint)/.24),clamp(c.hover.x));
+    if(titleAlpha>0)topTitle(journal.name,ox,oy,k,titleAlpha);
+    if(!frame.time && AR.hover?.group===group && AR.hover.index===index){
+      polygonPath(transformedQuad(casePoly(),ox,oy,k));
+      ctx.strokeStyle=effectiveAppearance.colors.accent;ctx.lineWidth=1.5;ctx.stroke();
+    }
+    if(selected && c.clear.x>.6 && !frame.time){
+      const quad=transformedQuad(m.cover,ox,oy,k);
+      cornerMarks(quad);
+      selectionPlate(identity,quad[1]);
+    }
+    if(frame===inspection && !inspecting() && ctx.globalAlpha>=.08){
+      // Use the moving shelf/slot and its lift spring before the hover offset.
+      hitAreas.push({group,index,quad:caseOutline(group,index,c.lift.x,c.gap.x)});
+    }
+    if(lifted)ctx.restore();
+  }
+  const rowAlpha=position=>clamp(1+position)*clamp((scene.count-position)/.8);
+  function rowTint(position,distance) {
+    if(scene.wide)return clamp(.32*Math.min(distance,1)+.24*distance/Math.max(1,scene.count-1),0,.6);
+    return clamp(.38*clamp(position)+.14*Math.max(0,position),0,.8);
   }
 
-  function caseWindow(group, position, slots) {
+  const blendSurfaces=new Map(),materialSurfaces=new WeakMap();
+  const rowMaterials=new Map();
+  function contour(source) {
+    if(tintContours.has(source))return tintContours.get(source);
+    const image=surface(source.width,source.height),g=image.getContext('2d');
+    g.drawImage(source,0,0);g.globalCompositeOperation='source-in';
+    g.fillStyle=effectiveAppearance.colors.bg;g.fillRect(0,0,image.width,image.height);
+    tintContours.set(source,image);
+    return image;
+  }
+  function drawMaterial(source,x,y,width,height,tint,clear=source,amount=0) {
+    if(amount===1){source=clear;amount=0;}
+    if(!tint && !amount){ctx.drawImage(source,x,y,width,height);return;}
+    const surfaces=amount?blendSurfaces:materialSurfaces;
+    const key=amount?source.width+'x'+source.height:source;
+    if(!surfaces.has(key))surfaces.set(key,surface(source.width,source.height));
+    const image=surfaces.get(key);
+    if(amount || rowMaterials.get(source)!==tint){
+      blendMaterial(image,source,tint,clear,amount);
+      if(!amount)rowMaterials.set(source,tint);
+    }
+    ctx.drawImage(image,x,y,width,height);
+  }
+  function blendMaterial(image,source,tint,clear,amount) {
+    const g=image.getContext('2d');
+    g.clearRect(0,0,image.width,image.height);
+    // Add weighted premultiplied layers in isolation. Alpha is interpolated
+    // once, so transparent edges do not gain opacity as the tint increases.
+    g.globalCompositeOperation='lighter';
+    function layer(sprite,weight){
+      if(!weight)return;
+      g.globalAlpha=weight*(1-tint);g.drawImage(sprite,0,0);
+      if(tint){g.globalAlpha=weight*tint;g.drawImage(contour(sprite),0,0);}
+    }
+    layer(source,1-amount);layer(clear,amount);
+  }
+  const coverBlend=surface(256,256);
+  function paintCover({image,blur},quad,x,y,k,clear,tint) {
+    if(!tint && (clear===0 || clear===1)){
+      quadImage(clear?image:blur,quad,x,y,k);
+      return;
+    }
+    const g=coverBlend.getContext('2d');
+    g.globalAlpha=1;g.drawImage(clear===1?image:blur,0,0,256,256);
+    if(clear>0 && clear<1){g.globalAlpha=clear;g.drawImage(image,0,0,256,256);}
+    if(tint){
+      g.globalAlpha=tint;g.fillStyle=effectiveAppearance.colors.bg;g.fillRect(0,0,256,256);
+    }
+    quadImage(coverBlend,quad,x,y,k);
+  }
+  function railAccent(source) {
+    const accent=effectiveAppearance.colors.accent;
+    if(accent==='#ff7a01')return source;
+    if(accentedRails.has(source))return accentedRails.get(source);
+    const image=surface(source.width,source.height),g=image.getContext('2d');
+    g.drawImage(source,0,0);
+    const pixels=g.getImageData(0,0,image.width,image.height),{data}=pixels;
+    const color=[1,3,5].map(i=>parseInt(accent.slice(i,i+2),16)/255);
+    for(let i=0;i<data.length;i+=4){
+      const [r,green,b]=[data[i],data[i+1],data[i+2]];
+      const chroma=r-b;
+      if(!data[i+3] || chroma<=10 || green<=b || green>=r)continue;
+      const orange=clamp((chroma-10)/24)*clamp(1-Math.abs((green-b)/chroma-.47)/.25);
+      for(let channel=0;channel<3;channel++)data[i+channel]=mix(data[i+channel],b+chroma*color[channel],orange);
+    }
+    g.putImageData(pixels,0,0);accentedRails.set(source,image);
+    return image;
+  }
+  function drawRail(group,slot,slots,tint) {
+    const {k}=scene,[sx,sy]=projection(group,slot),type=slot<0?'front':slot>=slots?'back':'mid';
+    const ox=sx-railMeta.origin[0]*k,oy=sy-railMeta.origin[1]*k;
+    drawMaterial(railAccent(railImages[type]),ox,oy,railMeta.res[0]*k,railMeta.res[1]*k,tint);
+    if(type==='front'){
+      const label=railMeta.label;
+      ctx.save();
+      ctx.transform((label[1][0]-label[0][0])*k/80,(label[1][1]-label[0][1])*k/80,
+        (label[3][0]-label[0][0])*k/15,(label[3][1]-label[0][1])*k/15,ox+label[0][0]*k,oy+label[0][1]*k);
+      ctx.globalAlpha*=1-tint;
+      ctx.fillStyle='#151515';ctx.font=canvasFont('mono','label',500);
+      ctx.textAlign='center';ctx.textBaseline='middle';
+      ctx.fillText(`ROW ${pad(group+1)}`,40,8,74);ctx.restore();
+    }
+  }
+
+  function caseWindow(group, slots) {
     // Source caseWindow's projected visibility, solved as an interval instead of scanning a long Group.
-    const g=geometry(), ax=journalMeta.axes, m=journalMeta.array;
-    const [x,y]=projection(group,0,0,0,position), dx=ax.y[0]*g.k, dy=-ax.y[1]*g.k, margin=dp(160);
+    const g=scene, ax=journalMeta.axes, m=journalMeta.array;
+    const [x,y]=projection(group,0,0), {slotDx:dx,slotDy:dy}=g, margin=160;
     const left=-Math.max(m.origin[0],railMeta.origin[0])*g.k;
     const right=Math.max(journalMeta.array_res[0]-m.origin[0],900-railMeta.origin[0])*g.k;
     // Include the selection shoulder, hover and inspection lift; capacity itself never uses these animations.
-    const top=-Math.max(m.origin[1]+(4.3+.5)*Math.abs(ax.z[1]),railMeta.origin[1])*g.k;
+    const top=-Math.max(m.origin[1]+(debug.values.selectedLift+debug.values.shoulderLift+debug.values.hoverLift+debug.values.inspectionLift)*Math.abs(ax.z[1]),railMeta.origin[1])*g.k;
     const bottom=Math.max(journalMeta.array_res[1]-m.origin[1],900-railMeta.origin[1])*g.k;
     return [Math.max(-1,Math.ceil(Math.max((-margin-x-right)/dx,(y+top-H-margin)/dy))),
       Math.min(slots,Math.floor(Math.min((W+margin-x-left)/dx,(y+bottom+margin)/dy)))];
@@ -312,31 +365,36 @@ const libraryArray = (() => {
     ctx.fillStyle=effectiveAppearance.colors.bg;ctx.fillRect(0, 0, W, H);
     // Replay draws transient poses without replacing the live hit geometry.
     if(frame===inspection)hitAreas.length=0;
-    if (!journalMeta || !shelves.length || W <= 0 || H <= 0) return;
-    // RhinE's back-to-front rail/case ordering, one finite row per physical shelf.
-    for (let track = shelves.length - 1; track >= Math.max(0, Math.floor(strip.x) - 1); track--) {
-      const group = track, row = rows[group], pos = track - strip.x, active = track === state.track;
-      if (pos <= -1) continue;
-      const slots = slotCount(group), [first,last]=caseWindow(group,pos,slots);
-      if (first > last) continue;
-      ctx.save();
-      ctx.globalAlpha = rowAlpha(pos);
-      const items = [];
-      for (let i = first; i <= last; i++)
-        items.push({ i, rail: true, close: -.62 * (i - row.scroll.x + .4) });
-      for (let i = Math.max(0,first); i <= Math.min(slots-1,last); i++) {
-        const c = row.cases.get(i);
-        items.push({ i, rail: false, close: -.62 * (i - row.scroll.x + (c ? c.gap.x : active ? .55 : 0)) + .64 * (c ? c.lift.x : 0) * .2 });
+    if(!scene)return;
+    // Back to front across shelves and within each projected rail.
+    const front=Math.max(0,Math.floor(strip.x)),back=Math.min(shelves.length-1,Math.floor(strip.x+scene.count));
+    for(let group=back;group>=front;group--){
+      const row=rows[group],pos=group-strip.x,alpha=rowAlpha(pos);
+      if(!alpha)continue;
+      const {slots,journals}=shelves[group],[first,last]=caseWindow(group,slots);
+      if(first>last)continue;
+      ctx.save();ctx.globalAlpha=alpha;
+      rowMaterials.clear();
+      const distance=Math.abs(group-selectedDepth.x),tint=rowTint(pos,distance),focus=clamp(1-distance);
+      const items=[];
+      for(let i=first;i<=last;i++)items.push({i,rail:true,close:-.62*(i+.4)*debug.values.casePitch});
+      for(let i=Math.max(0,first);i<=Math.min(journals.length-1,last);i++){
+        const c=caseState(group,i);
+        // Hover changes the artwork pose without changing the stacking of
+        // its resting hit polygon and the neighbouring cases.
+        items.push({i,rail:false,close:-.62*(i+c.gap.x)*debug.values.casePitch+.128*c.lift.x});
       }
-      items.sort((a, b) => a.close - b.close);
-      for (const item of items) {
-        if (item.rail) drawRail(group, item.i, slots, pos);
-        else arrayCase(group, item.i, track, frame);
+      items.sort((a,b)=>a.close-b.close);
+      for(const item of items){
+        if(item.rail)drawRail(group,item.i,slots,tint);
+        else arrayCase(group,item.i,frame,tint,focus);
       }
       ctx.restore();
     }
-    const {fadeStart,fadeEnd}=fadeGeometry();
-    const fade = ctx.createLinearGradient(0, fadeStart, 0, fadeEnd);
+    rowMaterials.clear();
+    // Keep the front rail's plate readable where it meets the bottom edge.
+    const fadeStart=Math.min(H*.95,scene.y+35);
+    const fade = ctx.createLinearGradient(0, fadeStart, 0, H+32);
     fade.addColorStop(0, effectiveAppearance.colors.bg+'00'); fade.addColorStop(1, effectiveAppearance.colors.bg);
     ctx.fillStyle = fade; ctx.fillRect(0, fadeStart, W, H-fadeStart);
     if (frame.time > liftDuration(frame)) {
@@ -344,14 +402,6 @@ const libraryArray = (() => {
       ctx.save(); ctx.globalAlpha = progress * .82; ctx.fillStyle = effectiveAppearance.colors.bg; ctx.fillRect(0, 0, W, H); ctx.restore();
       drawInspection(frame);
     }
-  }
-
-  function fadeGeometry(frame = geometry()) {
-    const k=frame.k, points=casePoly();
-    const height=(Math.max(...points.map(p=>p[1]))-Math.min(...points.map(p=>p[1])))*k;
-    // A local offset from the shelf origin, independent of the controls below.
-    const fadeEnd=frame.y+dp(39*k/(.54*arrayScale));
-    return {fadeEnd,fadeStart:fadeEnd-dp(clamp(height*.3,56,96))};
   }
 
   function arrayControlGeometry(width, height, metrics, count, positions = {}) {
@@ -386,10 +436,10 @@ const libraryArray = (() => {
   }
   function layoutArrayControls(metrics = arrayControlMetrics()) {
     if (!metrics || !journalMeta || !railMeta || !shelves.length || W<=0 || H<=0) return;
-    const key=[W,H,devicePixelRatio,...Object.values(metrics),shelves[state.shelf].journals.length,JSON.stringify(debug.values.positions)].join('|');
+    const key=[W,H,devicePixelRatio,...Object.values(metrics),shelves[selectedShelf].journals.length,JSON.stringify(debug.values.positions)].join('|');
     if (key===arrayControlsKey) return;
     arrayControlsKey=key;
-    arrayControls=arrayControlGeometry(W,H,metrics,shelves[state.shelf].journals.length,debug.values.positions);
+    arrayControls=arrayControlGeometry(W,H,metrics,shelves[selectedShelf].journals.length,debug.values.positions);
     for (const [selector,box] of [['.selection-count',arrayControls.count],['.journal-navigation',arrayControls.ruler],['.group-navigation',arrayControls.group]]) {
       const style=collection.querySelector(selector).style;
       style.left=`${box.left}px`;style.top=`${box.top}px`;
@@ -402,16 +452,16 @@ const libraryArray = (() => {
     const row=rows[group];
     let c=row.cases.get(index);
     if(!c){
-      const target=caseTargets(index,row,group===state.shelf);
-      c={lift:Spring(target.lift,13),clear:Spring(target.clear,8),gap:Spring(target.gap,11)};
+      const target=caseTargets(index,row,group);
+      c={lift:Spring(target.lift,13),clear:Spring(target.clear,8),gap:Spring(target.gap,11),hover:Spring(0,13)};
       row.cases.set(index,c);
     }
     return c;
   }
   function syncCaseCache(group) {
     const row=rows[group],position=group-strip.x;
-    const [first,last]=position>-1?caseWindow(group,position,slotCount(group)):[1,0];
-    const pinned=group===state.shelf && inspection.time>0?row.sel:-1;
+    const [first,last]=rowAlpha(position)>0?caseWindow(group,shelves[group].slots):[1,0];
+    const pinned=group===selectedShelf && inspection.time>0?row.sel:-1;
     for(const i of row.cases.keys())if((i<first || i>last) && i!==pinned)row.cases.delete(i);
     for(let i=Math.max(0,first);i<=Math.min(shelves[group].journals.length-1,last);i++)caseState(group,i);
     if(pinned>=0)caseState(group,pinned);
@@ -423,24 +473,26 @@ const libraryArray = (() => {
     lastTime = now;
     let more = stepInspection(dt);
     more = stepInspectionReplay(dt) || more;
-    if (journalMeta && shelves.length && !inspecting()) {
+    if (scene && !inspecting()) {
       more = updateRuler(dt) || more;
-      strip.to = state.track;
       more = stepSpring(strip, dt) || more;
+      more = stepSpring(selectedDepth,dt) || more;
       rows.forEach((row, group) => {
         more = stepSpring(row.scroll, dt) || more;
         syncCaseCache(group);
         row.cases.forEach((c, slot) => {
-          const active=group===state.shelf, target=caseTargets(slot,row,active);
+          const active=group===selectedShelf, target=caseTargets(slot,row,group);
+          target.hover=hoverWeight(group,slot);
           c.lift.w=active?13:7;
-          for (const key of ['lift', 'clear', 'gap']) {
+          for (const key of ['lift', 'clear', 'gap', 'hover']) {
             c[key].to=target[key];
-            more=stepSpring(c[key],dt) || more;
+            more=stepSpring(c[key],Math.min(dt,.032)) || more;
           }
         });
       });
     }
     draw();
+    if(!inspectionReplay)more=refreshHover() || more;
     if (more) requestAnimationFrame(tick);
     else { running=false;lastTime=0; }
   }
@@ -457,18 +509,15 @@ const libraryArray = (() => {
     if(W===width && H===height && ratio===scale)return;
     stopInspectionReplay();
     W=width;H=height;ratio=scale;
+    hitAreas.length=0;
     cancelRulerDrag();
     canvas.width=Math.round(W*ratio);canvas.height=Math.round(H*ratio);
-    settleShelfScroll();
+    syncScene(true);
     if (shelves.length) {layoutArrayControls();layoutRuler();}
     hideTickLabel();
     window.dispatchEvent(new Event('array-layout-change'));
     wake();
-  }
-  function settleShelfScroll() {
-    if (journalMeta) rows.forEach(row=>{
-      row.scroll.x=row.scroll.to=scrollTarget(row.sel);row.scroll.v=0;
-    });
+    return true;
   }
   function applyInspectionTiming() {
     const {totalDurationMs,liftEndMs}=debug.values;
@@ -476,24 +525,28 @@ const libraryArray = (() => {
     inspection.liftEndMs=liftEndMs;
     inspection.time=inspection.target?inspection.duration:0;
   }
-  function applyShelfCapacity() {
+  function applyShelfLimits() {
     shelfReallocationPending=false;
-    const next=debug.values.shelfCapacity;
-    if(shelfCapacity===next)return;
-    shelfCapacity=next;
+    const next=debug.values;
+    if(minSlots===next.minSlots && maxSlots===next.maxSlots)return;
+    ({minSlots,maxSlots}=next);
     rebuildShelves(selectedJournal()?.key);
-    settleShelfScroll();
+    syncScene(true);
     if(shelves.length)updateJournal();
   }
+  const shelfParameters=['array.minSlots','array.maxSlots'];
+  const geometryParameters=['array.caseScale','array.casePitch','array.shelfPitch',
+    'array.originX','array.originBottom','array.selectedLift','array.shoulderLift'];
   window.visualDebug.subscribe('array',({ids,phase,changed})=>{
     refreshInspectionReplay();
-    if(phase!=='input' && ids.includes('array.shelfCapacity')){
+    if(phase!=='input' && ids.some(id=>shelfParameters.includes(id))){
       shelfReallocationPending=true;
-      if(!inspectionMoving())applyShelfCapacity();
+      if(!inspectionMoving())applyShelfLimits();
     }
     if(!changed)return;
     if(!inspectionMoving() && ids.some(id=>['array.liftEndMs','array.totalDurationMs'].includes(id)))applyInspectionTiming();
     if(ids.includes('array.height'))resizeArray();
+    if(ids.some(id=>geometryParameters.includes(id)))syncScene(true);
     if(arrayActive() && shelves.length && ids.some(id=>id.startsWith('array.positions.'))){
       if(inspecting())layoutJournalControls(inspectionPose()?.bounds);
       else {layoutArrayControls();layoutRuler();}
@@ -501,44 +554,28 @@ const libraryArray = (() => {
     wake();
   });
 
-  function visibleSlots() {
-    if (!journalMeta || W <= 0 || H <= 0) return 1;
-    // S: a selected case's full resting silhouette must fit, independently of hover and current springs.
-    const g=arrayFrame(), ax=journalMeta.axes, m=journalMeta.array;
-    const lift=caseTargets(0,{sel:0},true,-1).lift;
-    const points=casePoly().map(([x,y])=>[g.x+(x-m.origin[0])*g.k,g.y+(y-m.origin[1]+lift*ax.z[1])*g.k]);
-    const across=(W-dp(24)-Math.max(...points.map(p=>p[0])))/(ax.y[0]*g.k);
-    const above=(Math.min(...points.map(p=>p[1]))-dp(24))/(-ax.y[1]*g.k);
-    return Math.max(1,Math.floor(Math.min(across,above))+1);
-  }
-  function scrollTarget(index) {
-    const visible = visibleSlots(), anchor = arrayFrame().anchor;
-    return clamp(index - anchor, 0, Math.max(0, shelfCapacity - visible));
-  }
-
   function bringIntoView(group,index) {
-    state.shelf=state.track=group;
-    const row=selectedRow();
-    row.sel=index;
-    if(journalMeta)row.scroll.to=scrollTarget(index);
-    AR.hover=-1;
+    selectedShelf=group;
+    selectedRow().sel=index;
+    aimShelves();
+    window.dispatchEvent(new Event('array-layout-change'));
   }
   function selectJournal(group,index) {
-    if (!rulerEnabled())return;
+    const journal=shelves[group]?.journals[index];
+    if(!journal || !canBrowse())return;
     bringIntoView(group,index);
-    updateJournal();
-    onSelect(selectedJournal().key);
+    onSelect(journal.key);
     wake();
   }
   function moveJournal(delta) {
-    if (!shelves.length) return;
-    const slots = activeSlots(state.shelf), position = slots.indexOf(selectedRow().sel);
-    selectJournal(state.shelf, slots[clamp(position + delta, 0, slots.length - 1)]);
+    if(!shelves.length)return;
+    const {sel}=selectedRow(),next=clamp(sel+delta,0,shelves[selectedShelf].journals.length-1);
+    if(next!==sel)selectJournal(selectedShelf,next);
   }
   function moveShelf(delta) {
     if (!shelves.length) return;
-    const group = clamp(state.shelf + delta, 0, shelves.length - 1);
-    if(group!==state.shelf)selectJournal(group, rows[group].sel);
+    const group = clamp(selectedShelf + delta, 0, shelves.length - 1);
+    if(group!==selectedShelf)selectJournal(group, rows[group].sel);
   }
   function button(text, label, action) {
     const node = document.createElement('button'); node.type = 'button';
@@ -546,50 +583,48 @@ const libraryArray = (() => {
     node.addEventListener('click', action); return node;
   }
   function updateJournal() {
-    const group = shelves[state.shelf];
-    const slots = activeSlots(state.shelf);
-    $('selection-number').textContent = pad(slots.indexOf(selectedRow().sel) + 1);
-    $('selection-total').textContent = `/ ${pad(slots.length)}`;
-    $('group-number').textContent = `SHELF ${pad(state.shelf + 1)} / ${pad(shelves.length)}`;
+    const group = shelves[selectedShelf];
+    const count=group.journals.length;
+    $('selection-number').textContent = pad(selectedRow().sel+1);
+    $('selection-total').textContent = `/ ${pad(count)}`;
+    $('group-number').textContent = `SHELF ${pad(selectedShelf + 1)} / ${pad(shelves.length)}`;
     const labels=group.segments.map(segmentLabel);
-    $('group-name').replaceChildren(...labels.map(label=>{
-      const line=document.createElement('span');line.textContent=label;return line;
-    }));
+    $('group-name').textContent=labels.join(' · ');
     $('group-name').title=labels.join('\n');
     $('group-name').setAttribute('aria-label',labels.join(', '));
-    $('previous-group').disabled=state.shelf===0;
-    $('next-group').disabled=state.shelf===shelves.length-1;
+    $('previous-group').disabled=selectedShelf===0;
+    $('next-group').disabled=selectedShelf===shelves.length-1;
     // Keep a Journal's existing tick button when it stays on the same shelf.
-    if ($('journal-ticks').dataset.group !== String(state.shelf)) {
+    if ($('journal-ticks').dataset.group !== String(selectedShelf)) {
       cancelRulerDrag();
       hideTickLabel();
       AR.hoverTick = AR.focusTick = -1;
       AR.ticks.clear();
       AR.rulerStart.x = AR.rulerStart.to = rulerStartTarget(); AR.rulerStart.v = 0;
-      $('journal-ticks').dataset.group = state.shelf;
-      updateJournalTicks(group,slots);
+      $('journal-ticks').dataset.group = selectedShelf;
+      updateJournalTicks(group);
     }
     layoutArrayControls();layoutRuler();
-    $('previous-journal').disabled = selectedRow().sel === slots[0];
-    $('next-journal').disabled = selectedRow().sel === slots.at(-1);
+    $('previous-journal').disabled = selectedRow().sel===0;
+    $('next-journal').disabled = selectedRow().sel===count-1;
   }
-  function updateJournalTicks(group,slots) {
+  function updateJournalTicks(group) {
     const ticks=$('journal-ticks'),focused=document.activeElement;
     const existing=new Map([...ticks.children].map(tick=>[tick.dataset.journal,tick]));
-    slots.forEach((slot,index)=>{
-      const journal=group.journals[slot],label=`选择 ${journal.name}`;
+    group.journals.forEach((journal,index)=>{
+      const label=`选择 ${journal.name}`;
       let tick=existing.get(journal.key);
       existing.delete(journal.key);
       if(!tick){
         // Pointer selection commits on release. Keyboard clicks have detail 0.
         tick=button('',label,event=>{
-          if(event.detail===0 && rulerEnabled())selectJournal(state.shelf,Number(tick.dataset.slot));
+          if(event.detail===0 && canBrowse())selectJournal(selectedShelf,Number(tick.dataset.slot));
         });
         tick.addEventListener('focus',()=>{AR.focusTick=Number(tick.dataset.slot);wake();});
         tick.addEventListener('blur',()=>{AR.focusTick=-1;wake();});
         tick.dataset.journal=journal.key;
       }
-      tick.dataset.slot=slot;
+      tick.dataset.slot=index;
       if(tick.getAttribute('aria-label')!==label)tick.setAttribute('aria-label',label);
       if(ticks.children[index]!==tick)ticks.insertBefore(tick,ticks.children[index] || null);
     });
@@ -604,28 +639,26 @@ const libraryArray = (() => {
     return arrayControls?.capacity ?? 8;
   }
   function rulerStartTarget() {
-    const count = shelves[state.shelf]?.journals.length || 0;
+    const count = shelves[selectedShelf]?.journals.length || 0;
     return clamp((selectedRow()?.sel || 0) - Math.floor(rulerCount() / 2), 0, Math.max(0, count - rulerCount()));
   }
   function updateRuler(dt) {
     AR.rulerStart.to = rulerStartTarget();
-    if (effectiveAppearance.reducedMotion) { AR.rulerStart.x = AR.rulerStart.to; AR.rulerStart.v = 0; }
     let more = stepSpring(AR.rulerStart, dt);
     const hover = AR.hoverTick >= 0 ? AR.hoverTick : AR.focusTick;
-    for (let i = 0; i < shelves[state.shelf].journals.length; i++) {
+    for (let i = 0; i < shelves[selectedShelf].journals.length; i++) {
       const distance = hover >= 0 ? i - hover : 99;
       const target = i === selectedRow().sel ? 30 : 10 + 12 * Math.exp(-distance * distance / 1.5);
       if (!AR.ticks.has(i)) AR.ticks.set(i, Spring(target, 18));
       const mark = AR.ticks.get(i); mark.to = target;
-      if (effectiveAppearance.reducedMotion) { mark.x = mark.to; mark.v = 0; }
-      more = stepSpring(mark, dt) || more;
+      more = stepSpring(mark, Math.min(dt,.032)) || more;
     }
     layoutRuler();
     return more;
   }
   function layoutRuler() {
     if (!shelves.length) return;
-    const count = shelves[state.shelf].journals.length, capacity = rulerCount(), start = AR.rulerStart.x;
+    const count = shelves[selectedShelf].journals.length, capacity = rulerCount(), start = AR.rulerStart.x;
     $('journal-ticks').style.width = `${Math.min(count, capacity) * dp(7) + dp(4)}px`;
     $('next-journal').style.left = `${Math.min(count, capacity) * dp(7) + dp(54)}px`;
     [...$('journal-ticks').children].forEach((mark, i) => {
@@ -638,15 +671,15 @@ const libraryArray = (() => {
       mark.setAttribute('aria-current', String(selected));
     });
     const hover = AR.hoverTick >= 0 ? AR.hoverTick : AR.focusTick;
-    if (hover >= 0 && rulerEnabled()) showTickLabel($('journal-ticks').children[hover], hover);
+    if (hover >= 0 && canBrowse()) showTickLabel($('journal-ticks').children[hover], hover);
     else hideTickLabel();
   }
-  function rulerEnabled() {
-    return journalMeta && dataReady && shelves.length && !inspecting() && arrayActive() && !blocked();
+  function canBrowse() {
+    return Boolean(scene) && dataReady && !inspecting() && arrayActive() && !blocked();
   }
   function rulerTickAt(clientX) {
     const rect = $('journal-ticks').getBoundingClientRect();
-    return clamp(Math.round((clientX - rect.left - dp(4)) / dp(7) + AR.rulerStart.x), 0, shelves[state.shelf].journals.length - 1);
+    return clamp(Math.round((clientX - rect.left - dp(4)) / dp(7) + AR.rulerStart.x), 0, shelves[selectedShelf].journals.length - 1);
   }
   function cancelRulerDrag() {
     const drag = AR.rulerDrag; AR.rulerDrag = null;
@@ -654,23 +687,23 @@ const libraryArray = (() => {
   }
   $('journal-ticks').setAttribute('role', 'group');
   $('journal-ticks').addEventListener('pointerdown', event => {
-    if (event.button !== 0 || !rulerEnabled()) return;
+    if (event.button !== 0 || !canBrowse()) return;
     event.preventDefault();
-    AR.rulerDrag = { pointerId: event.pointerId, group: state.shelf };
+    AR.rulerDrag = { pointerId: event.pointerId, group: selectedShelf };
     $('journal-ticks').setPointerCapture(event.pointerId);
     AR.hoverTick = rulerTickAt(event.clientX); wake();
   });
   $('journal-ticks').addEventListener('pointermove', event => {
-    if (!rulerEnabled() || (AR.rulerDrag && AR.rulerDrag.pointerId !== event.pointerId)) return;
+    if (!canBrowse() || (AR.rulerDrag && AR.rulerDrag.pointerId !== event.pointerId)) return;
     AR.hoverTick = rulerTickAt(event.clientX); wake();
   });
   $('journal-ticks').addEventListener('pointerup', event => {
     const drag = AR.rulerDrag;
     if (!drag || drag.pointerId !== event.pointerId) return;
-    const index = rulerTickAt(event.clientX), enabled = rulerEnabled() && drag.group === state.shelf;
+    const index = rulerTickAt(event.clientX), enabled = canBrowse() && drag.group === selectedShelf;
     cancelRulerDrag(); AR.hoverTick = -1;
     if (enabled) {
-      selectJournal(state.shelf, index);
+      selectJournal(selectedShelf, index);
       $('journal-ticks').children[index]?.focus({ preventScroll: true });
     }
     wake();
@@ -682,19 +715,19 @@ const libraryArray = (() => {
     if (!AR.rulerDrag) { AR.hoverTick = -1; wake(); }
   });
   $('journal-ticks').addEventListener('keydown', event => {
-    if (!rulerEnabled()) return;
-    const last = shelves[state.shelf].journals.length - 1;
+    if (!canBrowse()) return;
+    const last = shelves[selectedShelf].journals.length - 1;
     const index = { ArrowUp: selectedRow().sel + 1, ArrowDown: selectedRow().sel - 1, Home: 0, End: last }[event.key];
     if (index === undefined) return;
-    event.preventDefault(); selectJournal(state.shelf, clamp(index, 0, last));
+    event.preventDefault(); selectJournal(selectedShelf, clamp(index, 0, last));
     $('journal-ticks').children[selectedRow().sel]?.focus({ preventScroll: true });
   });
   function showTickLabel(tick, index) {
-    const journal = shelves[state.shelf]?.journals[index];
+    const journal = shelves[selectedShelf]?.journals[index];
     if (!journal) return;
     const label = $('journal-tick-label'), area = collection.getBoundingClientRect();
     if (!label.firstElementChild) label.append(document.createElement('span'));
-    label.firstElementChild.textContent = `${pad(activeSlots(state.shelf).indexOf(index) + 1)} · ${journal.name}`;
+    label.firstElementChild.textContent = `${pad(index+1)} · ${journal.name}`;
     label.hidden = false;
     const box = label.getBoundingClientRect();
     const marks = $('journal-ticks').getBoundingClientRect();
@@ -787,17 +820,17 @@ const libraryArray = (() => {
   // RhinE lift / 60-frame Inspection driven by the shared stage durations.
   function inspectionScale() {
     const crop = journalMeta.inspect.at(-1).crop;
-    const k0 = geometry().baseK * journalMeta.array_ppu / journalMeta.inspect_ppu;
-    const normal=Math.min(k0 * 2.05, W * .9 / crop[2], Math.max(1,H - 190) / crop[3]);
+    const k0 = scene.baseK * journalMeta.array_ppu / journalMeta.inspect_ppu;
+    const normal=Math.min(k0 * debug.values.inspectionZoom, W * .9 / crop[2], Math.max(1,H - 190) / crop[3]);
     // At larger settings the artwork can use the default composition's spare margins.
     return Math.max(Number.EPSILON, Math.min(normal * effectiveAppearance.inspectionScale/100,
       Math.max(1,W-16) / crop[2], Math.max(1,H-128) / crop[3]));
   }
   function inspectionPose(frame=inspection) {
     const turning = phaseTurn(frame);
-    if (!turning || !journalMeta || !selectedJournal()) return null;
-    const g = geometry(), c = caseState(state.shelf,selectedRow().sel);
-    const [sx, sy] = projection(state.shelf, selectedRow().sel, c.lift.x + 2.2 * phaseLift(frame), c.gap.x);
+    if (!turning || !scene || !selectedJournal()) return null;
+    const g = scene, c = caseState(selectedShelf,selectedRow().sel);
+    const [sx, sy] = projection(selectedShelf, selectedRow().sel, caseLift(c) + debug.values.inspectionLift * phaseLift(frame), c.gap.x);
     const start = [sx + (journalMeta.array.center[0] - journalMeta.array.origin[0]) * g.k,
                    sy + (journalMeta.array.center[1] - journalMeta.array.origin[1]) * g.k];
     const index = turning * 59, i = Math.min(58, Math.floor(index)), f = index - i;
@@ -856,40 +889,52 @@ const libraryArray = (() => {
       if (f > .001) sprite(inspectionFrames[i + 1], b, f);
     }
     const identity=sourceIdentity(journal);spine(q('label'), ox, oy, k, identity.value,identity.label);
-    const coverQuad = transformedQuad(q('cover'), ox, oy, k);
-    ctx.fillStyle = effectiveAppearance.colors.accent;
-    coverQuad.forEach(([x,y]) => ctx.fillRect(x - 2, y - 2, 4, 4));
+    const marks=clamp((phaseTurn(frame)-.85)/.15);
+    if(marks>0)cornerMarks(transformedQuad(q('cover'),ox,oy,k),marks);
   }
 
   function syncInspectionControls() {
-    const ready=inspecting() && !inspectionReplay && inspection.target===1 && !inspectionMoving();
+    const ready=inspecting() && !inspectionReplay && inspection.target===1 && !inspectionMoving() && !missingFrames();
     journalView.inert=!ready;
     inspectionControls.dataset.ready=String(ready);
-    arrayStage.dataset.inspection=!inspecting()?'browse':ready || inspectionReplay?'open':inspection.target?'opening':'returning';
+    arrayStage.dataset.inspection=!inspecting()?'browse':ready || inspectionReplay?'open':holdingLift()?'waiting':inspection.target?'opening':'returning';
     refreshArrayControls();
     window.dispatchEvent(new Event('array-layout-change'));
   }
   function stepInspection(dt) {
-    if (!inspectionMoving() || waitingForInspection()) return false;
-    const target=inspection.target?inspection.duration:0;
-    inspection.time=effectiveAppearance.reducedMotion?target:clamp(inspection.time+Math.sign(target-inspection.time)*dt,0,inspection.duration);
+    if(!inspectionMoving() || (inspection.target && !scene))return false;
+    const end=inspection.target?(missingFrames()?liftDuration():inspection.duration):0;
+    if(effectiveAppearance.reducedMotion)inspection.time=missingFrames()?0:end;
+    else if(inspection.time!==end)inspection.time=inspection.target?Math.min(end,inspection.time+dt):Math.max(0,inspection.time-dt);
+    if(holdingLift()){
+      if(arrayStage.dataset.inspection!=='waiting')syncInspectionControls();
+      return false;
+    }
     if(inspectionMoving())return true;
     if(!inspection.target)finishReturn(true);
     else {
       applyInspectionTiming();
-      if(shelfReallocationPending)applyShelfCapacity();
+      if(shelfReallocationPending)applyShelfLimits();
       syncInspectionControls();
-      if(document.activeElement===canvas || document.activeElement===document.body)$('back').focus({preventScroll:true});
+      const active=document.activeElement;
+      if(active===canvas || active===document.body || artworkStatus.contains(active))$('back').focus({preventScroll:true});
     }
     return false;
   }
   function openView(source=canvas) {
-    if (inspectButton.disabled || !rulerEnabled())return;
+    if (inspectButton.disabled || !canBrowse())return;
     const journal=selectedJournal();
     onSelect(journal.key);
     resizeArray();
     cancelRulerDrag();AR.hoverTick=AR.focusTick=-1;hideTickLabel();
-    state.focusSource=source;
+    focusSource=source;
+    // Keyboard and ruler selection can get ahead of a moving strip. Keep a
+    // clicked case in place, but give an off-screen selection a real start pose.
+    const {sel}=selectedRow(),c=caseState(selectedShelf,sel);
+    const quad=caseOutline(selectedShelf,sel,caseLift(c),c.gap.x);
+    const outside=quad.every(([x])=>x<0) || quad.every(([x])=>x>W) ||
+      quad.every(([,y])=>y<0) || quad.every(([,y])=>y>H);
+    if(outside || rowAlpha(selectedShelf-strip.x)<.08)aimShelves(true);
     inspection.target=1;
     collectionControls.inert=true;
     journalView.hidden=false;
@@ -917,13 +962,15 @@ const libraryArray = (() => {
     collectionControls.inert=false;
     arrayStage.classList.remove('inspecting');
     canvas.setAttribute('aria-label',browseLabel);
-    if(shelfReallocationPending)applyShelfCapacity();
+    if(shelfReallocationPending)applyShelfLimits();
     syncInspectionControls();
-    if(restoreFocus && arrayActive() && !blocked() && (document.activeElement===document.body || document.activeElement===canvas || journalView.contains(document.activeElement))) {
-      const source=state.focusSource;
+    const active=document.activeElement;
+    if(restoreFocus && arrayActive() && !blocked() &&
+        (active===document.body || active===canvas || journalView.contains(active) || artworkStatus.contains(active))) {
+      const source=focusSource;
       (source?.isConnected && !source.disabled?source:canvas).focus({preventScroll:true});
     }
-    state.focusSource=null;
+    focusSource=null;
   }
   inspectButton.addEventListener('click',()=>openView(inspectButton));
   collectionControls.addEventListener('transitionend',event=>{
@@ -952,7 +999,7 @@ const libraryArray = (() => {
     }
   });
   canvas.addEventListener('wheel', event => {
-    if(!rulerEnabled())return;
+    if(!canBrowse())return;
     event.preventDefault();
     if(performance.now()-lastWheel<160)return;
     lastWheel=performance.now();
@@ -968,22 +1015,31 @@ const libraryArray = (() => {
     }
     return inside;
   }
-  function hit(event) {
-    const r = canvas.getBoundingClientRect();
-    return [...hitAreas].reverse().find(h => contains(h.quad, event.clientX - r.left, event.clientY - r.top));
+  function hit({clientX,clientY}) {
+    const r=canvas.getBoundingClientRect(),x=clientX-r.left,y=clientY-r.top;
+    if(x<0 || x>=W || y<0 || y>=H)return null;
+    return hitAreas.findLast(h=>contains(h.quad,x,y))??null;
   }
-
-  canvas.addEventListener('pointermove', event => {
-    const target=rulerEnabled()?hit(event):null, next=target?.index ?? -1;
-    canvas.style.cursor=target?'pointer':'default';
-    if(next!==AR.hover){AR.hover=next;wake();}
+  function refreshHover() {
+    const next=AR.pointer && canBrowse()?hit(AR.pointer):null;
+    canvas.style.cursor=next?'pointer':'';
+    if(next?.group===AR.hover?.group && next?.index===AR.hover?.index)return false;
+    AR.hover=next;
+    return true;
+  }
+  canvas.addEventListener('pointermove',event=>{
+    AR.pointer={clientX:event.clientX,clientY:event.clientY};
+    if(refreshHover())wake();
   });
-  canvas.addEventListener('pointerleave',()=>{AR.hover=-1;wake();});
-  canvas.addEventListener('click', event => {
-    if(!rulerEnabled())return;
+  canvas.addEventListener('pointerleave',()=>{
+    AR.pointer=null;
+    if(refreshHover())wake();
+  });
+  canvas.addEventListener('click',event=>{
+    if(!canBrowse())return;
     const match=hit(event);
     if(!match)return;
-    if(match.index===selectedRow().sel)openView();
+    if(match.group===selectedShelf && match.index===selectedRow().sel)openView();
     else selectJournal(match.group,match.index);
   });
   function arrayFontsChanged() {
@@ -993,10 +1049,11 @@ const libraryArray = (() => {
       uiTextSizeChanged,arrayScaleChanged,caseChanged})=>{
     effectiveAppearance=current;
     if(caseChanged)selectCaseArtwork();
-    if(colorsChanged && current.colors.bg!==previous.colors.bg)fadedSprites.clear();
+    if(colorsChanged && current.colors.bg!==previous.colors.bg)tintContours=new WeakMap();
+    if(colorsChanged && current.colors.accent!==previous.colors.accent)accentedRails=new WeakMap();
     if(colorsChanged || fontsChanged || uiTextSizeChanged)placeholderRevision++;
     if(fontsChanged || uiTextSizeChanged)arrayFontsChanged();
-    if(arrayScaleChanged)settleShelfScroll();
+    if(arrayScaleChanged)syncScene(true);
     if(motionChanged){
       refreshInspectionReplay();
       if(current.reducedMotion && inspecting())stepInspection(0);
@@ -1004,7 +1061,7 @@ const libraryArray = (() => {
     wake();
   });
   document.fonts.addEventListener('loadingdone',()=>{
-    placeholderRevision++;
+    placeholderRevision++;titleCache.clear();
     arrayFontsChanged();wake();
   });
   function wrapArrayTitle(text, width, measure) {
@@ -1026,18 +1083,16 @@ const libraryArray = (() => {
     }
     return lines;
   }
-  async function image(url) { const img = new Image(); img.src = url; await img.decode(); return img; }
-  async function json(url) { const r = await fetch(url); if (!r.ok) throw new Error(`${url}: ${r.status}`); return r.json(); }
   function coverPair(journal, source) {
     // Saved original-pixel crop, or the centered square for an uncropped cover.
     const square = document.createElement('canvas'); square.width = square.height = 512;
-    const g = square.getContext('2d');
+    const g=square.getContext('2d',{alpha:false});
+    g.fillStyle=effectiveAppearance.colors.case;g.fillRect(0,0,512,512);
     if (source) {
       const side = Math.min(source.naturalWidth, source.naturalHeight);
       const crop=journal.cover?.crop || {x:(source.naturalWidth-side)/2,y:(source.naturalHeight-side)/2,size:side};
       g.drawImage(source,crop.x,crop.y,crop.size,crop.size,0,0,512,512);
     } else {
-      g.fillStyle = effectiveAppearance.colors.case; g.fillRect(0, 0, 512, 512);
       g.strokeStyle = effectiveAppearance.colors.mark; g.strokeRect(26, 26, 460, 460);
       g.fillStyle = effectiveAppearance.colors.fg; g.font = canvasFont('ui','coverHeading',500);
       wrapArrayTitle(journal.name,400,text=>g.measureText(text).width)
@@ -1047,7 +1102,7 @@ const libraryArray = (() => {
     }
     // RhinE draws blurred thumbnails under frost, and blends the sharp image in.
     const blur = document.createElement('canvas'); blur.width = blur.height = 128;
-    const b = blur.getContext('2d'); b.filter = 'blur(14px)'; b.drawImage(square, -4, -4, 136, 136);
+    const b=blur.getContext('2d',{alpha:false});b.drawImage(square,0,0,128,128);b.filter = 'blur(14px)'; b.drawImage(square, -4, -4, 136, 136);
     return { image: square, blur };
   }
   // Only cases actually drawn need a cover. A late decode uses the current
@@ -1062,13 +1117,13 @@ const libraryArray = (() => {
       entry={url,cropKey,name:journal.name,source:previous?.url===url?previous.source:null};
       covers.set(journal.key,entry);
       if(url && !entry.source){
-        image(url).then(source=>{
+        caseArtwork.loadImage(url).then(source=>{
           if(covers.get(journal.key)!==entry)return;
           entry.source=source;entry.pair=null;wake();
         }).catch(()=>{}); // The existing placeholder remains readable.
       }
     }
-    if(!entry.pair || (!entry.source && entry.revision!==placeholderRevision)){
+    if(!entry.pair || entry.revision!==placeholderRevision){
       entry.pair=coverPair(journal,entry.source);
       entry.revision=placeholderRevision;
     }
@@ -1082,7 +1137,7 @@ const libraryArray = (() => {
       const key=shelf.journals[rows[i].sel]?.key;
       if(key)scrolls.set(key,rows[i].scroll);
     });
-    shelves=allocateShelves(logicalGroups,shelfCapacity);
+    shelves=arrayScene.buildShelves(logicalGroups,minSlots,maxSlots);
     rows=shelves.map(shelf=>{
       const sel=Math.max(0,shelf.journals.findIndex(j=>selectedKeys.has(j.key)));
       const previous=scrolls.get(shelf.journals[sel].key);
@@ -1090,61 +1145,57 @@ const libraryArray = (() => {
         cases:new Map(shelf.journals.flatMap((j,i)=>cases.has(j.key)?[[i,cases.get(j.key)]]:[]))};
     });
     const index=shelves.findIndex(shelf=>shelf.journals.some(j=>j.key===selectedKey));
-    state.shelf=index>=0?index:Math.min(state.shelf,Math.max(0,shelves.length-1));
+    selectedShelf=index>=0?index:Math.min(selectedShelf,Math.max(0,shelves.length-1));
     if(index>=0)rows[index].sel=shelves[index].journals.findIndex(j=>j.key===selectedKey);
-    state.track=state.shelf;strip.x=strip.to=state.track;strip.v=0;
-    cancelRulerDrag();hideTickLabel();AR.hover=AR.hoverTick=AR.focusTick=-1;AR.ticks.clear();
+    cancelRulerDrag();hideTickLabel();AR.hover=null;AR.hoverTick=AR.focusTick=-1;AR.ticks.clear();
+    hitAreas.length=0;
     $('journal-ticks').dataset.group='';arrayControlsKey='';
   }
-  function sceneFile(cache,path,read=image){
-    if(!cache.has(path))cache.set(path,read(path).catch(error=>{
-      cache.delete(path);throw error;
-    }));
-    return cache.get(path);
-  }
-  const sharedSceneFiles=new Map();
-  function caseArtwork(id){
-    const files=new Map();
-    const file=(name,read)=>sceneFile(files,`assets/cases/${id}/${name}`,read);
-    const shared=(path,read)=>sceneFile(sharedSceneFiles,path,read);
+  function makeArtworkSelection() {
+    const source=caseArtwork.selection(effectiveAppearance.caseId,effectiveAppearance.customCase);
+    const controller=new AbortController();
     return {
-      array:{label:'ARRAY',status:'idle',async read(){
-        const railNames=['front','mid','back'];
-        return Promise.all([file('case.json',json),shared('assets/rail/rail.json',json),
-          file('array-clear.webp'),file('array-frost.webp'),
-          Promise.all(railNames.map(async name=>[name,await shared(`assets/rail/rail-${name}.png`)]))]);
-      },install([meta,rail,clear,frost,rails]){
-        journalMeta=meta;railMeta=rail;arrayClear=clear;arrayFrost=frost;
-        railImages=Object.fromEntries(rails);
+      dispose(){
+        controller.abort();
+        for(const image of inspectionFrames)image.close?.();
+      },
+      array:{label:'ARRAY',status:'idle',read:()=>Promise.all([source.array(),caseArtwork.rails()]),
+      install([shell,rail]){
+        journalMeta=shell.meta;[arrayClear,arrayFrost]=shell.images;
+        railMeta=rail.meta;railImages=rail.images;
       }},
       inspection:{label:'Inspection',status:'idle',
-        read:()=>Promise.all(journalMeta.inspect.map((_,i)=>file(`inspect-${pad(i)}.webp`))),
+        read:()=>source.inspection(journalMeta,controller.signal),
         install(frames){inspectionFrames=frames;}},
     };
   }
-  let artwork=caseArtwork(effectiveAppearance.caseId);
-  function selectCaseArtwork(){
-    artwork=caseArtwork(effectiveAppearance.caseId);
-    journalMeta=arrayClear=arrayFrost=CASE_POLY=null;
+  let artwork=makeArtworkSelection();
+  function selectCaseArtwork() {
+    stopInspectionReplay();
+    if(inspecting() && !inspection.target)finishReturn();
+    artwork.dispose();
+    artwork=makeArtworkSelection();
+    journalMeta=arrayClear=arrayFrost=CASE_POLY=scene=null;
     inspectionFrames=[];hitAreas.length=0;
-    fadedSprites.clear();
+    inspection.time=0;
     ctx.clearRect(0,0,canvas.width,canvas.height);
-    refreshArrayControls();presentArtwork();
+    syncInspectionControls();presentArtwork();
   }
   function presentArtwork(){
     if(!arrayActive())return;
-    const status=$('library-array-status');
+    const status=artworkStatus;
     if(!dataReady || !shelves.length){status.hidden=true;return;}
     // Inspection also draws its shelf during the lift and return.
     const selection=artwork;
     const resource=inspecting() && selection.array.status==='ready'?selection.inspection:selection.array;
-    const waiting=waitingForInspection();
+    const waiting=missingFrames();
     const statusKey=resource.label+':'+resource.status+':'+waiting;
     status.hidden=resource.status==='ready';
     if(status.dataset.state!==statusKey){
       status.dataset.state=statusKey;
       if(resource.status==='failed'){
         const retry=button('重试',`重新载入 ${resource.label}`,()=>{
+          if(selection!==artwork || resource.status!=='failed')return;
           resource.status='idle';presentArtwork();
         });
         status.replaceChildren(`${resource.label} 图像载入失败。 `,retry);
@@ -1155,13 +1206,19 @@ const libraryArray = (() => {
     if(resource.status!=='idle')return;
     resource.status='loading';
     resource.read().then(data=>{
-      if(selection!==artwork)return;
+      if(selection!==artwork){
+        if(resource===selection.inspection)for(const image of data)image.close?.();
+        return;
+      }
       resource.install(data);
       resource.status='ready';
-      presentArtwork();
       if(arrayActive()){
-        if(resource===selection.array && shelves.length){resizeArray();settleShelfScroll();updateJournal();}
-        refreshArrayControls();wake();
+        if(resource===selection.array)present();
+        else {
+          presentArtwork();
+          syncInspectionControls();
+          wake();
+        }
       }
     },()=>{
       if(selection!==artwork)return;
@@ -1182,10 +1239,9 @@ const libraryArray = (() => {
     if(nextStructure!==structure){
       structure=nextStructure;
       rebuildShelves(selectedKey);
-      settleShelfScroll();
+      syncScene(true);
     }else{
       for(const shelf of shelves){
-        for(const segment of shelf.segments)segment.journals=segment.journals.map(j=>journalByKey.get(j.key));
         shelf.journals=shelf.journals.map(j=>journalByKey.get(j.key));
       }
       if(currentKey!==selectedKey){
@@ -1208,11 +1264,11 @@ const libraryArray = (() => {
     wake();
   }
   function present() {
-    refreshArrayControls();
-    if(!arrayActive())return;
+    if(!arrayActive()){refreshArrayControls();return;}
     presentArtwork();
-    resizeArray();
+    if(!resizeArray() && !scene)syncScene(true);
     if(shelves.length)updateJournal();
+    refreshArrayControls();
     wake();
   }
   window.addEventListener('workspace-navigation-state',present);
