@@ -1868,13 +1868,31 @@ app.whenReady().then(async()=>{
       await clickInspector('undo');
       assert.equal(await js("JSON.parse(localStorage.getItem('allfold.workbench-layout')).sidebarPreferredWidth"),340,'Interrupted developer drag changed the normal Sidebar preference');
     });
+    await clickInspector('revert');
     await check(async navigate=>{
       await navigate('workspace');
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
       const $=id=>document.getElementById(id);
+      const abstract=$('paper-abstract');
       window.layoutReader=$('paper-detail');window.layoutParent=layoutReader.parentElement;
-      layoutReader.scrollTop=180;
-      window.layoutPaper=layoutReader.dataset.paperId;window.layoutScroll=layoutReader.scrollTop;
-      if(!layoutPaper || layoutScroll!==180)throw Error('Could not establish the Reader position before the Inspector check');
+      window.layoutPaper=layoutReader.dataset.paperId;
+      const anchor=abstract.textContent.indexOf('\n\n')+2;
+      if(!layoutPaper || anchor<2 || !abstract.clientWidth)throw Error('Reader fixture requires a visible second paragraph');
+      // Keep the source character fixed as the line count and scroll offset change.
+      window.layoutAnchorTop=()=>{
+        const text=document.createTreeWalker(abstract,NodeFilter.SHOW_TEXT);
+        let remaining=anchor;
+        for(let node=text.nextNode();node;node=text.nextNode()){
+          if(remaining>=node.length){remaining-=node.length;continue;}
+          const range=document.createRange();
+          range.setStart(node,remaining);range.setEnd(node,remaining+1);
+          return range.getBoundingClientRect().top-layoutReader.getBoundingClientRect().top;
+        }
+        throw Error('Reader anchor disappeared');
+      };
+      layoutReader.scrollTop+=layoutAnchorTop()-3;
+      window.layoutPosition=layoutAnchorTop();
+      if(layoutReader.scrollTop<=0 || Math.abs(layoutPosition-3)>1)throw Error('Could not position the Reader at the source anchor');
     });
     const beforeObserving=await js(visualObservation);
     const listContentBounds=await js("document.getElementById('list-content').getBoundingClientRect().toJSON()");
@@ -1891,10 +1909,11 @@ app.whenReady().then(async()=>{
     await verifyViewportAndContent('#list-content');
     await highlightMatches('#list-sidebar');
     await capture('workspace-overlay-inspector');
-    await check(()=>{
+    await check(async()=>{
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
       const reader=document.getElementById('paper-detail'),inspector=document.getElementById('developer-inspector');
       if(reader!==window.layoutReader || reader.parentElement!==layoutParent || reader.dataset.paperId!==layoutPaper ||
-        Math.abs(reader.scrollTop-layoutScroll)>1 || inspector.hidden)throw Error('Overlay mode displaced the Reader');
+        Math.abs(layoutAnchorTop()-layoutPosition)>1 || inspector.hidden)throw Error('Overlay mode displaced the Reader anchor: '+layoutPosition+' → '+layoutAnchorTop());
     });
     await withChromiumInput(async cdp=>{
       await realDrag(cdp,'#list-index-sidebar .sidebar-resize',async move=>{await move(20,0);});

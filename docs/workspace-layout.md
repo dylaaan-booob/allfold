@@ -22,7 +22,7 @@ The [layout model](../frontend/ui/workspace-layout-model.js) defines the Workben
 | `sidebarPreferredWidth` | Right Sidebar, 320 px, allowed 260–560 px |
 | `sidebarMode` | Docked. The Inspector can set Docked or Overlay globally. |
 
-The two modes share expansion and width targets. An expanded Docked Sidebar consumes layout space on its side. Folding it restores that space to Content. An Overlay covers part of Content and leaves its rectangle intact. Only present rails occupy space. Resize and host zoom affect actual geometry while keeping the chosen mode and targets. GRID uses `auto-fill` with a 200 px card minimum constrained to the actual central container. ARRAY measures that container and sizes its Canvas at device pixel ratio. Allfold starts in a 1440 × 920 window.
+The two modes share expansion and width targets. An expanded Docked Sidebar consumes layout space on its side. Folding it restores that space to Content. An Overlay covers part of Content and leaves its rectangle intact. Only present rails occupy space. Resize and host zoom affect actual geometry while keeping the chosen mode and targets. The Reader restores its visible Abstract position by source character when a width change rewraps the text. GRID uses `auto-fill` with a 200 px card minimum constrained to the actual central container. ARRAY measures that container and sizes its Canvas at device pixel ratio. Allfold starts in a 1440 × 920 window.
 
 ## Interaction and preferences
 
