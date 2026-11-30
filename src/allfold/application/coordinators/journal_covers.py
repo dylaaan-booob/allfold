@@ -210,6 +210,6 @@ class JournalCoverSearch:
         with self._write_asset():
             return upload_cover(assets_dir, journal_key, data, config_path=config_path, on_change=self._on_cover_change)
 
-    def crop(self, assets_dir, journal_key, sha256, crop, *, config_path: Path):
+    def crop(self, assets_dir, journal_key, revision, crop, *, config_path: Path):
         with self._write_asset():
-            return save_crop(assets_dir, journal_key, sha256, crop, config_path=config_path, on_change=self._on_cover_change)
+            return save_crop(assets_dir, journal_key, revision, crop, config_path=config_path, on_change=self._on_cover_change)

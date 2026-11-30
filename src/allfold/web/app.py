@@ -566,7 +566,7 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
                 with admission_lock:
                     require_library_context(request)
                     return app.state.journal_cover_search.crop(saved_cover_path(app, journal_key), journal_key,
-                        str(form.get("sha256", "")), crop, config_path=resolved_config_path)
+                        str(form.get("cover_revision", "")), crop, config_path=resolved_config_path)
             detail = await run_in_threadpool(crop_saved_cover)
             return JSONResponse({"ok": True, "cover": detail})
         except (ContentChangedError, CoverConflict) as error:

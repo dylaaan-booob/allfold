@@ -71,9 +71,9 @@ def test_upload_and_crop_notify_after_the_saved_cover_changes(tmp_path):
     with pytest.raises(CoverConflict):
         covers.crop(path, journal.key, 'old-digest', crop, config_path=config)
     assert not saved
-    cropped = covers.crop(path, journal.key, uploaded['sha256'], crop, config_path=config)
+    cropped = covers.crop(path, journal.key, uploaded['revision'], crop, config_path=config)
     assert cropped['crop'] == crop and saved == [(journal.key, cropped)]
-    covers.crop(path, journal.key, uploaded['sha256'], crop, config_path=config)
+    covers.crop(path, journal.key, cropped['revision'], crop, config_path=config)
     assert saved == [(journal.key, cropped)]
 
 
@@ -100,12 +100,51 @@ def test_cover_http_resources_share_the_accepted_asset_root(tmp_path):
         image = client.get(route + '/image')
         assert image.status_code == 200 and sha256(image.content).hexdigest() == original['sha256']
         token = client.get('/api/ui/settings?accepted=true').json()['csrf_token']
-        assert client.post(route + '/crop', data={'csrf_token': token, 'sha256': original['sha256'],
+        assert client.post(route + '/crop', data={'csrf_token': token, 'cover_revision': original['revision'],
                                                   'x': 0, 'y': 0, 'size': .5}).json()['ok']
         assert client.post(route + '/upload', data={'csrf_token': token},
                            files={'file': ('synthetic.png', image_data('green'), 'image/png')}).json()['ok']
         assert client.get(route + '/detail').json()['cover'] == cover_details(path, journal.key)
         assert cover_details(other_assets, journal.key)['sha256'] != cover_details(path, journal.key)['sha256']
+
+
+def test_crop_requires_the_current_cover_record_and_asset_directory(tmp_path):
+    from fastapi.testclient import TestClient
+    from allfold.web.app import create_app
+    from electron_test_helpers import OfflineBridge
+    from settings_api_helpers import form
+
+    config, _, journal, _ = current_library(tmp_path)
+    original = tmp_path / 'journal-assets'
+    replacement = tmp_path / 'other-assets'
+    image = image_data()
+    for directory in (original, replacement):
+        upload_cover(directory, journal.key, image, config_path=config)
+
+    route = f'/api/ui/library/covers/{journal.key}'
+    with TestClient(create_app(config, electron_bridge=OfflineBridge()), base_url='http://localhost') as client:
+        settings = client.get('/api/ui/settings?accepted=true').json()
+
+        def crop(revision, size):
+            return client.post(route + '/crop', data={'csrf_token': settings['csrf_token'],
+                'cover_revision': revision, 'x': 0, 'y': 0, 'size': size})
+
+        initial = client.get(route + '/detail').json()['cover']
+        assert crop(initial['revision'], 5).json()['ok']
+        current = client.get(route + '/detail').json()['cover']
+        assert current['sha256'] == initial['sha256']
+        assert crop(initial['revision'], 6).status_code == 409
+        assert cover_details(original, journal.key)['crop']['size'] == 5
+
+        replacement_before = cover_details(replacement, journal.key)
+        assert replacement_before['sha256'] == current['sha256']
+        config.write_text(config.read_text().replace('cover_assets_dir: journal-assets', 'cover_assets_dir: other-assets'))
+        assert client.post('/settings/reload', data=form(settings) |
+                           {'reload_step': 'confirm', 'reload_word': 'RELOAD'}).json()['saved']
+        assert crop(current['revision'], 6).status_code == 409
+        assert cover_details(replacement, journal.key) == replacement_before
+        assert crop(replacement_before['revision'], 6).json()['ok']
+        assert cover_details(replacement, journal.key)['crop']['size'] == 6
 
 
 def test_cover_reports_durability_failure_and_notifies_the_visible_replacement(tmp_path, monkeypatch):
@@ -128,7 +167,7 @@ def test_cover_reports_durability_failure_and_notifies_the_visible_replacement(t
 
     monkeypatch.setattr(os, 'fsync', fail_directory_sync)
     with pytest.raises(OSError, match='durability error'):
-        covers.crop(path, journal.key, uploaded['sha256'], crop, config_path=config)
+        covers.crop(path, journal.key, uploaded['revision'], crop, config_path=config)
     assert len(saved) == 1 and saved[0]['crop'] == crop
     assert not covers.state()['busy']
 

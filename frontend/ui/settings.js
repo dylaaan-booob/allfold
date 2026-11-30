@@ -1286,7 +1286,7 @@ function startCovers(id) {
 
 function cropCover(j) {
   const cover=coverOf(j);
-  if(!cover.image || coverJob.busy)return;
+  if(!cover.image || !cover.revision || coverJob.busy)return;
   const editor={instance:null,ready:false,pending:false};
   showDialog('Crop Cover',`<div class="s-crop-stage"><img id="s-crop-image" src="${esc(cover.image)}" alt="${esc(j.name)} cover"></div><label class="s-crop-zoom">Zoom<input id="s-crop-zoom" type="range" step="any" disabled></label><p class="s-help">拖动图片或裁剪框，调整边角改变裁剪区域。Apply 立即保存。</p><p id="s-crop-error" class="s-field-error" role="alert"></p>`,[cancel,{label:'Apply',primary:true,disabled:true,run:async()=>{
     if(!editor.ready || editor.pending)return false;
@@ -1296,7 +1296,7 @@ function cropCover(j) {
       const edge=(value,limit)=>value<0 && value>=-epsilon?0:value>limit && value<=limit+epsilon?limit:value;
       const size=edge(Math.min(data.width,data.height),Math.min(cover.width,cover.height));
       await formRequest(libraryPath+'/covers/'+encodeURIComponent(j.id)+'/crop',{
-        sha256:cover.sha256,x:edge(data.x,cover.width-size),y:edge(data.y,cover.height-size),size,
+        cover_revision:cover.revision,x:edge(data.x,cover.width-size),y:edge(data.y,cover.height-size),size,
       },{draft:false});
       if(!window.businessState.connected())refreshCoverImage(j.id);
       return true;
