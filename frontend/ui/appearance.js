@@ -179,6 +179,14 @@ window.allfoldAppearance=(()=>{
         Object.hasOwn(casePatterns,pattern))return Object.freeze({base,accent,pattern});
   }
   const sameRecipe=(a,b)=>a?.base===b?.base && a?.accent===b?.accent && a?.pattern===b?.pattern;
+  const roomMaterials=Object.freeze({frost:'cream',glass:'glass',white:'white',blackout:'blackout'});
+  const roomLightField=material=>({white:'roomLightWhite',blackout:'roomLightBlackout'})[material];
+  const roomScene=(material,light)=>roomMaterials[material]+(light?'-'+light:'');
+  const roomSelections=[
+    choice('roomCase','ROOM case','frost',Object.keys(roomMaterials).map(id=>[id,id.toUpperCase()])),
+    choice('roomLightWhite','ROOM light','l2',[['l2','TOP LIGHT'],['l3','BACKLIGHT'],['l5','TWO-TONE']]),
+    choice('roomLightBlackout','ROOM light','l1',[['l1','WARM KEY'],['l5','TWO-TONE'],['l6','SOFTBOX']]),
+  ];
   const selections=Object.freeze([
     choice('palette','Palette','classic',[...Object.entries(palettes).map(([key,palette])=>[key,palette.label]),['custom','CUSTOM']]),
     choice('mode','Mode','light',[['light','Light'],['dark','Dark'],['system','System']]),
@@ -190,6 +198,7 @@ window.allfoldAppearance=(()=>{
     percentage('arrayScale','ARRAY scale',[80,90,100,115,130]),
     percentage('inspectionScale','Inspection scale',[100,115,130,150]),
     choice('motion','Motion','system',[['system','Follow system'],['reduce','Reduce motion']]),
+    ...roomSelections,
   ]);
   const definition=Object.fromEntries(selections.map(parameter=>[parameter.name,parameter]));
   const builtinPresets=Object.freeze([
@@ -211,10 +220,16 @@ window.allfoldAppearance=(()=>{
   function loadPresets(records){
     const presets=[],ids=new Set();
     for(const record of Array.isArray(records)?records:[]){
-      const {id,name,palette,mode,caseId,custom,customCase}=record??{};
+      const {id,name,palette,mode,caseId,custom,customCase,roomCase,roomLight}=record??{};
       if(typeof id!=='string' || !id.startsWith('user:') || ids.has(id) || typeof name!=='string' || !name.trim())continue;
       if(!validate(definition.palette,palette) || !validate(definition.mode,mode) || !validate(definition.caseId,caseId))continue;
       const preset={id,name,palette,mode,caseId};
+      if(roomCase!==undefined){
+        if(!validate(definition.roomCase,roomCase))continue;
+        const lightField=roomLightField(roomCase);
+        if(lightField ? !validate(definition[lightField],roomLight) : roomLight!==null)continue;
+        Object.assign(preset,{roomCase,roomLight});
+      }
       if(palette==='custom'){
         if(!modes.every(mode=>customKeys.every(key=>color(custom?.[mode]?.[key]))))continue;
         preset.custom=customSources(custom);
@@ -248,12 +263,18 @@ window.allfoldAppearance=(()=>{
     catch{storageError='外观偏好已应用，本次更改未保存';}
     publish();
   }
-  function applyCombination({palette,caseId,mode,custom,customCase}){
+  function applyCombination({palette,caseId,mode,custom,customCase,roomCase,roomLight},reset=false){
     preferences.palette=palette;
     preferences.caseId=caseId;
     if(mode!==undefined)preferences.mode=mode;
     if(custom!==undefined)preferences.custom=custom;
     if(customCase!==undefined)preferences.customCase=customCase;
+    if(roomCase!==undefined){
+      preferences.roomCase=roomCase;
+      const lightField=roomLightField(roomCase);
+      if(lightField)preferences[lightField]=roomLight;
+    }
+    if(reset)for(const {name,defaultValue} of roomSelections)preferences[name]=defaultValue;
     persist();
   }
   function resolve(){
@@ -268,7 +289,9 @@ window.allfoldAppearance=(()=>{
     const hasActiveOverrides=selections.some(({id})=>Object.hasOwn(overrides,id)) ||
       Object.keys(base).some(name=>Object.hasOwn(overrides,prefix+name));
     const canvasSizes=Object.freeze(Object.fromEntries(Object.entries(sizes).map(([name,px])=>[name,px*selected.uiTextSize/100])));
-    return Object.freeze({...selected,resolvedMode,colors,fonts,sizes:canvasSizes,hasActiveOverrides,
+    const roomLight=selected[roomLightField(selected.roomCase)]??null;
+    return Object.freeze({...selected,resolvedMode,roomLight,roomScene:roomScene(selected.roomCase,roomLight),
+      colors,fonts,sizes:canvasSizes,hasActiveOverrides,
       customCase:preferences.customCase,frost:preferences.frost,
       reducedMotion:selected.motion==='reduce' || Boolean(systemReduce?.matches)});
   }
@@ -282,7 +305,8 @@ window.allfoldAppearance=(()=>{
     const uiTextSizeChanged=previous?.uiTextSize!==current.uiTextSize;
     const caseChanged=previous?.caseId!==current.caseId ||
       (current.caseId==='custom' && !sameRecipe(previous.customCase,current.customCase));
-    const change={current,previous,colorsChanged,fontsChanged,sizeChanged,motionChanged,uiTextSizeChanged,caseChanged,
+    const roomSceneChanged=previous?.roomScene!==current.roomScene || previous?.resolvedMode!==current.resolvedMode;
+    const change={current,previous,colorsChanged,fontsChanged,sizeChanged,motionChanged,uiTextSizeChanged,caseChanged,roomSceneChanged,
       arrayScaleChanged:previous?.arrayScale!==current.arrayScale,inspectionScaleChanged:previous?.inspectionScale!==current.inspectionScale};
     for(const callback of beforeSubscribers)callback(change);
     const root=window.document?.documentElement;
@@ -308,12 +332,13 @@ window.allfoldAppearance=(()=>{
   for(const media of [systemDark,systemReduce])media?.addEventListener('change',publish);
 
   return Object.freeze({
-    selections,colorParameters,validate,paletteColors,resolveMode,builtinPresets,caseColors,casePatterns,sameRecipe,
+    selections,colorParameters,validate,paletteColors,resolveMode,builtinPresets,caseColors,casePatterns,sameRecipe,roomLightField,roomScene,
     get userPresets(){return preferences.userPresets;},
     savePreset(name){
       if(typeof name!=='string' || !name.trim())throw new TypeError('Enter a preset name');
-      const {palette,mode,caseId,custom,customCase}=preferences;
-      const preset={id:'user:'+crypto.randomUUID(),name:name.trim(),palette,mode,caseId};
+      const {palette,mode,caseId,custom,customCase,roomCase}=preferences;
+      const preset={id:'user:'+crypto.randomUUID(),name:name.trim(),palette,mode,caseId,
+        roomCase,roomLight:preferences[roomLightField(roomCase)]??null};
       if(palette==='custom')preset.custom=custom;
       if(caseId==='custom')preset.customCase=customCase;
       preferences.userPresets=Object.freeze([...preferences.userPresets,Object.freeze(preset)]);
@@ -331,7 +356,7 @@ window.allfoldAppearance=(()=>{
       }
     },
     restoreDefaultPreset(){
-      applyCombination({palette:definition.palette.defaultValue,caseId:definition.caseId.defaultValue,mode:definition.mode.defaultValue});
+      applyCombination({palette:definition.palette.defaultValue,caseId:definition.caseId.defaultValue,mode:definition.mode.defaultValue},true);
     },
     get current(){return current;},
     get storageError(){return storageError;},

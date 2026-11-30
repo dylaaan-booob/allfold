@@ -8,6 +8,7 @@ These are the editable UI sources and local assets. The build copies delivery re
 | --- | --- | --- |
 | RhinE | `aa92ac9aa8fd8c611f5121583ae7c2a406b52607`, `7ebb9dbbcc0dacf89fb9a8f49a6b523aefe063ce` | Shelf rails, layout and control adaptations. MIT, Copyright (c) 2026 the Audio Archive authors. [Notice](licenses/RhinE-MIT.txt) |
 | [RhinE 2.4.1](https://github.com/ericzhang12111-cell/RhinE/tree/e8a32cb680c3b2669e5c67c29714ac593e781956) | `e8a32cb680c3b2669e5c67c29714ac593e781956` | Eleven case sets from `theme/assets/render/case` and WHITE masks from `theme/assets/render/case-custom`. Shelf allocation, composition, fading, hover and Inspection details from `theme/js/archive.js`. Rail tinting is informed by `theme/js/lib/draw.js`. The CUSTOM case uses the palette, patterns and layer order from `theme/js/customcase.js`. Style cards and combinations follow `theme/js/style.js`. Eight Light/Dark palettes and custom colours come from `theme/tokens/tokens.json` and `theme/js/lib/custom.js`. Allfold calls the upstream ARCHIVE palette CLASSIC. [MIT notice](licenses/RhinE-MIT.txt) |
+| [RhinE ROOM](https://github.com/ericzhang12111-cell/RhinE/tree/e8a32cb680c3b2669e5c67c29714ac593e781956/theme/assets/render/room) | `e8a32cb680c3b2669e5c67c29714ac593e781956` | Four ROOM materials with eight lighting sets in Light and Dark. Camera, shelf motion, fill and face placement follow `theme/js/room.js`. The square-on Press/Fade Inspection follows `theme/js/archive.js`. [MIT notice](licenses/RhinE-MIT.txt) |
 | Blog Theme | `6f1e5b0c9a7e9b253db8b8a9b93a397c07d7ba93` | Transitions, abstract line metrics, Discover video and retained Kept scene inputs. MIT, Copyright (c) 2026 LBEILC. [Notice](licenses/Blog-Theme-MIT.txt) |
 | RhineLabUI | `12cc5e4013acb9408f753ff71de6b8492299b7c8` | Settings form and controls. MIT, Copyright (c) 2026 LBEILC. [Notice](licenses/RhineLabUI-MIT.txt) |
 | [Justice](https://github.com/kitlangton/justice) | `@kitlangton/justice` 0.3.1, `0930a34b1fb0421e859cb66db4ce2ae9b6778f90` | Local `justice.js` engine. MIT, Copyright (c) 2026 Kit Langton. [Notice](licenses/Justice-MIT.txt) |
@@ -28,6 +29,31 @@ Each case includes one clear Hero for Style cards and the selected preview, two 
 Use `--masks-only` to regenerate the 124 RGB WebP masks in `assets/cases/custom-masks/` against the prepared WHITE rasters. There are two masks each for the clear Hero, the shared ARRAY finish and every cropped Inspection frame. The script verifies the upstream clear/frost mask pairs match and resamples the RGB channels to each matching WHITE raster's pixel dimensions. The worker applies these channels in order for body, accent, pattern and preserved material, using WHITE's alpha and Allfold geometry. Style and Library share the generated artwork by recipe. Only the recipe is persisted.
 
 The masks are checked into the pinned theme's `theme/assets/render/case-custom` tree as part of its Blender-rendered artwork. The upstream root notice covers the theme and there is no separate notice in the mask or WHITE directories. [Upstream mask source](https://github.com/ericzhang12111-cell/RhinE/tree/e8a32cb680c3b2669e5c67c29714ac593e781956/theme/assets/render/case-custom) · [MIT notice](licenses/RhinE-MIT.txt)
+
+## ROOM case artwork
+
+Regenerate `assets/room/<scene>/<mode>/` with locked Pillow and the same RhinE checkout.
+
+```sh
+uv run --locked python tools/prepare_room_cases.py /path/to/RhinE
+```
+
+The delivered set contains 4,251 files (94,447,976 bytes). FROST uses `cream`,
+GLASS uses `glass`, WHITE uses `white-l2`, `white-l3` and `white-l5`, and
+BLACKOUT uses `blackout-l1`, `blackout-l5` and `blackout-l6`.
+The script copies the JPEG plates, previews and complete metadata verbatim.
+PNG inputs become lossless WebP at their supplied raster size. Some haze
+rasters already encode fewer pixels than their logical rectangle. Canvas
+places every face, haze and front sprite using the metadata's original fit,
+offset, size and crop values.
+
+The script verifies each pinned scene's referenced files. Null faces and
+absent haze layers have no corresponding raster. Three WHITE Light scenes
+include a valley mask that draws over the room with the plate transform.
+Style requests previews. The Library loads the active scene's plate and
+selected case, visible distance sprites and lighting nodes, and the single
+front image when Inspection opens. The normal UI build copies the prepared
+assets and their MIT notice offline.
 
 ## Fonts
 

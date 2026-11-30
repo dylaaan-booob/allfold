@@ -18,12 +18,15 @@
 .style-card-name{display:block;padding:8px 10px;font:500 var(--text-small)/1.35 var(--font-ui);letter-spacing:.06em;overflow-wrap:anywhere}
 .style-card-art{display:flex;align-items:center;justify-content:center;overflow:hidden;min-width:0;aspect-ratio:1.65;background:var(--well);margin:4px 4px 0}
 .style-card-art img{width:100%;height:100%;object-fit:contain}
+.style-card[data-room-case] .style-card-art img{object-fit:cover}
 .style-card:hover{border-color:var(--fg)}
 #style-view :is(button,input,select):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .style-preview{min-width:0;padding-inline-start:20px;border-inline-start:var(--rule-thin) solid var(--line-faint)}
 .style-hero,.style-type-sample{display:grid;place-items:center;position:relative;background:var(--well)}
 .style-hero img{width:100%;height:clamp(130px,35vh,340px);object-fit:contain}
 .style-image-error{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:8px;background:var(--well);color:var(--fg)}
+.style-room-preview{position:relative;aspect-ratio:2560/1580;background:var(--well)}
+.style-room-preview img{display:block;width:100%;height:100%;object-fit:cover}
 .style-preview-name{padding-top:14px;overflow-wrap:anywhere}
 .style-preset-summary{margin:.5rem 0;color:var(--fg-soft);font-size:var(--text-small);overflow-wrap:anywhere}
 .style-palette-pair{width:100%;height:100%;display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}

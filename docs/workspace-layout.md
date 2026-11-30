@@ -5,11 +5,11 @@ Window Chrome and Status reserve space outside Workbench Content. A mounted host
 | Workspace | Left rail and Sidebar | Content | Right Sidebar and rail |
 | --- | --- | --- | --- |
 | Workspace | Paper states and Index | Paper Reader and actions | Paper Info |
-| Library | Layout controls and Group, Service and Label directory | ARRAY and GRID | Journal Details |
+| Library | Layout controls and Group, Service and Label directory | ARRAY, ROOM and GRID | Journal Details |
 | Browser | New page and grouped Tabs | Address toolbar and native webpage | — |
 | Settings | Application, Data and Developer navigation | Settings fields | System and Diagnostics |
 | Workflows | — | Login and Discover in one scroll area | — |
-| Style | — | ARRAY CASE, COLOUR SCHEME, DISPLAY and PRESETS | — |
+| Style | — | ARRAY CASE, ROOM CASE, COLOUR SCHEME, DISPLAY and PRESETS | — |
 
 ## Ownership and sizes
 
@@ -22,7 +22,7 @@ The [layout model](../frontend/ui/workspace-layout-model.js) defines the Workben
 | `sidebarPreferredWidth` | Right Sidebar, 320 px, allowed 260–560 px |
 | `sidebarMode` | Docked. The Inspector can set Docked or Overlay globally. |
 
-The two modes share expansion and width targets. An expanded Docked Sidebar consumes layout space on its side. Folding it restores that space to Content. An Overlay covers part of Content and leaves its rectangle intact. Only present rails occupy space. Resize and host zoom affect actual geometry while keeping the chosen mode and targets. The Reader restores its visible Abstract position by source character when a width change rewraps the text. GRID uses `auto-fill` with a 200 px card minimum constrained to the actual central container. ARRAY measures that container and sizes its Canvas at device pixel ratio. Allfold starts in a 1440 × 920 window.
+The two modes share expansion and width targets. An expanded Docked Sidebar consumes layout space on its side. Folding it restores that space to Content. An Overlay covers part of Content and leaves its rectangle intact. Only present rails occupy space. Resize and host zoom affect actual geometry while keeping the chosen mode and targets. The Reader restores its visible Abstract position by source character when a width change rewraps the text. GRID uses `auto-fill` with a 200 px card minimum constrained to the actual central container. ARRAY and ROOM measure that container and size their Canvas at device pixel ratio. Allfold starts in a 1440 × 920 window.
 
 ## Interaction and preferences
 
@@ -34,18 +34,21 @@ The two modes share expansion and width targets. An expanded Docked Sidebar cons
 
 ## Appearance
 
-**Style** has its own top-level navigation and Quick Open command. Scroll through all four groups. Each group shows its own preview near the controls. Cards preview on hover or keyboard focus and apply on activation. Use Right Arrow from a card to reach Retry when its preview fails. The renderer saves ordinary choices locally.
+**Style** has its own top-level navigation and Quick Open command. Each group shows its own preview near the controls. Cards preview on hover or keyboard focus and apply on activation. Use Right Arrow from a card to reach Retry when its preview fails. The renderer saves ordinary choices locally.
 
 - **ARRAY CASE** offers 11 built-in cases and CUSTOM. WHITE is the default. Activate CUSTOM to edit and preview a base colour, an accent colour and a pattern. Apply commits the recipe after its Hero and shelf images are ready. Switching cases keeps the Journal selection. A failed stage can be retried in place.
+- **ROOM CASE** offers FROST, GLASS, WHITE and BLACKOUT. FROST is the default. **ROOM light** appears for WHITE and BLACKOUT, each of which remembers its light. WHITE starts at TOP LIGHT and BLACKOUT at WARM KEY. Previews and the scene use the effective Light or Dark mode.
 - **COLOUR SCHEME** offers eight built-in palettes plus CUSTOM. CUSTOM records the background, foreground and accent of both Light and Dark, and derives the other semantic colours from them.
 - **DISPLAY** starts with Geist Mono for the interface, Source Sans 3 for reading, Frost on and Follow system motion. System Sans uses the platform stack. Interface text, abstract text, ARRAY scale and Inspection scale each default to 100%. Abstract size applies to paragraphs and subsection headings independently of interface text size. ARRAY and Inspection zoom respect pane space. Turning Frost off makes the cases and covers clear while distance fading continues.
-- **PRESETS** saves the ordinary palette, mode and case. A CUSTOM colour scheme captures both sets of source colours. A CUSTOM case captures its recipe at the time of saving. Built-in combinations keep the current mode. Deleting a saved combination leaves the applied appearance in place. Restoring the default applies CLASSIC, Light and WHITE. Fonts, text sizes, zoom, Frost, motion and layout preferences remain independent.
+- **PRESETS** saves the ordinary palette, mode, ARRAY case and ROOM case and light. A CUSTOM colour scheme captures both sets of source colours. A CUSTOM ARRAY case captures its recipe at the time of saving. Built-in combinations keep the current mode. Presets saved before ROOM and built-in combinations keep the current ROOM preferences. Restoring the default applies CLASSIC Light, WHITE in ARRAY and FROST in ROOM. Fonts, text sizes, zoom, Frost, motion and layout preferences remain independent.
 
 **System** resolves light or dark as the OS changes. **Reduce motion** and the OS reduced-motion preference both settle active transitions. Discover progress and elapsed time continue while visual motion is reduced.
 
-## Library ARRAY and Inspection
+## Library shelves and Inspection
 
-ARRAY lays out the current Group, Service or Label filter results in Library Group order. A Group joins the current shelf when it fits. An underfilled shelf can take a prefix of the next Group. The rest of a long Group is split evenly across as few shelves as possible. By default the physical shelves hold 10–30 slots. Rails extend to the minimum length while cases appear only for Journals.
+ARRAY and ROOM lay out the current Group, Service or Label filter results in Library Group order. A Group joins the current shelf when it fits. An underfilled shelf can take a prefix of the next Group. The rest of a long Group is split evenly across as few shelves as possible. By default the physical shelves hold 10–30 slots. ARRAY rails extend to the minimum length while cases appear only for Journals.
+
+### ARRAY
 
 The ordinary scene starts at 37% of the center pane and 87 CSS px from its bottom. A central pane more than twice as wide as it is tall spreads the visible shelves horizontally. The shelf range uses the available space, scale and longest physical shelf. Selection scrolls within its rail as needed. In a wide scene it keeps the current range when possible and keeps the trailing range filled at the end.
 
@@ -53,12 +56,34 @@ Hover outlines the case under the pointer and lifts it and nearby cases. Click a
 
 Inspection starts with a 180 ms lift and a 420 ms turn by default. If its frames are still loading, the case holds its lifted pose and resumes when they arrive. Reduced motion shows the front pose when the frames are available. Retry and Return remain available during a failed load. Escape or **Return to ARRAY** brings the same Journal back to its shelf.
 
+### ROOM
+
+The scene fills the central Content area. Its camera projects cases onto the
+pre-rendered room. Shelves move under the selected Journal and nearby cases
+rise with the selection and pointer. FROST and GLASS use distance levels.
+WHITE and BLACKOUT blend nearby lighting samples. Frost affects the clarity
+of unselected covers.
+
+Left and Right step through Journals and Up and Down move between shelves.
+Horizontal scrolling and Shift + wheel move between shelves. The ruler and
+vertical wheel select along a shelf. Empty cases participate in hover and
+occlusion. A click past either end of a real shelf selects its first or last
+Journal. Entirely decorative shelves have no Journal to select.
+
+Click the selected Journal, use **Inspect**, or press Enter to start a 180 ms
+Press followed by a 220 ms Fade into the scene's front image. The case holds
+its pressed pose if the front image is delayed. Retry and Return remain
+available if it fails. With reduced motion, the settled Inspection appears
+as soon as the front is available. Return reverses the sequence. Switching
+layouts ends Inspection and retains the valid Journal selection in Details.
+
 ## Developer Inspector
 
-Enable **Developer Mode** in Settings and use **Inspector** in the header. The panel floats over the workspace. Drag its title bar, collapse individual groups or the whole panel, or hide it and reopen it from the same button. The panel retains its session position and collapsed groups. The Inspector works in Browser and suspends the native View when its visible rectangle covers the webpage. Foreground fullscreen Run and modal dialogs temporarily hide the Inspector. ARRAY handles and Replay follow the active Library context and artwork readiness.
+Enable **Developer Mode** in Settings and use **Inspector** in the header. The panel floats over the workspace. Drag its title bar, collapse individual groups or the whole panel, or hide it and reopen it from the same button. The panel retains its session position and collapsed groups. The Inspector works in Browser and suspends the native View when its visible rectangle covers the webpage. Foreground fullscreen Run and modal dialogs temporarily hide the Inspector. ARRAY handles and Library Replay follow the active context and artwork readiness.
 
 - Workbench Layout includes Sidebar mode and both preferred widths. These parameters stay available in ARRAY while artwork loads. Resizing a Sidebar in Developer Mode changes its override, including during **Preview**.
-- ARRAY fields show geometry, shelf slot limits, timing and positions. **Edit Layout** exposes pointer handles and arrow-key adjustments. Automatic size and position fields show **Auto**. Positions stay normalized to their containers. ARRAY applies timing changes at a settled transition boundary and uses new shelf slot limits once the input finishes and any Inspection transition settles.
+- **Shelf capacity** sets the common ARRAY and ROOM slot limits once the input finishes and Inspection settles. ARRAY fields show geometry, timing and positions. **Edit Layout** exposes pointer handles and arrow-key adjustments. Automatic size and position fields show **Auto**. Positions stay normalized to their containers.
+- ROOM fields cover material and its available light, wave height and radii, lifts, and Press and Fade durations. Inspection accepts timing changes at a settled transition boundary. Scene metadata supplies camera and lighting geometry.
 - Appearance fields share Style’s palette, case, mode, font, size, zoom and motion definitions. The visible color controls edit the resolved palette and mode. For example, `appearance.palette.classic.dark.bg` affects only CLASSIC Dark. Ordinary settings continue saving while a developer override is active. Inherit resumes the current ordinary preference.
 - Save, Revert, Defaults and file exchange cover the full set of defined parameters, including groups outside the current view. Paper Developer Tools retain their independent entry and permissions.
 
@@ -72,15 +97,15 @@ The left and right ordinary width preferences are stored separately from develop
 
 ### Measurements and component bounds
 
-Open **Measurements** to read the Renderer viewport and the current Content area in CSS pixels. Device pixel ratio comes from `devicePixelRatio`. The visual viewport scale is `visualViewport.scale` when available. Electron host zoom is a separate value used by Browser Presentation. In ARRAY, Stage is the full ARRAY area, and Content is the shared central Library container. Canvas reports its CSS size and draws at device pixel ratio. Scene measurements report the composition, resolved case scale, origin, shelf and case offsets, and the visible range at rest.
+Open **Measurements** to read the Renderer viewport and the current Content area in CSS pixels. Device pixel ratio comes from `devicePixelRatio`. The visual viewport scale is `visualViewport.scale` when available. Electron host zoom is a separate value used by Browser Presentation. Content is the shared central Library container. Canvas reports its CSS size and draws at device pixel ratio. ARRAY reports composition, resolved case scale, origin, shelf and case offsets, and the visible range at rest. ROOM reports the active scene, asset mode, cover-fit scale and visible Journal and empty case counts.
 
 Workbench measurements show each existing rail and Sidebar. An expanded Sidebar reports its displayed width and a folded Sidebar reports **Closed**. Pages with no Sidebar still report their Content rectangle. In **Edit Layout**, the component selector highlights visible rails, Sidebars, Content or ARRAY controls in the active host. Bounds use viewport-relative CSS pixels. Scroll overflow reports content beyond the scroll box. **Preview** clears the outline. Measuring and highlighting leave overrides, layout and pointer input intact.
 
 ### Replaying a Journal Inspection
 
-Enter a Journal normally from ARRAY Browse and wait for the Inspection to settle. Choose **Replay Inspection** to show the current Journal returning to its shelf pose and moving back into Inspection. The preview uses the loaded ARRAY scene with the same cover and case rendering as normal navigation. During playback, the ARRAY scene is temporarily unavailable for interaction while the Inspector and workspace navigation remain available. The chosen Journal and its shared Details stay selected. Paper updates continue in Workspace.
+Enter a Journal from ARRAY or ROOM Browse and wait for Inspection to settle. Choose **Replay Inspection** to show the current Journal returning to its shelf and moving back into Inspection. Replay uses the active scene and the normal drawing phases. The Inspector and workspace navigation remain available during playback. The Journal and its shared Details stay selected.
 
-To compare adjustments, complete edits to **Lift end** or **Total duration**, then replay the same Journal again. Each replay uses the settings accepted at its start. **Stop Replay** returns immediately to the settled Journal Inspection. Hiding or collapsing the Inspector, turning off Developer Mode, leaving the ARRAY context, presenting a covering surface, or losing the current Journal also ends playback. When reduced motion is enabled the Inspector reports that continuous playback is skipped. Replay and Stop leave the working set, history and saved snapshot untouched.
+To compare adjustments, edit ARRAY **Lift end** or **Total duration**, or ROOM **Press duration** or **Fade duration**, then replay the same Journal. **Stop Replay** returns immediately to the settled Journal Inspection. Changes to layout, assets or visual parameters, hiding the Inspector, an overlay or loss of the current Journal end playback. When reduced motion is enabled the Inspector reports that continuous playback is skipped. Replay and Stop leave the working set, history and saved snapshot untouched.
 
 ### Exchanging visual parameters
 
@@ -150,7 +175,7 @@ initialization, explicit Sync, Reset/Switch, structural changes and resync.
 | Workflows | Login and Discover remain mounted in one scroll area. Quick Open and Open Login focus the corresponding section. Institution and credential controls live in Login. Discover keeps global inputs, Run, results and the selected Provider's details in view order. Fullscreen Run can minimize into its inline status. | Synthetic checks cover task handoff, editing during active Run, save and credential boundaries. |
 | Browser | Docked Tabs resize the webpage area beneath the toolbar. Overlapping Overlay Tabs, Inspector and trusted popovers suspend native display along with modal dialogs. The same Page resumes after coverage clears. | Loopback fixtures check identity, coverage, input, focus, resize and host zoom. |
 | Settings | Application, Data and Developer switch through the left rail. System and Diagnostics use the right Sidebar. | File and Reset operations retain their previews and confirmation. |
-| Library | ARRAY and GRID use one filtered Journal catalogue and one Details panel. The Canvas follows the central container. Journal Inspection can open a Journal without Papers. | Chromium fixtures cover shared selection, settings, normal Replay and reduced motion. |
+| Library | ARRAY, ROOM and GRID use one filtered Journal catalogue and one Details panel. The Canvas follows the central container. Journal Inspection can open a Journal without Papers. | Chromium fixtures cover shared selection, ROOM lights and assets, normal Replay and reduced motion. |
 | CSS/build | Window variables remain in shell rules; workspace dimensions stay local. The build bundles the retained LIST Reader controller. | Generated resources are rebuilt; the Discover animation retains its existing assets. |
 
 ## Verification boundaries
@@ -158,6 +183,14 @@ initialization, explicit Sync, Reset/Switch, structural changes and resync.
 `electron/tests/workspace-layout.test.cjs` covers typed modes, history, width preference isolation and snapshot restoration. `electron/tests/visual-debug-exchange.test.cjs` checks the exchange format, read-only environment fields, strict validation and atomic application. `workspace-layout-dom.test.cjs` uses Electron/Chromium with temporary profiles and synthetic HTTP responses. It checks geometry, component outlines, Inspector editing and local file exchange, retained editor and Reader nodes, independent Library and Workspace updates, and a synthetic Browser round trip. It also exercises continuous Inspection replay in a focused normal-motion scenario alongside the reduced-motion layout fixture. Build the UI before running the fixtures. Optional `ALLFOLD_LAYOUT_SCREENSHOTS=<directory>` saves local rendered fixtures outside the source artifacts.
 
 `electron/tests/array-scene.test.cjs` covers ordered allocation and wide viewport limits. The Library and Style Chromium fixtures cover cross-shelf clicks in both compositions, idle lift while a frame is delayed, and generated CUSTOM artwork in Browse and Inspection. The Style fixture checks buffer alpha and representative masked pixels, staging failure and retry, preset restore and profile reload.
+
+`electron/tests/room-scene.test.cjs` checks ROOM projection, face fit,
+distance levels, lighting interpolation and the complete asset matrix. The
+ROOM Chromium fixture exercises representative lights, resource failure and
+retry, shared selection, Inspector edits and Press/Fade Replay. For desktop
+review, use a disposable profile with cover artwork. Compare FROST or GLASS
+with two lights of WHITE or BLACKOUT, switch Light/Dark, resize a Sidebar,
+and check hover, real and empty case hits, Inspection Return and Replay.
 
 For a visual check at a standard desktop size, use an isolated profile with Papers across Candidate, Downloaded and Trash and a followed Journal without Papers. Visit the three Paper states, apply each source filter and click a non-first Index row. Check that ARRAY and GRID show the same filtered Journals and Details. Inspect the zero-Paper Journal, compare Light and Dark and both scale controls, and confirm that **Return** restores the shelf.
 

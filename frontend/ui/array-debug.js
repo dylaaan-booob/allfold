@@ -9,9 +9,9 @@ window.createArrayDebug=(stage,measureScene)=>{
   const collection=stage.querySelector('.collection'),inspection=stage.querySelector('.inspection-controls');
   const browseWidgets={},inspectionWidgets={};
   const clamp=(n,min,max)=>Math.max(min,Math.min(max,n));
-  let view='none',editing=false,editable=false,dragging=null;
+  let view='none',scene='',editing=false,editable=false,dragging=null;
   const maxHeight=()=>Math.max(1,stage.parentElement.clientHeight);
-  const canEdit=()=>visual.enabled && editing && editable;
+  const canEdit=()=>visual.enabled && editing && editable && scene==='array';
   function finishDrag() {
     if(!dragging)return;
     const {handle,pointer,id,owner}=dragging;
@@ -84,11 +84,12 @@ window.createArrayDebug=(stage,measureScene)=>{
     get values(){return visual.values('array');},
     get editable(){return editable;},
     get view(){return view;},
+    get scene(){return scene;},
     measurementElements() {
       if(view==='none')return null;
       const journal=view==='journal';
       return {stage,canvas:$('array'),scene:measureScene(),widgetContainer:journal?inspection:collection,
-        widgets:journal?inspectionWidgets:browseWidgets};
+        widgets:scene==='array'?(journal?inspectionWidgets:browseWidgets):{}};
     },
     layout,
     setEditing(next) {
@@ -96,12 +97,12 @@ window.createArrayDebug=(stage,measureScene)=>{
       stage.classList.toggle('debug-resize',editing);
       if(!canEdit())finishDrag();
     },
-    setContext(nextView,canAdjust) {
-      if(nextView===view && canAdjust===editable)return;
-      if(nextView!==view || !canAdjust)finishDrag();
-      view=nextView;editable=canAdjust;
+    setContext(nextView,canAdjust,nextScene) {
+      if(nextView===view && canAdjust===editable && nextScene===scene)return;
+      if(nextView!==view || nextScene!==scene || !canAdjust)finishDrag();
+      view=nextView;editable=canAdjust;scene=nextScene;
       stage.dataset.debugView=view;
-      stage.classList.toggle('debug-editable',editable);
+      stage.classList.toggle('debug-editable',canAdjust && scene==='array');
       window.dispatchEvent(new Event('array-editability-change'));
     },
   };
