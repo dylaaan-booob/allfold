@@ -1033,7 +1033,7 @@ async function journalResources(j) {
   if(!await window.allfoldAutosave?.flush()){message('配置尚未保存，草稿保留；请重试或处理冲突。','error');return;}
   if(!stillSelected())return;
   const base=libraryPath+'/journals/'+encodeURIComponent(j.id);
-  const catalog=await formRequest(libraryPath+'/catalog',{}, {draft:false});
+  const catalog=await formRequest(libraryPath+'/catalog',{}, {draft:false,readOnly:true});
   if(!stillSelected())return;
   const {resources}=catalog,current=library().services.find(s=>s.id===journal(j.id).serviceId);
   const choice=async(method)=>{
@@ -1055,7 +1055,7 @@ async function journalResources(j) {
       const original=select.value;
       status.textContent='正在查询 GOKB…';evidence.hidden=true;
       try {
-        const result=await formRequest(base+'/resolve',{}, {draft:false});
+        const result=await formRequest(base+'/resolve',{}, {draft:false,readOnly:true});
         if(context!==window.businessState.currentContext() || !dialog.open || !select.isConnected)return false;
         const candidate=result.unique_candidate?.resource.production;
         const preselected=select.value===original && candidate && resources.some(r=>r.production===candidate);
@@ -1143,7 +1143,7 @@ function deleteEntity() {
 async function createEntity() {
   const scope=ui.scope,{entity:entityLabel}=scopeInfo(scope);
   const access=scope==='access',version=dialogVersion,context=window.businessState.currentContext();
-  const catalog=access?await formRequest(libraryPath+'/catalog',{}, {draft:false}):{resources:[]};
+  const catalog=access?await formRequest(libraryPath+'/catalog',{}, {draft:false,readOnly:true}):{resources:[]};
   if(context!==window.businessState.currentContext() ||
       scope!==ui.scope || version!==dialogVersion || window.workspaceNavigation.current()!=='library')return;
   const {resources}=catalog;
@@ -1360,7 +1360,8 @@ function importChoices() {
 }
 async function openImport(file,choices={},query=false) {
   if(!await window.allfoldAutosave?.flush()){message('普通配置尚未落盘，请先处理保存状态。','error');return;}
-  const data=await formRequest(libraryPath+'/import/preview',{markdown_file:file,import_choices:JSON.stringify(choices),query_gokb:query?'yes':'no'});
+  const data=await formRequest(libraryPath+'/import/preview',
+    {markdown_file:file,import_choices:JSON.stringify(choices),query_gokb:query?'yes':'no'}, {readOnly:true});
   showIssues(data);
   if(!data.import_plan)return false;
   const p=data.import_plan;
@@ -1395,7 +1396,7 @@ async function exportFile(discard=false) {
       {label:'Save & export',run:async()=>{dialog.close();await saveDraft(()=>exportFile());}},
       {label:'Discard all Draft & export',primary:true,run:()=>exportFile(true)}]);return;
   }
-  const result=await formRequest(libraryPath+'/export',discard?{export_discard:'yes'}:{},{download:true});
+  const result=await formRequest(libraryPath+'/export',discard?{export_discard:'yes'}:{},{download:true,readOnly:true});
   if(!result.blob){showIssues(result);return;}
   if(discard){await loadSettings();}
   const text=await result.blob.text();
@@ -1762,7 +1763,8 @@ async function formRequest(path,extra={},options={}) {
     let data;
     try{data=await response.json();}catch{if(path==='/settings/save')reconcileRequired=true;throw new Error('服务响应无法读取；请 Reload 核对磁盘状态，当前草稿保留。');}
     if(superseded()){
-      if(libraryRequest)throw allfoldUI.staleResponse('Library');
+      if(options.readOnly)throw allfoldUI.staleResponse('Library');
+      // A write can have committed before its returned configuration became stale.
       data.staleState=true;
     }
     if(!response.ok){const error=new Error(data.message || data.reset_error || `请求失败 (${response.status})`);error.state=data;throw error;}

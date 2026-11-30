@@ -90,7 +90,7 @@ const carsiResources=[
   {production:'First Catalog Product',url:'https://first.example/'},
   {production:'Matched Catalog Product',url:'https://matched.example/'},
 ];
-let gokbUnavailable=false,holdGokbResponse,holdServiceAutosave,holdImportPreview;
+let gokbUnavailable=false,holdGokbResponse,holdServiceAutosave,holdImportPreview,holdImportConfirm;
 const collectionRetries=[],fieldWrites=[],bodyActions=[],paperQueries=[];
 let holdFieldResponse,holdFieldRead,holdPaperBatchResponse,localRefreshFailure=false,retryAccessAvailable=false,failCoverDetailOnce=false,holdCoverDetail;
 const artworkRequests=[];
@@ -263,12 +263,23 @@ const server=http.createServer((req,res)=>{
     });
     return;
   }
-  if(route==='/api/ui/library/import/preview' && holdImportPreview){
+  if(route==='/api/ui/library/import/preview'){
     const stamp=businessSocket.stamp(),release=holdImportPreview;holdImportPreview=null;
+    req.resume();
+    const send=()=>{
+      res.writeHead(200,{'Content-Type':'application/json','X-Allfold-State-Context':stamp});
+      res.end(JSON.stringify({import_filename:'fixture.md',import_payload:'fixture',import_proof:'fixture',
+        import_plan:{changes:[],rows:[],services:[]}}));
+    };
+    if(release)release(send);else send();
+    return;
+  }
+  if(route==='/api/ui/library/import/confirm' && holdImportConfirm){
+    const stamp=businessSocket.stamp(),release=holdImportConfirm;holdImportConfirm=null;
     req.resume();
     release(()=>{
       res.writeHead(200,{'Content-Type':'application/json','X-Allfold-State-Context':stamp});
-      res.end(JSON.stringify({import_filename:'fixture.md',import_plan:{changes:[],rows:[],services:[]}}));
+      res.end(JSON.stringify({...settings,saved:true,message:'Fixture import saved'}));
     });
     return;
   }
@@ -1031,12 +1042,15 @@ async function verifyLibraryContext() {
   assert.ok(await js(`${detailsCover}.endsWith('${current}')`),'Previous context replaced the current cover');
   assert.equal(await js(librarySelection),key);
 
-  await click('#s-files');await click('[data-file-action=import]');
-  await js(`(()=>{
-    const transfer=new DataTransfer();
-    transfer.items.add(new File(['- Synthetic Journal'], 'fixture.md', {type:'text/markdown'}));
-    document.getElementById('s-import-file').files=transfer.files;
-  })()`);
+  async function selectImportFile() {
+    await click('#s-files');await click('[data-file-action=import]');
+    await js(`(()=>{
+      const transfer=new DataTransfer();
+      transfer.items.add(new File(['- Synthetic Journal'], 'fixture.md', {type:'text/markdown'}));
+      document.getElementById('s-import-file').files=transfer.files;
+    })()`);
+  }
+  await selectImportFile();
   const previewPending=new Promise(resolve=>{holdImportPreview=resolve;});
   await click('#s-dialog-actions .s-primary');
   const releasePreview=await previewPending;
@@ -1045,6 +1059,20 @@ async function verifyLibraryContext() {
   await ready("document.getElementById('s-message').textContent.includes('Library 响应已过期') || !document.getElementById('s-file-preview').hidden");
   assert.ok(await js("document.getElementById('s-file-preview').hidden"),'Previous context opened an import preview');
   await click('#s-dialog-actions button:first-child');
+
+  await selectImportFile();
+  await click('#s-dialog-actions .s-primary');
+  await ready("!document.getElementById('s-file-preview').hidden && !document.getElementById('s-dialog').open");
+  const confirmationPending=new Promise(resolve=>{holdImportConfirm=resolve;});
+  await click('#s-preview-actions .s-primary');
+  const releaseConfirmation=await confirmationPending;
+  businessSocket.disconnect();
+  try{
+    await ready("!businessState.connected()");
+    await ready("businessState.connected()");
+  }finally{releaseConfirmation();}
+  await ready("document.getElementById('s-message').textContent.includes('Fixture import saved') || document.getElementById('s-message').textContent.includes('Library 响应已过期')");
+  assert.ok(await js("document.getElementById('s-file-preview').hidden"),'Reconnect discarded the confirmed import receipt');
 }
 app.whenReady().then(async()=>{
   try {
