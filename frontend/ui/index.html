@@ -38,7 +38,7 @@
   <script defer src="paragraph-layout.js"></script>
   <script defer src="assets/vendor/cropperjs-1.7.0/cropper.min.js"></script>
   <script defer src="paper-dates.js"></script>
-  <script defer src="app.js"></script>
+  <script defer src="workspace.js"></script>
   <script defer src="workbench.js"></script>
   <script defer src="developer-inspector.js"></script>
   <script type="module" src="run.js"></script>
@@ -136,47 +136,74 @@
     </aside>
     <nav class="tool-rail" aria-label="Login tools"><button class="rail-button" data-sidebar-view="access" aria-label="Access" title="ACCESS">A</button></nav>
   </section>
-  <main id="selected-view" data-workspace-layout="array">
-    <div id="array-layout-controls"><div id="workspace-layout" class="s-layout" role="group" aria-label="Workspace layout"><span class="s-layout-caption">LAYOUT</span><span class="s-layout-options"><button id="workspace-array" data-layout="array" aria-pressed="true" disabled>ARRAY</button><button id="workspace-list" data-layout="list" aria-pressed="false" disabled>LIST</button></span></div></div>
-    <section class="collection" aria-label="Journal array">
-      <canvas id="array" tabindex="0" aria-label="期刊档案架：上键下一本，下键上一本，左键下一个货架，右键上一个货架，Enter 查看"></canvas>
-      <p id="load-status" role="status">正在载入本地档案…</p>
-      <div id="journal-tick-label" role="tooltip" hidden></div>
-      <div class="collection-bottom">
-        <div class="selection-count"><i class="array-widget-handle" data-widget="count" role="button" tabindex="0" aria-label="移动期刊计数" title="拖动此手柄移动控件；方向键微调">⠿</i><span>JOURNAL / SELECT</span><div><strong id="selection-number">00</strong><small id="selection-total">/ 00</small></div></div>
-        <div class="journal-navigation"><i class="array-widget-handle" data-widget="ruler" role="button" tabindex="0" aria-label="移动期刊刻度" title="拖动此手柄移动控件；方向键微调">⠿</i><button id="previous-journal" aria-label="上一本期刊">↑</button><div id="journal-ticks" aria-label="期刊刻度"></div><button id="next-journal" aria-label="下一本期刊">↓</button></div>
-        <div class="group-navigation"><i class="array-widget-handle" data-widget="group" role="button" tabindex="0" aria-label="移动货架导航" title="拖动此手柄移动控件；方向键微调">⠿</i><button id="previous-group" aria-label="上一个货架">←</button><div><small id="group-number"></small><strong id="group-name"></strong></div><button id="next-group" aria-label="下一个货架">→</button></div>
+  <main id="selected-view" aria-label="Workspace">
+  <section id="list-view" class="workbench-layout" data-status="candidates" aria-label="Workspace LIST">
+    <nav class="navigation-rail" aria-label="LIST navigation">
+      <div class="rail-group"><button id="list-index-toggle" class="rail-button" data-flyout="index" title="INDEX" disabled aria-label="Index"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h1M3 12h1M3 18h1"/></svg></button></div>
+      <div id="list-status" class="rail-group" role="group" aria-label="Paper status">
+        <button id="list-candidates" class="rail-button" title="CANDIDATES" aria-label="Candidates" aria-pressed="true" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4zM8 8h8M8 12h8M8 16h4"/></svg></button>
+        <button id="list-downloaded" class="rail-button" title="DOWNLOADED" aria-label="Downloaded" aria-pressed="false" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z"/></svg><span id="downloaded-count" class="rail-badge">00</span></button>
+        <button id="list-trash" class="rail-button" title="TRASH" aria-label="Trash" aria-pressed="false" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7"/></svg><span id="trash-count" class="rail-badge">00</span></button>
       </div>
-    </section>
-    <aside class="file-panel" aria-label="选中期刊">
-      <div class="array-eyebrow"><span class="array-context">JOURNAL ARRAY <span>/</span> <strong id="array-subject"></strong></span></div>
-      <h1 id="journal-title"></h1>
-      <dl class="journal-profile">
-        <div><dt>PUBLISHER</dt><dd id="profile-publisher"></dd></div>
-        <div><dt>ACCESS SERVICE</dt><dd id="profile-service"></dd></div>
-      </dl>
-      <div class="profile-heading"><span>JOURNAL PROFILE</span><span id="profile-identity"></span></div>
-      <div id="array-preview">
-        <div id="paper-lists"></div>
-        <button id="open-journal-more" type="button" hidden disabled></button>
+    </nav>
+    <aside id="list-flyout" class="navigation-flyout" aria-label="Index" tabindex="-1" hidden><div class="flyout-heading"><span>INDEX</span><button data-flyout-close aria-label="Close Index">×</button></div><div id="list-index" data-flyout-list tabindex="-1" aria-label="Candidate Papers"></div></aside>
+    <div id="list-content" class="list-center workspace-content" tabindex="-1">
+      <div id="list-primary-actions">
+        <select id="list-source-filter" aria-label="Filter by source" disabled><option value="">All sources</option></select>
+        <div id="list-reading-tools" hidden>
+          <div id="list-decision-tools" class="left-review-actions">
+            <button id="reject-paper" type="button">Reject</button>
+            <button id="restore-paper" type="button" hidden>Restore</button>
+            <button id="clear-paper-metadata" type="button" hidden>清除 metadata</button>
+          </div>
+        </div>
       </div>
-      <span id="ghost-subject" aria-hidden="true"></span>
-    </aside>
-    <section id="journal-view" hidden aria-label="Paper Detail">
-      <div class="review-left">
-        <div class="inspection-heading" data-journal-widget="inspectionHeading"><i class="array-widget-handle" data-widget="inspectionHeading" role="button" tabindex="0" aria-label="移动 INSPECTION 与论文计数" title="拖动此手柄移动控件；方向键微调">⠿</i><div class="inspection-info"><span>INSPECTION</span><span id="directory-position"></span></div></div>
-        <div class="review-back" data-journal-widget="inspectionBack"><i class="array-widget-handle" data-widget="inspectionBack" role="button" tabindex="0" aria-label="移动 RETURN 按钮" title="拖动此手柄移动控件；方向键微调">⠿</i><button id="back">← RETURN TO ARRAY / ESC</button></div>
-        <div class="left-review-actions" data-journal-widget="inspectionActions"><i class="array-widget-handle" data-widget="inspectionActions" role="button" tabindex="0" aria-label="移动 Paper 操作按钮组" title="拖动此手柄移动控件；方向键微调">⠿</i><button id="reject-paper">Reject</button><button id="restore-paper" hidden>Restore</button><button id="clear-paper-metadata" hidden>清除 metadata</button></div>
+      <p id="load-status" role="status">正在载入 Workspace…</p>
+      <div id="list-empty-state" hidden>
+        <p id="list-empty" role="status"></p>
+        <button id="list-clear-source" class="s-button" type="button" hidden>Clear filter</button>
       </div>
-      <div class="review-right">
-      <div class="paper-navigation"><div class="paper-stepper"><button id="previous-paper" aria-label="上一篇 Paper">←</button><strong id="paper-position"></strong><button id="next-paper" aria-label="下一篇 Paper">→</button></div></div>
-      <article id="paper-detail" tabindex="-1">
-        <h1 id="view-paper-title" tabindex="-1"></h1>
-        <dl id="paper-dates" class="paper-metadata paper-dates">
-          <div><dt>Dates</dt><dd data-date-set="ordinary"></dd></div>
-          <div><dt>Preprint</dt><dd data-date-set="preprint"></dd></div>
-        </dl>
-        <details id="paper-metadata-details">
+      <div id="list-reader" hidden>
+        <header id="list-paper-heading"><h1 id="view-paper-title" tabindex="-1"></h1></header>
+        <div id="list-reader-body">
+          <div class="review-right">
+            <article id="paper-detail" tabindex="-1">
+              <dl id="paper-dates" class="paper-metadata paper-dates">
+                <div><dt>Dates</dt><dd data-date-set="ordinary"></dd></div>
+                <div><dt>Preprint</dt><dd data-date-set="preprint"></dd></div>
+              </dl>
+              <div id="paper-collection" hidden>
+                <p id="paper-collection-status" role="status" aria-live="polite"></p>
+                <button id="paper-collection-retry" class="s-button" type="button" hidden>重试采集</button>
+              </div>
+              <div id="paper-body-actions" hidden>
+                <p id="paper-download-status" role="status" aria-live="polite"></p>
+                <button id="paper-download" class="s-button" type="button">Download</button>
+                <button id="paper-locate" class="s-button" type="button" hidden>定位 PDF</button>
+                <button id="paper-delete-body" class="s-button" type="button" hidden>删除 PDF</button>
+                <button id="paper-download-cancel" class="s-button" type="button" hidden>Cancel</button>
+              </div>
+              <div id="paper-abstract-heading" class="abstract-heading">
+                <h2>Abstract</h2>
+                <div class="paper-navigation"><div class="paper-stepper">
+                  <button id="previous-paper" type="button" aria-label="上一篇 Paper">←</button>
+                  <strong id="paper-position"></strong>
+                  <button id="next-paper" type="button" aria-label="下一篇 Paper">→</button>
+                </div></div>
+              </div>
+              <div id="paper-abstract"></div>
+              <p id="view-paper-id" class="paper-uuid"></p>
+            </article>
+          </div>
+        </div>
+      </div>
+    </div>
+    <aside id="list-sidebar" class="functional-sidebar" aria-label="Info" hidden>
+      <div class="sidebar-resize" role="separator" tabindex="0" aria-label="Resize Info" aria-orientation="vertical"></div>
+      <div class="sidebar-heading"><span>INFO</span><button data-sidebar-close aria-label="Close Info">×</button></div>
+      <div class="list-context-scroll sidebar-scroll" data-functional-view="info">
+        <div class="list-paper-infos">
+        <details id="paper-metadata-details" hidden>
         <summary id="paper-metadata-summary">Infos</summary>
         <dl class="paper-metadata">
           <div><dt>Source</dt><dd id="paper-source"></dd></div>
@@ -189,50 +216,7 @@
           <div><dt>Preprint details</dt><dd><ol id="paper-date-evidence" class="paper-date-evidence"></ol></dd></div>
         </dl>
         </details>
-      <div id="paper-collection" hidden>
-        <p id="paper-collection-status" role="status" aria-live="polite"></p>
-        <button id="paper-collection-retry" class="s-button" type="button" hidden>重试采集</button>
-      </div>
-      <div id="paper-body-actions" hidden>
-        <p id="paper-download-status" role="status" aria-live="polite"></p>
-        <button id="paper-download" class="s-button" type="button">Download</button>
-        <button id="paper-locate" class="s-button" type="button" hidden>定位 PDF</button>
-        <button id="paper-delete-body" class="s-button" type="button" hidden>删除 PDF</button>
-        <button id="paper-download-cancel" class="s-button" type="button" hidden>Cancel</button>
-      </div>
-        <div id="paper-abstract-heading" class="abstract-heading"><h2>Abstract</h2></div>
-        <div id="paper-abstract"></div>
-        <p id="view-paper-id" class="paper-uuid"></p>
-      </article>
-      </div>
-    </section>
-    <section id="array-empty" hidden><span>ARRAY / COMPLETE</span><h1>本轮审阅完成</h1><p>当前没有待审阅文献。可在 Workflows → Discover 检索新文献。</p></section>
-    <div id="debug-split" class="array-debug-handle" role="separator" aria-label="拖动左右分界线" aria-orientation="vertical" tabindex="0"></div>
-    <div id="debug-bottom" class="array-debug-handle" role="separator" aria-label="拖动下侧分界线" aria-orientation="horizontal" tabindex="0"></div>
-  <section id="list-view" class="workbench-layout" hidden inert aria-label="Workspace LIST">
-    <nav class="navigation-rail" aria-label="LIST navigation">
-      <div class="rail-group"><button id="list-index-toggle" class="rail-button" data-flyout="index" title="INDEX" aria-label="Index"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h1M3 12h1M3 18h1"/></svg></button></div>
-      <div id="list-status" class="rail-group" role="group" aria-label="LIST status" hidden>
-        <button id="list-candidates" class="rail-button" title="CANDIDATES" aria-label="Candidates" aria-pressed="true" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4zM8 8h8M8 12h8M8 16h4"/></svg></button>
-        <button id="list-downloaded" class="rail-button" title="DOWNLOADED" aria-label="Downloaded" aria-pressed="false" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z"/></svg><span id="downloaded-count" class="rail-badge">00</span></button>
-        <button id="list-trash" class="rail-button" title="TRASH" aria-label="Trash" aria-pressed="false" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7"/></svg><span id="trash-count" class="rail-badge">00</span></button>
-      </div>
-    </nav>
-    <aside id="list-flyout" class="navigation-flyout" aria-label="Index" tabindex="-1" hidden><div class="flyout-heading"><span>INDEX</span><button data-flyout-close aria-label="Close Index">×</button></div><div id="list-layout-controls"></div><div id="list-index" data-flyout-list tabindex="-1" aria-label="Candidate Journals"></div></aside>
-    <div id="list-content" class="list-center workspace-content" tabindex="-1">
-      <div id="list-primary-actions"><div id="list-reading-tools" hidden><span id="list-decision-tools" class="left-review-actions" hidden></span></div></div>
-      <header id="list-paper-heading"></header>
-      <p id="list-empty" hidden>当前视图没有 Paper。</p>
-      <div id="list-reader" hidden><div id="list-reader-body"></div></div>
-    </div>
-    <aside id="list-sidebar" class="functional-sidebar" aria-label="Info" hidden>
-      <div class="sidebar-resize" role="separator" tabindex="0" aria-label="Resize Info" aria-orientation="vertical"></div>
-      <div class="sidebar-heading"><span>INFO</span><button data-sidebar-close aria-label="Close Info">×</button></div>
-      <div class="list-context-scroll sidebar-scroll" data-functional-view="info">
-      <section id="list-journal-profile"><h2 id="list-journal-name"></h2><dl class="list-profile"><div><dt>ISSN</dt><dd id="list-journal-issn"></dd></div><div><dt>eISSN</dt><dd id="list-journal-eissn"></dd></div><div><dt>SUBJECT</dt><dd id="list-journal-subject"></dd></div><div><dt>LABEL</dt><dd id="list-journal-labels"></dd></div></dl></section>
-      <div id="list-candidate-infos" class="list-paper-infos"></div>
-
-      <div id="list-file-infos" class="list-paper-infos"></div>
+        </div>
       </div>
     </aside>
     <nav class="tool-rail" aria-label="LIST tools"><button class="rail-button" data-sidebar-view="info" aria-controls="list-sidebar" title="INFO" aria-label="Info"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7v1"/></svg></button></nav>
@@ -286,7 +270,7 @@
     </div>
   </section>
   </div>
-  <footer><span><i></i> <span id="section-label">WORKSPACE</span> <b id="mode-label">ARRAY / BROWSE</b></span>
+  <footer><span><i></i> <span id="section-label">WORKSPACE</span> <b id="mode-label">LIST</b></span>
     <span id="browser-status" role="status"></span>
     <p id="browser-message" role="status" aria-live="polite"></p>
     <aside class="message-region" aria-label="消息">
