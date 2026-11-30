@@ -109,7 +109,7 @@ async def main():
             assert public.metadata.ordinary_dates==('2026-01-02',) and public.metadata.discovery_facts==(facts,)
         repeat=await asyncio.to_thread(run_integrated,config,**run_options)
         assert repeat.facts.existing_papers==1 and len(collection_calls)==1
-        state = (await client.get('/api/ui-next/workspace')).json()
+        state = (await client.get('/api/ui/workspace')).json()
         public_projection = next(paper for paper in state['papers'] if paper['id'] == str(public.id))
         public_request = dict(csrf_token=state['csrf_token'], workspace_id=str(public.workspace_id),
             qualification=download_qualification(public_projection['download']))
@@ -119,7 +119,7 @@ async def main():
         with current.paper_gate():
             public_task = current._reservations[public.id]
         assert (await asyncio.to_thread(public_task.future.result, 8)).status == 'completed'
-        projection = (await client.get('/api/ui-next/workspace')).json()
+        projection = (await client.get('/api/ui/workspace')).json()
         projected = next(paper for paper in projection['papers'] if paper['id'] == str(public.id))
         assert projected['status'] == 'downloaded'
         assert projected['download']['pdf_source'] == 'P4' and projected['download']['fallback_used'] is True
@@ -145,12 +145,12 @@ async def main():
         assert isinstance(collected,PaperRecord) and collected.collection_status=='completed'
         reading = await client.post(f'/api/papers/{public.id}/body/open', json=local_request)
         assert reading.status_code == 200 and reading.json()['outcome'] == 'opened', reading.text
-        rejected = await client.post(f'/api/ui-next/papers/{public.id}/reject', json=dict(csrf_token=state['csrf_token'], workspace_id=str(public.workspace_id)))
+        rejected = await client.post(f'/api/ui/papers/{public.id}/reject', json=dict(csrf_token=state['csrf_token'], workspace_id=str(public.workspace_id)))
         assert rejected.status_code == 200, rejected.text
         deleted = await client.post(f'/api/papers/{public.id}/body/delete', json=local_request)
         assert deleted.status_code == 200 and deleted.json()['outcome'] == 'deleted', deleted.text
         assert not (workspace/'Documents'/f'{public.id}.pdf').exists()
-        restored = await client.post(f'/api/ui-next/papers/{public.id}/restore', json=dict(csrf_token=state['csrf_token'], workspace_id=str(public.workspace_id)))
+        restored = await client.post(f'/api/ui/papers/{public.id}/restore', json=dict(csrf_token=state['csrf_token'], workspace_id=str(public.workspace_id)))
         assert restored.status_code == 200 and restored.json()['paper']['download']['available'], restored.text
         # A historical completed record is not a new-download gate.
         retried = await client.post(f'/api/papers/{public.id}/body/download', json=dict(
@@ -221,7 +221,7 @@ async def main():
                     if any(item.stat().st_size>0 for item in parts):break
                     await asyncio.sleep(.001)
                 assert any(item.stat().st_size>0 for item in parts) and not task.future.done()
-                before = (await client.get('/api/ui-next/workspace')).json()
+                before = (await client.get('/api/ui/workspace')).json()
                 in_flight = next(item for item in before['papers'] if item['id'] == str(paper.id))
                 assert in_flight['status'] == 'candidate' and not in_flight['body_present']
                 duplicate = await asyncio.to_thread(submit_body_download, host, paper, candidates=(candidate,), service_id=service.id)
@@ -266,7 +266,7 @@ async def main():
             assert not host.active
             if path == 'completed-late-signals':
                 (root/'terminal-before-main-log').touch()
-            projection = (await client.get('/api/ui-next/workspace')).json()
+            projection = (await client.get('/api/ui/workspace')).json()
             encoded = json.dumps(projection)
             assert str(workspace) not in encoded and 'Signature' not in encoded and 'output_file' not in encoded
             assert saved.download.status == ('completed' if success else 'cancelled' if path in {'cancel','expiry','pending-challenge'} else 'failed'), (path, result, saved.download)
@@ -315,7 +315,7 @@ async def main():
             licensed = seed_paper(repo, direct_ids=ExternalIds(doi=doi),
                 metadata=PaperMetadata(title='Licensed fixture', journal='Biometrics', publication_type='journal',
                     journal_issns=(A,), discovery_facts=ebsco_facts))
-        state = (await client.get('/api/ui-next/workspace')).json()
+        state = (await client.get('/api/ui/workspace')).json()
         licensed_projection = next(paper for paper in state['papers'] if paper['id'] == str(licensed.id))
         accepted = await client.post(f'/api/papers/{licensed.id}/body/download', json=dict(
             csrf_token=state['csrf_token'], workspace_id=str(licensed.workspace_id),

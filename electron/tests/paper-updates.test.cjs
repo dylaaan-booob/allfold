@@ -12,7 +12,7 @@ function renderer({workspace='library',paperIds=[],servicePaperIds={}}={}) {
     onChange(name,callback){listeners.set(name,callback);},
   };
   window.paperStore={*ids(){yield* paperIds;},*idsForService(id){yield* servicePaperIds[id] || [];},onConflict(){}};
-  const uiNext={libraryIdentity:undefined,request(path,body,{signal}) {
+  const allfoldUI={libraryIdentity:undefined,request(path,body,{signal}) {
     assert.equal(body,undefined);
     const query=new URL(path,'http://127.0.0.1').searchParams;
     return deferred({workspace:query.get('workspace_id'),ids:query.getAll('paper_id'),signal});
@@ -20,18 +20,18 @@ function renderer({workspace='library',paperIds=[],servicePaperIds={}}={}) {
   function deferred(values) {
     return new Promise((resolve,reject)=>calls.push({...values,resolve,reject}));
   }
-  vm.runInNewContext(readFileSync(new URL('paper-updates.js',root),'utf8'),{window,uiNext,URLSearchParams,AbortController,queueMicrotask,
+  vm.runInNewContext(readFileSync(new URL('paper-updates.js',root),'utf8'),{window,allfoldUI,URLSearchParams,AbortController,queueMicrotask,
     setTimeout(callback,delay){timers.set(++timerId,{callback,delay});return timerId;},
     clearTimeout(id){timers.delete(id);},
   });
   const updates=window.createPaperUpdates({
     async sync(_selection,signal){
       const value=await deferred({full:true,signal});
-      if(!signal.aborted)uiNext.libraryIdentity=value;
+      if(!signal.aborted)allfoldUI.libraryIdentity=value;
     },
     apply:value=>applied.push(value),report:error=>reports.push(error.message),
   });
-  return {updates,window,uiNext,calls,applied,reports,timers,
+  return {updates,window,allfoldUI,calls,applied,reports,timers,
     wakeRecovery(){const [id,timer]=[...timers][0];timers.delete(id);timer.callback();return timer.delay;},
     async initialized(){const start=updates.initialize();await flush();calls.shift().resolve(workspace);await start;},
     notify:(name,resources=[],reason='change')=>listeners.get(name)({resources,reason,resync:reason!=='change' || !resources.length}),
@@ -114,7 +114,7 @@ test('a disconnected initial read stays unready until the new connection establi
   assert.equal(ready,false);assert.equal(first.signal.aborted,true);
   page.connected(true);page.notify('workspace-structure',[],'reconnect');await flush();
   assert.equal(calls.length,1);calls.shift().resolve('current');await initialized;
-  assert.equal(page.uiNext.libraryIdentity,'current');
+  assert.equal(page.allfoldUI.libraryIdentity,'current');
 });
 
 test('fresh hints recover a healthy but still focused connection with no periodic retries',async()=>{

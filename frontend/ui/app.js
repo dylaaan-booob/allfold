@@ -3,10 +3,13 @@
 // Original springs, selection shoulders, axes, quads and sprites are retained.
 // See SOURCES.md for the browser adaptation boundary.
 const $ = id => document.getElementById(id);
-const BG = '#eeede7', INK = '#252821', MUTED = '#63665d', ORANGE = '#ff7a01';
-let archiveLayout, shelfCapacity = archiveDebug.values.shelfCapacity;
-// Only the artwork is scaled; the archive origin stays independent of Journal selection.
-const ARCHIVE_FRAME = { scale: 1.2, controlHeight: 40 };
+let effectiveAppearance = window.allfoldAppearance.current;
+function canvasFont(role, size, weight = 400) {
+  return `${weight} ${effectiveAppearance.sizes[size]}px ${effectiveAppearance.fonts[role]}`;
+}
+let arrayLayout, shelfCapacity = arrayDebug.values.shelfCapacity;
+// Only the artwork is scaled; the array origin stays independent of Journal selection.
+const ARRAY_FRAME = { scale: 1.2, controlHeight: 40 };
 const mix = (a, b, t) => a + (b - a) * t;
 const easeInOut = t => t < .5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
@@ -14,21 +17,19 @@ const pad = n => String(n).padStart(2, '0');
 // Browser CSS pixels are logical dp; round only at the device-pixel boundary.
 const dp = value => Math.round(value * (devicePixelRatio || 1)) / (devicePixelRatio || 1);
 const initialParams = new URLSearchParams(location.search);
-const initialView = initialParams.get('view') ?? 'inbox';
+const initialView = initialParams.get('view') ?? 'list';
 const initialPaper = initialParams.get('paper');
-const initialLinkValid = ['inbox','kept','candidates','downloaded','trash'].includes(initialView) &&
+const initialLinkValid = ['list','candidates','downloaded','trash'].includes(initialView) &&
   [...initialParams.keys()].every(key=>['view','paper'].includes(key)) &&
   initialParams.getAll('view').length <= 1 && initialParams.getAll('paper').length <= 1 &&
   (!initialParams.has('paper') || (initialParams.has('view') &&
     /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(initialPaper)));
-window.uiNextInitialLink = initialLinkValid
+window.allfoldUIInitialLink = initialLinkValid
   ? {view:initialView,paper:initialPaper?.toLowerCase() || null}
-  : {view:'inbox',paper:null};
-const mediaQuery = matchMedia('(prefers-reduced-motion: reduce)');
-let REDUCE_MOTION = mediaQuery.matches;
+  : {view:'list',paper:null};
 function Spring(x = 0, w = 16) { return { x, v: 0, to: x, w }; }
 function stepSpring(s, dt) {
-    if (REDUCE_MOTION) { s.x = s.to; s.v = 0; return false; }
+    if (effectiveAppearance.reducedMotion) { s.x = s.to; s.v = 0; return false; }
     const a = s.w * s.w * (s.to - s.x) - 2 * s.w * s.v;
     s.v += a * dt;
     s.x += s.v * dt;
@@ -101,15 +102,16 @@ function refreshShelfSegments(shelves) {
 
 let logicalGroups = [], shelves = [], rows = [], journalMeta, railMeta, arrayClear, arrayFrost, railImages;
 const covers = new Map(), lists = new Map(), hitAreas = [];
-const coverChanges = new Map(), coverLoads = new Map();
+const coverChanges = new Map();
+let placeholderRevision=0;
 let coverSequence=0;
 const fadedSprites = new Map();
-const state = { shelf: 0, track: 0, ready: false, view: 'selected', pendingPaper: null, focusSource: null };
+const state = { shelf: 0, track: 0, businessReady: false, view: 'selected', pendingPaper: null, focusSource: null };
 // Bounded shelf positions move as one strip; each row owns its Journal scroll.
 const strip = Spring(0, 9);
 let selectedCoverQuad = [], stageWidth = 0, inspectionWidth = 0, inspectionFrames = [];
-const inspection = {time:0,target:0, duration:archiveDebug.values.totalDurationMs / 1000,
-  liftEndMs:archiveDebug.values.liftEndMs,panelShift:archiveDebug.values.panelShift,removeAfter:false,completionPending:false};
+const inspection = {time:0,target:0, duration:arrayDebug.values.totalDurationMs / 1000,
+  liftEndMs:arrayDebug.values.liftEndMs,panelShift:arrayDebug.values.panelShift,removeAfter:false,completionPending:false};
 // Replay supplies a drawing timeline while the live Inspection stays settled.
 let inspectionReplay=null, replayInspectorAvailable=false;
 const replaySubscribers=new Set();
@@ -124,10 +126,10 @@ const paragraphLayout = window.ParagraphLayout?.create($('paper-abstract'), {
   scrollRoot:$('paper-detail'),
 });
 const filePanel = document.querySelector('.file-panel');
-const archiveStage = $('selected-view'), journalView = $('journal-view');
-const collectionControls = archiveStage.querySelector('.collection-bottom');
+const arrayStage = $('selected-view'), journalView = $('journal-view');
+const collectionControls = arrayStage.querySelector('.collection-bottom');
 const inspectionControls = journalView.querySelector('.review-left');
-const completionSurface = new SurfaceTransition($('empty-inbox'), undefined, inspection.liftEndMs, 180);
+const completionSurface = new SurfaceTransition($('array-empty'), undefined, inspection.liftEndMs, 180);
 const catalog = new Map(), paperLocations = new Map(), paperRows = new Map();
 const memberJournals = {candidates:new Set(),downloaded:new Set(),trash:new Set()};
 const memberCounts = {candidates:0,downloaded:0,trash:0};
@@ -145,24 +147,23 @@ const reviewPaperIds = () => readerContext
   ? memberIds(readerContext.status,readerContext.filter) : selectedJournal()?.members.candidates || [];
 const reviewJournal = () => paperLocations.get(state.pendingPaper)?.journal;
 const currentPaper = () => state.pendingPaper && paperLocations.has(state.pendingPaper) ? paperStore.get(state.pendingPaper) : null;
-const configurationActive=()=>['journals','login','run','settings'].includes(window.workspaceNavigation.current());
-const inboxActive=()=>window.workspaceNavigation.current()==='workspace' && $('selected-view').dataset.workspaceLayout==='archive';
 const arrayActive=()=>window.workspaceNavigation.current()==='workspace' && $('selected-view').dataset.workspaceLayout==='array';
+const listActive=()=>window.workspaceNavigation.current()==='workspace' && $('selected-view').dataset.workspaceLayout==='list';
 const inspectionMoving=()=>inspection.target ? inspection.time!==inspection.duration : inspection.time!==0;
 const navigationBusy=()=>decisionPending || Boolean(explicitSync) || paperToolsBusy() || inspectionMoving();
 function syncNavigation() {window.workspaceNavigation.refresh();}
-function refreshInboxControls() {
+function refreshArrayControls() {
   const busy=navigationBusy(),previewOpen=$('s-file-preview')?.hidden===false;
   const settingsBusy=$('configuration-workspace').dataset.busy==='true';
-  $('open-journal-more').disabled=!state.ready || state.view!=='selected' || busy || previewOpen || settingsBusy ||
-    !inboxActive() || $('run-view').open;
-  const debugView=inboxActive()?(state.view==='journal'?'journal':'selected'):'none';
-  archiveDebug.setContext(debugView,debugView!=='none' && state.ready && !busy && !previewOpen && !settingsBusy && !$('run-view').open &&
+  $('open-journal-more').disabled=!state.businessReady || !journalMeta || state.view!=='selected' || busy || previewOpen || settingsBusy ||
+    !arrayActive() || $('run-view').open;
+  const debugView=arrayActive()?(state.view==='journal'?'journal':'selected'):'none';
+  arrayDebug.setContext(debugView,debugView!=='none' && state.businessReady && Boolean(journalMeta) && !busy && !previewOpen && !settingsBusy && !$('run-view').open &&
     (debugView!=='journal' || Boolean(inspection.target)));
   renderPaperTools();
   refreshInspectionReplay();
 }
-window.addEventListener('workspace-navigation-state',refreshInboxControls);
+window.addEventListener('workspace-navigation-state',refreshArrayControls);
 window.addEventListener('developer-mode-change',syncNavigation);
 const activeSlots = group => shelves[group].journals.flatMap((j, i) => j ? [i] : []);
 const liftDuration = (frame=inspection) => frame.liftEndMs / 1000;
@@ -175,7 +176,7 @@ const slotCount = () => shelfCapacity;
 const selectedRow = () => rows[state.shelf];
 const selectedJournal = () => shelves[state.shelf]?.journals[selectedRow()?.sel];
 let W = 0, H = 0, ratio = 1, running = false, lastTime = 0, lastWheel = 0;
-const canvas = $('archive'), ctx = canvas.getContext('2d');
+const canvas = $('array'), ctx = canvas.getContext('2d');
 function caseTargets(i, r, active, row, hover = AR.hover) {
     const d = slotOf(row, i) - slotOf(row, r.sel), bell = Math.exp(-d * d / 4.5) - .32 * Math.exp(-d * d / 18);
     const isSel = active && i === r.sel;
@@ -197,11 +198,11 @@ function casePoly() {
 }
 
 
-function archiveFrame(width = W, height = H) {
+function arrayFrame(width = W, height = H) {
   const ax=journalMeta.axes, m=journalMeta.array, points=casePoly();
   const boxWidth=Math.max(...points.map(p=>p[0]))-Math.min(...points.map(p=>p[0]));
   const boxHeight=Math.max(...points.map(p=>p[1]))-Math.min(...points.map(p=>p[1]));
-  const k=Math.max(.05,Math.min(.54 * ARCHIVE_FRAME.scale * clamp(Math.min(width/936,height/731),1,1.6),
+  const k=Math.max(.05,Math.min(.54 * ARRAY_FRAME.scale * clamp(Math.min(width/936,height/731),1,1.6),
     (width-dp(48))/boxWidth,(height-dp(106))/boxHeight));
   const lift=caseTargets(0,{sel:0},true,null,-1).lift;
   const center=m.cover.reduce((p,q)=>[p[0]+q[0]/4,p[1]+q[1]/4],[0,0]);
@@ -215,7 +216,7 @@ function archiveFrame(width = W, height = H) {
   return {k,baseK:k,x:width/2-offset[0]-anchor*ax.y[0]*k,y,anchor,width,height};
 }
 function geometry() {
-  return archiveFrame();
+  return arrayFrame();
 }
 function projection(group, index, lift, gap = 0, position = state.track - strip.x) {
   const g = geometry(), ax = journalMeta.axes;
@@ -236,16 +237,17 @@ function sourceIdentity(source) {
 function spine(q, ox, oy, k, identifier, label = 'ISSN / eISSN') {
   ctx.save(); ctx.transform((q[1][0] - q[0][0]) * k / 100, (q[1][1] - q[0][1]) * k / 100,
     (q[3][0] - q[0][0]) * k / 60, (q[3][1] - q[0][1]) * k / 60, ox + q[0][0] * k, oy + q[0][1] * k);
-  ctx.fillStyle = INK; ctx.font = '500 13px "Geist Mono"'; ctx.fillText(label, 8, 21);
-  ctx.font = '15px "Geist Mono"'; ctx.fillText(identifier, 8, 48); ctx.restore();
+  ctx.fillStyle = effectiveAppearance.colors.panel; ctx.fillRect(3, 2, 94, 56);
+  ctx.fillStyle = effectiveAppearance.colors.fg; ctx.font = canvasFont('ui','label',500); ctx.fillText(label, 8, 21);
+  ctx.font = canvasFont('mono','body'); ctx.fillText(identifier, 8, 48); ctx.restore();
 }
 function topTitle(group, index, ox, oy, k) {
   const ax = journalMeta.axes, m = journalMeta.array.origin;
   const map = (x, y, z) => [ox + (m[0] + x * ax.x[0] + y * ax.y[0] + z * ax.z[0]) * k, oy + (m[1] + x * ax.x[1] + y * ax.y[1] + z * ax.z[1]) * k];
   const a = map(-1.8, .15, 3.5), b = map(1.1, .15, 3.5), c = map(-1.8, -.15, 3.5);
   ctx.save(); ctx.transform((b[0] - a[0]) / 290, (b[1] - a[1]) / 290, (c[0] - a[0]) / 33, (c[1] - a[1]) / 33, ...a);
-  ctx.fillStyle = '#e9e6dd'; ctx.fillRect(0, 0, 290, 33); ctx.fillStyle = INK;
-  ctx.font = '500 13px "Geist Mono"';
+  ctx.fillStyle = effectiveAppearance.colors.panel; ctx.fillRect(0, 0, 290, 33); ctx.fillStyle = effectiveAppearance.colors.fg;
+  ctx.font = canvasFont('ui','label',500);
   let title = shelves[group].journals[index].name.toUpperCase();
   if (ctx.measureText(title).width > 275) {
     while (ctx.measureText(title + '…').width > 275) title = title.slice(0, -1);
@@ -265,17 +267,17 @@ function arrayCase(group, index, track, frame) {
   const [sx, sy] = projection(group, index, c.lift.x + (isInspected ? 2.2 * phaseLift(frame) : 0), c.gap.x, position);
   const ox = sx - m.origin[0] * g.k, oy = sy - m.origin[1] * g.k, size = 600 * g.k;
   ctx.save();
-  const artworkPair = journal && covers.get(journal.key);
+  const artworkPair = journal && journalCover(journal);
   const tint = rowTint(position);
   if (artworkPair) quadImage(artworkPair.blur, m.cover, ox, oy, g.k);
   else {
     ctx.beginPath(); transformedQuad(m.cover, ox, oy, g.k).forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y));
-    ctx.closePath(); ctx.fillStyle = '#deddd5'; ctx.fill();
+    ctx.closePath(); ctx.fillStyle = effectiveAppearance.colors.case; ctx.fill();
   }
   if (tint > 0) {
     ctx.save(); ctx.globalAlpha *= tint;
     ctx.beginPath(); transformedQuad(m.cover, ox, oy, g.k).forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y));
-    ctx.closePath(); ctx.fillStyle = BG; ctx.fill(); ctx.restore();
+    ctx.closePath(); ctx.fillStyle = effectiveAppearance.colors.bg; ctx.fill(); ctx.restore();
     ctx.drawImage(tintedSprite(arrayFrost, tint, 'case'), ox, oy, size, size);
   } else {
     if (artworkPair && clear > .01) quadImage(artworkPair.image, m.cover, ox, oy, g.k, clamp(clear));
@@ -292,13 +294,13 @@ function arrayCase(group, index, track, frame) {
     selectedCoverQuad = quad;
   }
   if (journal && active && index === selectedRow().sel && clear > .6 && frame.time === 0) {
-    ctx.fillStyle = ORANGE; quad.forEach(([x, y]) => ctx.fillRect(x - 2.5, y - 2.5, 5, 5));
+    ctx.fillStyle = effectiveAppearance.colors.accent; quad.forEach(([x, y]) => ctx.fillRect(x - 2.5, y - 2.5, 5, 5));
     const [x, y] = quad[1], lx = x + 22, ly = y - 27;
-    ctx.strokeStyle = INK; ctx.lineWidth = .8; ctx.beginPath(); ctx.moveTo(x + 4, y - 4); ctx.lineTo(lx, ly); ctx.lineTo(lx + 24, ly); ctx.stroke();
+    ctx.strokeStyle = effectiveAppearance.colors.fg; ctx.lineWidth = .8; ctx.beginPath(); ctx.moveTo(x + 4, y - 4); ctx.lineTo(lx, ly); ctx.lineTo(lx + 24, ly); ctx.stroke();
     const identity=sourceIdentity(journal),label=`${identity.label} ${identity.value}`;
-    ctx.font = '9px "Geist Mono"';
-    ctx.fillStyle = INK; ctx.fillRect(lx + 24, ly - 9, ctx.measureText(label).width + 14, 18);
-    ctx.fillStyle = BG; ctx.fillText(label, lx + 31, ly + 3);
+    ctx.font = canvasFont('mono','caption');
+    ctx.fillStyle = effectiveAppearance.colors.fg; ctx.fillRect(lx + 24, ly - 9, ctx.measureText(label).width + 14, 18);
+    ctx.fillStyle = effectiveAppearance.colors.bg; ctx.fillText(label, lx + 31, ly + 3);
   }
   // Original resting hit polygon avoids moving the target under the pointer.
   if (frame===inspection && active && journal) {
@@ -310,13 +312,14 @@ function arrayCase(group, index, track, frame) {
 const rowAlpha = position => clamp(1 + position);
 const rowTint = position => Math.round(clamp(.38 * clamp(position) + .14 * Math.max(0, position), 0, .8) * 10) / 10;
 function tintedSprite(source, f, type) {
-  // Canvas equivalent of RhinE's Direct2D colour matrix: RGB*(1-f)+BG*f,
+  // Canvas equivalent of RhinE's Direct2D colour matrix: RGB*(1-f)+background*f,
   // preserving source alpha. Cached at the original 0.1 tint steps.
   const key = `${type}-${f}`;
   if (fadedSprites.has(key)) return fadedSprites.get(key);
   const image = document.createElement('canvas'); image.width = source.width; image.height = source.height;
   const g = image.getContext('2d'); g.drawImage(source, 0, 0);
-  const pixels = g.getImageData(0, 0, image.width, image.height), bg = [238, 237, 231];
+  const pixels = g.getImageData(0, 0, image.width, image.height);
+  const bg = effectiveAppearance.colors.bg.slice(1).match(/../g).map(byte=>parseInt(byte,16));
   for (let i = 0; i < pixels.data.length; i += 4)
     for (let c = 0; c < 3; c++) pixels.data[i + c] = pixels.data[i + c] * (1 - f) + bg[c] * f;
   g.putImageData(pixels, 0, 0); fadedSprites.set(key, image); return image;
@@ -347,10 +350,10 @@ function segmentLabel(segment) {
   return segment.name+(segment.parts>1?` ${segment.part} / ${segment.parts}`:'');
 }
 function draw() {
-  if(!inboxActive())return;
+  if(!arrayActive())return;
   const frame=inspectionReplay??inspection;
   ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-  ctx.clearRect(0, 0, stageWidth, H);
+  ctx.fillStyle=effectiveAppearance.colors.bg;ctx.fillRect(0, 0, stageWidth, H);
   // Replay draws transient poses without replacing the live hit geometry.
   if(frame===inspection){hitAreas.length=0;selectedCoverQuad=[];}
   if (!journalMeta || !shelves.length || W <= 0 || H <= 0) return;
@@ -381,12 +384,12 @@ function draw() {
   const {rightWidth,fadeStart,fadeEnd}=fadeGeometry();
   drawPaneEdge(W,rightWidth);
   const fade = ctx.createLinearGradient(0, fadeStart, 0, fadeEnd);
-  fade.addColorStop(0, '#eeede700'); fade.addColorStop(1, BG);
+  fade.addColorStop(0, effectiveAppearance.colors.bg+'00'); fade.addColorStop(1, effectiveAppearance.colors.bg);
   ctx.fillStyle = fade; ctx.fillRect(0, fadeStart, W, H-fadeStart);
   ctx.restore();
   if (frame.time > liftDuration(frame)) {
     const progress = phaseTurn(frame);
-    ctx.save(); ctx.globalAlpha = progress * .82; ctx.fillStyle = BG; ctx.fillRect(0, 0, stageWidth, H); ctx.restore();
+    ctx.save(); ctx.globalAlpha = progress * .82; ctx.fillStyle = effectiveAppearance.colors.bg; ctx.fillRect(0, 0, stageWidth, H); ctx.restore();
     drawInspection(frame);
     ctx.save();ctx.globalAlpha=progress;
     drawPaneEdge(inspectionWidth,rightWidth);
@@ -396,7 +399,7 @@ function draw() {
 
 function drawPaneEdge(width,fadeWidth) {
   const edge=ctx.createLinearGradient(width-fadeWidth,0,width,0);
-  edge.addColorStop(0,'#eeede700');edge.addColorStop(1,BG);
+  edge.addColorStop(0,effectiveAppearance.colors.bg+'00');edge.addColorStop(1,effectiveAppearance.colors.bg);
   ctx.fillStyle=edge;ctx.fillRect(width-fadeWidth,0,fadeWidth,H);
 }
 
@@ -405,11 +408,11 @@ function fadeGeometry(frame = geometry()) {
   const width=(Math.max(...points.map(p=>p[0]))-Math.min(...points.map(p=>p[0])))*k;
   const height=(Math.max(...points.map(p=>p[1]))-Math.min(...points.map(p=>p[1])))*k;
   // A local offset from the shelf origin, independent of the controls below.
-  const fadeEnd=frame.y+dp(39*k/(.54*ARCHIVE_FRAME.scale));
+  const fadeEnd=frame.y+dp(39*k/(.54*ARRAY_FRAME.scale));
   return {rightWidth:dp(clamp(width*.4,64,128)),fadeEnd,fadeStart:fadeEnd-dp(clamp(height*.3,56,96))};
 }
 
-function archiveControlGeometry(width, height, metrics, count, positions = {}) {
+function arrayControlGeometry(width, height, metrics, count, positions = {}) {
   // Each widget owns its width. Other widgets may overlap during free tuning.
   const capacity=Math.min(count,Math.max(1,Math.floor((width*.3-dp(86))/dp(7))));
   const rulerWidth=capacity*dp(7)+dp(86);
@@ -424,8 +427,8 @@ function archiveControlGeometry(width, height, metrics, count, positions = {}) {
     group:box('group',metrics.groupWidth,metrics.groupHeight,width*.774-metrics.groupWidth/2,height-dp(88)),
   };
 }
-let archiveControls = null, archiveControlsKey = '';
-function archiveControlMetrics() {
+let arrayControls = null, arrayControlsKey = '';
+function arrayControlMetrics() {
   const count=document.querySelector('.selection-count'), group=document.querySelector('.group-navigation');
   // CSS owns these intrinsic/fixed widths. Never feed a hidden measurement
   // back into their inline width, where zero would survive showing the page.
@@ -439,18 +442,18 @@ function archiveControlMetrics() {
   const countBox=count.getBoundingClientRect(),groupBox=group.getBoundingClientRect();
   return {countWidth:countBox.width,countHeight:countBox.height,groupWidth:groupBox.width,groupHeight:groupBox.height};
 }
-function layoutArchiveControls(metrics = archiveControlMetrics()) {
+function layoutArrayControls(metrics = arrayControlMetrics()) {
   if (!metrics || !journalMeta || !railMeta || !shelves.length || W<=0 || H<=0) return;
-  const key=[W,H,devicePixelRatio,...Object.values(metrics),shelves[state.shelf].journals.length,JSON.stringify(archiveDebug.values.positions)].join('|');
-  if (key===archiveControlsKey) return;
-  archiveControlsKey=key;
-  archiveControls=archiveControlGeometry(W,H,metrics,shelves[state.shelf].journals.length,archiveDebug.values.positions);
-  for (const [selector,box] of [['.selection-count',archiveControls.count],['.journal-navigation',archiveControls.ruler],['.group-navigation',archiveControls.group]]) {
+  const key=[W,H,devicePixelRatio,...Object.values(metrics),shelves[state.shelf].journals.length,JSON.stringify(arrayDebug.values.positions)].join('|');
+  if (key===arrayControlsKey) return;
+  arrayControlsKey=key;
+  arrayControls=arrayControlGeometry(W,H,metrics,shelves[state.shelf].journals.length,arrayDebug.values.positions);
+  for (const [selector,box] of [['.selection-count',arrayControls.count],['.journal-navigation',arrayControls.ruler],['.group-navigation',arrayControls.group]]) {
     const style=document.querySelector(selector).style;
     style.left=`${box.left}px`;style.top=`${box.top}px`;
     if (selector==='.journal-navigation') style.width=`${box.width}px`;
   }
-  window.dispatchEvent(new Event('archive-layout-change'));
+  window.dispatchEvent(new Event('array-layout-change'));
 }
 
 function caseState(group, index) {
@@ -473,22 +476,22 @@ function syncCaseCache(group) {
 }
 
 function tick(now) {
-  if(configurationActive()){running=false;lastTime=0;return;}
+  if(!arrayActive() || !journalMeta){running=false;lastTime=0;return;}
   const dt = lastTime ? Math.min(.05, (now - lastTime) / 1000) : .016;
   lastTime = now;
   let more = false;
-  if(inboxActive()) {
+  if(arrayActive()) {
     more=stepInspection(dt);
     more=stepInspectionReplay(dt) || more;
     syncInspectionPanel(inspectionReplay??inspection);
   }
-  if (inboxActive() && !shelves.length && !readerContext) { draw(); running = false; lastTime = 0; return; }
-  if (inboxActive() && state.view === 'selected') {
+  if (arrayActive() && !shelves.length && !readerContext) { draw(); running = false; lastTime = 0; return; }
+  if (arrayActive() && state.view === 'selected') {
     more = updateRuler(dt) || more;
     strip.to = state.track;
     more = stepSpring(strip, dt) || more;
     rows.forEach((row, g) => {
-      if (REDUCE_MOTION) { row.scroll.x = row.scroll.to; row.scroll.v = 0; }
+      if (effectiveAppearance.reducedMotion) { row.scroll.x = row.scroll.to; row.scroll.v = 0; }
       more = stepSpring(row.scroll, dt) || more;
       syncCaseCache(g);
       row.cases.forEach((c, i) => {
@@ -496,13 +499,13 @@ function tick(now) {
         for (const key of ['lift', 'clear', 'gap']) {
           if(key==='lift')c[key].w=g===state.shelf?13:7;
           c[key].to = target[key];
-          if (REDUCE_MOTION) { c[key].x = c[key].to; c[key].v = 0; }
+          if (effectiveAppearance.reducedMotion) { c[key].x = c[key].to; c[key].v = 0; }
           more = stepSpring(c[key], dt) || more;
         }
       });
     });
   }
-  if (inboxActive() && state.view === 'journal') {
+  if (arrayActive() && state.view === 'journal') {
     more = stepSpring(directoryScroll, dt) || more;
     if (!inspection.removeAfter) paintDirectory();
   }
@@ -510,25 +513,25 @@ function tick(now) {
   if (more) requestAnimationFrame(tick);
   else { running = false; lastTime = 0; }
 }
-function wake() { if (!configurationActive() && !running && state.ready) { running = true; lastTime = 0; requestAnimationFrame(tick); } }
+function wake() { if (arrayActive() && journalMeta && !running && state.businessReady) { running = true; lastTime = 0; requestAnimationFrame(tick); } }
 function resize({preserveDirectory=false}={}) {
   syncNavigation();
-  if(readerContext && arrayActive())fillAbstractPlaceholder();
-  resizeArchive({preserveDirectory});
+  if(readerContext && listActive())fillAbstractPlaceholder();
+  resizeArray({preserveDirectory});
 }
-function resizeArchive({preserveDirectory=true}={}) {
-  if(!inboxActive() || !archiveLayout)return;
-  const dimensions=archiveDebug.layout(dp(archiveLayout.infoWidth+archiveLayout.rightMargin)+dp(archiveLayout.gap),
+function resizeArray({preserveDirectory=true}={}) {
+  if(!arrayActive() || !arrayLayout)return;
+  const dimensions=arrayDebug.layout(dp(arrayLayout.infoWidth+arrayLayout.rightMargin)+dp(arrayLayout.gap),
     clamp($('selected-view').clientWidth*.48,640,900));
   const r = canvas.getBoundingClientRect();
   stageWidth=r.width;H=r.height;
   // RhinE infoX / arrayW: round the content + right margin together, then the gap.
   const readerPane=dimensions.readerPaneWidth;
-  $('selected-view').style.setProperty('--archive-pane-width',`${dimensions.paneWidth}px`);
-  $('selected-view').style.setProperty('--archive-gap',`${dp(archiveLayout.gap)}px`);
-  $('selected-view').style.setProperty('--archive-right-margin',`${dp(archiveLayout.rightMargin)}px`);
+  $('selected-view').style.setProperty('--array-pane-width',`${dimensions.paneWidth}px`);
+  $('selected-view').style.setProperty('--array-gap',`${dp(arrayLayout.gap)}px`);
+  $('selected-view').style.setProperty('--array-right-margin',`${dp(arrayLayout.rightMargin)}px`);
   $('selected-view').style.setProperty('--reader-pane-width',`${readerPane}px`);
-  $('selected-view').style.setProperty('--archive-control-height',`${dp(ARCHIVE_FRAME.controlHeight)}px`);
+  $('selected-view').style.setProperty('--array-control-height',`${dp(ARRAY_FRAME.controlHeight)}px`);
   W=document.querySelector('.collection').clientWidth;inspectionWidth=stageWidth-readerPane;
   cancelRulerDrag();
   ratio = Math.min(devicePixelRatio || 1, 2);
@@ -536,8 +539,8 @@ function resizeArchive({preserveDirectory=true}={}) {
   if(canvas.width!==pixelWidth)canvas.width=pixelWidth;
   if(canvas.height!==pixelHeight)canvas.height=pixelHeight;
   if (journalMeta) rows.forEach((row,i)=>{row.scroll.x=row.scroll.to=scrollTarget(row.sel,shelves[i]);row.scroll.v=0;});
-  if (shelves.length) {layoutArchiveControls();layoutRuler();}
-  if (state.ready && shelves.length && W > 0 && state.view === 'selected') {
+  if (shelves.length) {layoutArrayControls();layoutRuler();}
+  if (state.businessReady && shelves.length && W > 0 && state.view === 'selected') {
     layoutJournalTitle();
     layoutPaperPreview();
     layoutSelectionDecoration();
@@ -551,63 +554,63 @@ function resizeArchive({preserveDirectory=true}={}) {
   if (!preserveDirectory && state.view === 'journal' && shelves.length) resetDirectory(true);
   if (state.view === 'journal' || readerContext) fillAbstractPlaceholder();
   refreshInspectionReplay();
-  window.dispatchEvent(new Event('archive-layout-change'));
+  window.dispatchEvent(new Event('array-layout-change'));
   wake();
 }
-const archiveResizeObserver=new ResizeObserver(()=>resizeArchive());
-archiveResizeObserver.observe($('selected-view').parentElement);
-archiveResizeObserver.observe(canvas);
+const arrayResizeObserver=new ResizeObserver(()=>resizeArray());
+arrayResizeObserver.observe($('selected-view').parentElement);
+arrayResizeObserver.observe(canvas);
 window.addEventListener('resize',()=>{
   stopInspectionReplay();
-  resizeArchive();
+  resizeArray();
 });
 
 function applyInspectionTiming() {
-  const {totalDurationMs,liftEndMs,panelShift}=archiveDebug.values;
+  const {totalDurationMs,liftEndMs,panelShift}=arrayDebug.values;
   inspection.duration=totalDurationMs/1000;
   inspection.liftEndMs=liftEndMs;inspection.panelShift=panelShift;
   inspection.time=inspection.target?inspection.duration:0;
 }
 function applyShelfCapacity() {
   shelfReallocationPending=false;
-  const next=archiveDebug.values.shelfCapacity;
+  const next=arrayDebug.values.shelfCapacity;
   if(shelfCapacity===next)return false;
   shelfCapacity=next;
-  if(state.ready)rebuildShelves();
+  if(state.businessReady)rebuildShelves();
   return true;
 }
-function settleArchiveParameters() {
+function settleArrayParameters() {
   applyInspectionTiming();
   if(shelfReallocationPending && applyShelfCapacity()){
     if(shelves.length)updateJournal();
-    resizeArchive();
+    resizeArray();
   }
 }
-window.visualDebug.subscribe('archive',({ids,phase,changed})=>{
+window.visualDebug.subscribe('array',({ids,phase,changed})=>{
   refreshInspectionReplay();
   let shelvesChanged=false;
-  if(phase!=='input' && ids.includes('archive.shelfCapacity')){
+  if(phase!=='input' && ids.includes('array.shelfCapacity')){
     shelfReallocationPending=true;
     if(!inspectionMoving())shelvesChanged=applyShelfCapacity();
   }
   if(!changed && !shelvesChanged)return;
   if(shelvesChanged && shelves.length)updateJournal();
-  const timingChanged=ids.some(id=>['archive.liftEndMs','archive.totalDurationMs','archive.panelShift'].includes(id));
+  const timingChanged=ids.some(id=>['array.liftEndMs','array.totalDurationMs','array.panelShift'].includes(id));
   if(timingChanged && !inspectionMoving()){
     applyInspectionTiming();
-    if(inboxActive())syncInspectionPanel();
+    if(arrayActive())syncInspectionPanel();
   }
-  if(shelvesChanged || ids.some(id=>['archive.paneWidth','archive.readerPaneWidth','archive.height'].includes(id)))resizeArchive();
-  else if(inboxActive() && ids.some(id=>id.startsWith('archive.positions.'))){
+  if(shelvesChanged || ids.some(id=>['array.paneWidth','array.readerPaneWidth','array.height'].includes(id)))resizeArray();
+  else if(arrayActive() && ids.some(id=>id.startsWith('array.positions.'))){
     if(state.view==='journal')layoutJournalControls(inspectionPose()?.bounds);
-    else {layoutArchiveControls();layoutRuler();}
+    else {layoutArrayControls();layoutRuler();}
   }
 });
 
 function visibleSlots() {
   if (!journalMeta || W <= 0 || H <= 0) return 1;
   // S: a selected case's full resting silhouette must fit, independently of hover and current springs.
-  const g=archiveFrame(), ax=journalMeta.axes, m=journalMeta.array;
+  const g=arrayFrame(), ax=journalMeta.axes, m=journalMeta.array;
   const lift=caseTargets(0,{sel:0},true,null,-1).lift;
   const points=casePoly().map(([x,y])=>[g.x+(x-m.origin[0])*g.k,g.y+(y-m.origin[1]+lift*ax.z[1])*g.k]);
   const across=(W-dp(24)-Math.max(...points.map(p=>p[0])))/(ax.y[0]*g.k);
@@ -615,11 +618,11 @@ function visibleSlots() {
   return Math.max(1,Math.floor(Math.min(across,above))+1);
 }
 function scrollTarget(index, row) {
-  const visible = visibleSlots(), anchor = archiveFrame().anchor;
+  const visible = visibleSlots(), anchor = arrayFrame().anchor;
   return clamp(slotOf(row, index) - anchor, 0, Math.max(0, shelfCapacity - visible));
 }
 function selectJournal(group, index) {
-  if (!state.ready || !shelves.length || state.view !== 'selected') return;
+  if (!journalMeta || !state.businessReady || !shelves.length || state.view !== 'selected') return;
   state.shelf = clamp(group, 0, shelves.length - 1);
   state.track = state.shelf;
   const row = selectedRow();
@@ -668,7 +671,7 @@ function updateJournal() {
     $('journal-ticks').dataset.group = state.shelf;
     updateJournalTicks(group,slots);
   }
-  layoutArchiveControls();layoutRuler();
+  layoutArrayControls();layoutRuler();
   $('previous-journal').disabled = selectedRow().sel === slots[0];
   $('next-journal').disabled = selectedRow().sel === slots.at(-1);
 }
@@ -712,7 +715,7 @@ function renderJournalFile(groupIndex, slot) {
   filePanel.dataset.journal = j.key;
   layoutJournalTitle(j);
   $('ghost-subject').textContent = j.logicalGroupName.toUpperCase();
-  $('archive-subject').textContent=j.logicalGroupName;
+  $('array-subject').textContent=j.logicalGroupName;
   $('profile-identity').textContent = [j.issn,j.eissn].filter(Boolean).join(' / ') || 'UNMAPPED';
   $('profile-publisher').textContent = j.publisher || '未配置';
   renderJournalService();
@@ -726,7 +729,7 @@ function layoutPaperPreview() {
   if (!list || filePanel.hidden) return;
   const total=list.children.length;
   // More follows the final visible row in normal flow; reserve its 28px plus 12px gap only when needed.
-  const room=$('archive-preview').clientHeight,allFit=total*30<=room;
+  const room=$('array-preview').clientHeight,allFit=total*30<=room;
   const fit=Math.min(total,Math.max(0,Math.floor((room-(allFit?0:40))/30)));
   [...list.children].forEach((row,i)=>{row.hidden=i>=fit;});
   $('paper-lists').style.height=`${fit*30}px`;
@@ -740,9 +743,9 @@ $('open-journal-more').addEventListener('click',()=>{
   const more=$('open-journal-more');
   if (!more.disabled && filePanel.dataset.journal===selectedJournal()?.key) openView(null,more);
 });
-// DOM equivalent of archive.js::drawRuler's plate, also available to keyboard focus.
+// DOM equivalent of RhinE archive.js::drawRuler's plate, also available to keyboard focus.
 function rulerCount() {
-  return archiveControls?.capacity ?? 8;
+  return arrayControls?.capacity ?? 8;
 }
 function rulerStartTarget() {
   const count = shelves[state.shelf]?.journals.length || 0;
@@ -750,7 +753,7 @@ function rulerStartTarget() {
 }
 function updateRuler(dt) {
   AR.rulerStart.to = rulerStartTarget();
-  if (REDUCE_MOTION) { AR.rulerStart.x = AR.rulerStart.to; AR.rulerStart.v = 0; }
+  if (effectiveAppearance.reducedMotion) { AR.rulerStart.x = AR.rulerStart.to; AR.rulerStart.v = 0; }
   let more = stepSpring(AR.rulerStart, dt);
   const hover = AR.hoverTick >= 0 ? AR.hoverTick : AR.focusTick;
   for (let i = 0; i < shelves[state.shelf].journals.length; i++) {
@@ -758,7 +761,7 @@ function updateRuler(dt) {
     const target = i === selectedRow().sel ? 30 : 10 + 12 * Math.exp(-distance * distance / 1.5);
     if (!AR.ticks.has(i)) AR.ticks.set(i, Spring(target, 18));
     const mark = AR.ticks.get(i); mark.to = target;
-    if (REDUCE_MOTION) { mark.x = mark.to; mark.v = 0; }
+    if (effectiveAppearance.reducedMotion) { mark.x = mark.to; mark.v = 0; }
     more = stepSpring(mark, dt) || more;
   }
   layoutRuler();
@@ -783,7 +786,7 @@ function layoutRuler() {
   else hideTickLabel();
 }
 function rulerEnabled() {
-  return state.ready && state.view === 'selected' && !inspection.time && !decisionPending && inboxActive();
+  return journalMeta && state.businessReady && state.view === 'selected' && !inspection.time && !decisionPending && arrayActive();
 }
 function rulerTickAt(clientX) {
   const rect = $('journal-ticks').getBoundingClientRect();
@@ -864,7 +867,7 @@ function layoutSelectionDecoration() {
   });
   document.querySelector('.file-panel').dataset.ghostHidden = String(overlaps);
 }
-function wrapArchiveTitle(text, width, measure) {
+function wrapArrayTitle(text, width, measure) {
   let remaining = text.replace(/\s+/g, ' ').trim();
   const lines = [];
   while (remaining && lines.length < 2) {
@@ -884,10 +887,10 @@ function wrapArchiveTitle(text, width, measure) {
   return lines;
 }
 function layoutJournalTitle(journal = selectedJournal()) {
-  if (!journal || !archiveLayout) return;
+  if (!journal || !arrayLayout) return;
   const title = $('journal-title'), style = getComputedStyle(title);
   ctx.save(); ctx.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
-  const lines = wrapArchiveTitle(journal.name, Math.max(1, title.clientWidth - dp(24)), text => ctx.measureText(text).width);
+  const lines = wrapArrayTitle(journal.name, Math.max(1, title.clientWidth - dp(24)), text => ctx.measureText(text).width);
   ctx.restore();
   title.title = journal.name; title.setAttribute('aria-label', journal.name);
   title.replaceChildren(...lines.map(text => {
@@ -904,7 +907,7 @@ function journalList(journal) {
   }
   return list;
 }
-function archiveRow(paper) {
+function arrayRow(paper) {
   let row=paperRows.get(paper.id);
   if(row)return row;
   row=button('',displayTitle(paper),()=>openView(paper.id,row));
@@ -916,7 +919,7 @@ function archiveRow(paper) {
   paperRows.set(paper.id,row);patchPaperRow(row,paper);
   return row;
 }
-function numberArchiveRows(list,start=0) {
+function numberArrayRows(list,start=0) {
   for(let index=start;index<list.children.length;index++){
     const number=list.children[index].firstElementChild,value=pad(index+1);
     if(number.textContent!==value)number.textContent=value;
@@ -950,16 +953,17 @@ function patchPaperRow(row,paper) {
 function replayUnavailableReason() {
   if(!replayInspectorAvailable || !window.visualDebug.enabled || window.allfoldLayout.overlayActive())
     return 'Open the Developer Inspector to replay.';
-  if(!inboxActive() || state.view!=='journal' || readerContext)
+  if(!arrayActive() || state.view!=='journal' || readerContext)
     return 'Open a Journal Inspection to replay.';
-  if(!archiveDebug.editable || !inspection.target || inspectionMoving() || inspection.removeAfter)
+  if(!arrayDebug.editable || !inspection.target || inspectionMoving() || inspection.removeAfter)
     return 'Wait for the current Inspection to settle.';
   const journal=selectedJournal(),location=paperLocations.get(state.pendingPaper);
   if(!journal || location?.status!=='candidates' || location.journal!==journal || !currentPaper())
     return 'The open Journal and Paper must still be available.';
-  if(!state.ready || W<=0 || H<=0 || inspectionWidth<=0 || !covers.has(journal.key) || inspectionFrames.length!==60)
-    return 'Wait for the Archive artwork to load.';
-  return REDUCE_MOTION?'Replay skipped while reduced motion is enabled.':'';
+  if(effectiveAppearance.reducedMotion)return 'Replay skipped while reduced motion is enabled.';
+  if(!state.businessReady || W<=0 || H<=0 || inspectionWidth<=0 || !covers.has(journal.key) || inspectionFrames.length!==60)
+    return 'Wait for the ARRAY artwork to load.';
+  return '';
 }
 function inspectionReplayStatus() {
   const active=Boolean(inspectionReplay),reason=active?'':replayUnavailableReason();
@@ -980,7 +984,7 @@ function startInspectionReplay() {
   inspectionReplay={time:duration,duration,liftEndMs,panelShift,returning:true,
     journal:selectedJournal(),paperId:state.pendingPaper,revision:window.visualDebug.revision,
     focus:focus===canvas || journalView.contains(focus)?focus:null};
-  archiveStage.classList.add('inspection-replaying');
+  arrayStage.classList.add('inspection-replaying');
   canvas.inert=true;
   syncInspectionPanel(inspectionReplay);
   publishInspectionReplayStatus();
@@ -991,12 +995,12 @@ function stopInspectionReplay() {
   if(!inspectionReplay)return;
   const {focus,journal,paperId}=inspectionReplay;
   inspectionReplay=null;
-  archiveStage.classList.remove('inspection-replaying');
+  arrayStage.classList.remove('inspection-replaying');
   canvas.inert=false;
   if(!journalView.hidden)syncInspectionPanel();
   if(focus?.isConnected && document.activeElement===document.body && selectedJournal()===journal && state.pendingPaper===paperId &&
       paperLocations.get(paperId)?.journal===journal && currentPaper() &&
-      inboxActive() && !window.allfoldLayout.overlayActive() && !focus.closest('[hidden],[inert]'))focus.focus({preventScroll:true});
+      arrayActive() && !window.allfoldLayout.overlayActive() && !focus.closest('[hidden],[inert]'))focus.focus({preventScroll:true});
   publishInspectionReplayStatus();
   wake();
 }
@@ -1017,7 +1021,7 @@ function stepInspectionReplay(dt) {
   }
   return Boolean(inspectionReplay);
 }
-window.archiveInspectionReplay=Object.freeze({
+window.arrayInspectionReplay=Object.freeze({
   status:inspectionReplayStatus,start:startInspectionReplay,stop:stopInspectionReplay,
   subscribe(callback){replaySubscribers.add(callback);return ()=>replaySubscribers.delete(callback);},
   setInspectorAvailable(available){replayInspectorAvailable=available;refreshInspectionReplay();},
@@ -1072,14 +1076,14 @@ function layoutJournalControls(bounds) {
   const [heading,back,actions]=widgets.map(widget=>widget.getBoundingClientRect());
   const boxes=journalControlGeometry(area.clientWidth,area.clientHeight,bounds,
     {headingWidth:heading.width,headingHeight:heading.height,backWidth:back.width,backHeight:back.height,
-      actionsWidth:actions.width,actionsHeight:actions.height},archiveDebug.values.positions);
+      actionsWidth:actions.width,actionsHeight:actions.height},arrayDebug.values.positions);
   let changed=false;
   for(const widget of widgets){
     const box=boxes[widget.dataset.journalWidget],{left,top}=widget.style;
     widget.style.left=`${box.left}px`;widget.style.top=`${box.top}px`;
     changed ||= widget.style.left!==left || widget.style.top!==top;
   }
-  if(changed)window.dispatchEvent(new Event('archive-layout-change'));
+  if(changed)window.dispatchEvent(new Event('array-layout-change'));
 }
 function drawInspection(frame) {
   const pose = inspectionPose(frame);
@@ -1088,19 +1092,21 @@ function drawInspection(frame) {
   layoutJournalControls(pose.bounds);
   const lift=liftDuration(frame),revealDuration = Math.min(lift,frame.duration - lift);
   const reveal = clamp((frame.time - (frame.duration - revealDuration)) / revealDuration);
-  quadImage(covers.get(journal.key).image, q('cover'), ox, oy, k);
+  quadImage(journalCover(journal).image, q('cover'), ox, oy, k);
   if (reveal) quadImage(directoryCanvas, q('cover'), ox, oy, k, reveal);
   const sprite = (image, meta, alpha) => {
     const [x, y, w, h] = meta.crop;
     ctx.save(); ctx.globalAlpha = alpha;
     ctx.drawImage(image, ox + x * k, oy + y * k, w * k, h * k); ctx.restore();
   };
-  sprite(inspectionFrames[i], a, 1);
-  if (f > .001) sprite(inspectionFrames[i + 1], b, f);
+  if (inspectionFrames.length) {
+    sprite(inspectionFrames[i], a, 1);
+    if (f > .001) sprite(inspectionFrames[i + 1], b, f);
+  }
   const identity=sourceIdentity(journal);spine(q('label'), ox, oy, k, identity.value,identity.label);
   const coverQuad = transformedQuad(q('cover'), ox, oy, k);
   if(frame===inspection)selectedCoverQuad=coverQuad;
-  ctx.fillStyle = ORANGE;
+  ctx.fillStyle = effectiveAppearance.colors.accent;
   coverQuad.forEach(([x,y]) => ctx.fillRect(x - 2, y - 2, 4, 4));
 }
 function syncInspectionPanel(frame=inspection) {
@@ -1114,7 +1120,7 @@ function syncInspectionPanel(frame=inspection) {
   journalView.inert=!ready;
   if(inspectionControls.dataset.ready!==String(ready)){
     inspectionControls.dataset.ready=String(ready);
-    window.dispatchEvent(new Event('archive-layout-change'));
+    window.dispatchEvent(new Event('array-layout-change'));
   }
 }
 function clearInspectionPanel() {
@@ -1128,30 +1134,30 @@ function revealCompletionSurface(immediate = false) {
   syncInspectionPanel();
   inspection.completionPending = false;
   completionSurface.enterDuration = inspection.liftEndMs;
-  completionSurface.show(immediate || REDUCE_MOTION);
+  completionSurface.show(immediate || effectiveAppearance.reducedMotion);
 }
 function stepInspection(dt) {
   const target = inspection.target ? inspection.duration : 0;
   if (inspection.time === target) return false;
-  const nextTime = REDUCE_MOTION ? target : clamp(inspection.time + Math.sign(target - inspection.time) * dt, 0, inspection.duration);
+  const nextTime = effectiveAppearance.reducedMotion ? target : clamp(inspection.time + Math.sign(target - inspection.time) * dt, 0, inspection.duration);
   const lift = liftDuration();
   // Give the completion fade the whole lift phase, even when a frame crosses its boundary.
-  inspection.time = !REDUCE_MOTION && !inspection.target && inspection.completionPending && inspection.time > lift && nextTime <= lift ? lift : nextTime;
+  inspection.time = !effectiveAppearance.reducedMotion && !inspection.target && inspection.completionPending && inspection.time > lift && nextTime <= lift ? lift : nextTime;
   if (!inspection.target && inspection.time <= lift) revealCompletionSurface(inspection.time === 0);
   if (inspection.time === inspection.duration) {
     // Keep the in-flight timeline coherent if Developer Mode changed during it.
-    settleArchiveParameters();
-    $('mode-label').textContent = 'ARCHIVE / JOURNAL'; renderReadingControls();
+    settleArrayParameters();
+    $('mode-label').textContent = 'ARRAY / JOURNAL'; renderReadingControls();
   }
   if (inspection.time === 0) finishReturn();
   return inspectionMoving();
 }
 function openView(paperId = null, source = canvas) {
-  if(window.allfoldUIPreferences.archiveDisabled()){
-    if(paperId)window.workspaceArray?.openPaper(paperId);
+  if(window.allfoldUIPreferences.arrayDisabled()){
+    if(paperId)window.workspaceList?.openPaper(paperId);
     return;
   }
-  if (state.view !== 'selected' || !shelves.length || decisionPending || inspection.time) return;
+  if (!journalMeta || state.view !== 'selected' || !shelves.length || decisionPending || inspection.time) return;
   $('paper-metadata-details').open=false;
   const journal = selectedJournal();
   cancelRulerDrag(); AR.hoverTick = AR.focusTick = -1; hideTickLabel();
@@ -1164,10 +1170,10 @@ function openView(paperId = null, source = canvas) {
   document.querySelector('.review-left').dataset.ready = 'false';
   filePanel.hidden = false; filePanel.inert = true;
   $('selected-view').classList.add('inspecting');
-  $('mode-label').textContent = 'ARCHIVE / INSPECTION';
+  $('mode-label').textContent = 'ARRAY / INSPECTION';
   syncInspectionPanel(); $('journal-view').hidden = false;
-  resize(); renderPaper();
-  if (REDUCE_MOTION) { stepInspection(0); syncInspectionPanel(); }
+  presentArtwork();resize(); renderPaper();
+  if (effectiveAppearance.reducedMotion) { stepInspection(0); syncInspectionPanel(); }
   fillAbstractPlaceholder(); wake();
 }
 function back() {
@@ -1186,9 +1192,9 @@ function back() {
   }
   if (inspection.time <= liftDuration()) revealCompletionSurface(true);
   renderReadingControls();
-  $('mode-label').textContent = 'ARCHIVE / RETURN';
+  $('mode-label').textContent = 'ARRAY / RETURN';
   if (inspection.time === 0) finishReturn();
-  else if (REDUCE_MOTION) stepInspection(0);
+  else if (effectiveAppearance.reducedMotion) stepInspection(0);
   wake();
 }
 function returnSelection() {
@@ -1221,13 +1227,13 @@ function finishReturn() {
   syncNavigation();
   if (!shelves.length) {
     filePanel.hidden = true;
-    state.view = 'empty'; $('empty-inbox').hidden = false;
+    state.view = 'empty'; $('array-empty').hidden = false;
     document.querySelector('.collection').hidden=true;
-    $('mode-label').textContent = 'ARCHIVE / COMPLETE'; updateSnapshotCount(); syncNavigation(); return;
+    $('mode-label').textContent = 'ARRAY / COMPLETE'; updateSnapshotCount(); syncNavigation(); return;
   }
   state.view = 'selected'; filePanel.hidden = false; filePanel.inert = false;
-  updateJournal(); updateSnapshotCount();
-  $('mode-label').textContent = 'ARCHIVE / BROWSE';
+  updateJournal(); updateSnapshotCount();presentArtwork();
+  $('mode-label').textContent = 'ARRAY / BROWSE';
   syncNavigation();
   resize();
   const source = state.focusSource?.isConnected && !state.focusSource.hidden ? state.focusSource : canvas;
@@ -1245,7 +1251,7 @@ function resetDirectory(immediate = false) {
   if (!layout) return;
   const index = selectedJournal().members.candidates.indexOf(state.pendingPaper);
   directoryScroll.to = clamp(layout.start-layout.top + index * layout.pitch - (layout.height - layout.row) / 2, 0, layout.maxScroll);
-  if (immediate || REDUCE_MOTION) { directoryScroll.x = directoryScroll.to; directoryScroll.v = 0; }
+  if (immediate || effectiveAppearance.reducedMotion) { directoryScroll.x = directoryScroll.to; directoryScroll.v = 0; }
   paintDirectory();
 }
 function fitDirectoryText(text, width) {
@@ -1271,10 +1277,10 @@ function paintDirectory() {
   const journal=selectedJournal(),g=directoryContext;
   directoryScroll.to=clamp(directoryScroll.to,0,m.maxScroll);
   directoryScroll.x=clamp(directoryScroll.x,0,m.maxScroll);
-  g.save();g.textBaseline='alphabetic';g.fillStyle=BG;g.fillRect(0,0,768,768);
-  g.fillStyle=INK;g.font='500 26px "Source Sans 3", "MiSans", sans-serif';
+  g.save();g.textBaseline='alphabetic';g.fillStyle=effectiveAppearance.colors.bg;g.fillRect(0,0,768,768);
+  g.fillStyle=effectiveAppearance.colors.fg;g.font=canvasFont('reading','directoryHeading',500);
   g.fillText(fitDirectoryText(journal.name,692),38,45);
-  g.fillStyle=INK;g.fillRect(38,65,692,3);
+  g.fillStyle=effectiveAppearance.colors.fg;g.fillRect(38,65,692,3);
   directoryAreas=[];g.save();g.beginPath();g.rect(m.x,m.top,m.width,m.height);g.clip();
   const members=journal.members.candidates;
   const first=Math.max(0,Math.floor((directoryScroll.x+m.top-m.start)/m.pitch));
@@ -1284,11 +1290,11 @@ function paintDirectory() {
     if(y>m.bottom)break;
     if(y+m.row<m.top)continue;
     const selected=paper.id===state.pendingPaper;
-    g.fillStyle=selected?INK:'#e3e3da';g.fillRect(m.x,y,m.width,m.row);
-    g.fillStyle=selected?BG:INK;g.font='18px "Geist Mono"';g.fillText(pad(index+1),46,y+30);
-    g.font='500 24px "Source Sans 3", "MiSans", sans-serif';
+    g.fillStyle=selected?effectiveAppearance.colors.fg:effectiveAppearance.colors.well;g.fillRect(m.x,y,m.width,m.row);
+    g.fillStyle=selected?effectiveAppearance.colors.bg:effectiveAppearance.colors.fg;g.font=canvasFont('mono','directoryMeta');g.fillText(pad(index+1),46,y+30);
+    g.font=canvasFont('reading','directoryTitle',500);
     directoryTitleLines(displayTitle(paper),575).forEach((line,i)=>g.fillText(line,91,y+31+i*29));
-    g.fillStyle=selected?'#bebfb3':MUTED;g.font='18px "Geist Mono"';
+    g.fillStyle=selected?effectiveAppearance.colors.hair:effectiveAppearance.colors['text-muted'];g.font=canvasFont('mono','directoryMeta');
     g.fillText(paper.publication_date || 'DATE UNAVAILABLE',91,y+98);
     const top=Math.max(m.top,y),bottom=Math.min(m.bottom,y+m.row);
     directoryAreas.push({id:paper.id,x:m.x,y:top,width:m.width,height:bottom-top});
@@ -1313,7 +1319,7 @@ function selectPaper(id, immediateDirectory = false) {
   if (decisionPending || paperToolsBusy() || inspection.removeAfter || id === state.pendingPaper) return;
   state.pendingPaper = id;
   renderPaper();
-  if(readerContext) window.dispatchEvent(new CustomEvent('array-paper-selected',{detail:id}));
+  if(readerContext) window.dispatchEvent(new CustomEvent('list-paper-selected',{detail:id}));
   else resetDirectory(immediateDirectory);
   wake();
 }
@@ -1391,7 +1397,7 @@ function renderPaperFields(paper, fields) {
 }
 function fillAbstractPlaceholder() {
   const placeholder=$('paper-abstract').querySelector('.missing-field');
-  if (!placeholder || (state.view!=='journal' && !(readerContext && arrayActive()))) return;
+  if (!placeholder || (state.view!=='journal' && !(readerContext && listActive()))) return;
   const root=$('paper-abstract'), metrics=abstractLineMetrics(root);
   const top=metrics.top+24;
   root.style.setProperty('--abstract-ink-top',`${top}px`);
@@ -1415,7 +1421,7 @@ function renderReadingControls({background=false}={}) {
   const busy=decisionPending || paperToolsBusy();
   const single=reviewPaperIds().length<=1;
   for(const id of ['previous-paper','next-paper'])$(id).disabled=busy || single;
-  const reading=readerContext ? arrayActive() : inspection.time===inspection.duration && inspection.target;
+  const reading=readerContext ? listActive() : inspection.time===inspection.duration && inspection.target;
   $('reject-paper').hidden=paper.excluded;
   $('reject-paper').disabled=busy || !reading || !paper.admission.workspace;
   $('restore-paper').hidden=!paper.excluded;
@@ -1494,21 +1500,21 @@ function renderBodyControls(paper) {
 }
 async function bodyAction(action) {
   const paper=currentPaper();if(!paper || bodyRequests.has(paper.id))return;
-  const workspace=paper.workspace_id,epoch=uiNext.workspaceEpoch,id=paper.id;
+  const workspace=paper.workspace_id,epoch=allfoldUI.workspaceEpoch,id=paper.id;
   const qualification=action==='cancel'?{task_id:paper.download.task_id,attempt:paper.download.attempt}:
     ['open','locate','delete'].includes(action)?{body_generation:paper.download.qualification.body_generation}:
       {qualification:{...paper.download.qualification,attempt:paper.download.attempt}};
   bodyRequests.add(id);renderBodyControls(paper);
   try {
-    const result=await uiNext.request(`/api/papers/${id}/body/${action}`,{workspace_id:workspace,...qualification});
+    const result=await allfoldUI.request(`/api/papers/${id}/body/${action}`,{workspace_id:workspace,...qualification});
     const message=confirmPaperCommand(result,id,epoch);
-    if(epoch===uiNext.workspaceEpoch){
-      if(message)uiNext.notice(message);
-      else if(result.outcome==='missing')uiNext.notice('PDF 文件已缺失，已移除当前正文关联。');
+    if(epoch===allfoldUI.workspaceEpoch){
+      if(message)allfoldUI.notice(message);
+      else if(result.outcome==='missing')allfoldUI.notice('PDF 文件已缺失，已移除当前正文关联。');
     }
-  }catch(error){if(epoch===uiNext.workspaceEpoch && !error.stale)uiNext.notice(error.message);}
+  }catch(error){if(epoch===allfoldUI.workspaceEpoch && !error.stale)allfoldUI.notice(error.message);}
   finally{
-    if(epoch===uiNext.workspaceEpoch){bodyRequests.delete(id);renderReadingControls();}
+    if(epoch===allfoldUI.workspaceEpoch){bodyRequests.delete(id);renderReadingControls();}
   }
 }
 $('paper-download').addEventListener('click',()=>void bodyAction(currentPaper()?.body_present?'open':'download'));
@@ -1518,21 +1524,21 @@ $('paper-download-cancel').addEventListener('click',()=>void bodyAction('cancel'
 $('paper-collection-retry').addEventListener('click',async()=>{
   const paper=currentPaper();
   if(!paper || $('paper-collection-retry').disabled)return;
-  const workspace=paper.workspace_id, epoch=uiNext.workspaceEpoch, id=paper.id;
+  const workspace=paper.workspace_id, epoch=allfoldUI.workspaceEpoch, id=paper.id;
   const captured={attempt:paper.collection.attempt,token:{...paper.collection.retry.token}};
   decisionPending=true;renderReadingControls();
   try {
-    const result=await uiNext.request(`/api/papers/${id}/collection/retry`,{workspace_id:workspace,...captured});
+    const result=await allfoldUI.request(`/api/papers/${id}/collection/retry`,{workspace_id:workspace,...captured});
     const message=confirmPaperCommand(result,id,epoch);
-    if(message)uiNext.notice(message);
-  }catch(error){if(epoch===uiNext.workspaceEpoch && !error.stale)uiNext.notice(error.message);}
-  finally {if(epoch===uiNext.workspaceEpoch){decisionPending=false;renderReadingControls();}}
+    if(message)allfoldUI.notice(message);
+  }catch(error){if(epoch===allfoldUI.workspaceEpoch && !error.stale)allfoldUI.notice(error.message);}
+  finally {if(epoch===allfoldUI.workspaceEpoch){decisionPending=false;renderReadingControls();}}
 });
 
 function renderPaperTools(reload=false) {
-  const paper=currentPaper(), reading=readerContext ? arrayActive() : inboxActive() && state.view==='journal' &&
+  const paper=currentPaper(), reading=readerContext ? listActive() : arrayActive() && state.view==='journal' &&
     inspection.target && inspection.time===inspection.duration && !inspection.removeAfter;
-  const visible=Boolean(state.ready && reading && paper?.metadata_present && !paper.excluded && window.visualDebug.enabled);
+  const visible=Boolean(state.businessReady && reading && paper?.metadata_present && !paper.excluded && window.visualDebug.enabled);
   $('paper-dev-tools').hidden=!visible;
   document.documentElement.classList.toggle('paper-tools-active',visible);
   const paperId=visible?paper.id:null;
@@ -1556,7 +1562,7 @@ async function loadPaperFields(paperId) {
   const generation=++paperTools.generation;
   paperTools.loading=true;paperTools.fields=null;paperTools.error='';paperTools.needsReload=false;
   try {
-    const fields=await uiNext.request(`/api/papers/${paperId}/fields?workspace_id=${encodeURIComponent(uiNext.libraryIdentity || '')}`);
+    const fields=await allfoldUI.request(`/api/papers/${paperId}/fields?workspace_id=${encodeURIComponent(allfoldUI.libraryIdentity || '')}`);
     if(generation===paperTools.generation && paperTools.paperId===paperId)paperTools.fields=fields;
   }catch(error){if(generation===paperTools.generation)paperTools.error=error.message;}
   finally {if(generation===paperTools.generation){paperTools.loading=false;renderPaperTools();}}
@@ -1591,13 +1597,13 @@ async function submitPaperEdit(kind) {
   const body={workspace_id:target.workspace_id,
     ...(input?{revision:target.revision,abstract:$('paper-input-text').value}
       :{revision:paperTools.resetRevision || paperTools.fields.revision,fields})};
-  const epoch=uiNext.workspaceEpoch;
+  const epoch=allfoldUI.workspaceEpoch;
   paperTools.pending=true;$('paper-dialog-save').disabled=true;$('paper-dialog-cancel').disabled=true;
   $('paper-dialog-error').textContent='';renderReadingControls();
   let saved=false;
   try {
-    const result=await uiNext.request(`/api/papers/${target.id}/${input?'abstract/input':'fields/reset'}`,body);
-    if(epoch!==uiNext.workspaceEpoch)return;
+    const result=await allfoldUI.request(`/api/papers/${target.id}/${input?'abstract/input':'fields/reset'}`,body);
+    if(epoch!==allfoldUI.workspaceEpoch)return;
     saved=true;
     if(input)$('paper-tools-dialog').close();
     else {
@@ -1606,14 +1612,14 @@ async function submitPaperEdit(kind) {
     }
     paperTools.fields=null;
     const message=confirmPaperCommand(result,target.id,epoch);
-    uiNext.notice(message || (input?'摘要已保存。':'所选字段已清空。'));
+    allfoldUI.notice(message || (input?'摘要已保存。':'所选字段已清空。'));
   }catch(error){
-    if(epoch!==uiNext.workspaceEpoch)return;
-    if(saved)uiNext.notice(`字段已保存，但界面刷新失败：${error.message}`);
+    if(epoch!==allfoldUI.workspaceEpoch)return;
+    if(saved)allfoldUI.notice(`字段已保存，但界面刷新失败：${error.message}`);
     else if(input)$('paper-dialog-error').textContent=error.message;
-    else {paperTools.error=error.message;uiNext.notice(error.message);}
+    else {paperTools.error=error.message;allfoldUI.notice(error.message);}
   }finally{
-    if(epoch!==uiNext.workspaceEpoch)return;
+    if(epoch!==allfoldUI.workspaceEpoch)return;
     paperTools.pending=false;$('paper-dialog-cancel').disabled=false;renderPaperTools(true);
     updatePaperSave();renderReadingControls();
     if(input && !$('paper-tools-dialog').open)$('paper-abstract-input').focus();
@@ -1637,10 +1643,10 @@ $('paper-tools-dialog').addEventListener('close',()=>{
   if(!paperTools.pending && paperTools.focus?.isConnected)paperTools.focus.focus();
 });
 function applyPaperResponse(result) {
-  if(uiNext.isCurrentEnvelope(result))applyPaperChanges(paperStore.accept(result));
+  if(allfoldUI.isCurrentEnvelope(result))applyPaperChanges(paperStore.accept(result));
 }
 function confirmPaperCommand(result,paperId,epoch) {
-  if(epoch!==uiNext.workspaceEpoch || result.workspace_id!==uiNext.libraryIdentity)return null;
+  if(epoch!==allfoldUI.workspaceEpoch || result.workspace_id!==allfoldUI.libraryIdentity)return null;
   try {
     applyPaperResponse(result);
   }catch(error){
@@ -1653,14 +1659,14 @@ function confirmPaperCommand(result,paperId,epoch) {
 async function paperAction(action) {
   const paper=currentPaper();
   if(!paper || decisionPending || paperToolsBusy())return;
-  const paperId=paper.id,workspaceId=uiNext.libraryIdentity,epoch=uiNext.workspaceEpoch;
+  const paperId=paper.id,workspaceId=allfoldUI.libraryIdentity,epoch=allfoldUI.workspaceEpoch;
   decisionPending=true;renderReadingControls();
   try {
-    const result=await uiNext.request(`/api/ui-next/papers/${paperId}/${action}`,{workspace_id:workspaceId,expected_status:paper.status});
+    const result=await allfoldUI.request(`/api/ui/papers/${paperId}/${action}`,{workspace_id:workspaceId,expected_status:paper.status});
     const message=confirmPaperCommand(result,paperId,epoch);
-    if(message)uiNext.notice(message);
-  } catch(error) {if(epoch===uiNext.workspaceEpoch && !error.stale)uiNext.notice(error.message);}
-  finally {if(epoch===uiNext.workspaceEpoch){decisionPending=false;renderReadingControls();}}
+    if(message)allfoldUI.notice(message);
+  } catch(error) {if(epoch===allfoldUI.workspaceEpoch && !error.stale)allfoldUI.notice(error.message);}
+  finally {if(epoch===allfoldUI.workspaceEpoch){decisionPending=false;renderReadingControls();}}
 }
 function removeFinishedJournal(key=selectedJournal()?.key) {
   const groupIndex=shelves.findIndex(group=>group.journals.some(journal=>journal.key===key));
@@ -1689,7 +1695,7 @@ function removeFinishedJournal(key=selectedJournal()?.key) {
   }
   if (shelves.length) selectedRow().scroll.to=scrollTarget(selectedRow().sel,shelves[state.shelf]);
   // Removing a segment may change part/parts on a different shelf as well.
-  archiveControlsKey='';
+  arrayControlsKey='';
   AR.hover=-1;
   $('journal-ticks').dataset.group='';
 }
@@ -1704,10 +1710,10 @@ $('restore-paper').addEventListener('click',()=>void paperAction(currentPaper()?
 $('clear-paper-metadata').addEventListener('click',()=>void paperAction('clear-metadata'));
 paperMetadata.addEventListener('toggle',()=>{
   fillAbstractPlaceholder();
-  if(inboxActive())window.dispatchEvent(new Event('archive-layout-change'));
+  if(arrayActive())window.dispatchEvent(new Event('array-layout-change'));
 });
 collectionControls.addEventListener('transitionend',event=>{
-  if(event.target===collectionControls && event.propertyName==='opacity')window.dispatchEvent(new Event('archive-layout-change'));
+  if(event.target===collectionControls && event.propertyName==='opacity')window.dispatchEvent(new Event('array-layout-change'));
 });
 
 $('back').addEventListener('click', back);
@@ -1716,7 +1722,7 @@ $('next-journal').addEventListener('click', () => moveJournal(1));
 $('previous-group').addEventListener('click', () => moveShelf(-1));
 $('next-group').addEventListener('click', () => moveShelf(1));
 document.addEventListener('keydown', event => {
-  if (event.defaultPrevented || $('selected-view').closest('[inert]') || !inboxActive() || !state.ready || event.altKey || event.metaKey || event.ctrlKey) return;
+  if (event.defaultPrevented || $('selected-view').closest('[inert]') || !arrayActive() || !state.businessReady || event.altKey || event.metaKey || event.ctrlKey) return;
   if(document.querySelector('dialog[open]'))return;
   if(inspectionReplay){
     if(event.key==='Escape'){stopInspectionReplay();event.preventDefault();}
@@ -1726,7 +1732,7 @@ document.addEventListener('keydown', event => {
   else if (state.view === 'journal' && ['ArrowUp','ArrowDown'].includes(event.key)) {
     if (event.shiftKey || !inspection.target || inspection.time !== inspection.duration || inspection.removeAfter ||
         decisionPending || document.querySelector('dialog[open]') ||
-        event.target.isContentEditable || event.target.closest('input,textarea,select,[contenteditable],.archive-widget-handle,#debug-split,#debug-bottom')) return;
+        event.target.isContentEditable || event.target.closest('input,textarea,select,[contenteditable],.array-widget-handle,#debug-split,#debug-bottom')) return;
     movePaper(event.key === 'ArrowUp' ? -1 : 1); event.preventDefault();
   }
   else if (event.target === canvas && state.view === 'selected') {
@@ -1736,7 +1742,7 @@ document.addEventListener('keydown', event => {
   }
 });
 canvas.addEventListener('wheel', event => {
-  if (!state.ready || !shelves.length) return;
+  if (!state.businessReady || !shelves.length) return;
   event.preventDefault();
   if (state.view === 'journal') {
     if (inspection.target && inspection.time === inspection.duration && !inspection.removeAfter && directoryPoint(event)) {
@@ -1774,7 +1780,7 @@ canvas.addEventListener('pointermove', event => {
 });
 canvas.addEventListener('pointerleave', () => { AR.hover = -1; wake(); });
 canvas.addEventListener('click', event => {
-  if (!state.ready || !shelves.length) return;
+  if (!state.businessReady || !shelves.length) return;
   if (state.view === 'journal') {
     const paper = directoryHit(event); if (paper && inspection.time === inspection.duration && inspection.target) selectPaper(paper.id);
     return;
@@ -1784,11 +1790,30 @@ canvas.addEventListener('click', event => {
   if (h.track === state.track && h.index === selectedRow().sel) openView();
   else selectJournal(h.group, h.index, h.track);
 });
-mediaQuery.addEventListener('change', event => {
-  REDUCE_MOTION = event.matches;
-  refreshInspectionReplay();
-  if (REDUCE_MOTION && state.view === 'journal') { stepInspection(0); syncInspectionPanel(); }
-  wake();
+function arrayFontsChanged() {
+  if (arrayActive() && journalMeta && shelves.length) {
+    const destination=state.view==='journal' && !inspection.target ? returnSelection() : null;
+    layoutJournalTitle(destination ? shelves[destination.group].journals[destination.slot] : selectedJournal());
+    layoutArrayControls();layoutRuler();
+    if(state.view==='selected'){layoutPaperPreview();layoutSelectionDecoration();}
+  }
+  fillAbstractPlaceholder();
+}
+window.allfoldAppearance.subscribe(({current,previous,colorsChanged,fontsChanged,sizeChanged,motionChanged})=>{
+  effectiveAppearance=current;
+  if(colorsChanged && current.colors.bg!==previous.colors.bg)fadedSprites.clear();
+  if(colorsChanged || fontsChanged)placeholderRevision++;
+  if(fontsChanged)arrayFontsChanged();
+  else if(sizeChanged)fillAbstractPlaceholder();
+  if(motionChanged){
+    refreshInspectionReplay();
+    if(current.reducedMotion && state.view==='journal'){stepInspection(0);syncInspectionPanel();}
+  }
+  if(colorsChanged || fontsChanged || motionChanged)wake();
+});
+document.fonts.addEventListener('loadingdone',()=>{
+  placeholderRevision++;
+  arrayFontsChanged();wake();
 });
 
 async function image(url) { const img = new Image(); img.src = url; await img.decode(); return img; }
@@ -1796,47 +1821,55 @@ async function json(url) { const r = await fetch(url); if (!r.ok) throw new Erro
 function coverPair(journal, source) {
   // Saved original-pixel crop, or the centered square for an uncropped cover.
   const square = document.createElement('canvas'); square.width = square.height = 512;
-  const g = square.getContext('2d'); g.fillStyle = '#deddd5'; g.fillRect(0, 0, 512, 512);
+  const g = square.getContext('2d');
   if (source) {
     const side = Math.min(source.naturalWidth, source.naturalHeight);
     const crop=journal.cover_detail?.crop || {x:(source.naturalWidth-side)/2,y:(source.naturalHeight-side)/2,size:side};
     g.drawImage(source,crop.x,crop.y,crop.size,crop.size,0,0,512,512);
   } else {
-    g.strokeStyle = '#a9ab9f'; g.strokeRect(26, 26, 460, 460);
-    g.fillStyle = INK; g.font = '500 26px "Geist Mono"';
-    const words = journal.name.split(' '); let line = '', y = 180;
-    for (const word of words) {
-      if (g.measureText(`${line} ${word}`).width > 400) { g.fillText(line, 50, y); line = word; y += 40; }
-      else line = line ? `${line} ${word}` : word;
-    }
-    g.fillText(line, 50, y); g.font = '18px "Geist Mono"';
-    g.fillText(journal.key || 'UNMAPPED', 50, 420); g.fillStyle = MUTED; g.fillText('COVER UNAVAILABLE', 50, 455);
+    g.fillStyle = effectiveAppearance.colors.case; g.fillRect(0, 0, 512, 512);
+    g.strokeStyle = effectiveAppearance.colors.mark; g.strokeRect(26, 26, 460, 460);
+    g.fillStyle = effectiveAppearance.colors.fg; g.font = canvasFont('ui','directoryHeading',500);
+    wrapArrayTitle(journal.name,400,text=>g.measureText(text).width)
+      .forEach((line,index)=>g.fillText(line,50,180+index*40));
+    g.font = canvasFont('mono','directoryMeta');
+    g.fillText(journal.key || 'UNMAPPED', 50, 420); g.fillStyle = effectiveAppearance.colors['text-muted']; g.fillText('COVER UNAVAILABLE', 50, 455);
   }
   // RhinE draws blurred thumbnails under frost, and blends the sharp image in.
   const blur = document.createElement('canvas'); blur.width = blur.height = 128;
   const b = blur.getContext('2d'); b.filter = 'blur(14px)'; b.drawImage(square, -4, -4, 136, 136);
   return { image: square, blur };
 }
-function cacheCover(journal) {
-  const token={journal};coverLoads.set(journal.key,token);
-  token.promise=(async()=>{
-    const detail=journal.cover_detail,previous=covers.get(journal.key);
-    const available=['Uploaded','Downloaded'].includes(detail?.state);
-    const url=available && journal.cover?journal.cover+(detail?.sha256?'?revision='+detail.sha256:''):null;
-    const source=url?(previous?.sha256===detail?.sha256 && previous?.source || await image(url).catch(()=>null)):null;
-    if(coverLoads.get(journal.key)!==token)return coverLoads.get(journal.key)?.promise;
-    covers.set(journal.key,{...coverPair(journal,source),source,sha256:detail?.sha256});
-    if(state.ready)wake();
-  })();
-  return token.promise;
+// Only cases actually drawn need a cover. A late decode uses the current
+// catalog entry and appearance; a replaced Workspace or cover drops its result.
+function journalCover(journal) {
+  const detail=journal.cover_detail;
+  const url=journal.cover && ['Uploaded','Downloaded'].includes(detail?.state)
+    ? journal.cover+(detail.sha256?'?revision='+detail.sha256:'') : null;
+  let entry=covers.get(journal.key);
+  const crop=detail?.crop,cropKey=crop?`${crop.x}/${crop.y}/${crop.size}`:'';
+  if(!entry || entry.url!==url || entry.cropKey!==cropKey || entry.name!==journal.name){
+    const previous=entry;
+    entry={url,cropKey,name:journal.name,source:previous?.url===url?previous.source:null};
+    covers.set(journal.key,entry);
+    if(url && !entry.source){
+      image(url).then(source=>{
+        if(covers.get(journal.key)!==entry)return;
+        entry.source=source;entry.pair=null;wake();
+      }).catch(()=>{}); // The existing placeholder remains readable.
+    }
+  }
+  if(!entry.pair || (!entry.source && entry.revision!==placeholderRevision)){
+    entry.pair=coverPair(journal,entry.source);
+    entry.revision=placeholderRevision;
+  }
+  return entry.pair;
 }
 window.addEventListener('journal-cover-changed',event=>{
   const {journalKey,cover}=event.detail;
   coverChanges.set(journalKey,{sequence:++coverSequence,cover});
   const journal=catalog.get(journalKey);
-  if(journal)journal.cover_detail=cover;
-  if(journal?.members.candidates.length)void cacheCover(journal);
-  else {covers.delete(journalKey);coverLoads.delete(journalKey);}
+  if(journal){journal.cover_detail=cover;wake();}
 });
 function rebuildShelves(selection={issn:selectedJournal()?.key}) {
   const selectedKeys=new Set(shelves.map((shelf,i)=>shelf.journals[rows[i]?.sel]?.key));
@@ -1858,15 +1891,15 @@ function rebuildShelves(selection={issn:selectedJournal()?.key}) {
   if(index>=0)rows[index].sel=shelves[index].journals.findIndex(j=>j.key===selection.issn);
   state.track=state.shelf;strip.x=strip.to=state.track;strip.v=0;
   cancelRulerDrag();hideTickLabel();AR.hover=AR.hoverTick=AR.focusTick=-1;AR.ticks.clear();
-  $('journal-ticks').dataset.group='';archiveControlsKey='';
+  $('journal-ticks').dataset.group='';arrayControlsKey='';
 }
 const statusOf=paper=>paper?.status==='candidate'?'candidates':['downloaded','trash'].includes(paper?.status)?paper.status:null;
 const displayTitle=paper=>paper.title || paper.identity_label || '';
 const orderText=(left,right)=>left===right?0:left<right?-1:1;
-const archiveOrder=(left,right)=>orderText(right.discovered_at || '',left.discovered_at || '') ||
+const arrayOrder=(left,right)=>orderText(right.discovered_at || '',left.discovered_at || '') ||
   orderText(right.publication_date || '',left.publication_date || '') || orderText(displayTitle(left),displayTitle(right)) ||
   orderText(left.id,right.id);
-const keptOrder=(left,right)=>(right.first_public_at || right.publication_date || '').localeCompare(left.first_public_at || left.publication_date || '') ||
+const listOrder=(left,right)=>(right.first_public_at || right.publication_date || '').localeCompare(left.first_public_at || left.publication_date || '') ||
   (right.discovered_at || '').localeCompare(left.discovered_at || '') || left.id.localeCompare(right.id);
 const flatMemberIds={downloaded:null,trash:null};
 function journalGroup(journal) {
@@ -1914,7 +1947,7 @@ function removeMembership(id,{status,journal}) {
   return index;
 }
 function insertMembership(paper,{status,journal}) {
-  const ids=journal.members[status],compare=status==='candidates'?archiveOrder:keptOrder;
+  const ids=journal.members[status],compare=status==='candidates'?arrayOrder:listOrder;
   let lo=0,hi=ids.length;
   while(lo<hi){
     const mid=(lo+hi)>>1;
@@ -1925,39 +1958,35 @@ function insertMembership(paper,{status,journal}) {
   if(status!=='candidates')flatMemberIds[status]=null;
   return lo;
 }
-function syncArchiveShelves(selection) {
+function syncArrayShelves(selection) {
   const priorJournal=selectedJournal()?.key;
   const groups=new Map();
   for(const journal of sortedJournals('candidates')){
     if(!groups.has(journal.logicalGroupId))groups.set(journal.logicalGroupId,{id:journal.logicalGroupId,name:journal.logicalGroupName,journals:[]});
     groups.get(journal.logicalGroupId).journals.push(journal);
-    if(!covers.has(journal.key)){
-      covers.set(journal.key,coverPair(journal,null));
-      void cacheCover(journal);
-    }
   }
   logicalGroups=[...groups.values()].sort((a,b)=>a.id-b.id);
   rebuildShelves(selection);
   document.querySelector('.collection').hidden=!shelves.length;
-  $('empty-inbox').hidden=Boolean(shelves.length);
+  $('array-empty').hidden=Boolean(shelves.length);
   if(state.view!=='journal')state.view=shelves.length?'selected':'empty';
   filePanel.hidden=!shelves.length;
-  filePanel.inert=state.view==='journal' || arrayActive();
+  filePanel.inert=state.view==='journal' || listActive();
   if(shelves.length)updateJournal();
-  if(inboxActive() && state.view!=='journal')$('mode-label').textContent='ARCHIVE / '+(shelves.length?'BROWSE':'COMPLETE');
-  resize({preserveDirectory:priorJournal===selectedJournal()?.key});wake();
+  if(arrayActive() && state.view!=='journal')$('mode-label').textContent='ARRAY / '+(shelves.length?'BROWSE':'COMPLETE');
+  presentArtwork();resize({preserveDirectory:priorJournal===selectedJournal()?.key});wake();
 }
 function synchronizeReader(previous,priorJournal,orderingChanged) {
   if(!state.pendingPaper)return;
   const location=paperLocations.get(state.pendingPaper);
   if(readerContext){
     if(!location){
-      closeArrayReader(true);window.dispatchEvent(new Event('array-reader-empty'));return;
+      closeListReader(true);window.dispatchEvent(new Event('list-reader-empty'));return;
     }
     if(location.status!==readerContext.status || (location.status==='candidates' && location.journal.key!==readerContext.filter)){
       readerContext={status:location.status,filter:location.status==='candidates'?location.journal.key:null};
-      window.workspaceArray.followClassification(readerContext.status,state.pendingPaper,readerContext.filter);
-      $(location.status==='candidates'?'array-candidate-infos':'array-kept-infos').append(paperMetadata);
+      window.workspaceList.followClassification(readerContext.status,state.pendingPaper,readerContext.filter);
+      $(location.status==='candidates'?'list-candidate-infos':'list-file-infos').append(paperMetadata);
       orderingChanged=true;
     }
   }else if(state.view==='journal' && location?.status!=='candidates'){
@@ -1969,8 +1998,8 @@ function synchronizeReader(previous,priorJournal,orderingChanged) {
     filePanel.inert=false;filePanel.hidden=!shelves.length;
     completionSurface.dispose();
     state.view=shelves.length?'selected':'empty';
-    settleArchiveParameters();
-    $('mode-label').textContent='ARCHIVE / '+(shelves.length?'BROWSE':'COMPLETE');
+    settleArrayParameters();presentArtwork();
+    $('mode-label').textContent='ARRAY / '+(shelves.length?'BROWSE':'COMPLETE');
     syncNavigation();return;
   }
   const current=currentPaper();
@@ -1999,10 +2028,10 @@ function applyPaperChanges(changes) {
   });
   const changedIds=new Set(updates.filter(update=>update.ordering).map(update=>update.id));
   const selectedJournalKey=selectedJournal()?.key;
-  const archiveChanged=selectedJournalKey && updates.some(update=>update.ordering && [update.old,update.next].some(location=>
+  const arrayChanged=selectedJournalKey && updates.some(update=>update.ordering && [update.old,update.next].some(location=>
     location?.status==='candidates' && location.journal.key===selectedJournalKey));
-  const anchor=archiveChanged?captureListAnchor(filePanel,lists.get(selectedJournalKey),changedIds):null;
-  const directoryMetrics=archiveChanged && state.view==='journal' && directoryLayout();
+  const anchor=arrayChanged?captureListAnchor(filePanel,lists.get(selectedJournalKey),changedIds):null;
+  const directoryMetrics=arrayChanged && state.view==='journal' && directoryLayout();
   const directoryIds=selectedJournal()?.members.candidates;
   const topIndex=directoryMetrics?Math.max(0,Math.floor((directoryScroll.x+directoryMetrics.top-directoryMetrics.start)/directoryMetrics.pitch)):0;
   let oldDirectoryIndex=directoryMetrics?topIndex:-1;
@@ -2044,17 +2073,17 @@ function applyPaperChanges(changes) {
     const list=journalList(journal);
     for(let i=members.length-1;i>=index;i--){
       if(!changedIds.has(members[i]))continue;
-      const row=archiveRow(paperStore.get(members[i])),after=paperRows.get(members[i+1]) || null;
+      const row=arrayRow(paperStore.get(members[i])),after=paperRows.get(members[i+1]) || null;
       if(row.parentElement!==list || row.nextElementSibling!==after)list.insertBefore(row,after);
     }
-    numberArchiveRows(list,index);
+    numberArrayRows(list,index);
   }
   for(const [journal,count] of countsBefore)
     if(Boolean(count)!==Boolean(journal.members.candidates.length))shelvesChanged=true;
   const target=paperLocations.get(selected);
   if(shelvesChanged || (!readerContext && state.view==='journal' && target?.status==='candidates' && target.journal.key!==selectedJournalKey))
-    syncArchiveShelves({issn:(!readerContext && state.view==='journal' && target?.status==='candidates')?target.journal.key:selectedJournalKey});
-  else if(archiveChanged){layoutPaperPreview();layoutSelectionDecoration();}
+    syncArrayShelves({issn:(!readerContext && state.view==='journal' && target?.status==='candidates')?target.journal.key:selectedJournalKey});
+  else if(arrayChanged){layoutPaperPreview();layoutSelectionDecoration();}
   if(anchor?.row.parentElement===lists.get(filePanel.dataset.journal))restoreListAnchor(filePanel,anchor);
   if(focused?.dataset.paperId && focused.isConnected && focused.getClientRects().length && document.activeElement!==focused)
     focused.focus({preventScroll:true});
@@ -2074,8 +2103,8 @@ function applyPaperChanges(changes) {
   if(updates.some(({old,next,same,rowChanged,previous,paper})=>(old || next) &&
       (!same || rowChanged || previous?.external_ids?.doi!==paper?.external_ids?.doi)))workspaceSearch.refresh();
 }
-function applySnapshot(data,selection=window.inboxRun?.selection(),coverVersion=coverSequence,epoch=uiNext.workspaceEpoch) {
-  if(epoch!==uiNext.workspaceEpoch || !uiNext.isCurrentEnvelope(data))return;
+function applySnapshot(data,selection=window.workspaceRun?.selection(),coverVersion=coverSequence,epoch=allfoldUI.workspaceEpoch) {
+  if(epoch!==allfoldUI.workspaceEpoch || !allfoldUI.isCurrentEnvelope(data))return;
   const structure=JSON.stringify([data.groups,data.journals.map(({cover_detail,...journal})=>journal)]);
   const previous=currentPaper(), priorJournal=reviewJournal();
   const changes=paperStore.acceptSnapshot(data);
@@ -2096,14 +2125,14 @@ function applySnapshot(data,selection=window.inboxRun?.selection(),coverVersion=
     for(const journal of memberJournals.candidates){
       const list=journalList(journal);
       journal.members.candidates.forEach((id,index)=>{
-        const paper=paperStore.get(id),row=archiveRow(paper);
+        const paper=paperStore.get(id),row=arrayRow(paper);
         patchPaperRow(row,paper);
         if(list.children[index]!==row)list.insertBefore(row,list.children[index] || null);
       });
-      numberArchiveRows(list);
+      numberArrayRows(list);
     }
     const location=paperLocations.get(state.pendingPaper);
-    syncArchiveShelves(!readerContext && state.view==='journal' && location?.status==='candidates'?{issn:location.journal.key}:selection);
+    syncArrayShelves(!readerContext && state.view==='journal' && location?.status==='candidates'?{issn:location.journal.key}:selection);
     synchronizeReader(previous,priorJournal,true);
     if(paperTools.inputTarget)updatePaperSave();
     if(!readerContext && state.view==='journal')paintDirectory();
@@ -2116,10 +2145,9 @@ function applySnapshot(data,selection=window.inboxRun?.selection(),coverVersion=
     if(!journal)continue;
     const changed=journal.cover_detail?.state!==cover?.state || journal.cover_detail?.sha256!==cover?.sha256;
     journal.cover_detail=cover;
-    if(journal.members.candidates.length && (changed || !covers.has(journal.key)))void cacheCover(journal);
-    else if(changed){covers.delete(journal.key);coverLoads.delete(journal.key);}
+    if(changed)wake();
   }
-  if(data.issues.length)uiNext.notice(data.issues.join(' · '));
+  if(data.issues.length)allfoldUI.notice(data.issues.join(' · '));
   return data;
 }
 async function refreshWorkspace(selection) {
@@ -2130,11 +2158,11 @@ async function refreshWorkspace(selection) {
 }
 window.addEventListener('business-workspace-context',()=>{
   catalogStructure=null;catalogGroups=[];
-  uiNext.resetWorkspace();paperStore.clear();decisionPending=false;explicitSync=undefined;
-  covers.clear();coverChanges.clear();coverLoads.clear();
+  allfoldUI.resetWorkspace();paperStore.clear();decisionPending=false;explicitSync=undefined;
+  covers.clear();coverChanges.clear();
   bodyRequests.clear();
   paperTools.pending=false;if($('paper-tools-dialog').open)$('paper-tools-dialog').close();
-  closeArrayReader(true);clearInspectionPanel();
+  closeListReader(true);clearInspectionPanel();
   paragraphLayout?.clear();paperMetadata.open=false;
   for(const id of ['view-paper-title','view-paper-id','paper-position','paper-authors','paper-date','paper-source','paper-identifiers','paper-indexed-terms','paper-providers','paper-doi','paper-abstract'])$(id).replaceChildren();
   window.allfoldPaperDates.render(null,$('paper-dates'),$('paper-date-evidence'));
@@ -2156,38 +2184,79 @@ window.addEventListener('business-workspace-context',()=>{
   completionSurface.dispose();updateSnapshotCount();renderReadingControls();wake();
   window.dispatchEvent(new Event('workspace-data-changed'));
 });
+// Two independently retryable stages share only the immutable artwork files.
+// A retry can reuse decoded files (and requests still in flight) in its stage.
+const sceneFiles=new Map();
+function sceneFile(path,read=image){
+  if(!sceneFiles.has(path))sceneFiles.set(path,read(path).catch(error=>{
+    sceneFiles.delete(path);throw error;
+  }));
+  return sceneFiles.get(path);
+}
+const arrayArtwork={label:'ARRAY',status:'idle',async read(){
+  const railNames=['front','mid','back'];
+  const [meta,rail,layout,clear,frost,rails]=await Promise.all([
+    sceneFile('assets/journal/case.json',json),sceneFile('assets/rail/rail.json',json),
+    sceneFile('array-layout.json',json),
+    sceneFile('assets/journal/array-clear.png'),sceneFile('assets/journal/array-frost.png'),
+    Promise.all(railNames.map(name=>sceneFile(`assets/rail/rail-${name}.png`))),
+  ]);
+  journalMeta=meta;railMeta=rail;arrayLayout=layout;arrayClear=clear;arrayFrost=frost;
+  railImages=Object.fromEntries(railNames.map((name,i)=>[name,rails[i]]));
+}};
+const inspectionArtwork={label:'Inspection',status:'idle',async read(){
+  inspectionFrames=await Promise.all(Array.from({length:60},(_,i)=>sceneFile(`assets/journal/inspect-${pad(i)}.png`)));
+}};
+function presentArtwork(){
+  if(!state.businessReady || !arrayActive())return;
+  const resource=state.view==='journal'?inspectionArtwork:arrayArtwork;
+  const status=$('load-status');
+  status.hidden=resource.status==='ready';
+  if(resource.status==='failed'){
+    const retry=button('重试',`重新载入 ${resource.label}`,()=>{
+      resource.status='idle';presentArtwork();
+    });
+    status.replaceChildren(`${resource.label} 图像载入失败。 `,retry);
+  }else if(!status.hidden)status.textContent=`正在载入 ${resource.label} 图像…`;
+  filePanel.inert=state.view==='journal' || !journalMeta;
+  collectionControls.inert=state.view==='journal' || !journalMeta;
+  if(resource.status!=='idle')return;
+  resource.status='loading';
+  resource.read().then(()=>{
+    resource.status='ready';
+    presentArtwork();
+    if(arrayActive()){
+      if(resource===arrayArtwork)resizeArray();
+      refreshArrayControls();wake();
+    }
+  },()=>{
+    resource.status='failed';presentArtwork();
+  });
+}
 let loadingWorkspace;
 function load() {
   return loadingWorkspace ||= loadWorkspace().finally(()=>{loadingWorkspace=null;});
 }
 async function loadWorkspace() {
   try {
-    const [meta,rail,layout]=await Promise.all([json('assets/journal/case.json'),json('assets/rail/rail.json'),uiNext.layout()]);
-    journalMeta=meta;railMeta=rail;archiveLayout=layout;
-    await document.fonts.load('600 25px "Geist Mono SemiBold"');
-    await document.fonts.load('500 24px "Source Sans 3"');
-    await document.fonts.ready;
-    [arrayClear,arrayFrost]=await Promise.all(['clear','frost'].map(n=>image(`assets/journal/array-${n}.png`)));
-    const rails=await Promise.all(['front','mid','back'].map(n=>image(`assets/rail/rail-${n}.png`)));
-    railImages=Object.fromEntries(['front','mid','back'].map((n,i)=>[n,rails[i]]));
-    inspectionFrames=await Promise.all(Array.from({length:60},(_,i)=>image(`assets/journal/inspect-${pad(i)}.png`)));
     await paperUpdates.initialize();
-  }catch(error){$('load-status').textContent=`读取失败：${error.message}`;uiNext.notice(error.message);}
+  }catch(error){$('load-status').textContent=`读取失败：${error.message}`;allfoldUI.notice(error.message);}
 }
 function workspaceReady() {
-  if(state.ready)return;
-  state.ready=true;
-  if(window.allfoldUIPreferences.archiveDisabled())window.inboxKept.setLayout('array');
+  if(state.businessReady)return;
+  state.businessReady=true;
+  if(window.allfoldUIPreferences.arrayDisabled())window.workspaceReader.setLayout('list');
   $('load-status').hidden=true;resize();wake();
-  window.dispatchEvent(new Event('inbox-ready'));
+  window.dispatchEvent(new Event('workspace-ready'));
+  presentArtwork();
 }
-let inboxScrollPosition=0;
-function leaveInboxReview() {
+let arrayScrollPosition=0;
+function leaveArrayReview() {
   if(state.view!=='journal') return;
 
   inspection.target=inspection.time=0;finishReturn();
 }
-function closeArrayReader(snapshot=false) {
+function closeListReader(snapshot=false) {
   if(!snapshot && (decisionPending || paperToolsBusy()))return false;
   if(readerContext){
     paragraphLayout?.clear();
@@ -2200,60 +2269,60 @@ function closeArrayReader(snapshot=false) {
     reviewPanel.prepend(paperNavigation);
     $('journal-view').append(reviewPanel);
     decisionHost.append(...decisionButtons);
-    $('array-decision-tools').hidden=true;
+    $('list-decision-tools').hidden=true;
   }
   return true;
 }
-window.inboxKept={
-  available:()=>state.ready && !decisionPending && !paperToolsBusy() && !$('run-view').open &&
+window.workspaceReader={
+  available:()=>state.businessReady && !decisionPending && !paperToolsBusy() && !$('run-view').open &&
     (['selected','empty'].includes(state.view) || (state.view==='journal' && inspection.time===inspection.duration && inspection.target)),
   busy:()=>decisionPending || paperToolsBusy(),
-  ready:()=>state.ready,
+  ready:()=>state.businessReady,
   ids:memberIds,
   entry:paperEntry,
   candidateJournals:()=>sortedJournals('candidates'),
   setLayout(layout) {
-    if(!['archive','array'].includes(layout) || (layout==='archive' && window.allfoldUIPreferences.archiveDisabled()) || !this.available())return false;
-    leaveInboxReview();
-    if(!closeArrayReader())return false;
+    if(!['array','list'].includes(layout) || (layout==='array' && window.allfoldUIPreferences.arrayDisabled()) || !this.available())return false;
+    leaveArrayReview();
+    if(!closeListReader())return false;
     $('selected-view').dataset.workspaceLayout=layout;
-    $('kept-view').hidden=$('kept-view').inert=layout!=='array';
-    for(const node of document.querySelectorAll('#selected-view > .collection, #selected-view > .file-panel, #selected-view > #empty-inbox'))node.inert=layout==='array';
-    if(layout==='array'){
+    $('list-view').hidden=$('list-view').inert=layout!=='list';
+    for(const node of document.querySelectorAll('#selected-view > .collection, #selected-view > .file-panel, #selected-view > #array-empty'))node.inert=layout==='list';
+    if(layout==='list'){
       $('selected-view').style.removeProperty('height');
       clearInspectionPanel();
     }else {
       document.querySelector('.collection').hidden=!shelves.length;
-      $('empty-inbox').hidden=Boolean(shelves.length);
+      $('array-empty').hidden=Boolean(shelves.length);
       filePanel.hidden=!shelves.length;filePanel.inert=false;
       if(shelves.length)updateJournal();
-      $('mode-label').textContent='ARCHIVE / '+(shelves.length?'BROWSE':'COMPLETE');
-      resize();wake();
+      $('mode-label').textContent='ARRAY / '+(shelves.length?'BROWSE':'COMPLETE');
+      presentArtwork();resize();wake();
     }
     syncNavigation();return true;
   },
   suspend() {renderReadingControls();},
   openReader(id,status,filter) {
     const location=paperLocations.get(id);
-    if(this.busy() || !arrayActive() || location?.status!==status || (status==='candidates' && location.journal.key!==filter))return false;
+    if(this.busy() || !listActive() || location?.status!==status || (status==='candidates' && location.journal.key!==filter))return false;
 
     clearInspectionPanel();
     if(!readerContext)paperMetadata.open=false;
     readerContext={status,filter};state.pendingPaper=id;
-    $('kept-reader-body').append(reviewPanel);
-    $('array-paper-heading').append(paperTitle);
-    $(status==='candidates'?'array-candidate-infos':'array-kept-infos').append(paperMetadata);
+    $('list-reader-body').append(reviewPanel);
+    $('list-paper-heading').append(paperTitle);
+    $(status==='candidates'?'list-candidate-infos':'list-file-infos').append(paperMetadata);
     $('paper-abstract-heading').append(paperNavigation);
     paperNavigation.hidden=false;
-    $('array-decision-tools').hidden=false;
-    $('array-decision-tools').append(...decisionButtons);
+    $('list-decision-tools').hidden=false;
+    $('list-decision-tools').append(...decisionButtons);
     renderPaper();wake();return true;
   },
-  closeReader:closeArrayReader,
+  closeReader:closeListReader,
 };
-new ResizeObserver(()=>{if(readerContext && arrayActive()) fillAbstractPlaceholder();}).observe($('kept-reader'));
-window.inboxRun={
-  available:()=>state.ready && !decisionPending && !paperToolsBusy() && !window.uiRun?.active() &&
+new ResizeObserver(()=>{if(readerContext && listActive()) fillAbstractPlaceholder();}).observe($('list-reader'));
+window.workspaceRun={
+  available:()=>state.businessReady && !decisionPending && !paperToolsBusy() && !window.uiRun?.active() &&
     (inspection.time===0 || inspection.time===inspection.duration),
   selection:()=>({issn:selectedJournal()?.key,scroll:lists.get(selectedJournal()?.key)?.scrollTop || 0}),
   prepare:()=>paperUpdates.drain(),
@@ -2268,25 +2337,25 @@ workspaceSearch.register('papers',{
       for(const entry of visibleEntries(status))yield searchPaper(entry);
   },
   get(id){const entry=paperEntry(id);return entry?searchPaper(entry):null;},
-  select:item=>window.workspaceArray?.openPaper(item.id),
+  select:item=>window.workspaceList?.openPaper(item.id),
 });
 const paperUpdates=window.createPaperUpdates({
   async sync(selection,signal){
-    const epoch=uiNext.workspaceEpoch,version=coverSequence;
-    const data=await uiNext.workspace({signal});
+    const epoch=allfoldUI.workspaceEpoch,version=coverSequence;
+    const data=await allfoldUI.workspace({signal});
     const applied=applySnapshot(data,selection,version,epoch);
     if(applied)workspaceReady();
     return applied;
   },
   apply:applyPaperResponse,
-  report:error=>uiNext.notice(error.message),
+  report:error=>allfoldUI.notice(error.message),
 });
 window.uiWorkspace={
   refresh:async selection=>{
-    if(state.ready)return refreshWorkspace(selection);
-    await load();if(!state.ready)throw new Error($('load-status').textContent);
+    if(state.businessReady)return refreshWorkspace(selection);
+    await load();if(!state.businessReady)throw new Error($('load-status').textContent);
   },
-  ready:()=>state.ready,
+  ready:()=>state.businessReady,
 };
 window.addEventListener('pagehide',event=>{
   stopInspectionReplay();
@@ -2294,17 +2363,19 @@ window.addEventListener('pagehide',event=>{
 });
 window.workspaceNavigation.register('workspace',{
   canNavigate:()=>!navigationBusy(),
-  canEnter:()=>state.ready,
+  canEnter:()=>state.businessReady,
   leave:()=>{
-    window.workspaceArray?.leave();
+    paragraphLayout?.suspend();
+    window.workspaceList?.leave();
     renderReadingControls();
-    inboxScrollPosition=lists.get(selectedJournal()?.key)?.scrollTop || 0;
+    arrayScrollPosition=lists.get(selectedJournal()?.key)?.scrollTop || 0;
   },
   enter:()=>{
-    if(arrayActive()){window.workspaceArray?.enter();return;}
-    $('mode-label').textContent='ARCHIVE / '+(state.view==='journal'?'JOURNAL':shelves.length?'BROWSE':'COMPLETE');
-    resize({preserveDirectory:true});const list=lists.get(selectedJournal()?.key);
-    if(list)list.scrollTop=inboxScrollPosition;
+    paragraphLayout?.resume();
+    if(listActive()){window.workspaceList?.enter();return;}
+    $('mode-label').textContent='ARRAY / '+(state.view==='journal'?'JOURNAL':shelves.length?'BROWSE':'COMPLETE');
+    presentArtwork();resize({preserveDirectory:true});const list=lists.get(selectedJournal()?.key);
+    if(list)list.scrollTop=arrayScrollPosition;
     wake();
   },
 });

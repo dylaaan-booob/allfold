@@ -7,7 +7,7 @@ const normalMotion=process.argv.includes('--inspection-replay');
 const temp=fs.mkdtempSync(path.join(os.tmpdir(),'allfold-layout-dom-'));
 app.setPath('userData',temp);
 if(!normalMotion)app.commandLine.appendSwitch('force-prefers-reduced-motion','reduce');
-const ui=path.resolve(__dirname,'../../src/allfold/web/static/ui_next');
+const ui=path.resolve(__dirname,'../../src/allfold/web/static/ui');
 const journals=Array.from({length:24},(_,i)=>({name:'Synthetic Journal '+i,issn:`000${i}-0000`,eissn:null,group:'Group '+i%4,labels:'Label '+i%3,access_service_id:i%2?'svc_fixture':null}));
 const cover_search={phase:'Idle',busy:false,supported:false};
 const coverReads=[];
@@ -88,6 +88,8 @@ const carsiResources=[
 let gokbUnavailable=false,holdGokbResponse,holdServiceAutosave;
 const collectionRetries=[],fieldWrites=[],bodyActions=[],paperQueries=[];
 let holdFieldResponse,holdFieldRead,holdPaperBatchResponse,localRefreshFailure=false,retryAccessAvailable=false,failCoverDetailOnce=false;
+const artworkRequests=[];
+let holdArtwork;
 const server=http.createServer((req,res)=>{
   const url=new URL(req.url,'http://fixture'),route=url.pathname;
   if(route.startsWith('/api/')){
@@ -117,7 +119,7 @@ const server=http.createServer((req,res)=>{
     if(holdPaperBatchResponse){const release=holdPaperBatchResponse;holdPaperBatchResponse=null;release(send);}else send();
     return;
   }
-  const action=route.match(/^\/api\/ui-next\/papers\/([^/]+)\/(reject|restore|unexclude|clear-metadata)$/);
+  const action=route.match(/^\/api\/ui\/papers\/([^/]+)\/(reject|restore|unexclude|clear-metadata)$/);
   if(action){
     const [,id,kind]=action;
     const candidate=records.flatMap(journal=>journal.papers.map(paper=>({paper,journal}))).find(entry=>entry.paper.id===id);
@@ -205,7 +207,7 @@ const server=http.createServer((req,res)=>{
       if(holdFieldResponse){const hold=holdFieldResponse;holdFieldResponse=null;hold(deliver);}else deliver();
     });return;
   }
-  if(route==='/api/ui-next/settings/credentials'){
+  if(route==='/api/ui/settings/credentials'){
     let text='';req.on('data',chunk=>{text+=chunk;});req.on('end',()=>{
       const value=JSON.parse(text);credentialWrites.push(value);
       const matches=value.expected_revision===credentialState.revision;
@@ -213,7 +215,7 @@ const server=http.createServer((req,res)=>{
       res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(matches?credentialState:{ok:false,error:'cas_revision_conflict'}));
     });return;
   }
-  if(route==='/api/ui-next/settings/autosave'){
+  if(route==='/api/ui/settings/autosave'){
     let text='';
     req.on('data',chunk=>{text+=chunk;});
     req.on('end',()=>{
@@ -238,11 +240,11 @@ const server=http.createServer((req,res)=>{
     });
     return;
   }
-  if(route==='/api/ui-next/settings/catalog'){
+  if(route==='/api/ui/settings/catalog'){
     res.writeHead(200,{'Content-Type':'application/json'});
     res.end(JSON.stringify({resources:carsiResources}));return;
   }
-  const journalService=route.match(/^\/api\/ui-next\/settings\/journals\/([^/]+)\/(resolve|service)$/);
+  const journalService=route.match(/^\/api\/ui\/settings\/journals\/([^/]+)\/(resolve|service)$/);
   if(journalService){
     const [,key,operation]=journalService;
     const send=(data,status=200)=>{res.writeHead(status,{'Content-Type':'application/json'});res.end(JSON.stringify(data));};
@@ -271,23 +273,31 @@ const server=http.createServer((req,res)=>{
     }).catch(error=>send({message:error.message},400));
     return;
   }
-  if(route==='/api/ui-next/workspace' && initialWorkspaceFailures>0){
+  if(route==='/api/ui/workspace' && initialWorkspaceFailures>0){
     initialWorkspaceFailures--;
     res.writeHead(503,{'Content-Type':'application/json'});
     res.end(JSON.stringify({message:'Fixture Workspace is temporarily busy'}));return;
   }
-  if(route==='/api/ui-next/workspace' && holdWorkspaceResponse){
+  if(route==='/api/ui/workspace' && holdWorkspaceResponse){
     const body=JSON.stringify(workspaceSnapshot()),release=holdWorkspaceResponse;holdWorkspaceResponse=null;
     release(()=>{res.writeHead(200,{'Content-Type':'application/json'});res.end(body);});return;
   }
   if(route.startsWith('/api/') || route==='/settings/covers/search'){
-    const data=route==='/api/ui-next/workspace'?workspaceSnapshot():route==='/api/ui-next/settings'?settings:
-      route==='/api/ui-next/run'?run:route==='/api/ui-next/run-expression'?{error:null,expressions:Object.fromEntries(['pubmed','openalex','wos'].map(id=>[id,{expression:'causal',error:null}]))}:route==='/settings/covers/search'?cover_search:
+    const data=route==='/api/ui/workspace'?workspaceSnapshot():route==='/api/ui/settings'?settings:
+      route==='/api/ui/run'?run:route==='/api/ui/run-expression'?{error:null,expressions:Object.fromEntries(['pubmed','openalex','wos'].map(id=>[id,{expression:'causal',error:null}]))}:route==='/settings/covers/search'?cover_search:
       route==='/api/login/state'?loginState:route==='/api/history'?{records:[]}:
-      route==='/api/ui-next/browser-services'?{services:settings.values.access_services}:{active:false,phase:'idle',navigation:null,can_cancel:false};
+      route==='/api/ui/browser-services'?{services:settings.values.access_services}:{active:false,phase:'idle',navigation:null,can_cancel:false};
     res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(data));return;
   }
-  const relative=route==='/'?'index.html':decodeURIComponent(route.replace(/^\/static\/ui_next\//,''));
+  const relative=route==='/'?'index.html':decodeURIComponent(route.replace(/^\/static\/ui\//,''));
+  if(/^assets\/(journal|rail)\//.test(relative)){
+    artworkRequests.push(relative);
+    if(relative==='assets/journal/array-frost.png' && holdArtwork){
+      const held=holdArtwork;holdArtwork=null;
+      held(()=>{res.writeHead(200,{'Content-Type':'image/png','Cache-Control':'no-store'});res.end('unreadable fixture image');});
+      return;
+    }
+  }
   const file=path.resolve(ui,relative);
   if(!file.startsWith(ui+path.sep) || !fs.existsSync(file)){res.writeHead(404);res.end();return;}
   res.writeHead(200,{'Content-Type':mimes[path.extname(file)] || 'application/octet-stream'});fs.createReadStream(file).pipe(res);
@@ -303,12 +313,12 @@ async function js(code){
 async function capture(name){if(process.env.ALLFOLD_LAYOUT_SCREENSHOTS){await wait(50);fs.mkdirSync(process.env.ALLFOLD_LAYOUT_SCREENSHOTS,{recursive:true});fs.writeFileSync(path.join(process.env.ALLFOLD_LAYOUT_SCREENSHOTS,name+'.png'),(await win.webContents.capturePage()).toPNG());}}
 async function ready(condition){
   for(let i=0;i<150;i++){if(await js(condition))return;await wait(50);}
-  const actual=await js(`({width:innerWidth,height:innerHeight,workspace:window.workspaceNavigation?.current(),arrayMode:document.getElementById('kept-view')?.dataset.sidebarMode,arrayWidth:document.getElementById('kept-view')?.getBoundingClientRect().width,journalMode:document.getElementById('s-journals-page')?.dataset.sidebarMode})`);
+  const actual=await js(`({width:innerWidth,height:innerHeight,workspace:window.workspaceNavigation?.current(),listMode:document.getElementById('list-view')?.dataset.sidebarMode,listWidth:document.getElementById('list-view')?.getBoundingClientRect().width,journalMode:document.getElementById('s-journals-page')?.dataset.sidebarMode})`);
   throw Error('UI readiness timeout: '+condition+'; native='+JSON.stringify(win.getBounds())+'; DOM='+JSON.stringify(actual));
 }
 async function size(width,height,condition){win.setSize(width,height);await ready(`innerWidth===${width} && (${condition})`);}
 async function navigateInRenderer(view,buttonId=null) {
-  const workflow=!buttonId && ['login','run','kept'].includes(view);
+  const workflow=!buttonId && ['login','run'].includes(view);
   for(let attempt=0;attempt<150;attempt++){
     if(workflow && document.getElementById('workflow-nav').hidden)document.getElementById('workflows-open').click();
     const button=workflow?document.querySelector(`#workflow-nav [data-workflow="${view}"]`):document.getElementById(buttonId || view+'-open');
@@ -444,11 +454,11 @@ async function exportVisualFile(cdp,file) {
   return JSON.parse(fs.readFileSync(file,'utf8'));
 }
 async function verifyVisualExchange() {
-  const sidebarId='workbench.sidebarPreferredWidth',panelShift='archive.panelShift',positionId='archive.positions.count';
+  const sidebarId='workbench.sidebarPreferredWidth',panelShift='array.panelShift',positionId='array.positions.count';
   const sidebar=visualValue(sidebarId),overridden=id=>js(`window.visualDebug.hasOverride(${JSON.stringify(id)})`);
   const apply=patch=>js(`window.visualDebug.update(${JSON.stringify(patch)})`);
   const persistence=()=>js(`({snapshot:localStorage.getItem('allfold.developer-snapshot'),preference:localStorage.getItem('allfold.workbench-layout')})`);
-  const bounds=()=>js("document.getElementById('kept-view').getBoundingClientRect().toJSON()");
+  const bounds=()=>js("document.getElementById('list-view').getBoundingClientRect().toJSON()");
   const preview=`document.querySelector('${inspector('import-preview')}')`;
   const feedback=`document.querySelector('${inspector('feedback')}')`;
   const exportedFile=path.join(temp,'allfold-visual-parameters.json');
@@ -458,27 +468,43 @@ async function verifyVisualExchange() {
   };
   const requestCount=apiRequests.length,before=await persistence(),beforeBounds=await bounds();
   const lastSaved=JSON.parse(before.snapshot).overrides;
-  await apply({[sidebarId]:320,'archive.paneWidth':null,'archive.liftEndMs':740});
+  await apply({[sidebarId]:320,'array.paneWidth':null,'array.liftEndMs':740});
+  await js(`(()=>{
+    const group=document.querySelector('[data-visual-group="appearanceColors"]');
+    group.open=true;
+    const input=document.getElementById('visual-appearance.palette.classic.light.bg');
+    const original=input.value;
+    for(const color of ['#877766','#665544']){
+      input.value=color;input.dispatchEvent(new Event('input',{bubbles:true}));
+    }
+    input.dispatchEvent(new Event('change',{bubbles:true}));
+    if(window.allfoldAppearance.current.colors.bg!=='#665544')throw Error('Inspector color did not reach the current palette');
+    document.getElementById('developer-inspector-undo').click();
+    if(input.value!==original)throw Error('One Undo did not revert the complete color edit');
+    document.getElementById('developer-inspector-redo').click();
+    group.open=false;
+  })()`);
   await withChromiumInput(async cdp=>{
     const dirty="document.getElementById('developer-inspector-status').dataset.dirty==='true'";
     assert.equal(await js(dirty),true);
     const undoBefore=await canHistory('undo'),redoBefore=await canHistory('redo');
-    const archivePosition=await js("window.visualDebug.values('archive').positions.count");
-    assert.ok(archivePosition);
+    const arrayPosition=await js("window.visualDebug.values('array').positions.count");
+    assert.ok(arrayPosition);
     const payload=await exportVisualFile(cdp,exportedFile);
     assert.deepEqual(Object.keys(payload).sort(),['baseline','changes','dirty','environment','overrides','schemaVersion']);
-    assert.equal(payload.schemaVersion,1);assert.equal(payload.dirty,true);
+    assert.equal(payload.schemaVersion,2);assert.equal(payload.dirty,true);
     assert.equal(payload.overrides[sidebarId],320);
-    assert.equal(payload.overrides['archive.paneWidth'],null);
-    assert.deepEqual(payload.overrides[positionId],archivePosition);
+    assert.equal(payload.overrides['appearance.palette.classic.light.bg'],'#665544');
+    assert.equal(payload.overrides['array.paneWidth'],null);
+    assert.deepEqual(payload.overrides[positionId],arrayPosition);
     assert.equal(payload.baseline.defaults[sidebarId],320);
-    assert.ok(!Object.hasOwn(payload.changes,sidebarId) && !Object.hasOwn(payload.changes,'archive.paneWidth'));
-    assert.deepEqual(payload.changes['archive.liftEndMs'],{defaultValue:180,suggestedValue:740});
-    assert.deepEqual(payload.changes['archive.totalDurationMs'],{defaultValue:600,suggestedValue:741});
+    assert.ok(!Object.hasOwn(payload.changes,sidebarId) && !Object.hasOwn(payload.changes,'array.paneWidth'));
+    assert.deepEqual(payload.changes['array.liftEndMs'],{defaultValue:180,suggestedValue:740});
+    assert.deepEqual(payload.changes['array.totalDurationMs'],{defaultValue:600,suggestedValue:741});
     const viewport=await js('({viewportWidth:innerWidth,viewportHeight:innerHeight,devicePixelRatio})');
     assert.equal(viewport.viewportWidth,600);
     for(const [key,value] of Object.entries(viewport))assert.equal(payload.environment[key],value);
-    const content=await js("document.getElementById('array-content').getBoundingClientRect().toJSON()");
+    const content=await js("document.getElementById('list-content').getBoundingClientRect().toJSON()");
     assert.equal(payload.environment.contentWidth,content.width);
     assert.equal(payload.environment.contentHeight,content.height);
     assert.deepEqual(await persistence(),before,'Export changed the last saved Snapshot or the ordinary Sidebar preference');
@@ -492,7 +518,7 @@ async function verifyVisualExchange() {
     await choose(exportedFile);
     const explanation=await js(`${preview}.textContent`);
     assert.ok(explanation.includes(sidebarId) && explanation.includes(panelShift),'Import preview omitted a changed or removed override');
-    assert.deepEqual(await bounds(),beforeBounds,'Import preview displaced ARRAY');
+    assert.deepEqual(await bounds(),beforeBounds,'Import preview displaced LIST');
     assert.equal(await js(sidebar),'480','Preview changed the working Sidebar before confirmation');
     assert.deepEqual(await persistence(),before);
     await capture('inspector-import-small');
@@ -518,7 +544,7 @@ async function verifyVisualExchange() {
     assert.deepEqual(JSON.parse(savedImport.snapshot).overrides,payload.overrides);
     assert.equal(savedImport.preference,before.preference);
 
-    const empty=writeFixture('empty-visual-overrides',{schemaVersion:1,overrides:{}});
+    const empty=writeFixture('empty-visual-overrides',{schemaVersion:2,overrides:{}});
     await choose(empty);
     assert.ok((await js(`${preview}.textContent`)).includes(sidebarId),'Empty Import preview did not describe cleared overrides');
     await clickInspector('import-confirm');
@@ -527,20 +553,20 @@ async function verifyVisualExchange() {
     assert.equal(await js(sidebar),'320');
     const availableBefore=[await canHistory('undo'),await canHistory('redo')];
     const previousFeedback=await js(`${feedback}.textContent`);
-    await selectVisualFile(cdp,writeFixture('invalid-visual-overrides',{schemaVersion:1,overrides:{[sidebarId]:99999}}));
+    await selectVisualFile(cdp,writeFixture('invalid-visual-overrides',{schemaVersion:2,overrides:{[sidebarId]:99999}}));
     await ready(`${feedback}.textContent!==${JSON.stringify(previousFeedback)} && ${preview}.hidden`);
     assert.ok((await js(`${feedback}.textContent`)).includes(sidebarId),'Rejected Import did not identify the invalid visual parameter');
     assert.equal(await js(sidebar),'320');assert.deepEqual(await persistence(),savedImport);
     assert.deepEqual([await canHistory('undo'),await canHistory('redo')],availableBefore,'Rejected Import changed history');
 
     const old=writeFixture('older-visual-baseline',{
-      schemaVersion:1,baseline:{...payload.baseline,defaults:{[sidebarId]:300}},
-      overrides:{...lastSaved,'archive.retiredFixtureId':1},
+      schemaVersion:2,baseline:{...payload.baseline,defaults:{[sidebarId]:300}},
+      overrides:{...lastSaved,'array.retiredFixtureId':1},
       changes:{[panelShift]:{defaultValue:12,suggestedValue:77}},environment:{contentWidth:1,contentHeight:2,fixturePath:'/fixture/ignored'},
     });
     await choose(old);
     const oldExplanation=await js(`${preview}.textContent`);
-    assert.ok(oldExplanation.includes('archive.retiredFixtureId') && oldExplanation.includes('300'),'Skipped parameter or previous source default was missing from preview');
+    assert.ok(oldExplanation.includes('array.retiredFixtureId') && oldExplanation.includes('300'),'Skipped parameter or previous source default was missing from preview');
     await clickInspector('import-confirm');
     assert.equal(await overridden(panelShift),false,'Untrusted change advice supplied an extra override');
     assert.equal(await js(sidebar),'440');
@@ -550,20 +576,40 @@ async function verifyVisualExchange() {
   });
   assert.equal(apiRequests.length,requestCount,'Visual exchange made a business request: '+apiRequests.slice(requestCount).join(', '));
 }
+async function verifyArtworkRecovery() {
+  assert.deepEqual(artworkRequests,[],'LIST requested ARRAY or Inspection artwork at startup');
+  const workspaceReads=()=>apiRequests.filter(route=>route==='/api/ui/workspace').length;
+  const readsBefore=workspaceReads();
+  const delayedImage=new Promise(resolve=>{holdArtwork=resolve;});
+  await js("(allfoldUIPreferences.setArrayDisabled(false),document.getElementById('workspace-array').click())");
+  const failImage=await delayedImage;
+  await js("document.getElementById('workspace-list').click()");
+  assert.equal(await js("workspaceList.openPaper('paper-0')"),true);
+  await ready("document.getElementById('paper-detail').dataset.paperId==='paper-0' && document.getElementById('paper-abstract').textContent.length>0");
+  failImage();
+  await js("document.getElementById('workspace-array').click()");
+  await ready("document.querySelector('#load-status button')");
+  await js("document.querySelector('#load-status button').click()");
+  await ready("document.getElementById('load-status').hidden && document.getElementById('array').width>300");
+  assert.equal(artworkRequests.filter(path=>path==='assets/journal/array-frost.png').length,2);
+  assert.equal(artworkRequests.filter(path=>path==='assets/journal/array-clear.png').length,1);
+  assert.ok(!artworkRequests.some(path=>path.includes('inspect-')),'ARRAY browse fetched Inspection frames');
+  assert.equal(workspaceReads(),readsBefore,'Artwork failure or retry refreshed the Paper Workspace');
+}
 async function verifyInspectionReplay() {
   console.log('INSPECTION REPLAY DOM · open Journal');
   const paperId=await check(()=>{
     const $=id=>document.getElementById(id);
     if(matchMedia('(prefers-reduced-motion: reduce)').matches)throw Error('Normal-motion fixture inherited reduced motion');
-    window.allfoldUIPreferences.setArchiveDisabled(false);
-    $('workspace-archive').click();
+    window.allfoldUIPreferences.setArrayDisabled(false);
+    $('workspace-array').click();
     $('s-developer-mode').click();
     $('developer-inspector-open').click();
     const start=$('developer-inspector-replay');
     if(!start || (!start.hidden && !start.disabled))throw Error('Replay was executable from Browse');
     const row=[...document.querySelectorAll('.paper-list:not([hidden]) .paper-row:not([hidden])')]
       .find(node=>Number(node.dataset.paperId.slice(6))<1000);
-    if(!row)throw Error('The archive has no long-abstract Paper to open');
+    if(!row)throw Error('The array has no long-abstract Paper to open');
     row.click();
     if(!start.hidden && !start.disabled)throw Error('Replay was executable during a real Inspection transition');
     return row.dataset.paperId;
@@ -586,7 +632,7 @@ async function verifyInspectionReplay() {
   await clickInspector('preview');
   console.log('INSPECTION REPLAY DOM · scroll directory');
   const context=await check(()=>{
-    const $=id=>document.getElementById(id),canvas=$('archive'),reader=$('paper-detail');
+    const $=id=>document.getElementById(id),canvas=$('array'),reader=$('paper-detail');
     const sample=document.createElement('canvas');sample.width=48;sample.height=32;
     const ctx=sample.getContext('2d',{willReadFrequently:true});
     function canvasSignature(){
@@ -616,7 +662,7 @@ async function verifyInspectionReplay() {
   await js('replayReading.directoryOffset=directoryScroll.x');
   const initial=await js(visualObservation);
   console.log('INSPECTION REPLAY DOM · play both directions');
-  const reads=()=>apiRequests.filter(route=>route.startsWith('/api/papers') || route.startsWith('/api/ui-next/papers') || route==='/api/ui-next/workspace');
+  const reads=()=>apiRequests.filter(route=>route.startsWith('/api/papers') || route.startsWith('/api/ui/papers') || route==='/api/ui/workspace');
   const mutations=apiMutations.slice(),paperReads=reads();
   async function play(expectedLift,expectedDuration,expectedShift){
     const result=await check(async()=>{
@@ -627,8 +673,8 @@ async function verifyInspectionReplay() {
       const frame=()=>new Promise(requestAnimationFrame);
       const signatures=new Set(),timings=new Set(),shifts=[];
       reader.focus({preventScroll:true});start.click();
-      if(!moving() || stop.disabled || stop.hidden || !panel.inert || !$('archive').inert)
-        throw Error('Replay did not expose Stop and suspend the Archive scene interaction');
+      if(!moving() || stop.disabled || stop.hidden || !panel.inert || !$('array').inert)
+        throw Error('Replay did not expose Stop and suspend the Array scene interaction');
       if(['undo','redo','import','defaults','revert'].some(id=>!$('developer-inspector-'+id).disabled))
         throw Error('Replay left a visual edit action enabled');
       const recordTiming=()=>timings.add(JSON.stringify([inspectionReplay.liftEndMs,inspectionReplay.duration]));
@@ -648,7 +694,7 @@ async function verifyInspectionReplay() {
       }
       if(moving() || !shelf || !turningOut || !turningIn || signatures.size<3)
         throw Error('Replay did not draw both turns and the restored shelf: '+JSON.stringify({shelf,turningOut,turningIn,frames:signatures.size}));
-      if(panel.inert || $('archive').inert || start.hidden || start.disabled || !stop.hidden)
+      if(panel.inert || $('array').inert || start.hidden || start.disabled || !stop.hidden)
         throw Error('Completed replay did not restore the scene and ready control');
       for(let i=0;i<4;i++)await frame();
       if(Number(getComputedStyle(reader).opacity)!==1 || new DOMMatrixReadOnly(getComputedStyle(reader).transform).m41!==0)
@@ -674,12 +720,12 @@ async function verifyInspectionReplay() {
   assert.deepEqual(await js(visualObservation),initial,'Replay changed the snapshot, preference, export, dirty or history');
   await check(()=>{
     for(const [id,value] of Object.entries({liftEndMs:240,totalDurationMs:840,panelShift:60})){
-      const input=document.querySelector(`[data-visual-value="archive.${id}"]`);
+      const input=document.querySelector(`[data-visual-value="array.${id}"]`);
       input.value=String(value);input.dispatchEvent(new Event('input'));input.dispatchEvent(new Event('change'));
     }
   });
   const tuned=await js(visualObservation);
-  assert.deepEqual(tuned.file.overrides,{'archive.liftEndMs':240,'archive.totalDurationMs':840,'archive.panelShift':60});
+  assert.deepEqual(tuned.file.overrides,{'array.liftEndMs':240,'array.totalDurationMs':840,'array.panelShift':60});
   await play(240,840,60);
   await check(preservedReading);
   assert.deepEqual(await js(visualObservation),tuned,'Repeated replay or its frames entered visual history');
@@ -691,9 +737,9 @@ async function verifyInspectionReplay() {
   }
   await clickInspector('stop-replay');await ready(`!${replaying} && (${replayReady})`);
   await check(preservedReading);
-  const clearInteraction="!document.getElementById('journal-view').inert && !document.getElementById('archive').inert";
+  const clearInteraction="!document.getElementById('journal-view').inert && !document.getElementById('array').inert";
   const outlineHidden="document.getElementById('developer-inspector-highlight').hidden";
-  assert.ok(await js(clearInteraction),'Stop left the Archive inert');
+  assert.ok(await js(clearInteraction),'Stop left the Array inert');
   await check(()=>{
     const start=document.getElementById('developer-inspector-replay'),stop=document.getElementById('developer-inspector-stop-replay');
     start.focus();start.click();
@@ -702,8 +748,23 @@ async function verifyInspectionReplay() {
     if(!stop.hidden || document.activeElement!==start)throw Error('Escape from the focused Stop control did not end replay');
   });
   assert.ok(await js(`${clearInteraction} && ${outlineHidden}`),'Escape left an interaction restriction or outline');
-  // The directory has settled, so the Archive frame loop can stop after replay cancellation.
+  // The directory has settled, so the Array frame loop can stop after replay cancellation.
   await ready('!running');
+  await clickInspector('replay');await ready(replaying);
+  await js("allfoldAppearance.setPreference('motion','reduce')");
+  await ready(`!${replaying} && !running && !document.getElementById('journal-view').inert`);
+  const classic=await js('replayReading.canvasSignature()');
+  await js("allfoldAppearance.setPreference('palette','field'),allfoldAppearance.setPreference('mode','dark')");
+  await ready(`!running && replayReading.canvasSignature()!==${classic}`);
+  await check(()=>{
+    const hex=(ctx,x=0,y=0)=>'#'+[...ctx.getImageData(x,y,1,1).data.slice(0,3)].map(n=>n.toString(16).padStart(2,'0')).join('');
+    const {colors}=allfoldAppearance.current;
+    const canvas=document.getElementById('array'),journal=selectedJournal(),placeholder=journalCover(journal).image;
+    if(hex(canvas.getContext('2d'))!==colors.bg || hex(directoryContext)!==colors.bg ||
+       hex(placeholder.getContext('2d'))!==colors.case)throw Error('Array, directory or missing cover retained its previous palette');
+  });
+  await js("allfoldAppearance.setPreference('palette','classic'),allfoldAppearance.setPreference('mode','light'),allfoldAppearance.setPreference('motion','system')");
+  await ready(replayReady);
   await clickInspector('edit');
   await highlightMatches('#journal-view .review-right');
   await clickInspector('replay');await ready(replaying);
@@ -728,7 +789,7 @@ async function verifyInspectionReplay() {
   await clickInspector('replay');await ready(replaying);
   journal.papers=journal.papers.filter(item=>item!==selected);workspace.revision++;
   businessSocket.change({domain:'paper',resource:paperId});
-  await ready(`!${replaying} && (${replayUnavailable}) && document.getElementById('journal-view').hidden && !document.getElementById('archive').inert`);
+  await ready(`!${replaying} && (${replayUnavailable}) && document.getElementById('journal-view').hidden && !document.getElementById('array').inert`);
   assert.deepEqual(await js(visualObservation),tuned,'Business invalidation changed visual history or configuration');
   assert.deepEqual(apiMutations,mutations);
 }
@@ -749,7 +810,8 @@ app.whenReady().then(async()=>{
         await cdp.sendCommand('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'no-preference'}]});
         initialWorkspaceFailures=0;firstCAS=false;
         await win.loadURL(url);
-        await ready("window.uiWorkspace?.ready() && !document.getElementById('array-candidates').disabled");
+        await ready("window.uiWorkspace?.ready() && !document.getElementById('list-candidates').disabled");
+        await verifyArtworkRecovery();
         await verifyInspectionReplay();
       });
       if(rendererErrors.length)throw Error('Renderer errors: '+rendererErrors.join(' | '));
@@ -759,41 +821,41 @@ app.whenReady().then(async()=>{
     await win.loadURL(url);
     await ready("!window.uiWorkspace?.ready() && document.getElementById('load-status').textContent.includes('读取失败')");
     await js("window.dispatchEvent(new Event('focus'))");
-    await ready("window.uiWorkspace?.ready() && !document.getElementById('array-candidates').disabled && document.querySelectorAll('#s-journals [data-journal]').length===24");
+    await ready("window.uiWorkspace?.ready() && !document.getElementById('list-candidates').disabled && document.querySelectorAll('#s-journals [data-journal]').length===24");
     await js("document.getElementById('message-close').click()");
     await ready("document.getElementById('profile-service').textContent==='Synthetic Service'");
-    const catalogReads=apiRequests.filter(route=>route==='/api/ui-next/workspace').length;
+    const catalogReads=apiRequests.filter(route=>route==='/api/ui/workspace').length;
     settings.values.access_services[0].name='Renamed Service';
     businessSocket.change('browser-services');
     await ready("document.getElementById('profile-service').textContent==='Renamed Service'");
-    if(apiRequests.filter(route=>route==='/api/ui-next/workspace').length!==catalogReads)
+    if(apiRequests.filter(route=>route==='/api/ui/workspace').length!==catalogReads)
       throw Error('Service rename refreshed the Paper Workspace');
     settings.values.access_services[0].name='Synthetic Service';
     businessSocket.change('browser-services');
     await ready("document.getElementById('profile-service').textContent==='Synthetic Service'");
+    await js("(allfoldUIPreferences.setArrayDisabled(false),document.getElementById('workspace-array').click())");
+    await ready("document.getElementById('load-status').hidden && !document.querySelector('.collection-bottom').inert");
     await js(`(()=>{
-      window.allfoldUIPreferences.setArchiveDisabled(false);
-      if(!window.inboxKept.setLayout('archive'))throw Error('Unable to enter Archive for focus check');
       const key=document.querySelector('.file-panel').dataset.journal;
       const tick=document.querySelector('#journal-ticks [data-journal="'+key+'"]');
-      tick.focus();window.incrementalArchiveTick=tick;
-      if(document.activeElement!==tick)throw Error('Could not focus the active Archive Journal');
+      tick.focus();window.incrementalArrayTick=tick;
+      if(document.activeElement!==tick)throw Error('Could not focus the active Array Journal');
     })()`);
-    const archiveArrival=paper('archive-arrival');
-    emptyJournal.papers.push(archiveArrival);workspace.revision++;
-    businessSocket.change({domain:'paper',resource:archiveArrival.id});
-    await ready(`window.inboxKept.entry('${archiveArrival.id}')`);
-    if(!await js('document.activeElement===incrementalArchiveTick && incrementalArchiveTick.isConnected'))
-      throw Error('An unpublished Journal becoming nonempty displaced the active Archive tick');
+    const arrayArrival=paper('array-arrival');
+    emptyJournal.papers.push(arrayArrival);workspace.revision++;
+    businessSocket.change({domain:'paper',resource:arrayArrival.id});
+    await ready(`window.workspaceReader.entry('${arrayArrival.id}')`);
+    if(!await js('document.activeElement===incrementalArrayTick && incrementalArrayTick.isConnected'))
+      throw Error('An unpublished Journal becoming nonempty displaced the active Array tick');
     emptyJournal.papers.pop();workspace.revision++;
-    businessSocket.change({domain:'paper',resource:archiveArrival.id});
-    await ready(`!paperStore.get('${archiveArrival.id}')`);
-    if(!await js('document.activeElement===incrementalArchiveTick && incrementalArchiveTick.isConnected'))
-      throw Error('Removing an unrelated Journal displaced the active Archive tick');
-    await js("(window.inboxKept.setLayout('array'),window.allfoldUIPreferences.setArchiveDisabled(true))");
+    businessSocket.change({domain:'paper',resource:arrayArrival.id});
+    await ready(`!paperStore.get('${arrayArrival.id}')`);
+    if(!await js('document.activeElement===incrementalArrayTick && incrementalArrayTick.isConnected'))
+      throw Error('Removing an unrelated Journal displaced the active Array tick');
+    await js("(window.workspaceReader.setLayout('list'),window.allfoldUIPreferences.setArrayDisabled(true))");
     for(const actual of extractedPapers) {
       await navigate('workspace');
-      await js(`window.workspaceArray.openPaper(${JSON.stringify(actual.id)})`);
+      await js(`window.workspaceList.openPaper(${JSON.stringify(actual.id)})`);
       await ready(`document.getElementById('paper-detail').dataset.paperId===${JSON.stringify(actual.id)} && document.getElementById('paper-abstract').classList.contains('paragraph-layout')`);
       await js(`(()=>{
         const root=document.getElementById('paper-abstract'),reader=document.getElementById('paper-detail');
@@ -818,9 +880,45 @@ app.whenReady().then(async()=>{
         if(${actual.abstract.length}>1000 && chainScroll<=0)throw Error('long provider abstract did not provide a real scroll check');
       })()`);
     }
-    if(extractedPapers.length)await js("getSelection().removeAllRanges(),window.workspaceArray.openPaper('paper-0')");
+    if(extractedPapers.length){
+      const longPaper=extractedPapers.reduce((longest,paper)=>paper.abstract.length>longest.abstract.length?paper:longest);
+      await js(`window.workspaceList.openPaper(${JSON.stringify(longPaper.id)})`);
+      await ready("document.querySelector('#paper-abstract .paragraph-line')!==null");
+      await check(async navigate=>{
+        const $=id=>document.getElementById(id),reader=$('paper-detail'),abstract=$('paper-abstract');
+        const line=abstract.querySelectorAll('.paragraph-line');
+        const anchor=line[Math.floor(line.length/2)];
+        reader.scrollTop+=anchor.getBoundingClientRect().top-reader.getBoundingClientRect().top;
+        const range=document.createRange();range.selectNodeContents(anchor);
+        const selection=getSelection();selection.removeAllRanges();selection.addRange(range);
+        const text=selection.toString(),offset=Number(anchor.dataset.sourceStart),id=reader.dataset.paperId,parent=reader.parentElement;
+        const before=anchor.getBoundingClientRect().top-reader.getBoundingClientRect().top;
+        const abstractSize=parseFloat(getComputedStyle(abstract).fontSize);
+        const controlSize=getComputedStyle($('next-paper')).fontSize;
+        const palette=getComputedStyle(document.body).backgroundColor;
+        await navigate('settings');
+        for(const [name,value] of [['palette','front'],['mode','dark'],['uiFont','system-sans'],['readingFont','system-sans'],['abstractSize','125']]){
+          const field=$('s-appearance-'+name);
+          field.value=value;field.dispatchEvent(new Event('change',{bubbles:true}));
+        }
+        if(getComputedStyle(document.body).backgroundColor===palette)throw Error('Changing palette and mode left the surface unchanged');
+        await navigate('workspace');
+        await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+        const wrapped=[...abstract.querySelectorAll('.paragraph-line')].find(node=>Number(node.dataset.sourceStart)<=offset && Number(node.dataset.sourceEnd)>=offset);
+        const now=wrapped?.getBoundingClientRect().top-reader.getBoundingClientRect().top;
+        if(!wrapped || Math.abs(now-before)>parseFloat(getComputedStyle(abstract).lineHeight))throw Error('Appearance reflow lost reading anchor: '+before+' → '+now);
+        if(getSelection().toString()!==text || reader!==$('paper-detail') || reader.parentElement!==parent || reader.dataset.paperId!==id)throw Error('Appearance change lost Reader selection or identity');
+        if(parseFloat(getComputedStyle(abstract).fontSize)!==abstractSize*1.25 || getComputedStyle($('next-paper')).fontSize!==controlSize ||
+          !getComputedStyle(abstract).fontFamily.includes('system-ui'))throw Error('Reading font and abstract size did not reach the shared Reader independently');
+        for(const name of ['palette','mode','uiFont','readingFont','abstractSize']){
+          const definition=allfoldAppearance.selections.find(item=>item.name===name);
+          allfoldAppearance.setPreference(name,definition.defaultValue);
+        }
+      });
+    }
+    if(extractedPapers.length)await js("getSelection().removeAllRanges(),window.workspaceList.openPaper('paper-0')");
     await check(async navigate=>{
-      if(document.getElementById('array-source-stream'))throw Error('Retired source field remains');
+      if(document.getElementById('list-source-stream'))throw Error('Retired source field remains');
       await navigate('journals');
       if(document.getElementById('s-source-kind'))throw Error('Retired source category remains');
       if(document.getElementById('s-add-journal').textContent!=='+ JOURNAL')throw Error('Journal add control missing');
@@ -828,14 +926,14 @@ app.whenReady().then(async()=>{
     const updatedCoverKey=journals[1].issn;
     await js(`document.querySelector('#s-journals [data-journal="${updatedCoverKey}"]').click()`);
     await ready("!!document.querySelector('#s-journal-detail .s-journal-cover')");
-    const coverWorkspaceReads=apiRequests.filter(route=>route==='/api/ui-next/workspace').length;
+    const coverWorkspaceReads=apiRequests.filter(route=>route==='/api/ui/workspace').length;
     settings.covers[updatedCoverKey]={state:'Uploaded',width:600,height:600,sha256:'f'.repeat(64)};
     failCoverDetailOnce=true;
     businessSocket.change({domain:'cover-image',resource:updatedCoverKey});
     await ready("document.querySelector('#s-journal-detail img.s-cover')?.complete && document.querySelector('#s-journal-detail img.s-cover').naturalWidth>0");
-    if(coverReads.length!==2 || coverReads.some(key=>key!==updatedCoverKey) || apiRequests.filter(route=>route==='/api/ui-next/workspace').length!==coverWorkspaceReads)
+    if(coverReads.length!==2 || coverReads.some(key=>key!==updatedCoverKey) || apiRequests.filter(route=>route==='/api/ui/workspace').length!==coverWorkspaceReads)
       throw Error('Cover resource invalidation queried unrelated Covers or refreshed the Workspace');
-    await ready("window.inboxRun.available()");
+    await ready("window.workspaceRun.available()");
     const firstWorkspaceResponse=new Promise(resolve=>{holdWorkspaceResponse=resolve;});
     records[0].group='Earlier saved group';
     businessSocket.change('workspace-structure');
@@ -843,9 +941,9 @@ app.whenReady().then(async()=>{
     records[0].group='Group 0';records[0].labels=['Label 1'];
     businessSocket.change('workspace-structure');
     releaseWorkspace();
-    await ready("window.inboxRun.available() && window.inboxKept.entry('paper-0')?.journal.group==='Group 0'");
+    await ready("window.workspaceRun.available() && window.workspaceReader.entry('paper-0')?.journal.group==='Group 0'");
     await navigate('workspace');
-    await ready("document.getElementById('array-journal-subject').textContent==='Group 0'");
+    await ready("document.getElementById('list-journal-subject').textContent==='Group 0'");
     await navigate('journals');
     await size(600,480,"window.workspaceNavigation.current()==='journals'");
     await size(1200,800,"window.workspaceNavigation.current()==='journals'");
@@ -893,7 +991,7 @@ app.whenReady().then(async()=>{
     await capture('paper-identity');
     // Resetting the last Paper keeps list membership stable and must patch its existing row.
     const originalPublicationDate=records[0].papers[1].publication_date;
-    await js(`(()=>{window.workspaceArray.openPaper('paper-1');const toggle=document.getElementById('s-developer-mode');toggle.checked=true;toggle.dispatchEvent(new Event('change'));})()`);
+    await js(`(()=>{window.workspaceList.openPaper('paper-1');const toggle=document.getElementById('s-developer-mode');toggle.checked=true;toggle.dispatchEvent(new Event('change'));})()`);
     await ready("!document.querySelector('[data-paper-reset=publication_date]').disabled");
     await js(`(()=>{
       window.dateRow=document.querySelector('.paper-row[data-paper-id="paper-1"]');window.dateTime=dateRow.querySelector('time');
@@ -903,24 +1001,24 @@ app.whenReady().then(async()=>{
       const reset=document.querySelector('[data-paper-reset=publication_date]');reset.checked=true;reset.dispatchEvent(new Event('change',{bubbles:true}));
     })()`);
     await ready("!document.getElementById('paper-reset-fields').disabled");
-    const fieldWorkspaceReads=apiRequests.filter(route=>route==='/api/ui-next/workspace').length;
+    const fieldWorkspaceReads=apiRequests.filter(route=>route==='/api/ui/workspace').length;
     await js("document.getElementById('paper-reset-fields').click()");
-    await ready("window.paperStore.get('paper-1').publication_date===null && !window.inboxKept.busy()");
-    if(apiRequests.filter(route=>route==='/api/ui-next/workspace').length!==fieldWorkspaceReads)throw Error('Fields Reset reread the Workspace');
+    await ready("window.paperStore.get('paper-1').publication_date===null && !window.workspaceReader.busy()");
+    if(apiRequests.filter(route=>route==='/api/ui/workspace').length!==fieldWorkspaceReads)throw Error('Fields Reset reread the Workspace');
     await js(`(()=>{
       const row=document.querySelector('.paper-row[data-paper-id="paper-1"]'),time=row.querySelector('time');
       if(row!==dateRow || time!==dateTime || document.getElementById('paper-detail')!==dateReader ||
         document.getElementById('paper-abstract')!==dateAbstract || dateReader.scrollTop!==dateScroll || !getSelection().toString())throw Error('Date reset remounted Reader/list or lost reading position/selection');
-      if(time.textContent!=='—' || time.hasAttribute('datetime') || time.getAttribute('aria-label')!=='Publication date unavailable')throw Error('Date reset left stale Archive row date');
+      if(time.textContent!=='—' || time.hasAttribute('datetime') || time.getAttribute('aria-label')!=='Publication date unavailable')throw Error('Date reset left stale Array row date');
       getSelection().removeAllRanges();
     })()`);
     records[0].papers[1].publication_date=originalPublicationDate;records[0].papers[1].revision++;workspace.revision++;
     businessSocket.change({domain:'paper',resource:'paper-1'});
     await ready("window.paperStore.get('paper-1').publication_date==='2026-10'");
-    await js(`(()=>{if(dateRow.querySelector('time')!==dateTime || dateTime.textContent!=='2026-10' || dateTime.dateTime!=='2026-10' || dateTime.hasAttribute('aria-label'))throw Error('Background date did not patch the existing Archive row');const toggle=document.getElementById('s-developer-mode');toggle.checked=false;toggle.dispatchEvent(new Event('change'));window.workspaceArray.openPaper('paper-0');})()`);
+    await js(`(()=>{if(dateRow.querySelector('time')!==dateTime || dateTime.textContent!=='2026-10' || dateTime.dateTime!=='2026-10' || dateTime.hasAttribute('aria-label'))throw Error('Background date did not patch the existing Array row');const toggle=document.getElementById('s-developer-mode');toggle.checked=false;toggle.dispatchEvent(new Event('change'));window.workspaceList.openPaper('paper-0');})()`);
     // Same membership/revision increments retain actual Reader DOM, selection and Infos state.
     await js(`(()=>{
-      const $=id=>document.getElementById(id);window.wf08Index=$('array-index').firstElementChild;
+      const $=id=>document.getElementById(id);window.wf08Index=$('list-index').firstElementChild;
       window.wf08Reader=$('paper-detail');window.wf08Abstract=$('paper-abstract');
       $('paper-metadata-details').open=false;$('paper-detail').scrollTop=160;window.wf08Scroll=$('paper-detail').scrollTop;
       const range=document.createRange();range.selectNodeContents($('paper-abstract'));getSelection().removeAllRanges();getSelection().addRange(range);
@@ -930,7 +1028,7 @@ app.whenReady().then(async()=>{
     await js('window.uiWorkspace.refresh()');
     await js(`(()=>{
       const $=id=>document.getElementById(id);
-      if($('array-index').firstElementChild!==wf08Index || $('paper-detail')!==wf08Reader || $('paper-abstract')!==wf08Abstract ||
+      if($('list-index').firstElementChild!==wf08Index || $('paper-detail')!==wf08Reader || $('paper-abstract')!==wf08Abstract ||
         $('paper-detail').scrollTop!==wf08Scroll || $('paper-metadata-details').open || !getSelection().toString())throw Error('collection state refresh rebuilt reading state');
       if($('paper-collection-status').textContent!=='等待采集')throw Error('queued collection was displayed as terminal cleanup');
       getSelection().removeAllRanges();
@@ -946,15 +1044,15 @@ app.whenReady().then(async()=>{
       window.stableDiscoveryReader=document.getElementById('paper-detail');
       const root=document.getElementById('paper-abstract');window.stableDiscoveryBody=root.firstChild;
     })()`);
-    const discoveryWorkspaceReads=apiRequests.filter(route=>route==='/api/ui-next/workspace').length;
+    const discoveryWorkspaceReads=apiRequests.filter(route=>route==='/api/ui/workspace').length;
     const discovered=paper('first-discovery');
     emptyJournal.papers.push(discovered);workspace.revision++;
     businessSocket.change({domain:'paper',resource:discovered.id});
-    await ready(`window.inboxKept.entry('${discovered.id}')?.journal.key==='${emptyJournal.key}'`);
+    await ready(`window.workspaceReader.entry('${discovered.id}')?.journal.key==='${emptyJournal.key}'`);
     await check(()=>{
       const row=document.querySelector('.paper-row[data-paper-id="paper-0"]');
       const replaced=[
-        paperStore.get('paper-0')!==stableDiscoveryPaper && 'Paper',row!==stableDiscoveryRow && 'Archive row',
+        paperStore.get('paper-0')!==stableDiscoveryPaper && 'Paper',row!==stableDiscoveryRow && 'Array row',
         document.getElementById('paper-detail')!==stableDiscoveryReader && 'Reader',
         document.getElementById('paper-abstract').firstChild!==stableDiscoveryBody && 'abstract text',
       ].filter(Boolean);
@@ -962,31 +1060,31 @@ app.whenReady().then(async()=>{
       if(document.getElementById('paper-detail').dataset.paperId!=='paper-0')
         throw Error('Discovery changed the selected Paper');
     });
-    if(apiRequests.filter(route=>route==='/api/ui-next/workspace').length!==discoveryWorkspaceReads ||
+    if(apiRequests.filter(route=>route==='/api/ui/workspace').length!==discoveryWorkspaceReads ||
        paperQueries.at(-1).join(',')!==discovered.id)
       throw Error('First discovery queried unrelated Papers or the Workspace');
     emptyJournal.papers.pop();discovered.revision++;workspace.revision++;
     records[0].papers.push(discovered);
     businessSocket.change({domain:'paper',resource:discovered.id});
-    await ready(`window.inboxKept.entry('${discovered.id}')?.journal.key==='${records[0].key}'`);
-    if(await js(`window.inboxKept.candidateJournals().some(journal=>journal.key==='${emptyJournal.key}')`))
+    await ready(`window.workspaceReader.entry('${discovered.id}')?.journal.key==='${records[0].key}'`);
+    if(await js(`window.workspaceReader.candidateJournals().some(journal=>journal.key==='${emptyJournal.key}')`))
       throw Error('Journal reassignment left an empty Candidate Journal visible');
     records[0].papers.pop();workspace.revision++;
     businessSocket.change({domain:'paper',resource:discovered.id});
     await ready(`!paperStore.get('${discovered.id}') && !document.querySelector('.paper-row[data-paper-id="${discovered.id}"]')`);
 
-    const workspaceReads=apiRequests.filter(route=>route==='/api/ui-next/workspace').length;
+    const workspaceReads=apiRequests.filter(route=>route==='/api/ui/workspace').length;
     const paperBatchHeld=new Promise(resolve=>{holdPaperBatchResponse=resolve;});
     businessSocket.change({domain:'paper',resource:'paper-0'});
     const deliverPaperBatch=await paperBatchHeld;
     try {
-      await js(`(()=>{if(!window.inboxRun.available() || window.uiRun.active())throw Error('Paper query occupied foreground Run controls');})()`);
+      await js(`(()=>{if(!window.workspaceRun.available() || window.uiRun.active())throw Error('Paper query occupied foreground Run controls');})()`);
       Object.assign(records[0].papers[0],{occupancy:idleOccupancy(),collection:collectionState({status:'completed',attempt:1})});
       businessSocket.change({domain:'paper',resource:'paper-0'});
     }finally{deliverPaperBatch();}
     await ready("document.getElementById('paper-collection-status').textContent==='采集完成'");
     await js("window.dispatchEvent(new Event('focus'))");
-    if(apiRequests.filter(route=>route==='/api/ui-next/workspace').length!==workspaceReads)
+    if(apiRequests.filter(route=>route==='/api/ui/workspace').length!==workspaceReads)
       throw Error('Paper invalidation or healthy focus reread the Workspace');
     await js(`(()=>{if(document.getElementById('paper-collection-status').textContent!=='采集完成' || !document.getElementById('paper-collection-retry').hidden)throw Error('empty completed collection still loads or retries');})()`);
     await capture('wf08-collection-completed');
@@ -1016,11 +1114,11 @@ app.whenReady().then(async()=>{
     bodyPaper.download.reason=null;
     bodyPaper.download.source_observations=[];
     await js('window.uiWorkspace.refresh()');
-    const bodyWorkspaceReads=apiRequests.filter(route=>route==='/api/ui-next/workspace').length;
+    const bodyWorkspaceReads=apiRequests.filter(route=>route==='/api/ui/workspace').length;
     await js("document.getElementById('paper-download').click()");
-    await ready("!window.inboxKept.busy() && document.getElementById('paper-download-status').textContent.includes('2 KB')");
+    await ready("!window.workspaceReader.busy() && document.getElementById('paper-download-status').textContent.includes('2 KB')");
     if(bodyActions.length!==1 || Object.keys(bodyActions[0].body).sort().join(',')!=='csrf_token,qualification,workspace_id' || bodyActions[0].body.qualification.attempt!==0)throw Error('Download request supplied network/file capabilities');
-    await js(`(()=>{if(document.getElementById('reject-paper').disabled || !window.inboxRun.available())throw Error('Download locked unrelated reader or Run controls');})()`);
+    await js(`(()=>{if(document.getElementById('reject-paper').disabled || !window.workspaceRun.available())throw Error('Download locked unrelated reader or Run controls');})()`);
     const bodyBatchHeld=new Promise(resolve=>{holdPaperBatchResponse=resolve;});
     businessSocket.change({domain:'paper',resource:bodyPaper.id});
     const deliverBodyBatch=await bodyBatchHeld;
@@ -1029,7 +1127,7 @@ app.whenReady().then(async()=>{
       businessSocket.change({domain:'paper',resource:bodyPaper.id});
     }finally{deliverBodyBatch();}
     await ready("document.getElementById('paper-download-status').textContent.includes('4 KB')");
-    if(apiRequests.filter(route=>route==='/api/ui-next/workspace').length!==bodyWorkspaceReads)
+    if(apiRequests.filter(route=>route==='/api/ui/workspace').length!==bodyWorkspaceReads)
       throw Error('Download byte progress reread the Workspace');
     await js("document.getElementById('paper-detail').scrollTop=0");
     await capture('wf10-download-progress');
@@ -1040,23 +1138,23 @@ app.whenReady().then(async()=>{
         qualification:{metadata_generation:1,operation_generation:1,body_generation:2}}});
     workspace.downloaded.papers.push({paper:bodyPaper,journal:records[0]});bodyPaper.revision++;workspace.revision++;
     businessSocket.change({domain:'paper',resource:bodyPaper.id});
-    await ready("document.getElementById('kept-view').dataset.status==='downloaded'");
+    await ready("document.getElementById('list-view').dataset.status==='downloaded'");
     await js(`(()=>{
       const $=id=>document.getElementById(id);
-      if($('kept-view').dataset.status!=='downloaded' || $('view-paper-title').textContent!=='Synthetic Paper 0' ||
+      if($('list-view').dataset.status!=='downloaded' || $('view-paper-title').textContent!=='Synthetic Paper 0' ||
         $('paper-detail').scrollTop!==wf10BodyScroll || $('paper-download').textContent!=='打开 PDF' || !$('paper-download-cancel').hidden)
         throw Error('Completed body did not preserve the same Reader in Downloaded');
     })()`);
     await js("document.getElementById('paper-detail').scrollTop=0");
     await capture('wf10-download-completed');
-    const nativeAvailabilityReads=apiRequests.filter(route=>route==='/api/ui-next/workspace').length;
+    const nativeAvailabilityReads=apiRequests.filter(route=>route==='/api/ui/workspace').length;
     bodyPaper.admission={workspace:true,native:false};
     businessSocket.change('paper-availability');
     await ready("document.getElementById('paper-download').disabled && document.getElementById('paper-locate').disabled && !document.getElementById('reject-paper').disabled");
     bodyPaper.admission={workspace:true,native:true};
     businessSocket.change('paper-availability');
     await ready("!document.getElementById('paper-download').disabled && !document.getElementById('paper-locate').disabled");
-    if(apiRequests.filter(route=>route==='/api/ui-next/workspace').length!==nativeAvailabilityReads)
+    if(apiRequests.filter(route=>route==='/api/ui/workspace').length!==nativeAvailabilityReads)
       throw Error('Native operation admission reread the Workspace');
     await js("document.getElementById('paper-locate').click()");
     await ready("!document.getElementById('paper-locate').disabled");
@@ -1072,7 +1170,7 @@ app.whenReady().then(async()=>{
     const localCount=bodyActions.length;
     await js('window.uiWorkspace.refresh()');
     if(bodyActions.length!==localCount)throw Error('Refresh repeated the successful shell action');
-    await js('window.uiNext.notice(\'\')');
+    await js('window.allfoldUI.notice(\'\')');
     const beforeLocal=structuredClone(bodyPaper);
     workspace.downloaded.papers=workspace.downloaded.papers.filter(entry=>entry.paper.id!==bodyPaper.id);
     Object.assign(bodyPaper,{title:null,abstract:null,notes:null,authors:[],ordinary_dates:[],preprints:[],
@@ -1097,7 +1195,7 @@ app.whenReady().then(async()=>{
     workspace.downloaded.papers=workspace.downloaded.papers.filter(entry=>entry.paper.id!==bodyPaper.id);
     Object.assign(bodyPaper,{status:'candidate',body_present:false,download:downloadState({available:true})});
     records[0].papers.unshift(bodyPaper);workspace.revision++;
-    await js("window.uiWorkspace.refresh().then(()=>window.workspaceArray.openPaper('paper-0'))");
+    await js("window.uiWorkspace.refresh().then(()=>window.workspaceList.openPaper('paper-0'))");
 
     // Background fields/status cannot replace an open Abstract draft or a pending save.
     const originalAbstract=records[0].papers[0].abstract,originalDates=[...records[0].papers[0].ordinary_dates];
@@ -1112,7 +1210,7 @@ app.whenReady().then(async()=>{
     await js(`(()=>{for(const name of ['abstract','publication_date']){const input=document.querySelector('[data-paper-reset="'+name+'"]');input.checked=true;input.dispatchEvent(new Event('change',{bubbles:true}));}})()`);
     await ready("!document.getElementById('paper-reset-fields').disabled");
     await js("document.getElementById('paper-reset-fields').click()");
-    await ready("window.paperStore.get('paper-0').abstract===null && !window.inboxKept.busy()");
+    await ready("window.paperStore.get('paper-0').abstract===null && !window.workspaceReader.busy()");
     if(fieldWrites.at(-1)?.id!=='paper-0' || fieldWrites.at(-1)?.action!=='fields/reset' || !fieldWrites.at(-1)?.valid ||
       records[0].papers[0].publication_date!==null)throw Error('Idle field tools sent an obsolete revision after background fields changed');
     records[0].papers[0].publication_date=originalInputDate;records[0].papers[0].revision++;workspace.revision++;
@@ -1162,7 +1260,7 @@ app.whenReady().then(async()=>{
     businessSocket.change('login');
     await navigate('login');
     await ready("!document.getElementById('login-cancel').hidden");
-    await ready("window.inboxRun.available()");
+    await ready("window.workspaceRun.available()");
     retryAccessAvailable=true;
     loginState={...loginState,active:false,phase:'completed',resources_released:true,finished_at:new Date().toISOString(),services:loginState.services.map(service=>
       ({...service,preparation:{...service.preparation,status:'Opened'}}))};
@@ -1174,7 +1272,7 @@ app.whenReady().then(async()=>{
     if(workspace.revision!==preparedWorkspaceRevision || records[0].papers[0].revision!==retryRevision)throw Error('Prepare qualification refresh changed content revisions');
     await capture('wf08-retry-ready');
     await js("document.getElementById('paper-collection-retry').click()");
-    await ready("document.getElementById('paper-collection-status').textContent==='正在采集' && !window.inboxKept.busy()");
+    await ready("document.getElementById('paper-collection-status').textContent==='正在采集' && !window.workspaceReader.busy()");
     if(collectionRetries.length!==2 || collectionRetries[1].id!=='paper-0' || Object.hasOwn(collectionRetries[1].body,'revision') || Object.keys(collectionRetries[1].body.token).length!==2 ||
       collectionRetries[1].body.workspace_id!==workspace.workspace_id || collectionRetries[1].body.attempt!==1 ||
       JSON.stringify(collectionRetries[0].body)!==JSON.stringify(collectionRetries[1].body))throw Error('Retry did not dispatch the captured Paper qualification');
@@ -1185,19 +1283,19 @@ app.whenReady().then(async()=>{
     await ready("document.getElementById('paper-collection-status').textContent==='采集完成' && document.getElementById('paper-collection-retry').hidden");
     await check(()=>{
       const $=id=>document.getElementById(id);
-      if($('array-api-completion-open') || $('api-completion-dialog') || $('api-completion-open') || $('paper-preprint-lookup'))throw Error('Retired action UI is still present');
-      if($('array-sidebar').hidden)document.querySelector('#kept-view [data-sidebar-view=info]').click();
-      window.workspaceArray.openPaper('paper-1');
-      window.workspaceArray.openPaper('paper-0');
-      document.querySelector('#array-sidebar [data-sidebar-close]').click();
+      if($('list-api-completion-open') || $('api-completion-dialog') || $('api-completion-open') || $('paper-preprint-lookup'))throw Error('Retired action UI is still present');
+      if($('list-sidebar').hidden)document.querySelector('#list-view [data-sidebar-view=info]').click();
+      window.workspaceList.openPaper('paper-1');
+      window.workspaceList.openPaper('paper-0');
+      document.querySelector('#list-sidebar [data-sidebar-close]').click();
     });
-    await ready("window.inboxRun.available()");
+    await ready("window.workspaceRun.available()");
     await check(async navigate=>{
       const $=id=>document.getElementById(id),assert=(ok,message)=>{if(!ok)throw Error(message);},sleep=ms=>new Promise(r=>setTimeout(r,ms));
       assert([...$('paper-dates').querySelectorAll('dt')].map(node=>node.textContent).join('|')==='Dates|Preprint','Reader date labels differ');
       assert([...$('paper-dates').querySelectorAll('dd')].map(node=>node.textContent).join('|')==='2026-10|2022-04','conference date entered the journal dates or First public was lost');
       const evidence=$('paper-date-evidence');
-      assert(evidence.closest('#array-sidebar') && evidence.children[0].textContent.includes('2022-04 · arxiv'),'raw evidence is absent from Info or out of order');
+      assert(evidence.closest('#list-sidebar') && evidence.children[0].textContent.includes('2022-04 · arxiv'),'raw evidence is absent from Info or out of order');
       assert(evidence.querySelector('a').href==='https://arxiv.org/abs/2204.12345' && evidence.textContent.includes('Family arxiv:2204.12345'),'First public source link or version facts missing');
       assert($('paper-source').textContent==='Synthetic Conference','conference source was lost');
       assert($('paper-identifiers').textContent==='openalex: W123','Paper direct identity was changed');
@@ -1205,45 +1303,45 @@ app.whenReady().then(async()=>{
       assert($('paper-doi').textContent==='DOI unavailable' && !$('paper-doi').hasAttribute('href'),'DOI-free paper acquired a DOI link');
       window.layoutReader=$('paper-detail');window.layoutParent=layoutReader.parentElement;
       window.layoutOpenCount=0;window.layoutCloseCount=0;
-      const open=window.inboxKept.openReader,close=window.inboxKept.closeReader;
-      window.inboxKept.openReader=function(...args){window.layoutOpenCount++;return open.apply(this,args);};
-      window.inboxKept.closeReader=function(...args){window.layoutCloseCount++;return close.apply(this,args);};
+      const open=window.workspaceReader.openReader,close=window.workspaceReader.closeReader;
+      window.workspaceReader.openReader=function(...args){window.layoutOpenCount++;return open.apply(this,args);};
+      window.workspaceReader.closeReader=function(...args){window.layoutCloseCount++;return close.apply(this,args);};
       layoutReader.scrollTop=240;const before=layoutReader.getBoundingClientRect().width;
-      $('array-index-toggle').dispatchEvent(new PointerEvent('pointerenter',{pointerType:'mouse'}));
-      await sleep(200);assert(!$('array-flyout').hidden,'hover must open Index');
+      $('list-index-toggle').dispatchEvent(new PointerEvent('pointerenter',{pointerType:'mouse'}));
+      await sleep(200);assert(!$('list-flyout').hidden,'hover must open Index');
       assert(layoutReader.getBoundingClientRect().width===before,'flyout changed Reader width');
-      $('array-index-toggle').dispatchEvent(new PointerEvent('pointerleave'));
-      $('array-flyout').dispatchEvent(new PointerEvent('pointerenter'));await sleep(320);
-      assert(!$('array-flyout').hidden,'crossing into flyout closed it');
-      $('array-index').querySelector('button').focus();
+      $('list-index-toggle').dispatchEvent(new PointerEvent('pointerleave'));
+      $('list-flyout').dispatchEvent(new PointerEvent('pointerenter'));await sleep(320);
+      assert(!$('list-flyout').hidden,'crossing into flyout closed it');
+      $('list-index').querySelector('button').focus();
       document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
-      assert($('array-flyout').hidden && document.activeElement===$('array-index-toggle'),'Escape focus restoration');
-      $('array-index-toggle').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}));
-      assert(document.activeElement===$('array-index').children[0],'arrow entry did not focus the first Index item');
+      assert($('list-flyout').hidden && document.activeElement===$('list-index-toggle'),'Escape focus restoration');
+      $('list-index-toggle').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}));
+      assert(document.activeElement===$('list-index').children[0],'arrow entry did not focus the first Index item');
       for(let i=0;i<2;i++)document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}));
-      assert(!$('array-flyout').hidden && document.activeElement===$('array-index').children[2],'Index arrows did not keep list focus');
+      assert(!$('list-flyout').hidden && document.activeElement===$('list-index').children[2],'Index arrows did not keep list focus');
       assert(layoutReader.dataset.paperId==='paper-0','focus navigation changed Paper selection');
       document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
-      document.querySelector('#kept-view [data-sidebar-view]').click();
-      assert(!$('array-sidebar').hidden,'Info did not open');
+      document.querySelector('#list-view [data-sidebar-view]').click();
+      assert(!$('list-sidebar').hidden,'Info did not open');
       assert(layoutReader=== $('paper-detail') && layoutReader.parentElement===layoutParent,'layout remounted Reader');
       assert(layoutReader.scrollTop===240,'layout lost Reader scroll');
       assert(window.layoutOpenCount===0 && window.layoutCloseCount===0,'layout invoked Reader lifecycle');
-      $('array-index-toggle').click();$('array-index').children[1].click();
-      assert(!$('array-sidebar').hidden && $('array-flyout').hidden,'selection changed Info state / left flyout open');
-      assert($('array-journal-name').textContent==='Synthetic Journal 1','metadata did not follow selection');
-      document.querySelector('#kept-view [data-sidebar-view]').click();
-      $('array-index-toggle').click();$('array-index').scrollTop=200;document.querySelector('#array-flyout [data-flyout-close]').click();
-      $('array-downloaded').click();assert($('kept-view').dataset.status==='downloaded','Downloaded entry did not switch the ARRAY classification');
-      $('array-candidates').click();$('array-index-toggle').click();assert($('array-index').scrollTop===200,'Candidate Index scroll lost after visiting Downloaded');document.querySelector('#array-flyout [data-flyout-close]').click();
+      $('list-index-toggle').click();$('list-index').children[1].click();
+      assert(!$('list-sidebar').hidden && $('list-flyout').hidden,'selection changed Info state / left flyout open');
+      assert($('list-journal-name').textContent==='Synthetic Journal 1','metadata did not follow selection');
+      document.querySelector('#list-view [data-sidebar-view]').click();
+      $('list-index-toggle').click();$('list-index').scrollTop=200;document.querySelector('#list-flyout [data-flyout-close]').click();
+      $('list-downloaded').click();assert($('list-view').dataset.status==='downloaded','Downloaded entry did not switch the LIST classification');
+      $('list-candidates').click();$('list-index-toggle').click();assert($('list-index').scrollTop===200,'Candidate Index scroll lost after visiting Downloaded');document.querySelector('#list-flyout [data-flyout-close]').click();
       window.layoutReader=$('paper-detail');window.layoutParent=layoutReader.parentElement;layoutReader.scrollTop=180;
-      document.querySelector('#kept-view [data-sidebar-view]').click();
+      document.querySelector('#list-view [data-sidebar-view]').click();
     });
-    await capture('array-wide');
-    await size(700,500,"document.getElementById('kept-view').dataset.sidebarMode==='overlay'");
+    await capture('list-wide');
+    await size(700,500,"document.getElementById('list-view').dataset.sidebarMode==='overlay'");
     await check(async navigate=>{
-      const root=document.getElementById('kept-view'),reader=document.getElementById('paper-detail');
-      if(root.dataset.sidebarMode!=='overlay')throw Error('narrow Array must overlay');
+      const root=document.getElementById('list-view'),reader=document.getElementById('paper-detail');
+      if(root.dataset.sidebarMode!=='overlay')throw Error('narrow LIST must overlay');
       if(reader!==window.layoutReader || reader.parentElement!==window.layoutParent || reader.scrollTop!==180)throw Error('resize changed Reader identity/scroll');
       await navigate('journals');
     });
@@ -1286,6 +1384,11 @@ app.whenReady().then(async()=>{
       $('s-entities').children[2].click();assert($('journal-sidebar').hidden,'directory selection did not close Details');
       document.querySelector('[data-flyout=access]').click();$('s-edit-entity').click();
       const input=$('s-entity-description').querySelector('[data-service-field=url]');input.value='https://synthetic.test/draft';input.dispatchEvent(new Event('input',{bubbles:true}));input.focus();
+      allfoldAppearance.setPreference('palette','matcha');
+      allfoldAppearance.setPreference('uiFont','system-sans');
+      if(input!==$('s-entity-description').querySelector('[data-service-field=url]') || document.activeElement!==input ||
+        input.value!=='https://synthetic.test/draft')throw Error('Appearance change displaced the live Journal configuration draft');
+      for(const name of ['palette','uiFont'])allfoldAppearance.setPreference(name,allfoldAppearance.selections.find(item=>item.name===name).defaultValue);
       window.layoutDraft=input;window.layoutDraftParent=input.parentElement;window.layoutJournalList=$('s-journals');layoutJournalList.scrollTop=100;
     });
     await capture('journals-overlay');
@@ -1308,7 +1411,7 @@ app.whenReady().then(async()=>{
       const sameBounds=()=>JSON.stringify(content.getBoundingClientRect())===before;
       launcher.click();
       if(panel.hidden || !target.getClientRects().length || content.closest('[inert]') || !sameBounds())throw Error('Opening Inspector displaced or blocked Journals content');
-      if(document.querySelector('#layout-debug, #archive-debug, #layout-save, #debug-save'))throw Error('Replaced footer debug controls remain mounted');
+      if(document.querySelector('#layout-debug, #array-debug, #layout-save, #debug-save'))throw Error('Replaced footer debug controls remain mounted');
       $('developer-inspector-collapse').click();
       if(target.getClientRects().length || !sameBounds())throw Error('Collapsing Inspector did not preserve content bounds');
       $('developer-inspector-collapse').click();
@@ -1399,24 +1502,24 @@ app.whenReady().then(async()=>{
       window.layoutPaper=layoutReader.dataset.paperId;window.layoutScroll=layoutReader.scrollTop;
       if(!layoutPaper || layoutScroll!==180)throw Error('Could not establish the Reader position before the Inspector check');
     });
-    const arrayBeforeObservation=await js(visualObservation);
-    const arrayContentBounds=await js("document.getElementById('array-content').getBoundingClientRect().toJSON()");
-    await verifyViewportAndContent('#array-content');
+    const listBeforeObservation=await js(visualObservation);
+    const listContentBounds=await js("document.getElementById('list-content').getBoundingClientRect().toJSON()");
+    await verifyViewportAndContent('#list-content');
     await clickInspector('edit');
     await selectComponent('sidebar');
-    await highlightMatches('#array-sidebar');
-    await ready(`${measurement('sidebarMode')}==='docked' && ${measurement('sidebarEffectiveWidth')}===Math.round(document.getElementById('array-sidebar').getBoundingClientRect().width)+' px'`);
-    assert.deepEqual(await js("document.getElementById('array-content').getBoundingClientRect().toJSON()"),arrayContentBounds,'Observing the Sidebar moved the main content');
-    assert.deepEqual(await js(visualObservation),arrayBeforeObservation,'Selecting an observation changed visual state');
-    await capture('array-developer');
-    await size(600,480,"document.getElementById('kept-view').dataset.sidebarMode==='overlay'");
-    await verifyViewportAndContent('#array-content');
-    await highlightMatches('#array-sidebar');
-    await ready(`${measurement('sidebarMode')}==='overlay' && ${measurement('sidebarEffectiveWidth')}===Math.round(document.getElementById('array-sidebar').getBoundingClientRect().width)+' px'`);
-    assert.deepEqual(await js(visualObservation),arrayBeforeObservation,'Reallocation changed visual state or source suggestions');
+    await highlightMatches('#list-sidebar');
+    await ready(`${measurement('sidebarMode')}==='docked' && ${measurement('sidebarEffectiveWidth')}===Math.round(document.getElementById('list-sidebar').getBoundingClientRect().width)+' px'`);
+    assert.deepEqual(await js("document.getElementById('list-content').getBoundingClientRect().toJSON()"),listContentBounds,'Observing the Sidebar moved the main content');
+    assert.deepEqual(await js(visualObservation),listBeforeObservation,'Selecting an observation changed visual state');
+    await capture('list-developer');
+    await size(600,480,"document.getElementById('list-view').dataset.sidebarMode==='overlay'");
+    await verifyViewportAndContent('#list-content');
+    await highlightMatches('#list-sidebar');
+    await ready(`${measurement('sidebarMode')}==='overlay' && ${measurement('sidebarEffectiveWidth')}===Math.round(document.getElementById('list-sidebar').getBoundingClientRect().width)+' px'`);
+    assert.deepEqual(await js(visualObservation),listBeforeObservation,'Reallocation changed visual state or source suggestions');
     await check((_navigate,drag)=>{
-      const $=id=>document.getElementById(id),root=$('kept-view'),tools=root.querySelector('.tool-rail'),main=$('array-content');
-      if(root.dataset.sidebarMode!=='overlay')throw Error('600px Array must overlay');
+      const $=id=>document.getElementById(id),root=$('list-view'),tools=root.querySelector('.tool-rail'),main=$('list-content');
+      if(root.dataset.sidebarMode!=='overlay')throw Error('600px LIST must overlay');
       if(tools.getBoundingClientRect().right>root.getBoundingClientRect().right+1 || main.clientWidth<360)throw Error('rails/content overflow');
       if($('reject-paper').getBoundingClientRect().bottom>main.getBoundingClientRect().bottom)throw Error('low-height primary decision unreachable');
       if(document.querySelector('.masthead').getBoundingClientRect().bottom>root.getBoundingClientRect().top+1 || document.querySelector('footer').getBoundingClientRect().top<root.getBoundingClientRect().bottom-1)throw Error('Chrome or Status overlaps content');
@@ -1427,7 +1530,7 @@ app.whenReady().then(async()=>{
       const before=JSON.stringify(main.getBoundingClientRect());
       const titlebar=$('developer-inspector-titlebar'),start=titlebar.getBoundingClientRect();
       drag(titlebar,{x:start.x+10,y:start.y+10},{x:start.x-55,y:start.y-10});
-      if(titlebar.getBoundingClientRect().x===start.x || JSON.stringify(main.getBoundingClientRect())!==before)throw Error('Moving the narrow Inspector changed ARRAY content bounds');
+      if(titlebar.getBoundingClientRect().x===start.x || JSON.stringify(main.getBoundingClientRect())!==before)throw Error('Moving the narrow Inspector changed LIST content bounds');
       for(const id of ['developer-inspector-titlebar','developer-inspector-close','developer-inspector-undo','developer-inspector-redo','developer-inspector-export','developer-inspector-import']){
         const box=$(id).getBoundingClientRect();
         if(!box.width || !box.height || box.left<0 || box.top<0 || box.right>innerWidth+1 || box.bottom>innerHeight+1)throw Error(`${id} is not reachable at 600 × 480`);
@@ -1436,40 +1539,40 @@ app.whenReady().then(async()=>{
       groups.scrollTop=groups.scrollHeight;
       if(groups.clientHeight===0 || groups.scrollTop<=0)throw Error('Narrow Inspector groups cannot scroll');
       $('developer-inspector-collapse').click();
-      if(target.getClientRects().length || JSON.stringify(main.getBoundingClientRect())!==before)throw Error('Collapsed narrow Inspector changed ARRAY content bounds');
+      if(target.getClientRects().length || JSON.stringify(main.getBoundingClientRect())!==before)throw Error('Collapsed narrow Inspector changed LIST content bounds');
       $('developer-inspector-collapse').click();
       $('developer-inspector-close').click();
-      if(!panel.hidden || launcher.hidden || JSON.stringify(main.getBoundingClientRect())!==before)throw Error('Hidden narrow Inspector changed ARRAY content bounds');
+      if(!panel.hidden || launcher.hidden || JSON.stringify(main.getBoundingClientRect())!==before)throw Error('Hidden narrow Inspector changed LIST content bounds');
       launcher.click();
-      if(panel.hidden || JSON.stringify(main.getBoundingClientRect())!==before)throw Error('Reopened narrow Inspector changed ARRAY content bounds');
+      if(panel.hidden || JSON.stringify(main.getBoundingClientRect())!==before)throw Error('Reopened narrow Inspector changed LIST content bounds');
       if($('paper-detail')!==window.layoutReader || layoutReader.parentElement!==layoutParent || layoutReader.scrollTop!==layoutScroll || layoutReader.dataset.paperId!==layoutPaper)throw Error('Inspector or resizing displaced the Reader or changed its selection');
     });
-    await js("document.querySelector('#array-sidebar [data-sidebar-close]').click()");
+    await js("document.querySelector('#list-sidebar [data-sidebar-close]').click()");
     await ready(`document.getElementById('developer-inspector-highlight').hidden && ${measurement('sidebarMode')}==='closed'`);
     assert.equal(await js("Array.from(document.getElementById('developer-inspector-component').options).some(option=>option.value==='sidebar')"),false,'Closed Sidebar remained selectable');
-    await js("document.querySelector('#kept-view [data-sidebar-view=info]').click()");
+    await js("document.querySelector('#list-view [data-sidebar-view=info]').click()");
     await selectComponent('flyout');
     await ready(`document.getElementById('developer-inspector-highlight').hidden && /px available$/.test(${measurement('flyoutWidth')})`);
-    await js("document.getElementById('array-index-toggle').click()");
-    await highlightMatches('#array-flyout');
-    assert.ok(await js("document.getElementById('array-index').scrollHeight>document.getElementById('array-index').clientHeight"),'Fixture Index did not overflow');
+    await js("document.getElementById('list-index-toggle').click()");
+    await highlightMatches('#list-flyout');
+    assert.ok(await js("document.getElementById('list-index').scrollHeight>document.getElementById('list-index').clientHeight"),'Fixture Index did not overflow');
     assert.match(await js(measurement('componentOverflow')),/Scroll y \d+ px/,'Normal Index scroll did not appear as geometry');
     assert.match(await js(measurement('flyoutWidth')),/px shown$/);
-    await js("document.querySelector('#array-flyout [data-flyout-close]').click()");
+    await js("document.querySelector('#list-flyout [data-flyout-close]').click()");
     await ready(`document.getElementById('developer-inspector-highlight').hidden && /px available$/.test(${measurement('flyoutWidth')})`);
     assert.equal(await js("document.getElementById('developer-inspector-component').value"),'flyout','Closing the Flyout cleared its observation selection');
     await clickInspector('preview');
     await ready("document.getElementById('developer-inspector-highlight').hidden");
-    assert.deepEqual(await js(visualObservation),arrayBeforeObservation,'Changing observation mode or Sidebar visibility changed visual state');
-    await size(1200,800,"document.getElementById('kept-view').dataset.sidebarMode==='docked'");
-    await verifyViewportAndContent('#array-content');
+    assert.deepEqual(await js(visualObservation),listBeforeObservation,'Changing observation mode or Sidebar visibility changed visual state');
+    await size(1200,800,"document.getElementById('list-view').dataset.sidebarMode==='docked'");
+    await verifyViewportAndContent('#list-content');
     await ready(`${measurement('sidebarEffectiveWidth')}==='560 px'`);
     await check(()=>{
       const measure=document.querySelector('[data-visual-measurement="sidebarEffectiveWidth"]');
       if(measure.textContent!=='560 px')throw Error('Widening the window lost the working preferred width');
       document.getElementById('developer-inspector-revert').click();
     });
-    await size(600,480,"document.getElementById('kept-view').dataset.sidebarMode==='overlay'");
+    await size(600,480,"document.getElementById('list-view').dataset.sidebarMode==='overlay'");
     await check(async navigate=>{
       await navigate('journals');
     });
@@ -1514,24 +1617,24 @@ app.whenReady().then(async()=>{
       document.querySelector('#run-configuration-sidebar [data-sidebar-close]').click();$('s-run-overview-open').click();
 
       await navigate('workspace');
-      window.allfoldUIPreferences.setArchiveDisabled(false);$('array-index-toggle').click();$('array-index').scrollTop=200;$('workspace-archive').click();
-      if($('selected-view').dataset.workspaceLayout!=='archive' || !$('kept-view').hidden)throw Error('Archive restoration failed');
+      window.allfoldUIPreferences.setArrayDisabled(false);$('list-index-toggle').click();$('list-index').scrollTop=200;$('workspace-array').click();
+      if($('selected-view').dataset.workspaceLayout!=='array' || !$('list-view').hidden)throw Error('Array restoration failed');
     });
-    await capture('inspector-archive');
+    await capture('inspector-array');
     await ready("window.allfoldAutosave.status==='Saved'");
-    const archiveBeforeObservation=await js(visualObservation);
-    await size(1200,800,"document.getElementById('selected-view').dataset.workspaceLayout==='archive'");
+    const arrayBeforeObservation=await js(visualObservation);
+    await size(1200,800,"document.getElementById('selected-view').dataset.workspaceLayout==='array'");
     await verifyViewportAndContent('#selected-view > .collection');
-    await ready(`${measurement('stage')}===${viewSize('#selected-view')} && ${measurement('canvas')}===${viewSize('#archive')}`);
-    await size(600,480,"document.getElementById('selected-view').dataset.workspaceLayout==='archive'");
+    await ready(`${measurement('stage')}===${viewSize('#selected-view')} && ${measurement('canvas')}===${viewSize('#array')}`);
+    await size(600,480,"document.getElementById('selected-view').dataset.workspaceLayout==='array'");
     await verifyViewportAndContent('#selected-view > .collection');
-    await ready(`${measurement('stage')}===${viewSize('#selected-view')} && ${measurement('canvas')}===${viewSize('#archive')}`);
-    assert.equal(await js(visualValue('archive.height')),'Auto');
-    assert.deepEqual(await js(visualObservation),archiveBeforeObservation,'Responsive Archive measurement changed Auto or visual state');
-    const beforeArchiveTuning=apiMutations.length;
-    const archiveWorkspaceReads=apiRequests.filter(route=>route==='/api/ui-next/workspace').length;
-    const archiveHeight="Math.round(document.getElementById('selected-view').getBoundingClientRect().height)";
-    const autoHeight=await js(archiveHeight);
+    await ready(`${measurement('stage')}===${viewSize('#selected-view')} && ${measurement('canvas')}===${viewSize('#array')}`);
+    assert.equal(await js(visualValue('array.height')),'Auto');
+    assert.deepEqual(await js(visualObservation),arrayBeforeObservation,'Responsive Array measurement changed Auto or visual state');
+    const beforeArrayTuning=apiMutations.length;
+    const arrayWorkspaceReads=apiRequests.filter(route=>route==='/api/ui/workspace').length;
+    const arrayHeight="Math.round(document.getElementById('selected-view').getBoundingClientRect().height)";
+    const autoHeight=await js(arrayHeight);
     await clickInspector('edit');
     await selectComponent('stage');
     await highlightMatches('#selected-view');
@@ -1540,26 +1643,26 @@ app.whenReady().then(async()=>{
       let finalHeight;
       await realDrag(cdp,'#debug-bottom',async (move,start)=>{
         const from=Math.round(start.y-stageTop);
-        await move(0,-18);await ready(`${archiveHeight}===${from-18}`);
+        await move(0,-18);await ready(`${arrayHeight}===${from-18}`);
         finalHeight=from-36;
-        await move(0,-36);await ready(`${archiveHeight}===${finalHeight}`);
+        await move(0,-36);await ready(`${arrayHeight}===${finalHeight}`);
       });
       await clickInspector('undo');
-      assert.equal(await js(visualValue('archive.height')),'Auto','One Undo did not clear the entire Archive divider drag');
-      assert.equal(await js(archiveHeight),autoHeight);
+      assert.equal(await js(visualValue('array.height')),'Auto','One Undo did not clear the entire Array divider drag');
+      assert.equal(await js(arrayHeight),autoHeight);
       await clickInspector('redo');
-      assert.equal(await js(archiveHeight),finalHeight,'Redo did not restore the dragged Archive height');
+      assert.equal(await js(arrayHeight),finalHeight,'Redo did not restore the dragged Array height');
       await ready(`${measurement('stage')}===${viewSize('#selected-view')}`);
       await highlightMatches('#selected-view');
       await clickInspector('undo');
-      const capacityId='archive.shelfCapacity';
+      const capacityId='array.shelfCapacity';
       const currentShelf="document.getElementById('group-number').textContent";
       const before=await js(currentShelf);
       await js(`document.querySelector(${JSON.stringify(visualInput(capacityId))}).scrollIntoView({block:'nearest'})`);
       await inspectorNumber(cdp,capacityId,'1');
-      assert.equal(await js(currentShelf),before,'Archive reallocated its shelves during a continuous edit');
+      assert.equal(await js(currentShelf),before,'Array reallocated its shelves during a continuous edit');
       await js(`document.querySelector(${JSON.stringify(visualInput(capacityId))}).blur()`);
-      assert.notEqual(await js(currentShelf),before,'Archive did not reallocate its shelves when the edit finished');
+      assert.notEqual(await js(currentShelf),before,'Array did not reallocate its shelves when the edit finished');
       await clickInspector('undo');
       assert.equal(await js(currentShelf),before,'Undo did not restore the prior shelf allocation');
     });
@@ -1567,69 +1670,69 @@ app.whenReady().then(async()=>{
     await highlightMatches('.selection-count');
     await clickInspector('preview');
     await ready("document.getElementById('developer-inspector-highlight').hidden");
-    const savedArchiveHeight=await check(async (_navigate,drag)=>{
+    const savedArrayHeight=await check(async (_navigate,drag)=>{
       const $=id=>document.getElementById(id),frame=()=>new Promise(requestAnimationFrame);
       const stage=$('selected-view'),handle=$('debug-bottom');
-      const height=document.querySelector('[data-visual-value="archive.height"]');
-      const position=document.querySelector('[data-visual-value="archive.positions.count"]');
+      const height=document.querySelector('[data-visual-value="array.height"]');
+      const position=document.querySelector('[data-visual-value="array.positions.count"]');
       const current=()=>Math.round(stage.getBoundingClientRect().height);
       const shiftHeight=()=>handle.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowUp',shiftKey:true,bubbles:true,cancelable:true}));
       const journal=document.querySelector('.file-panel').dataset.journal;
       const autoHeight=current();
-      if(height.textContent!=='Auto' || handle.getClientRects().length || document.querySelector('[data-visual-group="workbench"]').getClientRects().length)throw Error('Archive Preview exposed a handle or unrelated group');
-      if(document.querySelector('[data-visual-measurement="sidebarEffectiveWidth"]').getClientRects().length)throw Error('Inspector kept a stale Workbench Sidebar measurement in Archive');
+      if(height.textContent!=='Auto' || handle.getClientRects().length || document.querySelector('[data-visual-group="workbench"]').getClientRects().length)throw Error('Array Preview exposed a handle or unrelated group');
+      if(document.querySelector('[data-visual-measurement="sidebarEffectiveWidth"]').getClientRects().length)throw Error('Inspector kept a stale Workbench Sidebar measurement in Array');
       $('developer-inspector-edit').click();await frame();
-      if(!handle.getClientRects().length)throw Error('Edit Layout did not reveal the Archive resize handle');
+      if(!handle.getClientRects().length)throw Error('Edit Layout did not reveal the Array resize handle');
       shiftHeight();await frame();
       const adjusted=current();
-      if(adjusted!==autoHeight-40 || parseFloat(height.textContent)!==adjusted || !$('developer-inspector-status').textContent.includes('Unsaved'))throw Error('Archive keyboard sizing did not update both layout and Inspector');
-      const widget=document.querySelector('.archive-widget-handle[data-widget="count"]'),point=widget.getBoundingClientRect();
+      if(adjusted!==autoHeight-40 || parseFloat(height.textContent)!==adjusted || !$('developer-inspector-status').textContent.includes('Unsaved'))throw Error('Array keyboard sizing did not update both layout and Inspector');
+      const widget=document.querySelector('.array-widget-handle[data-widget="count"]'),point=widget.getBoundingClientRect();
       drag(widget,{x:point.x+5,y:point.y+5},{x:point.x+25,y:point.y-15});await frame();
       const positionText=position.textContent,moved=widget.getBoundingClientRect();
-      if(positionText==='Auto' || positionText==='' || (moved.x===point.x && moved.y===point.y))throw Error('Archive pointer change did not update both Inspector and layout');
+      if(positionText==='Auto' || positionText==='' || (moved.x===point.x && moved.y===point.y))throw Error('Array pointer change did not update both Inspector and layout');
       $('developer-inspector-save').click();
-      if($('developer-inspector-status').textContent!=='Saved')throw Error('Archive visual Save did not report persistence');
+      if($('developer-inspector-status').textContent!=='Saved')throw Error('Array visual Save did not report persistence');
       $('developer-inspector-defaults').click();await frame();
-      if(current()!==autoHeight || height.textContent!=='Auto' || position.textContent!=='Auto')throw Error('Archive Defaults did not restore auto dimensions and positions');
+      if(current()!==autoHeight || height.textContent!=='Auto' || position.textContent!=='Auto')throw Error('Array Defaults did not restore auto dimensions and positions');
       $('developer-inspector-revert').click();await frame();
       const restored=widget.getBoundingClientRect();
-      if(current()!==adjusted || position.textContent!==positionText || restored.x!==moved.x || restored.y!==moved.y)throw Error('Archive Revert did not restore the saved geometry');
+      if(current()!==adjusted || position.textContent!==positionText || restored.x!==moved.x || restored.y!==moved.y)throw Error('Array Revert did not restore the saved geometry');
       $('s-developer-mode').click();await frame();
-      if(current()!==autoHeight || handle.getClientRects().length)throw Error('Developer Mode off still affected Archive geometry or handles');
+      if(current()!==autoHeight || handle.getClientRects().length)throw Error('Developer Mode off still affected Array geometry or handles');
       $('s-developer-mode').click();await frame();
-      if(current()!==adjusted || document.querySelector('.file-panel').dataset.journal!==journal)throw Error('Resuming Archive tuning lost height or selected Journal');
+      if(current()!==adjusted || document.querySelector('.file-panel').dataset.journal!==journal)throw Error('Resuming Array tuning lost height or selected Journal');
       if($('developer-inspector').hidden)$('developer-inspector-open').click();
       if(!handle.getClientRects().length)$('developer-inspector-edit').click();
       const revert=$('developer-inspector-revert'),defaults=$('developer-inspector-defaults');
       let guarded=false;
       const guard=()=>{guarded||=revert.disabled && defaults.disabled && ['undo','redo','import'].every(action=>$(`developer-inspector-${action}`).disabled);};
-      window.addEventListener('archive-editability-change',guard);
+      window.addEventListener('array-editability-change',guard);
       $('open-journal-more').click();await frame();
-      window.removeEventListener('archive-editability-change',guard);
-      if(!guarded || revert.disabled || defaults.disabled || $('journal-view').inert)throw Error('Archive transition did not guard and restore bulk editing');
+      window.removeEventListener('array-editability-change',guard);
+      if(!guarded || revert.disabled || defaults.disabled || $('journal-view').inert)throw Error('Array transition did not guard and restore bulk editing');
       const replay=$('developer-inspector-replay');
       if(!matchMedia('(prefers-reduced-motion: reduce)').matches || !replay.disabled ||
         !$('developer-inspector-replay-status').textContent.toLowerCase().includes('reduced motion'))
-        throw Error('Reduced-motion Inspector offered a continuous replay or hid its reason');
+        throw Error('Reduced-motion replay status: '+$('developer-inspector-replay-status').textContent+'; disabled='+replay.disabled);
       replay.click();
       if(stage.classList.contains('inspection-replaying') || $('journal-view').inert)throw Error('Reduced-motion replay changed the stable Inspection');
       const reader=$('paper-detail'),paperId=reader.dataset.paperId,parent=reader.parentElement;
       reader.scrollTop=100;const readingPosition=reader.scrollTop;
       $('debug-split').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',shiftKey:true,bubbles:true,cancelable:true}));await frame();
-      if(!readingPosition || !paperId || $('paper-detail')!==reader || reader.parentElement!==parent || reader.scrollTop!==readingPosition || reader.dataset.paperId!==paperId)throw Error('Archive resize displaced the Reader or changed its Paper');
+      if(!readingPosition || !paperId || $('paper-detail')!==reader || reader.parentElement!==parent || reader.scrollTop!==readingPosition || reader.dataset.paperId!==paperId)throw Error('Array resize displaced the Reader or changed its Paper');
       revert.click();$('back').click();await frame();
       shiftHeight();await frame();
-      if(current()!==adjusted-40)throw Error('Archive working height did not change after the saved baseline');
-      $('workspace-array').click();
-      if($('selected-view').getBoundingClientRect().height!==$('allfold-pane').getBoundingClientRect().height)throw Error('Archive height leaked into ARRAY');
+      if(current()!==adjusted-40)throw Error('Array working height did not change after the saved baseline');
+      $('workspace-list').click();
+      if($('selected-view').getBoundingClientRect().height!==$('allfold-pane').getBoundingClientRect().height)throw Error('Array height leaked into LIST');
       const sidebar=document.querySelector('[data-visual-value="workbench.sidebarPreferredWidth"]');
-      if(sidebar.value!=='440')throw Error('Archive Save/Revert lost an off-view Workbench override');
-      $('array-index-toggle').click();if($('array-index').scrollTop!==200)throw Error('Index scroll lost through Archive entry');
-      document.querySelector('#array-flyout [data-flyout-close]').click();
+      if(sidebar.value!=='440')throw Error('Array Save/Revert lost an off-view Workbench override');
+      $('list-index-toggle').click();if($('list-index').scrollTop!==200)throw Error('Index scroll lost through Array entry');
+      document.querySelector('#list-flyout [data-flyout-close]').click();
       return adjusted;
     });
-    if(apiMutations.length!==beforeArchiveTuning)throw Error('Archive visual actions sent a business write: '+apiMutations.slice(beforeArchiveTuning).join(', '));
-    if(apiRequests.filter(route=>route==='/api/ui-next/workspace').length!==archiveWorkspaceReads)throw Error('Archive visual actions reread business Workspace data');
+    if(apiMutations.length!==beforeArrayTuning)throw Error('Array visual actions sent a business write: '+apiMutations.slice(beforeArrayTuning).join(', '));
+    if(apiRequests.filter(route=>route==='/api/ui/workspace').length!==arrayWorkspaceReads)throw Error('Array visual actions reread business Workspace data');
     await verifyVisualExchange();
     await navigate('run');
     await js("document.getElementById('s-run-overview-open').click()");
@@ -1714,7 +1817,7 @@ app.whenReady().then(async()=>{
     await capture('run-results-unsupported');
     await navigate('settings');
     await capture('settings-small');
-    await ready("window.inboxRun.available()");
+    await ready("window.workspaceRun.available()");
     const pendingLibrarySnapshot=new Promise(resolve=>{holdWorkspaceResponse=resolve;});
     await js("void window.uiWorkspace.refresh()");
     const releaseLibrarySnapshot=await pendingLibrarySnapshot;
@@ -1770,7 +1873,7 @@ $('s-run-overview-open').click();
       const journalId=document.querySelector('#s-journals [data-current=true]').dataset.journal;
       const settle=async()=>assert(await window.allfoldAutosave.flush(),'Journal autosave failed');
       const verify=async field=>{
-        const state=await window.uiNext.request('/api/ui-next/settings');
+        const state=await window.allfoldUI.request('/api/ui/settings');
         return state.values.journals.find(journal=>(journal.issn || journal.eissn)===journalId)[field];
       };
       const service=$('s-journal-service');service.value='svc_fixture';service.dispatchEvent(new Event('change',{bubbles:true}));await settle();
@@ -1784,7 +1887,7 @@ $('s-run-overview-open').click();
       for(const value of ['https://example.test/first','https://example.test/second']){
         url.value=value;url.dispatchEvent(new Event('input',{bubbles:true}));await settle();
         assert(document.querySelector('[data-service-field=url]')===url,'ordinary save remounted the Service editor');
-        assert((await window.uiNext.request('/api/ui-next/settings')).values.access_services[0].access_url===value,'repeated Service URL edit did not persist');
+        assert((await window.allfoldUI.request('/api/ui/settings')).values.access_services[0].access_url===value,'repeated Service URL edit did not persist');
       }
       $('s-new-entity').click();
     });
@@ -1816,7 +1919,7 @@ $('s-run-overview-open').click();
     const openService="Array.from(document.querySelectorAll('#s-journal-detail button')).find(button=>button.textContent==='Discover / choose Service').click()";
     const discover="Array.from(document.querySelectorAll('#s-dialog-actions button')).find(button=>button.textContent==='Discover GOKB').click()";
     const saveService="document.querySelector('#s-dialog-actions .s-primary').click()";
-    const queryCount=()=>apiRequests.filter(route=>route===`/api/ui-next/settings/journals/${chosenJournal}/resolve`).length;
+    const queryCount=()=>apiRequests.filter(route=>route===`/api/ui/settings/journals/${chosenJournal}/resolve`).length;
     await js(openService);
     await ready("document.getElementById('s-dialog').open && !!document.getElementById('s-resource-catalog')");
     await js(discover);
@@ -1865,12 +1968,12 @@ $('s-run-overview-open').click();
     });
     rejectAutosave=false;
     await check(async()=>{if(!await window.allfoldAutosave.flush())throw Error('recovered draft did not save');});
-    await ready("window.uiWorkspace?.ready() && !document.getElementById('array-candidates').disabled");
+    await ready("window.uiWorkspace?.ready() && !document.getElementById('list-candidates').disabled");
     await navigate('workspace');
-    await js("document.getElementById('workspace-array').click(),document.querySelector('#kept-view [data-sidebar-view]').click()");
+    await js("document.getElementById('workspace-list').click(),document.querySelector('#list-view [data-sidebar-view]').click()");
     await js(`(()=>{
       const $=id=>document.getElementById(id),panel=$('developer-inspector');
-      if(!window.visualDebug.enabled || window.visualDebug.values('archive').height!==${savedArchiveHeight})throw Error('Reload restored an unsaved Archive height or lost Developer Mode');
+      if(!window.visualDebug.enabled || window.visualDebug.values('array').height!==${savedArrayHeight})throw Error('Reload restored an unsaved Array height or lost Developer Mode');
       if(panel.hidden)$('developer-inspector-open').click();
       if(document.querySelector('[data-visual-value="workbench.sidebarPreferredWidth"]').value!=='440' || $('developer-inspector-status').textContent!=='Saved')throw Error('Reload lost the saved visual snapshot');
       if(!$('developer-inspector-undo').disabled || !$('developer-inspector-redo').disabled)throw Error('Reload retained history from the previous session');
@@ -1885,7 +1988,7 @@ $('s-run-overview-open').click();
     await js("document.getElementById('history-dialog').close()");
     await ready("!document.getElementById('developer-inspector').hidden");
     // Browser is a separate full view; this fixture has no native page Session.
-    await verifyViewportAndContent('#array-content');
+    await verifyViewportAndContent('#list-content');
     await js(`window.beforeBrowserMeasurements=[${measurement('content')},${measurement('sidebarMode')},${measurement('sidebarEffectiveWidth')}]`);
     await js("window.allfoldWorkbench.show()");
     await ready(inspectorSuspended);
@@ -1893,12 +1996,12 @@ $('s-run-overview-open').click();
       const $=id=>document.getElementById(id),bounds=$('browser-body').getBoundingClientRect();
       if(document.body.dataset.workbench!=='browser' || !$('allfold-pane').inert || bounds.width<240 || bounds.height<120)throw Error('600x480 Browser body is not operable');
       window.allfoldWorkbench.hide();
-      if($('allfold-pane').inert || $('kept-view').dataset.sidebarMode!=='overlay')throw Error('Browser return lost Array presentation '+JSON.stringify({inert:$('allfold-pane').inert,mode:$('kept-view').dataset.sidebarMode,layout:$('selected-view').dataset.workspaceLayout,sidebar:$('array-sidebar').hidden}));
+      if($('allfold-pane').inert || $('list-view').dataset.sidebarMode!=='overlay')throw Error('Browser return lost LIST presentation '+JSON.stringify({inert:$('allfold-pane').inert,mode:$('list-view').dataset.sidebarMode,layout:$('selected-view').dataset.workspaceLayout,sidebar:$('list-sidebar').hidden}));
     });
     await ready("!document.getElementById('developer-inspector').hidden");
     await ready(`[${measurement('content')},${measurement('sidebarMode')},${measurement('sidebarEffectiveWidth')}].every((value,index)=>value===beforeBrowserMeasurements[index])`);
     await navigate('workspace');
-    await js("window.workspaceArray.openPaper('paper-1')");
+    await js("window.workspaceList.openPaper('paper-1')");
     await ready("document.getElementById('paper-detail').dataset.paperId==='paper-1'");
     await check(()=>{
       const dates=[...document.querySelectorAll('#paper-dates dd')].map(node=>node.textContent).join('|');
@@ -1909,18 +2012,18 @@ $('s-run-overview-open').click();
     const pendingReject=new Promise(resolve=>{holdPaperActionResponse=resolve;});
     await js("document.getElementById('reject-paper').click()");
     const releaseReject=await pendingReject;
-    await js("uiNext.request('/api/papers/paper-1/fields')");
+    await js("allfoldUI.request('/api/papers/paper-1/fields')");
     releaseReject();
-    await ready("!window.inboxKept.candidateJournals().some(journal=>window.inboxKept.ids('candidates',journal.key).includes('paper-1')) && window.inboxKept.ids('trash').includes('paper-1')");
-    await js("document.getElementById('array-trash').click()");
+    await ready("!window.workspaceReader.candidateJournals().some(journal=>window.workspaceReader.ids('candidates',journal.key).includes('paper-1')) && window.workspaceReader.ids('trash').includes('paper-1')");
+    await js("document.getElementById('list-trash').click()");
     await ready("document.getElementById('paper-detail').dataset.paperId==='paper-1' && !document.getElementById('restore-paper').disabled");
     await js("document.getElementById('restore-paper').click()");
-    await ready("window.inboxKept.ids('candidates','0000-0000').includes('paper-1') && !window.inboxKept.ids('trash').includes('paper-1')");
-    await js("document.getElementById('array-candidates').click(),window.workspaceArray.openPaper('paper-0')");
+    await ready("window.workspaceReader.ids('candidates','0000-0000').includes('paper-1') && !window.workspaceReader.ids('trash').includes('paper-1')");
+    await js("document.getElementById('list-candidates').click(),window.workspaceList.openPaper('paper-0')");
     await ready("document.getElementById('paper-detail').dataset.paperId==='paper-0' && !document.getElementById('reject-paper').disabled");
     await js("document.getElementById('reject-paper').click()");
-    await ready("window.inboxKept.ids('trash').includes('paper-0')");
-    await js("document.getElementById('array-trash').click(),window.workspaceArray.openPaper('paper-0')");
+    await ready("window.workspaceReader.ids('trash').includes('paper-0')");
+    await js("document.getElementById('list-trash').click(),window.workspaceList.openPaper('paper-0')");
     await ready("!document.getElementById('clear-paper-metadata').disabled");
     await js("document.getElementById('clear-paper-metadata').click()");
     await ready("document.getElementById('view-paper-title').textContent==='openalex: W123' && document.getElementById('paper-dev-tools').hidden");
@@ -1928,34 +2031,34 @@ $('s-run-overview-open').click();
       if(document.getElementById('paper-date-evidence').children.length || [...document.querySelectorAll('#paper-dates dd')].some(node=>node.textContent!=='—'))throw Error('Cleared metadata reappeared');
     });
     for(const id of ['paper-8','paper-9']){
-      await js(`document.getElementById('array-candidates').click(),window.workspaceArray.openPaper('${id}')`);
+      await js(`document.getElementById('list-candidates').click(),window.workspaceList.openPaper('${id}')`);
       await ready(`document.getElementById('paper-detail').dataset.paperId==='${id}' && !document.getElementById('reject-paper').disabled`);
       await js("document.getElementById('reject-paper').click()");
-      await ready(`window.inboxKept.ids('trash').includes('${id}')`);
+      await ready(`window.workspaceReader.ids('trash').includes('${id}')`);
     }
     await check(()=>{
-      if(window.inboxKept.candidateJournals().some(journal=>journal.key==='0004-0000'))throw Error('Last Candidate Journal remained visible');
+      if(window.workspaceReader.candidateJournals().some(journal=>journal.key==='0004-0000'))throw Error('Last Candidate Journal remained visible');
     });
     await js("window.uiWorkspace.refresh()");
-    await js("document.getElementById('array-trash').click(),window.workspaceArray.openPaper('paper-9')");
+    await js("document.getElementById('list-trash').click(),window.workspaceList.openPaper('paper-9')");
     await ready("document.getElementById('paper-detail').dataset.paperId==='paper-9' && !document.getElementById('restore-paper').disabled");
     await js("document.getElementById('restore-paper').click()");
-    await ready("window.inboxKept.ids('candidates','0004-0000').includes('paper-9')");
+    await ready("window.workspaceReader.ids('candidates','0004-0000').includes('paper-9')");
     await check(()=>{
-      const journal=window.inboxKept.entry('paper-9').journal;
+      const journal=window.workspaceReader.entry('paper-9').journal;
       if(journal.key!=='0004-0000' || journal.group!=='Group 0' || journal.logicalGroupName!=='Group 0')throw Error('Restore lost the saved Journal/Group projection');
-      document.getElementById('array-candidates').click();window.workspaceArray.openPaper('paper-9');
-      if(document.getElementById('array-journal-subject').textContent!=='Group 0')throw Error('ARRAY restored the wrong group label');
+      document.getElementById('list-candidates').click();window.workspaceList.openPaper('paper-9');
+      if(document.getElementById('list-journal-subject').textContent!=='Group 0')throw Error('LIST restored the wrong group label');
     });
     await ready("!document.getElementById('reject-paper').disabled");
     await js("document.getElementById('reject-paper').click()");
-    await ready("window.inboxKept.ids('trash').includes('paper-9')");
-    await js("document.getElementById('array-trash').click(),window.workspaceArray.openPaper('paper-9')");
+    await ready("window.workspaceReader.ids('trash').includes('paper-9')");
+    await js("document.getElementById('list-trash').click(),window.workspaceList.openPaper('paper-9')");
     await ready("!document.getElementById('clear-paper-metadata').disabled");
     await js("document.getElementById('clear-paper-metadata').click()");
-    await ready("window.inboxKept.ids('trash').includes('paper-9') && window.inboxKept.entry('paper-9').paper.metadata_present===false");
+    await ready("window.workspaceReader.ids('trash').includes('paper-9') && window.workspaceReader.entry('paper-9').paper.metadata_present===false");
     await check(()=>{
-      const journal=window.inboxKept.entry('paper-9').journal;
+      const journal=window.workspaceReader.entry('paper-9').journal;
       if(journal.source_type!=='unmapped' || journal.issn!==null || journal.group!==null)throw Error('Cleared Paper retained its former Journal grouping');
     });
     if(apiRequests.some(route=>route.includes('/preprint-lookup/')))throw Error('Reader lifecycle called a retired query API');

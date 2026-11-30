@@ -1,11 +1,10 @@
 import {RunVisual} from './run-visual.js';
 import {resultHeadline,resultMessages} from './run-results.js';
 const $=id=>document.getElementById(id),dialog=$('run-view');
-const reduced=matchMedia('(prefers-reduced-motion: reduce)');
 const animationPreferenceKey='allfold.run-animation-disabled';
 let animationDisabled=false;
 try {animationDisabled=localStorage.getItem(animationPreferenceKey)==='true';} catch {}
-const reduceRunMotion=()=>animationDisabled || reduced.matches;
+const reduceRunMotion=()=>animationDisabled || window.allfoldAppearance.current.reducedMotion;
 const transition=new SurfaceTransition($('run-wash'),undefined,600,600);
 let active=null,pending=false,starting=false,opening=false,clock=null;
 let observedTask=null,settledTask=null,acknowledgedTask=null,startAttempt=null,context=0;
@@ -17,8 +16,8 @@ dialog.querySelector('.run-status-area').append(taskPageButton);
 taskPageButton.addEventListener('click',async()=>{
   if(!active)return;
   try {
-    if(!await window.allfoldWorkbench?.showTaskPage({workflowId:active.taskID}))uiNext.notice('当前任务尚无可查看的页面。');
-  }catch(error){uiNext.notice(error.message);}
+    if(!await window.allfoldWorkbench?.showTaskPage({workflowId:active.taskID}))allfoldUI.notice('当前任务尚无可查看的页面。');
+  }catch(error){allfoldUI.notice(error.message);}
 });
 function present(run) {
   if(run.inline){
@@ -48,7 +47,7 @@ function setAnimationDisabled(disabled) {
   if(reduceRunMotion())stopRunAnimation();
   localStorage.setItem(animationPreferenceKey,String(disabled));
 }
-const runEndpoint='/api/ui-next/run',business=window.businessState;
+const runEndpoint='/api/ui/run',business=window.businessState;
 let connected=business.connected(),readError='';
 function disableRunStart(disabled) {
   if(disabled){
@@ -106,7 +105,7 @@ async function finish(run,data) {
   run.summary=data?resultHeadline(data.current_result):'当前 Run 已变化';
   showState(run,data || run.state);
   const details=data?resultMessages(data.current_result):[];
-  try {await window.inboxRun.prepare();if(active===run)pending=false;}
+  try {await window.workspaceRun.prepare();if(active===run)pending=false;}
   catch(error){if(active===run){pending=true;details.push(`Paper 更新暂未确认：${error.message}`);}}
   if(active!==run)return;
   report(`Run · ${run.summary}`,details);
@@ -157,7 +156,7 @@ async function confirmRun() {
   await business.refresh('run').catch(()=>{});
 }
 async function start(trigger=null) {
-  if(active || starting || !window.uiRunPage?.canRun() || !window.inboxRun?.available())return;
+  if(active || starting || !window.uiRunPage?.canRun() || !window.workspaceRun?.available())return;
   const attempt=startAttempt={trigger},generation=context;
   let submitted=false;
   starting=true;disableRunStart(true);
@@ -165,7 +164,7 @@ async function start(trigger=null) {
     if(window.allfoldAutosave && !await window.allfoldAutosave.flush()){report('配置尚未落盘，请检查 Pending / Failed / Conflict 状态。');return;}
     if(generation!==context || active || !window.uiRunPage?.canRun())return;
     submitted=true;
-    const receipt=await uiNext.request(runEndpoint,{enabled_providers:window.uiRunPage.selectedProviders()});
+    const receipt=await allfoldUI.request(runEndpoint,{enabled_providers:window.uiRunPage.selectedProviders()});
     if(generation===context)acknowledgedTask=receipt.snapshot?.task_id;
   }
   catch(error){
@@ -185,20 +184,20 @@ $('run-cancel').addEventListener('click',async()=>{
   if(!active || active.canceling || active.state.snapshot.cancel_requested || active.ended)return;
   const operation=active;
   operation.canceling=true;$('run-cancel').disabled=true;
-  try {await uiNext.request(runEndpoint+'/cancel',{task_id:operation.taskID});}
-  catch(error){uiNext.notice(error.message);}
+  try {await allfoldUI.request(runEndpoint+'/cancel',{task_id:operation.taskID});}
+  catch(error){allfoldUI.notice(error.message);}
   finally {
     await confirmRun();
     if(active===operation){operation.canceling=false;showState(operation,operation.state);}
   }
 });
 dialog.addEventListener('cancel',event=>event.preventDefault());
-reduced.addEventListener('change',()=>{if(reduceRunMotion())stopRunAnimation();});
+window.allfoldAppearance.subscribe(({motionChanged})=>{if(motionChanged && reduceRunMotion())stopRunAnimation();});
 async function retry() {
   if(!pending)return;
   const generation=context;
   $('s-run-retry').disabled=true;
-  try{await window.inboxRun.prepare();if(generation===context){pending=false;report('Paper 更新已确认。');}}
+  try{await window.workspaceRun.prepare();if(generation===context){pending=false;report('Paper 更新已确认。');}}
   catch(error){if(generation===context)report('Paper 更新暂未确认',[error.message]);}
   finally{$('s-run-retry').disabled=false;}
 }
@@ -213,7 +212,7 @@ business.watch('run',(data,metadata)=>{
   if(!active)return;
   active.visual?.stop();active=null;stopClock();transition.dispose();inline.hidden=true;dialog.close();disableRunStart(false);
 });
-for(const event of ['inbox-ready','workspace-navigation-state','paper-reading-state'])
+for(const event of ['workspace-ready','workspace-navigation-state','paper-reading-state'])
   window.addEventListener(event,()=>{if(!active)reconcile(business.peek('run'));});
 window.addEventListener('business-connection',event=>{connected=event.detail.connected;renderClock();});
 window.addEventListener('pagehide',()=>{stopClock();stopRunAnimation();});

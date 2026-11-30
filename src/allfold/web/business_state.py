@@ -23,8 +23,8 @@ _DOMAINS = {
     "browser-services", "credentials", "workspace-structure", "paper", "paper-availability",
 }
 _STATE_PATHS = {
-    "/api/ui-next/run", "/api/login/state", "/settings/covers/search", "/api/ui-next/settings",
-    "/api/history", "/api/ui-next/browser-services", "/api/ui-next/workspace",
+    "/api/ui/run", "/api/login/state", "/settings/covers/search", "/api/ui/settings",
+    "/api/history", "/api/ui/browser-services", "/api/ui/workspace",
 }
 _RESOURCE = re.compile(r"[a-zA-Z0-9_-]{1,96}\Z")
 _AUTH_TIMEOUT = 3
@@ -258,8 +258,8 @@ def install_business_state(app: FastAPI, changes: BusinessChanges, *, authority:
     @app.middleware("http")
     async def business_read_context(request: Request, call_next):
         path = request.url.path
-        paper_path = path == "/api/papers" or path.startswith(("/api/papers/", "/api/ui-next/papers/"))
-        workspace_request = paper_path or path == "/api/ui-next/workspace"
+        paper_path = path == "/api/papers" or path.startswith(("/api/papers/", "/api/ui/papers/"))
+        workspace_request = paper_path or path == "/api/ui/workspace"
         if paper_path or request.method == "GET" and (path in _STATE_PATHS or
                 path.startswith("/settings/covers/") and path.endswith("/detail")):
             stamp = changes.context_stamp

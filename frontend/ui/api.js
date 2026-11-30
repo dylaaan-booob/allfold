@@ -18,7 +18,7 @@ function validatePaperBatch(path,data) {
   for(const id of data.missing)if(!expected.delete(id))throw unreadableWorkspace();
   if(expected.size)throw unreadableWorkspace();
 }
-window.uiNext={
+window.allfoldUI={
   csrf_token:null,
   workspaceEpoch:0,
   libraryIdentity:undefined,
@@ -31,15 +31,12 @@ window.uiNext={
     return value?.workspace_id===this.libraryIdentity && (!capture ||
       (capture.epoch===this.workspaceEpoch && capture.generation===window.businessState?.currentGeneration?.()));
   },
-  layout() {
-    return this.layoutPromise ||= this.request(new URL('archive-layout.json', document.baseURI).href);
-  },
   async request(path,body,options={}) {
     const epoch=this.workspaceEpoch,business=window.businessState;
     const generation=business?.currentGeneration?.();
     const {businessSnapshot=false,...fetchOptions}=options;
-    const paperRequest=/^\/api\/(?:ui-next\/)?papers(?:[/?]|$)/.test(path);
-    const workspaceRequest=path==='/api/ui-next/workspace' || paperRequest;
+    const paperRequest=/^\/api\/(?:ui\/)?papers(?:[/?]|$)/.test(path);
+    const workspaceRequest=path==='/api/ui/workspace' || paperRequest;
     const paperCommand=paperRequest && body!==undefined;
     if(paperCommand)body={workspace_id:this.libraryIdentity,...body};
     const headers={...fetchOptions.headers};
@@ -87,7 +84,7 @@ window.uiNext={
     return data;
   },
   async workspace(options){
-    const epoch=this.workspaceEpoch,data=await this.request('/api/ui-next/workspace',undefined,options);
+    const epoch=this.workspaceEpoch,data=await this.request('/api/ui/workspace',undefined,options);
     if(epoch!==this.workspaceEpoch)throw this.staleResponse();
     if(!Object.hasOwn(data || {},'workspace_id') || (data.workspace_id!==null && typeof data.workspace_id!=='string'))
       throw unreadableWorkspace();
@@ -106,7 +103,7 @@ window.uiNext={
     }));
   },
 };
-document.getElementById('message-close').addEventListener('click',()=>uiNext.notice(''));
+document.getElementById('message-close').addEventListener('click',()=>allfoldUI.notice(''));
 document.getElementById('app-notice-popover').addEventListener('beforetoggle',event=>{
   if(event.newState!=='open')return;
   document.getElementById('app-notice-popover-summary').textContent=document.getElementById('app-notice-summary').textContent;

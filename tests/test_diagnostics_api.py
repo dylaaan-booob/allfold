@@ -29,7 +29,7 @@ def test_history_export_and_logs_reset_require_csrf_one_use_and_leave_workspace(
         exported = client.post('/api/diagnostics/export', json={'csrf_token': csrf, 'task_id': 'run_one'})
         assert exported.status_code == 200
         assert zipfile.is_zipfile(io.BytesIO(exported.content))
-        preview = client.get('/api/ui-next/settings/reset-preview?scope=logs').json()
+        preview = client.get('/api/ui/settings/reset-preview?scope=logs').json()
         assert preview['reset_plan']['scope'] == 'logs'
         data = {'csrf_token': csrf, 'reset_token': preview['reset_token']}
         assert client.post('/settings/logs-reset', data={**data, 'csrf_token': 'wrong'}).status_code == 403
@@ -50,7 +50,7 @@ def test_workspace_reset_needs_no_word_and_keeps_pre_reset_history(tmp_path):
     workspace.mkdir()
     (workspace / 'snapshot.json').write_text('old result')
     with TestClient(app, base_url='http://localhost') as client:
-        preview = client.get('/api/ui-next/settings/reset-preview?scope=workspace').json()
+        preview = client.get('/api/ui/settings/reset-preview?scope=workspace').json()
         response = client.post('/settings/workspace-reset', data={
             'csrf_token': app.state.csrf_token, 'reset_token': preview['reset_token']})
         assert response.status_code == 200, response.text
@@ -77,7 +77,7 @@ def test_partial_workspace_reset_marks_old_history_after_the_target_moves(tmp_pa
     fail_delete.avoids_symlink_attacks = True
     monkeypatch.setattr(reset.shutil, 'rmtree', fail_delete)
     with TestClient(app, base_url='http://localhost') as client:
-        preview = client.get('/api/ui-next/settings/reset-preview?scope=workspace').json()
+        preview = client.get('/api/ui/settings/reset-preview?scope=workspace').json()
         data = {'csrf_token': app.state.csrf_token, 'reset_token': preview['reset_token']}
         response = client.post('/settings/workspace-reset', data=data)
         assert response.status_code == 409, response.text
@@ -97,7 +97,7 @@ def test_logs_reset_refuses_active_work_and_disconnected_native_files(tmp_path):
     app = create_app(config, electron_bridge=OfflineBridge(), diagnostics_root=tmp_path / 'logs')
     app.state.diagnostics.begin('prepare', 'save')
     with TestClient(app, base_url='http://localhost') as client:
-        preview = client.get('/api/ui-next/settings/reset-preview?scope=logs').json()
+        preview = client.get('/api/ui/settings/reset-preview?scope=logs').json()
         owner = app.state.browser_task_lock.acquire('prepare')
         try:
             response = client.post('/settings/logs-reset', data={
@@ -110,7 +110,7 @@ def test_logs_reset_refuses_active_work_and_disconnected_native_files(tmp_path):
         native.mkdir(mode=0o700)
         record = native / 'events.0.jsonl'
         record.write_text('native writer may still be running')
-        preview = client.get('/api/ui-next/settings/reset-preview?scope=logs').json()
+        preview = client.get('/api/ui/settings/reset-preview?scope=logs').json()
         assert preview['reset_token'] is None
         assert record.read_text() == 'native writer may still be running'
 
@@ -134,7 +134,7 @@ def test_native_partial_reset_reports_failure_and_preserves_python_history(tmp_p
     app = create_app(config, electron_bridge=NativeBridge(), diagnostics_root=tmp_path / 'logs')
     app.state.diagnostics.begin('run', 'run_one')
     with TestClient(app, base_url='http://localhost') as client:
-        preview = client.get('/api/ui-next/settings/reset-preview?scope=logs').json()
+        preview = client.get('/api/ui/settings/reset-preview?scope=logs').json()
         data = {'csrf_token': app.state.csrf_token, 'reset_token': preview['reset_token']}
         response = client.post('/settings/logs-reset', data=data)
         assert response.status_code == 409
@@ -154,7 +154,7 @@ def test_workspace_confirmation_survives_wait_and_remains_single_use(tmp_path, m
     (workspace / 'data').write_text('preserved')
     app = create_app(config, electron_bridge=OfflineBridge(), diagnostics_root=tmp_path / 'logs')
     with TestClient(app, base_url='http://localhost') as client:
-        preview = client.get('/api/ui-next/settings/reset-preview').json()
+        preview = client.get('/api/ui/settings/reset-preview').json()
         clock[0] += 90 * 24 * 60 * 60
         data = {'csrf_token': app.state.csrf_token, 'reset_token': preview['reset_token']}
         response = client.post('/settings/workspace-reset', data=data)
@@ -192,11 +192,11 @@ def test_logs_reset_and_run_start_keep_the_slot_through_actual_work(tmp_path, mo
         csrf = app.state.csrf_token
 
         def reset_request():
-            preview = client.get('/api/ui-next/settings/reset-preview?scope=logs').json()
+            preview = client.get('/api/ui/settings/reset-preview?scope=logs').json()
             return client.post('/settings/logs-reset', data={
                 'csrf_token': csrf, 'reset_token': preview['reset_token']})
 
-        assert client.post('/api/ui-next/run', json={'csrf_token': csrf}).status_code == 200
+        assert client.post('/api/ui/run', json={'csrf_token': csrf}).status_code == 200
         try:
             assert run_entered.wait(2)
             refused = pool.submit(reset_request).result(3)
@@ -208,7 +208,7 @@ def test_logs_reset_and_run_start_keep_the_slot_through_actual_work(tmp_path, mo
         reset = pool.submit(reset_request)
         try:
             assert reset_entered.wait(2)
-            assert client.post('/api/ui-next/run', json={'csrf_token': csrf}).status_code == 409
+            assert client.post('/api/ui/run', json={'csrf_token': csrf}).status_code == 409
             assert not reset.done()
         finally:
             reset_release.set()

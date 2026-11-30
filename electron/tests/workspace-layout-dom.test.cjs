@@ -4,7 +4,7 @@ const runFixture=require('./fixture-process.cjs');
 const run=(t,executable,args,options={})=>runFixture(t,executable,args,{
   timeout:55000,maxBuffer:1024*1024,env:{...process.env,ELECTRON_RUN_AS_NODE:''},...options,
 }).catch(error=>{throw Error(`${error.message}\n${error.stdout || ''}\n${error.stderr || ''}`);});
-test('rendered ARRAY / Journals and extracted/provider abstracts retain text, selection and reading position',{timeout:90000},async t=>{
+test('rendered LIST / Journals and extracted/provider abstracts retain text, selection and reading position',{timeout:90000},async t=>{
   const temp=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'allfold-reader-chain-')));
   t.after(()=>fs.rmSync(temp,{recursive:true,force:true}));
   const native=path.join(temp,'native.json'),workspace=path.join(temp,'workspace.json');

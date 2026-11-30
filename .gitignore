@@ -58,4 +58,4 @@ coverage.xml
 *.openalex-secrets.json
 
 # UI delivery files are rebuilt from frontend/ui
-/src/allfold/web/static/ui_next/
+/src/allfold/web/static/ui/

@@ -42,6 +42,19 @@ def test_local_hosts_are_accepted(tmp_path: Path, host: str) -> None:
     assert response.status_code == 200
 
 
+def test_ui_entry_and_unversioned_assets(tmp_path):
+    app = create_app(tmp_path / "missing.yaml", electron_bridge=OfflineBridge())
+    with TestClient(app, base_url="http://localhost") as client:
+        page = client.get("/")
+        assert page.status_code == 200 and '<base href="/static/ui/">' in page.text
+        assert page.headers["cache-control"] == "no-store"
+        for asset in ("appearance.js", "workspace-list-app.js", "workspace-list.css"):
+            response = client.get(f"/static/ui/{asset}")
+            assert response.status_code == 200
+            assert response.headers["cache-control"] == "no-cache"
+        assert client.get("/ui-next", follow_redirects=False).status_code == 404
+
+
 def test_external_host_is_rejected(tmp_path: Path) -> None:
     app = create_app(tmp_path / "missing.yaml", electron_bridge=OfflineBridge())
 

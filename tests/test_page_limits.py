@@ -42,22 +42,22 @@ def test_page_limit_autosave_preserves_services_and_publishes_one_effective_pair
     config.write_text(config.read_text() + '\nworkflow:\n  prepare_service_concurrency: 3\n')
     bridge = LimitsBridge()
     with TestClient(create_app(config, electron_bridge=bridge), base_url='http://localhost') as client:
-        opened = client.get('/api/ui-next/settings').json()
-        saved = client.post('/api/ui-next/settings/autosave', json=patch_body(
+        opened = client.get('/api/ui/settings').json()
+        saved = client.post('/api/ui/settings/autosave', json=patch_body(
             opened, managed_page_global_limit='4', managed_page_service_limit='3')).json()
         assert saved['saved']
         assert saved['values']['access_services'] == opened['values']['access_services']
         assert saved['values']['access_services'][0]['id'] == service.id
         assert bridge.published == [{'global_limit': 4, 'service_limit': 3}]
-        unchanged = client.post('/api/ui-next/settings/autosave', json=patch_body(
+        unchanged = client.post('/api/ui/settings/autosave', json=patch_body(
             saved, managed_page_global_limit='4', managed_page_service_limit='3')).json()
         assert unchanged['saved']
         assert 'prepare_service_concurrency' not in config.read_text()
         assert bridge.published == [{'global_limit': 4, 'service_limit': 3}]
-        refused = client.post('/api/ui-next/settings/autosave', json=patch_body(
+        refused = client.post('/api/ui/settings/autosave', json=patch_body(
             unchanged, managed_page_global_limit='3')).json()
         assert refused['outcome'] == 'INVALID_DRAFT'
         assert bridge.published == [{'global_limit': 4, 'service_limit': 3}]
-        actual = client.get('/api/ui-next/settings').json()
+        actual = client.get('/api/ui/settings').json()
         assert actual['values']['managed_page_global_limit'] == '4'
         assert actual['values']['managed_page_service_limit'] == '3'

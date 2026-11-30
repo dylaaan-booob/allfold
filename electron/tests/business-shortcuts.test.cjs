@@ -11,9 +11,9 @@ for(const status of ['candidates','downloaded','trash'])test(`Browser controls l
     paper:{id:'paper-'+number,title:'Paper '+number,status:status==='candidates'?'candidate':status},
     journal:{key:'journal-'+number,name:'Journal '+number},
   }));
-  const f=await taskUI('kept.js',{page:'workspace',papers,request:async url=>url.includes('/queue')?{services:[]}:idle});
-  if(status!=='candidates')await f.get('array-'+status).emit('click');
-  const selected=()=>f.get('array-index').children.find(row=>row.getAttribute('aria-current')==='true')?.dataset.indexId;
+  const f=await taskUI('workspace-list.js',{page:'workspace',papers,request:async url=>url.includes('/queue')?{services:[]}:idle});
+  if(status!=='candidates')await f.get('list-'+status).emit('click');
+  const selected=()=>f.get('list-index').children.find(row=>row.getAttribute('aria-current')==='true')?.dataset.indexId;
   const first=status==='candidates'?'journal-1':'paper-1',second=status==='candidates'?'journal-2':'paper-2';
   assert.equal(selected(),first);
 
@@ -26,7 +26,7 @@ for(const status of ['candidates','downloaded','trash'])test(`Browser controls l
   }
 
   f.get('allfold-pane').inert=false;
-  const event=keydown(f.document,f.get('array-index'),'ArrowDown');
+  const event=keydown(f.document,f.get('list-index'),'ArrowDown');
   assert.equal(selected(),second);
   assert.equal(event.defaultPrevented,true);
 });

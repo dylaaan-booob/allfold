@@ -458,15 +458,15 @@ def test_http_run_hands_off_real_branches_and_next_run_cancel_preserves_them(tmp
     try:
         with TestClient(app,base_url='http://localhost') as client, ExitStack() as exits:
             exits.callback(release_blocked)
-            csrf=client.get('/api/ui-next/settings').json()['csrf_token']
-            assert client.post('/api/ui-next/run',json={'csrf_token':csrf}).status_code == 200
+            csrf=client.get('/api/ui/settings').json()['csrf_token']
+            assert client.post('/api/ui/run',json={'csrf_token':csrf}).status_code == 200
             assert bridge.entered.wait(3) and api_started.wait(3)
             app.state.run_coordinator.join()
-            first=client.get('/api/ui-next/run').json()
+            first=client.get('/api/ui/run').json()
             assert first['snapshot']['status'] == 'FINISHED'
             assert first['current_result']['created_papers'] == 1
             assert any(provider == 'pubmed' for provider,_ in closed)
-            projection=client.get('/api/ui-next/workspace').json()
+            projection=client.get('/api/ui/workspace').json()
             papers=projection['papers']
             assert len(papers) == 1
             paper=papers[0]
@@ -479,18 +479,18 @@ def test_http_run_hands_off_real_branches_and_next_run_cancel_preserves_them(tmp
             first_snapshot=read_last_run_snapshot(tmp_path/'workspace')
             if next_provider == 'wos':
                 path.write_text(path.read_text().replace('enabled_providers: [pubmed]','enabled_providers: [wos]'))
-            assert client.post('/api/ui-next/run',json={'csrf_token':csrf}).status_code == 200
+            assert client.post('/api/ui/run',json={'csrf_token':csrf}).status_code == 200
             assert second_search.wait(3)
             second_id=app.state.run_coordinator.snapshot().task_id
-            assert client.post('/api/ui-next/run',json={'csrf_token':csrf}).status_code == 409
-            assert client.post('/api/ui-next/run/cancel',json={'csrf_token':csrf,'task_id':second_id}).status_code == 200
+            assert client.post('/api/ui/run',json={'csrf_token':csrf}).status_code == 409
+            assert client.post('/api/ui/run/cancel',json={'csrf_token':csrf,'task_id':second_id}).status_code == 200
             assert bridge.cancels == ([(second_id,)] if next_provider == 'wos' else [])
             if next_provider == 'wos':
                 assert {'wos_query','wos_export'} <= set(bridge.actions)
                 bridge.export.set_result({})
             release_second.set()
             app.state.run_coordinator.join()
-            assert client.get('/api/ui-next/run').json()['snapshot']['status'] == 'FINISHED'
+            assert client.get('/api/ui/run').json()['snapshot']['status'] == 'FINISHED'
             assert read_last_run_snapshot(tmp_path/'workspace') == first_snapshot
             assert not bridge.future.done()
             release_api.set()
@@ -498,7 +498,7 @@ def test_http_run_hands_off_real_branches_and_next_run_cancel_preserves_them(tmp
                 dates=[{'value': '2026-10-04', 'precision': 'day'}]))
             finished = collection.future.result(timeout=5)
             assert finished.collection_status == 'completed'
-            late=client.get('/api/ui-next/workspace').json()['papers'][0]
+            late=client.get('/api/ui/workspace').json()['papers'][0]
             assert late['id'] == base_id and late['abstract'] == 'METHODS: Study abstract'
             assert late['collection']['status'] == 'completed'
             assert late['collection']['attempt'] == paper['collection']['attempt']

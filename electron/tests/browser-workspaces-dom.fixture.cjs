@@ -7,7 +7,7 @@ const {attachBusinessSocket}=require('./business-socket.fixture.cjs');
 const temp=fs.mkdtempSync(path.join(os.tmpdir(),'allfold-browser-workspaces-'));
 app.setPath('userData',temp);app.setPath('sessionData',temp);app.commandLine.appendSwitch('disable-background-networking');app.commandLine.appendSwitch('force-prefers-reduced-motion','reduce');
 app.on('window-all-closed',()=>{}); // Cleanup owns the explicit success/failure exit code.
-const ui=path.resolve(__dirname,'../../src/allfold/web/static/ui_next'),serviceId='svc_'+'a'.repeat(32),scope={scope_id:'a'.repeat(64),config_revision:'b'.repeat(64),user_state_revision:'c'.repeat(64)};
+const ui=path.resolve(__dirname,'../../src/allfold/web/static/ui'),serviceId='svc_'+'a'.repeat(32),scope={scope_id:'a'.repeat(64),config_revision:'b'.repeat(64),user_state_revision:'c'.repeat(64)};
 const services=[{id:serviceId,name:'Synthetic Service A',access_method:'carsi',access_url:''}];
 const journals=[{name:'Synthetic Journal',issn:'0000-0001',group:'Synthetic Group',labels:'',access_service_id:serviceId}];
 const cover_search={phase:'Idle',busy:false,supported:false};
@@ -53,22 +53,22 @@ const server=http.createServer(async(req,res)=>{
           : service)};
       businessSocket.change('login','run');
     }
-    if(route==='/api/ui-next/settings/autosave'){
+    if(route==='/api/ui/settings/autosave'){
       Object.assign(settings.values,submitted.changes);
       settings.values.monitor_revision_digest='d'.repeat(64);
       businessSocket.change('settings','run');
       res.writeHead(200,{'Content-Type':'application/json'});
       res.end(JSON.stringify({...settings,saved:true,outcome:'SAVED'}));return;
     }
-    const data=route.startsWith('/api/login/')?loginState:route==='/api/ui-next/workspace'?workspace:route==='/api/ui-next/settings'?settings:
-      route==='/api/ui-next/browser-services'?{scope,services}:route.startsWith('/api/ui-next/run')&&!route.endsWith('expression')?runData():
-      route==='/api/ui-next/run-expression'?{error:null,expressions:Object.fromEntries(['pubmed','openalex','wos'].map(id=>[id,{expression:'causal',error:null}]))}:
+    const data=route.startsWith('/api/login/')?loginState:route==='/api/ui/workspace'?workspace:route==='/api/ui/settings'?settings:
+      route==='/api/ui/browser-services'?{scope,services}:route.startsWith('/api/ui/run')&&!route.endsWith('expression')?runData():
+      route==='/api/ui/run-expression'?{error:null,expressions:Object.fromEntries(['pubmed','openalex','wos'].map(id=>[id,{expression:'causal',error:null}]))}:
 route==='/settings/covers/search'?cover_search:
       route.includes('/history')?{records:[]}:route.includes('/institutions')?{institutions:[]}:{};
-    if(route==='/api/ui-next/workspace'){workspaceReads.started++;workspaceReads.inFlight++;workspaceReads.lastPaperIds=workspace.papers.map(paper=>paper.id);res.once('finish',()=>{workspaceReads.inFlight--;});}
+    if(route==='/api/ui/workspace'){workspaceReads.started++;workspaceReads.inFlight++;workspaceReads.lastPaperIds=workspace.papers.map(paper=>paper.id);res.once('finish',()=>{workspaceReads.inFlight--;});}
     res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(data));return;
   }
-  const relative=route==='/'?'index.html':decodeURIComponent(route.replace(/^\/static\/ui_next\//,'')),file=path.resolve(ui,relative);
+  const relative=route==='/'?'index.html':decodeURIComponent(route.replace(/^\/static\/ui\//,'')),file=path.resolve(ui,relative);
   if(!file.startsWith(ui+path.sep)||!fs.existsSync(file)){res.writeHead(404);res.end();return;}
   res.writeHead(200,{'Content-Type':mimes[path.extname(file)]||'application/octet-stream'});fs.createReadStream(file).pipe(res);
 });
@@ -187,7 +187,7 @@ app.whenReady().then(async()=>{
         host("uiRun.active()&&allfoldAutosave.status==='Saved'"),'Settings save while Run is active');
       assert(settings.values.keyword_expression.includes('model'),'Active Run blocked saving the new expression');
       assert(await host("document.getElementById('run-inputs').textContent.endsWith('causal')"),'Saved next inputs changed current Run display');
-      assert(!requests.some(request=>request.route==='/api/ui-next/run/cancel'),'Minimizing sent Run cancellation');
+      assert(!requests.some(request=>request.route==='/api/ui/run/cancel'),'Minimizing sent Run cancellation');
       // Lose only the business subscription, then let the reconnect discover terminal state.
       await ready(()=>Promise.resolve(workspaceReads.inFlight===0),'Workspace reads before reconnect');
       const reads=workspaceReads.started;
@@ -197,7 +197,7 @@ app.whenReady().then(async()=>{
       runActive=false;
       await ready(()=>host('businessState.connected()&&!uiRun.active()'),'Run terminal state after reconnect');
       assert(businessSocket.connections()===connections+1,'The business page opened multiple sockets while recovering');
-      assert(!requests.some(request=>request.route==='/api/ui-next/run'&&request.body),'Reconnect replayed Start');
+      assert(!requests.some(request=>request.route==='/api/ui/run'&&request.body),'Reconnect replayed Start');
       businessSocket.change('run');
       await host("businessState.refresh('run')");
       assert(workspaceReads.started===reads+1,'Run termination and reconnect produced duplicate Workspace reads');

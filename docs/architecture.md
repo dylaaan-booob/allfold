@@ -224,18 +224,22 @@ Browser fills Workbench Content while the business surface retains its state.
 The address toolbar and left navigation rail occupy trusted DOM space outside
 the native webpage rectangle.
 
-ARRAY, Workflows, Journals and Settings share a presentation-only Navigation Rail,
+LIST, Workflows, Journals and Settings share a presentation-only Navigation Rail,
 overlay Index/Directory flyout, Content and Functional Sidebar/Tool Rail. Their
 mounted hosts retain expansion and compute docked/overlay geometry from actual
 container bounds; targets and measured widths stay separate. Business Controllers
 own selection, drafts and shared Reader lifecycle. See [workspace layout](workspace-layout.md)
 for size constraints, preference behavior and acceptance boundaries.
 
+The renderer initializes appearance before the business and visual consumers. The appearance module owns the eight palettes, four font roles, shared type sizes and ordinary display preferences. Developer selections take precedence in Developer Mode. System mode resolves against the current OS and the matching palette branch supplies the colors. CSS and Canvas consume the same result. A font or abstract size change reflows the mounted Reader.
+
+Paper subscriptions and LIST can run while ARRAY artwork is unavailable. ARRAY loads its layout, case and rail resources on first use. Entering Inspection loads its frames separately. Each loader reuses pending and successful work and retries failures in the affected view.
+
 The Developer Inspector is a renderer-only floating panel. Visual parameter state
 loads before the layout consumers and resolves normal preferences and session overrides
-through shared validation. Archive owns its local Canvas geometry and transition boundaries.
+through shared validation. ARRAY owns its local Canvas geometry and transition boundaries.
 Workbench owns mounted host geometry. The Inspector reads actual layout and observes
-component bounds while retaining its own position and visibility. Archive replay uses
+component bounds while retaining its own position and visibility. ARRAY replay uses
 the same drawing phases with a temporary visual playhead. The existing Reader and
 business transition remain under their original owners.
 
@@ -247,7 +251,7 @@ labels. Unassigned and shared pages use explicit roles and recorded provenance.
 The directory uses the shared layout controller for flyout size, focus and scroll.
 Grouping grants no task, document or authentication authority.
 
-Archive availability and fullscreen task presentation are local UI preferences, outside YAML Save and business SQLite. Archive defaults disabled while its existing resources and layout preference remain available. Legacy Paper links resolve against the current ARRAY Candidate/Downloaded/Trash projection or report a missing Paper. Login and Discover keep their existing coordinators. Discover captures its display preference at start. Login retains their progress and controls in Workflows independently of Browser visibility.
+ARRAY availability and fullscreen task presentation are local UI preferences, outside YAML Save and business SQLite. ARRAY defaults disabled while its existing resources and layout preference remain available. Paper links such as `/?view=list&paper=<uuid>` resolve against the current LIST Candidate/Downloaded/Trash projection or report a missing Paper. Login and Discover keep their existing coordinators. Discover captures its display preference at start. Login retains their progress and controls in Workflows independently of Browser visibility.
 
 ## Resources and third-party code
 

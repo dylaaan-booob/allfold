@@ -2,7 +2,7 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {taskUI}=require('./task-ui-fixture.cjs');
-const runEndpoint='/api/ui-next/run';
+const runEndpoint='/api/ui/run';
 function runData(status='RUNNING',browser=false,{id='run-1',released=status!=='RUNNING',started=Date.now(),inactivity=null}={}) {
   return {snapshot:{status,task_id:status==='IDLE'?null:id,browser_active:browser,waiting_for_user:browser,
     started_at:new Date(started).toISOString(),finished_at:status==='FINISHED'?new Date(started+4000).toISOString():null,
@@ -44,7 +44,7 @@ test('fullscreen Run restores the cached task once its Workspace owner is ready'
   const ui=await taskUI('run.js',{inline:false,ready:false,page:'workspace',request:server.request});
   assert.equal(ui.window.uiRun.active(),false);assert.equal(ui.get('run-view').open,false);
   ui.setReady(true);
-  ui.window.dispatchEvent({type:'inbox-ready'});await ui.settle();
+  ui.window.dispatchEvent({type:'workspace-ready'});await ui.settle();
   assert.equal(ui.window.uiRun.active(),true);assert.equal(ui.page(),'run');assert.equal(ui.get('run-view').open,true);
   assert.equal(ui.calls.filter(([url])=>url===runEndpoint).length,1);
 });
@@ -57,7 +57,7 @@ test('restored inline Run browser stage opens its existing task page and cancels
   assert.deepEqual(JSON.parse(JSON.stringify(ui.presentations)),[{workflowId:'run-1'}]);
   await ui.get('run-cancel').emit('click');
   assert.deepEqual(JSON.parse(JSON.stringify(ui.calls.find(([path])=>path.endsWith('/cancel'))[1])),{task_id:'run-1'});
-  assert.equal(ui.calls.filter(([path,body])=>path==='/api/ui-next/run-wos' && body).length,0);
+  assert.equal(ui.calls.filter(([path,body])=>path==='/api/ui/run-wos' && body).length,0);
 });
 test('display preference changes apply on the next Run and do not cancel the current task',async()=>{
   const server=runTransport(),ui=await taskUI('run.js',{request:server.request,reduced:true});
@@ -94,6 +94,17 @@ test('Run updates elapsed and inactivity locally, and accepts fresh progress aft
   ui.window.dispatchEvent({type:'business-connection',detail:{connected:true}});
   await ui.changed('run');
   assert.doesNotMatch(ui.get('run-description').textContent,/No recent activity|重连/);
+});
+test('effective reduced motion settles fullscreen Run visuals while the task clock continues',async()=>{
+  const server=runTransport(runData('RUNNING'));
+  const ui=await taskUI('run.js',{inline:false,request:server.request});
+  assert.equal(ui.stats().visuals,1);
+  ui.setReducedMotion(true);
+  assert.equal(ui.stats().visualStops,1);
+  const elapsed=ui.get('run-elapsed').textContent;
+  ui.advanceClock(2000);await ui.tick();
+  assert.notEqual(ui.get('run-elapsed').textContent,elapsed);
+  assert.equal(ui.window.uiRun.active(),true);
 });
 test('a delayed Start acknowledgement never replaces a newer Run snapshot',async()=>{
   let state=runData('IDLE'),reply;

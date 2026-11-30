@@ -1,4 +1,4 @@
-"""UI Next projections of the shared Settings operations."""
+"""UI projections of the shared Settings operations."""
 from pathlib import Path
 from dataclasses import replace
 import os
@@ -67,7 +67,7 @@ def settings_state(config_path: Path, csrf_token: str, *, disk=None, accepted=Fa
 
 
 def settings_response(request: Request, context, *, status_code=200, saved=False, accepted=False):
-    """Project the existing Settings result onto the UI Next JSON contract."""
+    """Project the existing Settings result onto the UI JSON contract."""
     state = settings_state(request.app.state.config_path, context["csrf_token"],
                            disk=context.get("settings_disk_state"), accepted=accepted)
     state['logging'] = logging_state(request.app)
@@ -96,7 +96,7 @@ def install_settings_api(app, config_path, csrf_token, *, reset_preview):
     install_autosave_api(app, config_path, csrf_token)
     install_credential_api(app, csrf_token)
 
-    @app.get("/api/ui-next/settings")
+    @app.get("/api/ui/settings")
     def get_settings(accepted: bool = False):
         with app.state.settings_write_lock:
             configuration = app.state.workspace_tasks.accepted if accepted else None
@@ -116,7 +116,7 @@ def install_settings_api(app, config_path, csrf_token, *, reset_preview):
             return settings_error(str(error), 404)
         return json_response({'cover': cover_details(path, journal_key)})
 
-    @app.get('/api/ui-next/browser-services')
+    @app.get('/api/ui/browser-services')
     def browser_services():
         from allfold.persistence.safe_write import ContentChangedError
         try:
@@ -129,7 +129,7 @@ def install_settings_api(app, config_path, csrf_token, *, reset_preview):
             return settings_error('Saved Browser Services are unavailable; check Settings.', 409)
 
 
-    @app.get("/api/ui-next/settings/journals/search")
+    @app.get("/api/ui/settings/journals/search")
     def lookup_journals(q: str):
         disk = load_settings(config_path)
         try:
@@ -137,13 +137,13 @@ def install_settings_api(app, config_path, csrf_token, *, reset_preview):
         except (ConfigurationError, OpenAlexError) as error:
             return json_response({"message": str(error)}, 409)
 
-    @app.get("/api/ui-next/settings/diagnostics/{kind}")
+    @app.get("/api/ui/settings/diagnostics/{kind}")
     def diagnostics(kind: str):
         if kind == "health":
             return json_response(app.state.paper_projection.health())
         return json_response({"message": "Unknown diagnostic"}, 404)
 
-    @app.get("/api/ui-next/settings/reset-preview")
+    @app.get("/api/ui/settings/reset-preview")
     def get_reset_preview(scope: str = 'workspace'):
         return json_response(reset_preview(scope))
 
@@ -166,7 +166,7 @@ def install_resource_api(app, config_path, csrf_token):
             raise PermissionError('Invalid CSRF token')
         return form
 
-    @app.post('/api/ui-next/settings/catalog')
+    @app.post('/api/ui/settings/catalog')
     async def catalog(request: Request):
         try:
             await validated_form(request)
@@ -177,7 +177,7 @@ def install_resource_api(app, config_path, csrf_token):
         except (ConfigurationError, ValueError, OSError) as error:
             return settings_error(str(error), 409)
 
-    @app.post('/api/ui-next/settings/journals/{key}/resolve')
+    @app.post('/api/ui/settings/journals/{key}/resolve')
     async def resolve(request: Request, key: str):
         try:
             await validated_form(request)
@@ -191,7 +191,7 @@ def install_resource_api(app, config_path, csrf_token):
         except (ConfigurationError, ValueError, OSError) as error:
             return settings_error(str(error), 409)
 
-    @app.post('/api/ui-next/settings/journals/{key}/service')
+    @app.post('/api/ui/settings/journals/{key}/service')
     async def choose(request: Request, key: str):
         try:
             form = await validated_form(request)
@@ -285,7 +285,7 @@ def install_autosave_api(app, config_path, csrf_token):
             message=' '.join((message, *effects.get('warnings', ()))),
             issues=tuple((*state['issues'], *result.issues))))
 
-    @app.post('/api/ui-next/settings/autosave')
+    @app.post('/api/ui/settings/autosave')
     async def autosave(request: Request):
         try:
             body = await request.json()
@@ -360,7 +360,7 @@ def install_credential_api(app, csrf_token):
             return json_response({'ok': False, 'error': 'cas_store_unavailable',
                 'message': 'Credential result could not be confirmed. Re-read status before retrying.'}, 409)
 
-    @app.post('/api/ui-next/settings/credentials')
+    @app.post('/api/ui/settings/credentials')
     async def credentials(request: Request):
         try:
             body = await request.json()

@@ -56,7 +56,7 @@ def saved_body(tmp_path, *, trash=False, identity_only=False):
 
 
 def request_for(client, paper):
-    snapshot = client.get('/api/ui-next/workspace').json()
+    snapshot = client.get('/api/ui/workspace').json()
     return dict(csrf_token=snapshot['csrf_token'], workspace_id=snapshot['workspace_id'], body_generation=paper.body_generation)
 
 
@@ -168,7 +168,7 @@ def test_trash_pdf_deletion_removes_only_file_and_association(tmp_path, identity
         assert saved.body_generation == paper.body_generation + 1
         assert (saved.id, saved.identities, saved.metadata, saved.excluded) == (paper.id, paper.identities, paper.metadata, True)
         assert bridge.calls == []
-        restore = client.post(f'/api/ui-next/papers/{paper.id}/unexclude', json={key: value for key, value in request.items() if key != 'body_generation'})
+        restore = client.post(f'/api/ui/papers/{paper.id}/unexclude', json={key: value for key, value in request.items() if key != 'body_generation'})
         assert restore.status_code == 200, restore.text
         assert restore.json()['paper']['status'] == (None if identity_only else 'candidate')
         assert restore.json()['paper']['download']['available'] is (not identity_only)
@@ -330,7 +330,7 @@ def test_public_collection_retry_remains_available_while_native_read_is_pending(
         pending = threads.submit(client.post, f'/api/papers/{paper.id}/body/{action}', json=request_for(client, failed))
         try:
             assert bridge.started.wait(2)
-            snapshot = client.get('/api/ui-next/workspace').json()
+            snapshot = client.get('/api/ui/workspace').json()
             item = snapshot['papers'][0]
             assert item['occupancy']['local'] == 'read' and not item['collection']['cleaning_up']
             assert item['collection']['retry_available']
@@ -413,7 +413,7 @@ def test_destructive_local_lease_still_blocks_collection_after_restore(tmp_path,
             paper = repository.exclude(paper.token)
         request = request_for(client, paper)
         with host.local_operation(paper, destructive=True):
-            restored = client.post(f'/api/ui-next/papers/{paper.id}/restore', json={
+            restored = client.post(f'/api/ui/papers/{paper.id}/restore', json={
                 key: value for key, value in request.items() if key != 'body_generation'})
             assert restored.status_code == 200, restored.text
             current = read_paper(workspace, paper.id)
@@ -619,7 +619,7 @@ def test_reject_is_immediate_but_delete_waits_for_actual_collection_exit(tmp_pat
         assert entered.wait(2)
         request = request_for(client, paper)
         try:
-            rejected = client.post(f'/api/ui-next/papers/{paper.id}/reject', json={key:value for key,value in request.items() if key != 'body_generation'})
+            rejected = client.post(f'/api/ui/papers/{paper.id}/reject', json={key:value for key,value in request.items() if key != 'body_generation'})
             assert rejected.status_code == 200 and rejected.json()['paper']['excluded']
             assert rejected.json()['paper']['occupancy']['collection'] and not task.future.done()
             denied = client.post(f'/api/papers/{paper.id}/body/delete', json=request)

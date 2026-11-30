@@ -95,10 +95,10 @@ def test_pubmed_secret_never_enters_settings_json_or_ordinary_autosave(tmp_path)
         pubmed_api_key=SecretStr('synthetic-ncbi-secret')))
     assert saved.outcome is SettingsSaveOutcome.SAVED
     with TestClient(create_app(config,electron_bridge=OfflineBridge()),base_url='http://localhost') as client:
-        state = client.get('/api/ui-next/settings').json()
+        state = client.get('/api/ui/settings').json()
         assert state['values']['pubmed_key_configured'] is True
         assert 'synthetic-ncbi-secret' not in str(state)
-        result = client.post('/api/ui-next/settings/autosave',json={'csrf_token':state['csrf_token'],
+        result = client.post('/api/ui/settings/autosave',json={'csrf_token':state['csrf_token'],
             'base':{key:state['values'][key] for key in ('monitor_revision_exists','monitor_revision_digest','journal_revision_exists','journal_revision_digest')},
             'changes':{'pubmed_api_key':'synthetic-ncbi-secret'}})
         assert result.status_code == 200

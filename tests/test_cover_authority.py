@@ -97,7 +97,7 @@ def test_cover_http_resources_share_the_accepted_asset_root(tmp_path):
         assert original == cover_details(path, journal.key)
         image = client.get(route + '/image')
         assert image.status_code == 200 and sha256(image.content).hexdigest() == original['sha256']
-        token = client.get('/api/ui-next/settings?accepted=true').json()['csrf_token']
+        token = client.get('/api/ui/settings?accepted=true').json()['csrf_token']
         assert client.post(route + '/crop', data={'csrf_token': token, 'sha256': original['sha256'],
                                                   'x': 0, 'y': 0, 'size': .5}).json()['ok']
         assert client.post(route + '/upload', data={'csrf_token': token},

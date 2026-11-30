@@ -1,12 +1,12 @@
 'use strict';
 (() => {
   const paths = {
-    run: '/api/ui-next/run',
+    run: '/api/ui/run',
     login: '/api/login/state',
     cover: '/settings/covers/search',
-    settings: '/api/ui-next/settings?accepted=true',
+    settings: '/api/ui/settings?accepted=true',
     history: '/api/history',
-    'browser-services': '/api/ui-next/browser-services',
+    'browser-services': '/api/ui/browser-services',
   };
   const domains = new Map(Object.keys(paths).map(domain => [domain, {listeners: new Set(), dirty: true}]));
   const changes = new Map();
@@ -97,7 +97,7 @@
         entry.dirty = false;
         let value;
         try {
-          value = await uiNext.request(paths[domain], undefined, {
+          value = await allfoldUI.request(paths[domain], undefined, {
             signal: request.controller.signal, businessSnapshot: true,
           });
         } catch (error) {
@@ -178,7 +178,7 @@
       const clear = reconnect && (stream !== frame.stream || context !== frame.context);
       ({stream, context, sequence} = frame);
       current.ready = true;
-      uiNext.csrf_token = current.token;
+      allfoldUI.csrf_token = current.token;
       clearTimeout(current.timer);
       retryDelay = retryMin;
       if (reconnect) resync('reconnect', {clear});
@@ -227,7 +227,7 @@
     connection = current;
     current.timer = setTimeout(() => stop(current, true), deadline);
     try {
-      const {token} = await uiNext.request('/api/business/bootstrap', undefined, {signal: current.controller.signal});
+      const {token} = await allfoldUI.request('/api/business/bootstrap', undefined, {signal: current.controller.signal});
       if (connection !== current) return;
       const url = new URL('/api/business/ws', window.location.href);
       url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';

@@ -279,7 +279,7 @@ def test_signed_source_links_become_refresh_facts_and_never_enter_workspace_proj
         assert saved.body is None
     with TestClient(create_app(path, electron_bridge=OfflineBridge(), diagnostics_root=tmp_path / 'logs'),
             base_url='http://localhost') as client:
-        response = client.get('/api/ui-next/workspace')
+        response = client.get('/api/ui/workspace')
         assert response.status_code == 200
         assert 'secret123' not in response.text and 'discovery_facts' not in response.text
 

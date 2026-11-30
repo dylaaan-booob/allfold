@@ -45,9 +45,9 @@ app.on('browser-window-created',(_event,window)=>{
       clearTimeout(deadline);setTimeout(startupTimedOut,0);return;
     }
     const evaluate=source=>window.webContents.executeJavaScript(source);
-    await until(()=>evaluate('Boolean(window.allfoldWorkbench && window.allfoldDesktop && document.querySelector("#array-index"))'),Boolean);
+    await until(()=>evaluate('Boolean(window.allfoldWorkbench && window.allfoldDesktop && document.querySelector("#list-index"))'),Boolean);
     await evaluate('document.fonts.ready.then(()=>true)');
-    const workspace=await evaluate('fetch("/api/ui-next/workspace").then(r=>{if(!r.ok)throw Error(r.status);return r.json();})');
+    const workspace=await evaluate('fetch("/api/ui/workspace").then(r=>{if(!r.ok)throw Error(r.status);return r.json();})');
     assert.equal(workspace.initialized,false);
     assert.deepEqual(workspace.counts,{candidates:0,downloaded:0,trash:0,active_journals:0});
     const state=await evaluate('window.allfoldDesktop.browserState()');
@@ -65,7 +65,7 @@ app.on('browser-window-created',(_event,window)=>{
     await evaluate(`window.allfoldDesktop.browserCommand(${JSON.stringify({action:'close',id})})`);
     await until(()=>evaluate('window.allfoldDesktop.browserState()'),value=>value.tabs.length===0);
     assert.equal(page.isDestroyed(),true);
-    assert.equal((await evaluate('fetch("/api/ui-next/workspace").then(r=>r.json())')).initialized,false);
+    assert.equal((await evaluate('fetch("/api/ui/workspace").then(r=>r.json())')).initialized,false);
     assert.deepEqual(errors,[]);
     fs.writeFileSync(path.join(profile,'main.png'),(await window.webContents.capturePage()).toPNG());
     await closeServer();

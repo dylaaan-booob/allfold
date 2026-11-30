@@ -6,6 +6,8 @@
     let source = null, segments = null, fontKey = null, width = -1;
     let records = [], frame = 0, fontsChanged = false, destroyed = false;
 
+    let suspended = false, readingState = null;
+
     // Every rendered text node is an unchanged source slice. Visual line breaks
     // are block boundaries, while original spaces/newlines remain text nodes.
     function text(parent, start, end) {
@@ -85,6 +87,18 @@
       const [node, offset] = point(saved.offset);
       const top = characterRect(node, offset).top - scrollRoot.getBoundingClientRect().top;
       scrollRoot.scrollTop += top - saved.top;
+    }
+
+    function rememberReadingState() {
+      if (!readingState && source !== null && root.getClientRects().length) {
+        readingState = {selection:rememberSelection(), position:rememberPosition()};
+      }
+    }
+
+    function restoreReadingState(saved) {
+      if (!saved) return;
+      restoreSelection(saved.selection);
+      restorePosition(saved.position);
     }
 
     function native(narrow) {
@@ -192,13 +206,17 @@
     }
 
     function layout(force = false) {
-      if (destroyed || source === null) return;
+      if (destroyed || suspended || source === null) return;
       const style = getComputedStyle(root);
       const nextWidth = root.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
       if (nextWidth <= 0 || !root.getClientRects().length) return;
       const nextFont = ['font','fontKerning','fontVariantLigatures','fontFeatureSettings','fontVariationSettings','textRendering'].map(key => style[key]).join('|');
-      if (!force && width === nextWidth && fontKey === nextFont) return;
-      const selection = rememberSelection(), position = rememberPosition();
+      if (!force && width === nextWidth && fontKey === nextFont) {
+        restoreReadingState(readingState);
+        readingState = null;
+        return;
+      }
+      rememberReadingState();
       width = nextWidth;
       const narrow = width < 20 * parseFloat(style.fontSize);
       try {
@@ -212,14 +230,14 @@
         native(narrow);
       }
       fontKey = nextFont;
-      restoreSelection(selection);
-      restorePosition(position);
+      restoreReadingState(readingState);
+      readingState = null;
       onLayout();
     }
 
     function schedule(force = false) {
       fontsChanged ||= force;
-      if (frame || destroyed || source === null) return;
+      if (frame || destroyed || suspended || source === null) return;
       frame = requestAnimationFrame(() => {
         frame = 0;
         const forceLayout = fontsChanged;
@@ -264,6 +282,7 @@
       frame = 0;
       fontsChanged = false;
       if (source !== null) root.textContent = source;
+      readingState = null;
       source = segments = fontKey = null;
       width = -1;
       records = [];
@@ -274,7 +293,13 @@
     observer.observe(root);
     const fontLoaded = () => schedule(true);
     document.fonts?.addEventListener('loadingdone', fontLoaded);
-    document.fonts?.ready.then(() => {if (!destroyed) schedule(true);});
+    const needsReflow = ({fontsChanged,sizeChanged}) => fontsChanged || sizeChanged;
+    const beforeAppearance = window.allfoldAppearance.subscribeBefore(change => {
+      if (needsReflow(change)) rememberReadingState();
+    });
+    const afterAppearance = window.allfoldAppearance.subscribe(change => {
+      if (needsReflow(change)) schedule(true);
+    });
     document.addEventListener('copy', copy);
 
     return {
@@ -284,13 +309,26 @@
         clear();
         source = value;
         native(false);
-        layout();
+        if (root.getClientRects().length) layout();
+        else schedule();
       },
       clear,
+      suspend() {
+        rememberReadingState();
+        suspended = true;
+        cancelAnimationFrame(frame);
+        frame = 0;
+      },
+      resume() {
+        suspended = false;
+        schedule();
+      },
       destroy() {
         clear();
         destroyed = true;
         observer.disconnect();
+        beforeAppearance();
+        afterAppearance();
         document.fonts?.removeEventListener('loadingdone', fontLoaded);
         document.removeEventListener('copy', copy);
       },

@@ -12,7 +12,7 @@ def test_browser_services_project_only_saved_identity_and_navigation_metadata(tm
     snapshot = BrowserServiceSnapshot.read(config)
     before = {path: path.read_bytes() for path in tmp_path.rglob('*') if path.is_file()}
     with TestClient(create_app(config, electron_bridge=OfflineBridge()), base_url='http://localhost') as client:
-        response = client.get('/api/ui-next/browser-services')
+        response = client.get('/api/ui/browser-services')
     assert response.status_code == 200
     assert response.json() == {
         'scope': snapshot.scope,

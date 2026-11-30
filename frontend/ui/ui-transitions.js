@@ -14,6 +14,9 @@ class SurfaceTransition {
   // Written as plain fields (not parameter properties) so the class can also be
   // loaded by Node's strip-only TypeScript mode in the reader surface tests.
   constructor(root, panel, enterDuration = 300, exitDuration = 200) {
+    window.allfoldAppearance.subscribe(({current,motionChanged})=>{
+      if (motionChanged && current.reducedMotion) this.finish();
+    });
     this.root = root;
     this.panel = panel;
     this.enterDuration = enterDuration;
@@ -59,7 +62,7 @@ class SurfaceTransition {
       this.animations = [];
       finished?.();
     };
-    if (reduced || (!show && hidden)) {
+    if (reduced || window.allfoldAppearance.current.reducedMotion || (!show && hidden)) {
       complete();
       return;
     }

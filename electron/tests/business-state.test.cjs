@@ -24,12 +24,12 @@ function page() {
     }
   }
   let id=0;
-  const uiNext={request(path,body,options){
+  const allfoldUI={request(path,body,options){
     if(path==='/api/business/bootstrap')return Promise.resolve({token:'ui-token'});
     assert.equal(body,undefined,'subscription cannot replay a command');
     return new Promise((resolve,reject)=>requests.push({path,options,resolve,reject}));
   }};
-  vm.runInNewContext(source,{window,uiNext,WebSocket:Socket,URL,Event,CustomEvent,AbortController,queueMicrotask,
+  vm.runInNewContext(source,{window,allfoldUI,WebSocket:Socket,URL,Event,CustomEvent,AbortController,queueMicrotask,
     setTimeout(callback,delay){timers.set(++id,{callback,delay});return id;},
     clearTimeout(id){timers.delete(id);}});
   const state=window.businessState;
@@ -48,7 +48,7 @@ function page() {
     Object.defineProperty(event,'persisted',{value:persisted});
     window.dispatchEvent(event);
   }
-  return {state,requests,sockets,next,onlyTimer,lifecycle,uiNext,timers};
+  return {state,requests,sockets,next,onlyTimer,lifecycle,allfoldUI,timers};
 }
 
 test('one authenticated boundary shares Run reads, coalesces changes, and keeps domains independent',async()=>{
@@ -64,14 +64,14 @@ test('one authenticated boundary shares Run reads, coalesces changes, and keeps 
   const socket=sockets[0];socket.ready();
   assert.deepEqual(socket.outbound,[{type:'auth',token:'ui-token'}]);
   await flush();
-  const oldRun=next('/api/ui-next/run'),firstLogin=next('/api/login/state');
+  const oldRun=next('/api/ui/run'),firstLogin=next('/api/login/state');
   for(let sequence=10;sequence<110;sequence+=3)socket.changed(sequence,[{domain:'run'}]);
   firstLogin.resolve('prepared');
   oldRun.resolve('initial-run');
   await flush();
   assert.deepEqual(run,['initial-run']);
   assert.deepEqual(login,['prepared']);
-  next('/api/ui-next/run').resolve('current-run');
+  next('/api/ui/run').resolve('current-run');
   await flush();
   assert.deepEqual(run,['initial-run','current-run']);
   assert.deepEqual(settingsRun,run);
@@ -95,7 +95,7 @@ test('hidden history, late reads, context receipts, and reconnect catch up witho
   sockets[0].ready();
   await flush();
   assert.equal(requests.length,1);
-  const oldRun=next('/api/ui-next/run');
+  const oldRun=next('/api/ui/run');
   sockets[0].changed(1,[{domain:'history'}]);
   await flush();
   assert.equal(requests.length,0);
@@ -106,7 +106,7 @@ test('hidden history, late reads, context receipts, and reconnect catch up witho
   assert.equal(state.observeContext('first.1'),true);
   assert.equal(oldRun.options.signal.aborted,true);
   await flush();
-  const newRun=next('/api/ui-next/run'),newHistory=next('/api/history');
+  const newRun=next('/api/ui/run'),newHistory=next('/api/history');
   sockets[0].frame({type:'resync',reason:'context',stream:'first',context:1,sequence:3});
   oldRun.resolve('old workspace');oldHistory.resolve('old history');
   newRun.resolve('new workspace');newHistory.resolve('new history');
@@ -121,7 +121,7 @@ test('hidden history, late reads, context receipts, and reconnect catch up witho
   sockets[0].changed(10000,[{domain:'run'}],1);
   sockets[1].ready('restarted',0);
   await flush();
-  next('/api/ui-next/run').resolve('offline completion');
+  next('/api/ui/run').resolve('offline completion');
   next('/api/history').resolve('recovered history');
   await flush();
   assert.equal(run.at(-1),'offline completion');
@@ -145,15 +145,15 @@ test('a lost terminal read retries once and reopening can retry an earlier faile
   await flush();
   const socket=sockets[0];socket.ready();
   await flush();
-  next('/api/ui-next/run').resolve('running');
+  next('/api/ui/run').resolve('running');
   next('/api/history').reject(new Error('History unavailable'));
   await flush();
   assert.deepEqual(history,['History unavailable']);
   socket.changed(1,[{domain:'run'}]);
   await flush();
-  next('/api/ui-next/run').reject(Object.assign(new Error('Lost HTTP request'),{retryable:true}));
+  next('/api/ui/run').reject(Object.assign(new Error('Lost HTTP request'),{retryable:true}));
   await flush();
-  next('/api/ui-next/run').resolve('finished');
+  next('/api/ui/run').resolve('finished');
   await flush();
   assert.deepEqual(run,['running','finished']);
   assert.deepEqual(requests,[]);
@@ -169,6 +169,6 @@ test('an unreadable success or server error body can recover through a fresh sna
   for(const status of [200,500]) {
     const window={},document={getElementById:()=>({addEventListener(){}})};
     vm.runInNewContext(apiSource,{window,document,fetch:async()=>new Response('invalid JSON',{status})});
-    await assert.rejects(window.uiNext.request('/api/ui-next/run'),error=>error.retryable===true);
+    await assert.rejects(window.allfoldUI.request('/api/ui/run'),error=>error.retryable===true);
   }
 });

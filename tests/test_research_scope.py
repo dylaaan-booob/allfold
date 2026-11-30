@@ -167,7 +167,7 @@ def test_http_import_confirm_binds_the_preview_without_querying_gokb_again(tmp_p
 
     original_legacy = legacy.read_bytes()
     with TestClient(create_app(config, electron_bridge=OfflineBridge()), base_url='http://localhost') as client:
-        state = client.get('/api/ui-next/settings').json()
+        state = client.get('/api/ui/settings').json()
         source = b'- Annals\n- Biometrics\n'
         before = load_user_state(config)
         preview = client.post('/settings/import/preview', data=form(state) | {'query_gokb': 'yes'},
@@ -291,9 +291,9 @@ def test_http_discovery_and_carsi_save_are_separate_and_preserve_scope(tmp_path,
     stub_gokb_http(monkeypatch, handler)
 
     with TestClient(create_app(config, electron_bridge=OfflineBridge()), base_url='http://localhost') as client:
-        state = client.get('/api/ui-next/settings').json()
-        base = '/api/ui-next/settings/journals/' + journal.key
-        catalog = client.post('/api/ui-next/settings/catalog', data={'csrf_token': state['csrf_token']}).json()
+        state = client.get('/api/ui/settings').json()
+        base = '/api/ui/settings/journals/' + journal.key
+        catalog = client.post('/api/ui/settings/catalog', data={'csrf_token': state['csrf_token']}).json()
         assert any(row['production'] == 'EBSCO' for row in catalog['resources'])
         assert calls == []
         evidence = client.post(base + '/resolve', data={'csrf_token': state['csrf_token']}).json()
@@ -344,14 +344,14 @@ def test_http_import_rejects_concurrent_state_and_yaml_edits(tmp_path):
     from allfold.persistence.user_state import compare_write_user_state
     config, _, _, _ = current_mapping_document(tmp_path)
     with TestClient(create_app(config, electron_bridge=OfflineBridge()), base_url='http://localhost') as client:
-        state = client.get('/api/ui-next/settings').json()
+        state = client.get('/api/ui/settings').json()
         preview = client.post('/settings/import/preview', data=form(state), files={'markdown_file':('scope.md',b'- Annals\n')}).json()
         data = form(state) | dict(markdown_import_payload=preview['import_payload'],markdown_import_filename='scope.md',markdown_import_proof=preview['import_proof'],confirm_full_import='yes')
         snapshot = load_user_state(config)
         edited = replace(snapshot.state, groups=(*snapshot.state.groups,'Concurrent'))
         compare_write_user_state(config,edited,snapshot.revision)
         assert not client.post('/settings/import/confirm',data=data).json()['saved']
-        state = client.get('/api/ui-next/settings').json()
+        state = client.get('/api/ui/settings').json()
         preview = client.post('/settings/import/preview', data=form(state), files={'markdown_file':('scope.md',b'- Annals\n')}).json()
         data = form(state) | dict(markdown_import_payload=preview['import_payload'],markdown_import_filename='scope.md',markdown_import_proof=preview['import_proof'],confirm_full_import='yes')
         config.write_bytes(config.read_bytes()+b'# concurrent edit\n')

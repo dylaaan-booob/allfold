@@ -1,0 +1,34 @@
+/* RhinE aa92ac9: header / manager / head / profile, adapted to DOM.
+   Copyright (c) 2026 the Audio Archive authors, MIT. See SOURCES.md. */
+:root{--workspace-gutter:26px}
+#list-view{--list-gutter:0px;margin:0}
+#login-main{display:flex;flex-direction:column;gap:12px;padding:18px 22px;overflow:auto}
+.workflow-heading,.workflow-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.workflow-heading{justify-content:space-between}
+.workflow-heading h1{font-size:24px;margin:0}
+.workflow-actions .s-button,.login-service-row .s-button{min-height:32px;border:var(--rule-thin) solid var(--fg);padding:5px 10px;font-size:var(--text-small)}
+#login-start{background:var(--fg);color:var(--bg)}
+#login-status{margin:0;font-size:var(--text-small);line-height:1.7;overflow-wrap:anywhere}
+#login-sidebar :is(input[type=number],input[type=text],input[type=password],select){width:100%;min-width:0;min-height:36px;border:var(--rule-thin) solid var(--line-faint);background:transparent;color:var(--fg);padding:6px 8px;font:13px var(--font-ui)}
+.login-service-row{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;padding:12px 0;border-top:var(--rule-thin) solid var(--line-faint);font-size:13px}
+.login-service-row strong{flex:1 1 180px;font-weight:500;overflow-wrap:anywhere}
+.login-service-row span,.login-service-row details{color:var(--text-muted);font-size:var(--text-small)}
+.login-service-row details{flex:1 0 100%;overflow-wrap:anywhere}
+.login-service-row summary{cursor:pointer;width:fit-content}
+@container workspace-content (max-width:500px){#login-main{padding:10px}.workflow-heading h1{font-size:20px}}
+#list-index{flex:1;min-height:0;overflow:auto;padding:0;scrollbar-width:thin}
+.list-center{display:flex;flex-direction:column;min-height:0;min-width:0;padding:20px 24px 12px}
+
+#list-empty{margin:24px var(--list-gutter);color:var(--text-muted);font:13px/1.8 var(--font-reading)}
+#list-reader{display:flex;flex-direction:column;min-height:0;flex:1;padding:0 var(--list-gutter) 12px}
+#list-reader-body{flex:1;min-height:0;position:relative}
+#list-reader-body .review-right{position:relative;inset:auto;width:100%;height:100%;padding:0;pointer-events:auto}
+#list-reader-body #paper-detail{padding-right:12px}
+@media(max-width:850px){.identity strong{font-size:15px}.identity small{display:none}.identity-mark{width:50px;height:35px}}
+@media(max-width:600px){:root{--workspace-gutter:18px}.identity{width:100%;gap:10px}.identity strong{font-size:15px}.view-nav{margin-right:auto}footer{margin-inline:18px}#snapshot-label{display:none}}
+
+
+#list-primary-actions{flex:0 1 auto;max-height:45%;overflow:auto;min-height:0;scrollbar-width:thin}
+#list-paper-heading{max-height:30%;overflow:auto;scrollbar-width:thin}
+#list-reading-tools{margin:0 0 12px}
+@media(max-height:600px){.list-center{padding-block:10px}}
