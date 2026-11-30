@@ -18,7 +18,7 @@ from uuid import uuid4
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 from allfold.config import JournalConfig
-from allfold.persistence.user_state import load_user_state
+from allfold.persistence.user_state import read_user_state
 from allfold.persistence.safe_write import _open_directory_nofollow
 
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
@@ -48,8 +48,8 @@ def _identity(info):
     return info.st_dev, info.st_ino
 
 
-def _parent_identity(list_path):
-    directory = _open_directory_nofollow(list_path.absolute().parent)
+def _parent_identity(assets_dir):
+    directory = _open_directory_nofollow(assets_dir.absolute().parent)
     try:
         return _identity(os.fstat(directory))
     finally:
@@ -76,14 +76,14 @@ def _record_identity(root, record):
         os.close(covers)
 
 
-def capture_cover_authority(list_path, journal, *, config_path):
-    current = _saved_journal(list_path, journal.key, config_path=config_path)
+def capture_cover_authority(assets_dir, journal, *, config_path):
+    current = _saved_journal(journal.key, config_path=config_path)
     identifiers = (journal.issn, journal.eissn)
     if (current.issn, current.eissn) != identifiers:
         raise CoverConflict('Saved Journal changed before Cover Search')
-    parent = _parent_identity(list_path)
+    parent = _parent_identity(assets_dir)
     try:
-        with _assets(list_path) as root, _manifest_lock(root):
+        with _assets(assets_dir) as root, _manifest_lock(root):
             record, image = _record_identity(root, _manifest(root).get(journal.key))
             return CoverWriteAuthority(identifiers, parent, _identity(os.fstat(root)), record, image)
     except FileNotFoundError:
@@ -128,17 +128,17 @@ def _normalize_image(data: bytes) -> tuple[bytes, str, int, int]:
 
 
 @contextmanager
-def _assets(list_path: Path, *, create: bool = False):
+def _assets(assets_dir: Path, *, create: bool = False):
     """Use directory descriptors so an attacker cannot substitute a symlinked asset tree."""
-    parent = _open_directory_nofollow(list_path.absolute().parent)
+    parent = _open_directory_nofollow(assets_dir.absolute().parent)
     root = None
     try:
         if create:
             try:
-                os.mkdir("journal-assets", mode=0o700, dir_fd=parent)
+                os.mkdir(assets_dir.name, mode=0o700, dir_fd=parent)
             except FileExistsError:
                 pass
-        root = os.open("journal-assets", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+        root = os.open(assets_dir.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
                        dir_fd=parent)
         yield root
     finally:
@@ -220,28 +220,37 @@ def _read_image(root: int, record: dict) -> bytes | None:
             os.close(covers)
 
 
-def cover_details(list_path: Path, journal_key: str) -> dict:
+def _cover_revision(assets_dir: Path, root: int, record: dict) -> str:
+    captured = (str(assets_dir.absolute()), _identity(os.fstat(root)), record)
+    return hashlib.sha256(json.dumps(captured, sort_keys=True).encode("utf-8")).hexdigest()
+
+
+def _saved_cover_detail(assets_dir: Path, root: int, record: dict) -> dict:
+    state = "Uploaded" if record["source_type"] == "uploaded" else "Downloaded"
+    return {"state": state, "message": "", "has_record": True,
+            **{key: record[key] for key in ("sha256", "width", "height")},
+            "crop": record.get("crop"), "revision": _cover_revision(assets_dir, root, record)}
+
+
+def cover_details(assets_dir: Path, journal_key: str) -> dict:
     try:
-        with _assets(list_path) as root:
+        with _assets(assets_dir) as root:
             record = _manifest(root).get(journal_key)
             if record is None:
                 return {"state": "Generated", "message": "", "has_record": False}
             if _read_image(root, record) is None:
                 return {"state": "Generated", "message": "Saved image is missing or damaged.",
                         "has_record": True}
-            state = "Uploaded" if record["source_type"] == "uploaded" else "Downloaded"
-            return {"state": state, "message": "", "has_record": True,
-                    **{key: record[key] for key in ("sha256", "width", "height")},
-                    "crop": record.get("crop")}
+            return _saved_cover_detail(assets_dir, root, record)
     except FileNotFoundError:
         return {"state": "Generated", "message": "", "has_record": False}
     except (OSError, CoverError) as error:
         return {"state": "Generated", "message": str(error), "has_record": True}
 
 
-def cover_image(list_path: Path, journal_key: str) -> tuple[bytes, str] | None:
+def cover_image(assets_dir: Path, journal_key: str) -> tuple[bytes, str] | None:
     try:
-        with _assets(list_path) as root:
+        with _assets(assets_dir) as root:
             record = _manifest(root).get(journal_key)
             data = _read_image(root, record) if record else None
             if data is not None:
@@ -266,25 +275,17 @@ def _write_exclusive(directory: int, name: str, data: bytes) -> None:
         os.close(fd)
 
 
-def _saved_journal(list_path: Path, journal_key: str, *, config_path: Path) -> JournalConfig:
-    journal = next((j for j in load_user_state(config_path, list_path).state.journals
+def _saved_journal(journal_key: str, *, config_path: Path) -> JournalConfig:
+    journal = next((j for j in read_user_state(config_path).state.journals
                     if j.key == journal_key), None)
     if journal is None:
         raise CoverError("Journal does not exist in saved user state")
     return journal
 
 
-def _has_record(list_path: Path, journal_key: str) -> bool:
-    try:
-        with _assets(list_path) as root:
-            return journal_key in _manifest(root)
-    except FileNotFoundError:
-        return False
-
-
-def upload_cover(list_path: Path, journal_key: str, data: bytes, *, config_path: Path, on_change=None) -> str:
-    _saved_journal(list_path, journal_key, config_path=config_path)
-    return _save_cover(list_path, journal_key, data, source_type="uploaded", config_path=config_path,
+def upload_cover(assets_dir: Path, journal_key: str, data: bytes, *, config_path: Path, on_change=None) -> str:
+    _saved_journal(journal_key, config_path=config_path)
+    return _save_cover(assets_dir, journal_key, data, source_type="uploaded", config_path=config_path,
                        on_change=on_change)
 
 
@@ -331,15 +332,13 @@ def _write_manifest(root: int, records: dict, journal_key: str, on_change) -> No
             pass
 
 
-def save_crop(list_path: Path, journal_key: str, sha256: str, crop: dict, *, config_path: Path,
+def save_crop(assets_dir: Path, journal_key: str, revision: str, crop: dict, *, config_path: Path,
               on_change=None) -> dict:
-    with _assets(list_path) as root, _manifest_lock(root):
-        _saved_journal(list_path, journal_key, config_path=config_path)
+    with _assets(assets_dir) as root, _manifest_lock(root):
+        _saved_journal(journal_key, config_path=config_path)
         records = _manifest(root)
         record = records.get(journal_key)
-        if record is None:
-            raise CoverError("Journal has no saved cover")
-        if record["sha256"] != sha256:
+        if record is None or _cover_revision(assets_dir, root, record) != revision:
             raise CoverConflict("Cover changed; reopen Crop for the current image")
         data = _read_image(root, record)
         if data is None:
@@ -356,23 +355,21 @@ def save_crop(list_path: Path, journal_key: str, sha256: str, crop: dict, *, con
         if record.get("crop") != crop:
             record["crop"] = dict(crop)
             _write_manifest(root, records, journal_key, on_change)
-        state = "Uploaded" if record["source_type"] == "uploaded" else "Downloaded"
-        return {"state": state, "message": "", "has_record": True,
-                **{key: record[key] for key in ("sha256", "width", "height", "crop")}}
+        return _saved_cover_detail(assets_dir, root, record)
 
 
-def _save_cover(list_path: Path, journal_key: str, data: bytes, *, source_type: str,
+def _save_cover(assets_dir: Path, journal_key: str, data: bytes, *, source_type: str,
                 source_url: str = "", config_path: Path,
                 authority: CoverWriteAuthority | None = None, on_change=None) -> str:
     normalized, image_format, width, height = _normalize_image(data)
     digest = hashlib.sha256(normalized).hexdigest()
     extension = "png" if image_format == "PNG" else "jpg"
     filename = f"covers/{journal_key}-{digest[:16]}.{extension}"
-    if authority is not None and _parent_identity(list_path) != authority.parent_identity:
+    if authority is not None and _parent_identity(assets_dir) != authority.parent_identity:
         raise CoverConflict('Journal asset directory changed')
-    with _assets(list_path, create=True) as root, _manifest_lock(root):
+    with _assets(assets_dir, create=True) as root, _manifest_lock(root):
         records = _manifest(root)
-        journal = _saved_journal(list_path, journal_key, config_path=config_path)
+        journal = _saved_journal(journal_key, config_path=config_path)
         if authority is not None:
             record, image = _record_identity(root, records.get(journal_key))
             if ((journal.issn, journal.eissn) != authority.identifiers

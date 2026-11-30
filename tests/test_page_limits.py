@@ -25,7 +25,7 @@ def test_page_limit_autosave_preserves_services_and_publishes_one_effective_pair
     from fastapi.testclient import TestClient
     from allfold.web.app import create_app
     from electron_test_helpers import OfflineBridge
-    from safety_config_helpers import current_mapping_document
+    from safety_config_helpers import current_library
     from test_settings_autosave import patch_body
 
     class LimitsBridge(OfflineBridge):
@@ -38,7 +38,7 @@ def test_page_limit_autosave_preserves_services_and_publishes_one_effective_pair
             result.set_result(None)
             return result
 
-    config, _, _, service = current_mapping_document(tmp_path)
+    config, _, _, service = current_library(tmp_path)
     config.write_text(config.read_text() + '\nworkflow:\n  prepare_service_concurrency: 3\n')
     bridge = LimitsBridge()
     with TestClient(create_app(config, electron_bridge=bridge), base_url='http://localhost') as client:
@@ -46,8 +46,8 @@ def test_page_limit_autosave_preserves_services_and_publishes_one_effective_pair
         saved = client.post('/api/ui/settings/autosave', json=patch_body(
             opened, managed_page_global_limit='4', managed_page_service_limit='3')).json()
         assert saved['saved']
-        assert saved['values']['access_services'] == opened['values']['access_services']
-        assert saved['values']['access_services'][0]['id'] == service.id
+        assert saved['values']['library']['access_services'] == opened['values']['library']['access_services']
+        assert saved['values']['library']['access_services'][0]['id'] == service.id
         assert bridge.published == [{'global_limit': 4, 'service_limit': 3}]
         unchanged = client.post('/api/ui/settings/autosave', json=patch_body(
             saved, managed_page_global_limit='4', managed_page_service_limit='3')).json()

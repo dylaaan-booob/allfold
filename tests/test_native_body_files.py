@@ -5,7 +5,7 @@ import pytest
 from allfold.models import ExternalIds
 from allfold.persistence.paper_repository import PaperRepository, PaperMetadata
 from allfold.persistence.body_files import ManagedBodyFiles, identity
-from allfold.persistence.library_database import UnsafeLibraryPath
+from allfold.persistence.paper_database import UnsafePaperDatabase
 from library_helpers import seed_paper
 
 
@@ -49,8 +49,8 @@ def test_native_replacements_are_never_published_or_deleted(tmp_path, replacemen
                 outside = tmp_path / 'outside'; outside.write_bytes(b'unknown'); leaf.symlink_to(outside)
             else:
                 leaf.write_bytes(b'unknown')
-        with pytest.raises((OSError, UnsafeLibraryPath)): files.publish(actual)
-        with pytest.raises((OSError, UnsafeLibraryPath)): files.cleanup(actual)
+        with pytest.raises((OSError, UnsafePaperDatabase)): files.publish(actual)
+        with pytest.raises((OSError, UnsafePaperDatabase)): files.cleanup(actual)
         assert leaf.read_bytes() == b'unknown'
 
 
@@ -59,5 +59,5 @@ def test_unobserved_native_output_is_not_claimed_by_name_on_retry(tmp_path):
         pending = files.prepare_native()
         leaf = tmp_path / pending.temporary
         leaf.write_bytes(b'unknown after restart')
-        with pytest.raises((OSError, UnsafeLibraryPath)): files.cleanup(pending)
+        with pytest.raises((OSError, UnsafePaperDatabase)): files.cleanup(pending)
         assert leaf.read_bytes() == b'unknown after restart'

@@ -9,7 +9,7 @@ import pytest
 
 from allfold.persistence.safe_write import ContentChangedError
 from allfold.persistence.user_state import load_user_state, read_user_state, compare_write_user_state, UserStateError
-from safety_config_helpers import current_mapping_document
+from safety_config_helpers import current_library
 
 spec = importlib.util.spec_from_file_location('scope_cleanup', Path(__file__).resolve().parents[1] / 'tools/remove_conference_data.py')
 cleanup = importlib.util.module_from_spec(spec)
@@ -17,7 +17,7 @@ spec.loader.exec_module(cleanup)
 
 
 def legacy_state(tmp_path):
-    config, legacy, journal, service = current_mapping_document(tmp_path)
+    config, legacy, journal, service = current_library(tmp_path)
     saved = load_user_state(config)
     other = tmp_path / 'other.yaml'
     compare_write_user_state(other, saved.state, saved.revision.__class__(False, None))
@@ -125,7 +125,7 @@ def test_cleanup_refuses_concurrent_revision_change(tmp_path, monkeypatch):
 
 
 def test_new_user_scope_contract_contains_only_active_collections(tmp_path):
-    config, *_ = current_mapping_document(tmp_path)
+    config, *_ = current_library(tmp_path)
     saved = load_user_state(config)
     raw = json.loads(rows(saved.database_path)[0][2])
     assert set(raw) == {'journals', 'groups', 'custom_labels', 'access_services'}
@@ -136,7 +136,7 @@ def test_deleted_settings_api_cannot_read_or_recreate_retired_sources(tmp_path):
     from allfold.web.app import create_app
     from electron_test_helpers import OfflineBridge
     from test_settings_autosave import patch_body
-    config, *_ = current_mapping_document(tmp_path)
+    config, *_ = current_library(tmp_path)
     before = load_user_state(config)
     with TestClient(create_app(config, electron_bridge=OfflineBridge()), base_url='http://localhost') as client:
         initial = client.get('/api/ui/settings').json()

@@ -3,7 +3,7 @@ from allfold.application.browser_services import browser_scope_id
 from allfold.application.settings import SettingsSaveResult, save_settings
 from allfold.application.workspace_reset import workspace_target_identity
 from allfold.integrations.openalex_credentials import CREDENTIAL_PROVIDERS
-from allfold.persistence.paper_repository import LibraryError
+from allfold.persistence.paper_repository import PaperStorageError
 from allfold.persistence.safe_write import ContentChangedError
 
 
@@ -17,7 +17,7 @@ def settings_input_active(app) -> bool:
 
 
 def settings_revisions_current(before, after):
-    return (before.monitor_revision == after.monitor_revision and before.journal_revision == after.journal_revision
+    return (before.monitor_revision == after.monitor_revision and before.library_revision == after.library_revision
             and all(getattr(after, f'{provider}_key_action') == 'keep'
                     or getattr(after, f'{provider}_key_revision') == getattr(before, f'{provider}_key_revision')
                     for provider in CREDENTIAL_PROVIDERS))
@@ -69,7 +69,7 @@ def prepare_settings_effects(app, effects, *, draft=None, services=None):
         disk = host.read_configuration(allow_unavailable_credentials=True)
     if draft is not None and not creating and (
             draft.monitor_revision.digest != disk.browser.scope['config_revision']
-            or draft.journal_revision != disk.browser.revision
+            or draft.library_revision != disk.browser.revision
             or any(getattr(draft, f'{provider}_key_action') != 'keep'
                 and (provider in disk.unavailable_credentials or getattr(draft, f'{provider}_key_revision') != revision)
                 for provider, _, revision in disk.credentials)):
@@ -215,7 +215,7 @@ def settle_settings_effects(app, effects):
     if effects.get('accept_after'):
         try:
             accept_task_configuration(app)
-        except (ValueError, OSError, RuntimeError, LibraryError):
+        except (ValueError, OSError, RuntimeError, PaperStorageError):
             effects.setdefault('warnings', []).append('Configuration changed while saving. Reload to reconcile the saved state.')
 
 
@@ -258,11 +258,12 @@ def accept_task_configuration(app, *, allow_unavailable=False, require_readable_
     return tuple(effects.get('warnings', ()))
 
 
-def commit_user_state(app, *, services, preflight, write):
+def commit_user_state(app, *, services, preflight, write, verify_context):
     """Apply an already planned Import or Journal Service change with the same classification as Save."""
     effects = {}
     try:
         with app.state.settings_write_lock:
+            verify_context()
             if settings_input_active(app):
                 raise ConfigurationBusy('Configuration maintenance is in progress')
             preflight()
@@ -271,6 +272,7 @@ def commit_user_state(app, *, services, preflight, write):
         with app.state.settings_write_lock:
             if effects.get('change') is None and settings_input_active(app):
                 raise ConfigurationBusy('Configuration maintenance is in progress')
+            verify_context()
             verify_settings_target(effects)
             try:
                 return write()

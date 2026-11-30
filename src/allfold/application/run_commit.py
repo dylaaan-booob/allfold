@@ -9,8 +9,8 @@ from pathlib import Path
 from threading import Event
 from uuid import UUID
 
-from allfold.persistence.paper_repository import InvalidPaperState, PaperRecord, PaperRepository, LibraryMissingError
-from allfold.persistence.library_database import DATABASE_NAME
+from allfold.persistence.paper_repository import InvalidPaperState, PaperRecord, PaperRepository, PaperDatabaseMissing
+from allfold.persistence.paper_database import DATABASE_NAME
 
 from allfold.config import LoadedConfig, load_config
 from allfold.application.browser_services import BrowserServiceSnapshot
@@ -88,14 +88,14 @@ def capture_run_workspace(
         initialized = False
         try:
             repository = PaperRepository.open(config.output_dir)
-        except LibraryMissingError:
+        except PaperDatabaseMissing:
             if not create:
                 raise
             repository = PaperRepository.create(config.output_dir)
             initialized = True
         with repository:
             if initialized and inputs is not None:
-                inputs.library_initialized(repository.library_identity)
+                inputs.papers_initialized(repository.database_identity)
             initial_papers = {paper.id: paper for paper in repository.list_papers()}
             workspace_id = repository.workspace_id
         workspace_fd = os.dup(lock.directory)
@@ -121,7 +121,7 @@ def _verify_snapshot(snapshot: RunWorkspaceSnapshot, lock: WorkspaceOperationLoc
     try:
         info = os.fstat(descriptor)
         if (info.st_dev, info.st_ino) != snapshot.database_identity:
-            raise ContentChangedError("Run Paper library was replaced")
+            raise ContentChangedError("Run Paper database was replaced")
     finally:
         os.close(descriptor)
     with PaperRepository.open(snapshot.config.output_dir, expected_workspace_id=snapshot.workspace_id):

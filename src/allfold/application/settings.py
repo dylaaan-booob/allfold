@@ -19,25 +19,21 @@ from allfold.integrations.openalex_credentials import read_credential, write_cre
 
 from allfold.config import (
     AccessService,
-    SettingsList,
+    DEFAULT_COVER_ASSETS_DIR,
+    library_resource_paths,
+    LibraryState,
     DEFAULT_PROVIDER_ORDER, ENABLED_PROVIDERS,
-    parse_access_services_text,
-    parse_settings_list_text,
-    parse_entity_registry,
     validate_entity_mapping,
     validate_access_mapping,
     ConfigurationError,
     InstitutionConfig,
     WorkflowConfig,
     JournalConfig,
-    render_settings_list_text,
     LoadedConfig,
     LogLevel,
     build_loaded_config,
-    journal_whitelist_table,
-    parse_journal_whitelist_text,
     parse_monitor_definition,
-    validate_journal_storage,
+    validate_exchange_journals,
     validate_runtime_config,
 )
 from allfold.application.journal_lookup import verify_journal
@@ -58,7 +54,7 @@ from allfold.persistence.safe_write import (
 )
 from allfold.search import SearchBackendError, SearchExpressionError
 from allfold.persistence.user_state import (
-    ContentRevision, UserStateError, load_user_state, user_state_path,
+    ContentRevision, UserStateError, read_user_state, user_state_path,
     compare_write_user_state,
 )
 
@@ -92,7 +88,7 @@ class MonitorDraft:
     output_dir: Path
     log_level: LogLevel | str
     monitor_revision: ContentRevision
-    journal_revision: ContentRevision
+    library_revision: ContentRevision
     access_services: tuple[AccessService, ...] = ()
     groups: tuple[str, ...] = ()
     custom_labels: tuple[str, ...] = ()
@@ -127,7 +123,7 @@ class SettingsDeletionPlan:
 @dataclass(frozen=True)
 class SettingsDeletionApproval:
     monitor_revision: ContentRevision
-    journal_revision: ContentRevision
+    library_revision: ContentRevision
     service_ids: tuple[str, ...]
 
 
@@ -144,7 +140,7 @@ def plan_settings_deletions(saved: MonitorDraft, proposed: MonitorDraft) -> Sett
 
 class SettingsIssueSource(str, Enum):
     MONITOR_CONFIG = "monitor_config"
-    JOURNAL_DATA = "journal_data"
+    LIBRARY = "library"
     VALIDATION = "validation"
     STORAGE = "storage"
 
@@ -160,8 +156,8 @@ class SettingsIssue:
 @dataclass(frozen=True)
 class SettingsLoadResult:
     config_path: Path
-    journal_path: Path
-    venue_whitelist: Path
+    journal_registry: Path
+    cover_assets_dir: Path
     draft: MonitorDraft
     issues: tuple[SettingsIssue, ...]
 
@@ -193,10 +189,10 @@ class SettingsSaveResult:
     validation: SettingsValidationResult
     state: SettingsLoadResult
     issues: tuple[SettingsIssue, ...]
-    journal_written: bool
+    library_written: bool
     monitor_written: bool
     monitor_revision: ContentRevision
-    journal_revision: ContentRevision
+    library_revision: ContentRevision
     openalex_key_written: bool = False
     pubmed_key_written: bool = False
 
@@ -215,16 +211,16 @@ class SettingsSavePlan:
     draft: MonitorDraft
     validation: SettingsValidationResult
     previous_workspace: Path
-    journal_path: Path
     monitor_snapshot: _FileSnapshot = field(repr=False)
     monitor_target: str | None = field(repr=False)
-    journal_target: SettingsList | None
+    library_target: LibraryState | None
 
 
 @dataclass(frozen=True)
 class _DraftFields:
     name: str
-    venue_whitelist: Path
+    journal_registry: Path | None
+    cover_assets_dir: Path
     keyword_expression: str
     output_dir: Path
     date_spec: DateRangeSpec
@@ -292,7 +288,8 @@ def _read_snapshot(
 def _default_fields(config_path: Path) -> _DraftFields:
     return _DraftFields(
         name=config_path.stem,
-        venue_whitelist=Path("list.md"),
+        journal_registry=None,
+        cover_assets_dir=DEFAULT_COVER_ASSETS_DIR,
         keyword_expression="",
         output_dir=Path("workspace"),
         date_spec=DateRangeSpec(date.today().strftime("%Y-%m"), date.today().strftime("%Y-%m")),
@@ -307,7 +304,8 @@ def _recovery_fields(config_path: Path, raw: Any) -> _DraftFields:
 
     name = raw.get("name")
     keyword = raw.get("keyword_expression")
-    venue = raw.get("venue_whitelist")
+    registry = raw.get("journal_registry")
+    covers = raw.get("cover_assets_dir")
     output = raw.get("output_dir")
     log_level = raw.get("log_level")
     try:
@@ -324,9 +322,8 @@ def _recovery_fields(config_path: Path, raw: Any) -> _DraftFields:
     recovered_keyword = (
         keyword.strip() if isinstance(keyword, str) else defaults.keyword_expression
     )
-    recovered_venue = (
-        Path(venue) if isinstance(venue, str) and venue.strip() else defaults.venue_whitelist
-    )
+    recovered_registry = Path(registry) if isinstance(registry, str) and registry.strip() else None
+    recovered_covers = Path(covers) if isinstance(covers, str) and covers.strip() else defaults.cover_assets_dir
     recovered_output = (
         Path(output) if isinstance(output, str) and output.strip() else defaults.output_dir
     )
@@ -345,7 +342,8 @@ def _recovery_fields(config_path: Path, raw: Any) -> _DraftFields:
 
     return _DraftFields(
         name=recovered_name,
-        venue_whitelist=recovered_venue,
+        journal_registry=recovered_registry,
+        cover_assets_dir=recovered_covers,
         keyword_expression=recovered_keyword,
         output_dir=recovered_output,
         date_spec=recovered_date,
@@ -401,7 +399,8 @@ def _monitor_fields(
     return (
         _DraftFields(
             name=definition.name,
-            venue_whitelist=definition.venue_whitelist,
+            journal_registry=definition.journal_registry,
+            cover_assets_dir=definition.cover_assets_dir,
             keyword_expression=definition.keyword_expression,
             output_dir=definition.output_dir,
             date_spec=definition.date_spec,
@@ -415,102 +414,24 @@ def _monitor_fields(
     )
 
 
-def _journal_storage(contents: str, path: Path) -> tuple[tuple[JournalConfig, ...], ConfigurationError | None]:
-    """Keep unambiguous valid rows visible when another row is damaged."""
+def _read_library(config_path: Path) -> tuple[LibraryState, ContentRevision, SettingsIssue | None]:
     try:
-        return parse_journal_whitelist_text(contents, path=path), None
-    except ConfigurationError as error:
-        if sum(line.strip() == "## Journals" for line in contents.splitlines()) > 1:
-            raise
-        recovered = []
-        try:
-            columns, rows = journal_whitelist_table(contents, path=path)
-        except ConfigurationError:
-            rows, columns = (), 0
-        header = "## Journals\n\n| Journal | ISSN | eISSN | Access Service ID | Group | Labels |\n| --- | --- | --- | --- | --- | --- |\n"
-        for _, row in rows:
-            try:
-                recovered.extend(parse_journal_whitelist_text(header + row + "\n", path=path))
-            except ConfigurationError:
-                continue
-        unique = tuple(j for j in recovered if all(
-            sum(identifier in other.identifiers for other in recovered) == 1 for identifier in j.identifiers
-        ))
-        return unique, error
+        snapshot = read_user_state(config_path, allow_missing=True)
+        return snapshot.state, snapshot.revision, None
+    except UserStateError as error:
+        issue = SettingsIssue(SettingsIssueSource.LIBRARY, str(error), field=error.field, path=error.path)
+        return LibraryState((), (), (), ()), ContentRevision(True, None), issue
 
 
-def _journal_path(config_path: Path, fields: _DraftFields) -> Path:
-    # Retain the lexical path so snapshot checks can reject symlink substitution.
-    value = fields.venue_whitelist
-    return value.absolute() if value.is_absolute() else (config_path.parent / value).absolute()
-
-
-def load_settings(config_path: Path, *, read_only=False) -> SettingsLoadResult:
-    """Load an editable Settings state without requiring valid runtime config."""
+def load_settings(config_path: Path) -> SettingsLoadResult:
+    """Load an editable Settings state without accepting or initializing it."""
 
     config_path = config_path.resolve()
-    monitor_snapshot = _read_snapshot(
-        config_path,
-        source=SettingsIssueSource.MONITOR_CONFIG,
-    )
+    monitor_snapshot = _read_snapshot(config_path, source=SettingsIssueSource.MONITOR_CONFIG)
     fields, monitor_issues = _monitor_fields(config_path, monitor_snapshot)
-    journal_path = _journal_path(config_path, fields)
-    journal_snapshot = _read_journal_snapshot(config_path, journal_path, read_only=read_only)
-
-    journal_issues: list[SettingsIssue] = [journal_snapshot.issue] if journal_snapshot.issue else []
-    journals: tuple[JournalConfig, ...] = ()
-    access_services: tuple[AccessService, ...] = ()
-    groups: tuple[str, ...] = ()
-    custom_labels: tuple[str, ...] = ()
-    if not journal_snapshot.revision.exists:
-        journal_issues.append(
-            SettingsIssue(
-                source=SettingsIssueSource.JOURNAL_DATA,
-                message="journal data file is missing",
-                path=journal_path,
-            )
-        )
-    elif journal_snapshot.contents is None:
-        assert journal_snapshot.issue is not None
-    else:
-        contents = journal_snapshot.contents
-        # 单个受管理区段损坏时，保留其他区段以及 Journals 中仍可信的行；
-        # 联合 Schema 校验仅决定是否允许保存，不应清空可展示的数据。
-        try:
-            journals, damage = _journal_storage(contents, journal_path)
-            if damage is not None:
-                journal_issues.append(SettingsIssue(SettingsIssueSource.JOURNAL_DATA, str(damage), field="journals", path=journal_path))
-        except ConfigurationError as error:
-            journal_issues.append(
-                SettingsIssue(
-                    source=SettingsIssueSource.JOURNAL_DATA,
-                    message=str(error),
-                    field="journals",
-                    path=journal_path,
-                )
-            )
-        headings = {line.strip() for line in contents.splitlines()}
-        if "## Access Services" in headings:
-            try:
-                access_services = parse_access_services_text(contents, path=journal_path)
-            except ConfigurationError as error:
-                journal_issues.append(SettingsIssue(SettingsIssueSource.JOURNAL_DATA, str(error), field="access_services", path=journal_path))
-        for labels in (False, True):
-            try:
-                names = parse_entity_registry(contents, path=journal_path, labels=labels)
-                if labels:
-                    custom_labels = names
-                else:
-                    groups = names
-            except ConfigurationError as error:
-                journal_issues.append(SettingsIssue(SettingsIssueSource.JOURNAL_DATA, str(error),
-                                                    field=error.field, path=journal_path))
-        if not journal_issues:
-            try:
-                parse_settings_list_text(contents, path=journal_path)
-            except ConfigurationError as error:
-                journal_issues.append(SettingsIssue(SettingsIssueSource.JOURNAL_DATA, str(error),
-                                                    field=error.field, path=journal_path))
+    registry, covers = library_resource_paths(config_path, fields.journal_registry, fields.cover_assets_dir)
+    library, library_revision, library_issue = _read_library(config_path)
+    issues = (*monitor_issues, library_issue) if library_issue is not None else monitor_issues
 
     credentials = {}
     for provider in ("openalex", "pubmed"):
@@ -526,15 +447,15 @@ def load_settings(config_path: Path, *, read_only=False) -> SettingsLoadResult:
         **credentials,
         name=fields.name,
         keyword_expression=fields.keyword_expression,
-        journals=journals,
-        access_services=access_services,
-        groups=groups,
-        custom_labels=custom_labels,
+        journals=library.journals,
+        access_services=library.access_services,
+        groups=library.groups,
+        custom_labels=library.custom_labels,
         date_spec=fields.date_spec,
         output_dir=fields.output_dir,
         log_level=fields.log_level,
         monitor_revision=monitor_snapshot.revision,
-        journal_revision=journal_snapshot.revision,
+        library_revision=library_revision,
         institution=fields.institution,
         workflow=fields.workflow,
         enabled_providers=fields.enabled_providers,
@@ -542,10 +463,10 @@ def load_settings(config_path: Path, *, read_only=False) -> SettingsLoadResult:
     )
     return SettingsLoadResult(
         config_path=config_path,
-        journal_path=journal_path,
-        venue_whitelist=fields.venue_whitelist,
+        journal_registry=registry,
+        cover_assets_dir=covers,
         draft=draft,
-        issues=tuple((*monitor_issues, *journal_issues)),
+        issues=issues,
     )
 
 
@@ -564,40 +485,21 @@ def accepted_settings(accepted) -> SettingsLoadResult:
         journals=browser.journals, access_services=browser.services,
         groups=browser.groups, custom_labels=browser.custom_labels, date_spec=fields.date_spec,
         output_dir=fields.output_dir, log_level=fields.log_level, monitor_revision=revision,
-        journal_revision=browser.revision, institution=fields.institution, workflow=fields.workflow,
+        library_revision=browser.revision, institution=fields.institution, workflow=fields.workflow,
         provider_aliases=fields.provider_aliases, provider_order=fields.provider_order,
         enabled_providers=fields.enabled_providers, crossref_mailto=fields.crossref_mailto, **credentials)
-    return SettingsLoadResult(browser.config_path, _journal_path(browser.config_path, fields), fields.venue_whitelist,
-                              draft, issues)
-
-
-def _read_journal_snapshot(config_path: Path, legacy_path: Path, *, read_only=False) -> _FileSnapshot:
-    """Project SQLite for existing editor/exchange adapters; never read it as authority."""
-    try:
-        snapshot = load_user_state(config_path, legacy_path, read_only=read_only)
-        state = snapshot.state
-        contents = render_settings_list_text(None, state.journals, path=legacy_path,
-                                            groups=state.groups, custom_labels=state.custom_labels,
-                                            access_services=state.access_services)
-        return _FileSnapshot(snapshot.revision, contents, None)
-    except ConfigurationError as error:
-        # Invalid initial Markdown can still be inspected, but its issue blocks Save.
-        path = user_state_path(config_path)
-        legacy = _read_snapshot(legacy_path, source=SettingsIssueSource.JOURNAL_DATA) if not path.exists() else None
-        return _FileSnapshot(ContentRevision(True, None) if legacy is None else legacy.revision,
-                             legacy.contents if legacy else None,
-                             SettingsIssue(SettingsIssueSource.JOURNAL_DATA, str(error),
-                                           field=error.field, path=path))
+    return SettingsLoadResult(browser.config_path, accepted.config.journal_registry,
+                              accepted.config.cover_assets_dir, draft, issues)
 
 
 def _draft_monitor_mapping(
     draft: MonitorDraft,
     *,
-    venue_whitelist: Path,
+    storage_fields: _DraftFields,
 ) -> dict[str, object]:
     raw: dict[str, object] = {
         "name": draft.name,
-        "venue_whitelist": venue_whitelist,
+        "cover_assets_dir": storage_fields.cover_assets_dir,
         "keyword_expression": draft.keyword_expression,
         "enabled_providers": draft.enabled_providers,
         "provider_order": draft.provider_order,
@@ -606,6 +508,8 @@ def _draft_monitor_mapping(
         "output_dir": draft.output_dir,
         "log_level": draft.log_level,
     }
+    if storage_fields.journal_registry is not None:
+        raw["journal_registry"] = storage_fields.journal_registry
     raw["from_month"] = draft.date_spec.from_month
     raw["to_month"] = draft.date_spec.to_month
     raw["institution"] = draft.institution
@@ -630,7 +534,7 @@ def validate_settings(
             config_path,
             _draft_monitor_mapping(
                 draft,
-                venue_whitelist=storage_fields.venue_whitelist,
+                storage_fields=storage_fields,
             ),
         )
         for provider in ("openalex", "pubmed"):
@@ -642,7 +546,7 @@ def validate_settings(
                 raise ConfigurationError("API Key has an invalid format", field=f"{provider}_api_key")
         validate_access_mapping(draft.journals, draft.access_services)
         config = build_loaded_config(config_path, definition, draft.journals)
-        validate_journal_storage(config.journals)
+        validate_exchange_journals(config.journals)
         validate_entity_mapping(draft.journals, draft.groups, draft.custom_labels)
         resolved = validate_runtime_config(config, today=date.today())
     except ConfigurationError as error:
@@ -713,11 +617,11 @@ def validate_settings(
 def _render_monitor_yaml(
     draft: MonitorDraft,
     *,
-    venue_whitelist: Path,
+    storage_fields: _DraftFields,
 ) -> str:
     values: dict[str, object] = {
         "name": draft.name,
-        "venue_whitelist": str(venue_whitelist),
+        "cover_assets_dir": str(storage_fields.cover_assets_dir),
         "keyword_expression": draft.keyword_expression,
         "enabled_providers": list(draft.enabled_providers),
         "provider_order": list(draft.provider_order),
@@ -725,6 +629,8 @@ def _render_monitor_yaml(
         "crossref_mailto": draft.crossref_mailto,
         "output_dir": str(draft.output_dir),
     }
+    if storage_fields.journal_registry is not None:
+        values["journal_registry"] = str(storage_fields.journal_registry)
     values["from_month"] = draft.date_spec.from_month
     values["to_month"] = draft.date_spec.to_month
     values["log_level"] = (
@@ -761,7 +667,7 @@ def _result_from_state(
     validation: SettingsValidationResult,
     state: SettingsLoadResult,
     issues: tuple[SettingsIssue, ...],
-    journal_written: bool,
+    library_written: bool,
     monitor_written: bool,
 ) -> SettingsSaveResult:
     return SettingsSaveResult(
@@ -769,10 +675,10 @@ def _result_from_state(
         validation=validation,
         state=state,
         issues=issues,
-        journal_written=journal_written,
+        library_written=library_written,
         monitor_written=monitor_written,
         monitor_revision=state.draft.monitor_revision,
-        journal_revision=state.draft.journal_revision,
+        library_revision=state.draft.library_revision,
     )
 
 
@@ -826,7 +732,7 @@ def save_settings(
                     except OpenAlexCredentialError:
                         pass
                     written[f"{provider}_key_written"] = committed
-                    partial = result.journal_written or result.monitor_written or any(written.values())
+                    partial = result.library_written or result.monitor_written or any(written.values())
                     outcome = SettingsSaveOutcome.PARTIAL_SAVE if partial else (
                         SettingsSaveOutcome.REVISION_CONFLICT if isinstance(error, ContentChangedError) else SettingsSaveOutcome.WRITE_FAILED)
                     return replace(result, outcome=outcome, state=load_settings(config_path), **written,
@@ -842,7 +748,7 @@ def save_settings(
             validation=prepared.validation,
             state=load_settings(config_path),
             issues=(SettingsIssue(SettingsIssueSource.STORAGE, f"Workspace path change refused: {error}"),),
-            journal_written=False, monitor_written=False,
+            library_written=False, monitor_written=False,
         )
 
 
@@ -862,7 +768,7 @@ def _credential_conflict(config_path: Path, draft: MonitorDraft,
             return _result_from_state(outcome=SettingsSaveOutcome.REVISION_CONFLICT,
                 validation=validation, state=load_settings(config_path),
                 issues=(SettingsIssue(SettingsIssueSource.STORAGE, str(error), field=f"{provider}_api_key"),),
-                journal_written=False, monitor_written=False)
+                library_written=False, monitor_written=False)
     return None
 
 
@@ -883,23 +789,22 @@ def prepare_settings_save(
             validation=validation,
             state=state,
             issues=validation.issues,
-            journal_written=False,
+            library_written=False,
             monitor_written=False,
         )
 
     stored_state = load_settings(config_path)
     if conflict := _credential_conflict(config_path, draft, validation):
         return conflict
-    journal_path = stored_state.journal_path
 
     monitor_snapshot = _read_snapshot(
         config_path,
         source=SettingsIssueSource.MONITOR_CONFIG,
     )
-    journal_snapshot = _read_journal_snapshot(config_path, journal_path)
+    _, library_revision, library_issue = _read_library(config_path)
     read_issues = tuple(
         issue
-        for issue in (monitor_snapshot.issue, journal_snapshot.issue)
+        for issue in (monitor_snapshot.issue, library_issue)
         if issue is not None
     )
     if read_issues:
@@ -909,15 +814,15 @@ def prepare_settings_save(
             validation=validation,
             state=state,
             issues=read_issues,
-            journal_written=False,
+            library_written=False,
             monitor_written=False,
         )
 
     if (
         monitor_snapshot.revision != draft.monitor_revision
-        or journal_snapshot.revision != draft.journal_revision
+        or library_revision != draft.library_revision
         or stored_state.draft.monitor_revision != draft.monitor_revision
-        or stored_state.draft.journal_revision != draft.journal_revision
+        or stored_state.draft.library_revision != draft.library_revision
     ):
         state = load_settings(config_path)
         return _result_from_state(
@@ -930,12 +835,12 @@ def prepare_settings_save(
                     message="Settings files changed after they were opened",
                 ),
             ),
-            journal_written=False,
+            library_written=False,
             monitor_written=False,
         )
 
     storage_fields, _ = _monitor_fields(config_path, monitor_snapshot)
-    list_unchanged = (
+    library_unchanged = (
         (draft.journals, draft.access_services, draft.groups, draft.custom_labels)
         == (stored_state.draft.journals, stored_state.draft.access_services,
             stored_state.draft.groups, stored_state.draft.custom_labels)
@@ -950,17 +855,13 @@ def prepare_settings_save(
             and issue.message == "monitor config file is missing"
         )
     )
-    # 可信行恢复仅用于展示；损坏磁盘不能经普通 Save 修复。
     try:
         if blocking_issues:
             raise ConfigurationError("Settings storage has unresolved issues; reload or repair explicitly")
-        if journal_snapshot.contents is None:
-            raise ConfigurationError("journal configuration is missing")
-        parse_settings_list_text(journal_snapshot.contents, path=journal_path)
         deletion_plan = plan_settings_deletions(stored_state.draft, draft)
         if deletion_plan.required:
             expected = SettingsDeletionApproval(
-                draft.monitor_revision, draft.journal_revision,
+                draft.monitor_revision, draft.library_revision,
                 tuple(s.id for s in deletion_plan.services),
             )
             if deletion_approval != expected:
@@ -970,14 +871,14 @@ def prepare_settings_save(
         return _result_from_state(
             outcome=SettingsSaveOutcome.INVALID_DRAFT, validation=validation,
             state=stored_state,
-            issues=(SettingsIssue(SettingsIssueSource.JOURNAL_DATA, str(error),
-                                  field=error.field, path=journal_path),),
-            journal_written=False, monitor_written=False,
+            issues=(SettingsIssue(SettingsIssueSource.LIBRARY, str(error),
+                                  field=error.field, path=user_state_path(config_path)),),
+            library_written=False, monitor_written=False,
         )
 
     try:
-        if not list_unchanged:
-            draft = _resolve_settings_targets(config_path, draft, journal_snapshot, storage_fields, client)
+        if not library_unchanged:
+            draft = _resolve_settings_targets(draft, stored_state, client)
             validation = validate_settings(config_path, draft)
         if validation.outcome is SettingsValidationOutcome.INVALID:
             raise ConfigurationError("; ".join(i.message for i in validation.issues))
@@ -989,49 +890,28 @@ def prepare_settings_save(
             outcome=SettingsSaveOutcome.INVALID_DRAFT, validation=validation,
             state=load_settings(config_path),
             issues=(SettingsIssue(SettingsIssueSource.VALIDATION, str(error)),),
-            journal_written=False, monitor_written=False,
+            library_written=False, monitor_written=False,
         )
 
     # Provider work is transient. Recheck BOTH original revisions before any write.
     monitor_snapshot = _read_snapshot(config_path, source=SettingsIssueSource.MONITOR_CONFIG)
-    journal_snapshot = _read_journal_snapshot(config_path, journal_path)
-    if monitor_snapshot.revision != draft.monitor_revision or journal_snapshot.revision != draft.journal_revision:
+    _, library_revision, _ = _read_library(config_path)
+    if monitor_snapshot.revision != draft.monitor_revision or library_revision != draft.library_revision:
         return _result_from_state(
             outcome=SettingsSaveOutcome.REVISION_CONFLICT, validation=validation,
             state=load_settings(config_path),
             issues=(SettingsIssue(SettingsIssueSource.STORAGE, "Settings files changed during metadata resolution"),),
-            journal_written=False, monitor_written=False,
+            library_written=False, monitor_written=False,
         )
-    try:
-        # 数据归属决定写入目标。纯用户状态编辑不触及 YAML。
-        journal_changed = (
-            (draft.journals, draft.access_services, draft.groups, draft.custom_labels)
-            != (stored_state.draft.journals, stored_state.draft.access_services,
-                stored_state.draft.groups, stored_state.draft.custom_labels)
-        )
-        monitor_changed = (
-            not monitor_snapshot.revision.exists
-            or _draft_monitor_mapping(draft, venue_whitelist=storage_fields.venue_whitelist)
-            != _draft_monitor_mapping(stored_state.draft, venue_whitelist=storage_fields.venue_whitelist)
-        )
-        journal_target = (
-            render_settings_list_text(journal_snapshot.contents, draft.journals,
-                                      groups=draft.groups, custom_labels=draft.custom_labels,
-                                      access_services=draft.access_services, path=journal_path)
-            if journal_changed else journal_snapshot.contents
-        )
-        monitor_target = (
-            _render_monitor_yaml(draft, venue_whitelist=storage_fields.venue_whitelist)
-            if monitor_changed else monitor_snapshot.contents
-        )
-        journal_changed = journal_changed and journal_target != journal_snapshot.contents
-        monitor_changed = monitor_changed and monitor_target != monitor_snapshot.contents
-    except ConfigurationError as error:
-        return _result_from_state(
-            outcome=SettingsSaveOutcome.INVALID_DRAFT, validation=validation,
-            state=load_settings(config_path), issues=(SettingsIssue(SettingsIssueSource.JOURNAL_DATA, str(error)),),
-            journal_written=False, monitor_written=False,
-        )
+    library_changed = (
+        not draft.library_revision.exists
+        or (draft.journals, draft.access_services, draft.groups, draft.custom_labels)
+        != (stored_state.draft.journals, stored_state.draft.access_services,
+            stored_state.draft.groups, stored_state.draft.custom_labels)
+    )
+    monitor_changed = (not monitor_snapshot.revision.exists
+        or _draft_monitor_mapping(draft, storage_fields=storage_fields)
+        != _draft_monitor_mapping(stored_state.draft, storage_fields=storage_fields))
 
     return SettingsSavePlan(
         config_path=config_path,
@@ -1039,37 +919,36 @@ def prepare_settings_save(
         draft=draft,
         validation=validation,
         previous_workspace=stored_state.draft.output_dir,
-        journal_path=journal_path,
         monitor_snapshot=monitor_snapshot,
-        monitor_target=monitor_target if monitor_changed else None,
-        journal_target=SettingsList(draft.journals, draft.groups, draft.custom_labels, draft.access_services)
-        if journal_changed else None,
+        monitor_target=_render_monitor_yaml(draft, storage_fields=storage_fields) if monitor_changed else None,
+        library_target=LibraryState(draft.journals, draft.groups, draft.custom_labels, draft.access_services)
+        if library_changed else None,
     )
 
 
 def _commit_settings(plan: SettingsSavePlan, *, operation_locks: tuple) -> SettingsSaveResult:
     config_path, draft, validation = plan.config_path, plan.draft, plan.validation
-    journal_path, monitor_snapshot, monitor_target = plan.journal_path, plan.monitor_snapshot, plan.monitor_target
-    journal_changed, monitor_changed = plan.journal_target is not None, monitor_target is not None
+    monitor_snapshot, monitor_target = plan.monitor_snapshot, plan.monitor_target
+    library_changed, monitor_changed = plan.library_target is not None, monitor_target is not None
     if (_read_snapshot(config_path, source=SettingsIssueSource.MONITOR_CONFIG).revision != draft.monitor_revision
-            or _read_journal_snapshot(config_path, journal_path).revision != draft.journal_revision):
+            or _read_library(config_path)[1] != draft.library_revision):
         return _result_from_state(
             outcome=SettingsSaveOutcome.REVISION_CONFLICT, validation=validation,
             state=load_settings(config_path),
             issues=(SettingsIssue(SettingsIssueSource.STORAGE, "Settings files changed after Save preparation"),),
-            journal_written=False, monitor_written=False,
+            library_written=False, monitor_written=False,
         )
 
     try:
         for lock in operation_locks:
             lock.verify()
         # State-only Save still checks the monitor revision at the actual write boundary.
-        if journal_changed and _read_snapshot(
+        if library_changed and _read_snapshot(
             config_path, source=SettingsIssueSource.MONITOR_CONFIG,
         ).revision != draft.monitor_revision:
-            raise ContentChangedError("monitor config changed before journal data write")
-        if journal_changed:
-            compare_write_user_state(config_path, plan.journal_target, draft.journal_revision)
+            raise ContentChangedError("monitor config changed before Library write")
+        if library_changed:
+            compare_write_user_state(config_path, plan.library_target, draft.library_revision)
     except (ContentChangedError, FileExistsError) as error:
         state = load_settings(config_path)
         return _result_from_state(
@@ -1079,16 +958,16 @@ def _commit_settings(plan: SettingsSavePlan, *, operation_locks: tuple) -> Setti
             issues=(
                 SettingsIssue(
                     source=SettingsIssueSource.STORAGE,
-                    message=f"Settings revision conflict before journal data write: {error}",
+                    message=f"Settings revision conflict before Library write: {error}",
                 ),
             ),
-            journal_written=False,
+            library_written=False,
             monitor_written=False,
         )
     except (CompareReadError, OSError, UserStateError) as error:
         state = load_settings(config_path)
         # A storage error can follow commit; reload the scope to report the actual result.
-        committed = journal_changed and not state.issues and (
+        committed = library_changed and not state.issues and (
             state.draft.journals, state.draft.groups, state.draft.custom_labels, state.draft.access_services
         ) == (draft.journals, draft.groups, draft.custom_labels, draft.access_services)
         return _result_from_state(
@@ -1097,26 +976,26 @@ def _commit_settings(plan: SettingsSavePlan, *, operation_locks: tuple) -> Setti
             state=state,
             issues=(
                 SettingsIssue(
-                    source=SettingsIssueSource.JOURNAL_DATA,
-                    message=f"unable to finish journal data write: {error}",
-                    path=journal_path,
+                    source=SettingsIssueSource.LIBRARY,
+                    message=f"unable to finish Library write: {error}",
+                    path=user_state_path(config_path),
                 ),
             ),
-            journal_written=committed,
+            library_written=committed,
             monitor_written=False,
         )
 
     try:
         for lock in operation_locks:
             lock.verify()
-        if not journal_changed and _read_journal_snapshot(config_path, journal_path).revision != draft.journal_revision:
-            raise ContentChangedError("journal data changed before monitor configuration write")
+        if not library_changed and _read_library(config_path)[1] != draft.library_revision:
+            raise ContentChangedError("Library changed before monitor configuration write")
         if monitor_changed:
             _write_snapshot_target(config_path, monitor_target, monitor_snapshot)
     except (ContentChangedError, FileExistsError) as error:
         state = load_settings(config_path)
         return _result_from_state(
-            outcome=SettingsSaveOutcome.PARTIAL_SAVE if journal_changed else SettingsSaveOutcome.REVISION_CONFLICT,
+            outcome=SettingsSaveOutcome.PARTIAL_SAVE if library_changed else SettingsSaveOutcome.REVISION_CONFLICT,
             validation=validation,
             state=state,
             issues=(
@@ -1126,14 +1005,14 @@ def _commit_settings(plan: SettingsSavePlan, *, operation_locks: tuple) -> Setti
                     path=config_path,
                 ),
             ),
-            journal_written=journal_changed,
+            library_written=library_changed,
             monitor_written=False,
         )
     except (CompareReadError, OSError) as error:
         state = load_settings(config_path)
         committed = monitor_changed and state.draft.monitor_revision.digest == _digest(monitor_target)
         return _result_from_state(
-            outcome=SettingsSaveOutcome.PARTIAL_SAVE if journal_changed or committed else SettingsSaveOutcome.WRITE_FAILED,
+            outcome=SettingsSaveOutcome.PARTIAL_SAVE if library_changed or committed else SettingsSaveOutcome.WRITE_FAILED,
             validation=validation,
             state=state,
             issues=(
@@ -1143,7 +1022,7 @@ def _commit_settings(plan: SettingsSavePlan, *, operation_locks: tuple) -> Setti
                     path=config_path,
                 ),
             ),
-            journal_written=journal_changed,
+            library_written=library_changed,
             monitor_written=committed,
         )
 
@@ -1153,18 +1032,16 @@ def _commit_settings(plan: SettingsSavePlan, *, operation_locks: tuple) -> Setti
         validation=validation,
         state=state,
         issues=state.issues,
-        journal_written=journal_changed,
+        library_written=library_changed,
         monitor_written=monitor_changed,
     )
 
 
-def _resolve_settings_targets(config_path: Path, draft: MonitorDraft, snapshot: _FileSnapshot,
-                              fields: _DraftFields, client: OpenAlexClient | None) -> MonitorDraft:
-    list_path = _journal_path(config_path, fields)
-    persisted = parse_journal_whitelist_text(snapshot.contents, path=list_path)
-    saved = {(j.issn, j.eissn): j for j in persisted}
+def _resolve_settings_targets(draft: MonitorDraft, stored: SettingsLoadResult,
+                              client: OpenAlexClient | None) -> MonitorDraft:
+    saved = {(journal.issn, journal.eissn): journal for journal in stored.draft.journals}
     from allfold.application.carsi_catalog import validate_carsi_service, CatalogError
-    old_services = {service.id: service for service in parse_access_services_text(snapshot.contents, path=list_path)}
+    old_services = {service.id: service for service in stored.draft.access_services}
     services = []
     for service in draft.access_services:
         old = old_services.get(service.id)
@@ -1183,5 +1060,5 @@ def _resolve_settings_targets(config_path: Path, draft: MonitorDraft, snapshot: 
         if old is not None and journal.name == old.name:
             journals.append(journal)
         else:
-            journals.append(verify_journal(list_path, journal, client=client))
+            journals.append(verify_journal(stored.journal_registry, journal, client=client))
     return replace(draft, journals=tuple(journals), access_services=tuple(services))

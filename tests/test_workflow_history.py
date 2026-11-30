@@ -176,10 +176,10 @@ def test_existing_wos_history_remains_readable_without_a_run_snapshot(tmp_path):
 
 @pytest.mark.parametrize('observed,expected', [(True,'opened'), (False,'needs_attention')])
 def test_login_history_requires_observed_target_evidence(tmp_path, observed, expected):
-    from safety_config_helpers import current_mapping_document
+    from safety_config_helpers import current_library
     from allfold.application.coordinators.login import LoginCoordinator
     from test_login import Native
-    config, _, _, service = current_mapping_document(tmp_path)
+    config, _, _, service = current_library(tmp_path)
     config.write_text(config.read_text() + 'institution:\n  name: Fixture University\n')
     store = DiagnosticStore(config, root=tmp_path / 'logs')
     bridge, lock = Native(), BrowserTaskLock()
@@ -202,14 +202,14 @@ def test_login_history_requires_observed_target_evidence(tmp_path, observed, exp
     assert record['details']['results'][0]['recovery'] == recovery
 
 def test_cover_history_does_not_confirm_invalid_native_image(tmp_path):
-    from safety_config_helpers import current_mapping_document
+    from safety_config_helpers import current_library
     from allfold.application.coordinators.journal_covers import JournalCoverSearch
     from electron_test_helpers import PendingBridge
-    config, legacy, journal, _ = current_mapping_document(tmp_path)
+    config, _, journal, _ = current_library(tmp_path)
     store = DiagnosticStore(config, root=tmp_path / 'logs')
     bridge, lock = PendingBridge(), BrowserTaskLock()
     covers = JournalCoverSearch(bridge, lock, diagnostics=store)
-    started = covers.start(legacy, (journal,), journal.key, config_path=config)
+    started = covers.start(tmp_path / 'journal-assets', (journal,), journal.key, config_path=config)
     assert bridge.dispatched.wait(2)
     assert bridge.calls[0][1]['task_id'] == started['request_id']
     bridge.future.set_result({'image_base64':'not-valid-image', 'source_url':'https://example.org/cover.png'})

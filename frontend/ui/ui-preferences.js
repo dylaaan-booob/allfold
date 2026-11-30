@@ -3,11 +3,11 @@
 window.allfoldUIPreferences=(()=>{
   // Retire exactly the replaced presentation keys when this profile next opens.
   try{
-    for(const key of ['inbox-rhine.archive-debug','inbox-rhine.developer-mode','allfold.ui.archive-disabled'])
+    for(const key of ['inbox-rhine.archive-debug','inbox-rhine.developer-mode'])
       localStorage.removeItem(key);
   }catch{ /* Preferences are still usable when storage is unavailable. */ }
-  const keys={arrayDisabled:'allfold.ui.array-disabled',fullscreenDisabled:'allfold.ui.fullscreen-disabled'};
-  const values={arrayDisabled:true,fullscreenDisabled:false};
+  const keys={fullscreenDisabled:'allfold.ui.fullscreen-disabled'};
+  const values={fullscreenDisabled:false};
   for(const name of Object.keys(keys)){
     try {
       const saved=localStorage.getItem(keys[name]);
@@ -24,9 +24,7 @@ window.allfoldUIPreferences=(()=>{
     if(failure)throw failure;
   }
   return Object.freeze({
-    arrayDisabled:()=>values.arrayDisabled,
     fullscreenDisabled:()=>values.fullscreenDisabled,
-    setArrayDisabled:value=>set('arrayDisabled',value),
     setFullscreenDisabled:value=>set('fullscreenDisabled',value),
   });
 })();

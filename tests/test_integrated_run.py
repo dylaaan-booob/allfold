@@ -3,7 +3,8 @@ from dataclasses import replace
 
 import pytest
 
-from allfold.config import load_config, JournalConfig, render_settings_list_text
+from allfold.config import load_config, JournalConfig
+from settings_api_helpers import seed_library
 from allfold.models import ExternalIds, MetadataSource, ProviderWorkEvidence
 from allfold.providers.integrated import DiscoveryResult
 from integrated_run_helpers import EmptyLookup, run_integrated
@@ -13,8 +14,7 @@ from library_helpers import read_papers, read_paper
 def config(tmp_path, enabled=('pubmed','openalex')):
     path=tmp_path/'monitor.yaml'
     path.write_text('keyword_expression: learning\noutput_dir: workspace\nfrom_month: 2026-01\nto_month: 2026-03\n')
-    scope=tmp_path/'list.md'
-    scope.write_text(render_settings_list_text(None,(JournalConfig(name='Test',issn='0006-341X'),),path=scope,groups=(),custom_labels=(),access_services=()))
+    seed_library(path, JournalConfig(name='Test', issn='0006-341X'))
     return path,replace(load_config(path),enabled_providers=enabled)
 
 

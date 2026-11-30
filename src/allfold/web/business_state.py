@@ -16,14 +16,15 @@ from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 
 from allfold.persistence.paper_repository import StaleWriteError
+from allfold.persistence.safe_write import ContentChangedError
 
 CONTEXT_HEADER = "X-Allfold-State-Context"
 _DOMAINS = {
-    "run", "login", "cover", "cover-image", "settings", "history",
+    "run", "login", "library", "library-cover-search", "library-cover-image", "settings", "history",
     "browser-services", "credentials", "workspace-structure", "paper", "paper-availability",
 }
 _STATE_PATHS = {
-    "/api/ui/run", "/api/login/state", "/settings/covers/search", "/api/ui/settings",
+    "/api/ui/run", "/api/login/state", "/api/ui/settings",
     "/api/history", "/api/ui/browser-services", "/api/ui/workspace",
 }
 _RESOURCE = re.compile(r"[a-zA-Z0-9_-]{1,96}\Z")
@@ -236,6 +237,12 @@ def require_paper_context(request: Request) -> None:
         raise StaleWriteError('Workspace context changed')
 
 
+def require_library_context(request: Request) -> None:
+    """Validate the captured renderer context at Library write admission."""
+    if request.state.library_context != request.app.state.business_changes.context_stamp:
+        raise ContentChangedError('Library context changed')
+
+
 def install_business_state(app: FastAPI, changes: BusinessChanges, *, authority: str, token: str) -> None:
     origin = f"http://{authority}"
 
@@ -260,19 +267,26 @@ def install_business_state(app: FastAPI, changes: BusinessChanges, *, authority:
         path = request.url.path
         paper_path = path == "/api/papers" or path.startswith(("/api/papers/", "/api/ui/papers/"))
         workspace_request = paper_path or path == "/api/ui/workspace"
-        if paper_path or request.method == "GET" and (path in _STATE_PATHS or
-                path.startswith("/settings/covers/") and path.endswith("/detail")):
+        library_request = path == "/api/ui/library" or path.startswith("/api/ui/library/")
+        guarded = workspace_request or library_request
+        if paper_path or library_request or request.method == "GET" and path in _STATE_PATHS:
             stamp = changes.context_stamp
-            expected = request.headers.get(CONTEXT_HEADER) if workspace_request else None
+            expected = request.headers.get(CONTEXT_HEADER) if guarded else None
+            message = "Library context changed" if library_request else "Workspace context changed"
             if expected is not None and expected != stamp:
-                return JSONResponse({"message": "Workspace context changed"}, status_code=409,
-                                    headers={"Cache-Control": "no-store", CONTEXT_HEADER: stamp})
+                return _context_conflict(message, stamp)
             if paper_path:
                 request.state.paper_context = stamp
+            if library_request:
+                request.state.library_context = stamp
             response = await call_next(request)
-            if workspace_request and request.method == "GET" and (current := changes.context_stamp) != stamp:
-                return JSONResponse({"message": "Workspace context changed"}, status_code=409,
-                                    headers={"Cache-Control": "no-store", CONTEXT_HEADER: current})
+            if guarded and request.method == "GET" and (current := changes.context_stamp) != stamp:
+                return _context_conflict(message, current)
             response.headers[CONTEXT_HEADER] = stamp
             return response
         return await call_next(request)
+
+
+def _context_conflict(message: str, stamp: str) -> JSONResponse:
+    return JSONResponse({"message": message}, status_code=409,
+                        headers={"Cache-Control": "no-store", CONTEXT_HEADER: stamp})

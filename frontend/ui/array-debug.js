@@ -1,15 +1,12 @@
 'use strict';
-function arrayDebugDimensions(values,width,maxHeight,defaultPane,defaultReader) {
-  const pane=value=>Math.max(1,Math.min(Math.max(1,width-1),value));
-  return {paneWidth:pane(values.paneWidth??defaultPane),readerPaneWidth:pane(values.readerPaneWidth??defaultReader),
-    height:Math.min(values.height??maxHeight,maxHeight)};
+function arrayDebugDimensions(values,maxHeight) {
+  return {height:Math.min(values.height??maxHeight,maxHeight)};
 }
 
 // The handles edit the same visual parameters as the Inspector.
-const arrayDebug=(()=>{
-  const $=id=>document.getElementById(id),stage=$('selected-view'),visual=window.visualDebug;
-  const collection=stage.querySelector('.collection'),pane=stage.querySelector('.file-panel');
-  const inspection=stage.querySelector('.review-left'),readerPane=stage.querySelector('.review-right');
+window.createArrayDebug=stage=>{
+  const $=id=>stage.querySelector('#'+id),visual=window.visualDebug;
+  const collection=stage.querySelector('.collection'),inspection=stage.querySelector('.inspection-controls');
   const browseWidgets={},inspectionWidgets={};
   const clamp=(n,min,max)=>Math.max(min,Math.min(max,n));
   let view='none',editing=false,editable=false,dragging=null;
@@ -38,29 +35,20 @@ const arrayDebug=(()=>{
     for(const event of ['pointerup','pointercancel','lostpointercapture'])
       handle.addEventListener(event,event=>{if(isDragging(event))finishDrag();});
   }
-  for(const [id,axis] of [['debug-split','x'],['debug-bottom','y']]){
-    const handle=$(id);
-    const parameter=()=>axis==='y'?'array.height':view==='journal'?'array.readerPaneWidth':'array.paneWidth';
-    const resizeTo=(id,target,phase,owner)=>{
-      const max=axis==='x'?Math.max(1,stage.clientWidth-1):maxHeight();
-      return visual.update({[id]:clamp(target,1,max)},phase,owner);
-    };
-    bindDrag(handle,parameter,()=>({}),(event,drag)=>{
-      const box=stage.getBoundingClientRect();
-      return resizeTo(drag.id,Math.round(axis==='x'?box.right-event.clientX:event.clientY-box.top),'input',drag.owner);
-    });
-    handle.addEventListener('keydown',event=>{
-      if(!canEdit() || (axis==='y' && view==='journal'))return;
-      const direction=(axis==='x'?{ArrowLeft:1,ArrowRight:-1}:{ArrowUp:-1,ArrowDown:1})[event.key];
-      if(!direction)return;
-      event.preventDefault();
-      const panel=document.querySelector(view==='journal'?'#journal-view .review-right':'.file-panel');
-      resizeTo(parameter(),(axis==='x'?panel.offsetWidth:stage.clientHeight)+direction*(event.shiftKey?40:10));
-    });
-  }
-  for(const handle of document.querySelectorAll('.array-widget-handle')){
+  const bottom=$('debug-bottom'),heightId='array.height';
+  const resizeTo=(target,phase,owner)=>visual.update({[heightId]:clamp(target,1,maxHeight())},phase,owner);
+  bindDrag(bottom,()=>heightId,()=>({}),(event,drag)=>
+    resizeTo(Math.round(event.clientY-stage.getBoundingClientRect().top),'input',drag.owner));
+  bottom.addEventListener('keydown',event=>{
+    if(!canEdit() || view!=='selected')return;
+    const direction={ArrowUp:-1,ArrowDown:1}[event.key];
+    if(!direction)return;
+    event.preventDefault();
+    resizeTo(stage.clientHeight+direction*(event.shiftKey?40:10));
+  });
+  for(const handle of stage.querySelectorAll('.array-widget-handle')){
     const widget=handle.parentElement,id='array.positions.'+handle.dataset.widget;
-    const area=widget.closest('.review-left') || collection;
+    const area=widget.closest('.inspection-controls') || collection;
     const widgets=area===inspection?inspectionWidgets:browseWidgets;
     widgets[handle.dataset.widget]=widget;
     function place(x,y,phase,owner) {
@@ -85,16 +73,12 @@ const arrayDebug=(()=>{
       place(widget.offsetLeft+delta[0]*step,widget.offsetTop+delta[1]*step);
     });
   }
-  function layout(defaultPane,defaultReader) {
-    const width=stage.clientWidth,dimensions=arrayDebugDimensions(visual.values('array'),width,maxHeight(),defaultPane,defaultReader);
-    const {height}=dimensions,pane=view==='journal'?dimensions.readerPaneWidth:dimensions.paneWidth;
+  function layout() {
+    const available=maxHeight(),{height}=arrayDebugDimensions(visual.values('array'),available);
     stage.style.height=`${height}px`;
-    for(const [id,value,max] of [['debug-split',width-pane,width],['debug-bottom',height,maxHeight()]]){
-      $(id).setAttribute('aria-valuenow',Math.round(value));
-      $(id).setAttribute('aria-valuemin','1');
-      $(id).setAttribute('aria-valuemax',Math.round(max));
-    }
-    return dimensions;
+    bottom.setAttribute('aria-valuenow',Math.round(height));
+    bottom.setAttribute('aria-valuemin','1');
+    bottom.setAttribute('aria-valuemax',Math.round(available));
   }
   return {
     get values(){return visual.values('array');},
@@ -104,7 +88,7 @@ const arrayDebug=(()=>{
       if(view==='none')return null;
       const journal=view==='journal';
       return {root:stage,stage,canvas:$('array'),content:journal?inspection:collection.hidden?$('array-empty'):collection,
-        pane:journal?null:pane,readerPane:journal?readerPane:null,widgets:journal?inspectionWidgets:browseWidgets};
+        widgets:journal?inspectionWidgets:browseWidgets};
     },
     layout,
     setEditing(next) {
@@ -121,4 +105,4 @@ const arrayDebug=(()=>{
       window.dispatchEvent(new Event('array-editability-change'));
     },
   };
-})();
+};

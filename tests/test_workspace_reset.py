@@ -16,7 +16,7 @@ import allfold.application.workspace_reset as reset
 from allfold.application.workspace_reset import ResetRefused, execute_reset, preview_reset
 from allfold.models import ExternalIds
 from allfold.persistence.paper_repository import PaperRepository
-from allfold.persistence.library_models import PaperMetadata
+from allfold.persistence.paper_models import PaperMetadata
 from allfold.web.app import create_app
 from library_helpers import seed_paper
 
@@ -25,7 +25,7 @@ from library_helpers import seed_paper
 def dedicated(tmp_path: Path):
     config = tmp_path / "monitor.yaml"
     config.write_text(
-        "name: Synthetic Monitor\nvenue_whitelist: list.md\nkeyword_expression: causal\n"
+        "name: Synthetic Monitor\nkeyword_expression: causal\n"
         "output_dir: workspace\nfrom_month: 2026-01\nto_month: 2026-01\nlog_level: INFO\n", encoding="utf-8",
     )
     (tmp_path / "list.md").write_text(
@@ -85,7 +85,7 @@ def test_custom_configured_workspace_inside_project_can_reset(dedicated, monkeyp
 
 @pytest.mark.parametrize('relative', [
     'src', 'src/nested', 'tests', 'electron', 'frontend', 'docs', 'tools',
-    '.allfold', 'journal-lists', 'journal-assets', '.github', '.work', '.venv',
+    '.allfold', 'resources', 'examples', 'journal-lists', 'journal-assets', '.github', '.work', '.venv',
     'node_modules', 'SRC/nested', 'JOURNAL-ASSETS/nested', '.ALLFOLD/nested',
 ])
 def test_project_source_and_shared_data_are_not_reset_targets(dedicated, monkeypatch, relative):
@@ -95,13 +95,14 @@ def test_project_source_and_shared_data_are_not_reset_targets(dedicated, monkeyp
     assert (workspace / 'papers.sqlite').is_file()
 
 
-@pytest.mark.parametrize('relative', ['custom', 'custom/journal-assets', 'custom/journal-lists'])
+@pytest.mark.parametrize('relative', ['custom', 'custom/journal-assets', 'custom/registry'])
 def test_active_journal_inputs_and_assets_are_not_reset_targets(dedicated, monkeypatch, relative):
     config, workspace = _configured_project_workspace(dedicated, monkeypatch, relative)
-    journal = config.parent / 'custom/list.md'
-    journal.parent.mkdir(exist_ok=True)
-    journal.write_bytes((config.parent / 'list.md').read_bytes())
-    config.write_text(config.read_text().replace('venue_whitelist: list.md', 'venue_whitelist: custom/list.md'))
+    journal = config.parent / 'custom/registry/journal-registry.sqlite'
+    journal.parent.mkdir(exist_ok=True, parents=True)
+    journal.write_bytes(b'isolated registry')
+    config.write_text(config.read_text() + 'journal_registry: custom/registry/journal-registry.sqlite\n'
+                      'cover_assets_dir: custom/journal-assets\n')
     with pytest.raises(ResetRefused):
         preview_reset(config)
     assert (workspace / 'papers.sqlite').is_file()

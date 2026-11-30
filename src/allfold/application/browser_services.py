@@ -38,7 +38,7 @@ class BrowserServiceSnapshot:
             contents = read_text_exact(config_path)
         if config is None:
             config = load_config(config_path)
-        saved = read_user_state(config_path)
+        saved = read_user_state(config_path, allow_missing=True)
         if saved.revision.digest != config.user_state_revision:
             raise ContentChangedError('User state changed while reading browser Services')
         if read_text_exact(config_path) != contents:

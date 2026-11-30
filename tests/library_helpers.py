@@ -3,10 +3,10 @@ import sqlite3
 from contextlib import closing
 from uuid import uuid4
 
-from allfold.persistence.library_database import DATABASE_NAME
-from allfold.persistence.library_models import OutputOwnership
-from allfold.persistence.paper_repository import LibraryMissingError, PaperRepository
-from allfold.persistence.run_library import metadata_from_run
+from allfold.persistence.paper_database import DATABASE_NAME
+from allfold.persistence.paper_models import OutputOwnership
+from allfold.persistence.paper_repository import PaperDatabaseMissing, PaperRepository
+from allfold.persistence.run_paper_records import metadata_from_run
 
 
 def seed_paper(repository, *, direct_ids, metadata, additional_identities=()):
@@ -46,7 +46,7 @@ def capture_papers(papers, workspace):
     workspace.mkdir(parents=True, exist_ok=True)
     try:
         repository = PaperRepository.open(workspace)
-    except LibraryMissingError:
+    except PaperDatabaseMissing:
         repository = PaperRepository.create(workspace)
     with repository:
         return tuple(seed_uncollected_paper(repository, workspace, direct_ids=paper.external_ids,

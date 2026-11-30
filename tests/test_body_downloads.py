@@ -60,7 +60,7 @@ def test_target_conflict_never_overwrites_or_claims(tmp_path, race):
 
 @pytest.mark.parametrize('changed', ['Documents', '.downloads', 'file'])
 def test_replaced_output_objects_are_never_written_published_or_removed(tmp_path, changed):
-    from allfold.persistence.library_database import UnsafeLibraryPath
+    from allfold.persistence.paper_database import UnsafePaperDatabase
     with PaperRepository.create(tmp_path) as repo:
         paper=make_paper(repo); token=repo.begin_download(paper.token,lifecycle_id=uuid4())
         with ManagedBodyFiles(tmp_path,paper.id,token.attempt) as files:
@@ -69,8 +69,8 @@ def test_replaced_output_objects_are_never_written_published_or_removed(tmp_path
             moved=target.with_name(target.name+'.old'); target.rename(moved)
             if changed=='file':target.write_bytes(b'external')
             else:target.mkdir()
-            with pytest.raises((UnsafeLibraryPath,FileNotFoundError)):files.publish(proof)
-            with pytest.raises((UnsafeLibraryPath,FileNotFoundError)):files.cleanup(proof)
+            with pytest.raises((UnsafePaperDatabase,FileNotFoundError)):files.publish(proof)
+            with pytest.raises((UnsafePaperDatabase,FileNotFoundError)):files.cleanup(proof)
             if changed=='file':assert target.read_bytes()==b'external'
             assert repo.get(paper.id).body is None
 
@@ -113,7 +113,7 @@ def test_reject_final_transaction_order_and_restore_never_revives_old_token(tmp_
 @pytest.mark.parametrize('version', [3, 4])
 def test_valid_prior_format_preserves_content_and_schema_failure_rolls_back(tmp_path, monkeypatch, version):
     import sqlite3
-    import allfold.persistence.library_database as db
+    import allfold.persistence.paper_database as db
     with PaperRepository.create(tmp_path) as repo:
         paper=make_paper(repo)
         body = seed_body(repo, paper.token, 'Documents/existing.pdf')
@@ -132,7 +132,7 @@ def test_valid_prior_format_preserves_content_and_schema_failure_rolls_back(tmp_
     original=db.BODY_SOURCE_SCHEMA
     with monkeypatch.context() as patch:
         patch.setattr(db,'BODY_SOURCE_SCHEMA',original+('CREATE TABLE broken syntax',))
-        with pytest.raises(db.LibraryError):PaperRepository.open(tmp_path)
+        with pytest.raises(db.PaperStorageError):PaperRepository.open(tmp_path)
     with sqlite3.connect(tmp_path/'papers.sqlite') as conn:
         assert conn.execute('PRAGMA user_version').fetchone()[0]==version
         assert conn.execute("SELECT name FROM sqlite_schema WHERE name='paper_body_source'").fetchone() is None
@@ -210,10 +210,10 @@ class ControlledNative:
 
 
 def application_host(tmp_path, *, metadata=None, publish_paper_changes=None, additional_identities=()):
-    from safety_config_helpers import current_mapping_document
+    from safety_config_helpers import current_library
     from allfold.application.workspace_tasks import WorkspaceTaskHost
     from allfold.pdf_rules import PdfCandidate,PdfTarget
-    config,*_=current_mapping_document(tmp_path)
+    config,*_=current_library(tmp_path)
     workspace=tmp_path/'workspace';workspace.mkdir()
     with PaperRepository.create(workspace) as repo:
         paper=seed_uncollected_paper(repo, workspace, direct_ids=ExternalIds(doi='10.5555/body'),
@@ -882,8 +882,8 @@ def test_download_reader_retains_original_identity_and_waits_for_native_settleme
     from concurrent.futures import ThreadPoolExecutor
     from allfold.application.body_downloads import submit_body_download
     from allfold.application.browser_runtime import BrowserTaskLock
-    from allfold.persistence.library_database import UnsafeLibraryPath
-    from allfold.persistence.library_models import DirectIdentity
+    from allfold.persistence.paper_database import UnsafePaperDatabase
+    from allfold.persistence.paper_models import DirectIdentity
 
     host, workspace, paper, bridge, candidate = application_host(tmp_path,
         additional_identities=(DirectIdentity('doi', '10.1111/alias'),))
@@ -923,7 +923,7 @@ def test_download_reader_retains_original_identity_and_waits_for_native_settleme
             with PaperRepository.create(workspace) as repository:
                 replacement_id = repository.workspace_id
             bridge.result.set_result(closed)
-            with pytest.raises(UnsafeLibraryPath, match='replaced after opening'):
+            with pytest.raises(UnsafePaperDatabase, match='replaced after opening'):
                 task.future.result(3)
             assert not host.active and not host.browser_owner_ids and task.released
             with PaperRepository.open(workspace) as repository:
@@ -1137,7 +1137,7 @@ def test_parent_cancellation_before_body_association_settles_original_output(tmp
 
 def test_completed_transfer_stops_network_timer_and_needs_no_post_commit_read(tmp_path, monkeypatch):
     from allfold.application.body_downloads import submit_body_download
-    from allfold.persistence.paper_repository import LibraryError
+    from allfold.persistence.paper_repository import PaperStorageError
     from threading import Event
     import time
     changes = []
@@ -1154,7 +1154,7 @@ def test_completed_transfer_stops_network_timer_and_needs_no_post_commit_read(tm
     def committed(repository, *args, **kwargs):
         saved = complete(repository, *args, **kwargs)
         def no_reread(*args, **kwargs):
-            raise LibraryError('No post-commit reread')
+            raise PaperStorageError('No post-commit reread')
         monkeypatch.setattr(repository, 'get', no_reread)
         return saved
     monkeypatch.setattr(ManagedBodyFiles, 'publish', held)
@@ -1271,7 +1271,7 @@ def test_cleanup_quarantines_and_restores_replacement_between_check_and_removal(
                 return original(source,destination,source_directory,destination_directory)
             with monkeypatch.context() as patch:
                 patch.setattr(bf,'_move_exclusive',race)
-                with pytest.raises(bf.UnsafeLibraryPath):files.cleanup(proof)
+                with pytest.raises(bf.UnsafePaperDatabase):files.cleanup(proof)
             assert moved.read_bytes()==b'owned' and temporary.read_bytes()==b'unrelated'
 
 
@@ -1340,7 +1340,7 @@ def test_admission_binds_candidates_before_concurrent_registration(tmp_path,monk
 def test_download_refuses_a_target_that_does_not_bind_the_saved_paper(tmp_path, changes):
     import httpx
     from allfold.application.body_downloads import submit_body_download
-    from allfold.persistence.library_models import DirectIdentity
+    from allfold.persistence.paper_models import DirectIdentity
 
     host, workspace, paper, bridge, candidate = application_host(tmp_path,
         additional_identities=(DirectIdentity('doi', '10.5555/alias'),))

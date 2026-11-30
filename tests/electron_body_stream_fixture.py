@@ -18,7 +18,7 @@ from allfold.pdf_rules import PdfTarget, PdfCandidate
 from allfold.persistence.paper_repository import PaperRepository, PaperMetadata
 from allfold.persistence.user_state import load_user_state, compare_write_user_state
 from library_helpers import seed_body, seed_paper, seed_uncollected_paper
-from safety_config_helpers import A, current_mapping_document
+from safety_config_helpers import A, current_library
 
 
 class Socket:
@@ -42,7 +42,7 @@ class Socket:
 
 async def main():
     root, origin, secure_origin = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
-    config, _, _, service = current_mapping_document(root)
+    config, _, _, service = current_library(root)
     config.write_text(config.read_text()+'enabled_providers: [openalex]\n')
     workspace = root / 'workspace'
     workspace.mkdir()

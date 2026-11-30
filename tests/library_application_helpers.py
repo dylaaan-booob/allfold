@@ -1,5 +1,5 @@
 from allfold.persistence.paper_repository import PaperRepository
-from allfold.persistence.library_models import PaperMetadata
+from allfold.persistence.paper_models import PaperMetadata
 from allfold.models import ExternalIds
 from library_helpers import seed_uncollected_paper
 from test_web_app import write_valid_config

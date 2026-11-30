@@ -83,7 +83,7 @@ def test_identity_only_trash_can_open_and_locate_without_network_or_prepare(tmp_
 
 @pytest.mark.parametrize('action,outcome', [('open', 'opened'), ('locate', 'locate_requested')])
 def test_successful_shell_result_survives_projection_storage_failure(tmp_path, monkeypatch, action, outcome):
-    from allfold.persistence.paper_repository import LibraryError
+    from allfold.persistence.paper_repository import PaperStorageError
     config, workspace, paper, path = saved_body(tmp_path)
     bridge = LocalBridge()
     app = create_app(config, electron_bridge=bridge, diagnostics_root=tmp_path/'logs')
@@ -95,7 +95,7 @@ def test_successful_shell_result_survives_projection_storage_failure(tmp_path, m
                 bridge.outcome = outcome
                 result = execute(*args, **kwargs)
                 def unavailable(*args, **kwargs):
-                    raise LibraryError('private storage failure')
+                    raise PaperStorageError('private storage failure')
                 patch.setattr(PaperRepository, 'snapshot', unavailable)
                 return result
             patch.setattr(bridge, 'execute', native)

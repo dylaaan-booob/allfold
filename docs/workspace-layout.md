@@ -1,6 +1,6 @@
 # Workspace layout
 
-LIST, Workflows, Journals and Settings use the same presentation controller and CSS skeleton:
+Workspace, Workflows, Library and Settings use the same presentation controller and CSS skeleton:
 
 ```text
 Navigation Rail | Content | Functional Sidebar | Tool Rail
@@ -18,20 +18,20 @@ Window Chrome and Status reserve space outside Workbench Content. Browser fills 
 | `railWidth` | Target 48 px, allowed 36–72 px; two rails allocated first |
 | `flyoutPreferredWidth` | Target 280 px, allowed 220–480 px; effective width limited to the space between rails |
 | `sidebarPreferredWidth` | Target 320 px, allowed 260–560 px |
-| Minimum Content | LIST 360 px; Journals 320 px, including internal padding |
+| Minimum Content | Workspace 360 px and Library 320 px, including internal padding |
 | Minimum Docked Sidebar | 260 px, including its border and padding |
 | Docked threshold | Two rail widths + workspace Content minimum + Sidebar minimum |
 | Effective Sidebar | Docked: lesser of target and remaining space after Content minimum; Overlay: lesser of target and space between rails |
 | Content width | Space between rails minus the Sidebar only when docked |
 
-The host measures its actual root Bounds with ResizeObserver. Its measured sizes are outputs, never preferences. At 48 px rails LIST docks from 716 px and Journals from 676 px. Collapsing a Sidebar returns all space between rails to Content. Overlay leaves Content's width unchanged. Local form/card changes use container sizing; GRID always uses `auto-fill` with a 200 px card minimum constrained to its own container.
+The host measures its actual root Bounds with ResizeObserver. Its measured sizes are outputs, never preferences. At 48 px rails Workspace docks from 716 px and Library from 676 px. Collapsing a Sidebar returns all space between rails to Content. Overlay leaves Content's width unchanged. Local form/card changes use container sizing; GRID always uses `auto-fill` with a 200 px card minimum constrained to its own container.
 
-The Electron window minimum is 600 × 480 logical pixels. The Chromium fixtures check LIST, Journals and native Browser at this size. Native Browser tests also exercise host zoom at 1.25 with synthetic pages.
+The Electron window minimum is 600 × 480 logical pixels. The Chromium fixtures exercise the shared layout and native Browser at this size. Native Browser tests also exercise host zoom at 1.25 with synthetic pages.
 
 ## Interaction and preferences
 
 - Hover opens a flyout after 160 ms; leaving its trigger and content closes after 280 ms. Crossing into the content cancels dismissal. Focus and click open it; arrow keys enter and move list focus, Enter applies selection. HTML drag hover also opens a Directory so existing Journal assignment/reordering remains available. Escape closes and restores the trigger without reopening. The host saves each Directory scope and Candidate/Downloaded/Trash Index scroll before hiding or changing preview, then restores it after showing the list.
-- Journals previews a `directoryScope` without changing the Controller's active scope/filter. Clicking a category activates it and restores its group. Choosing a group closes Details; **Edit** opens that group's existing editor. LIST/GRID changes only the list rendering, leaving the editor DOM intact.
+- Library previews a `directoryScope` while keeping the active filter. Selecting a category applies it. **Edit** opens the editor for that category. ARRAY and GRID use the same filtered Journal set and Details panel.
 - Tool icons open on click, toggle the current view closed, or switch an open view. Journal selection opens Details. LIST selection updates Info without changing expansion. Each workspace retains its host and expansion while away. Browser presentation retains the mounted business DOM.
 - LIST Reject/Restore, single-Paper Download/Cancel, local open/locate and Trash PDF/metadata actions remain in Content. Workflows contains Login and Discover. Task-page handoff opens the shared Browser while workflow status and controls stay in their original surface.
 - Ordinary pointer/keyboard Sidebar resizing stores the preferred width on completion. Shrinking and host Zoom preserve that preference. Messages and dialogs retain their existing overflow and viewport bounds.
@@ -40,7 +40,7 @@ The Electron window minimum is 600 × 480 logical pixels. The Chromium fixtures 
 
 **Style** has its own top-level navigation and Quick Open command. Cards preview on hover or keyboard focus and apply on activation. The renderer saves ordinary choices locally.
 
-- **ARRAY CASE** chooses one of 11 cases. WHITE is the default. Style loads Hero previews. ARRAY loads the selected case's shelf images and geometry, then loads its frames for Journal Inspection. Switching the case keeps the Journal and Paper selection. A failed stage can be retried in place.
+- **ARRAY CASE** chooses one of 11 cases. WHITE is the default. Style loads Hero previews. ARRAY loads the selected case's shelf images and geometry, then loads its frames for Journal Inspection. Switching the case keeps the Journal selection. A failed stage can be retried in place.
 - **COLOUR SCHEME** offers eight built-in palettes plus CUSTOM. CUSTOM records the background, foreground and accent of both Light and Dark, and derives the other semantic colours from them.
 - **DISPLAY** starts with Geist Mono for the interface, Source Sans 3 for reading and Follow system motion. System Sans uses the platform stack. Interface text, abstract text, shelf size and expanded Inspection size each default to 100%. Abstract size applies to paragraphs and subsection headings independently of interface text size. Shelf and Inspection zoom respect the available pane space.
 - **PRESETS** saves the ordinary palette, mode and case. A named CUSTOM combination also captures its two sets of source colours. Built-in combinations keep the current mode. Deleting a saved combination leaves the applied appearance in place. Restoring the default applies CLASSIC, Light and WHITE. Fonts, text sizes, zoom, motion and layout preferences remain independent.
@@ -66,17 +66,17 @@ Sidebar preferred width is stored separately in `allfold.workbench-layout`. A fr
 
 ### Measurements and component bounds
 
-Open **Measurements** to read the Renderer viewport and the current Content area in CSS pixels. Device pixel ratio comes from `devicePixelRatio`. The visual viewport scale is `visualViewport.scale` when available. Electron host zoom is a separate value used by Browser Presentation. In ARRAY, Stage is the full ARRAY area, and Content is the Collection in Browse or the left Inspection area in Journal. Canvas reports its CSS size.
+Open **Measurements** to read the Renderer viewport and the current Content area in CSS pixels. Device pixel ratio comes from `devicePixelRatio`. The visual viewport scale is `visualViewport.scale` when available. Electron host zoom is a separate value used by Browser Presentation. In ARRAY, Stage is the full ARRAY area, and Content is the shared central Library container. Canvas reports its CSS size and draws at device pixel ratio.
 
-Workbench measurements show displayed rail and Sidebar widths, Sidebar mode, and the Flyout width. A closed Flyout shows the width available to it. ARRAY measurements show the current Stage height and visible Pane or Reader Pane width alongside the target fields in **ARRAY**. The displayed dimensions may be constrained by the window. Resizing the window leaves the preferred widths and Auto settings intact. Closed panels and views without a measurable Content host report their current availability.
+Workbench measurements show displayed rail and Sidebar widths, Sidebar mode, and the Flyout width. A closed Flyout shows the width available to it. ARRAY measurements show the Stage and Canvas alongside the target height in **ARRAY**. The displayed dimensions may be constrained by the window. Resizing the window leaves the preferred widths and Auto settings intact. Closed panels and views without a measurable Content host report their current availability.
 
 In **Edit Layout**, use the component selector to highlight a current rail, panel, Content area, or ARRAY control. Choose **Flyout when open** before opening the Flyout from its rail. The outline follows its normal opening and dismissal. Bounds use CSS pixels relative to the Renderer viewport. Scroll overflow describes content beyond a scroll box, including in containers designed to scroll. ARRAY's normalized position fields remain available for parameter editing through the handles. **Preview** clears the outline. The outline leaves layout and pointer input unchanged. Selecting components and observing measurements leave the working overrides and history intact.
 
 ### Replaying a Journal Inspection
 
-Enter a Journal normally from ARRAY Browse and wait for the Inspection to settle. Choose **Replay Inspection** to show the current Journal returning to its shelf pose and moving back into Inspection. The preview uses the loaded ARRAY scene with the same phase, cover and panel rendering as normal navigation. During playback, the ARRAY scene is temporarily unavailable for interaction while the Inspector and workspace navigation remain available. The existing Journal, Paper, Reader and scroll positions stay in place. Background updates still apply as they arrive.
+Enter a Journal normally from ARRAY Browse and wait for the Inspection to settle. Choose **Replay Inspection** to show the current Journal returning to its shelf pose and moving back into Inspection. The preview uses the loaded ARRAY scene with the same cover and case rendering as normal navigation. During playback, the ARRAY scene is temporarily unavailable for interaction while the Inspector and workspace navigation remain available. The chosen Journal and its shared Details stay selected. Paper updates continue in Workspace.
 
-To compare adjustments, complete edits to **Lift end**, **Total duration** or **Panel shift**, then replay the same Journal again. Each replay uses the settings accepted at its start. **Stop Replay** returns immediately to the current reading view. Hiding or collapsing the Inspector, turning off Developer Mode, leaving the ARRAY context, presenting a covering surface, or losing the current Journal also ends playback. When reduced motion is enabled the Inspector reports that continuous playback is skipped. Replay and Stop leave the working set, history and saved snapshot untouched.
+To compare adjustments, complete edits to **Lift end** or **Total duration**, then replay the same Journal again. Each replay uses the settings accepted at its start. **Stop Replay** returns immediately to the settled Journal Inspection. Hiding or collapsing the Inspector, turning off Developer Mode, leaving the ARRAY context, presenting a covering surface, or losing the current Journal also ends playback. When reduced motion is enabled the Inspector reports that continuous playback is skipped. Replay and Stop leave the working set, history and saved snapshot untouched.
 
 ### Exchanging visual parameters
 
@@ -101,7 +101,7 @@ Import validates known overrides against the current definitions and checks link
 
 ### Connecting an existing parameter
 
-1. Give a tunable parameter a stable ID and a named component owner. Define its consumer domain, display group, type, unit, range and step where applicable. Put its formal default in one owning definition. Workbench descriptors read `defaults` and `limits` from the [layout model](../frontend/ui/workspace-layout-model.js). ARRAY uses descriptor defaults in [visual parameter state](../frontend/ui/visual-debug-state.js). A missing override inherits the normal preference or source default. An explicit override equal to the source default still takes precedence over a user preference in Developer Mode. `null` is an explicit Auto value for dimensions and positions. Current ARRAY dimensions use positive CSS pixels, positions use normalized `{x, y}` coordinates in `[0, 1]`, and timing uses integer milliseconds with Total duration greater than Lift end.
+1. Give a tunable parameter a stable ID and a named component owner. Define its consumer domain, display group, type, unit, range and step where applicable. Put its formal default in one owning definition. Workbench descriptors read `defaults` and `limits` from the [layout model](../frontend/ui/workspace-layout-model.js). ARRAY uses descriptor defaults in [visual parameter state](../frontend/ui/visual-debug-state.js). A missing override inherits the normal preference or source default. An explicit override equal to the source default still takes precedence over a user preference in Developer Mode. `null` is an explicit Auto value for dimensions and positions. Current ARRAY dimensions use a positive height in CSS pixels, positions use normalized `{x, y}` coordinates in `[0, 1]`, and timing uses integer milliseconds with Total duration greater than Lift end.
 2. Add the descriptor to the static `groups` in `visual-debug-state.js`. These groups supply `parameters` and the `definitions` lookup. Display grouping and dispatch have separate wiring. **ARRAY positions** uses the `arrayPositions` display group and the `array` consumer domain. If a new domain is needed, add a set in `subscribers` and update `resolve()`, `resolvedValue()`, dispatch in `publish()` and the Inspector's value binding and context handling. The [Inspector](../frontend/ui/developer-inspector.js) provides stepped numeric inputs, option selectors and color inputs. Dimensions and normalized positions are read-only outputs there and use the ARRAY handles for editing. The [renderer entry](../frontend/ui/index.html) loads the layout model and parameter state before consumers, and loads the Inspector after its component adapters.
 3. Read `visualDebug.values(domain)` and subscribe with `visualDebug.subscribe(domain, callback)`. Treat the returned values as read-only. The component applies responsive constraints and updates its own CSS, layout or drawing. Route Inspector edits and direct developer controls through `visualDebug.update()`. Keep snapshots, history and exchange in the shared state. A discrete edit uses the default completion path of `update(patch)`.
 4. For a continuous gesture, capture `owner = visualDebug.begin()`, preview with `visualDebug.update(patch, 'input', owner)` and end with `visualDebug.finish(ids, owner)`. Handle normal completion, cancellation, lost pointer capture and loss of the relevant context. Clear local gesture state, release capture and discard late events when the owner is no longer valid. Developer Mode changes also end pending edits. The shared operation groups linked values into one history entry. A `finish` notification can carry IDs with `changed: false` after earlier previews. Use the completion phase for expensive work that can wait.
@@ -110,8 +110,8 @@ Import validates known overrides against the current definitions and checks link
 #### Existing examples
 
 - **Workbench Sidebar** reads `visualDebug.values('workbench')`. `resizeSidebar()` routes ordinary edits to `setSidebarPreference()` and Developer Mode edits to `update()`. Ordinary resizing persists on completion. The developer path takes an owner on pointer down and `finishResize()` settles the edit. Keyboard steps use the discrete path. `host.sync()` uses `measure()` to derive Effective width from the Preferred value and mounted bounds, then applies `--sidebar-width` locally. [Workbench host](../frontend/ui/workspace-layout.js) · [Layout model](../frontend/ui/workspace-layout-model.js)
-- **ARRAY dimensions and positions** flow from the shared update path used by `arrayDebug` handles. The `array` subscriber checks `ids`, `phase` and `changed`. Size changes go through `resizeArray()` to apply CSS and Canvas bounds, keep the directory by default and request a frame via `wake()`. Position-only changes use `layoutArrayControls()` and `layoutRuler()` in Browse or `layoutJournalControls()` in Inspection. Shelf capacity waits for `finish` and a settled transition. These paths update the scene in place and retain the Reader. [ARRAY handles](../frontend/ui/array-debug.js) · [ARRAY renderer](../frontend/ui/app.js)
-- **Inspection animation** accepts durations and panel shift through `applyInspectionTiming()` at a stable transition boundary. `startInspectionReplay()` finishes pending edits and captures the accepted Lift end, Total duration and Panel shift together. The temporary playhead feeds the existing drawing and panel phases. Journal and Paper identity are checked for invalidation, while the normal navigation and Reader owners keep their state. `stopInspectionReplay()` clears the playhead and interaction restriction, restores the settled visual state and schedules any needed repaint. Completion, Stop and loss of context converge on this path. [ARRAY renderer](../frontend/ui/app.js)
+- **ARRAY height and positions** use the same parameter update path. The renderer observes the actual Library Content container and applies Canvas dimensions at its device pixel ratio. Position-only changes update the relevant Browse or Inspection controls. Shelf capacity waits for a finished edit and a settled transition. [ARRAY handles](../frontend/ui/array-debug.js) · [ARRAY renderer](../frontend/ui/library-array.js)
+- **Inspection animation** accepts Lift end and Total duration at a stable transition boundary. Replay finishes pending edits, captures the accepted values and feeds a temporary playhead to the drawing phase. Stop, completion and loss of the selected Journal clear the playhead and restore interaction. [ARRAY renderer](../frontend/ui/library-array.js)
 
 #### Principles for UI01–UI08
 
@@ -121,17 +121,16 @@ Import validates known overrides against the current definitions and checks link
 
 ## Workspace ownership and retained boundaries
 
-Workspace reads and edits the production [SQLite Paper library](paper-library.md).
-Candidate retains Journal filtering; Downloaded and Trash list actual Paper UUIDs.
-Identity-only records display reliable IDs and have no field-edit actions.
-Updates with unchanged classification preserve selection, filter and Reader scroll.
+Workspace reads and edits the [SQLite Paper database](paper-library.md).
+Candidate, Downloaded and Trash each list Papers in state order across the selected source filter.
+Index, Reader and navigation share the same visible results. Identity-only rows show their reliable IDs.
+Ordinary updates retain valid selection, filter and reading position.
 Download acceptance releases the short request lock; it does not hold
 `decisionPending` for the transfer. Collection, Download and cleanup changes
 arrive through [business subscriptions](http.md#workspace-paper-reads) and
 bounded reads into one Paper Store. Task progress belongs to the matching
 attempt. Candidate→Downloaded retains the same UUID/Reader and moves to its real
-classification; leaving a classification resets its old reader-mount flag so
-returning correctly mounts that record again. Counts follow current body/metadata
+classification. The Reader stays mounted when pages change. Counts follow current body/metadata
 and exclusion, with Trash first. Historical completed without a body is not a
 download-button gate. Identity-only bodies retain open/locate; identity-only with
 no body has no fabricated Candidate or retry action.
@@ -147,24 +146,24 @@ initialization, explicit Sync, Reset/Switch, structural changes and resync.
 | Discover | Overview and Provider Directory share a Rail/Flyout; provider configuration uses the Functional Sidebar. Fullscreen Run can minimize into the inline status while its original task continues. | Synthetic DOM checks cover normal and constrained layouts and editing during an active Run. Real Provider and WoS results require separate service acceptance. |
 | Browser | One grouped Tabs flyout opens from the left rail, with the webpage in Focus. Search and History temporarily suspend the native View. | Rendered fixtures use synthetic pages and check Page identity, overlays, input, focus and host zoom. |
 | Settings | Application/Data/Developer use one bounded column; System diagnostics open through the Tool Rail. Container rules adapt fields without globally stacking workspace columns. | File, Reset and credential operations retain their own previews/confirmation. |
-| ARRAY | Canvas retains its own geometry, Inspection transitions and shared Reader lifecycle. Disable preference and the Index flyout's ARRAY entry remain. | Chromium fixtures cover restoration, normal-motion replay and reduced-motion skip. Visual judgment remains part of manual acceptance. |
+| Library | ARRAY and GRID use one filtered Journal catalogue and one Details panel. The Canvas follows the central container. Journal Inspection can open a Journal without Papers. | Chromium fixtures cover shared selection, settings, normal Replay and reduced motion. |
 | CSS/build | Window variables remain in shell rules; workspace dimensions stay local. The build bundles the retained LIST Reader controller. | Generated resources are rebuilt; the Discover animation retains its existing assets. |
 
 ## Verification boundaries
 
-`electron/tests/workspace-layout.test.cjs` covers allocation, history, preference isolation, current-format snapshot restoration, saving, and host interactions. `electron/tests/visual-debug-exchange.test.cjs` checks the exchange format, read-only environment fields, strict validation and atomic application. `workspace-layout-dom.test.cjs` uses Electron/Chromium with temporary profiles and synthetic HTTP responses. It checks geometry, component outlines, Inspector editing and local file exchange, retained editor and Reader nodes, ARRAY restoration, and a synthetic Browser round trip. It also exercises continuous Inspection replay in a focused normal-motion scenario alongside the reduced-motion layout fixture. Build the UI before running the fixtures. Optional `ALLFOLD_LAYOUT_SCREENSHOTS=<directory>` saves local rendered fixtures outside the source artifacts.
+`electron/tests/workspace-layout.test.cjs` covers allocation, history, preference isolation, current-format snapshot restoration, saving, and host interactions. `electron/tests/visual-debug-exchange.test.cjs` checks the exchange format, read-only environment fields, strict validation and atomic application. `workspace-layout-dom.test.cjs` uses Electron/Chromium with temporary profiles and synthetic HTTP responses. It checks geometry, component outlines, Inspector editing and local file exchange, retained editor and Reader nodes, independent Library and Workspace updates, and a synthetic Browser round trip. It also exercises continuous Inspection replay in a focused normal-motion scenario alongside the reduced-motion layout fixture. Build the UI before running the fixtures. Optional `ALLFOLD_LAYOUT_SCREENSHOTS=<directory>` saves local rendered fixtures outside the source artifacts.
 
-Limited computer-use acceptance with synthetic data checked Index/Info, Journal selection across LIST/GRID, group filtering and Details collapse, Escape focus return, Service chooser cancellation, and empty synthetic Browser return. It did not establish native page Session behavior, pointer dragging, exact hover timing, touch or reliable independent scroll behavior.
+For a visual check at a standard desktop size, use an isolated profile with Papers across Candidate, Downloaded and Trash and a followed Journal without Papers. Open the three Indexes, apply each source filter and click a non-first row. Check that ARRAY and GRID show the same filtered Journals and Details. Inspect the zero-Paper Journal, compare Light and Dark and both scale controls, and confirm that **Return** restores the shelf.
 
 ### UI00 manual acceptance
 
-Use an isolated app profile and a disposable Workspace that already contains an ARRAY Journal with a readable Paper and loaded artwork. Open one Workbench Sidebar, such as LIST Info. Check any subset relevant to the change. These steps use local records and visual state only.
+Use an isolated app profile, a followed Journal with cover artwork and a disposable Workspace with sample Papers. Open Info in Workspace or Details in Library.
 
 1. With Developer Mode off, give the Sidebar an ordinary preferred width distinct from the source default so inheritance is visible. Note normal Sidebar and ARRAY geometry at a comfortable window size. Turn Developer Mode on. Open, move, collapse, hide and reopen the Inspector at that size and at 600 × 480. Verify its controls remain reachable and Content retains the same size while the panel moves, opens and closes.
 2. Edit the Sidebar width with a continuous numeric input. In ARRAY, choose **Edit Layout** and drag a size or position handle through several values. Check that the target and presented geometry agree where space permits, and use Measurements and the component outline to compare actual bounds. Undo and redo each complete edit with one press. Try an arrow-key adjustment. Leave one ARRAY size on Auto, shrink the window and restore it. Preferred and Auto stay as set while Effective values follow the window.
 3. Save a known working set as a checkpoint. In Workbench, choose **Defaults** and confirm the Sidebar shows the explicit source width. Choose **Inherit** and confirm it returns to the ordinary preference. **Revert** returns the saved set. Make another edit and **Export** without saving. Change a value, then **Import** that file, inspect the preview and choose **Apply Import**. The exported working set returns and remains unsaved.
 4. Turn Developer Mode off and compare with the normal layout at the same window size as step 1. Turn it on again and verify in-session edits and Undo are still available. Reload without saving again. The saved checkpoint returns and history starts fresh.
-5. In a settled Journal Inspection, scroll the Reader and run **Replay Inspection**. Finish an edit to **Lift end**, **Total duration** or **Panel shift** and replay again. Stop midway with **Stop Replay** or Escape, and hide the Inspector during another replay. Check that the same Journal, Paper and scroll position remain, with normal interaction restored. Repeat with reduced motion enabled and confirm continuous replay is skipped.
+5. In Library, open a settled Journal Inspection and run **Replay Inspection**. Edit **Lift end** or **Total duration** and replay again. Stop midway with **Stop Replay** or Escape. Hide the Inspector during another replay. Check that the Journal and Details selection persist and normal interaction resumes. Enable reduced motion and confirm continuous replay is skipped.
 
 The fixtures establish synthetic layout and interaction evidence. Confirm pointer feel, keyboard navigation and the apparent lift, turn and panel movement on the actual app. Record any steps left unobserved.
 
@@ -216,7 +215,7 @@ attachment import is retired.
 
 ## Source categories and Paper dates
 
-Journals manages followed journals. Reader shows the bibliographic source,
+Library manages followed Journals. Reader shows the bibliographic source,
 ordinary date set and independent verified Preprint date. Info retains authors,
 publication date, reliable identities, source provenance and Preprint version-family
 proof. No Received/Accepted/Published columns or Enrich question buttons remain.
@@ -243,8 +242,7 @@ hints. WF08 keeps foreground busy/Last Run separate from continuing Paper work.
 Collection status and single-Paper Retry use the shared Reader and server
 qualification.
 Shared maintenance and access changes refresh command availability at the same
-Paper revision. The Paper Store owns the Workspace's display records. LIST and
-ARRAY keep derived membership, ordering, search and row indexes. Reader
+Paper revision. The Paper Store owns the Workspace's display records. Workspace derives membership, ordering, search and the Index. Reader
 resolves its selection by ID. Background updates patch the affected rows and
 fields while retaining selection, scroll anchors, filters, Info expansion, text
 selection and editor drafts. Progress updates leave unchanged abstract nodes
@@ -255,11 +253,9 @@ work stops loading. Queued/running labels take precedence over conservative
 resource occupancy; terminal cleanup still disables Retry. Idle developer field
 tools refresh their editable snapshot after Abstract/Authors/Date changes, while
 open drafts and pending saves retain their captured revision until they settle.
-ARRAY rows patch title/date text and date attributes in place, including REST
-on the last Paper of a Journal. These rendered/synthetic results do not establish real
+Candidate title or date updates change Index labels and order. Library stays available after the last Candidate for a Journal is processed. These rendered/synthetic results do not establish real
 Provider/Session acceptance. The WF10 rendered fixture additionally checks
-Download/progress without locking Reject/Run, same-UUID classification migration,
-Reader scroll and remounting after returning. Public stream mechanism evidence
+Download/progress without locking Reject/Run, same-UUID classification change and retained Reader scroll. Public stream mechanism evidence
 and qualified original DownloadItem adoption with its accepted cancellation risk
 are documented in [body downloads](body-downloads.md); these are separate from
 real-site acceptance.

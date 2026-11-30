@@ -51,7 +51,7 @@ def test_non_ascii_reset_confirmation_preserves_both_stores(tmp_path, scope):
     from allfold.web.app import create_app
 
     config = tmp_path / 'synthetic.yaml'
-    config.write_text('name: Synthetic\nvenue_whitelist: list.md\nkeyword_expression: synthetic\n'
+    config.write_text('name: Synthetic\nkeyword_expression: synthetic\n'
                       'output_dir: workspace\nfrom_month: 2026-01\nto_month: 2026-01\nlog_level: INFO\n')
     workspace = tmp_path / 'workspace'
     workspace.mkdir()
@@ -75,14 +75,14 @@ def test_non_ascii_reset_confirmation_preserves_both_stores(tmp_path, scope):
 def test_settings_reports_active_level_and_saved_changes_take_effect_after_restart(tmp_path, monkeypatch, override):
     from electron_test_helpers import OfflineBridge
     from fastapi.testclient import TestClient
-    from safety_config_helpers import current_mapping_document
+    from safety_config_helpers import current_library
     from settings_api_helpers import form
     from allfold.web.app import create_app
 
     monkeypatch.delenv('ALLFOLD_LOG_LEVEL', raising=False)
     if override:
         monkeypatch.setenv('ALLFOLD_LOG_LEVEL', override)
-    config, *_ = current_mapping_document(tmp_path)
+    config, *_ = current_library(tmp_path)
     application = create_app(config, electron_bridge=OfflineBridge(), diagnostics_root=tmp_path / 'logs')
     with TestClient(application, base_url='http://127.0.0.1') as client:
         state = client.get('/api/ui/settings').json()

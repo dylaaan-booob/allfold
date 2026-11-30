@@ -4,11 +4,11 @@ from fastapi.testclient import TestClient
 from allfold.application.browser_services import BrowserServiceSnapshot
 from allfold.web.app import create_app
 from electron_test_helpers import OfflineBridge
-from safety_config_helpers import current_mapping_document
+from safety_config_helpers import current_library
 
 
 def test_browser_services_project_only_saved_identity_and_navigation_metadata(tmp_path):
-    config, _, _, service = current_mapping_document(tmp_path)
+    config, _, _, service = current_library(tmp_path)
     snapshot = BrowserServiceSnapshot.read(config)
     before = {path: path.read_bytes() for path in tmp_path.rglob('*') if path.is_file()}
     with TestClient(create_app(config, electron_bridge=OfflineBridge()), base_url='http://localhost') as client:

@@ -10,39 +10,39 @@ from uuid import UUID, uuid4
 from allfold.abstract_text import normalize_abstract_text
 from allfold.identifiers import normalize_external_id, strong_identifiers
 from allfold.models import ExternalIds
-from allfold.persistence.library_database import (
-    LibraryBusyError, LibraryCorruptError, LibraryDatabase, LibraryError, LibraryExistsError,
-    LibraryMissingError, UnsafeLibraryPath, UnsupportedLibrarySchema,
+from allfold.persistence.paper_database import (
+    PaperDatabaseBusy, PaperDatabaseCorrupt, PaperDatabase, PaperStorageError, PaperDatabaseExists,
+    PaperDatabaseMissing, UnsafePaperDatabase, UnsupportedPaperSchema,
 )
-from allfold.persistence.library_models import (
+from allfold.persistence.paper_models import (
     BodyReference, CollectionAdmission, CollectionBranch, CollectionRecord, CollectionToken,
     DownloadToken, DownloadRecord, OutputOwnership, CreationResult, DirectIdentity, MetadataDelta, PaperMetadata, PaperRecord, PreprintResult, RetryToken, WriteToken,
 )
 from allfold.pdf_facts import discovery_target_matches, merge_discovery_facts
 
 
-class IdentityConflict(LibraryError):
+class IdentityConflict(PaperStorageError):
     """Direct identities have different saved owners; no implicit merge is allowed."""
 
 
-class StaleWriteError(LibraryError):
+class StaleWriteError(PaperStorageError):
     """Workspace, Paper or operation authority no longer matches."""
 
 
-class PaperNotFoundError(LibraryError):
+class PaperNotFoundError(PaperStorageError):
     pass
 
 
-class InvalidPaperState(LibraryError):
+class InvalidPaperState(PaperStorageError):
     """An explicit local operation does not apply to the current content state."""
 
 
 __all__ = [
     "BodyReference", "DirectIdentity", "IdentityConflict", "InvalidPaperState",
     "CollectionAdmission", "CollectionBranch", "CollectionRecord", "CollectionToken",
-    "LibraryBusyError", "LibraryCorruptError", "LibraryError", "LibraryExistsError", "LibraryMissingError",
+    "PaperDatabaseBusy", "PaperDatabaseCorrupt", "PaperStorageError", "PaperDatabaseExists", "PaperDatabaseMissing",
     "MetadataDelta", "PaperMetadata", "PaperNotFoundError", "PaperRecord", "PaperRepository",
-    "PreprintResult", "RetryToken", "StaleWriteError", "UnsafeLibraryPath", "UnsupportedLibrarySchema", "WriteToken",
+    "PreprintResult", "RetryToken", "StaleWriteError", "UnsafePaperDatabase", "UnsupportedPaperSchema", "WriteToken",
 ]
 
 
@@ -68,27 +68,27 @@ def _extra_identities(values):
 
 
 class PaperRepository:
-    def __init__(self, database: LibraryDatabase):
+    def __init__(self, database: PaperDatabase):
         self._database = database
         self.workspace_id = database.workspace_id
 
     @classmethod
     def create(cls, workspace: Path, *, timeout: float = 2, on_paper_commit=None) -> PaperRepository:
-        """Create only in an existing directory and only when the library is absent."""
-        return cls(LibraryDatabase(workspace, create=True, timeout=timeout, on_paper_commit=on_paper_commit))
+        """Create only in an existing directory and only when the database is absent."""
+        return cls(PaperDatabase(workspace, create=True, timeout=timeout, on_paper_commit=on_paper_commit))
 
     @classmethod
     def open(cls, workspace: Path, *, expected_workspace_id: UUID | None = None,
-             expected_library_identity=None, timeout: float = 2, read_only=False, on_paper_commit=None) -> PaperRepository:
-        repository = cls(LibraryDatabase(workspace, create=False, timeout=timeout, read_only=read_only,
-                                         on_paper_commit=on_paper_commit, expected_identity=expected_library_identity))
+             expected_database_identity=None, timeout: float = 2, read_only=False, on_paper_commit=None) -> PaperRepository:
+        repository = cls(PaperDatabase(workspace, create=False, timeout=timeout, read_only=read_only,
+                                         on_paper_commit=on_paper_commit, expected_identity=expected_database_identity))
         if expected_workspace_id is not None and repository.workspace_id != expected_workspace_id:
             repository.close()
             raise StaleWriteError("Different Workspace identity")
         return repository
 
     @property
-    def library_identity(self):
+    def database_identity(self):
         return self._database.identity
 
     def __enter__(self):
@@ -120,7 +120,7 @@ class PaperRepository:
         projection = connection.execute("SELECT primary_namespace, primary_value, revision FROM paper_projection WHERE paper_id = ?",
                                         (str(paper_id),)).fetchone()
         if projection is None:
-            raise LibraryCorruptError("Paper projection is missing")
+            raise PaperDatabaseCorrupt("Paper projection is missing")
         collection = connection.execute("SELECT * FROM paper_collection WHERE paper_id = ?", (str(paper_id),)).fetchone()
         try:
             collection_record = None
@@ -155,7 +155,7 @@ class PaperRepository:
                                DirectIdentity(projection[0], projection[1]) if projection[0] else None,
                                projection["revision"], collection_record, download_record)
         except ValueError as error:
-            raise LibraryCorruptError("Invalid saved Paper") from error
+            raise PaperDatabaseCorrupt("Invalid saved Paper") from error
 
     def get(self, paper_id: UUID) -> PaperRecord:
         with self._database.transaction() as connection:

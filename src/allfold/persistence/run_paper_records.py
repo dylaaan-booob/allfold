@@ -1,11 +1,11 @@
-"""Convert current Run evidence into the single Paper library contract."""
+"""Convert current Run evidence into the single Paper database contract."""
 from __future__ import annotations
 
 from dataclasses import dataclass
 
 from allfold.models import EvidenceDateKind, ExternalIds, ProviderRecordRef
 from allfold.paper_dates import date_value, known_preprint_families, preprint_query_refs
-from allfold.persistence.library_models import PaperMetadata, PaperRecord, PreprintResult
+from allfold.persistence.paper_models import PaperMetadata, PaperRecord, PreprintResult
 from allfold.identifiers import strong_identifiers
 from allfold.pdf_facts import discovery_facts_from_records
 

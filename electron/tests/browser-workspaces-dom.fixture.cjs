@@ -11,20 +11,22 @@ const ui=path.resolve(__dirname,'../../src/allfold/web/static/ui'),serviceId='sv
 const services=[{id:serviceId,name:'Synthetic Service A',access_method:'carsi',access_url:''}];
 const journals=[{name:'Synthetic Journal',issn:'0000-0001',group:'Synthetic Group',labels:'',access_service_id:serviceId}];
 const cover_search={phase:'Idle',busy:false,supported:false};
-const settings={csrf_token:'fixture',issues:[],covers:{},cover_search,saved_workspace:'/fixture/workspace',values:{
+const settings={config_path:'/fixture/monitor.yaml',csrf_token:'fixture',issues:[],saved_workspace:'/fixture/workspace',values:{
   name:'Synthetic Monitor',keyword_expression:'causal',from_month:'2026-01',to_month:'2026-01',output_dir:'workspace',log_level:'INFO',
-  monitor_revision_exists:'1',monitor_revision_digest:'b'.repeat(64),journal_revision_exists:'1',journal_revision_digest:'c'.repeat(64),
+  monitor_revision_exists:'1',monitor_revision_digest:'b'.repeat(64),library_revision_exists:'1',library_revision_digest:'c'.repeat(64),
   institution_name:'',institution_idp_entity_id:'',
   zotero_target:{server_id:'SyntheticServer',library_type:'user',library_id:'0',collection_key:null},
-  provider_aliases:{},provider_order:['pubmed','openalex','europe_pmc','crossref','arxiv','biorxiv','medrxiv','wos'],enabled_providers:['pubmed','openalex'],groups:['Synthetic Group'],custom_labels:[],journals,access_services:services,
+  provider_aliases:{},provider_order:['pubmed','openalex','europe_pmc','crossref','arxiv','biorxiv','medrxiv','wos'],enabled_providers:['pubmed','openalex'],
+  library:{groups:['Synthetic Group'],custom_labels:[],journals,access_services:services},
 }};
 const paper={id:'paper-1',revision:0,observation:0,admission:{workspace:true,native:true},journal_key:'0000-0001',title:'Synthetic downloaded paper',workspace_id:'fixture-library',external_ids:{doi:'10.5555/presentation'},
   occupancy:{collection:false,download:false,local:null},collection:{status:'completed',active:false},
   download:{status:'completed',active:false,qualification:{metadata_generation:1,operation_generation:1,body_generation:2}},
   body_present:true,publication_date:'2026-10-01',status:'downloaded',metadata_present:true,excluded:false,identities:[],ordinary_dates:[],preprints:[],abstract:'Synthetic fixture only',authors:[]};
-const record={key:'0000-0001',source_type:'journal',...journals[0],labels:[]};
-const workspace={workspace_id:'fixture-library',revision:0,observation:0,initialized:true,csrf_token:'fixture',issues:[],
-  groups:['Synthetic Group'],journals:[record],papers:[paper],services};
+const workspace={workspace_id:'fixture-library',revision:0,observation:0,initialized:true,csrf_token:'fixture',
+  sources:[{key:'0000-0001',name:journals[0].name}],papers:[paper],counts:{candidates:0,downloaded:1,trash:0}};
+const library={csrf_token:'fixture',issues:[],covers:{},journal_metadata:{},
+  library:settings.values.library,library_revision_exists:'1',library_revision_digest:settings.values.library_revision_digest};
 let loginState={active:false,phase:'idle',resources_released:true,cancel_requested:false,finished_at:null,scope,services:services.map(service=>({...service,preparation:{status:'Not prepared'}}))};
 let runActive=false;
 const runInputs={keyword_expression:'causal',enabled_providers:['pubmed','wos'],from_month:'2026-01',to_month:'2026-01',journal_count:1};
@@ -42,7 +44,7 @@ const server=http.createServer(async(req,res)=>{
   if(route==='/challenge'){res.writeHead(200,{'Content-Type':'text/html'});res.end(challenge);return;}
   if(route==='/background-layout'){res.writeHead(200,{'Content-Type':'text/html'});res.end('<iframe style="width:100%;border:0" src="/checkbox-frame"></iframe>');return;}
   if(route==='/checkbox-frame'){res.writeHead(200,{'Content-Type':'text/html'});res.end('<input type="checkbox">');return;}
-  if(route.startsWith('/api/')||route==='/settings/covers/search'){
+  if(route.startsWith('/api/')){
     let body='';for await(const chunk of req)body+=chunk;
     const submitted=body?JSON.parse(body):null;requests.push({route,body:submitted});
     if(route==='/api/login/start'){
@@ -60,10 +62,10 @@ const server=http.createServer(async(req,res)=>{
       res.writeHead(200,{'Content-Type':'application/json'});
       res.end(JSON.stringify({...settings,saved:true,outcome:'SAVED'}));return;
     }
-    const data=route.startsWith('/api/login/')?loginState:route==='/api/ui/workspace'?workspace:route==='/api/ui/settings'?settings:
+    const data=route.startsWith('/api/login/')?loginState:route==='/api/ui/workspace'?workspace:route==='/api/ui/settings'?settings:route==='/api/ui/library'?library:
       route==='/api/ui/browser-services'?{scope,services}:route.startsWith('/api/ui/run')&&!route.endsWith('expression')?runData():
       route==='/api/ui/run-expression'?{error:null,expressions:Object.fromEntries(['pubmed','openalex','wos'].map(id=>[id,{expression:'causal',error:null}]))}:
-route==='/settings/covers/search'?cover_search:
+      route==='/api/ui/library/covers/search'?cover_search:
       route.includes('/history')?{records:[]}:route.includes('/institutions')?{institutions:[]}:{};
     if(route==='/api/ui/workspace'){workspaceReads.started++;workspaceReads.inFlight++;workspaceReads.lastPaperIds=workspace.papers.map(paper=>paper.id);res.once('finish',()=>{workspaceReads.inFlight--;});}
     res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(data));return;
@@ -94,8 +96,8 @@ app.whenReady().then(async()=>{
     win.webContents.session.webRequest.onBeforeRequest({urls:['http://*/*','https://*/*']},(details,callback)=>callback({cancel:new URL(details.url).origin!==origin}));
     browser.sessionEvents.subscribe('beforeRequest',details=>{const url=new URL(details.url);return {cancel:['http:','https:'].includes(url.protocol)&&url.origin!==origin};});
     ipcMain.handle('cas:status',()=>({available:false,configured:false,revision:'fixture'}));disposeIPC=installBrowserIPC({ipcMain,hostWindow:win,origin,browser});await win.loadURL(origin+'/');win.show();app.focus({steal:true});win.focus();await ready(()=>Promise.resolve(win.isFocused()),'fixture Window focus');
-    await ready(()=>host("window.uiWorkspace?.ready()&&!document.getElementById('settings-open').disabled&&document.querySelectorAll('#s-journals [data-journal]').length===1"),'shipped UI ready');
-    assert(await host("Array.from(document.querySelectorAll('.view-nav > button .nav-label'),node=>node.textContent).join('|')==='WORKSPACE|WORKFLOWS|JOURNALS|STYLE|SETTINGS'"),'top-level Workflows navigation');
+    await ready(()=>host("window.uiWorkspace?.ready()&&!document.getElementById('settings-open').disabled&&!document.getElementById('library-open').disabled"),'shipped UI ready');
+    assert(await host("Array.from(document.querySelectorAll('.view-nav > button .nav-label'),node=>node.textContent).join('|')==='WORKSPACE|WORKFLOWS|LIBRARY|STYLE|SETTINGS'"),'top-level navigation');
     const type=async value=>host(`Object.assign(document.getElementById('s-search'),{value:${JSON.stringify(value)}}).dispatchEvent(new Event('input'))`);
     const search=async value=>{await click(win.webContents,'#search-open');await ready(()=>host("document.activeElement.id==='s-search'"),'Quick Open focus');await type(value);};
     await click(win.webContents,'#settings-open');
@@ -112,7 +114,7 @@ app.whenReady().then(async()=>{
     await click(win.webContents,'#history-close');
     await ready(()=>host("!document.getElementById('history-dialog').open"),'History closed');
     await search('Synthetic Journal 0000-0001');await key(win.webContents,'Enter');
-    await ready(()=>host("workspaceNavigation.current()==='journals'&&!document.querySelector('#s-journals-page .functional-sidebar').hidden"),'journal search opens Details');
+    await ready(()=>host("workspaceNavigation.current()==='library'&&!document.querySelector('#s-library-page .functional-sidebar').hidden&&document.getElementById('s-journal-detail').dataset.journalKey==='0000-0001'"),'Journal search opens Library Details');
     await host("window.addEventListener('workflow-service-selected',event=>window.selectedService=event.detail.serviceId)");
     await search('Synthetic Service A');await key(win.webContents,'Enter');
     await ready(()=>host(`workspaceNavigation.current()==='login'&&window.selectedService===${JSON.stringify(serviceId)}`),'service search opens Login');

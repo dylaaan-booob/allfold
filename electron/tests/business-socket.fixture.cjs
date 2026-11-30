@@ -4,7 +4,7 @@ const {createHash}=require('node:crypto');
 
 function attachBusinessSocket(server,token='fixture') {
   const sockets=new Map(),stream='fixture';
-  let sequence=0,connections=0;
+  let sequence=0,connections=0,context=0;
   function send(socket,body) {
     const payload=Buffer.from(JSON.stringify(body));
     let header;
@@ -39,7 +39,7 @@ function attachBusinessSocket(server,token='fixture') {
         try{auth=JSON.parse(payload.toString());}catch{socket.destroy();return;}
         if(auth.type!=='auth' || auth.token!==token){socket.destroy();return;}
         sockets.set(socket,true);connections++;
-        send(socket,{type:'ready',stream,context:0,sequence});
+        send(socket,{type:'ready',stream,context,sequence});
       }
     }
     socket.on('data',receive);
@@ -51,14 +51,19 @@ function attachBusinessSocket(server,token='fixture') {
       res.end(JSON.stringify({token}));
     },
     change(...domains) {
-      const frame={type:'changed',stream,context:0,sequence:++sequence,
+      const frame={type:'changed',stream,context,sequence:++sequence,
         changes:domains.map(value=>typeof value==='string'?{domain:value}:value)};
       for(const [socket,ready] of sockets)if(ready)send(socket,frame);
     },
     overflow() {
-      const frame={type:'resync',reason:'overflow',stream,context:0,sequence:++sequence};
+      const frame={type:'resync',reason:'overflow',stream,context,sequence:++sequence};
       for(const [socket,ready] of sockets)if(ready)send(socket,frame);
     },
+    advanceContext() {
+      const frame={type:'resync',reason:'context',stream,context:++context,sequence:++sequence};
+      for(const [socket,ready] of sockets)if(ready)send(socket,frame);
+    },
+    stamp:()=>stream+'.'+context,
     connections:()=>connections,
     disconnect() {for(const socket of sockets.keys())socket.destroy();},
   };

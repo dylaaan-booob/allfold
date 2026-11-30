@@ -136,6 +136,39 @@ test('hidden history, late reads, context receipts, and reconnect catch up witho
   fixture.lifecycle('pagehide',false);
 });
 
+test('Library configuration and covers resync independently of Workspace Paper updates',async()=>{
+  const fixture=page(),{state,requests,sockets,next}=fixture;
+  const library=[],covers=[],papers=[];
+  state.watch('library',value=>library.push(value));
+  state.onChange('library-cover-image',event=>covers.push(...event.resources));
+  state.onChange('paper',event=>papers.push(...event.resources));
+  await flush();
+  const socket=sockets[0];socket.ready();
+  await flush();
+  next('/api/ui/library').resolve('initial Library');
+  socket.changed(1,[{domain:'paper',resource:'paper-1'}]);
+  await flush();
+  assert.deepEqual(papers,['paper-1']);
+  assert.deepEqual(covers,[]);
+  assert.deepEqual(requests,[]);
+
+  socket.changed(2,[{domain:'library'},{domain:'library-cover-image',resource:'journal-1'}]);
+  await flush();
+  const previous=next('/api/ui/library');
+  assert.deepEqual(covers,['journal-1']);
+  assert.deepEqual(papers,['paper-1']);
+
+  assert.equal(state.observeContext('first.1'),true);
+  assert.equal(previous.options.signal.aborted,true);
+  await flush();
+  previous.resolve('obsolete Library');
+  next('/api/ui/library').resolve('current Library');
+  await flush();
+  assert.deepEqual(library,['initial Library',null,'current Library']);
+  assert.deepEqual(requests,[]);
+  fixture.lifecycle('pagehide',false);
+});
+
 test('a lost terminal read retries once and reopening can retry an earlier failed snapshot',async()=>{
   const fixture=page(),{state,requests,sockets,next}=fixture;
   let visible=true;
@@ -171,4 +204,21 @@ test('an unreadable success or server error body can recover through a fresh sna
     vm.runInNewContext(apiSource,{window,document,fetch:async()=>new Response('invalid JSON',{status})});
     await assert.rejects(window.allfoldUI.request('/api/ui/run'),error=>error.retryable===true);
   }
+});
+
+test('Library reads send a configuration stamp and discard responses from the previous context',async()=>{
+  let context='fixture.4',release,sent;
+  const window={businessState:{
+    currentContext:()=>context,currentGeneration:()=>Number(context.at(-1)),
+    observeContext:value=>value===context,
+  }},document={getElementById:()=>({addEventListener(){}})};
+  vm.runInNewContext(apiSource,{window,document,fetch:async(path,{headers})=>{
+    sent={path,stamp:headers['X-Allfold-State-Context']};
+    return new Promise(resolve=>{release=resolve;});
+  }});
+  const result=window.allfoldUI.request('/api/ui/library/covers/0000-0001/detail');
+  context='fixture.5';
+  release(new Response('{"cover":{"state":"Uploaded"}}',{headers:{'X-Allfold-State-Context':'fixture.4'}}));
+  await assert.rejects(result,error=>error.stale===true);
+  assert.deepEqual(sent,{path:'/api/ui/library/covers/0000-0001/detail',stamp:'fixture.4'});
 });

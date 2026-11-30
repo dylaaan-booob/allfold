@@ -3,12 +3,13 @@ from contextlib import closing
 from itertools import batched
 from pathlib import Path
 import sqlite3
+import stat
 
 from allfold.config import ConfigurationError, JournalConfig, normalize_journal_issn
 
 
-def local_candidates(list_path: Path, query: str) -> list[dict]:
-    path = list_path.parent / "journal-lists" / "journal-registry.sqlite"
+def local_candidates(registry_path: Path, query: str) -> list[dict]:
+    path = registry_path.absolute()
     try:
         identifier = normalize_journal_issn(query)
     except ValueError:
@@ -16,7 +17,9 @@ def local_candidates(list_path: Path, query: str) -> list[dict]:
     condition = "issn = ? OR eissn = ?" if identifier else "instr(lower(title), lower(?)) > 0"
     parameters = (identifier, identifier) if identifier else (query,)
     try:
-        with closing(sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True)) as connection:
+        if any(parent.is_symlink() for parent in path.parents) or not stat.S_ISREG(path.lstat().st_mode):
+            raise OSError("Registry must be a regular file in a path without symlinks")
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True)) as connection:
             rows = connection.execute(
                 f"SELECT title, issn, eissn, publisher, source, status FROM journals WHERE {condition}",
                 parameters,
@@ -43,7 +46,7 @@ def local_candidates(list_path: Path, query: str) -> list[dict]:
                 seen.update(extra)
             priority = {name: index for index, name in enumerate(("Scopus", "SCIE", "SSCI", "ESCI", "AHCI"))}
             rows = sorted(seen, key=lambda row: (priority.get(row[4], 5), row[0].casefold(), row[1] or "", row[2] or ""))
-    except sqlite3.Error as error:
+    except (sqlite3.Error, OSError) as error:
         raise ConfigurationError(f"Journal Registry unavailable: {path}: {error}",
                                  field="journal_registry", path=path) from error
     components, by_identifier = {}, {}

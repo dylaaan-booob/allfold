@@ -1,4 +1,4 @@
-"""Authoritative, config-scoped journal state; Markdown is migration/exchange only."""
+"""Authoritative Library persistence scoped by canonical configuration path."""
 from __future__ import annotations
 
 from contextlib import closing
@@ -9,14 +9,13 @@ import json
 from pathlib import Path
 import sqlite3
 import stat
-import yaml
 
 from allfold.config import (
-    AccessService, ConfigurationError, JournalConfig, SettingsList,
-    parse_settings_list_text, parse_monitor_definition, validate_access_mapping, validate_entity_mapping,
-    validate_journal_configs, validate_journal_storage,
+    AccessService, ConfigurationError, JournalConfig, LibraryState,
+    validate_access_mapping, validate_entity_mapping,
+    validate_journal_configs, validate_exchange_journals,
 )
-from allfold.persistence.safe_write import ContentChangedError, read_text_exact, source_file_identity
+from allfold.persistence.safe_write import ContentChangedError
 
 
 USER_SCOPES_SCHEMA = '(config_path TEXT PRIMARY KEY, revision INTEGER NOT NULL, payload TEXT NOT NULL, migration_source TEXT, migration_digest TEXT, migrated_at TEXT)'
@@ -32,14 +31,12 @@ class ContentRevision:
 class UserStateSnapshot:
     config_path: Path
     database_path: Path
-    state: SettingsList
+    state: LibraryState
     revision: ContentRevision
-    migration_source: str | None = None
-    migration_digest: str | None = None
 
 
 class UserStateError(ConfigurationError):
-    """State is unavailable or unsafe; never replace it with a legacy fallback."""
+    """Authoritative Library state is unavailable or unsafe."""
 
 
 def application_data_dir(config_path: Path) -> Path:
@@ -61,15 +58,15 @@ def _safe_path(path: Path) -> None:
         raise UserStateError("User state must be a regular file", path=path)
 
 
-def validate_user_state(state: SettingsList) -> SettingsList:
+def validate_user_state(state: LibraryState) -> LibraryState:
     journals = validate_journal_configs(state.journals)
-    validate_journal_storage(journals)
+    validate_exchange_journals(journals)
     validate_access_mapping(journals, state.access_services)
     validate_entity_mapping(journals, state.groups, state.custom_labels)
-    return SettingsList(journals, tuple(state.groups), tuple(state.custom_labels), tuple(state.access_services))
+    return LibraryState(journals, tuple(state.groups), tuple(state.custom_labels), tuple(state.access_services))
 
 
-def _encode(state: SettingsList) -> str:
+def _encode(state: LibraryState) -> str:
     state = validate_user_state(state)
     return json.dumps(dict(journals=[j.model_dump(mode="json") for j in state.journals],
                            groups=state.groups, custom_labels=state.custom_labels,
@@ -77,13 +74,13 @@ def _encode(state: SettingsList) -> str:
                       ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 
-def _decode(payload: str) -> SettingsList:
+def _decode(payload: str) -> LibraryState:
     raw = json.loads(payload)
     if not isinstance(raw, dict) or set(raw) != {"journals", "groups", "custom_labels", "access_services"}:
         raise ValueError("Invalid user state schema")
     if any(not isinstance(raw[k], list) for k in raw):
         raise ValueError("Invalid user state collections")
-    return validate_user_state(SettingsList(
+    return validate_user_state(LibraryState(
         tuple(JournalConfig.model_validate(j) for j in raw["journals"]), tuple(raw["groups"]),
         tuple(raw["custom_labels"]), tuple(AccessService.model_validate(s) for s in raw["access_services"])))
 
@@ -112,16 +109,16 @@ def _connect(path: Path, *, create: bool = False, read_only: bool = False):
 
 
 def _snapshot(config_path: Path, row) -> UserStateSnapshot:
-    generation, payload, source, source_digest = row
+    generation, payload = row
     if not isinstance(generation, int) or generation < 1:
         raise ValueError("Invalid user state revision")
     digest = hashlib.sha256(f"{config_path}\0{generation}\0{payload}".encode()).hexdigest()
     return UserStateSnapshot(config_path, user_state_path(config_path), _decode(payload),
-                             ContentRevision(True, digest), source, source_digest)
+                             ContentRevision(True, digest))
 
 
 def _row(connection, config_path):
-    return connection.execute("SELECT revision, payload, migration_source, migration_digest FROM user_scopes WHERE config_path = ?", (str(config_path),)).fetchone()
+    return connection.execute("SELECT revision, payload FROM user_scopes WHERE config_path = ?", (str(config_path),)).fetchone()
 
 
 def read_user_state(config_path: Path, *, allow_missing: bool = False) -> UserStateSnapshot:
@@ -130,61 +127,31 @@ def read_user_state(config_path: Path, *, allow_missing: bool = False) -> UserSt
     try:
         _safe_path(path)
         if allow_missing and not path.exists():
-            return UserStateSnapshot(config_path, path, SettingsList((), (), (), ()), ContentRevision(False, None))
+            return UserStateSnapshot(config_path, path, LibraryState((), (), (), ()), ContentRevision(False, None))
         with closing(_connect(path, read_only=True)) as connection:
             row = _row(connection, config_path)
             if row is None:
                 if allow_missing:
-                    return UserStateSnapshot(config_path, path, SettingsList((), (), (), ()), ContentRevision(False, None))
+                    return UserStateSnapshot(config_path, path, LibraryState((), (), (), ()), ContentRevision(False, None))
                 raise UserStateError("Current configuration has no user state", path=path)
             return _snapshot(config_path, row)
     except (sqlite3.Error, ValueError, OSError) as error:
         raise UserStateError(f"Unable to read user state: {error}", path=path) from error
 
 
-def load_user_state(config_path: Path, legacy_path: Path | None = None, *, read_only=False) -> UserStateSnapshot:
-    """Load the saved scope or its validated first-migration baseline."""
-    config_path = config_path.resolve()
-    path = user_state_path(config_path)
+def load_user_state(config_path: Path, *, read_only=False) -> UserStateSnapshot:
+    """An unused configuration starts with an empty Library."""
+    snapshot = read_user_state(config_path, allow_missing=True)
+    if read_only or snapshot.revision.exists:
+        return snapshot
     try:
-        _safe_path(path)
-        if path.exists():
-            with closing(_connect(path, read_only=read_only)) as connection:
-                row = _row(connection, config_path)
-                if row is not None:
-                    return _snapshot(config_path, row)
-        if legacy_path is None:
-            definition = parse_monitor_definition(config_path, yaml.safe_load(read_text_exact(config_path)))
-            legacy_path = definition.venue_whitelist
-        legacy_path = (legacy_path if legacy_path.is_absolute() else config_path.parent / legacy_path).absolute()
-        _safe_path(legacy_path)
-        identity = source_file_identity(legacy_path)
-        if legacy_path.stat().st_size > 2 * 1024 * 1024:
-            raise ValueError("Legacy journal data exceeds the 2 MiB limit")
-        contents = read_text_exact(legacy_path)
-        state = parse_settings_list_text(contents, path=legacy_path)
-        payload = _encode(state)
-        if source_file_identity(legacy_path) != identity or read_text_exact(legacy_path) != contents:
-            raise ContentChangedError("Legacy journal data changed during migration")
-        source_digest = hashlib.sha256(contents.encode()).hexdigest()
-        source = str(legacy_path.resolve())
-        if read_only:
-            # A subsequent save can compare against the same first revision if
-            # the exact source is migrated during command preflight.
-            return _snapshot(config_path, (1, payload, source, source_digest))
-        # No database is opened for creation until the complete source validates.
-        with closing(_connect(path, create=True)) as connection:
-            with connection:
-                connection.execute("CREATE TABLE IF NOT EXISTS user_scopes " + USER_SCOPES_SCHEMA)
-                connection.execute("INSERT OR IGNORE INTO user_scopes VALUES (?, 1, ?, ?, ?, ?)",
-                                   (str(config_path), payload, source, source_digest,
-                                    datetime.now(timezone.utc).isoformat()))
-                return _snapshot(config_path, _row(connection, config_path))
-    except (sqlite3.Error, ValueError, OSError, ContentChangedError, yaml.YAMLError) as error:
-        raise UserStateError(f"Unable to load or migrate user state: {error}", path=path) from error
+        return compare_write_user_state(config_path, snapshot.state, snapshot.revision)
+    except ContentChangedError:
+        # Another first writer initialized this same configuration.
+        return read_user_state(config_path)
 
 
-def compare_write_user_state(config_path: Path, state: SettingsList,
+def compare_write_user_state(config_path: Path, state: LibraryState,
                              expected_revision: ContentRevision) -> UserStateSnapshot:
     """Commit validated state only while this config's original revision still matches."""
     config_path = config_path.resolve()
@@ -201,7 +168,8 @@ def compare_write_user_state(config_path: Path, state: SettingsList,
                 if row is None:
                     if expected_revision != ContentRevision(False, None):
                         raise ContentChangedError("User state changed after it was opened")
-                    connection.execute("INSERT INTO user_scopes VALUES (?, 1, ?, NULL, NULL, NULL)", (str(config_path), payload))
+                    connection.execute("INSERT INTO user_scopes (config_path, revision, payload) VALUES (?, 1, ?)",
+                                       (str(config_path), payload))
                 elif _snapshot(config_path, row).revision != expected_revision:
                     raise ContentChangedError("User state changed after it was opened")
                 elif payload != row[1]:

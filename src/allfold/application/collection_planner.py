@@ -49,7 +49,7 @@ class ProductionCollectionService:
         Explicit partial capabilities remain required even when positive proof
         satisfies the family heuristic. Existing qualified saved values survive.
         """
-        from allfold.persistence.run_library import metadata_from_run
+        from allfold.persistence.run_paper_records import metadata_from_run
         purposes = tuple(sorted(set(required) | necessary_work_requests(records)
             | {fact.request for fact in facts if not fact.complete}))
         complete = not necessary_requests(records, root_ids=set(identities), providers=PROVIDERS,

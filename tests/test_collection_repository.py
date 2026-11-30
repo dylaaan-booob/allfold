@@ -10,7 +10,7 @@ import pytest
 from allfold.models import ExternalIds
 from library_helpers import seed_body, seed_paper
 from allfold.persistence.paper_repository import (
-    InvalidPaperState, LibraryError, MetadataDelta, PaperMetadata, PaperRepository, StaleWriteError,
+    InvalidPaperState, PaperStorageError, MetadataDelta, PaperMetadata, PaperRepository, StaleWriteError,
 )
 
 
@@ -36,7 +36,7 @@ def test_commit_observer_sees_new_and_updated_papers_once_even_if_it_fails(tmp_p
         for event, _ in commits:
             assert event.paper_ids == {admission.paper.id}
             assert event.workspace_id == repository.workspace_id
-            assert event.library_identity == repository.library_identity
+            assert event.database_identity == repository.database_identity
 
 
 def test_concurrent_admission_commits_one_paper_and_one_queued_attempt(tmp_path):
@@ -203,7 +203,7 @@ def test_admission_and_branch_commit_failures_roll_back_all_related_facts(tmp_pa
         with sqlite3.connect(tmp_path / "papers.sqlite") as injector:
             injector.execute("""CREATE TRIGGER fail_admission BEFORE INSERT ON paper_collection
                 BEGIN SELECT RAISE(ABORT, 'admission fault'); END""")
-        with pytest.raises(LibraryError, match="admission fault"):
+        with pytest.raises(PaperStorageError, match="admission fault"):
             admit(repository, uuid4())
         assert repository.list_papers() == ()
         assert repository.revision == 0
@@ -213,7 +213,7 @@ def test_admission_and_branch_commit_failures_roll_back_all_related_facts(tmp_pa
         with sqlite3.connect(tmp_path / "papers.sqlite") as injector:
             injector.execute("""CREATE TRIGGER fail_result BEFORE UPDATE ON paper_collection_branch
                 BEGIN SELECT RAISE(ABORT, 'result fault'); END""")
-        with pytest.raises(LibraryError, match="result fault"):
+        with pytest.raises(PaperStorageError, match="result fault"):
             repository.commit_collection_branch(admission.token, "api", sequence=1, outcome="completed",
                                                delta=MetadataDelta(abstract="Must roll back"),
                                                direct_ids=ExternalIds(pmcid="PMC999"))

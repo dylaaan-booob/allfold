@@ -10,8 +10,8 @@ import subprocess
 
 
 # Reviewed against runtime, build scripts and tests. New/unknown paths run full CI.
-# README.md is Python package metadata; list.md is a runtime/test input. UI and
-# third-party notices can be copied into build output. None belongs in this set.
+# README.md is Python package metadata. Library resources, the Research Scope example,
+# UI and third-party notices are tracked inputs outside this set.
 # docs/pdf-source-discovery.md is an input to the PDF rule catalog contract test.
 EXPLANATORY_DOCS = frozenset({
     'AGENTS.md',

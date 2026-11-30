@@ -5,7 +5,7 @@ from uuid import UUID, uuid4
 
 from allfold.application.history import observe
 from allfold.persistence.local_body_files import CurrentBodyFile
-from allfold.persistence.paper_repository import InvalidPaperState, StaleWriteError, LibraryError
+from allfold.persistence.paper_repository import InvalidPaperState, StaleWriteError, PaperStorageError
 
 
 @dataclass(frozen=True)
@@ -116,6 +116,6 @@ class LocalBodyService:
                 repository.clear_current_body(owner.paper.token, owner.paper.body, require_excluded=owner.destructive)
             except StaleWriteError:
                 raise
-            except LibraryError:
+            except PaperStorageError:
                 return LocalBodyResult('association_failure')
         return LocalBodyResult(status)

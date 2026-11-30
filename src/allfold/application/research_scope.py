@@ -12,7 +12,7 @@ from pathlib import Path
 from allfold.application.carsi_catalog import validate_carsi_service
 from allfold.application.journal_lookup import search_journals, normalized_title
 from allfold.application.journal_resolver import JournalResolution, resolve_journal
-from allfold.config import ConfigurationError, JournalConfig, AccessService, SettingsList, normalize_journal_issn
+from allfold.config import ConfigurationError, JournalConfig, AccessService, LibraryState, normalize_journal_issn
 from allfold.persistence.user_state import ContentRevision
 from allfold.persistence.user_state import (
     read_user_state, compare_write_user_state, validate_user_state,
@@ -38,7 +38,7 @@ class ScopeRow:
 class ResearchScopePreview:
     config_path: Path
     revision: ContentRevision
-    proposed: SettingsList
+    proposed: LibraryState
     rows: tuple[ScopeRow, ...]
     services: tuple[dict, ...]
     changes: tuple[str, ...]
@@ -85,13 +85,13 @@ def _parse(contents):
     return sections
 
 
-def _identity(list_path, row, *, client):
+def _identity(registry_path, row, *, client):
     name = row.get('journal', '').strip()
     identifiers = [normalize_journal_issn(row[key]) for key in ('issn', 'eissn') if row.get(key)]
     query = identifiers[0] if identifiers else name
     if not query:
         raise ValueError('Provide a Journal name or ISSN/eISSN')
-    candidates = search_journals(list_path, query, client=client, limit=None)
+    candidates = search_journals(registry_path, query, client=client, limit=None)
     if identifiers:
         candidates = [candidate for candidate in candidates if set(identifiers).issubset(
             candidate.get('identifiers') or {candidate['issn'], candidate['eissn']})]
@@ -126,7 +126,7 @@ def _service(source, existing):
     return candidate, 'verified', 'Validated Service'
 
 
-def preview_research_scope(config_path: Path, list_path: Path, contents: str, *, filename: str,
+def preview_research_scope(config_path: Path, registry_path: Path, contents: str, *, filename: str,
                            choices: dict | None = None, query_gokb=False, client=None, transport=None):
     if not filename.lower().endswith('.md') or Path(filename).name != filename:
         raise ConfigurationError('Choose a UTF-8 .md file')
@@ -182,7 +182,7 @@ def preview_research_scope(config_path: Path, list_path: Path, contents: str, *,
                            else 'Skipped by user')
                 reports.append(ScopeRow(index, row, (), journal, status, 'preserved' if overlaps else 'unresolved', (message,)))
                 continue
-            candidates, selected = _identity(list_path, row, client=client)
+            candidates, selected = _identity(registry_path, row, client=client)
             if choice.get('candidate') is not None:
                 identity = choice['candidate']
                 if not isinstance(identity, dict) or set(identity) != {'issn', 'eissn'}:
@@ -252,7 +252,7 @@ def preview_research_scope(config_path: Path, list_path: Path, contents: str, *,
         except (ValueError, ConfigurationError, OpenAlexError) as error:
             messages.append(str(error))
         reports.append(ScopeRow(index, row, tuple(candidates), journal, status, service_status, tuple(messages), resolution))
-    proposed = validate_user_state(SettingsList(tuple(journals), tuple(groups), tuple(labels), tuple(services)))
+    proposed = validate_user_state(LibraryState(tuple(journals), tuple(groups), tuple(labels), tuple(services)))
     changes.extend(f'Add Group: {name}' for name in groups if name not in snapshot.state.groups)
     changes.extend(f'Add Label: {name}' for name in labels if name not in snapshot.state.custom_labels)
     previous_ids = {service.id for service in snapshot.state.access_services}
@@ -267,10 +267,10 @@ def confirm_research_scope(preview: ResearchScopePreview, *, before_write=None):
     return compare_write_user_state(preview.config_path, preview.proposed, preview.revision)
 
 
-def export_user_data(config_path: Path) -> str:
+def export_research_scope(config_path: Path) -> str:
     state = read_user_state(config_path).state
     services = {service.id: service.name for service in state.access_services}
-    output = '# Allfold User Data\n\n## Journals\n\n| Journal | ISSN | eISSN | Group | Label | Service |\n| --- | --- | --- | --- | --- | --- |\n'
+    output = '# Allfold Research Scope\n\n## Journals\n\n| Journal | ISSN | eISSN | Group | Label | Service |\n| --- | --- | --- | --- | --- | --- |\n'
     output += ''.join(f'| {j.name} | {j.issn or ""} | {j.eissn or ""} | {j.group or ""} | {"; ".join(j.labels)} | {services.get(j.access_service_id, "")} |\n' for j in state.journals)
     for title, key, values in (('Groups', 'Group', state.groups), ('Custom Labels', 'Label', state.custom_labels)):
         output += f'\n## {title}\n\n| {key} |\n| --- |\n' + ''.join(f'| {value} |\n' for value in values)

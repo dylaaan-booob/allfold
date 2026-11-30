@@ -1,6 +1,7 @@
 name: Allfold
-# Legacy seed used only for this configuration's first validated SQLite migration.
-venue_whitelist: list.md
+# Library starts empty. Import examples/research-scope.md to use the sample scope.
+# Registry defaults to the bundled resources/journal-registry.sqlite.
+cover_assets_dir: journal-assets
 keyword_expression: 'machine AND learn*'
 provider_order:
   - pubmed

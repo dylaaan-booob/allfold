@@ -18,7 +18,7 @@ from allfold.persistence.paper_repository import PaperRepository, PaperMetadata
 from allfold.persistence.body_files import ManagedBodyFiles
 from allfold.persistence.user_state import load_user_state, compare_write_user_state
 from allfold.application.browser_services import BrowserServiceSnapshot
-from safety_config_helpers import current_mapping_document
+from safety_config_helpers import current_library
 from library_helpers import seed_uncollected_paper
 
 
@@ -64,7 +64,7 @@ def paper_projection(state, paper_id):
 
 async def main():
     root, origin = Path(sys.argv[1]), sys.argv[2]
-    config, _, _, service = current_mapping_document(root)
+    config, _, _, service = current_library(root)
     workspace = root / 'workspace'
     workspace.mkdir(exist_ok=True)
     with PaperRepository.create(workspace):

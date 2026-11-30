@@ -84,7 +84,7 @@ def test_reject_restore_during_identity_lookup_cannot_renew_placeholder_authorit
 def test_run_preserves_formal_fields_future_dates_and_full_preprint_family_proof(tmp_path):
     from allfold.models import Author, EvidenceDate, EvidenceDateKind, MetadataSource, ProviderRecordRef, ProviderTopic, ProviderWorkEvidence
     from allfold.canonicalize import completion_metadata
-    from allfold.persistence.run_library import metadata_from_run
+    from allfold.persistence.run_paper_records import metadata_from_run
 
     formal = evidence().model_copy(update={
         'abstract': 'Formal abstract', 'authors': (Author(name='Formal Author'),),
@@ -134,7 +134,7 @@ def test_library_open_failure_releases_run_admission_and_valid_retry_works(tmp_p
     coordinator = RunCoordinator(path, run_slot=slot)
     assert coordinator.start().outcome is StartOutcome.START_FAILED
     assert not slot.locked()
-    assert coordinator.snapshot().unexpected_error.category == 'LibraryCorruptError'
+    assert coordinator.snapshot().unexpected_error.category == 'PaperDatabaseCorrupt'
     (workspace / 'papers.sqlite').rename(workspace / 'corrupt.fixture')
     with PaperRepository.create(workspace):
         pass

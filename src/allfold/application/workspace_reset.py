@@ -11,7 +11,7 @@ from uuid import uuid4
 
 import yaml
 
-from allfold.config import parse_monitor_definition, resolve_config_path
+from allfold.config import DEFAULT_COVER_ASSETS_DIR, library_resource_paths, parse_monitor_definition
 from allfold.persistence.user_state import application_data_dir
 from allfold.persistence.safe_write import (
     CompareReadError, ContentChangedError,
@@ -39,22 +39,23 @@ class ResetResult:
 
 _PROTECTED_PROJECT_DIRECTORIES = (
     'src', 'tests', 'electron', 'frontend', 'docs', 'tools', '.github', '.git',
-    '.allfold', 'journal-lists', 'journal-assets', '.work', '.venv', 'node_modules',
+    '.allfold', 'resources', 'examples', 'journal-lists', 'journal-assets', '.work', '.venv', 'node_modules',
 )
 
 
-def _safe_location(config_path: Path, workspace: Path, *, journal_path: Path | None = None) -> None:
+def _safe_location(config_path: Path, workspace: Path, *, registry: Path | None = None, covers: Path | None = None) -> None:
     repository = Path(__file__).resolve().parents[3]
     # macOS commonly treats case variants as the same directory.
     folded_workspace = Path(str(workspace).casefold())
     protected_directories = (application_data_dir(config_path),
                              *(repository / name for name in _PROTECTED_PROJECT_DIRECTORIES))
-    if journal_path is not None:
-        protected_directories += (journal_path.parent / 'journal-lists', journal_path.parent / 'journal-assets')
+    protected_directories += (config_path.parent / DEFAULT_COVER_ASSETS_DIR,)
+    if covers is not None:
+        protected_directories += (covers, covers.resolve())
     forbidden = (Path('/'), Path.home().resolve(), repository, config_path.parent,
                  Path('/tmp').resolve(), Path('/var'), Path('/usr'), Path('/etc'),
                  Path('/Users'), Path('/Library'), Path('/System'), Path('/Applications'), Path('/Volumes'),
-                 *protected_directories, *((journal_path,) if journal_path is not None else ()))
+                 *protected_directories, *((registry, registry.resolve()) if registry is not None else ()))
     folded_forbidden = tuple(Path(str(root).casefold()) for root in forbidden)
     folded_protected = tuple(Path(str(root).casefold()) for root in protected_directories)
     if (not workspace.is_absolute() or '..' in workspace.parts or os.path.ismount(workspace)
@@ -88,13 +89,13 @@ def preview_reset(config_path: Path) -> ResetPlan:
         workspace = definition.output_dir
         if not workspace.is_absolute():
             workspace = config_path.parent / workspace
-        journal_path = resolve_config_path(config_path, definition.venue_whitelist, 'list.md')
-        _safe_location(config_path, workspace, journal_path=journal_path)
+        registry, covers = library_resource_paths(config_path, definition.journal_registry, definition.cover_assets_dir)
+        _safe_location(config_path, workspace, registry=registry, covers=covers)
         identity = workspace_target_identity(workspace)  # Reject ancestor/target symlinks before normalization.
         if config_path.read_bytes() != raw:
             raise ContentChangedError('Configuration changed during Reset preview')
         return ResetPlan(workspace, raw, identity)
-    except (OSError, ValueError, ContentChangedError, yaml.YAMLError) as error:
+    except (OSError, ValueError, RuntimeError, yaml.YAMLError) as error:
         raise ResetRefused(str(error)) from error
 
 

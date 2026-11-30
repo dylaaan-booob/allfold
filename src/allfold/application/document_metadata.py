@@ -7,7 +7,7 @@ from allfold.pdf_facts import (PdfDiscoveryFacts, PdfIdentifier, PdfRefreshLocat
     persistent_pdf_candidate, stable_discovery_url, bounded_discovery_facts)
 
 from allfold.application.collection_runtime import BranchSpec
-from allfold.persistence.library_models import MetadataDelta, normalize_ordinary_dates
+from allfold.persistence.paper_models import MetadataDelta, normalize_ordinary_dates
 
 
 _DIAGNOSTICS = frozenset({'json_ld_invalid', 'json_ld_ambiguous',

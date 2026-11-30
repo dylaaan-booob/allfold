@@ -289,8 +289,8 @@ def run_integrated(config_path, *, loaded_config=None, workspace_snapshot=None, 
         LookupSettlement, bind_records, provider_client,
     )
     from allfold.canonicalize import canonicalize_records, consolidate_evidence, completion_metadata
-    from allfold.persistence.paper_repository import PaperRepository, DirectIdentity, IdentityConflict, LibraryError
-    from allfold.persistence.run_library import RunIdentityIndex
+    from allfold.persistence.paper_repository import PaperRepository, DirectIdentity, IdentityConflict, PaperStorageError
+    from allfold.persistence.run_paper_records import RunIdentityIndex
     from allfold.persistence.safe_write import ContentChangedError
     cancel = cancel_event or Event()
     lookup_factory = lookup_factory or provider_client
@@ -646,7 +646,7 @@ def run_integrated(config_path, *, loaded_config=None, workspace_snapshot=None, 
                 if cancel.is_set():
                     break
                 raise
-            except (LibraryError, ValueError) as error:
+            except (PaperStorageError, ValueError) as error:
                 conflicts += 1
                 issues.append(MonitorIssue(MonitorIssueSeverity.ERROR,MonitorIssueComponent.CANONICALIZATION,
                     'identity',str(error)))

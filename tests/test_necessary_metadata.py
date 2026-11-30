@@ -36,9 +36,9 @@ def test_provider_change_during_client_close_keeps_completed_lookup_evidence(tmp
     from allfold.application.task_clients import IndependentClientFactory
     from allfold.application.workspace_tasks import WorkspaceTaskHost
     from allfold.persistence.paper_repository import PaperMetadata, PaperRepository
-    from safety_config_helpers import current_mapping_document
+    from safety_config_helpers import current_library
 
-    config, *_ = current_mapping_document(tmp_path)
+    config, *_ = current_library(tmp_path)
     workspace = tmp_path / 'workspace'
     workspace.mkdir()
     with PaperRepository.create(workspace):
@@ -126,7 +126,7 @@ def execute(tmp_path, branch, *, transport, metadata=None, on_task=None, direct_
 @pytest.mark.parametrize('handoff', ['none', 'complete-empty', 'partial-empty', 'complete-fetch'])
 def test_direct_preprint_pmid_aliases_keep_fetch_purposes_and_exact_capability_handoff(tmp_path, handoff):
     from allfold.application.necessary_metadata import NecessaryRequest, VerifiedResponse, necessary_metadata_branch
-    from allfold.persistence.library_models import DirectIdentity
+    from allfold.persistence.paper_models import DirectIdentity
     from allfold.persistence.paper_repository import PaperMetadata
     alias = ProviderWorkEvidence(provenance=MetadataSource(provider='pubmed', record_id='43',
         retrieved_at=datetime.now(timezone.utc)), external_ids=ExternalIds(pmid='43'), publication_type='preprint')
@@ -154,7 +154,7 @@ def test_direct_preprint_pmid_aliases_keep_fetch_purposes_and_exact_capability_h
 
 def test_saved_native_alias_is_required_before_first_public_can_settle(tmp_path):
     from allfold.application.necessary_metadata import necessary_metadata_branch
-    from allfold.persistence.library_models import DirectIdentity
+    from allfold.persistence.paper_models import DirectIdentity
     from allfold.persistence.paper_repository import PaperMetadata, PaperRepository
     from allfold.providers.supplemental import SupplementalClient
     def atom(identifier, date):

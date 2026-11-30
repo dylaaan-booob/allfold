@@ -18,7 +18,7 @@ def test_native_stage_reuses_parent_slot_and_retains_first_batch_after_later_fai
     from concurrent.futures import Future
     from dataclasses import replace
     from pathlib import Path
-    from safety_config_helpers import current_mapping_document
+    from safety_config_helpers import current_library
     from allfold.config import AccessService, load_config
     from allfold.persistence.user_state import load_user_state, compare_write_user_state
     from allfold.application.browser_runtime import BrowserTaskLock
@@ -28,7 +28,7 @@ def test_native_stage_reuses_parent_slot_and_retains_first_batch_after_later_fai
     from allfold.application.run_commit import capture_run_workspace
     from allfold.diagnostics import DiagnosticStore
     from test_wos import tagged, record
-    path, _, _, _ = current_mapping_document(tmp_path)
+    path, _, _, _ = current_library(tmp_path)
     path.write_text(path.read_text() + 'institution:\n  name: Test University\nenabled_providers: [wos]\n')
     initial = load_user_state(path)
     compare_write_user_state(path, replace(initial.state, access_services=(*initial.state.access_services,
@@ -229,7 +229,7 @@ def test_unified_wos_quarantines_conflicting_ut_before_creation(tmp_path,existin
     from concurrent.futures import Future
     from dataclasses import replace
     from pathlib import Path
-    from safety_config_helpers import current_mapping_document
+    from safety_config_helpers import current_library
     from allfold.config import AccessService, load_config
     from allfold.persistence.user_state import load_user_state, compare_write_user_state
     from allfold.application.browser_runtime import BrowserTaskLock
@@ -239,7 +239,7 @@ def test_unified_wos_quarantines_conflicting_ut_before_creation(tmp_path,existin
     from allfold.application.workspace import load_workspace
     from allfold.providers.wos import record_paper
     from test_wos import tagged, record
-    path, _, _, _ = current_mapping_document(tmp_path)
+    path, _, _, _ = current_library(tmp_path)
     path.write_text(path.read_text() + 'institution:\n  name: Test University\nenabled_providers: [wos]\n')
     initial = load_user_state(path)
     compare_write_user_state(path, replace(initial.state, access_services=(*initial.state.access_services,

@@ -16,7 +16,7 @@ from allfold.providers.wos import read_export
 from electron_test_helpers import OfflineBridge
 from integrated_run_helpers import run_integrated
 from library_helpers import seed_paper
-from safety_config_helpers import current_mapping_document
+from safety_config_helpers import current_library
 
 
 def record(doi='10.1234/example', ut='WOS:000123456700001', **updates):
@@ -62,7 +62,7 @@ def test_download_reader_rejects_unissued_and_replaced_paths(tmp_path):
 
 
 def wos_run_config(tmp_path):
-    path, _, _, _ = current_mapping_document(tmp_path)
+    path, _, _, _ = current_library(tmp_path)
     path.write_text(path.read_text() + '\ninstitution:\n  name: Test University\nenabled_providers: [wos]\n')
     state = load_user_state(path)
     wos = AccessService.create('Web of Science', 'https://www.webofscience.com/')

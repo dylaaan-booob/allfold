@@ -9,13 +9,13 @@ from allfold.application.coordinators.login import LoginCoordinator
 from allfold.integrations.openalex_credentials import write_credential
 from allfold.application.workspace_tasks import WorkspaceTaskHost
 from allfold.persistence.paper_repository import InvalidPaperState
-from safety_config_helpers import current_mapping_document
+from safety_config_helpers import current_library
 from allfold.persistence.user_state import load_user_state, compare_write_user_state
 from test_login import login_fixture, Native, opened
 
 
 def test_api_authority_ignores_unrelated_inputs_and_provider_credentials(tmp_path):
-    config, *_ = current_mapping_document(tmp_path)
+    config, *_ = current_library(tmp_path)
     host = WorkspaceTaskHost(config)
     inputs = host.capture_inputs()
     pubmed = TaskAuthority.from_inputs(inputs, None, None, ('pubmed',))

@@ -6,7 +6,8 @@ import pytest
 
 from allfold.application.run_commit import capture_run_workspace, commit_run_workspace
 from allfold.application.workspace_reset import execute_reset, preview_reset
-from allfold.config import JournalConfig, render_settings_list_text
+from allfold.config import JournalConfig
+from settings_api_helpers import seed_library
 from allfold.models import CanonicalMetadata, CanonicalPaper, ExternalIds
 from allfold.persistence.paper_repository import PaperRepository, PaperMetadata
 from allfold.persistence.safe_write import ContentChangedError, workspace_operation_lock
@@ -16,13 +17,9 @@ from library_helpers import seed_paper
 @pytest.fixture
 def configuration(tmp_path):
     path = tmp_path / "monitor.yaml"
-    path.write_text("name: Test\nvenue_whitelist: list.md\nkeyword_expression: causal\n"
+    path.write_text("name: Test\nkeyword_expression: causal\n"
                     "output_dir: workspace\nfrom_month: 2026-01\nto_month: 2026-12\n")
-    scope = tmp_path / "list.md"
-    scope.write_text(render_settings_list_text(
-        None, (JournalConfig(name="Biometrics", issn="0006-341X"),),
-        path=scope, groups=(), custom_labels=(), access_services=(),
-    ))
+    seed_library(path, JournalConfig(name="Biometrics", issn="0006-341X"))
     return path
 
 

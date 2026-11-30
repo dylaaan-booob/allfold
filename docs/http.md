@@ -230,15 +230,15 @@ travels in a URL. The renderer receives no native bridge token.
 
 The authenticated `ready` marks where the page can first request its snapshots.
 `changed` contains a list of affected domains, optionally with a resource such
-as a Journal key. `resync` signals overflow or Workspace context advance. A
+as a Journal key. `resync` signals overflow or configuration context advance. A
 context frame may include hints produced after rebinding. Each has a process
 `stream`, an ephemeral Workspace `context` and a coalesced `sequence` watermark.
 Numbers can skip. Reconnection starts with a fresh bootstrap and sync boundary.
-Relevant read and Paper command responses are stamped with
+Business snapshots and Paper command responses are stamped with
 `X-Allfold-State-Context` at entry. A renderer can send its current stamp on
-Workspace and Paper requests to reject an obsolete context before work starts.
+Workspace, Paper and Library requests to reject an obsolete context before work starts.
 Paper commands recheck that context at admission. A read crossing a Workspace
-context change returns HTTP 409 with the new context and no Paper data.
+context change returns HTTP 409 with the new context and omits the superseded payload.
 Save, Reload and Workspace Reset receipts can also report the current context.
 These values are transport metadata, separate from stored Paper and History
 identities. Commands continue to return their own outcomes.
@@ -246,22 +246,34 @@ identities. Commands continue to return their own outcomes.
 The shared page cache serializes reads by domain and follows an overlapping
 invalidation with another read. A failed transfer can be retried once for that
 invalidation. Reopening a view can also recheck a failed snapshot. Run is shared
-by Workflows and Settings. Login,
-Cover, saved Settings, the Browser Service directory and History use their own
-snapshots. A closed History dialog may defer reads until reopening. Cover
-details can be read by known Journal key at `/settings/covers/{key}/detail`.
+by Workflows and Settings. Login, Library, Library cover search, saved Settings, the Browser Service directory and History use their own snapshots. A closed History dialog may defer reads until reopening.
 One Workspace owner coordinates the first full read, explicit Sync, structural
 changes, Workspace Switch or Reset, and reconnect or overflow recovery. The
-first Run that creates a library triggers a full read to establish its UUID.
+first Run that creates a Paper database triggers a full read to establish its UUID.
 Ordinary Run completion and healthy focus only confirm pending Paper work.
+
+## Library reads and edits
+
+`GET /api/ui/library` returns the accepted `library` collection of Journals, Groups, Labels and Access Services, Library revision fields, Journal Registry metadata and cover details. It can run before a Workspace exists. The two Library views and Details use the same editable draft. The shared Settings save and autosave responses use `values.library` and the `library_revision_exists` and `library_revision_digest` fields. Autosave sends only edited collection members under `changes.library`. The server applies those members to the revision-checked Library and validates the resulting Library as a whole.
+
+Journal search, resource lookup and Service choice use
+`/api/ui/library/journals/…`. Cover image, detail, crop, upload and search
+use `/api/ui/library/covers/…`. A Crop submission sends the detail's
+`revision` as `cover_revision`, binding the edit to the captured cover
+record and asset directory. Research Scope preview, confirm and export
+use the Library namespace.
+
+Library collection and Journal Registry changes publish `library`. Cover search
+publishes `library-cover-search`. An updated cover publishes the affected key in
+`library-cover-image`. Changing the accepted cover assets directory invalidates
+`library-cover-image` without a key so the renderer refreshes all covers through
+the Library snapshot. A change to accepted source identities or names invalidates
+`workspace-structure`. Paper changes publish Workspace resources independently.
 
 ## Workspace Paper reads
 
 `GET /api/ui/workspace` returns the Workspace identity, initialization
-state, library `revision`, live `observation`, one flat `papers` array, the
-accepted Journal and Group catalog, and summary counts. The Service directory
-is independently subscribed. The array
-includes stored identity records whose `status` is `null`.
+state, Workspace `revision`, live `observation`, one flat `papers` array, summary counts and `sources` as accepted Journal `{key, name}` entries. The Paper array includes stored identity records whose `status` is `null`. Workspace source filtering treats a missing `journal_key` as Unassigned.
 
 `GET /api/papers?workspace_id=<uuid>&paper_id=<uuid>&paper_id=<uuid>` takes
 one to 64 distinct Paper UUIDs. It returns `workspace_id`, `revision`,
@@ -270,14 +282,14 @@ An unrequested ID is unaffected. An unsuccessful request supplies no missing
 confirmation. Invalid UUIDs, duplicate IDs and empty or oversized requests
 are rejected before reading Paper data. The read uses accepted configuration,
 the current physical database identity and one SQLite snapshot for the batch.
-It does not create a library or Registry, accept disk edits or plan or repair work.
+The batch is read-only against the accepted Workspace and configuration.
 
 The same Paper projection appears in full, batch and command responses. Its
 `journal_key` uses the existing unique saved ISSN match. Its `revision` orders
 persistent changes for one Paper. `admission` exposes Workspace admission and
 native connection for the relevant controls. The store accepts a newer projection
 for that ID when neither its Paper `revision` nor `observation` regresses.
-If their order conflicts, it queues a fresh read for that ID. Library `revision`
+If their order conflicts, it queues a fresh read for that ID. Workspace `revision`
 and `observation` mark the scope of explicit missing confirmations and the
 latest complete snapshot. An older snapshot cannot remove a Paper received from
 a later read. Updates for different IDs are accepted independently.

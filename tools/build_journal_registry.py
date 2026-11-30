@@ -12,7 +12,7 @@ from pathlib import Path
 from openpyxl import load_workbook
 
 
-DATA_DIR = Path(__file__).resolve().parents[1] / "journal-lists"
+DATA_DIR = Path(__file__).resolve().parents[1] / "resources"
 WOS_FILES = (
     ("SCIE", "Science Citation Index Expanded (SCIE).csv"),
     ("SSCI", "Social Sciences Citation Index (SSCI).csv"),

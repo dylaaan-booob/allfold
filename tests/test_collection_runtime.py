@@ -14,7 +14,7 @@ from allfold.application.task_clients import IndependentClientFactory
 from allfold.application.browser_runtime import BrowserTaskLock
 from allfold.models import ExternalIds
 from allfold.persistence.paper_repository import InvalidPaperState, MetadataDelta, PaperMetadata, PaperRepository, StaleWriteError
-from allfold.persistence.library_database import LibraryBusyError
+from allfold.persistence.paper_database import PaperDatabaseBusy
 from body_reservation_helpers import end_body, reserve_body
 
 
@@ -505,9 +505,9 @@ def test_provider_change_drains_active_dynamic_source_without_stopping_independe
     from allfold.application.workspace_tasks import WorkspaceTaskHost
     from allfold.integrations.openalex_credentials import write_credential
     from allfold.persistence.safe_write import ContentChangedError
-    from safety_config_helpers import current_mapping_document
+    from safety_config_helpers import current_library
 
-    config, *_ = current_mapping_document(tmp_path)
+    config, *_ = current_library(tmp_path)
     workspace(tmp_path)
     write_credential(config, provider='pubmed', action='replace', key='old-fixture-key', revision='missing')
     entered, release, closed, independent, finish = (Event() for _ in range(5))
@@ -593,9 +593,9 @@ class NativeBridge:
 
 def test_completed_document_access_commits_without_renewing_revoked_service(tmp_path):
     from allfold.application.workspace_tasks import WorkspaceTaskHost
-    from safety_config_helpers import current_mapping_document
+    from safety_config_helpers import current_library
 
-    config, _, _, service = current_mapping_document(tmp_path)
+    config, _, _, service = current_library(tmp_path)
     workspace(tmp_path)
     bridge = NativeBridge()
     host = WorkspaceTaskHost(config, bridge=bridge)
@@ -630,9 +630,9 @@ def test_completed_document_access_commits_without_renewing_revoked_service(tmp_
 
 def test_service_change_refuses_completed_branch_with_unconfirmed_native_release(tmp_path):
     from allfold.application.workspace_tasks import WorkspaceTaskHost
-    from safety_config_helpers import current_mapping_document
+    from safety_config_helpers import current_library
 
-    config, _, _, service = current_mapping_document(tmp_path)
+    config, _, _, service = current_library(tmp_path)
     workspace(tmp_path)
     bridge, lock = NativeBridge(), BrowserTaskLock()
     host = WorkspaceTaskHost(config, bridge=bridge, browser_lock=lock)
@@ -808,12 +808,12 @@ def test_terminal_storage_fault_releases_work_and_explicit_operation_finishes_or
         locker = sqlite3.connect(path / 'papers.sqlite', isolation_level=None)
         locker.execute('BEGIN IMMEDIATE')
         factory.release.set()
-        with pytest.raises(LibraryBusyError):
+        with pytest.raises(PaperDatabaseBusy):
             task.future.result(5)
         assert factory.closed.is_set()
         assert not registry.busy(task.paper_id)
         assert registry.faults[-1]['phase'] == 'terminal-write'
-        with pytest.raises(LibraryBusyError):
+        with pytest.raises(PaperDatabaseBusy):
             reserve_body(registry, task.paper_id)
         locker.rollback()
         locker.close()

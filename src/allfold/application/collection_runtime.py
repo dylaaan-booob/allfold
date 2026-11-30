@@ -23,10 +23,10 @@ from allfold.application.browser_services import browser_workspace_identity
 from allfold.application.task_authority import NativeAccessBinding, TaskAuthority
 from allfold.integrations.openalex_credentials import CREDENTIAL_PROVIDERS
 from allfold.persistence.safe_write import ContentChangedError
-from allfold.persistence.library_database import DATABASE_NAME
-from allfold.persistence.library_models import DownloadToken
+from allfold.persistence.paper_database import DATABASE_NAME
+from allfold.persistence.paper_models import DownloadToken
 from allfold.persistence.paper_repository import (
-    CollectionToken, InvalidPaperState, LibraryError, MetadataDelta, PaperRecord, PaperRepository, StaleWriteError,
+    CollectionToken, InvalidPaperState, PaperStorageError, MetadataDelta, PaperRecord, PaperRepository, StaleWriteError,
 )
 from allfold.providers.integrated import Cancelled, PROVIDERS
 
@@ -411,7 +411,7 @@ class BranchContext:
 class WorkspaceRegistry:
     def __init__(self, workspace, *, factory, browser_lock=None, bridge=None,
                  diagnostics=None, admission_lock=None, authority_capture=None, inputs_capture=None,
-                 limit=4, group_limit=2, on_papers_changed=None, expected_library=None):
+                 limit=4, group_limit=2, on_papers_changed=None, expected_database=None):
         self.workspace = Path(workspace).absolute()
         self.factory, self.browser_lock, self.bridge = factory, browser_lock, bridge
         self.diagnostics = diagnostics
@@ -430,11 +430,11 @@ class WorkspaceRegistry:
         self._ended_attempts = {}
         self._local_operations = {}
         self._settled_condition = threading.Condition(self._gate)
-        workspace_id, library_identity = expected_library or (None, None)
+        workspace_id, database_identity = expected_database or (None, None)
         with PaperRepository.open(self.workspace, expected_workspace_id=workspace_id,
-                                  expected_library_identity=library_identity, on_paper_commit=self._paper_committed) as repository:
+                                  expected_database_identity=database_identity, on_paper_commit=self._paper_committed) as repository:
             self.workspace_id = repository.workspace_id
-            self._identity = repository.library_identity
+            self._identity = repository.database_identity
             repository.interrupt_collections(self.lifecycle_id)
             repository.interrupt_downloads(self.lifecycle_id)
         self._scheduler = DynamicScheduler(limit=limit, group_limit=group_limit)
@@ -449,23 +449,23 @@ class WorkspaceRegistry:
     def _path_identity(self):
         return self.path_identity(self.workspace)
 
-    def library_is_current(self):
+    def database_is_current(self):
         return self._path_identity() == self._identity
 
     @contextmanager
     def _repository(self, *, expected_workspace_id=None):
         if expected_workspace_id is not None and expected_workspace_id != self.workspace_id:
             raise StaleWriteError('Different Workspace identity')
-        if not self.library_is_current():
+        if not self.database_is_current():
             raise StaleWriteError('Workspace path or database was replaced')
         with PaperRepository.open(self.workspace, expected_workspace_id=self.workspace_id,
                                   on_paper_commit=self._paper_committed) as repository:
-            if self._identity != repository.library_identity or not self.library_is_current():
+            if self._identity != repository.database_identity or not self.database_is_current():
                 raise StaleWriteError('Workspace path or database was replaced')
             yield repository
 
     def _paper_committed(self, commit):
-        if commit.workspace_id == self.workspace_id and commit.library_identity == self._identity:
+        if commit.workspace_id == self.workspace_id and commit.database_identity == self._identity:
             self._papers_changed(commit.paper_ids)
 
     def _papers_changed(self, paper_ids):
@@ -541,9 +541,9 @@ class WorkspaceRegistry:
         return next((fault['phase'] for fault in reversed(self._faults.for_token(token))
                      if fault['phase'] in _WARNING_PHASES), None)
 
-    def paper_states(self, library_identity, papers):
-        """Copy finite observations for records read from this physical library."""
-        if library_identity != self._identity:
+    def paper_states(self, database_identity, papers):
+        """Copy finite observations for records read from this physical database."""
+        if database_identity != self._identity:
             return None
         with self._gate:
             states = {}
@@ -955,7 +955,7 @@ class WorkspaceRegistry:
                         with ManagedBodyFiles(self.workspace, paper.id, paper.download.token.attempt,
                                 expected_workspace=self._identity[0]) as files:
                             files.cleanup(paper.download.output, associated=True)
-                    except (OSError, ValueError, LibraryError) as error:
+                    except (OSError, ValueError, PaperStorageError) as error:
                         self._fault(paper, 'body-file-cleanup', error)
                 download_token = repository.begin_download(paper.token, lifecycle_id=self.lifecycle_id)
             reservation = PaperReservation(self, download_token,
@@ -1163,7 +1163,7 @@ class WorkspaceRegistry:
                     cancelled = (child.cancel_event.is_set() or child.parent.cancel_event.is_set()
                                  or self.stopped or isinstance(error, (StaleWriteError, TimeoutError)))
                     context._finish('cancelled' if cancelled else 'failed',
-                        reason='storage-error' if isinstance(error, LibraryError) and not cancelled else type(error).__name__)
+                        reason='storage-error' if isinstance(error, PaperStorageError) and not cancelled else type(error).__name__)
                     return not cancelled
             return False
         except _CleanupUnconfirmed as error:
@@ -1175,7 +1175,7 @@ class WorkspaceRegistry:
             return self._discard_branch(child, 'revoked' if child.cancel_event.is_set()
                 or child.parent.cancel_event.is_set() or self.stopped
                 or isinstance(error, (StaleWriteError, TimeoutError)) else
-                'storage-error' if isinstance(error, LibraryError) else type(error).__name__)
+                'storage-error' if isinstance(error, PaperStorageError) else type(error).__name__)
         finally:
             try:
                 native_unconfirmed = False

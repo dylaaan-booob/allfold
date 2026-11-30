@@ -12,7 +12,7 @@ function fixture(){
 }
 const workspace_id='library-a';
 const paper=(id,revision,observation,fields={})=>({workspace_id,id,revision,observation,...fields});
-const batch=(revision,observation,papers=[],missing=[])=>({workspace_id,revision,observation,papers,missing});
+const batch=(revision,observation,papers=[],missing=[])=>({workspace_id,revision,observation,papers,missing,sources:[]});
 
 test('library revisions from concurrent requests do not order different Papers',async()=>{
   const {api,store,requests}=fixture();
@@ -104,16 +104,16 @@ test('a late successful command acknowledges the original operation independentl
 test('a prior Workspace read cannot replace the current identity',async()=>{
   const {api,requests}=fixture();
   const old=api.workspace();api.resetWorkspace();const next=api.workspace();
-  requests[1]({workspace_id:'library-b',revision:0});await next;
+  requests[1]({...batch(0,0),workspace_id:'library-b'});await next;
   requests[0]({workspace_id,revision:99});await assert.rejects(old,error=>error.stale===true);
-  assert.equal(api.libraryIdentity,'library-b');
+  assert.equal(api.workspaceId,'library-b');
 });
 
 test('an unreadable complete or incomplete batch response does not confirm Workspace or deletion',async()=>{
   const {api,store,requests}=fixture();
   const malformed=api.workspace();requests.shift()({revision:1,papers:[]});
   await assert.rejects(malformed,error=>error.retryable===true);
-  assert.equal(api.libraryIdentity,undefined);
+  assert.equal(api.workspaceId,undefined);
   const initial=api.workspace();requests.shift()(batch(1,1,[paper('a',1,1),paper('b',1,1)]));
   store.acceptSnapshot(await initial);
   const incomplete=api.request('/api/papers?workspace_id=library-a&paper_id=a&paper_id=b');
@@ -121,6 +121,23 @@ test('an unreadable complete or incomplete batch response does not confirm Works
   await assert.rejects(incomplete,error=>error.retryable===true);
   assert.equal(store.get('a').id,'a');
   assert.equal(store.get('b').id,'b');
+});
+
+test('an invalid source projection cannot bind a Workspace identity',async()=>{
+  const {api,requests}=fixture();
+  const broken=api.workspace();
+  requests.shift()({...batch(0,0),sources:[{key:'journal-a',name:'A'},{key:'journal-a',name:'Duplicate A'}]});
+  await assert.rejects(broken,error=>error.retryable===true);
+  assert.equal(api.workspaceId,undefined);
+});
+
+test('an aborted complete response cannot establish the Workspace identity',async()=>{
+  const {api,requests}=fixture(),controller=new AbortController();
+  const old=api.workspace({signal:controller.signal});
+  controller.abort();
+  requests.shift()(batch(0,0));
+  await assert.rejects(old,error=>error.stale===true);
+  assert.equal(api.workspaceId,undefined);
 });
 
 test('the Service index follows accepted membership and drops confirmed missing Papers',()=>{

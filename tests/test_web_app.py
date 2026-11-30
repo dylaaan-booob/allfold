@@ -7,18 +7,15 @@ from fastapi.testclient import TestClient
 
 import allfold.web.app as web_app
 from allfold.web.app import create_app
+from allfold.config import JournalConfig
+from settings_api_helpers import REGISTRY_FIXTURE, registry, seed_library
 
 
 def write_valid_config(tmp_path: Path) -> tuple[Path, Path]:
-    journal_path = tmp_path / "list.md"
-    journal_path.write_text(
-        '# Venues\n\n## Journals\n\n| Journal | ISSN | eISSN | Access Service ID | Group | Labels |\n| --- | --- | --- | --- | --- | --- |\n| Biometrics | 0006-341X |  |  |  |  |\n\n## Groups\n\n| Group |\n| --- |\n\n## Custom Labels\n\n| Label |\n| --- |\n\n## Access Services\n\n| Service ID | Service | Access URL | Access Method |\n| --- | --- | --- | --- |\n',
-        encoding="utf-8",
-    )
     config_path = tmp_path / "monitor.yaml"
     config_path.write_text(
-        """name: Web Monitor
-venue_whitelist: list.md
+        f"""name: Web Monitor
+journal_registry: {REGISTRY_FIXTURE}
 keyword_expression: causal
 output_dir: workspace
 from_month: 2026-01\nto_month: 2026-01
@@ -26,6 +23,8 @@ log_level: INFO
 """,
         encoding="utf-8",
     )
+    registry(tmp_path)
+    seed_library(config_path, JournalConfig(name="Biometrics", issn="0006-341X"))
     return config_path, tmp_path / "workspace"
 
 

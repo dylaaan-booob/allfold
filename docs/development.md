@@ -12,13 +12,12 @@ Setup checks tools, creates `config.example.yaml` only if absent, installs locke
 
 Configure keywords, months and Provider settings in Discover. The Login toolbar owns Institution settings and Service selection. Single-Paper Download/Cancel and local PDF controls live in the existing reader; retired Import controls remain absent. Original DownloadItem body output retains the accepted [native cancellation limitation](body-downloads.md#native-output-and-accepted-cancellation-risk). Application settings remain in Settings. Ordinary edits autosave during Run. Its fullscreen view can be minimized to edit inputs for the next Run. Credential replacement/clearing and high-impact operations require explicit submission. The public template is separate from local configuration; setup does not create or copy credentials.
 
-Journal state is stored in `.allfold/user-data.sqlite`, isolated by canonical
-configuration path. The YAML `venue_whitelist` remains the first-migration source.
+Library is stored in `.allfold/user-data.sqlite`, isolated by canonical configuration path. An empty scope is valid on first launch. Import `examples/research-scope.md` to populate a disposable Library. Configuration can set `journal_registry` and `cover_assets_dir` explicitly.
 Use temporary project/configuration directories and injected HTTP transports
 for exchange and Resolver tests. Keep personal YAML, Workspace, covers and
 Zotero outside test fixtures.
 
-The production [Paper library](paper-library.md) uses standard-library `sqlite3`.
+The production [Paper database](paper-library.md) uses standard-library `sqlite3`.
 Read-only uninitialized views do not create it; the first Run initializes
 `Workspace/papers.sqlite`. Use disposable directories, actual SQLite connections
 and local HTTP/DOM fixtures. Create current-format v5 databases for acceptance; exactly valid v4 and the supported v3 path have transactional forward changes preserving saved data and unknown historical provenance. Retired/unknown formats remain refused. Missing, corrupt and unsupported databases have distinct results.
@@ -37,7 +36,7 @@ npm --prefix electron start
 npm --prefix electron start -- --config "$PWD/my-config.yaml"
 ```
 
-The local origin is `http://127.0.0.1:18767`. An occupied port is an error; close the other instance rather than changing ports. Project configuration, journal list and Workspace must stay under the project root.
+The local origin is `http://127.0.0.1:18767`. If the port is occupied, close the other instance. The configuration, Journal Registry, cover assets and Workspace must stay under the project root.
 
 Pass an absolute `--config` path. The example expands `$PWD` from the project root before npm runs the Electron package script from `electron/`; a relative configuration argument would otherwise resolve under that directory.
 
@@ -117,7 +116,7 @@ SQLite before committing it. `--output` directs a trial build to another file.
 
 ### Journal Registry
 
-Keep the four Master Journal List CSV exports under `journal-lists/` and pass
+Keep the four Master Journal List CSV exports under `resources/` and pass
 the existing Scopus sources workbook to the offline builder:
 
 ```sh
@@ -238,8 +237,7 @@ empty diffs, unrecognized events and unclassified paths choose full validation.
 
 Only a complete diff consisting of the explicitly listed explanatory documents
 skips dependency installation, UI build and heavy Python/Electron checks.
-`README.md` is Python build metadata, `list.md` is a runtime/test seed, and UI
-notices are build assets. The PDF rule catalog contract test reads
+`README.md` is Python build metadata. The exchange example and UI notices are checked inputs. The PDF rule catalog contract test reads
 `docs/pdf-source-discovery.md`, so changes to that document run full validation.
 New documentation paths need an input-usage review before joining the allowlist.
 Any code, test/fixture, CI, script, dependency, lock or runtime-configuration change
@@ -256,7 +254,7 @@ Do not change branch protection or create temporary PRs to exercise event varian
 
 ### Workbench manual acceptance reference
 
-LIST/Journals rails, Sidebar allocation, the isolated rendered DOM test and remaining pointer/touch/low-height checks are documented in [workspace layout](workspace-layout.md). The full Electron test command includes its hidden-window fixture after UI build; it uses synthetic HTTP responses and a temporary profile.
+Workspace and Library rails, Sidebar allocation, the isolated rendered DOM test and remaining pointer/touch/low-height checks are documented in [workspace layout](workspace-layout.md). The full Electron test command includes its hidden-window fixture after UI build; it uses synthetic HTTP responses and a temporary profile.
 
 For manual business-channel acceptance, switch between Workflows, Settings and
 Browser during an active task. Check progress and user waits across views,
@@ -271,10 +269,10 @@ Use a disposable configuration and Workspace. Browser control, external accounts
 
 1. From each business workspace, open Browser and return. Verify Paper/Journal selection, reading scroll and unsaved Settings drafts; resize the window, vary Header/Footer content and change the main UI zoom. Confirm no overlap between native webpages, trusted controls and scroll regions, and that Browser keyboard navigation leaves the hidden business selection unchanged.
 2. Create/select/close ordinary pages; use URL entry, back/forward/reload, many tabs and loading/error states. Hide/show Browser and verify the same Page IDs, history and Session. Check CARSI, scoped Services with identical names, and Other, including popups and reused Paper pages.
-3. Open and dismiss the Browser Tabs flyout using pointer and keyboard. Collapse a Service group and verify scroll and focus on return. Search for local Papers, Journals, Services and tabs from the four workspaces; use `>` for commands.
+3. Open and dismiss the Browser Tabs flyout using pointer and keyboard. Collapse a Service group and verify scroll and focus on return. Search for local Papers, Journals, Services and tabs from the business pages; use `>` for commands.
 4. With an authorized task, check background page creation/navigation does not switch or focus the user's current page, while explicit **查看任务页面** reaches the existing task page. Check that a managed page rejects toolbar navigation and close, and allows reload when idle. Inspect popup and context-menu behavior in the main host.
 5. Open Search and History while Browser is visible; verify the native view is hidden while needed and restores the same page. During a Discover or Login manual handoff, Browser remains usable and returning restores the workflow controls.
-6. Test ARRAY disabled on fresh preferences, Paper links, missing Papers, Workspace refresh and busy guards. Re-enable ARRAY and verify its existing layout/resources and LIST's shared reader remain usable.
+6. In an isolated desktop window, open Papers in all three Workspace states and exercise the source filter, Paper links and missing targets. Inspect a followed Journal without Papers in Library ARRAY, switch to GRID, and verify the shared Details panel and Style choices.
 7. Run WoS-only, API-only and mixed selected-source Runs in both presentation modes, including cancellation and interrupted connection recovery. Verify inline mode allows safe navigation, records completion/history and refreshes results without forcing a workspace change.
 8. With authorized CARSI and Manual Services, check one login, independent
 preparation pages, partial results and the exact manual verification page.
@@ -336,7 +334,7 @@ related verification without turning every row into a requirement for every PR.
 | Changed area | Existing focused verification |
 | --- | --- |
 | CI scope | `tests/test_ci_scope.py`: disposable Git histories and workflow-command outputs, including full PR/push, docs, mixed, deletion/rename and unavailable diff |
-| Paper storage / Run admission | `test_paper_repository.py`, `test_paper_repository_safety.py`, `test_run_commit.py`, `test_run_library.py`; actual temporary SQLite reopen and ownership |
+| Paper storage / Run admission | `test_paper_repository.py`, `test_paper_repository_safety.py`, `test_run_commit.py`, `test_run_paper_records.py`; actual temporary SQLite reopen and ownership |
 | Run / WoS inputs | `test_run_commit.py`, `test_two_stage_run.py`, `test_incremental_discovery.py` and `test_wos.py` cover selected sources, verified batches, captured inputs and Workspace replacement. |
 | Run cancellation and maintenance | `test_run_cancel_identity.py`, `test_electron_shutdown.py` and `test_electron_bridge_solver.py` cover task identity, Session Reset readmission, native export settlement and page release. |
 | Collection / retry / lifecycle | `test_collection_repository.py`, `test_collection_runtime.py`, `test_collection_planner.py`, `test_collection_http.py`, `test_task_clients.py`, `test_task_authority.py`; real workers with isolated transports |

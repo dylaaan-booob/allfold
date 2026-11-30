@@ -8,9 +8,9 @@ from uuid import uuid4
 import pytest
 
 from allfold.models import ExternalIds
-from allfold.persistence.library_database import (
-    DATABASE_NAME, SCHEMA_VERSION, LibraryBusyError, LibraryCorruptError, LibraryError,
-    LibraryExistsError, LibraryMissingError, UnsafeLibraryPath, UnsupportedLibrarySchema,
+from allfold.persistence.paper_database import (
+    DATABASE_NAME, SCHEMA_VERSION, PaperDatabaseBusy, PaperDatabaseCorrupt, PaperStorageError,
+    PaperDatabaseExists, PaperDatabaseMissing, UnsafePaperDatabase, UnsupportedPaperSchema,
 )
 from allfold.persistence.paper_repository import MetadataDelta, PaperMetadata, PaperRepository
 from library_helpers import seed_paper
@@ -24,12 +24,12 @@ def test_missing_and_explicit_creation_never_touch_other_state(tmp_path):
     user_state.write_bytes(b"untouched user state")
     config = tmp_path / "config.yaml"
     config.write_text("original configuration")
-    with pytest.raises(LibraryMissingError):
+    with pytest.raises(PaperDatabaseMissing):
         PaperRepository.open(workspace)
     assert list(workspace.iterdir()) == []
     with PaperRepository.create(workspace) as library:
         workspace_id = library.workspace_id
-        with pytest.raises(LibraryExistsError):
+        with pytest.raises(PaperDatabaseExists):
             PaperRepository.create(workspace)
     with PaperRepository.open(workspace) as reopened:
         assert reopened.workspace_id == workspace_id
@@ -41,9 +41,9 @@ def test_missing_and_explicit_creation_never_touch_other_state(tmp_path):
 def test_corrupt_or_uninitialized_library_is_never_replaced(tmp_path, contents):
     path = tmp_path / DATABASE_NAME
     path.write_bytes(contents)
-    with pytest.raises(LibraryCorruptError):
+    with pytest.raises(PaperDatabaseCorrupt):
         PaperRepository.open(tmp_path)
-    with pytest.raises(LibraryExistsError):
+    with pytest.raises(PaperDatabaseExists):
         PaperRepository.create(tmp_path)
     assert path.read_bytes() == contents
 
@@ -56,7 +56,7 @@ def test_unknown_schema_is_refused_without_modification(tmp_path, version):
     with sqlite3.connect(path) as connection:
         connection.execute(f"PRAGMA user_version = {version}")
     before = path.read_bytes()
-    with pytest.raises(UnsupportedLibrarySchema):
+    with pytest.raises(UnsupportedPaperSchema):
         PaperRepository.open(tmp_path)
     assert path.read_bytes() == before
 
@@ -68,7 +68,7 @@ def test_explicit_full_validation_refuses_incomplete_current_schema_without_repa
         connection.execute("DROP TABLE paper_metadata")
     before = (tmp_path / DATABASE_NAME).read_bytes()
     with PaperRepository.open(tmp_path) as library:
-        with pytest.raises(LibraryCorruptError):
+        with pytest.raises(PaperDatabaseCorrupt):
             library.validate()
     assert (tmp_path / DATABASE_NAME).read_bytes() == before
 
@@ -101,7 +101,7 @@ def test_unsafe_main_and_sidecar_rejected_before_connect(tmp_path, operation, ki
         pytest.fail("SQLite connected before rejecting an unsafe path")
 
     monkeypatch.setattr(sqlite3, "connect", forbidden_connection)
-    with pytest.raises(UnsafeLibraryPath):
+    with pytest.raises(UnsafePaperDatabase):
         getattr(PaperRepository, operation)(workspace)
     assert outside.read_bytes() == b"must remain untouched"
 
@@ -111,9 +111,9 @@ def test_parent_symlink_and_traversal_are_rejected(tmp_path, operation):
     workspace = tmp_path / "Workspace"
     workspace.mkdir()
     (tmp_path / "alias").symlink_to(workspace, target_is_directory=True)
-    with pytest.raises(UnsafeLibraryPath):
+    with pytest.raises(UnsafePaperDatabase):
         getattr(PaperRepository, operation)(tmp_path / "alias")
-    with pytest.raises(UnsafeLibraryPath):
+    with pytest.raises(UnsafePaperDatabase):
         getattr(PaperRepository, operation)(workspace / ".." / "Workspace")
     assert list(workspace.iterdir()) == []
 
@@ -121,7 +121,7 @@ def test_parent_symlink_and_traversal_are_rejected(tmp_path, operation):
 def test_creation_refuses_orphan_sidecars_without_consuming_them(tmp_path):
     journal = tmp_path / (DATABASE_NAME + "-journal")
     journal.write_bytes(b"orphaned journal")
-    with pytest.raises(LibraryExistsError):
+    with pytest.raises(PaperDatabaseExists):
         PaperRepository.create(tmp_path)
     assert not (tmp_path / DATABASE_NAME).exists()
     assert journal.read_bytes() == b"orphaned journal"
@@ -159,10 +159,10 @@ def test_sql_failure_rolls_back_new_core_identities_and_field_changes(tmp_path):
                 BEGIN SELECT RAISE(ABORT, 'injected insert failure'); END""")
             injector.execute("""CREATE TRIGGER fail_changed_metadata BEFORE UPDATE ON paper_metadata
                 BEGIN SELECT RAISE(ABORT, 'injected update failure'); END""")
-        with pytest.raises(LibraryError, match="injected insert failure"):
+        with pytest.raises(PaperStorageError, match="injected insert failure"):
             library.admit_collection(library.workspace_id, lifecycle_id=uuid4(), branches=(),
                 direct_ids=ExternalIds(wos="WOS:456"), metadata=PaperMetadata(title="Must roll back"))
-        with pytest.raises(LibraryError, match="injected update failure"):
+        with pytest.raises(PaperStorageError, match="injected update failure"):
             library.commit_collection_branch(token, "api", sequence=1,
                 delta=MetadataDelta(abstract="Must roll back"), direct_ids=ExternalIds(pmcid="PMC789"))
         assert [event.paper_ids for event in commits] == [{paper.id}]
@@ -186,7 +186,7 @@ def test_commit_failure_does_not_publish_and_next_commit_remains_usable(tmp_path
         with sqlite3.connect(tmp_path / DATABASE_NAME, isolation_level=None) as reader:
             reader.execute("BEGIN")
             assert not reader.execute("SELECT paper_id FROM paper_core").fetchall()
-            with pytest.raises(LibraryBusyError):
+            with pytest.raises(PaperDatabaseBusy):
                 library.admit_collection(library.workspace_id, lifecycle_id=uuid4(), branches=(),
                     direct_ids=ExternalIds(pmid="123"), metadata=PaperMetadata(title="Commit blocked"))
             assert not commits
@@ -217,7 +217,7 @@ def test_busy_wait_is_bounded_and_connection_remains_usable(tmp_path):
         with sqlite3.connect(tmp_path / DATABASE_NAME) as blocker:
             blocker.execute("BEGIN IMMEDIATE")
             started = time.monotonic()
-            with pytest.raises(LibraryBusyError):
+            with pytest.raises(PaperDatabaseBusy):
                 library.admit_collection(library.workspace_id, lifecycle_id=uuid4(), branches=(),
                     direct_ids=ExternalIds(pmid="123"), metadata=PaperMetadata(title="Wait is bounded"))
             assert time.monotonic() - started < 2
@@ -225,7 +225,7 @@ def test_busy_wait_is_bounded_and_connection_remains_usable(tmp_path):
         assert library.list_papers() == ()
         assert library.admit_collection(library.workspace_id, lifecycle_id=uuid4(), branches=(),
             direct_ids=ExternalIds(pmid="123"), metadata=PaperMetadata(title="After busy")).created
-    with pytest.raises(LibraryError, match="closed"):
+    with pytest.raises(PaperStorageError, match="closed"):
         library.list_papers()
     library.close()
     with PaperRepository.open(tmp_path) as reopened:
@@ -237,7 +237,7 @@ def test_replaced_open_database_is_rejected(tmp_path):
         path = tmp_path / DATABASE_NAME
         path.rename(tmp_path / "original.sqlite")
         path.write_bytes(b"replacement")
-        with pytest.raises(UnsafeLibraryPath):
+        with pytest.raises(UnsafePaperDatabase):
             library.list_papers()
         assert path.read_bytes() == b"replacement"
 
@@ -250,7 +250,7 @@ def test_open_and_reads_do_not_wait_for_another_connection_reserved_write_lock(t
         blocker.execute("BEGIN IMMEDIATE")
         with PaperRepository.open(tmp_path, expected_workspace_id=paper.workspace_id, timeout=0) as reader:
             assert reader.get(paper.id) == paper
-            with pytest.raises(LibraryBusyError):
+            with pytest.raises(PaperDatabaseBusy):
                 reader.edit_metadata(paper.token, {"notes": "Still a real write"})
         blocker.rollback()
 
@@ -287,7 +287,7 @@ def test_current_open_refuses_wrong_application_or_invalid_workspace_identity(tm
         else:
             connection.execute('DELETE FROM library_info')
     original = path.read_bytes()
-    with pytest.raises(LibraryCorruptError):
+    with pytest.raises(PaperDatabaseCorrupt):
         PaperRepository.open(tmp_path)
     assert path.read_bytes() == original
 
@@ -304,6 +304,6 @@ def test_supported_old_version_still_requires_exact_schema_before_migration(tmp_
         connection.execute('DROP TABLE paper_metadata')
         connection.execute(f'PRAGMA user_version = {version}')
     original = path.read_bytes()
-    with pytest.raises(LibraryCorruptError):
+    with pytest.raises(PaperDatabaseCorrupt):
         PaperRepository.open(tmp_path)
     assert path.read_bytes() == original

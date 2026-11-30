@@ -2,7 +2,7 @@ import pytest
 
 from allfold.application.workspace import PaperStatus, load_workspace
 from allfold.persistence.paper_repository import PaperRepository
-from allfold.persistence.library_models import PaperMetadata
+from allfold.persistence.paper_models import PaperMetadata
 from allfold.models import ExternalIds
 from library_helpers import seed_body, seed_paper
 
@@ -91,7 +91,7 @@ def test_http_run_initializes_single_library_then_reopens_local_read_and_trash(t
         assert ready['type'] == 'ready'
 
         def changes_before_marker(resource):
-            marker = dict(domain='cover-image', resource=resource)
+            marker = dict(domain='library-cover-image', resource=resource)
             app.state.business_changes.publish(**marker)
             seen = []
             while marker not in seen:
@@ -106,7 +106,7 @@ def test_http_run_initializes_single_library_then_reopens_local_read_and_trash(t
         csrf = empty.json()['csrf_token']
         started = client.post('/api/ui/run', json={'csrf_token': csrf, 'enabled_providers': ['pubmed']})
         assert started.status_code == 200
-        assert dict(domain='workspace-structure', resource='library-initialized') in changes_before_marker('first-library')
+        assert dict(domain='workspace-structure', resource='papers-initialized') in changes_before_marker('first-library')
         initialized = client.get('/api/ui/workspace').json()
         assert initialized['initialized'] and initialized['workspace_id'] and initialized['papers'] == []
         release_discovery.set()
@@ -237,7 +237,7 @@ def test_batch_paper_read_is_bounded_and_distinguishes_hidden_and_missing(tmp_pa
         raise AssertionError('Batch loaded full Journal resources')
 
     monkeypatch.setattr(PaperRepository, '_read', observe)
-    monkeypatch.setattr('allfold.web.ui.journal_metadata', unexpected_journal_read)
+    monkeypatch.setattr('allfold.web.settings_api.journal_metadata', unexpected_journal_read)
     params = [('workspace_id', str(paper.workspace_id))]
     ids = [('paper_id', str(key)) for key in (hidden.id, missing, paper.id)]
     with TestClient(app, base_url='http://localhost') as client:
@@ -499,7 +499,7 @@ def test_workspace_reads_stay_on_old_path_until_context_advances(tmp_path, monke
 
 def test_decision_receipt_survives_its_follow_up_projection_failure(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
-    from allfold.persistence.paper_repository import LibraryBusyError
+    from allfold.persistence.paper_repository import PaperDatabaseBusy
     from allfold.web.app import create_app
     from electron_test_helpers import OfflineBridge
     from library_application_helpers import create_paper
@@ -508,7 +508,7 @@ def test_decision_receipt_survives_its_follow_up_projection_failure(tmp_path, mo
     app = create_app(config, electron_bridge=OfflineBridge(), diagnostics_root=tmp_path / 'logs')
 
     def unavailable(*args, **kwargs):
-        raise LibraryBusyError('Isolated read failure')
+        raise PaperDatabaseBusy('Isolated read failure')
 
     monkeypatch.setattr(app.state.paper_projection, 'single', unavailable)
     with TestClient(app, base_url='http://localhost') as client:
@@ -522,7 +522,7 @@ def test_decision_receipt_survives_its_follow_up_projection_failure(tmp_path, mo
 
 
 def test_workspace_projection_uses_saved_primary_doi_with_multiple_direct_aliases(tmp_path):
-    from allfold.persistence.library_models import DirectIdentity
+    from allfold.persistence.paper_models import DirectIdentity
     from allfold.application.paper_projection import paper_payload
     from allfold.application.paper_task_state import PaperTaskState
     workspace = tmp_path / 'workspace'
@@ -545,7 +545,7 @@ def test_saved_preprint_proof_reopens_without_queries_and_old_routes_are_unmatch
     import pytest
     from fastapi.testclient import TestClient
     from allfold.models import EvidenceDate, MetadataSource, ProviderRecordRef
-    from allfold.persistence.library_models import PreprintResult
+    from allfold.persistence.paper_models import PreprintResult
     from allfold.web.app import create_app
     from electron_test_helpers import OfflineBridge
     from library_application_helpers import create_paper, read_paper
@@ -593,33 +593,31 @@ def test_saved_preprint_proof_reopens_without_queries_and_old_routes_are_unmatch
 
 def test_trash_retains_authoritative_journal_group_until_metadata_is_cleared(tmp_path):
     from fastapi.testclient import TestClient
-    from allfold.config import JournalConfig, render_settings_list_text
+    from allfold.config import JournalConfig
+    from settings_api_helpers import seed_library
     from allfold.web.app import create_app
     from electron_test_helpers import OfflineBridge
     from library_application_helpers import create_paper
 
     config, _, paper = create_paper(tmp_path)
-    journals = tmp_path / 'list.md'
-    journals.write_text(render_settings_list_text(None,
-        (JournalConfig(name='Biometrics', issn='0006-341X', group='Statistics'),),
-        path=journals, groups=('Statistics',), custom_labels=(), access_services=()))
+    seed_library(config, JournalConfig(name='Biometrics', issn='0006-341X', group='Statistics'),
+                 groups=('Statistics',))
     with TestClient(create_app(config, electron_bridge=OfflineBridge()), base_url='http://localhost') as client:
         initial = client.get('/api/ui/workspace').json()
-        assert initial['groups'] == ['Statistics']
+        assert initial['sources'] == [{'key': '0006-341X', 'name': 'Biometrics'}]
         assert initial['papers'][0]['status'] == 'candidate'
         assert initial['papers'][0]['journal_key'] == '0006-341X'
         body = {'csrf_token': initial['csrf_token'], 'workspace_id': initial['workspace_id']}
         endpoint = f'/api/ui/papers/{paper.id}'
         assert client.post(f'{endpoint}/reject', json=body).status_code == 200
         snapshot = client.get('/api/ui/workspace').json()
-        assert snapshot['counts']['active_journals'] == 0
+        assert snapshot['counts']['candidates'] == 0
         assert snapshot['papers'][0]['status'] == 'trash'
-        journal = next(entry for entry in snapshot['journals'] if entry['key'] == snapshot['papers'][0]['journal_key'])
-        assert journal['key'] == '0006-341X' and journal['source_type'] == 'journal'
-        assert journal['group'] == 'Statistics'
+        assert snapshot['sources'] == [{'key': '0006-341X', 'name': 'Biometrics'}]
+        assert snapshot['papers'][0]['journal_key'] == '0006-341X'
         assert client.post(f'{endpoint}/restore', json=body).status_code == 200
         restored = client.get('/api/ui/workspace').json()['papers'][0]
-        assert restored['status'] == 'candidate' and restored['journal_key'] == journal['key']
+        assert restored['status'] == 'candidate' and restored['journal_key'] == '0006-341X'
         assert client.post(f'{endpoint}/reject', json=body).status_code == 200
         assert client.post(f'{endpoint}/clear-metadata', json=body).status_code == 200
         cleared = client.get('/api/ui/workspace').json()['papers'][0]

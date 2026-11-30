@@ -56,8 +56,8 @@ def test_slow_and_failed_clients_cannot_delay_other_clients_or_producers():
 
         # The fast client's queue remains current while slow exceeds capacity.
         for key in ("journal-a", "journal-b", "journal-c"):
-            await asyncio.to_thread(changes.publish, "cover-image", key)
-            assert (await fast.outbound.get())["changes"] == [{"domain": "cover-image", "resource": key}]
+            await asyncio.to_thread(changes.publish, "library-cover-image", key)
+            assert (await fast.outbound.get())["changes"] == [{"domain": "library-cover-image", "resource": key}]
         slow.unblock.set()
         assert (await slow.outbound.get())["changes"] == [{"domain": "run"}]
         overflow = await slow.outbound.get()
