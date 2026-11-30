@@ -1284,7 +1284,15 @@ async function verifyArrayScene(cdp) {
   assert.match(await js(`${scene}.sceneOrigin`),/^\d+\.\d, \d+\.\d$/);
   await key('ArrowLeft');
   await ready(`${shelf}.startsWith('SHELF 02')`);
-  const second=await js("document.querySelector('#journal-ticks button:first-child').dataset.journal");
+  // The inspected Journal can leave this shelf scrolled on a short pane.
+  // Put its first slot at the front before probing the projected origin.
+  const second=await js(`(()=>{
+    const ticks=document.getElementById('journal-ticks');
+    ticks.querySelector('[aria-current=true]').dispatchEvent(new KeyboardEvent('keydown',
+      {bubbles:true,cancelable:true,key:'Home'}));
+    return ticks.firstElementChild.dataset.journal;
+  })()`);
+  assert.equal(await js(librarySelection),second);
   await key('ArrowRight');
   await ready(`${librarySelection}===${JSON.stringify(first)}`);
   await wait(560);
