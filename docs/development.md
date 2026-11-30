@@ -254,7 +254,7 @@ Do not change branch protection or create temporary PRs to exercise event varian
 
 ### Workbench manual acceptance reference
 
-Workspace and Library rails, Sidebar allocation, the isolated rendered DOM test and remaining pointer/touch/low-height checks are documented in [workspace layout](workspace-layout.md). The full Electron test command includes its hidden-window fixture after UI build; it uses synthetic HTTP responses and a temporary profile.
+Workbench rails, Sidebar allocation, isolated rendered DOM checks and standard desktop acceptance are documented in [workspace layout](workspace-layout.md). The full Electron test command includes its hidden-window fixture after UI build; it uses synthetic HTTP responses and a temporary profile.
 
 For manual business-channel acceptance, switch between Workflows, Settings and
 Browser during an active task. Check progress and user waits across views,
@@ -269,7 +269,7 @@ Use a disposable configuration and Workspace. Browser control, external accounts
 
 1. From each business workspace, open Browser and return. Verify Paper/Journal selection, reading scroll and unsaved Settings drafts; resize the window, vary Header/Footer content and change the main UI zoom. Confirm no overlap between native webpages, trusted controls and scroll regions, and that Browser keyboard navigation leaves the hidden business selection unchanged.
 2. Create/select/close ordinary pages; use URL entry, back/forward/reload, many tabs and loading/error states. Hide/show Browser and verify the same Page IDs, history and Session. Check CARSI, scoped Services with identical names, and Other, including popups and reused Paper pages.
-3. Open and dismiss the Browser Tabs flyout using pointer and keyboard. Collapse a Service group and verify scroll and focus on return. Search for local Papers, Journals, Services and tabs from the business pages; use `>` for commands.
+3. Open and dismiss the Browser Tabs Sidebar using pointer and keyboard. Collapse a Service group and verify scroll and focus on return. Search for local Papers, Journals, Services and tabs from the business pages; use `>` for commands.
 4. With an authorized task, check background page creation/navigation does not switch or focus the user's current page, while explicit **查看任务页面** reaches the existing task page. Check that a managed page rejects toolbar navigation and close, and allows reload when idle. Inspect popup and context-menu behavior in the main host.
 5. Open Search and History while Browser is visible; verify the native view is hidden while needed and restores the same page. During a Discover or Login manual handoff, Browser remains usable and returning restores the workflow controls.
 6. In an isolated desktop window, open Papers in all three Workspace states and exercise the source filter, Paper links and missing targets. Inspect a followed Journal without Papers in Library ARRAY, switch to GRID, and verify the shared Details panel and Style choices.

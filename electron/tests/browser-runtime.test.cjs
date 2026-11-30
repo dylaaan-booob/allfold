@@ -116,6 +116,8 @@ test('main-window Browser uses measured bounds, preserves pages when suspended a
   assert.equal(tab.view.webContents.focused,1);
   browser.setPresentation({sequence:3,visible:true,suspended:true,bounds:{x:11,y:157,width:898,height:649}});
   assert.equal(host.children.size,0);assert.equal(browser.tabs.size,1);
+  // Choosing a tab behind an overlay must not defer a focus grab until dismissal.
+  await browser.command({action:'select',id:tab.id});
   assert.equal(browser.setPresentation({sequence:2,visible:true,suspended:false,bounds:{x:0,y:0,width:1200,height:850}}),false);
   assert.equal(host.children.size,0);
   browser.setPresentation({sequence:4,visible:true,suspended:false,bounds:{x:11,y:157,width:898,height:649}});

@@ -109,11 +109,11 @@ const libraryArray = (() => {
   let inspectionReplay=null, replayInspectorAvailable=false, shelfReallocationPending=false;
   const replaySubscribers=new Set();
   let publishedReplayStatus;
-  const arrayActive=()=>arrayStage.isConnected && !arrayStage.closest('[hidden]') && window.workspaceNavigation.current()==='library';
+  const arrayActive=()=>arrayStage.isConnected && !arrayStage.closest('[hidden],[inert]') && window.workspaceNavigation.current()==='library';
   const inspecting=()=>!journalView.hidden;
   const inspectionMoving=()=>inspection.time!==(inspection.target?inspection.duration:0);
   const waitingForInspection=()=>Boolean(inspection.target && !inspection.time && !inspectionFrames.length && !effectiveAppearance.reducedMotion);
-  const blocked=()=>window.allfoldLayout.overlayActive() || arrayStage.closest('[inert]');
+  const blocked=()=>window.allfoldLayout.modalActive() || arrayStage.closest('[inert]');
   function refreshArrayControls() {
     const active=arrayActive(), available=active && !blocked() && dataReady && Boolean(journalMeta) && shelves.length>0;
     inspectButton.disabled=!available || inspecting();
@@ -757,7 +757,7 @@ const libraryArray = (() => {
     canvas.inert=false;
     if(inspecting())syncInspectionControls();
     if(focus?.isConnected && document.activeElement===document.body && selectedJournal()?.key===journalKey &&
-        arrayActive() && !window.allfoldLayout.overlayActive() && !focus.closest('[hidden],[inert]'))focus.focus({preventScroll:true});
+        arrayActive() && !window.allfoldLayout.modalActive() && !focus.closest('[hidden],[inert]'))focus.focus({preventScroll:true});
     publishInspectionReplayStatus();
     wake();
   }

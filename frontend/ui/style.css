@@ -27,7 +27,6 @@ html[data-reduced-motion=true] *{scroll-behavior:auto!important}
 .paper-uuid{font-size:0.5rem;color:var(--text-muted);margin-top:30px;overflow-wrap:anywhere;letter-spacing:.03em}
 .missing-field{display:block;position:relative;min-height:24px;padding:5px 0}.missing-ink{display:block;width:75%;height:13px;background:var(--fg-soft);margin:7px 0}.missing-ink:nth-child(2){width:91%}.missing-ink:nth-child(3){width:83%}.missing-ink:nth-child(4){width:57%}#paper-abstract .missing-field{padding:6px 0 18px}.missing-field::after{content:'尚未获得 / unavailable';display:block;font:0.5625rem var(--font-ui);color:var(--text-muted);margin-top:10px}
 .left-review-actions>button{border:0;padding:8px 15px;font-size:var(--text-small)}
-@media(max-height:800px){.paper-navigation{padding:15px 0 11px;min-height:59px;margin-bottom:16px}#view-paper-title{font-size:1.5rem;margin-bottom:18px}#list-view #view-paper-title{font-size:1.5rem;margin-bottom:12px}.paper-metadata{margin-bottom:21px}.review-right{padding-bottom:9px}}
 
 /* One flow and one text width before and after Abstract enrichment. */
 #paper-detail{overflow-anchor:none;display:flex;flex-direction:column;scrollbar-gutter:stable;padding-bottom:0}

@@ -1,184 +1,196 @@
 'use strict';
-// Presentation only. Workspace Controllers own selections, drafts and Reader lifecycle.
+// Mounted hosts own open state. Business controllers own content and selections.
 window.allfoldLayout=(()=>{
-  const model=window.allfoldLayoutModel,visual=window.visualDebug;
-  const sidebarId='workbench.sidebarPreferredWidth';
-  const hosts=new Set(),subscribers=new Set();let active=null;
+  const {sidebarWidths,limits}=window.allfoldLayoutModel,visual=window.visualDebug;
+  const hosts=new Set(),subscribers=new Set();
+  let active=null;
   const targets=()=>visual.values('workbench');
-  const overlayActive=()=>document.body.dataset.workbench==='browser' || Boolean(document.querySelector('dialog:modal,#run-view[open]'));
-  function notify() {for(const callback of subscribers)callback();}
-  function sync() {for(const host of hosts)host.sync();}
-  function finishDeveloperResizes() {for(const host of hosts)host.finishDeveloperResize();}
-  function resizeSidebar(value,phase,owner) {
-    const [min,max]=model.limits.sidebarPreferredWidth;
-    const width=Math.max(min,Math.min(max,value));
-    return visual.enabled?visual.update({[sidebarId]:width},phase,owner):visual.setSidebarPreference(width,phase);
+  const browserVisible=()=>document.body.dataset.workbench==='browser';
+  const modalActive=()=>Boolean(document.querySelector('dialog:modal') ||
+    (!browserVisible() && document.getElementById('run-view').open));
+  function notify(){for(const callback of subscribers)callback();}
+  function sync(){
+    active=null;
+    for(const host of hosts)if(host.sync())active=host;
+    notify();
   }
-  function create({root,workspace,minContentWidth,preview=()=>{},visible=()=>window.workspaceNavigation.current()===workspace}) {
-    const flyout=root.querySelector('.navigation-flyout'),sidebar=root.querySelector('.functional-sidebar');
-    const resize=root.querySelector('.sidebar-resize');
-    const triggers=[...root.querySelectorAll('[data-flyout]')],tools=[...root.querySelectorAll('[data-sidebar-view]')];
-    const elements={root,flyout:triggers.length?flyout:null,sidebar,rail:root.querySelector('.navigation-rail'),
-      toolRail:root.querySelector('.tool-rail'),content:root.querySelector('.workspace-content')};
-    const flyoutScroll=new Map();
-    let expanded=false,view=tools[0]?.dataset.sidebarView,flyoutKey=null,trigger=null,openTimer=null,closeTimer=null,drag=null,restoringFocus=false,changingPreview=false;
-    const shown=()=>!root.closest('[hidden]') && !root.closest('[inert]') && visible();
-    const focusable='button:not(:disabled):not([hidden]),summary,[tabindex="0"]';
-    const flyoutItems=()=>[...(flyout.querySelector('[data-flyout-list]')?.querySelectorAll(focusable) || [])]
-      .filter(node=>!node.closest('[hidden]') && (node.tagName==='SUMMARY' || !node.closest('details:not([open])')));
-    const cancelTimers=()=>{clearTimeout(openTimer);clearTimeout(closeTimer);};
-    function saveFlyoutScroll() {
-      const list=flyout.querySelector('[data-flyout-list]');
-      if(!flyout.hidden && !root.closest('[hidden]') && flyoutKey!==null && list)flyoutScroll.set(flyoutKey,{top:list.scrollTop,left:list.scrollLeft});
-    }
-    function closeFlyout({restoreFocus=true}={}) {
-      cancelTimers();if(flyout.hidden)return;
-      saveFlyoutScroll();
-      flyout.hidden=true;flyoutKey=null;
-      for(const button of triggers)button.setAttribute('aria-expanded','false');
-      if(restoreFocus && trigger?.isConnected && !trigger.disabled){restoringFocus=true;trigger.focus({preventScroll:true});restoringFocus=false;}
-      notify();
-    }
-    function openFlyout(button) {
-      cancelTimers();if(button.disabled || !shown())return;
-      trigger=button;
-      const next=button.dataset.flyout;
-      if(next!==flyoutKey){
-        const focused=flyout.contains(document.activeElement);
-        saveFlyoutScroll();flyout.hidden=false;changingPreview=true;
-        try{preview(next);}finally{changingPreview=false;}
-        flyoutKey=next;
-        const list=flyout.querySelector('[data-flyout-list]'),position=flyoutScroll.get(next);
-        if(list){list.scrollTop=position?.top || 0;list.scrollLeft=position?.left || 0;}
-        if(focused && !flyout.contains(document.activeElement))flyout.focus({preventScroll:true});
-      }else flyout.hidden=false;
-      for(const entry of triggers)entry.setAttribute('aria-expanded',String(entry===button));
-      notify();
-    }
-    function focusTool() {tools.find(button=>button.dataset.sidebarView===view)?.focus({preventScroll:true});}
-    function closeSidebar() {
-      if(sidebar?.contains(document.activeElement))focusTool();
-      expanded=false;host.sync();
-    }
-    function openSidebar(next=view) {
-      if(!tools.some(button=>button.dataset.sidebarView===next))return;
-      view=next;expanded=true;host.sync();
-    }
-    const host={geometry:null,measurementElements:()=>shown()?elements:null,sync(){
-      const visible=shown();
-      if(drag?.developer && (!visible || !expanded))finishResize();
-      const width=visible?root.getBoundingClientRect().width:0;
-      if(!width){
-        if(active===host){active=null;host.geometry=null;notify();}
-        if(!visible)closeFlyout({restoreFocus:false});
-        return;
+
+  function create({root,onViewChange=()=>{}}) {
+    const elements={
+      root,content:root.querySelector(':scope > .workspace-content'),
+      leftRail:root.querySelector(':scope > .navigation-rail'),
+      rightRail:root.querySelector(':scope > .tool-rail'),
+      leftSidebar:root.querySelector(':scope > [data-sidebar="left"]'),
+      rightSidebar:root.querySelector(':scope > [data-sidebar="right"]'),
+    };
+    const sides=new Map();
+    let shown=false,mode,lastSide;
+    for(const name of Object.keys(sidebarWidths)){
+      const panel=elements[name+'Sidebar'];
+      if(!panel)continue;
+      const rail=elements[name+'Rail'];
+      const triggers=[...rail.querySelectorAll('[data-sidebar-trigger]')];
+      const [initial]=triggers;
+      const widthKey=sidebarWidths[name],id='workbench.'+widthKey,[min,max]=limits[widthKey];
+      const handle=panel.querySelector('.sidebar-resize'),list=panel.querySelector('[data-sidebar-list]');
+      const positions=new Map();
+      const direction=name==='left'?1:-1;
+      let expanded=name==='left',current=initial,drag=null;
+      const items=()=>[...(list?.querySelectorAll('button:not(:disabled),summary,[tabindex="0"]') || [])]
+        .filter(node=>!node.closest('[hidden]') && (node.tagName==='SUMMARY' || !node.closest('details:not([open])')));
+      const setWidth=(value,phase,owner)=>{
+        const width=Math.max(min,Math.min(max,value));
+        return visual.enabled?visual.update({[id]:width},phase,owner):visual.setSidebarPreference(widthKey,width,phase);
+      };
+      function finishResize(event){
+        if(!drag || (event && drag.pointer!==event.pointerId))return;
+        const {developer,moved,pointer,owner}=drag;
+        drag=null;
+        if(handle.hasPointerCapture(pointer))handle.releasePointerCapture(pointer);
+        if(developer)visual.finish([id],owner);
+        else if(moved)visual.saveSidebarPreferences();
       }
-      const preferred=targets();
-      active=host;host.geometry=Object.freeze(model.measure(width,preferred,minContentWidth,expanded));
-      const g=host.geometry;root.dataset.sidebarMode=g.sidebarMode;root.dataset.sidebarView=view;
-      root.style.setProperty('--rail-width',preferred.railWidth+'px');
-      root.style.setProperty('--sidebar-width',g.sidebarEffectiveWidth+'px');
-      root.style.setProperty('--flyout-width',g.flyoutEffectiveWidth+'px');
-      if(sidebar)sidebar.hidden=!expanded;
-      for(const panel of sidebar?.querySelectorAll('[data-functional-view]') || [])panel.hidden=panel.dataset.functionalView!==view;
-      for(const button of tools){
-        button.setAttribute('aria-expanded',String(expanded && button.dataset.sidebarView===view));
-        button.setAttribute('aria-pressed',String(expanded && button.dataset.sidebarView===view));
+      const side={
+        panel,triggers,get expanded(){return expanded;},
+        contains(node){return panel.contains(node) || triggers.some(button=>button.contains(node));},
+        sync(preferred,available,modeChanged){
+          if(drag && (!available || !expanded || modeChanged || drag.developer!==visual.enabled))finishResize();
+          if(panel.hidden===expanded)panel.hidden=!expanded;
+          handle.setAttribute('aria-valuenow',String(preferred[widthKey]));
+          for(const button of triggers)button.setAttribute('aria-expanded',String(expanded && button===current));
+        },
+        open(button){
+          if(!shown || !button || button.disabled)return;
+          if(button!==current){
+            if(list && expanded)positions.set(current,{top:list.scrollTop,left:list.scrollLeft});
+            const hadFocus=panel.contains(document.activeElement);
+            current=button;
+            panel.hidden=false;
+            onViewChange(name,button.dataset.sidebarTrigger);
+            if(list){
+              const position=positions.get(current);
+              list.scrollTop=position?.top ?? 0;list.scrollLeft=position?.left ?? 0;
+            }
+            if(hadFocus && !panel.contains(document.activeElement))panel.focus({preventScroll:true});
+          }
+          expanded=true;lastSide=side;sync();
+        },
+        close(restoreFocus=false){
+          if(!expanded)return;
+          expanded=false;finishResize();
+          if(restoreFocus && !current.disabled)current.focus({preventScroll:true});
+        },
+      };
+      sides.set(name,side);
+      const close=()=>{
+        side.close(panel.contains(document.activeElement));
+        sync();
+      };
+      for(const button of triggers){
+        button.setAttribute('aria-controls',panel.id);
+        button.addEventListener('click',()=>{
+          if(expanded && button===current)close();
+          else side.open(button);
+        });
+        button.addEventListener('keydown',event=>{
+          if(!list || !expanded || button!==current ||
+              !['ArrowDown',name==='left'?'ArrowRight':'ArrowLeft'].includes(event.key))return;
+          event.preventDefault();event.stopPropagation();
+          (items()[0] || panel).focus({preventScroll:true});
+        });
       }
-      resize?.setAttribute('aria-valuenow',String(preferred.sidebarPreferredWidth));notify();
-    },openSidebar,closeSidebar,closeFlyout,
-    finishDeveloperResize(){if(drag?.developer)finishResize();},
-    finishResizeOnModeChange(){if(drag && drag.developer!==visual.enabled)finishResize();}};
-    for(const button of triggers){
-      button.setAttribute('aria-controls',flyout.id);button.setAttribute('aria-expanded','false');
-      button.addEventListener('pointerenter',event=>{
-        if(event.pointerType==='touch')return;
-        cancelTimers();openTimer=setTimeout(()=>openFlyout(button),160);
+      panel.querySelector('[data-sidebar-close]').addEventListener('click',close);
+      list?.addEventListener('keydown',event=>{
+        if(event.defaultPrevented || !['ArrowUp','ArrowDown'].includes(event.key))return;
+        const rows=items();
+        if(!rows.length)return;
+        event.preventDefault();event.stopPropagation();
+        const index=rows.indexOf(document.activeElement);
+        const next=event.key==='ArrowDown'?index+1:index<0?rows.length-1:index-1;
+        const row=rows[(next+rows.length)%rows.length];
+        row.focus({preventScroll:true});row.scrollIntoView({block:'nearest'});
       });
-      button.addEventListener('pointerleave',()=>{cancelTimers();closeTimer=setTimeout(()=>closeFlyout({restoreFocus:flyout.contains(document.activeElement)}),280);});
-      button.addEventListener('focusin',()=>{if(!restoringFocus)openFlyout(button);});
-      button.addEventListener('click',()=>openFlyout(button));
-      button.addEventListener('dragenter',()=>{cancelTimers();openTimer=setTimeout(()=>openFlyout(button),160);});
-      button.addEventListener('dragover',event=>{event.preventDefault();clearTimeout(closeTimer);});
-      button.addEventListener('dragleave',()=>{cancelTimers();closeTimer=setTimeout(()=>closeFlyout({restoreFocus:false}),280);});
-      button.addEventListener('keydown',event=>{
-        if(!['ArrowRight','ArrowDown'].includes(event.key))return;
-        event.preventDefault();event.stopPropagation();openFlyout(button);
-        (flyoutItems()[0] || flyout).focus({preventScroll:true});
+      handle.setAttribute('aria-controls',panel.id);
+      handle.setAttribute('aria-valuemin',min);handle.setAttribute('aria-valuemax',max);
+      handle.addEventListener('pointerdown',event=>{
+        if(event.button!==0 || drag || !shown || !expanded || modalActive())return;
+        event.preventDefault();
+        const developer=visual.enabled;
+        drag={pointer:event.pointerId,x:event.clientX,width:targets()[widthKey],
+          developer,owner:developer?visual.begin():undefined,moved:false};
+        handle.setPointerCapture(event.pointerId);
+      });
+      handle.addEventListener('pointermove',event=>{
+        if(!drag || drag.pointer!==event.pointerId)return;
+        if(drag.developer!==visual.enabled){finishResize();return;}
+        const distance=event.clientX-drag.x;
+        if(!drag.moved && !distance)return;
+        drag.moved=true;
+        if(!setWidth(drag.width+direction*distance,'input',drag.owner))finishResize();
+      });
+      for(const event of ['pointerup','pointercancel','lostpointercapture'])handle.addEventListener(event,finishResize);
+      handle.addEventListener('keydown',event=>{
+        if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
+        event.preventDefault();event.stopPropagation();
+        const step=event.key==='ArrowRight'?20:-20;
+        setWidth(event.key==='Home'?min:event.key==='End'?max:targets()[widthKey]+direction*step,'finish');
       });
     }
-    flyout.addEventListener('pointerenter',cancelTimers);
-    flyout.addEventListener('pointerleave',()=>{cancelTimers();closeTimer=setTimeout(()=>closeFlyout({restoreFocus:flyout.contains(document.activeElement)}),280);});
-    flyout.addEventListener('dragenter',cancelTimers);flyout.addEventListener('dragover',cancelTimers);
-    flyout.addEventListener('dragleave',event=>{if(!flyout.contains(event.relatedTarget)){cancelTimers();closeTimer=setTimeout(()=>closeFlyout({restoreFocus:false}),280);}});
-    for(const event of ['drop','dragend'])document.addEventListener(event,()=>closeFlyout({restoreFocus:false}));
-    flyout.addEventListener('keydown',event=>{
-      if(!['ArrowUp','ArrowDown'].includes(event.key))return;
-      const list=flyout.querySelector('[data-flyout-list]');if(!list?.contains(event.target))return;
-      const rows=flyoutItems();if(!rows.length)return;
-      event.preventDefault();event.stopPropagation();
-      const index=rows.indexOf(document.activeElement),delta=event.key==='ArrowDown'?1:-1;
-      const next=rows[(index+delta+rows.length)%rows.length];next.focus({preventScroll:true});next.scrollIntoView({block:'nearest'});
+    hosts.add({
+      elements,
+      sync(){
+        const visible=!root.closest('[hidden],#allfold-pane[inert]');
+        const preferred=targets();
+        const nextMode=preferred.sidebarMode;
+        if(shown && !visible && mode==='overlay')for(const side of sides.values())side.close();
+        shown=visible;
+        const modeChanged=mode!==nextMode;
+        mode=nextMode;
+        if(root.dataset.sidebarMode!==mode)root.dataset.sidebarMode=mode;
+        root.style.setProperty('--rail-width',preferred.railWidth+'px');
+        for(const [name,side] of sides){
+          root.style.setProperty('--'+name+'-sidebar-width',preferred[sidebarWidths[name]]+'px');
+          side.sync(preferred,visible && !root.closest('[inert]') && !modalActive(),modeChanged);
+        }
+        return shown;
+      },
+      overlays:()=>mode==='overlay'?[...sides.values()].filter(side=>side.expanded):[],
+      escape(target){
+        const open=this.overlays();
+        return open.find(side=>side.contains(target)) || (open.includes(lastSide)?lastSide:open.at(-1));
+      },
     });
-    root.addEventListener('focusout',event=>{
-      if(!changingPreview && !flyout.hidden && !flyout.contains(event.relatedTarget) && !triggers.includes(event.relatedTarget))closeFlyout({restoreFocus:false});
+    sync();
+    return Object.freeze({
+      open(name,view){
+        const side=sides.get(name);
+        side?.open(side.triggers.find(button=>button.dataset.sidebarTrigger===view));
+      },
     });
-    document.addEventListener('pointerdown',event=>{
-      if(!flyout.hidden && !flyout.contains(event.target) && !triggers.includes(event.target.closest('[data-flyout]')))closeFlyout({restoreFocus:false});
-    });
-    root.addEventListener('keydown',event=>{
-      if(event.key!=='Escape' || event.defaultPrevented)return;
-      if(!flyout.hidden){event.preventDefault();event.stopPropagation();closeFlyout();}
-      else if(expanded && sidebar.contains(event.target)){event.preventDefault();event.stopPropagation();closeSidebar();}
-    });
-    for(const button of tools)button.addEventListener('click',()=>{
-      if(expanded && view===button.dataset.sidebarView)closeSidebar();else openSidebar(button.dataset.sidebarView);
-    });
-    root.querySelector('[data-sidebar-close]')?.addEventListener('click',closeSidebar);
-    root.querySelector('[data-flyout-close]').addEventListener('click',()=>closeFlyout());
-    resize?.setAttribute('aria-valuemin',model.limits.sidebarPreferredWidth[0]);
-    resize?.setAttribute('aria-valuemax',model.limits.sidebarPreferredWidth[1]);
-    resize?.addEventListener('pointerdown',event=>{
-      if(event.button!==0 || drag || !expanded || !host.geometry)return;
-      event.preventDefault();
-      const developer=visual.enabled,owner=developer?visual.begin():undefined;
-      drag={pointer:event.pointerId,x:event.clientX,width:host.geometry.sidebarEffectiveWidth,developer,owner,moved:false};
-      resize.setPointerCapture(event.pointerId);
-    });
-    resize?.addEventListener('pointermove',event=>{
-      if(!drag || drag.pointer!==event.pointerId)return;
-      if(drag.developer!==visual.enabled){finishResize();return;}
-      if(!drag.moved && drag.x===event.clientX)return;
-      drag.moved=true;
-      if(!resizeSidebar(drag.width+drag.x-event.clientX,'input',drag.owner))finishResize();
-    });
-    function finishResize(event) {
-      if(!drag || (event && drag.pointer!==event.pointerId))return;
-      const {developer,moved,pointer,owner}=drag;drag=null;
-      if(resize.hasPointerCapture(pointer))resize.releasePointerCapture(pointer);
-      if(developer)visual.finish([sidebarId],owner);
-      else if(moved && !visual.enabled)visual.setSidebarPreference(targets().sidebarPreferredWidth,'finish');
-    }
-    for(const event of ['pointerup','pointercancel','lostpointercapture'])resize?.addEventListener(event,finishResize);
-    resize?.addEventListener('keydown',event=>{
-      if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
-      event.preventDefault();event.stopPropagation();const [min,max]=model.limits.sidebarPreferredWidth;
-      resizeSidebar(event.key==='Home'?min:event.key==='End'?max:targets().sidebarPreferredWidth+(event.key==='ArrowLeft'?20:-20),'finish');
-    });
-    new ResizeObserver(()=>host.sync()).observe(root);hosts.add(host);host.sync();return host;
   }
+
+  document.addEventListener('click',event=>{
+    // Pointer activation leaves drag gestures and programmatic selection alone.
+    if(!event.detail || modalActive() || event.target.closest('#developer-inspector,#developer-inspector-open'))return;
+    const outside=active?.overlays().filter(side=>!side.contains(event.target));
+    if(!outside?.length)return;
+    for(const side of outside)side.close();
+    sync();
+  },true);
+  window.addEventListener('keydown',event=>{
+    if(event.key!=='Escape' || event.defaultPrevented || modalActive() || document.querySelector(':popover-open'))return;
+    const side=active?.escape(event.target);
+    if(!side)return;
+    event.preventDefault();side.close(true);sync();
+  });
   visual.subscribe('workbench',({changed})=>{if(changed)sync();});
-  window.addEventListener('workspace-navigation-state',sync);
-  window.addEventListener('developer-mode-change',()=>{for(const host of hosts)host.finishResizeOnModeChange();});
+  for(const event of ['workspace-navigation-state','developer-mode-change'])window.addEventListener(event,sync);
   new MutationObserver(records=>{
-    const browserChanged=records.some(({target,attributeName})=>target===document.body && attributeName==='data-workbench');
-    if(!browserChanged && !records.some(({target})=>target.tagName==='DIALOG'))return;
-    // Returning from Browser can reveal the previous host at the same size.
-    if(browserChanged && document.body.dataset.workbench==='allfold')sync();
-    if(overlayActive())finishDeveloperResizes();
-    window.dispatchEvent(new Event('workbench-overlay-change'));
-  }).observe(document.body,{subtree:true,attributes:true,attributeFilter:['data-workbench','open']});
-  return Object.freeze({create,overlayActive,geometry:()=>active?.geometry??null,
-    measurementElements:()=>active?.measurementElements()??null,
-    subscribe(callback){subscribers.add(callback);return ()=>subscribers.delete(callback);}});
+    const presentationChanged=records.some(({target,attributeName})=>attributeName==='data-workbench' || target.tagName==='DIALOG');
+    if(presentationChanged || records.some(({target})=>[...hosts].some(host=>target.contains(host.elements.root))))sync();
+    if(presentationChanged)window.dispatchEvent(new Event('workbench-overlay-change'));
+  }).observe(document.body,{subtree:true,attributes:true,attributeFilter:['data-workbench','open','hidden','inert']});
+  return Object.freeze({create,sync,browserVisible,modalActive,measurementElements:()=>active?.elements??null,
+    subscribe(callback){subscribers.add(callback);return ()=>subscribers.delete(callback);},
+  });
 })();

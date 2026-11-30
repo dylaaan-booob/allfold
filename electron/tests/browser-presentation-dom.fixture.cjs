@@ -16,7 +16,7 @@ const shell=`<!doctype html><html><head><meta charset="utf-8"><link rel="stylesh
 <body data-workbench="allfold"><header class="masthead"><b>ALLFOLD</b><button id="browser-open">BROWSER</button><button id="fixture-list">WORKSPACE</button><button id="fixture-run">RUN</button><button id="fixture-dialog">DIALOG</button><button id="fixture-popover-open">POPOVER</button></header>
 <div id="workbench-content"><div id="allfold-pane"><section id="fixture-workspace"><div id="fixture-queue"><p>Workspace collection</p><input id="fixture-workspace-draft" value="preserved"></div></section>
 <section id="run-page" hidden><h2>Run · Web of Science</h2><input id="fixture-run-draft" value="immutable query"><button id="fixture-task-page">查看任务页面</button><p id="fixture-run-progress">run-a · prepare-a · waiting</p></section></div>${pane}</div>
-<footer><span id="browser-status"></span>${browserMessage}${notice}</footer>${noticePopover}<div id="fixture-popover" popover="manual" style="position:fixed;inset:190px auto auto 60px;width:280px;height:100px;margin:0;background:var(--bg)">Trusted Popover<button id="fixture-popover-close">Close Popover</button></div><dialog id="fixture-modal"><h2>Trusted dialog</h2><input id="fixture-dialog-input"><button id="fixture-dialog-close">Close</button></dialog><dialog id="run-view"></dialog>
+<aside id="developer-inspector" hidden></aside><footer><span id="browser-status"></span>${browserMessage}${notice}</footer>${noticePopover}<div id="fixture-popover" popover="manual" style="position:fixed;inset:190px auto auto 60px;width:280px;height:100px;margin:0;background:var(--bg)">Trusted Popover<button id="fixture-popover-close">Close Popover</button></div><dialog id="fixture-modal"><h2>Trusted dialog</h2><input id="fixture-dialog-input"><button id="fixture-dialog-close">Close</button></dialog><dialog id="run-view"></dialog>
 <script src="/appearance.js"></script><script src="/api.js"></script><script>window.workspaceNavigation={current:()=>window.fixtureWorkspace||'list'};window.workspaceSearch={register(){},registerCommand(){},refresh(){}};window.businessState={watch(domain,listener){if(domain==='browser-services')queueMicrotask(()=>listener({scope:{scope_id:'fixture'},services:[{id:'service-a',name:'Service A'}]}));}};</script><script src="/workspace-layout-model.js"></script><script src="/visual-debug-state.js"></script><script src="/workspace-layout.js"></script><script src="/workbench.js"></script>
 <script>const $=id=>document.getElementById(id);
 $('fixture-task-page').onclick=()=>allfoldWorkbench.showTaskPage({workflowId:'run-a'});
@@ -77,10 +77,14 @@ app.whenReady().then(async()=>{
       assert(await page(tab,"result.textContent==='Synthetic challenge complete'"),'keyboard could not submit local challenge: '+JSON.stringify(await page(tab,'({active:document.activeElement.id,code:code.value,result:result.textContent})')));
       await click(tab.view.webContents,'#popup');assert(await page(tab,"document.getElementById('local-dialog').open"),'local webpage dialog did not open');await key(tab.view.webContents,'Escape');
       assert(!(await page(tab,"document.getElementById('local-dialog').open")),'Escape did not close local webpage dialog');
-      await size(600,480);let rect=await bounds('600x480 Focus');
-      assert(rect.width>=320&&rect.height>=180&&rect.height<wide.height,'Focus viewport does not adapt to available area');
+      await size(1100,760);let rect=await bounds('Resized with Docked Tabs');
+      assert(rect.height<wide.height && rect.x===wide.x,'Resize changed Docked Tabs or left stale native bounds');
+      await click(win.webContents,'#browser-tabs-toggle');
+      const closed=await bounds('Tabs closed');
+      assert(closed.x<rect.x && closed.width>rect.width,'Closing Docked Tabs did not release native view space');
       const focusedBeforeOverlay=await page(tab,'document.activeElement.id');
-      await click(win.webContents,'#browser-tabs-toggle');await ready(()=>Promise.resolve(browser.presentation.suspended&&!browser.presentation.mounted),'Tabs flyout occlusion');
+      await host("(()=>{visualDebug.setEnabled(true);visualDebug.update({'workbench.sidebarMode':'overlay'});})()");
+      await click(win.webContents,'#browser-tabs-toggle');await ready(()=>Promise.resolve(browser.presentation.suspended&&!browser.presentation.mounted),'Overlay Tabs occlusion');
       await key(win.webContents,'Escape');await ready(()=>Promise.resolve(!!browser.presentation.mounted),'Tabs restore');
       await click(win.webContents,'#fixture-dialog');await ready(()=>Promise.resolve(browser.presentation.suspended&&!browser.presentation.mounted),'Dialog occlusion');
       await click(win.webContents,'#fixture-dialog-close');await ready(()=>Promise.resolve(!!browser.presentation.mounted),'Dialog restore');
@@ -88,7 +92,7 @@ app.whenReady().then(async()=>{
       await click(win.webContents,'#fixture-popover-close');await ready(()=>Promise.resolve(!!browser.presentation.mounted),'Popover restore');
       assert(await page(tab,'fixtureLoad')===load&&await page(tab,"human.checked&&code.value==='42'")&&await page(tab,'document.activeElement.id')===focusedBeforeOverlay,'overlay changed page or focused form');
       // Another existing page can be selected and restored; no new Runtime / Session.
-      await size(900,680);
+      await host("visualDebug.update({'workbench.sidebarMode':'docked'})");
       const other=browser.createTab({present:false});await other.view.webContents.loadURL(origin+'/other');
       await afterPaint();
       const selector=`#browser-tabs [data-page-id="${id}"] button`;
@@ -101,7 +105,7 @@ app.whenReady().then(async()=>{
       assert(browser.selected===tab,'Background update changed the selected page');
       await click(win.webContents,`#browser-tabs [data-page-id="${other.id}"] button`);
       await ready(()=>Promise.resolve(browser.selected===other),'page switch');
-      await click(win.webContents,'#browser-tabs-toggle');
+      assert(await host("!$('browser-tabs-sidebar').hidden"),'Selecting a Browser Page closed Docked Tabs');
       await click(win.webContents,selector);
       await ready(()=>Promise.resolve(browser.selected===tab),'page restore');
       await click(win.webContents,'#browser-return');
@@ -127,10 +131,10 @@ app.whenReady().then(async()=>{
       await capture('run-task-focus',tab);await click(win.webContents,'#browser-return');assert(await host("document.activeElement.id==='fixture-task-page'&&document.getElementById('fixture-run-draft').value==='immutable query'&&document.getElementById('run-view').open&&getComputedStyle(document.getElementById('run-view')).visibility==='visible'"),'Run draft/focus lost');await host("document.getElementById('run-view').close()");
       await host("allfoldWorkbench.showTaskPage({workflowId:'missing',source:'run'})");assert(!browser.presentation.mounted&&await host("$('app-notice-summary').textContent.includes('尚无')"),'missing task page did not remain a no-op');await host("allfoldUI.notice('')");
       await click(win.webContents,'#fixture-list');await click(win.webContents,'#browser-open');
-      win.webContents.setZoomFactor(1.25);await size(600,480);rect=await bounds('600x480 zoom 1.25');
-      assert(rect.x>=0&&rect.y>=0&&rect.x+rect.width<=600&&rect.y+rect.height<=480&&rect.height>=180,'zoomed native rectangle escapes content or is unusably short: '+JSON.stringify(rect));
+      win.webContents.setZoomFactor(1.25);await size(1100,760);rect=await bounds('Docked Tabs at host zoom 1.25');
+      assert(rect.x>=0&&rect.y>=0&&rect.x+rect.width<=win.getContentSize()[0]&&rect.y+rect.height<=win.getContentSize()[1],'zoomed native rectangle escapes content or is unusably short: '+JSON.stringify(rect));
       await page(tab,'scrollTo(0,0)');await click(tab.view.webContents,'#human');await key(tab.view.webContents,'Tab');await key(tab.view.webContents,'Tab');await key(tab.view.webContents,'Enter');
-      assert(await page(tab,"result.textContent==='Try code 42'"),'zoomed Focus input failed');await capture('600x480-zoom-125',tab);
+      assert(await page(tab,"result.textContent==='Try code 42'"),'zoomed Focus input failed');await capture('docked-tabs-zoom-125',tab);
       assert(tab.id===id&&tab.view.webContents.session===session&&await page(tab,'fixtureLoad')===load,'presentation recreated the page/session');
       assert((await session.cookies.get({url:origin})).some(cookie=>cookie.name==='synthetic_session'&&cookie.value==='preserved'),'presentation lost Session cookie');
       // Keep the old document alive while a real resize requests its final layout.

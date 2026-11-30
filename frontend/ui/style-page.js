@@ -3,13 +3,14 @@
 // Style edits ordinary preferences; the Inspector resolves its own overrides.
 (()=>{
   const $=id=>document.getElementById(id);
-  const appearance=window.allfoldAppearance,page=$('style-view'),options=$('style-options'),preview=$('style-preview');
+  const appearance=window.allfoldAppearance,page=$('style-view'),content=$('style-content');
   const definition=name=>appearance.selections.find(parameter=>parameter.name===name);
   const preference=name=>appearance.preference(name);
   const labelOf=(name,value)=>definition(name).options.find(option=>option.value===value).label;
   const modes=['light','dark'];
   const colorNames={bg:'Background',fg:'Foreground',accent:'Accent'};
-  let group='case',hoverCard=null,displayField='uiFont',previewKey='',retry=0;
+  const sections=new Map(),previewAttempts=new Map();
+  let displayField='uiFont';
   function element(tag,className,text){
     const node=document.createElement(tag);
     if(className)node.className=className;
@@ -26,17 +27,20 @@
     select.id='style-'+name;
     for(const option of parameter.options)select.add(new Option(option.label,String(option.value)));
     select.addEventListener('change',()=>{
-      if(group==='display')displayField=name;
       appearance.setPreference(name,parameter.options[select.selectedIndex].value);
     });
     label.append(select);
     return label;
   }
+  function imageURL(caseId){
+    const attempt=previewAttempts.get(caseId);
+    return 'assets/cases/'+caseId+'/hero.webp'+(attempt?'?retry='+attempt:'');
+  }
   function imageFor(caseId,lazy=false){
     const image=element('img');
     image.alt='';image.decoding='async';if(lazy)image.loading='lazy';
     image.dataset.caseImage=caseId;
-    image.src='assets/cases/'+caseId+'/hero.webp';
+    image.src=imageURL(caseId);
     return image;
   }
   function casePreview(caseId,className,count=1){
@@ -46,8 +50,8 @@
     hero.addEventListener('error',()=>{failed.hidden=false;});
     hero.addEventListener('load',()=>{failed.hidden=true;});
     again.addEventListener('click',()=>{
-      retry++;
-      const src=hero.src.split('?')[0]+'?retry='+retry;
+      previewAttempts.set(caseId,(previewAttempts.get(caseId) ?? 0)+1);
+      const src=imageURL(caseId);
       for(const image of page.querySelectorAll('img[data-case-image]'))if(image.dataset.caseImage===caseId)image.src=src;
     });
     failed.append(element('span','','Preview unavailable'),again);
@@ -120,9 +124,9 @@
     const ids=JSON.stringify(presets.map(preset=>preset.id));
     if(list.dataset.ids===ids)return;
     list.dataset.ids=ids;list.replaceChildren();
-    if(presets.length)list.append(element('h2','','Saved'),presetCards(presets,true));
+    if(presets.length)list.append(element('h3','','Saved'),presetCards(presets,true));
   }
-  function presetControls(){
+  function presetControls(options){
     const form=element('form','style-save'),name=element('input'),save=button('Save current','style-action');
     name.id='style-preset-name';name.required=true;name.placeholder='Preset name';name.setAttribute('aria-label','Preset name');
     save.type='submit';save.id='style-save-preset';form.append(name,save);
@@ -134,27 +138,52 @@
     const saved=element('section');saved.id='style-user-presets';
     const restore=button('Restore default combination','style-action');restore.id='style-restore-default';
     restore.addEventListener('click',()=>appearance.restoreDefaultPreset());
-    options.append(form,saved,element('h2','','Built-in'),presetCards(appearance.builtinPresets,false),restore);
+    options.append(form,saved,element('h3','','Built-in'),presetCards(appearance.builtinPresets,false),restore);
   }
-  function renderGroup(){
-    options.replaceChildren();hoverCard=null;previewKey='';
-    for(const tab of page.querySelectorAll('[data-style-group]'))tab.setAttribute('aria-pressed',String(tab.dataset.styleGroup===group));
-    if(group==='case' || group==='colour'){
-      const cases=group==='case',grid=element('div','style-grid');
+  function mountSection(key,title){
+    const section=element('section','style-section'),heading=element('h2','',title);
+    heading.id='style-title-'+key;section.setAttribute('aria-labelledby',heading.id);
+    const body=element('div','style-group-body'),options=element('div','style-options'),preview=element('div','style-preview');
+    preview.id='style-preview-'+key;
+    const group={key,options,preview,hoverCard:null,previewKey:''};
+    sections.set(key,group);
+    if(key==='case' || key==='colour'){
+      const cases=key==='case',grid=element('div','style-grid');
       if(!cases)options.append(prefSelect('mode'));
       for(const {value,label} of definition(cases?'caseId':'palette').options){
         grid.append(card(label,cases?'caseId':'palette',value,cases?imageFor(value,true):palettePair(value)));
       }
       options.append(grid);
       if(!cases)options.append(customEditor());
-    }else if(group==='presets')presetControls();
+    }else if(key==='presets')presetControls(options);
     else{
       const controls=element('div','style-display');
       for(const name of ['uiFont','readingFont','uiTextSize','abstractSize','arrayScale','inspectionScale','motion'])
         controls.append(prefSelect(name));
       options.append(controls);
     }
-    sync();
+    body.append(options,preview);section.append(heading,body);content.append(section);
+    options.addEventListener('click',event=>{
+      const target=event.target.closest('button');
+      if(!target)return;
+      if(target.dataset.caseId)appearance.setPreference('caseId',target.dataset.caseId);
+      if(target.dataset.palette)appearance.setPreference('palette',target.dataset.palette);
+      if(target.dataset.presetId)appearance.applyPreset(target.dataset.presetId);
+      if(target.dataset.deletePreset){
+        group.hoverCard=null;appearance.deletePreset(target.dataset.deletePreset);$('style-preset-name').focus();
+      }
+    });
+    options.addEventListener('pointerover',event=>{
+      const tile=event.target.closest('.style-card');
+      if(tile!==group.hoverCard){group.hoverCard=tile;renderPreview(group);}
+    });
+    options.addEventListener('pointerleave',()=>{group.hoverCard=null;renderPreview(group);});
+    options.addEventListener('focusin',event=>{
+      group.hoverCard=null;
+      if(key==='display' && event.target.tagName==='SELECT')displayField=event.target.id.slice(6);
+      renderPreview(group);
+    });
+    options.addEventListener('focusout',()=>queueMicrotask(()=>{if(!page.hidden)renderPreview(group);}));
   }
   function matches(preset){
     if(preference('caseId')!==preset.caseId || preference('palette')!==preset.palette ||
@@ -162,89 +191,71 @@
     const custom=preference('custom');
     return !preset.custom || modes.every(mode=>Object.keys(colorNames).every(key=>custom[mode][key]===preset.custom[mode][key]));
   }
-  function renderPreview(){
-    const tile=hoverCard || document.activeElement?.closest('#style-options .style-card');
-    const presets=group==='presets'?[...appearance.userPresets,...appearance.builtinPresets]:[];
+  function renderPreview(group){
+    const {key:section,options,preview,hoverCard}=group;
+    const focused=document.activeElement?.closest('.style-card');
+    const tile=options.contains(hoverCard)?hoverCard:options.contains(focused)?focused:null;
+    const presets=section==='presets'?[...appearance.userPresets,...appearance.builtinPresets]:[];
     const preset=presets.find(item=>item.id===tile?.dataset.presetId) || presets.find(matches);
     const caseId=tile?.dataset.caseId || preset?.caseId || preference('caseId');
     const palette=tile?.dataset.palette || preset?.palette || preference('palette');
     const mode=appearance.resolveMode(preset?.mode || preference('mode'));
     const custom=preset?.custom || preference('custom');
-    const scalePreview=group==='display' && ['arrayScale','inspectionScale'].includes(displayField);
-    const key=JSON.stringify([group,caseId,palette,mode,custom,preset?.id,displayField,scalePreview && preference(displayField)]);
-    if(previewKey===key)return;
-    previewKey=key;preview.replaceChildren();
-    if(group==='colour'){
-      preview.append(palettePair(palette,custom,true),element('h2','style-preview-name',labelOf('palette',palette)));
+    const scalePreview=section==='display' && ['arrayScale','inspectionScale'].includes(displayField);
+    const key=JSON.stringify([section,caseId,palette,mode,custom,preset?.id,displayField,scalePreview && preference(displayField)]);
+    if(group.previewKey===key)return;
+    group.previewKey=key;preview.replaceChildren();
+    if(section==='colour'){
+      preview.append(palettePair(palette,custom,true),element('h3','style-preview-name',labelOf('palette',palette)));
     }else if(scalePreview){
       const shelf=displayField==='arrayScale',sample=casePreview(caseId,shelf?'style-scale-shelf':'style-scale-inspection',shelf?5:1);
       sample.style.setProperty('--sample-scale',preference(displayField)/100);
-      preview.append(sample,element('h2','style-preview-name',definition(displayField).label+' · '+preference(displayField)+'%'));
-    }else if(group==='display'){
+      preview.append(sample,element('h3','style-preview-name',definition(displayField).label+' · '+preference(displayField)+'%'));
+    }else if(section==='display'){
       const sample=element('div','style-type-sample');
       sample.append(element('strong','','Journal'),element('span','','Abstract'),element('p','','Reading typography · 阅读字体'));
       preview.append(sample);
     }else{
       const stage=casePreview(caseId,'style-hero');
-      if(group==='presets')presetSurface(stage,{palette,custom},mode);
-      preview.append(stage,element('h2','style-preview-name',preset?.name || labelOf('caseId',caseId)));
-      if(group==='presets')preview.append(element('p','style-preset-summary',[
+      if(section==='presets')presetSurface(stage,{palette,custom},mode);
+      preview.append(stage,element('h3','style-preview-name',preset?.name || labelOf('caseId',caseId)));
+      if(section==='presets')preview.append(element('p','style-preset-summary',[
         labelOf('palette',palette),labelOf('caseId',caseId),labelOf('mode',preset?.mode || preference('mode')),
       ].join(' · ')));
     }
   }
   function sync(){
     if(page.hidden)return;
-    if(group==='presets')renderUserPresets();
-    for(const select of options.querySelectorAll('select'))select.value=String(preference(select.id.slice(6)));
+    renderUserPresets();
+    for(const select of content.querySelectorAll('select'))select.value=String(preference(select.id.slice(6)));
     const custom=preference('custom');
-    if(group==='colour'){
-      $('style-custom').hidden=preference('palette')!=='custom';
-      for(const input of options.querySelectorAll('input[type=color]')){
-        const value=custom[input.dataset.customMode][input.dataset.customKey];
-        input.value=value;input.nextElementSibling.textContent=value;
-      }
+    $('style-custom').hidden=preference('palette')!=='custom';
+    for(const input of $('style-custom').querySelectorAll('input[type=color]')){
+      const value=custom[input.dataset.customMode][input.dataset.customKey];
+      input.value=value;input.nextElementSibling.textContent=value;
     }
-    const presets=group==='presets'?new Map([...appearance.builtinPresets,...appearance.userPresets].map(p=>[p.id,p])):null;
-    for(const tile of options.querySelectorAll('.style-card')){
+    const presets=new Map([...appearance.builtinPresets,...appearance.userPresets].map(p=>[p.id,p]));
+    for(const tile of content.querySelectorAll('.style-card')){
       const {palette,caseId,presetId}=tile.dataset;
-      const preset=presets?.get(presetId);
+      const preset=presets.get(presetId);
       const active=preset?matches(preset):palette?palette===preference('palette'):caseId===preference('caseId');
       tile.setAttribute('aria-pressed',String(active));
       if(palette==='custom')tile.firstElementChild.replaceChildren(palettePair(palette,custom));
       if(preset)presetSurface(tile.firstElementChild,preset,appearance.resolveMode(preset.mode || preference('mode')));
     }
     $('style-status').textContent=[appearance.storageError,appearance.current.hasActiveOverrides?'Inspector overrides active':''].filter(Boolean).join(' · ');
-    renderPreview();
+    for(const group of sections.values())renderPreview(group);
   }
-  page.querySelector('.style-groups').addEventListener('click',event=>{
-    const tab=event.target.closest('[data-style-group]');
-    if(tab && tab.dataset.styleGroup!==group){group=tab.dataset.styleGroup;renderGroup();}
-  });
-  options.addEventListener('click',event=>{
-    const target=event.target.closest('button');
-    if(!target)return;
-    if(target.dataset.caseId)appearance.setPreference('caseId',target.dataset.caseId);
-    if(target.dataset.palette)appearance.setPreference('palette',target.dataset.palette);
-    if(target.dataset.presetId)appearance.applyPreset(target.dataset.presetId);
-    if(target.dataset.deletePreset){
-      hoverCard=null;appearance.deletePreset(target.dataset.deletePreset);$('style-preset-name').focus();
-    }
-  });
-  options.addEventListener('pointerover',event=>{
-    const tile=event.target.closest('.style-card');
-    if(tile!==hoverCard){hoverCard=tile;renderPreview();}
-  });
-  options.addEventListener('pointerleave',()=>{hoverCard=null;renderPreview();});
-  options.addEventListener('focusin',event=>{
-    hoverCard=null;
-    if(group==='display' && event.target.tagName==='SELECT')displayField=event.target.id.slice(6);
-    renderPreview();
-  });
-  options.addEventListener('focusout',()=>queueMicrotask(()=>{if(!page.hidden)renderPreview();}));
   appearance.subscribe(sync);
+  window.allfoldLayout.create({root:page});
   window.workspaceNavigation.register('style',{
-    enter(){if(options.childElementCount)sync();else renderGroup();},
-    leave(){hoverCard=null;},
+    enter(){
+      if(!sections.size){
+        for(const [key,title] of [['case','ARRAY CASE'],['colour','COLOUR SCHEME'],['display','DISPLAY'],['presets','PRESETS']])
+          mountSection(key,title);
+      }
+      sync();
+    },
+    leave(){for(const group of sections.values())group.hoverCard=null;},
   });
 })();

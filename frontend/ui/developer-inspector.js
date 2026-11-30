@@ -32,7 +32,8 @@
       if(parameter.type==='enum'){
         for(const {value,label} of parameter.options)field.append(new Option(label,String(value)));
         field.addEventListener('change',()=>{
-          if(canEditField(field,details))visual.update({[parameter.id]:parameter.options[field.selectedIndex].value});
+          if(canEditField(field,details))visual.update({[parameter.id]:parameter.options[field.selectedIndex]?.value});
+          syncValues(key);
         });
       }
       if(parameter.type==='number' || parameter.type==='color'){
@@ -102,7 +103,8 @@
   measurementPanel.id='developer-inspector-measurements';
   measurementHeading.textContent='Measurements';measurementPanel.append(measurementHeading);
   measurementRows({viewport:'Viewport',devicePixelRatio:'DPR',visualViewportScale:'Visual viewport scale',content:'Content'});
-  measurementRows({railWidth:'Rail effective',flyoutWidth:'Flyout',sidebarEffectiveWidth:'Sidebar effective',sidebarMode:'Sidebar mode'},'workbench');
+  measurementRows({leftRailWidth:'Left rail',rightRailWidth:'Right rail',leftSidebarWidth:'Left Sidebar',
+    rightSidebarWidth:'Right Sidebar',sidebarMode:'Sidebar mode'},'workbench');
   measurementRows({stage:'Stage',canvas:'Canvas (CSS size)'},'array');
   componentPicker.id='developer-inspector-component';componentPicker.append(new Option('None',''));
   measurementRow('Component',componentPicker);
@@ -118,9 +120,9 @@
     visual.finish([id],owner);
     syncValues(key);
   }
-  const inArray=()=>['selected','journal'].includes(arrayDebug.view);
-  const canUse=()=>visual.enabled && shown && !body.hidden && !layout.overlayActive();
-  const canApply=()=>canUse() && !inspectionReplay.status().active && (!inArray() || arrayDebug.editable);
+  const inArray=()=>!layout.browserVisible() && ['selected','journal'].includes(arrayDebug.view);
+  const canUse=()=>visual.enabled && shown && !body.hidden && !layout.modalActive();
+  const canApply=()=>canUse() && !inspectionReplay.status().active;
   const canSaveOrExport=()=>canUse() && !inspectionReplay.status().active;
   function canEditField(field,details){
     return canApply() && !field.disabled && !field.closest('.inspector-field').hidden && details.open && !details.hidden && importPreview.hidden;
@@ -136,7 +138,7 @@
           row.hidden=parameter.palette!==palette || parameter.mode!==resolvedMode;
           if(row.hidden)continue;
         }
-        const value=String(appearance.parameterValue(parameter));
+        const value=String(key==='workbench'?values[parameter.name]:appearance.parameterValue(parameter));
         if(field!==typing && field.value!==value)field.value=value;
         continue;
       }
@@ -152,7 +154,7 @@
   }
   const measurementElements=()=>{
     const host=layout.measurementElements();
-    return inArray()?{...host,...arrayDebug.measurementElements(),root:host?.root}:host;
+    return inArray()?{...host,...arrayDebug.measurementElements()}:host;
   };
   const viewport=()=>({viewportWidth:window.innerWidth,viewportHeight:window.innerHeight,
     devicePixelRatio:window.devicePixelRatio,visualViewportScale:window.visualViewport?.scale});
@@ -178,7 +180,7 @@
     observed=next;
   }
   function syncMeasurementsActivity(){
-    const context=inArray()?arrayDebug.view:window.workspaceNavigation.current();
+    const context=inArray()?arrayDebug.view:layout.measurementElements()?.root;
     if(context!==measurementContext){
       measurementContext=context;selectedComponent='';highlight.hidden=true;
       observeMeasurements(new Set());
@@ -215,33 +217,35 @@
     if(array){
       Object.assign(values,{stage:size(read(elements.stage)),canvas:size(read(elements.canvas))});
     }
-    if(elements.root){
-      const rail=read(elements.rail)??read(elements.toolRail),flyout=read(elements.flyout);
-      const sidebar=read(elements.sidebar),geometry=layout.geometry();
-      Object.assign(values,{railWidth:rail && px(rail.width),sidebarEffectiveWidth:sidebar?px(sidebar.width):'Closed',
-        sidebarMode:geometry?.sidebarMode});
-      if(elements.flyout)values.flyoutWidth=flyout?`${px(flyout.width)} shown`:
-        geometry?`Closed · ${px(geometry.flyoutEffectiveWidth)} available`:'Closed';
+    for(const side of ['left','right']){
+      const rail=read(elements[side+'Rail']),sidebar=elements[side+'Sidebar'];
+      if(rail)values[side+'RailWidth']=px(rail.width);
+      if(sidebar){
+        const box=read(sidebar);
+        values[side+'SidebarWidth']=box?px(box.width):'Closed';
+        values.sidebarMode=elements.root.dataset.sidebarMode;
+      }
     }
     componentPicker.parentElement.hidden=!editingLayout;
     if(editingLayout)Object.assign(values,syncComponentMeasurement(elements,read));
     for(const [name,{output,context}] of measurements){
-      output.parentElement.hidden=context==='component'?!editingLayout:context!=='' && context==='array' && !array;
+      output.parentElement.hidden=context==='component'?!editingLayout:
+        (context==='array' && !array) || (context==='workbench' && values[name]===undefined);
       const value=String(values[name]??'Unavailable');
       if(output.value!==value)output.value=value;
     }
     observeMeasurements(nodes);
   }
   function syncComponentMeasurement(elements,read){
-    const {root,stage,content,rail,toolRail,flyout,sidebar,widgets}=elements;
-    const components=[['rail','Navigation Rail',rail],['toolRail','Tool Rail',toolRail],['flyout','Flyout when open',flyout],['sidebar','Sidebar',sidebar],['stage','Stage',stage],
-      ['content','Content',content],['canvas','Canvas',elements.canvas]];
+    const {root,stage,content,leftRail,rightRail,leftSidebar,rightSidebar,widgets}=elements;
+    const components=[['leftRail','Left rail',leftRail],['rightRail','Right rail',rightRail],
+      ['leftSidebar','Left Sidebar',leftSidebar],['rightSidebar','Right Sidebar',rightSidebar],
+      ['stage','Stage',stage],['content','Content',content],['canvas','Canvas',elements.canvas]];
     for(const {name,label} of visual.groups.arrayPositions.parameters){
       const widget=widgets?.[name];
       if(widget)components.push([name,label,widget]);
     }
-    // Select the Flyout before opening it, so its normal focus dismissal stays intact.
-    const choices=components.filter(([id, ,node])=>id==='flyout'?node:read(node));
+    const choices=components.filter(([, ,node])=>read(node));
     const options=choices.map(([id])=>id).join('|');
     if(options!==componentOptions){
       componentOptions=options;
@@ -254,36 +258,35 @@
     const box=read(node);
     highlight.hidden=!box;
     if(!box)return {};
-    const container=read(widgets?.[choice]?content:choice==='stage'?null:root);
-    const scrollNode=choice==='sidebar'?sidebar.querySelector('.sidebar-scroll:not([hidden])'):
-      choice==='flyout'?flyout.querySelector('[data-flyout-list]'):null;
+    const container=read(widgets?.[choice]?elements.widgetContainer:choice==='stage'?null:root);
+    const scrollNode=node.querySelector('.sidebar-scroll,[data-sidebar-list]');
     const scroll=read(scrollNode)?scrollNode:node;
-    if(choice==='sidebar')read(scroll.firstElementChild);
+    if(scroll!==node)read(scroll.firstElementChild);
     Object.assign(highlight.style,{left:`${box.x}px`,top:`${box.y}px`,width:`${box.width}px`,height:`${box.height}px`});
     return {componentBounds:`x ${rounded(box.x)} · y ${rounded(box.y)} · w ${rounded(box.width)} · h ${rounded(box.height)}`,
       componentOverflow:measureOverflow(scroll,box,container)};
   }
   function syncPresentation(){
     const enabled=visual.enabled;
-    const blocked=layout.overlayActive();
+    const blocked=layout.modalActive();
     const arrayView=arrayDebug.view;
     const array=inArray();
-    const view=window.workspaceNavigation.current();
+    const view=layout.browserVisible()?'browser':window.workspaceNavigation.current();
     const context=array?(arrayView==='journal'?'ARRAY · Journal':'ARRAY · Browse'):
-      ({workspace:'LIST',login:'Login',run:'Discover',library:'Library',style:'Style',settings:'Settings'})[view];
+      ({workspace:'LIST',workflows:'Workflows',library:'Library',style:'Style',settings:'Settings',browser:'Browser'})[view];
     const next=[enabled,blocked,shown,view,arrayView,arrayDebug.editable,editingLayout].join('|');
     const changed=next!==presentation;
     presentation=next;
     document.documentElement.classList.toggle('developer-mode',enabled);
     launcher.hidden=!enabled;launcher.disabled=blocked;
-    panel.hidden=!enabled || blocked || !shown;
+    const hide=!enabled || blocked || !shown;
+    if(panel.hidden!==hide)panel.hidden=hide;
     if(panel.hidden && drag){
       if(titlebar.hasPointerCapture(drag.id))titlebar.releasePointerCapture(drag.id);
       drag=null;
     }
     launcher.setAttribute('aria-expanded',String(!panel.hidden));
     $('context').textContent=context;
-    groups.get('workbench').details.hidden=array;
     for(const key of ['array','arrayPositions'])groups.get(key).details.hidden=!array;
     preview.setAttribute('aria-pressed',String(!editingLayout));edit.setAttribute('aria-pressed',String(editingLayout));
     if(changed){
@@ -294,7 +297,7 @@
     syncMeasurementsActivity();
   }
   function syncReplayControls(){
-    const visible=canUse() && arrayDebug.view==='journal' && !importRequest;
+    const visible=canUse() && inArray() && arrayDebug.view==='journal' && !importRequest;
     inspectionReplay.setInspectorAvailable(visible);
     const {active,available,reason}=inspectionReplay.status();
     const focus=document.activeElement;
@@ -305,8 +308,8 @@
     if(replayStatus.textContent!==message)replayStatus.textContent=message;
     if(visible && active && focus===replay)stopReplay.focus({preventScroll:true});
     if(visible && !active && focus===stopReplay)(available?replay:preview).focus({preventScroll:true});
-    for(const field of groups.get('array').fields.values())if(field.tagName==='INPUT')field.disabled=!arrayDebug.editable || active;
-    arrayDebug.setEditing(visual.enabled && !layout.overlayActive() && editingLayout && !active);
+    for(const field of groups.get('array').fields.values())if(field.tagName==='INPUT')field.disabled=!inArray() || !arrayDebug.editable || active;
+    arrayDebug.setEditing(canUse() && inArray() && editingLayout && arrayDebug.editable && !active);
   }
   function syncStatus(){
     if(importRequest && importRequest.revision!==visual.revision)
@@ -314,7 +317,10 @@
     syncReplayControls();
     const {dirty,error,canUndo,canRedo}=visual.status();
     const blocked=!canApply();
-    for(const [id,button] of inheritButtons)button.disabled=blocked || !visual.hasOverride(id);
+    for(const [id,button] of inheritButtons){
+      const arrayParameter=id.startsWith('array.');
+      button.disabled=blocked || (arrayParameter && !arrayDebug.editable) || !visual.hasOverride(id);
+    }
     for(const key of ['appearance','appearanceColors'])
       for(const field of groups.get(key).fields.values())field.disabled=blocked;
     undo.disabled=blocked || !canUndo;redo.disabled=blocked || !canRedo;

@@ -35,33 +35,33 @@
 #paper-abstract,
 #load-status,
 #list-view #list-empty{font-family:var(--font-reading)}
-#configuration-workspace :where(.s-browser-title h2,.s-journals-head>h2,.s-run-head>h2,.s-context h2,.s-reset h2,
+:is(#configuration-workspace,#workflows-page) :where(.s-journals-head>h2,.s-reset h2,
   .s-journal-card h3,.s-lookup-candidate strong,
   .s-help,.s-field-error,.s-message,.s-empty,.s-cover-status,.s-diagnostic p,
   .s-diagnostic-summary,.s-preview-summary,#s-dialog-title,#s-dialog-body p,
   #s-dialog-body li,
-  .s-run-operation strong,.s-run-operation p,.s-run-record p,
+  .s-run-operation p,.s-run-record p,
   .s-run-impact li,.s-run-journals>li>strong,.s-run-journals>li>span){font-family:var(--font-reading)}
-#configuration-workspace #s-journal-publication dd{font-family:var(--font-reading)}
+:is(#configuration-workspace,#workflows-page) #s-journal-publication dd{font-family:var(--font-reading)}
 :is(#run-view,#run-inline) :is(#run-title,#run-stage,#run-description),
 #app-notice-summary,#app-notice-messages p{font-family:var(--font-reading)}
 /* Interface controls and technical values keep independent font roles. */
 #paper-detail :is(button,input,select,textarea),
-#configuration-workspace :is(button,input,select,textarea,.s-setting-label),
+:is(#configuration-workspace,#workflows-page) :is(button,input,select,textarea,.s-setting-label),
 #app-notice :is(button,summary){font-family:var(--font-ui)}
 :is(code,pre,kbd),#paper-doi,#paper-date,.paper-uuid,.file-path,
 #paper-detail :is(code,pre,kbd),
-#configuration-workspace :is(code,pre,kbd,.s-card-meta,.s-run-metrics,.s-run-timing),
-#configuration-workspace .s-run-journals>li>details>ul>li>span,
+:is(#configuration-workspace,#workflows-page) :is(code,pre,kbd,.s-card-meta,.s-run-metrics,.s-run-timing),
+:is(#configuration-workspace,#workflows-page) .s-run-journals>li>details>ul>li>span,
 #app-notice :is(code,pre,kbd){font-family:var(--font-mono)}
 
-#configuration-workspace :is(.s-eyebrow,.s-context-title,.s-context dt,.s-directory-heading),
-#configuration-workspace .s-run-metrics dt,
+:is(#configuration-workspace,#workflows-page) :is(.s-eyebrow,.s-context-title),
+:is(#configuration-workspace,#workflows-page) .s-run-metrics dt,
 :is(#run-view,#run-inline) .run-time{font-family:var(--font-ui)}
 .view-nav small,.nav-inverse small,
 #list-count,#run-elapsed,
-#configuration-workspace :is(#s-preview-file,#s-group-count,#s-service-count),
-#configuration-workspace .s-run-metrics dd{font-family:var(--font-mono)}
+:is(#configuration-workspace,#workflows-page) :is(#s-preview-file,#s-group-count,#s-service-count),
+:is(#configuration-workspace,#workflows-page) .s-run-metrics dd{font-family:var(--font-mono)}
 
 /* Display lettering; preserve the existing metrics and decoration. */
 .identity strong{font-family:var(--font-display)}

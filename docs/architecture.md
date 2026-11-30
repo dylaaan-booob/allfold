@@ -216,7 +216,7 @@ Journal or cover assets.
 
 The main Window contains Chrome, a flexible Workbench Content region and Status.
 Its business workspaces are Workspace, Workflows, Library, Style and Settings.
-Workflows keeps Login and Discover under one navigation entry.
+Workflows keeps Login and Discover in one scrollable view. Each is a focus destination for commands and error recovery.
 Browser, Search and History are shared header tools. Quick Open reads the current
 local Paper, Journal, saved Service and native tab projections, dispatching each
 selection to its owning controller. A `>` prefix searches the command registry.
@@ -224,11 +224,13 @@ Browser fills Workbench Content while the business surface retains its state.
 The address toolbar and left navigation rail occupy trusted DOM space outside
 the native webpage rectangle.
 
-LIST, Workflows, Library and Settings share a presentation-only Navigation Rail,
-overlay Index/Directory flyout, Content and Functional Sidebar/Tool Rail. Their
-mounted hosts retain expansion and compute docked/overlay geometry from actual
-container bounds; targets and measured widths stay separate. Controllers own their own selection. Library shares one configuration draft across ARRAY, GRID and Details. Workspace owns the mounted Reader and Paper operations. See [workspace layout](workspace-layout.md)
-for size constraints, preference behavior and acceptance boundaries.
+Workspace, Library, Browser and Settings share a presentation controller for their
+mounted rails, Sidebars and Content. Hosts retain per-side expansion and content
+with one resolved Docked or Overlay mode. Workflows and Style mount Content
+without Sidebars. Width targets and rendered bounds stay separate. Library
+shares one configuration draft across ARRAY, GRID and Details. Workspace owns
+the mounted Reader and Paper operations. See [workspace layout](workspace-layout.md)
+for ownership, preference and acceptance details.
 
 The renderer initializes appearance before the business and visual consumers. The top-level Style page writes the appearance module’s ordinary preferences. That module owns eight built-in palettes, the two CUSTOM source branches, four font roles, type sizes, case selection and independent shelf and Inspection scales. Named presets capture the ordinary palette, mode and case, with both sets of source colours for CUSTOM. Developer selections take precedence in Developer Mode. System mode resolves against the current OS and the matching palette branch supplies the colors. CSS and Canvas consume the same result. A font or abstract size change reflows the mounted Reader.
 
@@ -241,12 +243,12 @@ Workbench owns mounted host geometry. The Inspector reads actual layout and obse
 component bounds while retaining its own position and visibility. ARRAY replay uses
 the same drawing phases with a temporary visual playhead. The playhead uses the current Journal and only affects the Library scene.
 
-BrowserRuntime owns physical pages, task associations and their shared Session. Browser Presentation owns attaching, showing, hiding, sizing and explicitly focusing a selected WebContentsView on the main window. The trusted renderer reports its measured webpage body in CSS pixels through a restricted, sequenced IPC. Main converts with the host's actual Zoom Factor to Electron logical pixels, independently of display DPR, and validates sender, main frame, command, Page ID and rectangle against the host content bounds. Hiding Browser or suspending it for a trusted dialog does not destroy pages or cancel operations. Fullscreen task surfaces can be suspended for explicit Browser interaction and resumed without restarting their player or changing task state.
+BrowserRuntime owns physical pages, task associations and their shared Session. Browser Presentation owns attaching, showing, hiding, sizing and explicitly focusing a selected WebContentsView on the main window. The trusted renderer reports its measured webpage body in CSS pixels through a restricted, sequenced IPC. Main converts with the host's actual Zoom Factor to Electron logical pixels, independently of display DPR, and validates sender, main frame, command, Page ID and rectangle against the host content bounds. Docked Tabs change the measured webpage rectangle. Covering Overlays, the Inspector, popovers and modal dialogs suspend display while the Page and its operations keep their owners. Fullscreen task surfaces can be suspended for explicit Browser interaction and resumed without restarting their player or changing task state.
 
-One Tabs flyout groups Page IDs under CARSI, a scoped saved Service, or Other.
+One Tabs Sidebar groups Page IDs under CARSI, a scoped saved Service, or Other.
 A Service group is keyed by scope ID and saved Service ID; saved names supply
 labels. Unassigned and shared pages use explicit roles and recorded provenance.
-The directory uses the shared layout controller for flyout size, focus and scroll.
+The directory uses the shared layout controller for width, activation and keyboard navigation.
 Grouping grants no task, document or authentication authority.
 
 Fullscreen task presentation is a local UI preference. Paper links such as `/?paper=<uuid>` enter Workspace and reveal the Paper in its current state, adjusting the source filter when it hides the target. An absent or invisible Paper produces a missing-target message. Login and Discover keep their existing coordinators. Discover captures its display preference at start. Login retains their progress and controls in Workflows independently of Browser visibility.

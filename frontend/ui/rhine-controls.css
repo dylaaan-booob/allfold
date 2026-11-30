@@ -22,16 +22,9 @@
 #settings-shell .s-dirty{font-size:0.5625rem}
 #settings-shell .s-button{height:28px;min-height:28px;padding:0 12px}
 /* header.js::drawRight search, with semantic input and original magnifier. */
-.s-header-search input::placeholder{font:500 0.59375rem/1.5rem var(--font-ui);letter-spacing:.14em;color:var(--text-muted)}
-.s-header-search svg{position:absolute;right:0;top:0;width:20px;height:24px;fill:none;stroke:currentColor;stroke-width:1;pointer-events:none}
-.s-header-search input::-webkit-search-cancel-button{margin-right:0}
 /* grid.js::drawArchiveBar / segToggle: source 22dp plates and 12dp title gap.
    Journals readable sizing follows below; Search uses the global header. */
-.s-browser-title{min-height:28px;align-items:flex-start;gap:16px}
-#configuration-workspace .s-editor-grid .s-browser-title h2{padding-top:0}
-.s-editor-grid>.s-browser>.s-browser-head{min-height:28px;align-content:start}
 /* manager.js::drawManager, TOP 52 / ROW 26; rail length uses real counts. */
-.s-directory-heading{display:flex;align-items:center;justify-content:space-between;font:600 0.5625rem/0.875rem var(--font-ui);letter-spacing:.16em;color:var(--text-muted);padding:0 24px 14px}
 .s-directory-list,#list-index{padding:0;scrollbar-width:thin}
 .list-manager-row{--index-rail:6px;position:relative;display:grid;grid-template-columns:24px minmax(0,1fr) auto;gap:2px;width:100%;height:26px;min-height:26px;padding:0 18px 0 50px;align-items:center;text-align:left;line-height:1.625rem;color:var(--fg)}
 .list-manager-row::before{content:'';position:absolute;left:var(--index-rail-start);top:12px;width:var(--index-rail);height:2px;background:var(--text-muted)}
@@ -44,17 +37,13 @@
 .list-manager-row[aria-current=true] .rhine-index-name{font-weight:600}
 .list-manager-row[aria-current=true]::before{background:var(--bg)}
 .list-manager-row[aria-current=true]::after{content:'';position:absolute;left:calc(var(--index-rail-start) + var(--index-rail));top:10px;width:6px;height:6px;background:var(--accent)}
-.s-directory-tools{display:grid;gap:10px;margin-top:12px;padding:15px 24px 0}
-#configuration-workspace .s-directory-tools .s-button{min-height:22px;height:22px;font:500 0.5625rem/1.375rem var(--font-ui);padding:0 10px;letter-spacing:0;text-align:left}
-#configuration-workspace .s-directory-tools>.s-button{font-size:0.53125rem;font-weight:600;letter-spacing:.14em}
-.s-directory-tools .s-actions{gap:12px}
 /* style.js::drawIntroButton compact action, archive.js 40px main actions.
    Browser controls keep business labels; music-only play glyphs are omitted. */
-:is(#configuration-workspace,#settings-shell,#list-view) .s-button{height:22px;min-height:22px;padding:0 10px;border:var(--rule-thin) solid var(--fg);background:var(--bg);font:500 0.5625rem/1.25rem var(--font-ui);letter-spacing:.14em;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+:is(#configuration-workspace,#workflows-page,#settings-shell,#list-view) .s-button{height:22px;min-height:22px;padding:0 10px;border:var(--rule-thin) solid var(--fg);background:var(--bg);font:500 0.5625rem/1.25rem var(--font-ui);letter-spacing:.14em;max-width:100%;white-space:normal;overflow-wrap:anywhere}
 /* Directory icon controls retain their original unframed geometry. */
 #configuration-workspace .s-directory-order .s-button{border:0;background:transparent}
-:is(#configuration-workspace,#settings-shell) :is(.s-primary,[data-run-start]){background:var(--fg);color:var(--bg)}
-:is(#configuration-workspace,#settings-shell) :is(.s-primary,[data-run-start]):hover:not(:disabled){background:var(--accent);color:var(--on-accent)}
+:is(#configuration-workspace,#workflows-page,#settings-shell) :is(.s-primary,[data-run-start]){background:var(--fg);color:var(--bg)}
+:is(#configuration-workspace,#workflows-page,#settings-shell) :is(.s-primary,[data-run-start]):hover:not(:disabled){background:var(--accent);color:var(--on-accent)}
 .left-review-actions>button{height:auto;min-height:40px;border:var(--rule-thin) solid var(--fg);background:var(--bg);padding:0 14px;font:600 var(--text-caption)/2.375rem var(--font-ui);letter-spacing:.1em;text-align:left;max-width:100%;white-space:normal;overflow-wrap:anywhere}
 /* style.js::cardFrame selection, 4px outer frame and 6px registration marks. */
 .s-journal-card:hover{border-color:var(--accent)}
@@ -67,29 +56,4 @@
 .s-context-title::after{content:none}
 .date-precision{font:500 0.59375rem/1.125rem var(--font-ui);letter-spacing:.1em;border:var(--rule-thin) solid var(--line-faint);padding:0 8px}
 .profile-heading{font-size:0.5625rem;font-weight:600;letter-spacing:.14em}
-@media(max-width:1250px){
-  .masthead{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"identity actions" "browse browse";gap:12px 24px;padding:13px 0}
-  .header-browse{justify-content:flex-start}
-}
-@media(max-width:700px){
-  .masthead{column-gap:12px}
-  .identity{gap:10px}
-  .identity-mark{width:44px;height:34px}
-  .view-nav-scroll{flex:1 1 100%}
-  .view-nav{gap:3px}
-  .view-nav>button,.nav-inverse>span{padding-inline:6px;letter-spacing:.035em}
-  .view-nav small{display:none}
-  #settings-shell .s-dirty{font-size:0.5625rem;flex-basis:auto}
-  .s-browser-title{flex-wrap:wrap}
-}
-@media(max-width:600px){
-  .s-directory-heading{padding:0 14px 10px}
-  .s-directory-tools{padding:10px 14px 0;margin-top:8px}
-  .s-directory-list{display:flex;gap:4px;overflow-x:auto;overflow-y:hidden;flex:none}
-  .s-directory-row{flex:0 0 228px;width:228px}
-  .s-browser{min-height:350px}
-}
 html[data-reduced-motion=true] :is(#view-nav-plate,.nav-inverse){transition:none}
-.header-browse>#s-save{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;height:28px;min-height:28px;padding:0 12px;border:var(--rule-thin) solid var(--fg);background:var(--fg);color:var(--bg);font:500 var(--text-caption)/1 var(--font-ui);letter-spacing:.14em;white-space:nowrap}
-.header-browse>#s-save:hover:not(:disabled){background:var(--accent);color:var(--on-accent)}
-body:not([data-settings-open]) .header-browse>#s-save{display:none}

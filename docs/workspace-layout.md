@@ -1,44 +1,40 @@
 # Workspace layout
 
-Workspace, Workflows, Library and Settings use the same presentation controller and CSS skeleton:
+Window Chrome and Status reserve space outside Workbench Content. A mounted host lays out the components that exist in that view.
 
-```text
-Navigation Rail | Content | Functional Sidebar | Tool Rail
-                 ↑ Directory / Index flyout overlays Content
-```
-
-Window Chrome and Status reserve space outside Workbench Content. Browser fills that container with a left navigation rail, grouped Tabs flyout and a native webpage beneath the address bar. Returning to the business workspace hides the native View while retaining the Page and Session.
+| Workspace | Left rail and Sidebar | Content | Right Sidebar and rail |
+| --- | --- | --- | --- |
+| Workspace | Paper states and Index | Paper Reader and actions | Paper Info |
+| Library | Layout controls and Group, Service and Label directory | ARRAY and GRID | Journal Details |
+| Browser | New page and grouped Tabs | Address toolbar and native webpage | — |
+| Settings | Application, Data and Developer navigation | Settings fields | System and Diagnostics |
+| Workflows | — | Login and Discover in one scroll area | — |
+| Style | — | ARRAY CASE, COLOUR SCHEME, DISPLAY and PRESETS | — |
 
 ## Ownership and sizes
 
-`frontend/ui/workspace-layout-model.js` defines target validation and allocation. `workspace-layout.js` owns each mounted host's flyout, expanded view, geometry and resize interaction. Controllers retain selection, task state and drafts. Hosts never mount, move or close a Reader and never render a Journal editor during resize.
+The [layout model](../frontend/ui/workspace-layout-model.js) defines the Workbench targets. The [controller](../frontend/ui/workspace-layout.js) owns expansion, active panel and resize gestures for each mounted host. Business controllers keep the same selections, form instances and Reader throughout layout changes.
 
-| Size | Source / rule |
+| Parameter | Source default and range |
 | --- | --- |
-| `railWidth` | Target 48 px, allowed 36–72 px; two rails allocated first |
-| `flyoutPreferredWidth` | Target 280 px, allowed 220–480 px; effective width limited to the space between rails |
-| `sidebarPreferredWidth` | Target 320 px, allowed 260–560 px |
-| Minimum Content | Workspace 360 px and Library 320 px, including internal padding |
-| Minimum Docked Sidebar | 260 px, including its border and padding |
-| Docked threshold | Two rail widths + workspace Content minimum + Sidebar minimum |
-| Effective Sidebar | Docked: lesser of target and remaining space after Content minimum; Overlay: lesser of target and space between rails |
-| Content width | Space between rails minus the Sidebar only when docked |
+| `railWidth` | 48 px, allowed 36–72 px |
+| `flyoutPreferredWidth` | Left Sidebar, 280 px, allowed 220–480 px |
+| `sidebarPreferredWidth` | Right Sidebar, 320 px, allowed 260–560 px |
+| `sidebarMode` | Docked. The Inspector can set Docked or Overlay globally. |
 
-The host measures its actual root Bounds with ResizeObserver. Its measured sizes are outputs, never preferences. At 48 px rails Workspace docks from 716 px and Library from 676 px. Collapsing a Sidebar returns all space between rails to Content. Overlay leaves Content's width unchanged. Local form/card changes use container sizing; GRID always uses `auto-fill` with a 200 px card minimum constrained to its own container.
-
-The Electron window minimum is 600 × 480 logical pixels. The Chromium fixtures exercise the shared layout and native Browser at this size. Native Browser tests also exercise host zoom at 1.25 with synthetic pages.
+The two modes share expansion and width targets. An expanded Docked Sidebar consumes layout space on its side. Folding it restores that space to Content. An Overlay covers part of Content and leaves its rectangle intact. Only present rails occupy space. Resize and host zoom affect actual geometry while keeping the chosen mode and targets. GRID uses `auto-fill` with a 200 px card minimum constrained to the actual central container. ARRAY measures that container and sizes its Canvas at device pixel ratio. Allfold starts in a 1440 × 920 window.
 
 ## Interaction and preferences
 
-- Hover opens a flyout after 160 ms; leaving its trigger and content closes after 280 ms. Crossing into the content cancels dismissal. Focus and click open it; arrow keys enter and move list focus, Enter applies selection. HTML drag hover also opens a Directory so existing Journal assignment/reordering remains available. Escape closes and restores the trigger without reopening. The host saves each Directory scope and Candidate/Downloaded/Trash Index scroll before hiding or changing preview, then restores it after showing the list.
-- Library previews a `directoryScope` while keeping the active filter. Selecting a category applies it. **Edit** opens the editor for that category. ARRAY and GRID use the same filtered Journal set and Details panel.
-- Tool icons open on click, toggle the current view closed, or switch an open view. Journal selection opens Details. LIST selection updates Info without changing expansion. Each workspace retains its host and expansion while away. Browser presentation retains the mounted business DOM.
-- LIST Reject/Restore, single-Paper Download/Cancel, local open/locate and Trash PDF/metadata actions remain in Content. Workflows contains Login and Discover. Task-page handoff opens the shared Browser while workflow status and controls stay in their original surface.
-- Ordinary pointer/keyboard Sidebar resizing stores the preferred width on completion. Shrinking and host Zoom preserve that preference. Messages and dialogs retain their existing overflow and viewport bounds.
+- The left Sidebar starts open on pages with a directory. Right tools start folded. Activate a trigger to toggle its current panel or switch to another panel on the same side. Directory arrow keys move focus. Enter and Space activate buttons. Each open panel also has a close button.
+- In Overlay, a pointer click outside a panel and its triggers closes that panel and leaves focus with the destination. The Inspector and its launcher keep the current Sidebars available while editing layout. An unhandled Escape closes the focused or most recently opened Overlay and returns focus to its trigger. Modal interfaces and internal controls can consume Escape first.
+- Docked expansion follows its triggers and close button. Selecting a Paper, Journal, category or Browser Page updates business content. An open Info or Details panel shows an empty state when selection is cleared. Journal assignment and reordering use the currently visible directory.
+- Leaving a view hides its host and retains Docked expansion in the Renderer session. Open Overlays can close on departure. Turning Developer Mode off returns to Docked and keeps the session working set.
+- Drag the inside edge of either Sidebar, or focus its separator and use the arrow keys, Home and End. Ordinary edits save the corresponding width independently. Developer gestures change the matching working override. Ending or interrupting the gesture settles the edit.
 
 ## Appearance
 
-**Style** has its own top-level navigation and Quick Open command. Cards preview on hover or keyboard focus and apply on activation. The renderer saves ordinary choices locally.
+**Style** has its own top-level navigation and Quick Open command. Scroll through all four groups. Each group shows its own preview near the controls. Cards preview on hover or keyboard focus and apply on activation. The renderer saves ordinary choices locally.
 
 - **ARRAY CASE** chooses one of 11 cases. WHITE is the default. Style loads Hero previews. ARRAY loads the selected case's shelf images and geometry, then loads its frames for Journal Inspection. Switching the case keeps the Journal selection. A failed stage can be retried in place.
 - **COLOUR SCHEME** offers eight built-in palettes plus CUSTOM. CUSTOM records the background, foreground and accent of both Light and Dark, and derives the other semantic colours from them.
@@ -49,28 +45,26 @@ The Electron window minimum is 600 × 480 logical pixels. The Chromium fixtures 
 
 ## Developer Inspector
 
-Enable **Developer Mode** in Settings and use **Inspector** in the header. The panel floats over the workspace. Drag its title bar, collapse individual groups or the whole panel, or hide it and reopen it from the same button. The panel retains its session position and collapsed groups. Native Browser presentation, fullscreen Run and modal dialogs temporarily hide the panel and the ARRAY handles. Returning restores their previous visibility and leaves the Page or task under its existing owner.
+Enable **Developer Mode** in Settings and use **Inspector** in the header. The panel floats over the workspace. Drag its title bar, collapse individual groups or the whole panel, or hide it and reopen it from the same button. The panel retains its session position and collapsed groups. The Inspector works in Browser and suspends the native View when its visible rectangle covers the webpage. Foreground fullscreen Run and modal dialogs temporarily hide the Inspector. ARRAY handles and Replay follow the active Library context and artwork readiness.
 
-- Workbench layout fields show preferred widths. Ordinary Sidebar resizing in Developer Mode changes the developer override, including during **Preview**.
+- Workbench Layout includes Sidebar mode and both preferred widths. These parameters stay available in ARRAY while artwork loads. Resizing a Sidebar in Developer Mode changes its override, including during **Preview**.
 - ARRAY fields show size targets, timing and positions. **Edit Layout** exposes the existing pointer handles and arrow-key adjustments. Size and position fields show **Auto** for source-driven layout. Positions stay normalized to their containers. ARRAY applies timing changes at a settled transition boundary and applies shelf-capacity changes when an input finishes.
 - Appearance fields share Style’s palette, case, mode, font, size, zoom and motion definitions. The visible color controls edit the resolved palette and mode. For example, `appearance.palette.classic.dark.bg` affects only CLASSIC Dark. Ordinary settings continue saving while a developer override is active. Inherit resumes the current ordinary preference.
 - Save, Revert, Defaults and file exchange cover the full set of defined parameters, including groups outside the current view. Paper Developer Tools retain their independent entry and permissions.
 
-Normal rendering resolves source defaults with the user's appearance and Sidebar preferences. Developer Mode adds the session's sparse working overrides. Closing the panel or turning off Developer Mode keeps those overrides in memory. Only the last successful snapshot initializes the next session. Responsive allocation reads preferred sizes and produces effective widths, Sidebar mode and content width for display.
+Normal rendering resolves source defaults with the user's appearance and Sidebar preferences. Developer Mode adds the session's sparse working overrides. Closing the panel or turning off Developer Mode keeps those overrides in memory. Only the last successful snapshot initializes the next session. Workbench reads preferred sizes and the resolved mode. Measurements report the resulting DOM bounds.
 
 **Undo** and **Redo** act on a single drag, numeric edit, keyboard step or Inspector value action at a time. A drag or numeric edit previews the accepted value as it changes. Ending or interrupting the edit records its final value together with any linked changes. A new value operation after Undo replaces the Redo branch. The bounded history lasts through panel collapse, workspace navigation and Developer Mode changes in the same Renderer session. Reloading starts a fresh history.
 
 **Save** writes the working overrides to the version 2 `allfold.developer-snapshot` local record and keeps history available. **Revert** restores the last successful snapshot. **Defaults** sets explicit source defaults, including ARRAY's automatic dimensions and positions. **Inherit** clears selected overrides and resumes their inherited values. Revert, Defaults, Inherit and confirmed Import can be undone. The unsaved indicator compares the working overrides with the last successful snapshot. Storage failures leave working values and the successful baseline available.
 
-Sidebar preferred width is stored separately in `allfold.workbench-layout`. A fresh working set inherits ordinary preferences and source defaults. Window geometry, Inspector presentation, business data and ordinary appearance choices stay outside the snapshot and its undo history.
+The left and right ordinary width preferences are stored separately from developer overrides in `allfold.workbench-layout`. A fresh working set inherits ordinary preferences and source defaults. Window geometry, Inspector presentation, business data and ordinary appearance choices stay outside the snapshot and its undo history.
 
 ### Measurements and component bounds
 
 Open **Measurements** to read the Renderer viewport and the current Content area in CSS pixels. Device pixel ratio comes from `devicePixelRatio`. The visual viewport scale is `visualViewport.scale` when available. Electron host zoom is a separate value used by Browser Presentation. In ARRAY, Stage is the full ARRAY area, and Content is the shared central Library container. Canvas reports its CSS size and draws at device pixel ratio.
 
-Workbench measurements show displayed rail and Sidebar widths, Sidebar mode, and the Flyout width. A closed Flyout shows the width available to it. ARRAY measurements show the Stage and Canvas alongside the target height in **ARRAY**. The displayed dimensions may be constrained by the window. Resizing the window leaves the preferred widths and Auto settings intact. Closed panels and views without a measurable Content host report their current availability.
-
-In **Edit Layout**, use the component selector to highlight a current rail, panel, Content area, or ARRAY control. Choose **Flyout when open** before opening the Flyout from its rail. The outline follows its normal opening and dismissal. Bounds use CSS pixels relative to the Renderer viewport. Scroll overflow describes content beyond a scroll box, including in containers designed to scroll. ARRAY's normalized position fields remain available for parameter editing through the handles. **Preview** clears the outline. The outline leaves layout and pointer input unchanged. Selecting components and observing measurements leave the working overrides and history intact.
+Workbench measurements show each existing rail and Sidebar. An expanded Sidebar reports its displayed width and a folded Sidebar reports **Closed**. Pages with no Sidebar still report their Content rectangle. In **Edit Layout**, the component selector highlights visible rails, Sidebars, Content or ARRAY controls in the active host. Bounds use viewport-relative CSS pixels. Scroll overflow reports content beyond the scroll box. **Preview** clears the outline. Measuring and highlighting leave overrides, layout and pointer input intact.
 
 ### Replaying a Journal Inspection
 
@@ -97,19 +91,19 @@ Import validates known overrides against the current definitions and checks link
 
 1. Export the working set and explicitly confirm the stable IDs and suggested values to adopt. Use the file as evidence for a reviewed source edit. Treat `changes` as a review list. Compare it with `overrides`, `baseline.defaults` and the current source defaults. Check each confirmed value against current constraints, including linked values. Resolve unknown IDs, invalid values and baseline drift before editing. Record the actual source revision used for adoption. Leave unavailable application version and build metadata as `null`.
 2. Edit only the confirmed parameters at their formal default sources and update the affected checks. Ordinary preferences, measured Effective/Content/Viewport values, Inspector position, replay progress and business data are outside the proposals. With a Sidebar preference of `420` and a source default of `320`, an override of `480` proposes `320 → 480`. An explicit `320` still belongs in `overrides` even though `changes` omits it. Removing it would restore the preference of `420`.
-3. Turn Developer Mode off and verify the normal rendering path at a size where responsive constraints allow the new target to take effect. Use an isolated profile or controlled test preferences to check source defaults because an ordinary Sidebar preference can take precedence. Check existing snapshot restoration separately with Developer Mode on. An old explicit override still wins there. Leave user preferences and snapshots intact and apply an earlier export only through an explicit Import.
+3. Turn Developer Mode off and verify the normal rendering path at a standard desktop size. Use an isolated profile or controlled test preferences to check source defaults because an ordinary Sidebar preference can take precedence. Check existing snapshot restoration separately with Developer Mode on. An old explicit override still wins there. Leave user preferences and snapshots intact and apply an earlier export only through an explicit Import.
 
 ### Connecting an existing parameter
 
-1. Give a tunable parameter a stable ID and a named component owner. Define its consumer domain, display group, type, unit, range and step where applicable. Put its formal default in one owning definition. Workbench descriptors read `defaults` and `limits` from the [layout model](../frontend/ui/workspace-layout-model.js). ARRAY uses descriptor defaults in [visual parameter state](../frontend/ui/visual-debug-state.js). A missing override inherits the normal preference or source default. An explicit override equal to the source default still takes precedence over a user preference in Developer Mode. `null` is an explicit Auto value for dimensions and positions. Current ARRAY dimensions use a positive height in CSS pixels, positions use normalized `{x, y}` coordinates in `[0, 1]`, and timing uses integer milliseconds with Total duration greater than Lift end.
+1. Give a tunable parameter a stable ID and a named component owner. Define its consumer domain, display group, type, unit, range and step where applicable. Put its formal default in one owning definition. Workbench descriptors read `defaults`, `limits` and the Sidebar mode choices from the [layout model](../frontend/ui/workspace-layout-model.js). ARRAY uses descriptor defaults in [visual parameter state](../frontend/ui/visual-debug-state.js). A missing override inherits the normal preference or source default. An explicit override equal to the source default still takes precedence over a user preference in Developer Mode. `null` is an explicit Auto value for dimensions and positions. Current ARRAY dimensions use a positive height in CSS pixels, positions use normalized `{x, y}` coordinates in `[0, 1]`, and timing uses integer milliseconds with Total duration greater than Lift end.
 2. Add the descriptor to the static `groups` in `visual-debug-state.js`. These groups supply `parameters` and the `definitions` lookup. Display grouping and dispatch have separate wiring. **ARRAY positions** uses the `arrayPositions` display group and the `array` consumer domain. If a new domain is needed, add a set in `subscribers` and update `resolve()`, `resolvedValue()`, dispatch in `publish()` and the Inspector's value binding and context handling. The [Inspector](../frontend/ui/developer-inspector.js) provides stepped numeric inputs, option selectors and color inputs. Dimensions and normalized positions are read-only outputs there and use the ARRAY handles for editing. The [renderer entry](../frontend/ui/index.html) loads the layout model and parameter state before consumers, and loads the Inspector after its component adapters.
 3. Read `visualDebug.values(domain)` and subscribe with `visualDebug.subscribe(domain, callback)`. Treat the returned values as read-only. The component applies responsive constraints and updates its own CSS, layout or drawing. Route Inspector edits and direct developer controls through `visualDebug.update()`. Keep snapshots, history and exchange in the shared state. A discrete edit uses the default completion path of `update(patch)`.
 4. For a continuous gesture, capture `owner = visualDebug.begin()`, preview with `visualDebug.update(patch, 'input', owner)` and end with `visualDebug.finish(ids, owner)`. Handle normal completion, cancellation, lost pointer capture and loss of the relevant context. Clear local gesture state, release capture and discard late events when the owner is no longer valid. Developer Mode changes also end pending edits. The shared operation groups linked values into one history entry. A `finish` notification can carry IDs with `changed: false` after earlier previews. Use the completion phase for expensive work that can wait.
-5. Keep the unsubscribe function for subscriptions owned by a component that can unmount. On destruction, unsubscribe, remove listeners, disconnect observers, release pointer capture and cancel component-owned frames or previews. The current Workbench hosts, ARRAY and Inspector stay mounted for the renderer session. Inactive views and hidden panels release the interaction and observation resources they suspend and resume them when available. For example, the Inspector disconnects measurement observers, cancels its queued measurement frame and hides the outline while measurements are inactive. ARRAY handles follow Edit Layout and context availability even when the Inspector panel itself is hidden. Add observation, outlines, direct manipulation or replay where the component needs them.
+5. Keep the unsubscribe function for subscriptions owned by a component that can unmount. On destruction, unsubscribe, remove listeners, disconnect observers, release pointer capture and cancel component-owned frames or previews. The current Workbench hosts, ARRAY and Inspector stay mounted for the renderer session. Inactive views and hidden panels release the interaction and observation resources they suspend and resume them when available. For example, the Inspector disconnects measurement observers, cancels its queued measurement frame and hides the outline while measurements are inactive. ARRAY handles follow Edit Layout, Inspector visibility and the active Library context. Add observation, outlines, direct manipulation or replay where the component needs them.
 
 #### Existing examples
 
-- **Workbench Sidebar** reads `visualDebug.values('workbench')`. `resizeSidebar()` routes ordinary edits to `setSidebarPreference()` and Developer Mode edits to `update()`. Ordinary resizing persists on completion. The developer path takes an owner on pointer down and `finishResize()` settles the edit. Keyboard steps use the discrete path. `host.sync()` uses `measure()` to derive Effective width from the Preferred value and mounted bounds, then applies `--sidebar-width` locally. [Workbench host](../frontend/ui/workspace-layout.js) · [Layout model](../frontend/ui/workspace-layout-model.js)
+- **Workbench Sidebar** reads `visualDebug.values('workbench')`. Both separators use the same resize handler and resolve one width each. The handler sends ordinary edits to `setSidebarPreference()` and developer edits to `update()`. CSS uses these targets for layout. Inspector reads resulting sizes from the active DOM. [Workbench host](../frontend/ui/workspace-layout.js) · [Layout model](../frontend/ui/workspace-layout-model.js)
 - **ARRAY height and positions** use the same parameter update path. The renderer observes the actual Library Content container and applies Canvas dimensions at its device pixel ratio. Position-only changes update the relevant Browse or Inspection controls. Shelf capacity waits for a finished edit and a settled transition. [ARRAY handles](../frontend/ui/array-debug.js) · [ARRAY renderer](../frontend/ui/library-array.js)
 - **Inspection animation** accepts Lift end and Total duration at a stable transition boundary. Replay finishes pending edits, captures the accepted values and feeds a temporary playhead to the drawing phase. Stop, completion and loss of the selected Journal clear the playhead and restore interaction. [ARRAY renderer](../frontend/ui/library-array.js)
 
@@ -143,23 +137,23 @@ initialization, explicit Sync, Reset/Switch, structural changes and resync.
 
 | Area | Container behavior / compatibility | Acceptance boundary |
 | --- | --- | --- |
-| Discover | Overview and Provider Directory share a Rail/Flyout; provider configuration uses the Functional Sidebar. Fullscreen Run can minimize into the inline status while its original task continues. | Synthetic DOM checks cover normal and constrained layouts and editing during an active Run. Real Provider and WoS results require separate service acceptance. |
-| Browser | One grouped Tabs flyout opens from the left rail, with the webpage in Focus. Search and History temporarily suspend the native View. | Rendered fixtures use synthetic pages and check Page identity, overlays, input, focus and host zoom. |
-| Settings | Application/Data/Developer use one bounded column; System diagnostics open through the Tool Rail. Container rules adapt fields without globally stacking workspace columns. | File, Reset and credential operations retain their own previews/confirmation. |
+| Workflows | Login and Discover remain mounted in one scroll area. Quick Open and Open Login focus the corresponding section. Institution and credential controls live in Login. Discover keeps global inputs, Run, results and the selected Provider's details in view order. Fullscreen Run can minimize into its inline status. | Synthetic checks cover task handoff, editing during active Run, save and credential boundaries. |
+| Browser | Docked Tabs resize the webpage area beneath the toolbar. Overlapping Overlay Tabs, Inspector and trusted popovers suspend native display along with modal dialogs. The same Page resumes after coverage clears. | Loopback fixtures check identity, coverage, input, focus, resize and host zoom. |
+| Settings | Application, Data and Developer switch through the left rail. System and Diagnostics use the right Sidebar. | File and Reset operations retain their previews and confirmation. |
 | Library | ARRAY and GRID use one filtered Journal catalogue and one Details panel. The Canvas follows the central container. Journal Inspection can open a Journal without Papers. | Chromium fixtures cover shared selection, settings, normal Replay and reduced motion. |
 | CSS/build | Window variables remain in shell rules; workspace dimensions stay local. The build bundles the retained LIST Reader controller. | Generated resources are rebuilt; the Discover animation retains its existing assets. |
 
 ## Verification boundaries
 
-`electron/tests/workspace-layout.test.cjs` covers allocation, history, preference isolation, current-format snapshot restoration, saving, and host interactions. `electron/tests/visual-debug-exchange.test.cjs` checks the exchange format, read-only environment fields, strict validation and atomic application. `workspace-layout-dom.test.cjs` uses Electron/Chromium with temporary profiles and synthetic HTTP responses. It checks geometry, component outlines, Inspector editing and local file exchange, retained editor and Reader nodes, independent Library and Workspace updates, and a synthetic Browser round trip. It also exercises continuous Inspection replay in a focused normal-motion scenario alongside the reduced-motion layout fixture. Build the UI before running the fixtures. Optional `ALLFOLD_LAYOUT_SCREENSHOTS=<directory>` saves local rendered fixtures outside the source artifacts.
+`electron/tests/workspace-layout.test.cjs` covers typed modes, history, width preference isolation and snapshot restoration. `electron/tests/visual-debug-exchange.test.cjs` checks the exchange format, read-only environment fields, strict validation and atomic application. `workspace-layout-dom.test.cjs` uses Electron/Chromium with temporary profiles and synthetic HTTP responses. It checks geometry, component outlines, Inspector editing and local file exchange, retained editor and Reader nodes, independent Library and Workspace updates, and a synthetic Browser round trip. It also exercises continuous Inspection replay in a focused normal-motion scenario alongside the reduced-motion layout fixture. Build the UI before running the fixtures. Optional `ALLFOLD_LAYOUT_SCREENSHOTS=<directory>` saves local rendered fixtures outside the source artifacts.
 
-For a visual check at a standard desktop size, use an isolated profile with Papers across Candidate, Downloaded and Trash and a followed Journal without Papers. Open the three Indexes, apply each source filter and click a non-first row. Check that ARRAY and GRID show the same filtered Journals and Details. Inspect the zero-Paper Journal, compare Light and Dark and both scale controls, and confirm that **Return** restores the shelf.
+For a visual check at a standard desktop size, use an isolated profile with Papers across Candidate, Downloaded and Trash and a followed Journal without Papers. Visit the three Paper states, apply each source filter and click a non-first Index row. Check that ARRAY and GRID show the same filtered Journals and Details. Inspect the zero-Paper Journal, compare Light and Dark and both scale controls, and confirm that **Return** restores the shelf.
 
 ### UI00 manual acceptance
 
 Use an isolated app profile, a followed Journal with cover artwork and a disposable Workspace with sample Papers. Open Info in Workspace or Details in Library.
 
-1. With Developer Mode off, give the Sidebar an ordinary preferred width distinct from the source default so inheritance is visible. Note normal Sidebar and ARRAY geometry at a comfortable window size. Turn Developer Mode on. Open, move, collapse, hide and reopen the Inspector at that size and at 600 × 480. Verify its controls remain reachable and Content retains the same size while the panel moves, opens and closes.
+1. With Developer Mode off, give the Sidebar an ordinary preferred width distinct from the source default so inheritance is visible. Note normal Sidebar and ARRAY geometry at a comfortable window size. Turn Developer Mode on. Open, move, collapse, hide and reopen the Inspector. Check that Content retains the same bounds as the Inspector moves, opens and closes. Toggle Sidebar mode with both sides expanded.
 2. Edit the Sidebar width with a continuous numeric input. In ARRAY, choose **Edit Layout** and drag a size or position handle through several values. Check that the target and presented geometry agree where space permits, and use Measurements and the component outline to compare actual bounds. Undo and redo each complete edit with one press. Try an arrow-key adjustment. Leave one ARRAY size on Auto, shrink the window and restore it. Preferred and Auto stay as set while Effective values follow the window.
 3. Save a known working set as a checkpoint. In Workbench, choose **Defaults** and confirm the Sidebar shows the explicit source width. Choose **Inherit** and confirm it returns to the ordinary preference. **Revert** returns the saved set. Make another edit and **Export** without saving. Change a value, then **Import** that file, inspect the preview and choose **Apply Import**. The exported working set returns and remains unsaved.
 4. Turn Developer Mode off and compare with the normal layout at the same window size as step 1. Turn it on again and verify in-session edits and Undo are still available. Reload without saving again. The saved checkpoint returns and history starts fresh.
@@ -171,7 +165,7 @@ The fixtures establish synthetic layout and interaction evidence. Confirm pointe
 
 Select additional real-UI checks for affected behavior the fixtures cannot cover. Browser control, external accounts, real user-data edits and system PDF operations require separate task-specific authorization.
 
-1. Real pointer hover across trigger/flyout boundaries, delayed dismissal, touch activation, Tab/Shift-Tab and Escape. Drag/keyboard-resize Sidebar at wide/narrow bounds; inspect clipping and focus with long Directory and Details content.
+1. Activate both Sidebars with the pointer and keyboard. Check outside dismissal and Escape in Overlay and edit both widths. Switch between Workspace, Library, Workflows and Style and observe focus and retained state.
 2. Real-data Group/Service/Label edits, destructive confirmations and Cover upload/crop/search. Isolated tests cover ordinary autosave, error/conflict recovery and assignment Undo; real covers and user data are outside those fixtures.
 3. Native Browser pages and Session across Allfold return, tasks and dialog suspension; Login and Discover handoff, task-page association, subscription updates, Cancel and completion. Real publisher PDFs and OS default-app/file-manager effects remain separate acceptance; select only the affected [body workflow checks](body-downloads.md#scoped-manual-acceptance) for WF10.
 
@@ -189,14 +183,13 @@ non-fixture HTTP(S) requests.
 
 - `browser-presentation-dom.fixture.cjs` exercises the production Runtime,
   Presentation, preload and layout controller in a synthetic shell. It checks
-  viewport bounds during loading, long messages, zoom, host reload, dialog
-  suspension and background updates while a tab button has focus.
+  actual viewport bounds with Docked Tabs, resize, zoom, loading, long messages,
+  host reload, trusted overlays and background updates while a tab button has focus.
 - `browser-workspaces-dom.fixture.cjs` loads the built UI with synthetic APIs.
   It checks the five navigation entries, keyboard Quick Open for local records
-  and commands, CARSI/Service/Other groups, collapse and focus, Search/History
-  suspension, and Discover task-page handoff.
-The Browser workspace fixture runs both scrolling-only and always-visible
-scrollbar modes using process-local macOS arguments. Run after the UI build:
+  and commands, CARSI/Service/Other groups, collapse and focus, Inspector and
+  Overlay coverage, Search/History suspension, and Discover task-page handoff.
+The shipped Browser fixture checks both macOS scrollbar preferences in isolated processes. Run the fixtures serially after building the UI.
 
 ```sh
 node --test --test-concurrency=1 electron/tests/browser-presentation-dom.test.cjs electron/tests/browser-workspaces-dom.test.cjs electron/tests/workspace-layout-dom.test.cjs
@@ -233,7 +226,7 @@ produce complete Paper JSON records supplied to the existing built Reader.
 The fixture selects/copies both structured abstracts through the existing copy
 handler and checks exact headings/newlines/scientific text. A same-Paper date
 refresh retains Reader nodes, position and selection; the long API abstract
-provides a real scroll check alongside the existing resize/flyout assertions.
+provides a real scroll check alongside the existing resize and Sidebar assertions.
 The wrapper uses disposable profiles, libraries and output files and deletes
 them afterward. It adds no HTTP payload fields, UI controls or HTML rendering.
 

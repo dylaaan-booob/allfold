@@ -370,15 +370,11 @@ async function ready(condition){
   throw Error('UI readiness timeout: '+condition+'; native='+JSON.stringify(win.getBounds())+'; DOM='+JSON.stringify(actual));
 }
 async function size(width,height,condition){win.setSize(width,height);await ready(`innerWidth===${width} && (${condition})`);}
-async function navigateInRenderer(view,buttonId=null) {
-  const workflow=!buttonId && ['login','run'].includes(view);
+async function navigateInRenderer(view) {
+  const section=['login','discover'].includes(view)?view:undefined;
+  const page=section?'workflows':view;
   for(let attempt=0;attempt<150;attempt++){
-    if(workflow && document.getElementById('workflow-nav').hidden)document.getElementById('workflows-open').click();
-    const button=workflow?document.querySelector(`#workflow-nav [data-workflow="${view}"]`):document.getElementById(buttonId || view+'-open');
-    if(button && !button.disabled){
-      button.click();
-      if(window.workspaceNavigation.current()===view)return;
-    }
+    if(window.workspaceNavigation.go(page,{section,instant:true}))return;
     await new Promise(resolve=>setTimeout(resolve,50));
   }
   throw Error('Navigation did not reach '+view+' from '+window.workspaceNavigation.current());
@@ -555,7 +551,6 @@ async function verifyVisualExchange() {
     assert.deepEqual(payload.changes['array.liftEndMs'],{defaultValue:180,suggestedValue:740});
     assert.deepEqual(payload.changes['array.totalDurationMs'],{defaultValue:600,suggestedValue:741});
     const viewport=await js('({viewportWidth:innerWidth,viewportHeight:innerHeight,devicePixelRatio})');
-    assert.equal(viewport.viewportWidth,600);
     for(const [key,value] of Object.entries(viewport))assert.equal(payload.environment[key],value);
     const content=await js("document.getElementById('list-content').getBoundingClientRect().toJSON()");
     assert.equal(payload.environment.contentWidth,content.width);
@@ -574,7 +569,7 @@ async function verifyVisualExchange() {
     assert.deepEqual(await bounds(),beforeBounds,'Import preview displaced LIST');
     assert.equal(await js(sidebar),'480','Preview changed the working Sidebar before confirmation');
     assert.deepEqual(await persistence(),before);
-    await capture('inspector-import-small');
+    await capture('inspector-import');
     await clickInspector('import-cancel');
     assert.equal(await js(sidebar),'480','Cancellation changed the working Sidebar');
     assert.equal(await overridden(alternate),true);
@@ -676,7 +671,7 @@ async function verifyWorkspaceDirectory() {
   workspace.revision++;
   await js('window.uiWorkspace.refresh()');
   assert.deepEqual((await ordered()).slice(0,2),[b.id,a.id]);
-  await js("document.getElementById('list-index-toggle').click()");
+  if(await js("document.getElementById('list-index-sidebar').hidden"))await click('#list-index-toggle');
   await click(`[data-index-id="${a.id}"]`);
   await ready(`${workspaceSelection}==='${a.id}'`);
   assert.match(await js("document.getElementById('paper-position').textContent"),/^02 \/ /);
@@ -696,11 +691,10 @@ async function verifyWorkspaceDirectory() {
     await click('#list-'+key);
     const all=await ordered();
     assert.ok(all.includes('paper-unassigned-'+key) && all.some(id=>id!=='paper-unassigned-'+key));
-    await click('#list-index-toggle');
+    if(await js("document.getElementById('list-index-sidebar').hidden"))await click('#list-index-toggle');
     await click(`[data-index-id="${all[1]}"]`);
     await ready(`${workspaceSelection}===${JSON.stringify(all[1])}`);
     assert.equal(await js("document.getElementById('paper-position').textContent"),`02 / ${String(all.length).padStart(2,'0')}`);
-    await click('#list-index-toggle');
     await capture('workspace-'+key);
     await filter(records[0].key);
     const known=await ordered();
@@ -717,7 +711,6 @@ async function verifyWorkspaceDirectory() {
     assert.ok(await js("document.getElementById('list-empty-state').getClientRects().length>0 && document.getElementById('list-reader').hidden"));
     await click('#list-clear-source');
     assert.deepEqual(await ordered(),all);
-    await js("document.getElementById('list-index-toggle').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))");
   }
   await filter(records[0].key);
   await click('#search-open');
@@ -742,12 +735,13 @@ async function verifyWorkspaceDirectory() {
 }
 async function verifyLibraryManagement() {
   const chooseCategory=async(scope,id)=>{
-    await click('[data-flyout="'+scope+'"]');
+    const trigger='[data-sidebar-trigger="'+scope+'"]';
+    if(await js('document.querySelector('+JSON.stringify(trigger)+').getAttribute("aria-expanded")!=="true"'))await click(trigger);
     await click('#s-entities [data-entity="'+id+'"]');
   };
   const selectionCleared=`!${librarySelection} && !document.querySelector('#s-journals [data-current=true]') &&
-    document.getElementById('journal-sidebar').hidden && document.getElementById('s-journal-detail').hidden &&
-    document.querySelector('#s-library-page [data-sidebar-view=details]').disabled`;
+    document.getElementById('s-journal-detail').hidden && !document.getElementById('s-journal-details-empty').hidden`;
+  if(await js("document.getElementById('journal-sidebar').hidden"))await click('[data-sidebar-trigger=details]');
   await chooseCategory('custom','label:Only this Journal');
   assert.ok(await js(selectionCleared),'Category filter silently selected a replacement Journal');
   const keys=await js("Array.from(document.querySelectorAll('#s-journals [data-journal]'),row=>row.dataset.journal)");
@@ -755,7 +749,7 @@ async function verifyLibraryManagement() {
   await click(arraySelector);
   await ready(`${arrayReady} && document.querySelector('#journal-ticks [aria-current=true]')?.dataset.journal==='${emptyJournal.key}'`);
   assert.equal(await js("document.querySelectorAll('#journal-ticks [data-journal]').length"),1);
-  assert.ok(await js(selectionCleared),'The ARRAY shelf cursor opened Details on its own');
+  assert.ok(await js(selectionCleared),'The ARRAY shelf cursor selected a Journal on its own');
   await click('#open-journal-more');
   await ready(`${inspectionOpen} && ${librarySelection}==='${emptyJournal.key}'`);
   await click('#back');await ready("document.getElementById('journal-view').hidden");
@@ -887,7 +881,7 @@ async function verifyArtworkRecovery() {
 }
 async function verifyStyle() {
   const click=selector=>js('document.querySelector('+JSON.stringify(selector)+').click()');
-  const group=name=>click('[data-style-group="'+name+'"]');
+  const group=name=>js("document.getElementById('style-title-"+name+"').scrollIntoView({block:'start'})");
   const select=(name,value)=>js(`(()=>{const field=document.getElementById('style-'+${JSON.stringify(name)});
     field.value=${JSON.stringify(String(value))};field.dispatchEvent(new Event('change',{bubbles:true}));})()`);
   const color=(mode,key,value)=>js(`(()=>{const field=document.querySelector('[data-custom-mode="${mode}"][data-custom-key="${key}"]');
@@ -897,16 +891,21 @@ async function verifyStyle() {
   await click('#search-open');
   await js("(()=>{const input=document.getElementById('s-search');input.value='>style';input.dispatchEvent(new Event('input'));})()");
   await click('#workspace-search-option-0');
-  await ready("workspaceNavigation.current()==='style' && document.querySelector('#style-preview img')?.naturalWidth>0");
-  assert.equal(await js("document.querySelectorAll('#style-options [data-case-id]').length"),11);
+  await ready("workspaceNavigation.current()==='style' && document.querySelector('#style-preview-case img')?.naturalWidth>0");
+  assert.equal(await js("document.querySelectorAll('#style-content [data-case-id]').length"),11);
+  assert.deepEqual(await js("Array.from(document.querySelectorAll('.style-section>h2'),node=>node.textContent)"),
+    ['ARRAY CASE','COLOUR SCHEME','DISPLAY','PRESETS']);
+  assert.equal(await js("document.querySelectorAll('#style-content .style-display select').length"),7);
+  assert.equal(await js("document.querySelector('#style-view [data-sidebar],[data-style-group]')"),null);
+  const before=await js("allfoldAppearance.preference('caseId')");
+  await js("document.querySelector('[data-case-id=blackout]').dispatchEvent(new PointerEvent('pointerover',{bubbles:true}))");
+  await ready("document.querySelector('#style-preview-case img').dataset.caseImage==='blackout'");
+  assert.equal(await js("allfoldAppearance.preference('caseId')"),before);
+  assert.equal(await js("document.querySelector('#style-preview-presets img').dataset.caseImage"),before);
+  await js("document.querySelector('[data-case-id=blackout]').closest('.style-options').dispatchEvent(new PointerEvent('pointerleave'))");
+  await ready("document.querySelector('#style-preview-case img').dataset.caseImage!=='blackout'");
+  await group('case');
   await capture('style-cases');
-  await size(600,480,"workspaceNavigation.current()==='style'");
-  await capture('style-narrow');
-  const clipped=await check(()=>[...document.querySelectorAll('.view-nav>button,[data-style-group]')].filter(node=>{
-    const r=node.getBoundingClientRect();return r.width<=0 || r.left<0 || r.right>innerWidth+1;
-  }).map(node=>node.textContent));
-  assert.deepEqual(clipped,[],'Style navigation must fit the minimum supported window');
-  await size(1200,800,"workspaceNavigation.current()==='style'");
   await click('[data-case-id="blackout"]');await group('colour');await click('[data-palette="custom"]');
   await color('light','bg','#e8fbcc');await color('dark','bg','#301542');await color('dark','accent','#f7bb31');
   await select('mode','dark');
@@ -916,6 +915,7 @@ async function verifyStyle() {
   await js("document.getElementById('style-preset-name').value='Test combination'");await click('#style-save-preset');
   await click('#style-restore-default');await group('colour');await click('[data-palette="custom"]');await color('dark','bg','#000101');
   await group('display');await select('uiTextSize',125);await select('arrayScale',80);await select('inspectionScale',130);
+  await group('display');await capture('style-display');
   await group('presets');await click('#style-user-presets [data-preset-id]');await capture('style-presets');
   await navigate('library');await ready(arrayReady);
   const surface=await js("allfoldAppearance.current.colors.bg");
@@ -999,6 +999,11 @@ async function verifyInspectionReplay() {
   await clickInspector('replay');await ready(replaying);
   await clickInspector('collapse');await ready(`!${replaying} && ${inspectionOpen}`);
   await clickInspector('collapse');await ready(replayReady);
+  await js("window.allfoldWorkbench.show()");
+  await ready("document.getElementById('developer-inspector-context').textContent==='Browser' && document.getElementById('developer-inspector-inspection').hidden");
+  assert.ok(await js("document.querySelector('[data-visual-group=array]').hidden && !document.querySelector('[data-visual-group=workbench]').hidden"));
+  await js("window.allfoldWorkbench.hide()");
+  await ready(replayReady);
 
   const item=paper('inspection-arrival');
   emptyJournal.papers.push(item);workspace.revision++;
@@ -1188,12 +1193,10 @@ app.whenReady().then(async()=>{
         const controlSize=getComputedStyle($('next-paper')).fontSize;
         const palette=getComputedStyle(document.body).backgroundColor;
         await navigate('style');
-        const group=name=>document.querySelector('[data-style-group="'+name+'"]').click();
         const select=(name,value)=>{
           const field=$('style-'+name);field.value=value;field.dispatchEvent(new Event('change',{bubbles:true}));
         };
-        group('colour');document.querySelector('[data-palette="front"]').click();select('mode','dark');
-        group('display');
+        document.querySelector('[data-palette="front"]').click();select('mode','dark');
         for(const [name,value] of [['uiFont','system-sans'],['readingFont','system-sans'],['abstractSize','125'],['uiTextSize','125']])select(name,value);
         if(getComputedStyle(document.body).backgroundColor===palette)throw Error('Changing palette and mode left the surface unchanged');
         await navigate('workspace');
@@ -1254,10 +1257,10 @@ app.whenReady().then(async()=>{
     await navigate('workspace');
     await js("workspaceList.openPaper('paper-0')");
     await check(async navigate=>{
-      await navigate('run');
+      await navigate('discover');
       const field=document.querySelector('[data-monitor="expression"]');field.value='lea*';field.dispatchEvent(new Event('input',{bubbles:true}));
     });
-    await ready("document.querySelector('[data-monitor=expression]').getAttribute('aria-invalid')==='true'");
+    await ready("document.querySelector('[data-monitor=expression]').getAttribute('aria-invalid')==='true' && document.activeElement.dataset.monitor==='expression' && workspaceNavigation.current()==='workflows'");
     await check(()=>{
       const field=document.querySelector('[data-monitor="expression"]');field.value='causal';field.dispatchEvent(new Event('input',{bubbles:true}));
     });
@@ -1267,7 +1270,7 @@ app.whenReady().then(async()=>{
     });
     await check(async navigate=>{
       await navigate('login');
-      document.querySelector('#login-page [data-sidebar-view=access]').click();
+      document.getElementById('login-access').open=true;
       for(const [field,value] of [['username','new-fixture-user'],['password','synthetic-complete-replacement']]){
         const input=document.getElementById('s-cas-'+field);input.value=value;input.dispatchEvent(new Event('input',{bubbles:true}));
       }
@@ -1290,7 +1293,7 @@ app.whenReady().then(async()=>{
       if(document.getElementById('s-cas-password').value==='synthetic-complete-replacement')throw Error('confirmed credential replacement left plaintext input');
       const raw=localStorage.getItem('allfold.library-settings-draft:/fixture/monitor.yaml') || '';
       if(raw.includes('synthetic-complete-replacement') || raw.includes('new-fixture-user'))throw Error('credential input entered ordinary recovery storage');
-      document.querySelector('#login-sidebar [data-sidebar-close]').click();
+      document.getElementById('login-access').open=false;
       document.getElementById('paper-detail').scrollTop=0;
     });
     await navigate('workspace');
@@ -1589,7 +1592,7 @@ app.whenReady().then(async()=>{
     await check(()=>{
       const $=id=>document.getElementById(id);
       if($('list-api-completion-open') || $('api-completion-dialog') || $('api-completion-open') || $('paper-preprint-lookup'))throw Error('Retired action UI is still present');
-      if($('list-sidebar').hidden)document.querySelector('#list-view [data-sidebar-view=info]').click();
+      if($('list-sidebar').hidden)document.querySelector('#list-view [data-sidebar-trigger=info]').click();
       window.workspaceList.openPaper('paper-1');
       window.workspaceList.openPaper('paper-0');
       document.querySelector('#list-sidebar [data-sidebar-close]').click();
@@ -1606,108 +1609,112 @@ app.whenReady().then(async()=>{
       assert($('paper-identifiers').textContent==='openalex: W123','Paper direct identity was changed');
       assert($('paper-indexed-terms').textContent.includes('topic · openalex'),'indexed term type/source was lost');
       assert($('paper-doi').textContent==='DOI unavailable' && !$('paper-doi').hasAttribute('href'),'DOI-free paper acquired a DOI link');
+      const index=$('list-index-sidebar'),trigger=$('list-index-toggle'),info=$('list-sidebar');
+      const tool=document.querySelector('[data-sidebar-trigger=info]'),content=$('list-content');
       window.layoutReader=$('paper-detail');window.layoutParent=layoutReader.parentElement;
-      layoutReader.scrollTop=240;const before=layoutReader.getBoundingClientRect().width;
-      $('list-index-toggle').dispatchEvent(new PointerEvent('pointerenter',{pointerType:'mouse'}));
-      await sleep(200);assert(!$('list-flyout').hidden,'hover must open Index');
-      assert(layoutReader.getBoundingClientRect().width===before,'flyout changed Reader width');
-      $('list-index-toggle').dispatchEvent(new PointerEvent('pointerleave'));
-      $('list-flyout').dispatchEvent(new PointerEvent('pointerenter'));await sleep(320);
-      assert(!$('list-flyout').hidden,'crossing into flyout closed it');
-      $('list-index').querySelector('button').focus();
-      document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
-      assert($('list-flyout').hidden && document.activeElement===$('list-index-toggle'),'Escape focus restoration');
-      $('list-index-toggle').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}));
+      const escape=node=>node.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+      assert(!index.hidden && info.hidden,'Workspace default expansion');
+      const docked=content.clientWidth;
+      trigger.click();
+      assert(index.hidden && content.clientWidth>docked,'Closing the Index did not free space');
+      trigger.focus();
+      trigger.dispatchEvent(new PointerEvent('pointerenter',{pointerType:'mouse'}));
+      await sleep(180);
+      assert(index.hidden,'Hover or focus opened the Index');
+      trigger.click();
+      trigger.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}));
       assert(document.activeElement===$('list-index').children[0],'arrow entry did not focus the first Index item');
       for(let i=0;i<2;i++)document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}));
-      assert(!$('list-flyout').hidden && document.activeElement===$('list-index').children[2],'Index arrows did not keep list focus');
+      assert(!index.hidden && document.activeElement===$('list-index').children[2],'Index arrows did not keep list focus');
       assert(layoutReader.dataset.paperId==='paper-0','focus navigation changed Paper selection');
-      document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
-      document.querySelector('#list-view [data-sidebar-view]').click();
-      assert(!$('list-sidebar').hidden,'Info did not open');
-      assert(layoutReader=== $('paper-detail') && layoutReader.parentElement===layoutParent,'layout remounted Reader');
-      assert(layoutReader.scrollTop===240,'layout lost Reader scroll');
-      $('list-index-toggle').click();$('list-index').children[1].click();
-      assert(!$('list-sidebar').hidden && $('list-flyout').hidden,'selection changed Info state / left flyout open');
-      assert(layoutReader.dataset.paperId===$('list-index').children[1].dataset.indexId,'Index selection did not open the clicked Paper');
-      document.querySelector('#list-view [data-sidebar-view]').click();
-      $('list-index-toggle').click();$('list-index').scrollTop=200;document.querySelector('#list-flyout [data-flyout-close]').click();
+      const row=$('list-index').children[1];row.click();
+      assert(layoutReader.dataset.paperId===row.dataset.indexId && !index.hidden && info.hidden,'Index selection changed Sidebar expansion');
+      window.workspaceList.openPaper('paper-0');tool.click();layoutReader.scrollTop=240;
+      const both=content.clientWidth;
+      assert(!info.hidden && both<docked,'Info did not dock');
+      content.focus();escape(content);index.dispatchEvent(new PointerEvent('pointerleave'));
+      assert(!index.hidden && !info.hidden && content.clientWidth===both,'Docked Sidebars changed after focus, Escape or pointer leave');
+      assert(layoutReader=== $('paper-detail') && layoutReader.parentElement===layoutParent && layoutReader.scrollTop===240,'layout remounted or scrolled Reader');
+      const before=JSON.stringify(localStorage.getItem('allfold.workbench-layout'));
+      $('s-developer-mode').click();visualDebug.update({'workbench.sidebarMode':'overlay'});
+      assert(!index.hidden && !info.hidden && content.clientWidth>both,'Overlay did not preserve expansion and release layout space');
+      row.dispatchEvent(new MouseEvent('click',{bubbles:true,detail:1}));
+      assert(!index.hidden && info.hidden,'A click inside Index should close only overlays outside the target');
+      row.focus();escape(row);
+      assert(index.hidden && document.activeElement===trigger,'Overlay Escape did not restore the active trigger');
+      trigger.click();row.focus();
+      row.addEventListener('keydown',event=>event.preventDefault(),{once:true});
+      escape(row);
+      assert(!index.hidden,'An internally handled Escape closed Index');
+      const readerTitle=$('view-paper-title');
+      readerTitle.focus();readerTitle.dispatchEvent(new MouseEvent('click',{bubbles:true,detail:1}));
+      assert(index.hidden && document.activeElement===readerTitle,'Outside pointer display stole Reader focus');
+      visualDebug.undo();$('s-developer-mode').click();
+      assert($('list-view').dataset.sidebarMode==='docked' && JSON.stringify(localStorage.getItem('allfold.workbench-layout'))===before,'Developer mode changed ordinary preferences');
+      trigger.click();tool.click();
+      $('list-index').scrollTop=200;
       $('list-downloaded').click();assert($('list-view').dataset.status==='downloaded','Downloaded entry did not switch the LIST classification');
-      $('list-candidates').click();$('list-index-toggle').click();assert($('list-index').scrollTop===200,'Candidate Index scroll lost after visiting Downloaded');document.querySelector('#list-flyout [data-flyout-close]').click();
-      window.workspaceList.openPaper('paper-0');window.layoutReader=$('paper-detail');window.layoutParent=layoutReader.parentElement;layoutReader.scrollTop=180;
-      document.querySelector('#list-view [data-sidebar-view]').click();
+      $('list-candidates').click();
+      assert($('list-index').scrollTop===200 && !index.hidden && !info.hidden,'Candidate Index scroll or Docked expansion lost');
+      assert(!$('list-info-empty').hidden,'Open Info did not show the unselected state');
+      window.workspaceList.openPaper('paper-0');layoutReader.scrollTop=180;
     });
-    await capture('list-wide');
-    await size(700,500,"document.getElementById('list-view').dataset.sidebarMode==='overlay'");
-    await check(async navigate=>{
-      const root=document.getElementById('list-view'),reader=document.getElementById('paper-detail');
-      if(root.dataset.sidebarMode!=='overlay')throw Error('narrow LIST must overlay');
-      if(reader!==window.layoutReader || reader.parentElement!==window.layoutParent || reader.scrollTop!==180)throw Error('resize changed Reader identity/scroll');
-      await navigate('library');
-    });
+    await capture('workspace-docked');
+    await navigate('library');
     await ready("!document.getElementById('s-library-page').hidden");
     await click(gridSelector);
     await check(async navigate=>{
       const $=id=>document.getElementById(id),assert=(ok,message)=>{if(!ok)throw Error(message);};
-      $('s-journals').children[0].click();assert(!$('journal-sidebar').hidden,'Journal selection did not open Details');
+      const directory=$('journal-directory-sidebar'),details=$('journal-sidebar');
+      const group=document.querySelector('[data-sidebar-trigger=subject]'),service=document.querySelector('[data-sidebar-trigger=access]');
+      if(group.getAttribute('aria-expanded')!=='true')group.click();
+      if(!details.hidden)document.querySelector('#journal-sidebar [data-sidebar-close]').click();
+      $('s-journals').children[0].click();assert(details.hidden,'Journal selection opened a folded Details panel');
+      document.querySelector('[data-sidebar-trigger=details]').click();
       const detail=$('s-journal-detail'),original=detail.querySelector('select');
       document.querySelector('#s-journal-layout [data-layout=array]').click();
-      assert(detail.querySelector('select')===original && !$('journal-sidebar').hidden,'ARRAY rebuilt or closed Details');
+      assert(detail.querySelector('select')===original && !details.hidden,'ARRAY rebuilt or closed Details');
       document.querySelector('#s-journal-layout [data-layout=grid]').click();
-      const title=$('s-journals-title').textContent,count=$('s-journals').children.length;
-      document.querySelector('[data-flyout=subject]').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}));
-      assert(document.activeElement===$('s-entities').children[0],'arrow entry did not focus Directory list');
+      const title=$('s-journals-title').textContent;
+      group.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}));
       for(let i=0;i<2;i++)document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}));
-      assert(!$('journal-flyout').hidden && document.activeElement===$('s-entities').children[2] && $('s-journals-title').textContent===title,'Directory arrows applied/closed filter');
-      $('s-entities').scrollTop=160;
-      document.querySelector('[data-flyout=access]').dispatchEvent(new PointerEvent('pointerenter',{pointerType:'mouse'}));await new Promise(r=>setTimeout(r,200));
-      assert(!$('journal-flyout').hidden,'hover preview closed while replacing focused list');
-      document.querySelector('[data-flyout=subject]').dispatchEvent(new PointerEvent('pointerenter',{pointerType:'mouse'}));await new Promise(r=>setTimeout(r,200));
-      assert($('s-entities').scrollTop===160,'switching open preview lost Directory scroll');
-      document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
-      document.querySelector('[data-flyout=access]').dispatchEvent(new PointerEvent('pointerenter',{pointerType:'mouse'}));
-      await new Promise(r=>setTimeout(r,200));
-      assert($('s-journals-title').textContent===title && $('s-journals').children.length===count,'hover applied a filter');
-      assert(document.querySelector('[data-scope=subject]').getAttribute('aria-pressed')==='true','hover changed scope');
-      document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
-      document.querySelector('[data-flyout=subject]').click();
-      assert($('s-entities').scrollTop===160,'Directory scroll lost across close / another scope / reopen');
-      document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
-      const transfer=new DataTransfer(),row=$('s-journals').children[0],access=document.querySelector('[data-flyout=access]');
+      assert(!directory.hidden && document.activeElement===$('s-entities').children[2] && $('s-journals-title').textContent===title,'Directory arrows applied a filter or closed the panel');
+      $('s-entities').scrollTop=160;const directoryScroll=$('s-entities').scrollTop;
+      assert(directoryScroll>0,'Group directory fixture does not scroll');
+      service.click();
+      assert(!directory.hidden && $('journal-directory-title').textContent==='SERVICE','Switching category did not keep the Directory open');
+      group.click();
+      assert($('s-entities').scrollTop===directoryScroll,'Category round trip lost Directory scroll');
+      service.click();
+
+      const transfer=new DataTransfer(),row=$('s-journals').children[0],target=$('s-entities').children[2];
       row.dispatchEvent(new DragEvent('dragstart',{bubbles:true,dataTransfer:transfer}));
-      access.dispatchEvent(new DragEvent('dragenter',{bubbles:true,dataTransfer:transfer}));
-      await new Promise(r=>setTimeout(r,200));
-      assert(!$('journal-flyout').hidden && $('journal-directory-title').textContent==='ACCESS','drag hover failed to open target Directory');
-      const service=$('s-entities').children[2];service.dispatchEvent(new DragEvent('dragover',{bubbles:true,cancelable:true,dataTransfer:transfer}));
-      service.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:transfer}));
-      assert($('s-journal-service').value==='svc_fixture','drop did not assign Service');
-      assert(document.querySelector('[data-scope=subject]').getAttribute('aria-pressed')==='true','drag preview changed active scope');
-      access.click();
-      $('s-entities').children[2].click();assert($('journal-sidebar').hidden,'directory selection did not close Details');
-      document.querySelector('[data-flyout=access]').click();$('s-edit-entity').click();
-      assert($('journal-flyout').contains($('s-entity-detail')) && !$('journal-flyout').hidden && $('journal-sidebar').hidden,'Category editor did not stay in the Directory');
-      const input=$('s-entity-detail').querySelector('[data-service-field=url]');input.value='https://synthetic.test/draft';input.dispatchEvent(new Event('input',{bubbles:true}));input.focus();
+      target.dispatchEvent(new DragEvent('dragover',{bubbles:true,cancelable:true,dataTransfer:transfer}));
+      target.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:transfer}));
+      row.dispatchEvent(new DragEvent('dragend',{bubbles:true,dataTransfer:transfer}));
+      assert($('s-journal-service').value==='svc_fixture' && !directory.hidden,'Drop did not assign Service or closed Directory');
+      $('s-entities').children[2].click();$('s-edit-entity').click();
+      assert(directory.contains($('s-entity-detail')) && !directory.hidden && !details.hidden,'Category selection changed Docked expansion');
+      const input=$('s-entity-detail').querySelector('[data-service-field=url]');
+      input.value='https://synthetic.test/draft';input.dispatchEvent(new Event('input',{bubbles:true}));input.focus();
       allfoldAppearance.setPreference('palette','matcha');
       allfoldAppearance.setPreference('uiFont','system-sans');
       if(input!==$('s-entity-detail').querySelector('[data-service-field=url]') || document.activeElement!==input ||
-        input.value!=='https://synthetic.test/draft')throw Error('Appearance change displaced the live Journal configuration draft');
+        input.value!=='https://synthetic.test/draft')throw Error('Appearance change displaced the live Service draft');
       for(const name of ['palette','uiFont'])allfoldAppearance.setPreference(name,allfoldAppearance.selections.find(item=>item.name===name).defaultValue);
       await navigate('style');await navigate('library');
-      assert(input===$('s-entity-detail').querySelector('[data-service-field=url]') && input.value==='https://synthetic.test/draft','Style round trip discarded the current Service draft');
-      if($('journal-flyout').hidden)document.querySelector('[data-flyout=access]').click();
-      $('s-edit-entity').click();
-      const current=$('s-entity-detail').querySelector('[data-service-field=url]');
-      current.focus();
-      window.layoutDraft=current;window.layoutDraftParent=current.parentElement;window.layoutJournalList=$('s-journals');layoutJournalList.scrollTop=100;
+      assert(!directory.hidden && !details.hidden && input===$('s-entity-detail').querySelector('[data-service-field=url]') &&
+        input.value==='https://synthetic.test/draft','Page round trip discarded Docked state or the Service draft');
+      input.focus();window.layoutDraft=input;
     });
-    await capture('journals-overlay');
-    await size(1200,800,"workspaceNavigation.current()==='library'");
+    await capture('library-grid-docked');
+    await size(1240,820,"workspaceNavigation.current()==='library'");
     await check((_navigate,drag)=>{
       const $=id=>document.getElementById(id),input=$('s-entity-detail').querySelector('[data-service-field=url]');
-      if(input!==window.layoutDraft || input.parentElement!==window.layoutDraftParent || input.value!=='https://synthetic.test/draft' || document.activeElement!==input)throw Error('resize lost Service draft/focus');
-      $('journal-flyout').querySelector('[data-flyout-close]').click();
-      $('s-journals').querySelector('[data-journal]').click();
-      if($('s-library-page').dataset.sidebarMode!=='docked')throw Error('wide Library must dock');
+      if(input!==window.layoutDraft || input.value!=='https://synthetic.test/draft' || document.activeElement!==input)throw Error('resize lost Service draft/focus');
+      if($('s-library-page').dataset.sidebarMode!=='docked')throw Error('Resize changed the selected mode');
+      document.querySelector('#journal-directory-sidebar .sidebar-resize').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true,cancelable:true}));
+      if(JSON.parse(localStorage.getItem('allfold.workbench-layout')).flyoutPreferredWidth!==300)throw Error('Left Sidebar keyboard resize did not persist its preference');
       const resize=document.querySelector('#journal-sidebar .sidebar-resize');
       const growSidebar=()=>resize.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true,cancelable:true}));
       const preference=()=>JSON.parse(localStorage.getItem('allfold.workbench-layout'))?.sidebarPreferredWidth;
@@ -1735,6 +1742,10 @@ app.whenReady().then(async()=>{
       launcher.click();
     });
     const sidebarId='workbench.sidebarPreferredWidth',sidebarValue=visualValue(sidebarId);
+    const modeId='workbench.sidebarMode',modeValue=visualValue(modeId);
+    const setMode=mode=>js(`(()=>{const input=document.querySelector(${JSON.stringify(visualInput(modeId))});input.value=${JSON.stringify(mode)};
+      input.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+    assert.equal(await js(modeValue),'docked');
     assert.equal(await canHistory('undo'),false,'Ordinary Sidebar resizing entered Developer history');
     await withChromiumInput(async cdp=>{
       await inspectorNumber(cdp,sidebarId,'400');
@@ -1752,7 +1763,7 @@ app.whenReady().then(async()=>{
       assert.equal(await js(sidebarValue),'420');
     });
     await js("document.getElementById('developer-inspector-measurements').open=true");
-    await ready(`${measurement('sidebarEffectiveWidth')}==='420 px'`);
+    await ready(`${measurement('rightSidebarWidth')}==='420 px'`);
     await check(()=>{
       const $=id=>document.getElementById(id),panel=$('developer-inspector'),launcher=$('developer-inspector-open');
       const target=document.querySelector('[data-visual-value="workbench.sidebarPreferredWidth"]');
@@ -1761,7 +1772,7 @@ app.whenReady().then(async()=>{
       const preference=()=>JSON.parse(localStorage.getItem('allfold.workbench-layout'))?.sidebarPreferredWidth;
       const setWidth=value=>{target.value=String(value);target.dispatchEvent(new Event('input'));target.dispatchEvent(new Event('change'));};
       const measure=name=>document.querySelector(`[data-visual-measurement="${name}"]`).textContent;
-      if(resize.getAttribute('aria-valuenow')!=='420' || measure('sidebarEffectiveWidth')!=='420 px')throw Error('Inspector width did not update the mounted Sidebar');
+      if(resize.getAttribute('aria-valuenow')!=='420' || measure('rightSidebarWidth')!=='420 px')throw Error('Inspector width did not update the mounted Sidebar');
       growSidebar();
       if(target.value!=='440' || preference()!==340 || !$('developer-inspector-status').textContent.includes('Unsaved'))throw Error('Developer Sidebar sizing did not update Inspector or changed ordinary preference');
       $('developer-inspector-save').click();
@@ -1785,11 +1796,11 @@ app.whenReady().then(async()=>{
       if(input && input.value!=='https://synthetic.test/draft')throw Error('Inspector changes lost the Service draft');
     });
     await clickInspector('edit');
-    await selectComponent('sidebar');
+    await selectComponent('rightSidebar');
     await highlightMatches('#journal-sidebar');
     await withChromiumInput(async cdp=>{
       const toggleMode="document.getElementById('s-developer-mode').click()";
-      const startWidth=await js('window.allfoldLayout.geometry().sidebarEffectiveWidth');
+      const startWidth=await js("document.getElementById('journal-sidebar').getBoundingClientRect().width");
       const finalWidth=String(startWidth-40);
       await realDrag(cdp,'#journal-sidebar .sidebar-resize',async move=>{
         await move(20,0);await ready(`${sidebarValue}==='${startWidth-20}'`);
@@ -1813,88 +1824,41 @@ app.whenReady().then(async()=>{
       window.layoutPaper=layoutReader.dataset.paperId;window.layoutScroll=layoutReader.scrollTop;
       if(!layoutPaper || layoutScroll!==180)throw Error('Could not establish the Reader position before the Inspector check');
     });
-    const listBeforeObservation=await js(visualObservation);
     const listContentBounds=await js("document.getElementById('list-content').getBoundingClientRect().toJSON()");
     await verifyViewportAndContent('#list-content');
     await clickInspector('edit');
-    await selectComponent('sidebar');
+    await selectComponent('rightSidebar');
     await highlightMatches('#list-sidebar');
-    await ready(`${measurement('sidebarMode')}==='docked' && ${measurement('sidebarEffectiveWidth')}===Math.round(document.getElementById('list-sidebar').getBoundingClientRect().width)+' px'`);
+    await ready(`${measurement('sidebarMode')}==='docked' && ${measurement('rightSidebarWidth')}===Math.round(document.getElementById('list-sidebar').getBoundingClientRect().width)+' px'`);
     assert.deepEqual(await js("document.getElementById('list-content').getBoundingClientRect().toJSON()"),listContentBounds,'Observing the Sidebar moved the main content');
-    assert.deepEqual(await js(visualObservation),listBeforeObservation,'Selecting an observation changed visual state');
     await capture('list-developer');
-    await size(600,480,"document.getElementById('list-view').dataset.sidebarMode==='overlay'");
+    await setMode('overlay');
+    await ready(`${modeValue}==='overlay' && ${measurement('sidebarMode')}==='overlay'`);
     await verifyViewportAndContent('#list-content');
     await highlightMatches('#list-sidebar');
-    await ready(`${measurement('sidebarMode')}==='overlay' && ${measurement('sidebarEffectiveWidth')}===Math.round(document.getElementById('list-sidebar').getBoundingClientRect().width)+' px'`);
-    assert.deepEqual(await js(visualObservation),listBeforeObservation,'Reallocation changed visual state or source suggestions');
-    await check((_navigate,drag)=>{
-      const $=id=>document.getElementById(id),root=$('list-view'),tools=root.querySelector('.tool-rail'),main=$('list-content');
-      if(root.dataset.sidebarMode!=='overlay')throw Error('600px LIST must overlay');
-      if(tools.getBoundingClientRect().right>root.getBoundingClientRect().right+1 || main.clientWidth<360)throw Error('rails/content overflow');
-      if($('reject-paper').getBoundingClientRect().bottom>main.getBoundingClientRect().bottom)throw Error('low-height primary decision unreachable');
-      if(document.querySelector('.masthead').getBoundingClientRect().bottom>root.getBoundingClientRect().top+1 || document.querySelector('footer').getBoundingClientRect().top<root.getBoundingClientRect().bottom-1)throw Error('Chrome or Status overlaps content');
-      const panel=$('developer-inspector'),launcher=$('developer-inspector-open');
-      const target=document.querySelector('[data-visual-value="workbench.sidebarPreferredWidth"]');
-      const effective=document.querySelector('[data-visual-measurement="sidebarEffectiveWidth"]');
-      if(target.value!=='560' || parseFloat(effective.textContent)>=560)throw Error('Narrow Sidebar wrote effective width back to the preferred width');
-      const before=JSON.stringify(main.getBoundingClientRect());
-      const titlebar=$('developer-inspector-titlebar'),start=titlebar.getBoundingClientRect();
-      drag(titlebar,{x:start.x+10,y:start.y+10},{x:start.x-55,y:start.y-10});
-      if(titlebar.getBoundingClientRect().x===start.x || JSON.stringify(main.getBoundingClientRect())!==before)throw Error('Moving the narrow Inspector changed LIST content bounds');
-      for(const id of ['developer-inspector-titlebar','developer-inspector-close','developer-inspector-undo','developer-inspector-redo','developer-inspector-export','developer-inspector-import']){
-        const box=$(id).getBoundingClientRect();
-        if(!box.width || !box.height || box.left<0 || box.top<0 || box.right>innerWidth+1 || box.bottom>innerHeight+1)throw Error(`${id} is not reachable at 600 × 480`);
-      }
-      const groups=$('developer-inspector-groups');
-      groups.scrollTop=groups.scrollHeight;
-      if(groups.clientHeight===0 || groups.scrollTop<=0)throw Error('Narrow Inspector groups cannot scroll');
-      $('developer-inspector-collapse').click();
-      if(target.getClientRects().length || JSON.stringify(main.getBoundingClientRect())!==before)throw Error('Collapsed narrow Inspector changed LIST content bounds');
-      $('developer-inspector-collapse').click();
-      $('developer-inspector-close').click();
-      if(!panel.hidden || launcher.hidden || JSON.stringify(main.getBoundingClientRect())!==before)throw Error('Hidden narrow Inspector changed LIST content bounds');
-      launcher.click();
-      if(panel.hidden || JSON.stringify(main.getBoundingClientRect())!==before)throw Error('Reopened narrow Inspector changed LIST content bounds');
-      if($('paper-detail')!==window.layoutReader || layoutReader.parentElement!==layoutParent || layoutReader.scrollTop!==layoutScroll || layoutReader.dataset.paperId!==layoutPaper)throw Error('Inspector or resizing displaced the Reader or changed its selection');
+    await capture('workspace-overlay-inspector');
+    await check(()=>{
+      const reader=document.getElementById('paper-detail'),inspector=document.getElementById('developer-inspector');
+      if(reader!==window.layoutReader || reader.parentElement!==layoutParent || reader.dataset.paperId!==layoutPaper ||
+        Math.abs(reader.scrollTop-layoutScroll)>1 || inspector.hidden)throw Error('Overlay mode displaced the Reader');
     });
+    await clickInspector('undo');
+    await ready(`${modeValue}==='docked'`);
+    await clickInspector('redo');
+    await ready(`${modeValue}==='overlay'`);
+    await setMode('docked');
     await js("document.querySelector('#list-sidebar [data-sidebar-close]').click()");
-    await ready(`document.getElementById('developer-inspector-highlight').hidden && ${measurement('sidebarMode')}==='closed'`);
-    assert.equal(await js("Array.from(document.getElementById('developer-inspector-component').options).some(option=>option.value==='sidebar')"),false,'Closed Sidebar remained selectable');
-    await js("document.querySelector('#list-view [data-sidebar-view=info]').click()");
-    await selectComponent('flyout');
-    await ready(`document.getElementById('developer-inspector-highlight').hidden && /px available$/.test(${measurement('flyoutWidth')})`);
-    await js("document.getElementById('list-index-toggle').click()");
-    await highlightMatches('#list-flyout');
-    assert.ok(await js("document.getElementById('list-index').scrollHeight>document.getElementById('list-index').clientHeight"),'Fixture Index did not overflow');
+    await ready(`document.getElementById('developer-inspector-highlight').hidden && ${measurement('rightSidebarWidth')}==='Closed'`);
+    assert.equal(await js("Array.from(document.getElementById('developer-inspector-component').options).some(option=>option.value==='rightSidebar')"),false,'Closed Sidebar remained selectable');
+    await js("document.querySelector('[data-sidebar-trigger=info]').click()");
+    await selectComponent('leftSidebar');
+    await highlightMatches('#list-index-sidebar');
     assert.match(await js(measurement('componentOverflow')),/Scroll y \d+ px/,'Normal Index scroll did not appear as geometry');
-    assert.match(await js(measurement('flyoutWidth')),/px shown$/);
-    await js("document.querySelector('#list-flyout [data-flyout-close]').click()");
-    await ready(`document.getElementById('developer-inspector-highlight').hidden && /px available$/.test(${measurement('flyoutWidth')})`);
-    assert.equal(await js("document.getElementById('developer-inspector-component').value"),'flyout','Closing the Flyout cleared its observation selection');
+    await js("document.querySelector('#list-index-sidebar [data-sidebar-close]').click()");
+    await ready(`document.getElementById('developer-inspector-highlight').hidden && ${measurement('leftSidebarWidth')}==='Closed'`);
     await clickInspector('preview');
-    await ready("document.getElementById('developer-inspector-highlight').hidden");
-    assert.deepEqual(await js(visualObservation),listBeforeObservation,'Changing observation mode or Sidebar visibility changed visual state');
+    await clickInspector('revert');
     await size(1200,800,"document.getElementById('list-view').dataset.sidebarMode==='docked'");
-    await verifyViewportAndContent('#list-content');
-    await ready(`${measurement('sidebarEffectiveWidth')}==='560 px'`);
-    await check(()=>{
-      const measure=document.querySelector('[data-visual-measurement="sidebarEffectiveWidth"]');
-      if(measure.textContent!=='560 px')throw Error('Widening the window lost the working preferred width');
-      document.getElementById('developer-inspector-revert').click();
-    });
-    await size(600,480,"document.getElementById('list-view').dataset.sidebarMode==='overlay'");
-    await check(async navigate=>{
-      await navigate('library');
-    });
-    await wait(100);
-    await check(()=>{
-      const root=document.getElementById('s-library-page'),list=document.getElementById('s-journals');
-      if(root.dataset.sidebarMode!=='overlay' || list.clientHeight<100)throw Error('600x480 Library is not operable');
-      const trigger=document.querySelector('[data-flyout=subject]');trigger.click();
-      if(document.getElementById('s-entities').clientHeight<100)throw Error('low-height Directory cannot scroll');
-    });
-    await capture('journals-small');
     await check(async navigate=>{
       const $=id=>document.getElementById(id);await navigate('settings');
       if($('s-settings').clientHeight<100)throw Error('Settings lost its parent height');
@@ -1906,35 +1870,39 @@ app.whenReady().then(async()=>{
       if($('s-save') || document.querySelector('.header-browse #s-save'))throw Error('ordinary global SAVE remains');
       if($('s-settings').querySelector('[data-monitor="name"], [data-monitor="displayName"], #s-institution'))throw Error('Settings contains task-owned fields');
       if($('s-settings').querySelector('.navigation-rail').getBoundingClientRect().width<36)throw Error('Settings navigation rail missing');
-      document.querySelector('#s-settings [data-sidebar-view]').click();
-      if($('s-settings').dataset.sidebarMode!=='overlay' || $('settings-system-sidebar').hidden)throw Error('Settings System must overlay at 600x480');
-      document.querySelector('#settings-system-sidebar [data-sidebar-close]').click();
-      await navigate('run');
-      $('s-run-overview-open').click();
-      if(document.querySelectorAll('[data-discovery-provider]').length!==3)throw Error('Integrated Provider choices missing');
-      if(!document.querySelector('[data-provider="pubmed"]') || !document.querySelector('[data-monitor="pubmedKey"]'))throw Error('PubMed provider or optional credential missing');
-      if(document.querySelector('[data-discovery-provider="europe_pmc"]'))throw Error('Europe PMC must remain completion-only');
-      if(!document.querySelector('[data-discovery-provider="pubmed"]').checked || !document.querySelector('[data-discovery-provider="openalex"]').checked)throw Error('PubMed/OpenAlex Discovery defaults missing');
-      const starts=[...document.querySelectorAll('#s-run [data-run-start]')].filter(node=>!node.hidden && node.getClientRects().length);
-      if(starts.length!==1)throw Error('Run must expose one unified selected-source action');
-      if(document.querySelector('[data-discovery-provider="wos"]').checked)throw Error('WoS must not become enabled automatically');
-
-      if($('s-run').getBoundingClientRect().width>600 || $('s-run').querySelector('.workspace-content').clientWidth<360)throw Error('Run content lost available width');
-      document.querySelector('#s-run [data-flyout]').click();
-      if($('run-provider-flyout').hidden || $('s-providers').children.length!==8)throw Error('Run Provider Directory did not open');
-      $('s-providers').querySelector('[data-provider="crossref"]').click();
-      if($('run-configuration-sidebar').hidden || $('s-run').dataset.sidebarMode!=='overlay')throw Error('Provider configuration must overlay at 600x480');
-      if(!document.querySelector('#run-configuration-sidebar [data-monitor="crossrefMailto"]'))throw Error('Provider settings not in Functional Sidebar');
-      document.querySelector('#run-configuration-sidebar [data-sidebar-close]').click();$('s-run-overview-open').click();
-
+      const settings=$('s-settings'),main=settings.querySelector('.workspace-content'),system=$('settings-system-sidebar');
+      const closed=main.clientWidth,tool=settings.querySelector('[data-sidebar-trigger]');
+      if(system.hidden)tool.click();
+      if(main.clientWidth>=closed || settings.querySelector('[data-sidebar=left]'))throw Error('Settings layout allocated the wrong components');
+      main.focus();main.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+      if(system.hidden)throw Error('Escape closed Docked Settings System');
+      window.visualDebug.update({'workbench.sidebarMode':'overlay'});
+      if(system.hidden || main.clientWidth!==closed)throw Error('Overlay Settings System shrank the content');
+      main.dispatchEvent(new MouseEvent('click',{bubbles:true,detail:1}));
+      if(!system.hidden)throw Error('Outside pointer did not dismiss Settings System');
+      window.visualDebug.inherit('workbench.sidebarMode');
+      await navigate('discover');
+      if($('workflows-page').querySelector('[data-sidebar],#workflow-nav') || !$('login-main').getClientRects().length ||
+          !$('s-run').getClientRects().length)throw Error('Workflows sections do not share the continuous page');
+      if($('s-providers').children.length!==8)throw Error('Provider selection is missing');
+      $('s-providers').querySelector('[data-provider=crossref]').click();
+      if(!document.querySelector('[data-monitor=crossrefMailto]').getClientRects().length ||
+          !document.querySelector('[data-run-start]').getClientRects().length ||
+          !$('s-run-records').getClientRects().length)throw Error('Provider selection displaced Discover controls or results');
+      $('s-providers').querySelector('[data-provider=wos]').click();$('s-wos-access').click();
+      if(document.activeElement.id!=='login-heading')throw Error('Open Login did not focus the Login section');
     });
     await navigate('library');
-    await click(arraySelector);
+    await js(`(()=>{
+      const groups=document.querySelector('[data-sidebar-trigger=subject]');
+      if(groups.getAttribute('aria-expanded')!=='true')groups.click();
+      document.querySelector('#s-entities [data-entity=all]').click();
+    })()`);
     await chooseGridJournal(emptyJournal.key);
     await click(arraySelector);
     await ready(arrayReady);
     await size(1200,800,"workspaceNavigation.current()==='library'");
-    await verifyViewportAndContent('#library-array .collection');
+    await verifyViewportAndContent('#s-library-page .workspace-content');
     await ready(`${measurement('stage')}===${viewSize('#library-array')} && ${measurement('canvas')}===${viewSize('#array')}`);
     const canvasFollowsContent=`(()=>{
       const canvas=document.getElementById('array'),rect=canvas.getBoundingClientRect();
@@ -1950,6 +1918,15 @@ app.whenReady().then(async()=>{
       await ready(canvasFollowsContent);
     }finally{win.webContents.setZoomFactor(1);}
     await ready(`innerWidth===1200 && (${canvasFollowsContent})`);
+    const arraySelectorState=await js(librarySelection);
+    const dockedArrayWidth=await js("document.getElementById('array').getBoundingClientRect().width");
+    await setMode('overlay');
+    await ready(`${modeValue}==='overlay' && document.getElementById('array').getBoundingClientRect().width>${dockedArrayWidth} && (${canvasFollowsContent})`);
+    assert.equal(await js(librarySelection),arraySelectorState,'ARRAY lost Journal selection when mode changed');
+    await capture('library-array-overlay');
+    await setMode('docked');
+    await ready(`document.getElementById('array').getBoundingClientRect().width===${dockedArrayWidth} && (${canvasFollowsContent})`);
+    await capture('library-array-docked');
     const beforeArrayTuning=apiMutations.length,arrayWorkspaceReads=workspaceReads();
     const heightId='array.height',height=visualValue(heightId);
     const stageHeight="Math.round(document.getElementById('library-array').getBoundingClientRect().height)";
@@ -1999,15 +1976,11 @@ app.whenReady().then(async()=>{
     assert.equal(await js("document.getElementById('selected-view').getBoundingClientRect().height"),await js("document.getElementById('allfold-pane').getBoundingClientRect().height"),'ARRAY height affected Workspace');
     if(apiMutations.length!==beforeArrayTuning)throw Error('ARRAY visual actions sent a business write');
     if(workspaceReads()!==arrayWorkspaceReads)throw Error('ARRAY visual actions reread Workspace');
-    await size(600,480,"document.getElementById('list-view').dataset.sidebarMode==='overlay'");
     await verifyVisualExchange();
-    await navigate('run');
-    await js("document.getElementById('s-run-overview-open').click()");
-    await capture('run-small');
-    await js("document.querySelector('#s-run .s-run-body').scrollTop=document.getElementById('s-run-operations').offsetTop");
-    await capture('run-providers-small');
-    await js("document.querySelector('#s-run [data-flyout]').click(),document.querySelector('#s-providers [data-provider=crossref]').click()");
-    await capture('run-provider-overlay');
+    await navigate('discover');
+    await capture('workflows-discover');
+    await js("document.querySelector('#s-providers [data-provider=crossref]').click(),document.getElementById('s-provider-heading').scrollIntoView({block:'start'})");
+    await capture('workflows-provider');
     const integratedSummary={availability:'available',provider:'integrated',status:'incomplete',
       outcome:'COMPLETED_WITH_ERRORS',coverage_status:'partial',created_papers:2,existing_papers:1,
       finished_at:'2026-11-07T01:00:00Z',resolved_date_range:{from_date:'2026-01-01',to_date:'2026-03-31'},
@@ -2017,14 +1990,14 @@ app.whenReady().then(async()=>{
         {provider:'openalex',source:'Synthetic Journal',status:'complete',candidates:3,retained:3,limitations:[]},
         {provider:'pubmed',source:'Synthetic Journal',status:'failed',candidates:0,retained:0,limitations:['request failed']}]}};
     run.latest_result=integratedSummary;
-    await js("document.getElementById('s-run-overview-open').click(),window.uiRunPage.refresh()");
+    await js("window.uiRunPage.refresh()");
     await check(()=>{
       const root=document.querySelector('#s-run-records .s-run-record');
       root.querySelector('details').open=true;
       const text=root.innerText;
       for(const expected of ['完成，检索不完整','2 new papers','1 already saved','Provider Details','Candidates','Distinct Papers','Paper collection','Identity targets','Identity HTTP requests','Collection admitted','Registration failed','Identity conflicts','openalex','pubmed','request failed','检索'])if(!text.includes(expected))throw Error('Missing Integrated result: '+expected);
       if(/Source Resolution|OpenAlex records/.test(text) || root.querySelector('.s-run-coverage'))throw Error('Obsolete OpenAlex result surface');
-      const content=document.querySelector('#s-run .workspace-content');
+      const content=document.getElementById('workflows-content');
       if(content.scrollWidth>content.clientWidth+1)throw Error('Run result overflows constrained content');
     });
     await js("document.getElementById('s-run-records').scrollIntoView({block:'start'})");
@@ -2058,7 +2031,7 @@ app.whenReady().then(async()=>{
         batches:[{first:1,last:3,expected:3,exported:2,eligible:1,complete:false,issues:['batch_count_mismatch']}],
         date_warnings:[{record_number:1,doi:'10.5555/wos',reasons:['PD_PY_year_conflict']}]},
       issues:[{category:'snapshot_write',severity:'warning',message:'Synthetic result not saved'}]};
-    await js("window.uiRunPage.refresh().then(()=>{document.querySelector('#s-run [data-flyout]').click();document.querySelector('#s-providers [data-provider=wos]').click();document.querySelector('#run-configuration-sidebar [data-sidebar-close]').click();})");
+    await js("window.uiRunPage.refresh().then(()=>{document.querySelector('#s-providers [data-provider=wos]').click();})");
     await check(()=>{
       const records=document.getElementById('s-run-records');
       const root=records.querySelector('[data-run-record=current]');
@@ -2074,7 +2047,7 @@ app.whenReady().then(async()=>{
     await capture('run-results-wos-details');
     run.current_result=null;
     run.latest_result={availability:'unsupported',error:'旧版运行记录，请重新运行生成结果。'};
-    await js("window.uiRunPage.refresh().then(()=>document.getElementById('s-run-overview-open').click())");
+    await js("window.uiRunPage.refresh()");
     await check(()=>{
       const rows=document.querySelectorAll('#s-run-records .s-run-record');
       if(!rows[0].innerText.includes('旧版运行记录，请重新运行生成结果。'))throw Error('Missing old Integrated rerun prompt');
@@ -2083,18 +2056,17 @@ app.whenReady().then(async()=>{
     await js("document.getElementById('s-run-records').scrollIntoView({block:'start'})");
     await capture('run-results-unsupported');
     await navigate('settings');
-    await capture('settings-small');
+    await capture('settings');
     await ready("window.workspaceRun.available()");
     const pendingWorkspaceSnapshot=new Promise(resolve=>{holdWorkspaceResponse=resolve;});
     businessSocket.change('workspace-structure');
     const releasePendingWorkspace=await pendingWorkspaceSnapshot;
     try{await navigate('library');}finally{releasePendingWorkspace();}
     await navigate('login');
-    await js("document.querySelector('#login-page [data-sidebar-view=access]').click()");
+    await js("document.getElementById('login-access').open=true");
     await check(async navigate=>{
       const $=id=>document.getElementById(id);
       if(!$('login-access-settings').contains($('s-institution')))throw Error('Login did not mount the existing Institution controls');
-      if($('login-sidebar').hidden || $('login-page').dataset.sidebarMode!=='overlay')throw Error('Login Access sidebar did not overlay at 600x480');
       const institution=document.querySelector('#login-access-settings [data-monitor="institutionName"]');
       if(!institution || institution.getBoundingClientRect().width<120)throw Error('Institution input not operable');
       for(const key of ['productTenant','galeLocation','institutionResource']) {
@@ -2102,19 +2074,17 @@ app.whenReady().then(async()=>{
           throw Error('Institution parameter is unavailable: '+key);
       }
     });
-    await capture('login-access-small');
+    await capture('workflows-login-access');
     await clickInspector('edit');
-    await verifyViewportAndContent('#login-main');
-    await selectComponent('toolRail');
-    await highlightMatches('#login-page > .tool-rail');
-    assert.equal(await js(measurement('railWidth')),await js("document.querySelector('#login-page > .tool-rail').getBoundingClientRect().width+' px'"));
-    assert.equal(await js(measurement('flyoutWidth')),'Unavailable','Login reported available width for its hidden Flyout shell');
+    await verifyViewportAndContent('#workflows-content');
+    await selectComponent('content');
+    await highlightMatches('#workflows-content');
+    assert.equal(await js("Array.from(document.getElementById('developer-inspector-component').options,option=>option.value).join('|')"),'|content','Workflows reported nonexistent layout components');
     await clickInspector('preview');
 
     await check(async navigate=>{
       const $=id=>document.getElementById(id),assert=(ok,message)=>{if(!ok)throw Error(message);};
-      await navigate('run');
-      $('s-run-overview-open').click();
+      await navigate('discover');
       if(document.querySelectorAll('[data-discovery-provider]').length!==3)throw Error('Integrated Provider choices missing');
       if(!document.querySelector('[data-provider="pubmed"]') || !document.querySelector('[data-monitor="pubmedKey"]'))throw Error('PubMed provider or optional credential missing');
       if(document.querySelector('[data-discovery-provider="europe_pmc"]'))throw Error('Europe PMC must remain completion-only');
@@ -2122,11 +2092,10 @@ app.whenReady().then(async()=>{
       const starts=[...document.querySelectorAll('#s-run [data-run-start]')].filter(node=>!node.hidden && node.getClientRects().length);
       if(starts.length!==1)throw Error('Run must expose one unified selected-source action');
       if(document.querySelector('[data-discovery-provider="wos"]').checked)throw Error('WoS must not become enabled automatically');
-$('s-run-overview-open').click();
       const input=document.querySelector('#s-run [data-monitor="name"]');input.focus();input.value='First autosave';input.dispatchEvent(new Event('input',{bubbles:true}));
       const pending=window.allfoldAutosave.flush();await new Promise(resolve=>setTimeout(resolve,20));
       input.value='Newer autosave';input.dispatchEvent(new Event('input',{bubbles:true}));
-      await navigate('settings');await navigate('run');
+      await navigate('settings');await navigate('discover');
       assert(input.value==='Newer autosave','workspace navigation overwrote newer input');
       assert(await pending,'autosave flush failed');assert(input.value==='Newer autosave','late response overwrote newer input');
       assert(await window.allfoldAutosave.flush(),'final autosave did not settle');assert(window.allfoldAutosave.status==='Saved','settled autosave not Saved');
@@ -2147,8 +2116,9 @@ $('s-run-overview-open').click();
       assert(await verify('group')==='Group 3','Journal association after autosave was lost');
       $('s-journal-service').value='';$('s-journal-service').dispatchEvent(new Event('change',{bubbles:true}));await settle();
       assert(!await verify('access_service_id'),'repeated Journal Service edit did not persist');
-      document.querySelector('[data-flyout=access]').click();
-      document.querySelector('#s-entities [data-entity=svc_fixture]').click();document.querySelector('[data-flyout=access]').click();$('s-edit-entity').click();
+      const access=document.querySelector('[data-sidebar-trigger=access]');
+      if(access.getAttribute('aria-expanded')!=='true')access.click();
+      document.querySelector('#s-entities [data-entity=svc_fixture]').click();$('s-edit-entity').click();
       const url=document.querySelector('[data-service-field=url]');
       for(const value of ['https://example.test/first','https://example.test/second']){
         url.value=value;url.dispatchEvent(new Event('input',{bubbles:true}));await settle();
@@ -2236,7 +2206,7 @@ $('s-run-overview-open').click();
     await check(async()=>{if(!await window.allfoldAutosave.flush())throw Error('recovered draft did not save');});
     await ready("window.uiWorkspace?.ready() && !document.getElementById('list-candidates').disabled");
     await navigate('workspace');
-    await js("document.querySelector('#list-view [data-sidebar-view]').click()");
+    await js("document.querySelector('#list-view [data-sidebar-trigger=info]').click()");
     await js(`(()=>{
       const $=id=>document.getElementById(id),panel=$('developer-inspector');
       if(!window.visualDebug.enabled || window.visualDebug.values('array').height!==${savedArrayHeight})throw Error('Reload restored an unsaved Array height or lost Developer Mode');
@@ -2255,17 +2225,14 @@ $('s-run-overview-open').click();
     await ready("!document.getElementById('developer-inspector').hidden");
     // Browser is a separate full view; this fixture has no native page Session.
     await verifyViewportAndContent('#list-content');
-    await js(`window.beforeBrowserMeasurements=[${measurement('content')},${measurement('sidebarMode')},${measurement('sidebarEffectiveWidth')}]`);
+    await js(`window.beforeBrowserMeasurements=[${measurement('content')},${measurement('sidebarMode')},${measurement('rightSidebarWidth')}]`);
     await js("window.allfoldWorkbench.show()");
-    await ready(inspectorSuspended);
-    await check(async()=>{
-      const $=id=>document.getElementById(id),bounds=$('browser-body').getBoundingClientRect();
-      if(document.body.dataset.workbench!=='browser' || !$('allfold-pane').inert || bounds.width<240 || bounds.height<120)throw Error('600x480 Browser body is not operable');
-      window.allfoldWorkbench.hide();
-      if($('allfold-pane').inert || $('list-view').dataset.sidebarMode!=='overlay')throw Error('Browser return lost LIST presentation '+JSON.stringify({inert:$('allfold-pane').inert,mode:$('list-view').dataset.sidebarMode,sidebar:$('list-sidebar').hidden}));
-    });
+    await ready("!document.getElementById('developer-inspector').hidden && document.getElementById('developer-inspector-context').textContent==='Browser'");
+    await verifyViewportAndContent('#browser-pane .workspace-content');
+    await ready(`${measurement('leftSidebarWidth')}==='300 px' && document.querySelector('[data-visual-measurement=rightSidebarWidth]').parentElement.hidden`);
+    await js("window.allfoldWorkbench.hide()");
     await ready("!document.getElementById('developer-inspector').hidden");
-    await ready(`[${measurement('content')},${measurement('sidebarMode')},${measurement('sidebarEffectiveWidth')}].every((value,index)=>value===beforeBrowserMeasurements[index])`);
+    await ready(`[${measurement('content')},${measurement('sidebarMode')},${measurement('rightSidebarWidth')}].every((value,index)=>value===beforeBrowserMeasurements[index])`);
     await navigate('workspace');
     await js("window.workspaceList.openPaper('paper-1')");
     await ready("document.getElementById('paper-detail').dataset.paperId==='paper-1'");

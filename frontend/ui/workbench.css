@@ -8,11 +8,6 @@ footer{height:auto;min-height:35px;margin-top:0}
 #workbench-content #selected-view{height:100%;max-height:100%;min-width:0;min-height:0;flex-shrink:1}
 #workbench-content #configuration-workspace{height:100%;max-height:100%;min-height:0;flex:1 1 0}
 #workbench-content #selected-view>#list-view{height:100%;max-height:100%;min-height:0}
-#workflow-nav{display:flex;flex:0 0 auto;gap:8px;overflow-x:auto;padding:6px var(--workspace-gutter);border-bottom:var(--rule-thin) solid var(--line-faint)}
-#workflow-nav button{padding:7px 12px;font-size:var(--text-small);white-space:nowrap}
-#workflow-nav [aria-current=page]{background:var(--fg);color:var(--bg)}
-#login-page{flex:1 1 0}
-
 body[data-workbench=browser] #allfold-pane{visibility:hidden;pointer-events:none}
 body[data-workbench=browser] footer>:not(.message-region,#browser-status,#browser-message){display:none!important}
 body[data-workbench=allfold] :is(#browser-status,#browser-message){display:none}
@@ -33,7 +28,7 @@ body[data-workbench=browser] #app-notice-open{display:block}
 #run-view{inset:var(--prototype-header,90px) 0 0;height:calc(100dvh - var(--prototype-header,90px));z-index:9}
 body:has(#run-view[open]) .masthead{background:var(--bg)}
 body[data-workbench=browser] #run-view{visibility:hidden;pointer-events:none}
-#browser-pane{grid-template-columns:var(--rail-width,48px) minmax(0,1fr);background:var(--bg)}
+#browser-pane{background:var(--bg)}
 .browser-content{display:flex;flex-direction:column}
 .browser-controls{flex:0 0 auto;min-width:0;border-bottom:var(--rule-thin) solid var(--line-faint)}
 #browser-address{display:flex;align-items:center;gap:4px;padding:4px 8px;min-width:0}
@@ -51,7 +46,6 @@ body[data-workbench=browser] #run-view{visibility:hidden;pointer-events:none}
 .browser-tab>button{font-size:var(--text-small)}
 .browser-tab>button:first-child{flex:1;min-width:0;padding:6px 8px;overflow:hidden;text-overflow:ellipsis;text-align:left;white-space:nowrap}
 .browser-tab>button:last-child{flex:0 0 28px;padding-inline:4px}
-@media(max-width:600px){.header-utilities button{padding:0 6px}#browser-address{padding-inline:4px}#browser-address button{padding-inline:5px}}
 
 #workspace-search{position:fixed;inset:clamp(18px,12vh,110px) 0 auto;margin:0 auto;padding:8px;width:min(560px,calc(100vw - 32px));max-height:calc(100dvh - clamp(18px,12vh,110px) - 24px);overflow:hidden;border:var(--rule-thin) solid var(--fg);background:var(--panel);color:var(--fg)}
 #workspace-search[open]{display:flex;flex-direction:column}

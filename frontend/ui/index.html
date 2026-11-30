@@ -32,10 +32,10 @@
   <script defer src="paper-updates.js"></script>
   <script defer src="workspace-search.js"></script>
   <script defer src="workspace-navigation.js"></script>
+  <script defer src="workspace-layout.js"></script>
   <script defer src="style-page.js"></script>
   <script defer src="array-debug.js"></script>
   <script defer src="library-array.js"></script>
-  <script defer src="workspace-layout.js"></script>
   <script defer src="justice.js"></script>
   <script defer src="paragraph-layout.js"></script>
   <script defer src="assets/vendor/cropperjs-1.7.0/cropper.min.js"></script>
@@ -115,40 +115,35 @@
   </aside>
   <div id="workbench-content">
   <div id="allfold-pane">
-  <nav id="workflow-nav" aria-label="Workflows" hidden>
-    <button type="button" data-workflow="login">Login</button>
-    <button type="button" data-workflow="run">Discover</button>
-  </nav>
-  <section id="login-page" class="workbench-layout" hidden inert aria-label="Login">
-    <aside class="navigation-flyout" hidden><button type="button" data-flyout-close aria-label="Close directory">×</button></aside>
-    <div id="login-main" class="workspace-content" tabindex="-1">
-      <header class="workflow-heading"><h1>Login</h1>
-        <div class="workflow-actions">
-          <button id="login-start" type="button" class="s-button" disabled>Prepare</button>
-          <button id="login-cancel" type="button" class="s-button" hidden>Cancel</button>
-        </div>
-      </header>
-      <p id="login-status" role="status" aria-live="polite">正在读取已保存的 Services…</p>
-      <div id="login-services" aria-label="Saved Access Services"></div>
+  <section id="workflows-page" class="workbench-layout configuration-ui" hidden inert aria-label="Workflows">
+    <div id="workflows-content" class="workspace-content">
+      <section id="login-main" class="workflow-section" aria-labelledby="login-heading">
+        <header class="workflow-heading"><h2 id="login-heading" tabindex="-1">Login</h2>
+          <div class="workflow-actions">
+            <button id="login-start" type="button" class="s-button" disabled>Prepare</button>
+            <button id="login-cancel" type="button" class="s-button" hidden>Cancel</button>
+          </div>
+        </header>
+        <p id="login-status" role="status" aria-live="polite">正在读取已保存的 Services…</p>
+        <div id="login-services" aria-label="Saved Access Services"></div>
+        <details id="login-access">
+          <summary>Institution access</summary>
+          <div id="login-access-settings"></div>
+        </details>
+      </section>
     </div>
-    <aside id="login-sidebar" class="functional-sidebar" aria-label="Login tools" hidden>
-      <div class="sidebar-resize" role="separator" tabindex="0" aria-label="Resize Login tools" aria-orientation="vertical"></div>
-      <div class="sidebar-heading"><span>LOGIN</span><button data-sidebar-close aria-label="Close Login tools">×</button></div>
-      <div class="sidebar-scroll" data-functional-view="access"><div id="login-access-settings"></div></div>
-    </aside>
-    <nav class="tool-rail" aria-label="Login tools"><button class="rail-button" data-sidebar-view="access" aria-label="Access" title="ACCESS">A</button></nav>
   </section>
   <main id="selected-view" aria-label="Workspace">
   <section id="list-view" class="workbench-layout" data-status="candidates" aria-label="Workspace LIST">
     <nav class="navigation-rail" aria-label="LIST navigation">
-      <div class="rail-group"><button id="list-index-toggle" class="rail-button" data-flyout="index" title="INDEX" disabled aria-label="Index"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h1M3 12h1M3 18h1"/></svg></button></div>
+      <div class="rail-group"><button id="list-index-toggle" class="rail-button" data-sidebar-trigger="index" title="INDEX" disabled aria-label="Index"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h1M3 12h1M3 18h1"/></svg></button></div>
       <div id="list-status" class="rail-group" role="group" aria-label="Paper status">
         <button id="list-candidates" class="rail-button" title="CANDIDATES" aria-label="Candidates" aria-pressed="true" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4zM8 8h8M8 12h8M8 16h4"/></svg></button>
         <button id="list-downloaded" class="rail-button" title="DOWNLOADED" aria-label="Downloaded" aria-pressed="false" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z"/></svg><span id="downloaded-count" class="rail-badge">00</span></button>
         <button id="list-trash" class="rail-button" title="TRASH" aria-label="Trash" aria-pressed="false" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7"/></svg><span id="trash-count" class="rail-badge">00</span></button>
       </div>
     </nav>
-    <aside id="list-flyout" class="navigation-flyout" aria-label="Index" tabindex="-1" hidden><div class="flyout-heading"><span>INDEX</span><button data-flyout-close aria-label="Close Index">×</button></div><div id="list-index" data-flyout-list tabindex="-1" aria-label="Candidate Papers"></div></aside>
+    <aside id="list-index-sidebar" class="workspace-sidebar" data-sidebar="left" aria-label="Index" tabindex="-1" hidden><div class="sidebar-resize" role="separator" tabindex="0" aria-label="Resize Index" aria-orientation="vertical"></div><div class="sidebar-heading"><span>INDEX</span><button data-sidebar-close aria-label="Close Index">×</button></div><div id="list-index" data-sidebar-list tabindex="-1" aria-label="Candidate Papers"></div></aside>
     <div id="list-content" class="list-center workspace-content" tabindex="-1">
       <div id="list-primary-actions">
         <select id="list-source-filter" aria-label="Filter by source" disabled><option value="">All sources</option></select>
@@ -200,10 +195,11 @@
         </div>
       </div>
     </div>
-    <aside id="list-sidebar" class="functional-sidebar" aria-label="Info" hidden>
+    <aside id="list-sidebar" class="workspace-sidebar" data-sidebar="right" aria-label="Info" hidden>
       <div class="sidebar-resize" role="separator" tabindex="0" aria-label="Resize Info" aria-orientation="vertical"></div>
       <div class="sidebar-heading"><span>INFO</span><button data-sidebar-close aria-label="Close Info">×</button></div>
-      <div class="sidebar-scroll" data-functional-view="info">
+      <div class="sidebar-scroll">
+        <p id="list-info-empty" class="s-help">从 Index 选择 Paper。</p>
         <div class="list-paper-infos">
         <details id="paper-metadata-details" hidden>
         <summary id="paper-metadata-summary">Infos</summary>
@@ -221,23 +217,15 @@
         </div>
       </div>
     </aside>
-    <nav class="tool-rail" aria-label="LIST tools"><button class="rail-button" data-sidebar-view="info" aria-controls="list-sidebar" title="INFO" aria-label="Info"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7v1"/></svg></button></nav>
+    <nav class="tool-rail" aria-label="LIST tools"><button class="rail-button" data-sidebar-trigger="info" aria-controls="list-sidebar" title="INFO" aria-label="Info"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7v1"/></svg></button></nav>
   </section>
   </main>
-  <section id="style-view" hidden inert aria-labelledby="style-title">
-    <header class="style-heading">
-      <h1 id="style-title">Style</h1>
-      <div class="style-groups" role="group" aria-label="Style categories">
-        <button type="button" data-style-group="case" aria-pressed="true">ARRAY CASE</button>
-        <button type="button" data-style-group="colour" aria-pressed="false">COLOUR SCHEME</button>
-        <button type="button" data-style-group="display" aria-pressed="false">DISPLAY</button>
-        <button type="button" data-style-group="presets" aria-pressed="false">PRESETS</button>
-      </div>
-      <span id="style-status" role="status"></span>
-    </header>
-    <div class="style-body">
-      <div id="style-options"></div>
-      <aside id="style-preview" aria-label="Style preview"></aside>
+  <section id="style-view" class="workbench-layout" hidden inert aria-labelledby="style-title">
+    <div id="style-content" class="workspace-content">
+      <header class="style-heading">
+        <h1 id="style-title">Style</h1>
+        <span id="style-status" role="status"></span>
+      </header>
     </div>
   </section>
   <section id="configuration-workspace" hidden class="configuration-ui" aria-label="Workspace configuration">
@@ -266,19 +254,18 @@
           <div class="array-debug-handle" id="debug-bottom" role="separator" tabindex="0" aria-label="调整 ARRAY 高度" aria-orientation="horizontal"></div>
         </section>
       </template>
-      <section id="run-page" hidden class="configuration-page" aria-label="Run"></section>
       <section id="settings-view" hidden class="configuration-page" aria-label="Settings"></section>
     </div>
   </section>
   </div>
   <section id="browser-pane" class="workbench-layout" hidden aria-label="Browser">
     <nav class="navigation-rail" aria-label="Browser navigation">
-      <button id="browser-tabs-toggle" class="rail-button" type="button" data-flyout="tabs" title="TABS" aria-label="Tabs"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h1M3 12h1M3 18h1"/></svg></button>
+      <button id="browser-tabs-toggle" class="rail-button" type="button" data-sidebar-trigger="tabs" title="TABS" aria-label="Tabs"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h1M3 12h1M3 18h1"/></svg></button>
       <button id="browser-new" class="rail-button" type="button" aria-label="New page" title="New page">＋</button>
     </nav>
-    <aside id="browser-tab-flyout" class="navigation-flyout" aria-label="Tabs" tabindex="-1" hidden>
-      <div class="flyout-heading"><span>TABS</span><button type="button" data-flyout-close aria-label="Close Tabs">×</button></div>
-      <div id="browser-tabs" data-flyout-list></div>
+    <aside id="browser-tabs-sidebar" class="workspace-sidebar" data-sidebar="left" aria-label="Tabs" tabindex="-1" hidden><div class="sidebar-resize" role="separator" tabindex="0" aria-label="Resize Tabs" aria-orientation="vertical"></div>
+      <div class="sidebar-heading"><span>TABS</span><button type="button" data-sidebar-close aria-label="Close Tabs">×</button></div>
+      <div id="browser-tabs" data-sidebar-list></div>
     </aside>
     <div class="workspace-content browser-content">
       <div class="browser-controls">

@@ -1,8 +1,8 @@
-/* Allfold layout owns rails, flyout and sidebar geometry. Content owns its internals. */
-.workbench-layout{position:relative;display:grid;grid-template-columns:var(--rail-width,48px) minmax(0,1fr) 0 var(--rail-width,48px);grid-template-rows:minmax(0,1fr);gap:0;min-width:0;min-height:0;height:100%;overflow:hidden;isolation:isolate}
-.workbench-layout[data-sidebar-mode=docked]{grid-template-columns:var(--rail-width) minmax(0,1fr) var(--sidebar-width) var(--rail-width)}
-.navigation-rail,.tool-rail{display:flex;flex-direction:column;align-items:center;gap:6px;min-height:0;overflow-y:auto;scrollbar-width:none;padding:14px 0;border-inline-end:var(--rule-thin) solid var(--line-faint);grid-row:1}
-.navigation-rail{grid-column:1}.tool-rail{grid-column:4;border-inline-end:0;border-inline-start:var(--rule-thin) solid var(--line-faint)}
+/* Rails and docked Sidebars share the mounted host's normal layout. */
+.workbench-layout{position:relative;display:flex;min-width:0;min-height:0;height:100%;overflow:hidden;isolation:isolate}
+.navigation-rail,.tool-rail{flex:0 0 var(--rail-width,48px);display:flex;flex-direction:column;align-items:center;gap:6px;min-height:0;overflow-y:auto;scrollbar-width:none;padding:14px 0}
+.navigation-rail{border-inline-end:var(--rule-thin) solid var(--line-faint)}
+.tool-rail{border-inline-start:var(--rule-thin) solid var(--line-faint)}
 .rail-group{display:flex;flex-direction:column;align-items:center;gap:6px;width:100%}
 .rail-group+.rail-group{margin-top:10px;padding-top:16px;border-top:var(--rule-thin) solid var(--line-faint)}
 .rail-button{position:relative;display:grid;place-items:center;flex:0 0 36px;width:calc(100% - 8px);height:36px;padding:7px;color:var(--fg-soft)}
@@ -10,19 +10,24 @@
 .rail-button[aria-pressed=true],.rail-button[aria-expanded=true]{background:var(--fg);color:var(--bg)}
 .rail-button[aria-pressed=true]::after{content:'';position:absolute;left:0;top:15px;width:4px;height:6px;background:var(--accent)}
 .rail-badge{position:absolute;right:0;bottom:0;max-width:100%;padding:0 2px;font:0.5625rem/0.75rem var(--font-ui);background:var(--bg);color:var(--fg)}
-.workspace-content{grid-column:2;grid-row:1;min-width:0;min-height:0;container:workspace-content / inline-size}
-.navigation-flyout{position:absolute;z-index:7;inset:0 auto 0 var(--rail-width,48px);width:var(--flyout-width,280px);min-width:0;min-height:0;display:flex;flex-direction:column;background:var(--panel);border-inline-end:var(--rule-thin) solid var(--line-faint);box-shadow:8px 0 18px color-mix(in srgb,var(--fg) 9%,transparent);padding:16px 0;overflow:hidden}
-.flyout-heading,.sidebar-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;flex:0 0 auto;min-width:0;padding:0 16px 12px;font:var(--text-small) var(--font-ui)}
-.flyout-heading button,.sidebar-heading button{width:28px;height:28px;padding:0;font-size:1.25rem;flex-shrink:0}
-.navigation-flyout :is(#list-index,.s-directory-list){flex:1;min-height:0;overflow:auto;overscroll-behavior:contain}
-.functional-sidebar{position:relative;grid-column:3;grid-row:1;min-width:0;min-height:0;border-inline-start:var(--rule-thin) solid var(--line-faint);background:var(--panel);display:flex;flex-direction:column;padding:14px 0 0;overflow:hidden;container:functional-sidebar / inline-size}
-.sidebar-scroll{flex:1;min-height:0;min-width:0;overflow:auto;overscroll-behavior:contain;padding:0 20px 20px;scrollbar-width:thin}
-.workbench-layout[data-sidebar-mode=overlay]>.functional-sidebar{position:absolute;z-index:6;inset:0 var(--rail-width) 0 auto;width:var(--sidebar-width);box-shadow:-8px 0 18px color-mix(in srgb,var(--fg) 9%,transparent)}
-.sidebar-resize{position:absolute;z-index:2;inset:0 auto 0 0;width:7px;cursor:col-resize;touch-action:none}
+.workspace-content{flex:1 1 0%;min-width:0;min-height:0}
+.workspace-sidebar{position:relative;flex:0 1 auto;display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--panel);padding:14px 0 0;overflow:hidden}
+.workspace-sidebar[data-sidebar=left]{width:var(--left-sidebar-width);border-inline-end:var(--rule-thin) solid var(--line-faint)}
+.workspace-sidebar[data-sidebar=right]{width:var(--right-sidebar-width);border-inline-start:var(--rule-thin) solid var(--line-faint)}
+.sidebar-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;flex:0 0 auto;min-width:0;padding:0 16px 12px;font:var(--text-small) var(--font-ui)}
+.sidebar-heading button{width:28px;height:28px;padding:0;font-size:1.25rem;flex-shrink:0}
+.workspace-sidebar [data-sidebar-list],.sidebar-scroll{flex:1;min-height:0;min-width:0;overflow:auto;overscroll-behavior:contain}
+.sidebar-scroll{padding:0 20px 20px;scrollbar-width:thin}
+.workbench-layout[data-sidebar-mode=overlay]:has(>.navigation-rail){--left-rail-inset:var(--rail-width)}
+.workbench-layout[data-sidebar-mode=overlay]:has(>.tool-rail){--right-rail-inset:var(--rail-width)}
+.workbench-layout[data-sidebar-mode=overlay]>.workspace-sidebar{position:absolute;z-index:6;inset-block:0;max-width:max(0px,calc(100% - var(--left-rail-inset,0px) - var(--right-rail-inset,0px)));box-shadow:0 0 18px color-mix(in srgb,var(--fg) 13%,transparent)}
+.workbench-layout[data-sidebar-mode=overlay]>[data-sidebar=left]{inset-inline-start:var(--left-rail-inset,0px)}
+.workbench-layout[data-sidebar-mode=overlay]>[data-sidebar=right]{inset-inline-end:var(--right-rail-inset,0px)}
+.sidebar-resize{position:absolute;z-index:2;inset-block:0;inset-inline-start:0;width:7px;cursor:col-resize;touch-action:none}
+[data-sidebar=left]>.sidebar-resize{inset-inline: auto 0}
 .sidebar-resize:hover{background:var(--accent)}
 .workbench-layout :is(button,[tabindex],input,summary,select,textarea):focus-visible{outline:var(--rule-heavy) solid var(--accent);outline-offset:-2px}
 .workbench-layout .s-directory-order{flex:0 0 auto;padding:12px 16px 0;flex-wrap:wrap}
-#configuration-workspace:has(#library-view:not([hidden])){padding:0}
 #s-library-page.workbench-layout{padding:0}
 #s-library-page>.workspace-content{padding:20px 24px 0;overflow:hidden}
 #s-entity-detail{flex:0 1 auto;max-height:45%;overflow:auto;display:grid;gap:10px;padding:12px 16px 0;border-top:var(--rule-thin) solid var(--line-faint)}
@@ -34,9 +39,6 @@
 #s-journal-publication ul{margin:0;padding-inline-start:1rem}
 #s-library-page .sidebar-scroll dt{font-size:var(--text-small);color:var(--text-muted)}
 #s-library-page .sidebar-scroll dd{margin:0;font-size:var(--text-body);overflow-wrap:anywhere}
-@container workspace-content (max-width:440px){#s-library-page .s-browser-head{gap:8px}#s-library-page .s-browser-head>h2{font-size:1.125rem}}
-@container functional-sidebar (max-width:280px){#s-journal-detail>dl{grid-template-columns:minmax(0,1fr)}}
-@media(max-height:600px){.navigation-rail,.tool-rail{padding-block:6px;gap:2px}.rail-group+.rail-group{margin-top:4px;padding-top:8px}.navigation-flyout,.functional-sidebar{padding-top:6px}.flyout-heading,.sidebar-heading{padding-bottom:4px}#s-library-page>.workspace-content{padding-top:10px}}
 /* One bounded status/debug row; extra controls scroll horizontally. */
 body>footer{flex-wrap:nowrap;max-height:86px;overflow-x:auto;gap:8px 16px;scrollbar-width:thin}
 body>footer>:is(#settings-shell,#paper-dev-tools){flex:0 0 auto}

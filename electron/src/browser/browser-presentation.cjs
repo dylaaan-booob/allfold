@@ -52,6 +52,8 @@ class BrowserPresentation {
     this.mounted=null;
   }
   apply() {
+    // A covered Page can be selected while the trusted UI keeps keyboard focus.
+    if(this.visible && this.suspended)this.focusPending=false;
     if(!this.host || this.host.isDestroyed() || !this.visible || this.suspended || !this.bounds
       || !this.selected || this.selected.view.webContents.isDestroyed()){this.detach();return;}
     const [width,height]=this.host.getContentSize(),rect=this.bounds,zoom=this.host.webContents.getZoomFactor();
