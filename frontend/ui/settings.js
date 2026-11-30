@@ -224,7 +224,7 @@ markup.innerHTML=`<header class="s-header">
 </section>
 </section>
 <section id="s-library-page" class="s-panel workbench-layout" aria-labelledby="library-open" hidden>
-<nav class="navigation-rail" aria-label="Library navigation"><div id="s-journal-scope" class="rail-group" role="group" aria-label="Journal scope"><button class="rail-button" data-sidebar-trigger="subject" title="GROUP" aria-label="Group"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h7l2 3h9v12H3z"/></svg></button><button class="rail-button" data-sidebar-trigger="access" title="SERVICE" aria-label="Service"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10h16v11H4zM8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg></button><button class="rail-button" data-sidebar-trigger="custom" title="LABEL" aria-label="Label"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 3 9 1 9 9-8 8-9-9z"/><circle cx="8" cy="8" r="1"/></svg></button></div><div id="s-journal-layout" class="rail-group" role="group" aria-label="Journal layout"><button class="rail-button" data-layout="array" title="ARRAY" aria-label="ARRAY"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 15l6-9h10l-6 9zM4 15v3h10l6-9V6M14 15v3"/></svg></button><button class="rail-button" data-layout="grid" title="GRID" aria-label="GRID"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"/></svg></button></div></nav><aside id="journal-directory-sidebar" class="workspace-sidebar" data-sidebar="left" aria-label="Journal directory" tabindex="-1" hidden><div class="sidebar-resize" role="separator" tabindex="0" aria-label="Resize Directory" aria-orientation="vertical"></div><div class="sidebar-heading"><span id="journal-directory-title">GROUP</span><button data-sidebar-close aria-label="Close Directory">×</button></div>
+<nav class="navigation-rail" aria-label="Library navigation"><div id="s-journal-scope" class="rail-group" role="group" aria-label="Journal scope"><button class="rail-button" data-sidebar-trigger="subject" title="GROUP" aria-label="Group"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h7l2 3h9v12H3z"/></svg></button><button class="rail-button" data-sidebar-trigger="access" title="SERVICE" aria-label="Service"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10h16v11H4zM8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg></button><button class="rail-button" data-sidebar-trigger="custom" title="LABEL" aria-label="Label"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 3 9 1 9 9-8 8-9-9z"/><circle cx="8" cy="8" r="1"/></svg></button></div><div id="s-journal-layout" class="rail-group" role="group" aria-label="Journal layout"><button class="rail-button" data-layout="array" title="ARRAY" aria-label="ARRAY"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 15l6-9h10l-6 9zM4 15v3h10l6-9V6M14 15v3"/></svg></button><button class="rail-button" data-layout="room" title="ROOM" aria-label="ROOM"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17l6-11h10l-6 11H4zm3-5h10M10 6v4m10-4v4l-6 11H4v-4m10 0v4"/></svg></button><button class="rail-button" data-layout="grid" title="GRID" aria-label="GRID"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"/></svg></button></div></nav><aside id="journal-directory-sidebar" class="workspace-sidebar" data-sidebar="left" aria-label="Journal directory" tabindex="-1" hidden><div class="sidebar-resize" role="separator" tabindex="0" aria-label="Resize Directory" aria-orientation="vertical"></div><div class="sidebar-heading"><span id="journal-directory-title">GROUP</span><button data-sidebar-close aria-label="Close Directory">×</button></div>
 <div id="s-entities" class="s-directory-list" data-sidebar-list></div>
 <div class="s-directory-order"><button id="s-edit-entity" class="s-button" title="Edit Group" aria-label="Edit Group">Edit</button><button id="s-new-entity" class="s-button">+</button><button id="s-delete-entity" class="s-button" disabled>−</button><button id="s-entity-up" class="s-button">↑</button><button id="s-entity-down" class="s-button">↓</button></div>
 <div id="s-entity-detail" hidden></div>
@@ -356,7 +356,7 @@ const coverChanges=new Set();
 const dialog=$('s-dialog');let dialogFocus=null,dialogVersion=0;
 let entityEditor=null;
 const libraryLayoutHost=window.allfoldLayout.create({root:$('s-library-page'),onViewChange:(_,scope)=>setLibraryScope(scope)});
-libraryArray.mount($('library-center'),selectJournal);
+libraryShelves.mount($('library-center'),selectJournal);
 window.allfoldLayout.create({root:settingsPage});
 let cropEditor=null;
 const configurationDirty=()=>Boolean(saved && draft && !same(saved,draft));
@@ -546,7 +546,7 @@ window.allfoldAppearance.subscribe(({motionChanged,fontsChanged,uiTextSizeChange
 });
 function closeLabelPicker() {const picker=$('s-journal-labels');if(picker)picker.open=false;}
 function setLibraryLayout(layout) {
-  if(!['array','grid'].includes(layout) || layout===libraryLayout)return;
+  if(!['array','room','grid'].includes(layout) || layout===libraryLayout)return;
   libraryLayout=layout;if(draft)renderLibraryViews();syncLibraryLayoutControls();
 }
 function setLibraryScope(scope) {
@@ -595,7 +595,7 @@ workspaceSearch.register('library',{
     if(!entityMembers().some(j=>j.id===item.id))ui.directory[ui.scope]='all';
     selectJournal(item.id);
     const row=[...$('s-journals').querySelectorAll('[data-journal]')].find(row=>row.dataset.journal===item.id);
-    const target=libraryLayout==='grid'?row:$('array');
+    const target=libraryLayout==='grid'?row:libraryShelves.canvas;
     target?.focus({preventScroll:true});if(libraryLayout==='grid')target?.scrollIntoView({block:'nearest'});
     return true;
   },
@@ -878,10 +878,6 @@ function renderLibraryViews() {
   const container=$('s-journals'),items=entityMembers(),focused=document.activeElement?.dataset.journal;
   const emptyMessage=sources().length?'没有符合筛选的期刊。':'关注列表为空，请添加期刊。';
   if(ui.journal && !items.some(j=>j.id===ui.journal))ui.journal=null;
-  libraryArray.update({
-    journals:items.map(j=>({key:j.id,name:j.name,issn:j.issn,eissn:j.eissn,groupId:j.groupId,cover:covers.get(j.id)})),
-    groups:library().groups,selectedKey:ui.journal,emptyMessage,
-  });
   const scroll=container.scrollTop;
   container.innerHTML=items.length?items.map(j=>{
     const attrs=`data-journal="${esc(j.id)}" data-current="${ui.journal===j.id}" draggable="true" tabindex="0" role="group" aria-label="${esc(j.name)} · Enter for details"`;
@@ -895,7 +891,10 @@ function renderLibraryViews() {
     container.querySelectorAll('[data-journal-title]').forEach(bindJournalTitleScroll);
     if(focused)container.querySelector(`[data-journal="${CSS.escape(focused)}"]`)?.focus({preventScroll:true});
   }
-  libraryArray.show(!grid);
+  libraryShelves.update({
+    journals:items.map(j=>({key:j.id,name:j.name,issn:j.issn,eissn:j.eissn,groupId:j.groupId,cover:covers.get(j.id)})),
+    groups:library().groups,selectedKey:ui.journal,emptyMessage,layout:libraryLayout,
+  });
 }
 function assignmentOf(j) {return {groupId:j.groupId,serviceId:j.serviceId,labels:[...j.labels]};}
 function clearAssignmentUndo() {assignmentUndo=null;}
@@ -1412,7 +1411,7 @@ function setCoverDetail(id,detail) {
     phase:detail.state+(detail.message?' · '+detail.message:'')}:undefined;
   if(same(previous,next))return;
   if(next)covers.set(id,next);else covers.delete(id);
-  libraryArray.updateCover(id,next);
+  libraryShelves.updateCover(id,next);
   const item=draft && journal(id);
   if(!item)return;
   const art=$('s-journals').querySelector(`[data-journal="${CSS.escape(id)}"] .s-card-art`);

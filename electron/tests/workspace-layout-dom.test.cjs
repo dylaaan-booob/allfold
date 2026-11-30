@@ -25,3 +25,7 @@ test('Style applies ordinary combinations and independent display sizes across n
   const {stdout}=await run(t,require('electron'),[path.join(__dirname,'workspace-layout-dom.fixture.cjs'),'--style']);
   assert.match(stdout,/STYLE DOM PASS/);
 });
+test('ROOM uses the shared Library and its own lighting, Inspection artwork and Replay',{timeout:65000},async t=>{
+  const {stdout}=await run(t,require('electron'),[path.join(__dirname,'workspace-layout-dom.fixture.cjs'),'--room']);
+  assert.match(stdout,/ROOM DOM PASS/);
+});

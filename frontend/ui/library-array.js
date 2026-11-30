@@ -1,7 +1,7 @@
 'use strict';
 // RhinE archive.js / motion.js with the Canvas affine drawing adaptation.
 // See SOURCES.md for the browser adaptation boundary.
-const libraryArray = (() => {
+const libraryShelves = (() => {
   const arrayStage = document.getElementById('library-array-template').content.firstElementChild.cloneNode(true);
   const $ = id => arrayStage.querySelector('#'+id);
   const debug = window.createArrayDebug(arrayStage,measureScene);
@@ -11,29 +11,29 @@ const libraryArray = (() => {
   const journalView = $('journal-view'), inspectButton = $('open-journal-more');
   const artworkStatus=$('library-array-status');
   const canvas = $('array'), ctx = canvas.getContext('2d');
-  const browseLabel = '期刊档案架：上下键选期刊，左右键切换货架，Enter 查看';
-  canvas.setAttribute('aria-label', browseLabel);
+  const browseLabel=()=>inRoom()
+    ?'期刊 ROOM：左右键选期刊，上下键切换货架，Enter 查看'
+    :'期刊 ARRAY：上下键选期刊，左右键切换货架，Enter 查看';
+  let layout='array',explicitKey=null;
+  const inRoom=()=>layout==='room';
+  arrayStage.hidden=true;
+  canvas.setAttribute('aria-label',browseLabel());
   let effectiveAppearance = window.allfoldAppearance.current;
   function canvasFont(role, size, weight = 400) {
-    return `${weight} ${effectiveAppearance.sizes[size]}px ${effectiveAppearance.fonts[role]}`;
+    return libraryCanvas.font(effectiveAppearance,role,size,weight);
   }
   let {minSlots,maxSlots}=debug.values;
   let scene;
-  const mix = (a, b, t) => a + (b - a) * t;
-  const easeInOut = t => t < .5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
-  const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
+  const {mix,easeInOut,clamp,spring:Spring,surface,sourceIdentity,transformedQuad}=libraryCanvas;
   const pad = n => String(n).padStart(2, '0');
   // Browser CSS pixels are logical dp; round only at the device-pixel boundary.
   const dp = value => Math.round(value * (devicePixelRatio || 1)) / (devicePixelRatio || 1);
-  function Spring(x = 0, w = 16) { return { x, v: 0, to: x, w }; }
   function stepSpring(s, dt) {
-      if (effectiveAppearance.reducedMotion) { s.x = s.to; s.v = 0; return false; }
-      const a = s.w * s.w * (s.to - s.x) - 2 * s.w * s.v;
-      s.v += a * dt;
-      s.x += s.v * dt;
-      if (Math.abs(s.to - s.x) < 0.01 && Math.abs(s.v) < 0.05) { s.x = s.to; s.v = 0; return false; }
-      return true;
+    return libraryCanvas.stepSpring(s,dt,effectiveAppearance.reducedMotion);
   }
+  const paintSharedCover=libraryCanvas.coverPainter(ctx);
+  const room=createLibraryRoom({canvas,ctx,wake,journalCover,paintCover:paintSharedCover,selectionPlate});
+  const roomView=()=>({shelves,selection:rows,group:selectedShelf,appearance:effectiveAppearance});
 
   let logicalGroups = [], shelves = [], rows = [], journalMeta, railMeta, arrayClear, arrayFrost, railImages;
   const covers=new Map(),hitAreas=[];
@@ -50,14 +50,16 @@ const libraryArray = (() => {
   const arrayActive=()=>arrayStage.isConnected && !arrayStage.closest('[hidden],[inert]') && window.workspaceNavigation.current()==='library';
   const inspecting=()=>!journalView.hidden;
   const inspectionMoving=()=>inspection.time!==(inspection.target?inspection.duration:0);
-  const missingFrames=()=>Boolean(inspection.target && !inspectionFrames.length);
-  const holdingLift=()=>missingFrames() && (effectiveAppearance.reducedMotion || inspection.time>=liftDuration());
+  const sceneReady=()=>inRoom()?room.ready:Boolean(scene);
+  const inspectionReady=()=>inRoom()?room.inspectionReady:inspectionFrames.length===60;
+  const waitingForInspection=()=>Boolean(inspection.target && !inspectionReady());
+  const holdingLift=()=>waitingForInspection() && (effectiveAppearance.reducedMotion || inspection.time>=liftDuration());
   const blocked=()=>window.allfoldLayout.modalActive() || arrayStage.closest('[inert]');
   function refreshArrayControls() {
-    const active=arrayActive(), available=active && !blocked() && dataReady && Boolean(scene);
+    const active=arrayActive(), available=active && !blocked() && dataReady && sceneReady();
     inspectButton.disabled=!available || inspecting();
     const view=active?(inspecting()?'journal':'selected'):'none';
-    debug.setContext(view,available && !inspectionMoving());
+    debug.setContext(view,available && !inspectionMoving(),active?layout:'');
     refreshInspectionReplay();
   }
   window.addEventListener('workbench-overlay-change',present);
@@ -68,7 +70,7 @@ const libraryArray = (() => {
   const AR = { hover: null, pointer: null, hoverTick: -1, focusTick: -1, rulerDrag: null, rulerStart: Spring(0, 14), ticks: new Map() };
   const selectedRow = () => rows[selectedShelf];
   const selectedJournal = () => shelves[selectedShelf]?.journals[selectedRow()?.sel];
-  let W = 0, H = 0, ratio = 1, running = false, lastTime = 0, lastWheel = 0;
+  let W=0,H=0,ratio=1,frameRequest=null,lastTime=0,lastWheel=-Infinity;
   function caseTargets(i,row,group) {
     const active=group===selectedShelf, d=i-row.sel;
     const {selectedLift,shoulderLift}=debug.values;
@@ -95,6 +97,11 @@ const libraryArray = (() => {
 
 
   function syncScene(snap=false) {
+    if(inRoom()){
+      room.resize(W,H,ratio);
+      window.dispatchEvent(new Event('array-layout-change'));
+      return;
+    }
     if(!journalMeta || !W || !H || !shelves.length){scene=null;return;}
     const longest=Math.max(...shelves.map(shelf=>shelf.slots));
     scene=arrayScene.geometry(W,H,journalMeta,casePoly(),debug.values,effectiveAppearance.arrayScale,longest,shelves.length);
@@ -116,6 +123,7 @@ const libraryArray = (() => {
     }
   }
   function measureScene() {
+    if(inRoom())return room.measure();
     if(!scene)return null;
     const {wide,x,y,k,count,slotDx,slotDy,rowDx,rowDy}=scene;
     const start=strip.to,{slots}=shelves[selectedShelf];
@@ -134,29 +142,13 @@ const libraryArray = (() => {
     return [g.x-position*g.rowDx+slot*g.slotDx+lift*ax.z[0]*g.k,
             g.y-position*g.rowDy-slot*g.slotDy+lift*ax.z[1]*g.k];
   }
-  function transformedQuad(q, ox, oy, k) { return q.map(([x, y]) => [ox + x * k, oy + y * k]); }
   function quadImage(image, q, ox, oy, k, alpha = 1) {
-    ctx.save(); ctx.globalAlpha *= alpha;
-    ctx.transform((q[1][0] - q[0][0]) * k / image.width, (q[1][1] - q[0][1]) * k / image.width,
-      (q[3][0] - q[0][0]) * k / image.height, (q[3][1] - q[0][1]) * k / image.height, ox + q[0][0] * k, oy + q[0][1] * k);
-    ctx.drawImage(image, 0, 0); ctx.restore();
-  }
-  function sourceIdentity(source) {
-    return {value:source.issn || source.eissn || '—',label:source.issn?'ISSN':source.eissn?'eISSN':'ISSN / eISSN'};
+    libraryCanvas.quadImage(ctx,image,q,ox,oy,k,alpha);
   }
   function spine(q, ox, oy, k, identifier, label = 'ISSN / eISSN') {
-    ctx.save(); ctx.transform((q[1][0] - q[0][0]) * k / 100, (q[1][1] - q[0][1]) * k / 100,
-      (q[3][0] - q[0][0]) * k / 60, (q[3][1] - q[0][1]) * k / 60, ox + q[0][0] * k, oy + q[0][1] * k);
-    ctx.fillStyle = journalMeta.skin.topPaper ?? effectiveAppearance.colors.panel; ctx.fillRect(3, 2, 94, 56);
-    ctx.fillStyle = journalMeta.skin.labelInk ?? effectiveAppearance.colors.fg; ctx.font = canvasFont('ui','label',500); ctx.fillText(label, 8, 21, 84);
-    ctx.font = canvasFont('mono','body'); ctx.fillText(identifier, 8, 48, 84); ctx.restore();
+    libraryCanvas.spine(ctx,q,ox,oy,k,{value:identifier,label},effectiveAppearance,journalMeta.skin.topPaper,journalMeta.skin.labelInk);
   }
   const titleCache=new Map();
-  function surface(width,height) {
-    const image=document.createElement('canvas');
-    image.width=width;image.height=height;
-    return image;
-  }
   function titleImage(name) {
     const font=`500 ${effectiveAppearance.sizes.label*1.45}px ${effectiveAppearance.fonts.ui}`;
     const paper=journalMeta.skin.topPaper??effectiveAppearance.colors.panel;
@@ -187,9 +179,7 @@ const libraryArray = (() => {
     if(length*k>=65 && height*k>=7)quadImage(titleImage(name),quad,ox,oy,k,alpha);
   }
   function polygonPath(points) {
-    ctx.beginPath();
-    points.forEach(([x,y],i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y));
-    ctx.closePath();
+    libraryCanvas.polygonPath(ctx,points);
   }
   function caseLift(c) {
     return c.lift.x+c.hover.x*debug.values.hoverLift;
@@ -200,8 +190,7 @@ const libraryArray = (() => {
     return transformedQuad(casePoly(),x-originX*k,y-originY*k,k);
   }
   function cornerMarks(quad,alpha=1) {
-    ctx.save();ctx.globalAlpha*=alpha;ctx.fillStyle=effectiveAppearance.colors.accent;
-    quad.forEach(([x,y])=>ctx.fillRect(x-2.5,y-2.5,5,5));ctx.restore();
+    libraryCanvas.cornerMarks(ctx,quad,effectiveAppearance.colors.accent,alpha);
   }
   function selectionPlate(identity,[x,y]) {
     const lx=x+22,ly=y-27;
@@ -294,19 +283,8 @@ const libraryArray = (() => {
     }
     layer(source,1-amount);layer(clear,amount);
   }
-  const coverBlend=surface(256,256);
-  function paintCover({image,blur},quad,x,y,k,clear,tint) {
-    if(!tint && (clear===0 || clear===1)){
-      quadImage(clear?image:blur,quad,x,y,k);
-      return;
-    }
-    const g=coverBlend.getContext('2d');
-    g.globalAlpha=1;g.drawImage(clear===1?image:blur,0,0,256,256);
-    if(clear>0 && clear<1){g.globalAlpha=clear;g.drawImage(image,0,0,256,256);}
-    if(tint){
-      g.globalAlpha=tint;g.fillStyle=effectiveAppearance.colors.bg;g.fillRect(0,0,256,256);
-    }
-    quadImage(coverBlend,quad,x,y,k);
+  function paintCover(cover,quad,x,y,k,clear,tint) {
+    paintSharedCover(cover,quad,x,y,k,clear,tint,effectiveAppearance.colors.bg);
   }
   function railAccent(source) {
     const accent=effectiveAppearance.colors.accent;
@@ -365,6 +343,18 @@ const libraryArray = (() => {
     ctx.fillStyle=effectiveAppearance.colors.bg;ctx.fillRect(0, 0, W, H);
     // Replay draws transient poses without replacing the live hit geometry.
     if(frame===inspection)hitAreas.length=0;
+    if(inRoom()){
+      if(!room.ready || !shelves.length)return;
+      const press=phaseLift(frame),fade=phaseTurn(frame);
+      const changed=room.draw(roomView(),window.visualDebug.values('room'),press,fade,canBrowse()?hitAreas:null);
+      if(fade)room.drawInspection(selectedJournal(),effectiveAppearance,fade);
+      inspectionControls.dataset.fading=String(fade>0);
+      inspectionControls.style.opacity=String(fade);
+      if(fade)layoutJournalControls(room.inspectionPose(effectiveAppearance.inspectionScale)?.bounds);
+      if(changed)window.dispatchEvent(new Event('array-layout-change'));
+      reportArtwork();
+      return;
+    }
     if(!scene)return;
     // Back to front across shelves and within each projected rail.
     const front=Math.max(0,Math.floor(strip.x)),back=Math.min(shelves.length-1,Math.floor(strip.x+scene.count));
@@ -435,11 +425,12 @@ const libraryArray = (() => {
     return {countWidth:countBox.width,countHeight:countBox.height,groupWidth:groupBox.width,groupHeight:groupBox.height};
   }
   function layoutArrayControls(metrics = arrayControlMetrics()) {
-    if (!metrics || !journalMeta || !railMeta || !shelves.length || W<=0 || H<=0) return;
-    const key=[W,H,devicePixelRatio,...Object.values(metrics),shelves[selectedShelf].journals.length,JSON.stringify(debug.values.positions)].join('|');
+    if (!metrics || !sceneReady() || !shelves.length || W<=0 || H<=0) return;
+    const positions=inRoom()?undefined:debug.values.positions;
+    const key=[layout,W,H,devicePixelRatio,...Object.values(metrics),shelves[selectedShelf].journals.length,JSON.stringify(positions)].join('|');
     if (key===arrayControlsKey) return;
     arrayControlsKey=key;
-    arrayControls=arrayControlGeometry(W,H,metrics,shelves[selectedShelf].journals.length,debug.values.positions);
+    arrayControls=arrayControlGeometry(W,H,metrics,shelves[selectedShelf].journals.length,positions);
     for (const [selector,box] of [['.selection-count',arrayControls.count],['.journal-navigation',arrayControls.ruler],['.group-navigation',arrayControls.group]]) {
       const style=collection.querySelector(selector).style;
       style.left=`${box.left}px`;style.top=`${box.top}px`;
@@ -468,13 +459,15 @@ const libraryArray = (() => {
   }
 
   function tick(now) {
-    if(!arrayActive()){running=false;lastTime=0;return;}
+    if(!arrayActive() || document.hidden){frameRequest=null;lastTime=0;return;}
     const dt = lastTime ? Math.min(.05, (now - lastTime) / 1000) : .016;
     lastTime = now;
     let more = stepInspection(dt);
     more = stepInspectionReplay(dt) || more;
-    if (scene && !inspecting()) {
-      more = updateRuler(dt) || more;
+    if(sceneReady() && shelves.length && !inspecting())more=updateRuler(dt) || more;
+    if(inRoom()){
+      more=room.step(Math.min(dt,.032),roomView(),window.visualDebug.values('room')) || more;
+    }else if(scene && !inspecting()){
       more = stepSpring(strip, dt) || more;
       more = stepSpring(selectedDepth,dt) || more;
       rows.forEach((row, group) => {
@@ -493,17 +486,22 @@ const libraryArray = (() => {
     }
     draw();
     if(!inspectionReplay)more=refreshHover() || more;
-    if (more) requestAnimationFrame(tick);
-    else { running=false;lastTime=0; }
+    if(more)frameRequest=requestAnimationFrame(tick);
+    else {frameRequest=null;lastTime=0;}
   }
   function wake() {
-    if (!arrayActive() || running || !dataReady) return;
-    running=true;lastTime=0;
-    requestAnimationFrame(tick);
+    if(!arrayActive() || frameRequest!==null || !dataReady || document.hidden)return;
+    lastTime=0;
+    frameRequest=requestAnimationFrame(tick);
+  }
+  function stopDrawing(){
+    if(frameRequest!==null)cancelAnimationFrame(frameRequest);
+    frameRequest=null;lastTime=0;
   }
   function resizeArray() {
     if(!arrayActive())return;
-    debug.layout();
+    if(inRoom())arrayStage.style.removeProperty('height');
+    else debug.layout();
     const {width,height}=canvas.getBoundingClientRect();
     const scale=devicePixelRatio || 1;
     if(W===width && H===height && ratio===scale)return;
@@ -520,7 +518,8 @@ const libraryArray = (() => {
     return true;
   }
   function applyInspectionTiming() {
-    const {totalDurationMs,liftEndMs}=debug.values;
+    const {pressMs,fadeMs}=window.visualDebug.values('room');
+    const {totalDurationMs,liftEndMs}=inRoom()?{totalDurationMs:pressMs+fadeMs,liftEndMs:pressMs}:debug.values;
     inspection.duration=totalDurationMs/1000;
     inspection.liftEndMs=liftEndMs;
     inspection.time=inspection.target?inspection.duration:0;
@@ -533,6 +532,7 @@ const libraryArray = (() => {
     rebuildShelves(selectedJournal()?.key);
     syncScene(true);
     if(shelves.length)updateJournal();
+    wake();
   }
   const shelfParameters=['array.minSlots','array.maxSlots'];
   const geometryParameters=['array.caseScale','array.casePitch','array.shelfPitch',
@@ -543,7 +543,7 @@ const libraryArray = (() => {
       shelfReallocationPending=true;
       if(!inspectionMoving())applyShelfLimits();
     }
-    if(!changed)return;
+    if(!changed || inRoom())return;
     if(!inspectionMoving() && ids.some(id=>['array.liftEndMs','array.totalDurationMs'].includes(id)))applyInspectionTiming();
     if(ids.includes('array.height'))resizeArray();
     if(ids.some(id=>geometryParameters.includes(id)))syncScene(true);
@@ -553,11 +553,17 @@ const libraryArray = (() => {
     }
     wake();
   });
+  window.visualDebug.subscribe('room',({ids,changed})=>{
+    if(!inRoom() || !changed)return;
+    refreshInspectionReplay();
+    if(!inspectionMoving() && ids.some(id=>id==='room.pressMs' || id==='room.fadeMs'))applyInspectionTiming();
+    wake();
+  });
 
   function bringIntoView(group,index) {
     selectedShelf=group;
     selectedRow().sel=index;
-    aimShelves();
+    if(!inRoom())aimShelves();
     window.dispatchEvent(new Event('array-layout-change'));
   }
   function selectJournal(group,index) {
@@ -675,7 +681,7 @@ const libraryArray = (() => {
     else hideTickLabel();
   }
   function canBrowse() {
-    return Boolean(scene) && dataReady && !inspecting() && arrayActive() && !blocked();
+    return sceneReady() && shelves.length>0 && !inspecting() && arrayActive() && !blocked();
   }
   function rulerTickAt(clientX) {
     const rect = $('journal-ticks').getBoundingClientRect();
@@ -717,7 +723,8 @@ const libraryArray = (() => {
   $('journal-ticks').addEventListener('keydown', event => {
     if (!canBrowse()) return;
     const last = shelves[selectedShelf].journals.length - 1;
-    const index = { ArrowUp: selectedRow().sel + 1, ArrowDown: selectedRow().sel - 1, Home: 0, End: last }[event.key];
+    const delta=inRoom()?{ArrowLeft:-1,ArrowRight:1}:{ArrowUp:1,ArrowDown:-1};
+    const index={Home:0,End:last}[event.key]??(event.key in delta?selectedRow().sel+delta[event.key]:undefined);
     if (index === undefined) return;
     event.preventDefault(); selectJournal(selectedShelf, clamp(index, 0, last));
     $('journal-ticks').children[selectedRow().sel]?.focus({ preventScroll: true });
@@ -752,8 +759,8 @@ const libraryArray = (() => {
     if(!arrayActive() || !inspecting())return 'Open a Journal Inspection to replay.';
     if(!inspection.target || inspectionMoving())return 'Wait for the current Inspection to settle.';
     if(effectiveAppearance.reducedMotion)return 'Replay skipped while reduced motion is enabled.';
-    if(!selectedJournal() || !journalMeta || W<=0 || H<=0 || inspectionFrames.length!==60)
-      return 'Wait for the ARRAY artwork to load.';
+    if(!selectedJournal() || !sceneReady() || W<=0 || H<=0 || !inspectionReady())
+      return `Wait for the ${layout.toUpperCase()} artwork to load.`;
     return '';
   }
   function inspectionReplayStatus() {
@@ -811,7 +818,7 @@ const libraryArray = (() => {
     }
     return Boolean(inspectionReplay);
   }
-  window.arrayInspectionReplay=Object.freeze({
+  const replay=Object.freeze({
     status:inspectionReplayStatus,start:startInspectionReplay,stop:stopInspectionReplay,
     subscribe(callback){replaySubscribers.add(callback);return ()=>replaySubscribers.delete(callback);},
     setInspectorAvailable(available){replayInspectorAvailable=available;refreshInspectionReplay();},
@@ -860,11 +867,12 @@ const libraryArray = (() => {
   }
   function layoutJournalControls(bounds) {
     const area=inspectionControls;
-    if(!bounds || area.dataset.ready!=='true')return;
+    if(!bounds || (!inRoom() && area.dataset.ready!=='true'))return;
     const widgets=[...area.querySelectorAll('[data-journal-widget]')];
     const [heading,back]=widgets.map(widget=>widget.getBoundingClientRect());
     const boxes=journalControlGeometry(area.clientWidth,area.clientHeight,bounds,
-      {headingWidth:heading.width,headingHeight:heading.height,backWidth:back.width,backHeight:back.height},debug.values.positions);
+      {headingWidth:heading.width,headingHeight:heading.height,backWidth:back.width,backHeight:back.height},
+      inRoom()?undefined:debug.values.positions);
     let changed=false;
     for(const widget of widgets){
       const box=boxes[widget.dataset.journalWidget],{left,top}=widget.style;
@@ -894,7 +902,7 @@ const libraryArray = (() => {
   }
 
   function syncInspectionControls() {
-    const ready=inspecting() && !inspectionReplay && inspection.target===1 && !inspectionMoving() && !missingFrames();
+    const ready=inspecting() && !inspectionReplay && inspection.target===1 && !inspectionMoving() && inspectionReady();
     journalView.inert=!ready;
     inspectionControls.dataset.ready=String(ready);
     arrayStage.dataset.inspection=!inspecting()?'browse':ready || inspectionReplay?'open':holdingLift()?'waiting':inspection.target?'opening':'returning';
@@ -902,9 +910,9 @@ const libraryArray = (() => {
     window.dispatchEvent(new Event('array-layout-change'));
   }
   function stepInspection(dt) {
-    if(!inspectionMoving() || (inspection.target && !scene))return false;
-    const end=inspection.target?(missingFrames()?liftDuration():inspection.duration):0;
-    if(effectiveAppearance.reducedMotion)inspection.time=missingFrames()?0:end;
+    if(!inspectionMoving() || (inspection.target && !sceneReady()))return false;
+    const end=inspection.target?(waitingForInspection()?liftDuration():inspection.duration):0;
+    if(effectiveAppearance.reducedMotion)inspection.time=waitingForInspection()?0:end;
     else if(inspection.time!==end)inspection.time=inspection.target?Math.min(end,inspection.time+dt):Math.max(0,inspection.time-dt);
     if(holdingLift()){
       if(arrayStage.dataset.inspection!=='waiting')syncInspectionControls();
@@ -930,11 +938,14 @@ const libraryArray = (() => {
     focusSource=source;
     // Keyboard and ruler selection can get ahead of a moving strip. Keep a
     // clicked case in place, but give an off-screen selection a real start pose.
-    const {sel}=selectedRow(),c=caseState(selectedShelf,sel);
-    const quad=caseOutline(selectedShelf,sel,caseLift(c),c.gap.x);
-    const outside=quad.every(([x])=>x<0) || quad.every(([x])=>x>W) ||
-      quad.every(([,y])=>y<0) || quad.every(([,y])=>y>H);
-    if(outside || rowAlpha(selectedShelf-strip.x)<.08)aimShelves(true);
+    if(inRoom())room.prepareInspection(selectedShelf,selectedRow().sel);
+    else{
+      const {sel}=selectedRow(),c=caseState(selectedShelf,sel);
+      const quad=caseOutline(selectedShelf,sel,caseLift(c),c.gap.x);
+      const outside=quad.every(([x])=>x<0) || quad.every(([x])=>x>W) ||
+        quad.every(([,y])=>y<0) || quad.every(([,y])=>y>H);
+      if(outside || rowAlpha(selectedShelf-strip.x)<.08)aimShelves(true);
+    }
     inspection.target=1;
     collectionControls.inert=true;
     journalView.hidden=false;
@@ -961,7 +972,7 @@ const libraryArray = (() => {
     journalView.hidden=true;
     collectionControls.inert=false;
     arrayStage.classList.remove('inspecting');
-    canvas.setAttribute('aria-label',browseLabel);
+    canvas.setAttribute('aria-label',browseLabel());
     if(shelfReallocationPending)applyShelfLimits();
     syncInspectionControls();
     const active=document.activeElement;
@@ -993,8 +1004,10 @@ const libraryArray = (() => {
       back();event.preventDefault();
     }
     else if (event.target===canvas && !inspecting()) {
-      const action={ArrowUp:()=>moveJournal(1),ArrowDown:()=>moveJournal(-1),
-        ArrowLeft:()=>moveShelf(1),ArrowRight:()=>moveShelf(-1),Enter:()=>openView()}[event.key];
+      const directions=inRoom()
+        ?{ArrowLeft:()=>moveJournal(-1),ArrowRight:()=>moveJournal(1),ArrowUp:()=>moveShelf(1),ArrowDown:()=>moveShelf(-1)}
+        :{ArrowUp:()=>moveJournal(1),ArrowDown:()=>moveJournal(-1),ArrowLeft:()=>moveShelf(1),ArrowRight:()=>moveShelf(-1)};
+      const action=event.key==='Enter'?openView:directions[event.key];
       if(action){action();event.preventDefault();}
     }
   });
@@ -1003,7 +1016,8 @@ const libraryArray = (() => {
     event.preventDefault();
     if(performance.now()-lastWheel<160)return;
     lastWheel=performance.now();
-    if(Math.abs(event.deltaX)>Math.abs(event.deltaY))moveShelf(Math.sign(event.deltaX));
+    if(inRoom() && event.shiftKey)moveShelf(Math.sign(event.deltaX || event.deltaY));
+    else if(Math.abs(event.deltaX)>Math.abs(event.deltaY))moveShelf(Math.sign(event.deltaX));
     else moveJournal(Math.sign(event.deltaY));
   }, {passive:false});
   // Same point-in-polygon hit testing as the existing Canvas adaptation.
@@ -1021,10 +1035,12 @@ const libraryArray = (() => {
     return hitAreas.findLast(h=>contains(h.quad,x,y))??null;
   }
   function refreshHover() {
-    const next=AR.pointer && canBrowse()?hit(AR.pointer):null;
+    const pointer=AR.pointer;
+    const next=pointer && canBrowse() && document.elementFromPoint(pointer.clientX,pointer.clientY)===canvas?hit(pointer):null;
     canvas.style.cursor=next?'pointer':'';
-    if(next?.group===AR.hover?.group && next?.index===AR.hover?.index)return false;
+    if(next?.group===AR.hover?.group && next?.index===AR.hover?.index && next?.slot===AR.hover?.slot)return false;
     AR.hover=next;
+    if(inRoom())room.setHover(next);
     return true;
   }
   canvas.addEventListener('pointermove',event=>{
@@ -1039,21 +1055,29 @@ const libraryArray = (() => {
     if(!canBrowse())return;
     const match=hit(event);
     if(!match)return;
-    if(match.group===selectedShelf && match.index===selectedRow().sel)openView();
+    const shelf=shelves[match.group];
+    if(match.index===undefined){
+      // Backfill can represent a catalogue shelf outside the kept rows.
+      if(shelf?.journals.length)selectJournal(match.group,match.slot<0?0:shelf.journals.length-1);
+    }else if(match.group===selectedShelf && match.index===selectedRow().sel &&
+        (!inRoom() || explicitKey===selectedJournal().key))openView();
     else selectJournal(match.group,match.index);
   });
   function arrayFontsChanged() {
     if(arrayActive() && shelves.length){layoutArrayControls();layoutRuler();}
   }
   window.allfoldAppearance.subscribe(({current,previous,colorsChanged,fontsChanged,motionChanged,
-      uiTextSizeChanged,arrayScaleChanged,caseChanged})=>{
+      uiTextSizeChanged,arrayScaleChanged,caseChanged,roomSceneChanged})=>{
     effectiveAppearance=current;
-    if(caseChanged)selectCaseArtwork();
+    if(inRoom()?roomSceneChanged:caseChanged){
+      if(inRoom() && inspecting())finishReturn(true);
+      replaceArtwork();present();
+    }
     if(colorsChanged && current.colors.bg!==previous.colors.bg)tintContours=new WeakMap();
     if(colorsChanged && current.colors.accent!==previous.colors.accent)accentedRails=new WeakMap();
     if(colorsChanged || fontsChanged || uiTextSizeChanged)placeholderRevision++;
     if(fontsChanged || uiTextSizeChanged)arrayFontsChanged();
-    if(arrayScaleChanged)syncScene(true);
+    if(arrayScaleChanged && !inRoom())syncScene(true);
     if(motionChanged){
       refreshInspectionReplay();
       if(current.reducedMotion && inspecting())stepInspection(0);
@@ -1127,6 +1151,10 @@ const libraryArray = (() => {
       entry.pair=coverPair(journal,entry.source);
       entry.revision=placeholderRevision;
     }
+    if(inRoom()){
+      covers.delete(journal.key);covers.set(journal.key,entry);
+      if(covers.size>112)covers.delete(covers.keys().next().value);
+    }
     return entry.pair;
   }
   function rebuildShelves(selectedKey) {
@@ -1149,9 +1177,10 @@ const libraryArray = (() => {
     if(index>=0)rows[index].sel=shelves[index].journals.findIndex(j=>j.key===selectedKey);
     cancelRulerDrag();hideTickLabel();AR.hover=null;AR.hoverTick=AR.focusTick=-1;AR.ticks.clear();
     hitAreas.length=0;
+    if(inRoom())room.reset();
     $('journal-ticks').dataset.group='';arrayControlsKey='';
   }
-  function makeArtworkSelection() {
+  function makeArrayArtwork() {
     const source=caseArtwork.selection(effectiveAppearance.caseId,effectiveAppearance.customCase);
     const controller=new AbortController();
     return {
@@ -1159,7 +1188,7 @@ const libraryArray = (() => {
         controller.abort();
         for(const image of inspectionFrames)image.close?.();
       },
-      array:{label:'ARRAY',status:'idle',read:()=>Promise.all([source.array(),caseArtwork.rails()]),
+      browse:{label:'ARRAY',status:'idle',read:()=>Promise.all([source.array(),caseArtwork.rails()]),
       install([shell,rail]){
         journalMeta=shell.meta;[arrayClear,arrayFrost]=shell.images;
         railMeta=rail.meta;railImages=rail.images;
@@ -1169,51 +1198,64 @@ const libraryArray = (() => {
         install(frames){inspectionFrames=frames;}},
     };
   }
-  let artwork=makeArtworkSelection();
-  function selectCaseArtwork() {
+  let artwork=null;
+  function replaceArtwork() {
     stopInspectionReplay();
     if(inspecting() && !inspection.target)finishReturn();
-    artwork.dispose();
-    artwork=makeArtworkSelection();
+    artwork?.dispose();
+    artwork=null;
     journalMeta=arrayClear=arrayFrost=CASE_POLY=scene=null;
     inspectionFrames=[];hitAreas.length=0;
     inspection.time=0;
     ctx.clearRect(0,0,canvas.width,canvas.height);
-    syncInspectionControls();presentArtwork();
+    syncInspectionControls();
+  }
+  function reportArtwork(){
+    const status=artworkStatus;
+    const selection=artwork;
+    if(!dataReady || !shelves.length || !selection){status.hidden=true;return;}
+    const resource=inspecting() && selection.browse.status==='ready'?selection.inspection:selection.browse;
+    const waiting=waitingForInspection(),roomBrowse=inRoom() && resource===selection.browse;
+    const partial=roomBrowse && room.degraded,loadingFaces=roomBrowse && room.fallbackPending;
+    const statusKey=[resource.label,resource.status,waiting,partial,loadingFaces].join(':');
+    status.hidden=resource.status==='ready' && !partial && !loadingFaces;
+    if(status.dataset.state!==statusKey){
+      status.dataset.state=statusKey;
+      if(resource.status==='failed' || partial){
+        const retry=button('重试',`重新载入 ${resource.label}`,()=>{
+          if(selection!==artwork)return;
+          selection.retry?.();
+          if(resource.status==='failed')resource.status='idle';
+          presentArtwork();wake();
+        });
+        status.replaceChildren(partial?'部分 ROOM 图像载入失败。 ':`${resource.label} 图像载入失败。 `,retry);
+      }else if(!status.hidden)status.textContent=loadingFaces?'正在载入 ROOM 分面…':`正在载入 ${resource.label} 图像…`;
+      if(waiting){
+        const label=`返回 ${layout.toUpperCase()}`;
+        status.append(' ',button(label,label,back));
+      }
+    }
   }
   function presentArtwork(){
     if(!arrayActive())return;
-    const status=artworkStatus;
-    if(!dataReady || !shelves.length){status.hidden=true;return;}
-    // Inspection also draws its shelf during the lift and return.
-    const selection=artwork;
-    const resource=inspecting() && selection.array.status==='ready'?selection.inspection:selection.array;
-    const waiting=missingFrames();
-    const statusKey=resource.label+':'+resource.status+':'+waiting;
-    status.hidden=resource.status==='ready';
-    if(status.dataset.state!==statusKey){
-      status.dataset.state=statusKey;
-      if(resource.status==='failed'){
-        const retry=button('重试',`重新载入 ${resource.label}`,()=>{
-          if(selection!==artwork || resource.status!=='failed')return;
-          resource.status='idle';presentArtwork();
-        });
-        status.replaceChildren(`${resource.label} 图像载入失败。 `,retry);
-      }else if(!status.hidden)status.textContent=`正在载入 ${resource.label} 图像…`;
-      if(waiting)status.append(' ',button('返回 ARRAY','返回 ARRAY',back));
-    }
-    collectionControls.inert=inspecting() || !journalMeta;
+    if(!dataReady || !shelves.length){reportArtwork();return;}
+    const selection=artwork??=(inRoom()
+      ?room.selectArtwork(effectiveAppearance.roomScene,effectiveAppearance.resolvedMode)
+      :makeArrayArtwork());
+    const resource=inspecting() && selection.browse.status==='ready'?selection.inspection:selection.browse;
+    reportArtwork();
+    collectionControls.inert=inspecting() || selection.browse.status!=='ready';
     if(resource.status!=='idle')return;
     resource.status='loading';
     resource.read().then(data=>{
       if(selection!==artwork){
-        if(resource===selection.inspection)for(const image of data)image.close?.();
+        if(Array.isArray(data))for(const image of data)image.close?.();
         return;
       }
       resource.install(data);
       resource.status='ready';
       if(arrayActive()){
-        if(resource===selection.array)present();
+        if(resource===selection.browse)present();
         else {
           presentArtwork();
           syncInspectionControls();
@@ -1226,7 +1268,29 @@ const libraryArray = (() => {
     });
   }
 
-  function update({journals,groups,selectedKey,emptyMessage}) {
+  function setLayout(next) {
+    if(layout===next){arrayStage.hidden=next==='grid';return;}
+    const replace=inRoom() || next==='room';
+    finishReturn();
+    stopDrawing();AR.pointer=null;AR.hover=null;
+    layout=next;
+    arrayStage.hidden=layout==='grid';
+    arrayStage.dataset.shelfLayout=layout;
+    arrayStage.setAttribute('aria-label',`Journal ${layout.toUpperCase()}`);
+    canvas.setAttribute('aria-label',browseLabel());
+    $('back').textContent=`← RETURN TO ${layout.toUpperCase()}`;
+    $('previous-journal').textContent=inRoom()?'←':'↑';
+    $('next-journal').textContent=inRoom()?'→':'↓';
+    $('previous-group').textContent=inRoom()?'↓':'←';
+    $('next-group').textContent=inRoom()?'↑':'→';
+    delete inspectionControls.dataset.fading;
+    inspectionControls.style.removeProperty('opacity');
+    if(replace)replaceArtwork();
+    applyInspectionTiming();
+  }
+  function update({journals,groups,selectedKey,emptyMessage,layout:nextLayout}) {
+    setLayout(nextLayout);
+    explicitKey=selectedKey;
     journalByKey=new Map(journals.map(journal=>[journal.key,journal]));
     for(const key of covers.keys())if(!journalByKey.has(key))covers.delete(key);
     const groupsById=new Map(groups.map(({id,name})=>[id,{id,name,journals:[]}]));
@@ -1235,7 +1299,7 @@ const libraryArray = (() => {
     logicalGroups=[...groupsById.values()].filter(group=>group.journals.length);
     const nextStructure=JSON.stringify(logicalGroups.map(({id,name,journals})=>[id,name,journals.map(j=>j.key)]));
     const currentKey=selectedJournal()?.key;
-    if(inspecting() && currentKey!==selectedKey)finishReturn();
+    if(inspecting() && (currentKey!==selectedKey || (inRoom() && nextStructure!==structure)))finishReturn();
     if(nextStructure!==structure){
       structure=nextStructure;
       rebuildShelves(selectedKey);
@@ -1250,6 +1314,7 @@ const libraryArray = (() => {
       }
     }
     dataReady=true;
+    if(!shelves.length && inRoom() && artwork)replaceArtwork();
     collection.hidden=!shelves.length;
     $('array-empty').hidden=shelves.length>0;
     if(!shelves.length)$('array-empty').textContent=emptyMessage;
@@ -1264,18 +1329,26 @@ const libraryArray = (() => {
     wake();
   }
   function present() {
-    if(!arrayActive()){refreshArrayControls();return;}
+    if(!arrayActive()){
+      stopDrawing();AR.pointer=null;AR.hover=null;
+      if(inRoom() && artwork){if(inspecting())finishReturn();replaceArtwork();}
+      refreshArrayControls();return;
+    }
     presentArtwork();
-    if(!resizeArray() && !scene)syncScene(true);
+    if(!resizeArray() && !sceneReady())syncScene(true);
     if(shelves.length)updateJournal();
     refreshArrayControls();
     wake();
   }
   window.addEventListener('workspace-navigation-state',present);
   window.addEventListener('resize',resizeArray);
+  document.addEventListener('visibilitychange',()=>{
+    if(document.hidden)stopDrawing();
+    else present();
+  });
   return Object.freeze({
-    debug,update,updateCover,
-    show(visible){arrayStage.hidden=!visible;present();},
+    debug,replay,update,updateCover,
+    get canvas(){return canvas;},
     mount(center,select){
       onSelect=select;
       center.append(arrayStage);

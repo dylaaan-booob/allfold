@@ -326,7 +326,8 @@ test('user presets restore ordinary CUSTOM sources, mode and case without captur
   assert.equal(appearance.current.colors.accent,'#ff1111');
   assert.equal(appearance.current.caseId,'white');
   const id=appearance.savePreset('Deep water');
-  assert.deepEqual(json(appearance.userPresets),[{id,name:'Deep water',palette:'custom',mode:'system',caseId:'blackout',custom}]);
+  assert.deepEqual(json(appearance.userPresets),[{id,name:'Deep water',palette:'custom',mode:'system',caseId:'blackout',
+    roomCase:'frost',roomLight:null,custom}]);
   appearance.setCustomColor('dark','accent','#dd6622');
   appearance.setCustomColor('light','fg','#123456');
   const independent={uiFont:'system-sans',readingFont:'system-sans',uiTextSize:125,abstractSize:110,
@@ -408,4 +409,44 @@ test('ARRAY slot limits and decimal steps are validated together in edits and ex
   assert.deepEqual([reopened.values('array').liftEndMs,reopened.values('array').totalDurationMs],[599,600]);
   reopened.undo();
   assert.deepEqual([reopened.values('array').liftEndMs,reopened.values('array').totalDurationMs],[650,651]);
+});
+
+test('ROOM combinations keep material lights, legacy presets and ordinary choices independent',()=>{
+  const key='allfold.ui.appearance';
+  const storage=new Map([['allfold.developer-mode','true'],[key,JSON.stringify({userPresets:[
+    {id:'user:legacy',name:'Legacy',palette:'classic',mode:'dark',caseId:'white'},
+  ]})]]);
+  const {appearance,visual}=visualFixture(storage);
+  assert.equal(appearance.current.roomScene,'cream');
+  appearance.setPreference('roomCase','white');
+  assert.equal(appearance.current.roomScene,'white-l2');
+  appearance.setPreference('roomLightWhite','l3');
+  assert.throws(()=>appearance.setPreference('roomLightWhite','l6'),/Invalid/);
+  appearance.setPreference('roomCase','blackout');
+  appearance.setPreference('roomLightBlackout','l6');
+  appearance.setPreference('roomCase','white');
+  appearance.setPreference('caseId','glass');
+  visual.update({'appearance.roomCase':'blackout','appearance.roomLightBlackout':'l5','room.pressMs':240});
+  assert.equal(appearance.current.roomScene,'blackout-l5');
+  assert.equal(visual.values('room').pressMs,240);
+  assert.equal(visual.update({'appearance.roomLightBlackout':'l3'}),false);
+  const id=appearance.savePreset('Backlight');
+  appearance.applyPreset('user:legacy');
+  assert.equal(appearance.preference('roomCase'),'white');
+  assert.equal(appearance.preference('roomLightWhite'),'l3');
+  visual.undo();
+  assert.equal(appearance.current.roomScene,'white-l3');
+  assert.equal(visual.values('room').pressMs,180);
+  visual.redo();
+  visual.save();
+  const reopened=visualFixture(storage);
+  assert.equal(reopened.appearance.current.roomScene,'blackout-l5');
+  reopened.visual.setEnabled(false);
+  reopened.appearance.restoreDefaultPreset();
+  assert.equal(reopened.appearance.current.roomScene,'cream');
+  assert.equal(reopened.appearance.preference('roomLightBlackout'),'l1');
+  const events=[];
+  reopened.appearance.subscribe(event=>events.push([event.current.caseId,event.current.roomScene,event.roomSceneChanged]));
+  reopened.appearance.applyPreset(id);
+  assert.deepEqual(events,[['glass','white-l3',true]]);
 });

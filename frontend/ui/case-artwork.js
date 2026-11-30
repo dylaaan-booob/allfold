@@ -8,14 +8,19 @@ const caseArtwork=(()=>{
   const railFiles=new Map();
   let activeJobs=0;
 
-  async function loadImage(url) {
+  async function loadImage(url,signal) {
+    signal?.throwIfAborted();
     const image=new Image();
+    const abort=()=>image.removeAttribute('src');
+    signal?.addEventListener('abort',abort,{once:true});
     image.src=url;
-    await image.decode();
-    return image;
+    try{
+      await image.decode();
+      return image;
+    }finally{signal?.removeEventListener('abort',abort);}
   }
-  async function loadJSON(url) {
-    const response=await fetch(url);
+  async function loadJSON(url,signal) {
+    const response=await fetch(url,{signal});
     if(!response.ok)throw Error(`${url}: ${response.status}`);
     return response.json();
   }
@@ -107,5 +112,5 @@ const caseArtwork=(()=>{
       Promise.all(['front','mid','back'].map(async end=>[end,await file(`rail-${end}.png`)]))]);
     return {meta,images:Object.fromEntries(images)};
   }
-  return Object.freeze({selection,loadImage,rails});
+  return Object.freeze({selection,loadImage,loadJSON,rails});
 })();

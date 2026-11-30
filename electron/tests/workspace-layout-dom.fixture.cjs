@@ -3,7 +3,8 @@
 const {app,BrowserWindow,ipcMain}=require('electron'),http=require('node:http'),fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const assert=require('node:assert/strict');
 const {attachBusinessSocket}=require('./business-socket.fixture.cjs');
-const normalMotion=process.argv.includes('--inspection-replay'),styleOnly=process.argv.includes('--style');
+const roomOnly=process.argv.includes('--room');
+const normalMotion=roomOnly || process.argv.includes('--inspection-replay'),styleOnly=process.argv.includes('--style');
 const temp=fs.mkdtempSync(path.join(os.tmpdir(),'allfold-layout-dom-'));
 app.setPath('userData',temp);
 if(!normalMotion)app.commandLine.appendSwitch('force-prefers-reduced-motion','reduce');
@@ -83,7 +84,7 @@ function workspaceSnapshot() {
 const run={snapshot:{status:'IDLE',task_id:null,inputs:null,resources_released:true},current_result:null,
   latest_result:{availability:'not_found'},next_run:{available:false,message:'Offline fixture',inputs:null}};
 let loginState={active:false,phase:'idle',resources_released:true,cancel_requested:false,finished_at:null,services:[]};
-const mimes={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.woff2':'font/woff2','.ttf':'font/ttf','.otf':'font/otf','.png':'image/png','.webp':'image/webp','.mp4':'video/mp4'};
+const mimes={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.woff2':'font/woff2','.ttf':'font/ttf','.otf':'font/otf','.png':'image/png','.jpg':'image/jpeg','.webp':'image/webp','.mp4':'video/mp4'};
 let initialWorkspaceFailures=2,rejectAutosave=false,holdWorkspaceResponse,holdPaperActionResponse,resolveInitialCAS,credentialState={ok:false,error:'cas_store_unreadable',configured:false,username:'',revision:'d'.repeat(64)};
 const credentialWrites=[],apiRequests=[],apiMutations=[],rendererErrors=[];
 const carsiResources=[
@@ -94,7 +95,8 @@ let gokbUnavailable=false,holdGokbResponse,holdServiceAutosave,holdImportPreview
 const collectionRetries=[],fieldWrites=[],bodyActions=[],paperQueries=[];
 let holdFieldResponse,holdFieldRead,holdPaperBatchResponse,localRefreshFailure=false,retryAccessAvailable=false,failCoverDetailOnce=false,holdCoverDetail;
 const artworkRequests=[];
-let holdArtwork;
+let holdArtwork,roomCover;
+const roomRequests=[];
 const server=http.createServer((req,res)=>{
   const url=new URL(req.url,'http://fixture'),route=url.pathname;
   if(route.startsWith('/api/')){
@@ -116,6 +118,9 @@ const server=http.createServer((req,res)=>{
       const send=()=>{res.writeHead(200,{'Content-Type':'application/json','X-Allfold-State-Context':stamp});res.end(body);};
       if(holdCoverDetail){const release=holdCoverDetail;holdCoverDetail=null;release(send);}else send();
     }else {
+      if(id===emptyJournal.key && roomCover){
+        res.writeHead(200,{'Content-Type':'image/png'});res.end(roomCover);return;
+      }
       res.writeHead(200,{'Content-Type':'image/webp'});fs.createReadStream(path.join(ui,'assets/cases/white/array-clear.webp')).pipe(res);
     }
     return;
@@ -339,12 +344,13 @@ const server=http.createServer((req,res)=>{
     res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(data));return;
   }
   const relative=route==='/'?'index.html':decodeURIComponent(route.replace(/^\/static\/ui\//,''));
-  if(/^assets\/(cases|rail)\//.test(relative)){
-    artworkRequests.push(relative);
+  if(/^assets\/(cases|rail|room)\//.test(relative)){
+    (relative.startsWith('assets/room/')?roomRequests:artworkRequests).push(relative);
     if(relative===holdArtwork?.path){
       const {resolve}=holdArtwork;holdArtwork=null;
       resolve((ok=true)=>{
-        res.writeHead(200,{'Content-Type':'image/webp','Cache-Control':'no-store'});
+        res.writeHead(200,{'Content-Type':mimes[path.extname(relative)],'Cache-Control':'no-store'});
+        if(res.destroyed)return;
         if(ok)fs.createReadStream(path.join(ui,relative)).pipe(res);
         else res.end('unreadable fixture image');
       });
@@ -636,7 +642,8 @@ async function verifyVisualExchange() {
   });
   assert.equal(apiRequests.length,requestCount,'Visual exchange made a business request: '+apiRequests.slice(requestCount).join(', '));
 }
-const gridSelector='#s-journal-layout [data-layout=grid]',arraySelector='#s-journal-layout [data-layout=array]';
+const gridSelector='#s-journal-layout [data-layout=grid]',arraySelector='#s-journal-layout [data-layout=array]',
+  roomSelector='#s-journal-layout [data-layout=room]';
 const click=selector=>js('document.querySelector('+JSON.stringify(selector)+').click()');
 const arrayReady="document.getElementById('library-array-status').hidden && document.getElementById('array').width>0 && document.getElementById('array').height>0";
 const inspectionOpen="document.getElementById('library-array').dataset.inspection==='open' && !document.getElementById('journal-view').inert";
@@ -915,7 +922,7 @@ async function verifyStyle() {
   await ready("workspaceNavigation.current()==='style' && document.querySelector('#style-preview-case img')?.naturalWidth>0");
   assert.equal(await js("document.querySelectorAll('#style-content [data-case-id]').length"),12);
   assert.deepEqual(await js("Array.from(document.querySelectorAll('.style-section>h2'),node=>node.textContent)"),
-    ['ARRAY CASE','COLOUR SCHEME','DISPLAY','PRESETS']);
+    ['ARRAY CASE','ROOM CASE','COLOUR SCHEME','DISPLAY','PRESETS']);
   assert.equal(await js("document.querySelectorAll('#style-content .style-display select').length"),7);
   assert.equal(await js("document.querySelector('#style-view [data-sidebar],[data-style-group]')"),null);
   const before=await js("allfoldAppearance.preference('caseId')");
@@ -962,7 +969,9 @@ async function verifyStyle() {
   await group('presets');await click('#style-user-presets [data-preset-id]');await capture('style-presets');
   await navigate('library');await ready(arrayReady);
   const surface=await js("allfoldAppearance.current.colors.bg");
-  assert.equal(await js("Array.from(document.getElementById('array').getContext('2d').getImageData(0,0,1,1).data).slice(0,3).map(byte=>byte.toString(16).padStart(2,'0')).join('')"),surface.slice(1));
+  const canvasCorner="Array.from(document.getElementById('array').getContext('2d').getImageData(0,0,1,1).data).slice(0,3).map(byte=>byte.toString(16).padStart(2,'0')).join('')";
+  await ready(`${canvasCorner}==='${surface.slice(1)}'`);
+  assert.equal(await js(canvasCorner),surface.slice(1));
   const scaled=await js(canvasSignature);
   await navigate('style');await group('display');await select('arrayScale',100);await navigate('library');
   await ready(`${canvasSignature}!==${scaled}`);
@@ -1102,11 +1111,14 @@ async function verifyCustomCase() {
   const pendingPreset=new Promise(resolve=>{holdArtwork={resolve,path:'assets/cases/custom-masks/array-clear-m2.webp'};});
   await click('#style-user-presets [data-preset-id]');
   const releasePreset=await pendingPreset;
+  await click('[data-room-case="glass"]');
+  assert.equal(await js("document.getElementById('style-preset-status').textContent"),'',
+    'A pending combination still owned ROOM after a new ROOM choice');
   await click('[data-palette="field"]');
   releasePreset();
   await js(`caseArtwork.selection('custom',${JSON.stringify(first)}).array().then(()=>true)`);
-  assert.deepEqual(await js("['caseId','palette'].map(allfoldAppearance.preference)"),['white','field'],
-    'A delayed CUSTOM preset overwrote a newer palette choice');
+  assert.deepEqual(await js("['caseId','palette','roomCase'].map(allfoldAppearance.preference)"),['white','field','glass'],
+    'A delayed CUSTOM preset overwrote a newer appearance choice');
 }
 
 async function verifyInspectionReplay() {
@@ -1263,7 +1275,7 @@ async function verifyArrayScene(cdp) {
   const first=journals[0].issn;
   await chooseGridJournal(first);
   await click(arraySelector);
-  const scene="libraryArray.debug.measurementElements()?.scene";
+  const scene="libraryShelves.debug.measurementElements()?.scene";
   const composition=mode=>`${scene}?.sceneMode===${JSON.stringify(mode)}`;
   const shelf="document.getElementById('group-number').textContent";
   const hit="getComputedStyle(document.getElementById('array')).cursor==='pointer'";
@@ -1386,6 +1398,276 @@ async function verifyLibraryContext() {
   await ready("document.getElementById('s-message').textContent.includes('Fixture import saved') || document.getElementById('s-message').textContent.includes('Library 响应已过期')");
   assert.ok(await js("document.getElementById('s-file-preview').hidden"),'Reconnect discarded the confirmed import receipt');
 }
+
+async function verifyRoom(cdp) {
+  const measurementScene='libraryShelves.debug.measurementElements()?.scene';
+  const roomPath=(scene,mode)=>`assets/room/${scene}/${mode}/`;
+  const roomReady=(scene,mode)=>`${measurementScene}?.roomScene==='${scene}' &&
+    ${measurementScene}?.roomMode==='${mode}' && ${measurementScene}?.roomVisibleDecorative>0 && ${arrayReady}`;
+  const stage="document.getElementById('library-array')",canvas="document.getElementById('array')";
+  const browse=`${stage}.dataset.inspection==='browse'`,waiting=`${stage}.dataset.inspection==='waiting'`;
+  const key=name=>js(`${canvas}.dispatchEvent(new KeyboardEvent('keydown',{key:'${name}',bubbles:true,cancelable:true}))`);
+  const wheel=(deltaX,deltaY,shiftKey=false)=>js(`${canvas}.dispatchEvent(new WheelEvent('wheel',
+    {deltaX:${deltaX},deltaY:${deltaY},shiftKey:${shiftKey},bubbles:true,cancelable:true}))`);
+  const shelf="document.getElementById('group-number').textContent";
+  const prefer=(name,value)=>js(`allfoldAppearance.setPreference('${name}','${value}')`);
+  const select=(name,value)=>js(`(()=>{
+    const field=document.getElementById('style-${name}');
+    field.value='${value}';field.dispatchEvent(new Event('change',{bubbles:true}));
+  })()`);
+  const delayArtwork=name=>new Promise(resolve=>{holdArtwork={resolve,path:name};});
+  const idle=()=>js(`(async()=>{
+    const schedule=window.requestAnimationFrame;
+    let frames=0;
+    window.requestAnimationFrame=callback=>{frames++;return schedule.call(window,callback);};
+    try{await new Promise(resolve=>setTimeout(resolve,220));return frames;}
+    finally{window.requestAnimationFrame=schedule;}
+  })()`);
+  const materialRequest=(scene,mode,prefix)=>roomRequests.some(name=>name.startsWith(roomPath(scene,mode)+prefix));
+  const drawn=(scene,mode,prefix)=>`Array.from(window.fixtureRoomDraws).some(name=>name.startsWith('${roomPath(scene,mode)+prefix}'))`;
+  const expectScene=async(scene,mode)=>{await ready(roomReady(scene,mode));};
+  const inspect=()=>click('#open-journal-more');
+  // Points inside distinct resting silhouettes in the source projection at
+  // 776 × 593. Apply the same cover-fit offset after changing the Sidebar.
+  const point=(x,y)=>js(`(()=>{
+    const box=${canvas}.getBoundingClientRect(),scale=Math.max(box.width/2560,box.height/1580)/(593/1580);
+    return {x:box.left+box.width/2+(${x}-388)*scale,y:box.top+box.height/2+(${y}-296.5)*scale};
+  })()`);
+  const hover=async(x,y)=>{
+    const target=await point(x,y);
+    await mouse(cdp,'mouseMoved',target,false);
+    await ready(`${canvas}.style.cursor==='pointer'`);
+    return target;
+  };
+  const tap=async(x,y)=>{
+    const target=await hover(x,y);
+    await mouse(cdp,'mousePressed',target);
+    await mouse(cdp,'mouseReleased',target);
+  };
+
+  assert.deepEqual(roomRequests,[],'Workspace loaded ROOM assets at start');
+  await navigate('style');
+  await js("document.getElementById('style-title-room').scrollIntoView({block:'start'})");
+  await ready("document.querySelector('#style-preview-room img')?.naturalWidth>0");
+  assert.deepEqual(await js("Array.from(document.querySelectorAll('[data-room-case]'),node=>node.dataset.roomCase)"),
+    ['frost','glass','white','blackout']);
+  await click('[data-room-case=white]');await select('roomLightWhite','l3');
+  await select('mode','dark');
+  await ready("document.querySelector('[data-room-case=white] img').src.includes('/white-l3/dark/preview.jpg')");
+  await js("document.getElementById('style-preset-name').value='Room backlight'");
+  await click('#style-save-preset');
+  await click('[data-room-case=blackout]');await select('roomLightBlackout','l6');
+  await click('#style-user-presets [data-preset-id]');
+  assert.deepEqual(await js("['roomCase','roomLightWhite','roomLightBlackout','caseId'].map(allfoldAppearance.preference)"),
+    ['white','l3','l6','white']);
+  await click('#style-restore-default');
+  assert.ok(roomRequests.length>0 && roomRequests.every(name=>name.endsWith('/preview.jpg')));
+
+  await navigate('library');
+  await click('#s-developer-mode');
+  await js(`(()=>{
+    window.fixtureRoomDraws=new Set();
+    window.fixtureRoomFrames=0;
+    const proto=CanvasRenderingContext2D.prototype,draw=proto.drawImage;
+    proto.drawImage=function(image,...args){
+      if(image instanceof HTMLImageElement){
+        const name=new URL(image.src).pathname,offset=name.indexOf('assets/room/');
+        if(offset>=0){
+          window.fixtureRoomDraws.add(name.slice(offset));
+          if(name.endsWith('/plate.jpg'))window.fixtureRoomFrames++;
+        }
+      }
+      return draw.call(this,image,...args);
+    };
+    visualDebug.update({'array.minSlots':3,'array.maxSlots':6});
+  })()`);
+  await click(roomSelector);await expectScene('cream','light');
+  assert.ok(!await js(librarySelection),'Opening ROOM selected a real Journal in Details');
+  assert.ok(materialRequest('cream','light','rest-L'),'ROOM did not request distance artwork');
+  await ready(drawn('cream','light','rest-L'));
+  await ready(`${measurementScene}.roomVisibleJournals>0`);
+  assert.equal(await js(`${canvas}.clientWidth===document.getElementById('library-center').clientWidth`),true);
+  await wait(350);
+  assert.equal(await idle(),0,'ROOM Browse did not settle');
+  const originalShelves=await js(shelf),originalFrame=await js(canvasSignature);
+  await js("visualDebug.update({'array.maxSlots':4})");
+  await ready(`${shelf}!==${JSON.stringify(originalShelves)} && ${canvasSignature}!==${originalFrame}`);
+  const resizedFrames=await js('window.fixtureRoomFrames');
+  await js("visualDebug.update({'array.maxSlots':6})");
+  await ready(`${shelf}===${JSON.stringify(originalShelves)} && window.fixtureRoomFrames>${resizedFrames}`);
+  await key('ArrowRight');await ready(`${librarySelection}==='0004-0000'`);
+  await key('ArrowUp');await ready(`${shelf}.startsWith('SHELF 02')`);
+  const upper=await js(librarySelection);
+  await wheel(0,110);await ready(`${librarySelection}!==${JSON.stringify(upper)}`);
+  await wait(170);await wheel(0,110,true);await ready(`${shelf}.startsWith('SHELF 03')`);
+  await wait(170);await wheel(-110,0);await ready(`${shelf}.startsWith('SHELF 02')`);
+  await click(gridSelector);
+  assert.equal(await js("document.querySelector('#s-journals [data-current=true]')?.dataset.journal"),await js(librarySelection));
+  await chooseGridJournal(emptyJournal.key);
+  await click(roomSelector);await expectScene('cream','light');
+  await key('ArrowLeft');await ready(`${librarySelection}==='0020-0000'`);
+  await wait(600);
+  await tap(267,356);
+  await ready(`${librarySelection}==='${emptyJournal.key}' && ${browse}`);
+  await wait(560);
+  await tap(258,322);assert.ok(await js(browse),'An empty endpoint opened Inspection');
+  const beforeHover=await js(canvasSignature);
+  await hover(445,244);
+  await ready(`${canvasSignature}!==${beforeHover}`);
+  await tap(445,244);assert.equal(await js(librarySelection),emptyJournal.key,'Fill-only shelf changed Journal selection');
+  const narrow=await js(`${canvas}.clientWidth`);
+  await click('#journal-directory-sidebar [data-sidebar-close]');
+  await ready(`${canvas}.clientWidth>=${narrow+279}`);
+  await wait(120);
+  await tap(423,304);
+  assert.ok(await js(`${shelf}.startsWith('SHELF 03') && ${browse}`),
+    `Cross-shelf click chose ${await js(librarySelection)} on ${await js(shelf)}`);
+  await click('#s-library-page [data-sidebar-trigger=subject]');
+  await chooseGridJournal(emptyJournal.key);
+  await click(roomSelector);await expectScene('cream','light');
+  await mouse(cdp,'mouseMoved',{x:10,y:10},false);
+  await wait(450);
+  const placeholder=await js(canvasSignature);
+  roomCover=Buffer.from(await js(`(()=>{
+    const canvas=document.createElement('canvas');canvas.width=720;canvas.height=548;
+    const ctx=canvas.getContext('2d');
+    ctx.fillStyle='#dbceb0'; ctx.fillRect(0,0,720,548);
+    ctx.fillStyle='#233e4c'; ctx.fillRect(86,20,532,508);
+    ctx.fillStyle='#a6baaf'; ctx.fillRect(86,110,532,190);
+    ctx.fillStyle='#243b4a';ctx.font='44px sans-serif';ctx.fillText('FIELD NOTES',125,213);
+    ctx.fillStyle='#eee8d9';ctx.font='24px sans-serif';ctx.fillText('Journal of Synthetic Studies',125,432);
+    return canvas.toDataURL().split(',')[1];
+  })()`),'base64');
+  covers[emptyJournal.key]={state:'Uploaded',width:720,height:548,
+    crop:{x:96,y:20,size:508},sha256:'a'.repeat(64)};
+  businessSocket.change({domain:'library-cover-image',resource:emptyJournal.key});
+  await ready(`${canvasSignature}!==${placeholder}`);
+  await capture('ui04-frost-light');
+  const original=await js(canvasSignature),framesBefore=roomRequests.filter(name=>name.includes('inspect-')).length;
+  assert.equal(framesBefore,0,'ROOM Browse loaded Inspection');
+  const held=delayArtwork(roomPath('cream','light')+'inspect-00.webp');
+  await js(`${canvas}.focus()`);
+  await key('Enter');const release=await held;
+  await ready(waiting);
+  assert.notEqual(await js(canvasSignature),original,'Press did not raise the selected case');
+  assert.equal(await idle(),0,'The pressed ROOM scene kept drawing while its front was delayed');
+  release(false);
+  await ready("document.querySelector('#library-array-status').textContent.includes('载入失败')");
+  await capture('ui04-room-press');
+  await click('#library-array-status button');
+  await ready(inspectionOpen);
+  await capture('ui04-room-inspection');
+  assert.equal(await js(librarySelection),emptyJournal.key);
+  assert.deepEqual(roomRequests.filter(name=>name.includes('inspect-')),Array(2).fill(roomPath('cream','light')+'inspect-00.webp'));
+  assert.ok(!artworkRequests.some(name=>name.includes('inspect-')),'ROOM Inspection loaded ARRAY frames');
+
+  await clickInspector('open');await ready(replayReady);
+  await js("document.getElementById('developer-inspector-measurements').open=true");
+  await ready(`${measurement('roomScene')}==='cream' && ${measurement('roomMode')}==='light'`);
+  assert.equal(await js(measurement('canvas')),await js(viewSize('#library-center')));
+  const editRoomNumber=(name,value)=>js(`(()=>{
+    const field=document.querySelector('[data-visual-value="room.${name}"]');
+    field.value='${value}';field.dispatchEvent(new Event('input',{bubbles:true}));field.dispatchEvent(new Event('change',{bubbles:true}));
+  })()`);
+  await editRoomNumber('waveHeight',2.8);
+  assert.equal(await js("visualDebug.values('room').waveHeight"),2.8);
+  await editRoomNumber('pressMs',260);
+  assert.equal(await js("visualDebug.values('room').pressMs"),260);
+  await clickInspector('undo');assert.equal(await js("visualDebug.values('room').pressMs"),180);
+  await clickInspector('redo');await clickInspector('save');
+  assert.equal(await js("JSON.parse(localStorage.getItem('allfold.developer-snapshot')).overrides['room.pressMs']"),260);
+  const settled=await js(canvasSignature);
+  await clickInspector('replay');await ready(replaying);
+  await ready(`${canvasSignature}!==${settled}`);
+  await capture('ui04-room-replay');
+  await ready(`!(${replaying}) && ${inspectionOpen}`);
+  assert.equal(await js(librarySelection),emptyJournal.key);
+  await clickInspector('close');
+  await js("document.getElementById('back').focus()");
+  await key('Escape');await ready(browse);
+  assert.ok(await js(`document.activeElement===${canvas}`),'Return did not restore Canvas focus');
+
+  const stale=delayArtwork(roomPath('glass','light')+'plate.jpg');
+  await prefer('roomCase','glass');const releaseStale=await stale;
+  const absent=delayArtwork(roomPath('white-l2','light')+'node-0_4-front.webp');
+  await prefer('roomCase','white');
+  const failSample=await absent;failSample(false);
+  await ready("document.getElementById('library-array-status').textContent.includes('部分 ROOM')");
+  assert.equal(await js(`${measurementScene}.roomScene`),'white-l2');
+  await click('#library-array-status button');await expectScene('white-l2','light');
+  releaseStale();
+  await ready(`${measurementScene}?.roomScene==='white-l2'`);
+  assert.ok(materialRequest('white-l2','light','node-'),'WHITE did not request position samples');
+  await ready(drawn('white-l2','light','node-'));
+  await wait(500);await capture('ui04-white-toplight');
+  const topLight=await js(canvasSignature);
+  await prefer('roomLightWhite','l3');await expectScene('white-l3','light');
+  await ready(drawn('white-l3','light','node-'));
+  await wait(500);
+  assert.notEqual(await js(canvasSignature),topLight);
+  await capture('ui04-white-backlight');
+  await prefer('mode','dark');await expectScene('white-l3','dark');
+  await wait(500);await capture('ui04-white-backlight-dark');
+
+  await prefer('roomCase','glass');await expectScene('glass','dark');
+  assert.ok(materialRequest('glass','dark','rest-L'),'GLASS did not request distance artwork');
+  await ready(drawn('glass','dark','rest-L'));
+
+  await prefer('motion','reduce');await prefer('roomCase','blackout');await expectScene('blackout-l1','dark');
+  assert.ok(materialRequest('blackout-l1','dark','node-'),'BLACKOUT did not request position samples');
+  await ready(drawn('blackout-l1','dark','node-'));
+  const pending=delayArtwork(roomPath('blackout-l1','dark')+'inspect-00.webp');
+  await inspect();const releaseFront=await pending;
+  await ready(waiting);assert.equal(await js(inspectionOpen),false);
+  await click(gridSelector);releaseFront();
+  assert.equal(await js(librarySelection),emptyJournal.key);
+  await click(roomSelector);await expectScene('blackout-l1','dark');
+  assert.ok(await js(browse),'Late Inspection took over a re-entered ROOM');
+  await inspect();await ready(inspectionOpen);
+  await click('#back');await ready(browse);
+  const emptyGroup=await js("Array.from(document.querySelectorAll('#s-entities button')).find(button=>button.textContent.includes('Group 4'))?.dataset.entity");
+  await click(`#s-entities button[data-entity="${emptyGroup}"]`);
+  await ready("!document.getElementById('array-empty').hidden");
+  assert.ok(!await js(librarySelection));
+  await click('#s-entities button[data-entity="all"]');
+  await chooseGridJournal(emptyJournal.key);
+  await click(arraySelector);await ready(arrayReady);
+  assert.equal(await js(librarySelection),emptyJournal.key);
+  assert.ok(!roomRequests.some(name=>name.includes('/rhine/')));
+
+  const addedGroups=Array.from({length:40},(_,index)=>'Distant Group '+(index+1));
+  const addedJournals=addedGroups.flatMap((group,index)=>Array.from({length:6},(_,slot)=>({
+    name:`Remote Shelf Journal ${index+1} · ${slot+1}`,issn:`${4100+index}-000${slot}`,
+    eissn:null,group,labels:'',access_service_id:null,
+  })));
+  settings.values.library.groups.push(...addedGroups);
+  settings.values.library.journals.push(...addedJournals);
+  await reloadWorkspace();
+  await prefer('motion','system');await prefer('mode','light');await prefer('roomCase','glass');
+  await navigate('library');await click(roomSelector);await expectScene('glass','light');
+  const distant=addedJournals.at(-1);
+  const distantFront=delayArtwork(roomPath('glass','light')+'inspect-00.webp');
+  await click('#search-open');
+  await js(`(async()=>{
+    const query=document.getElementById('s-search');
+    query.value=${JSON.stringify(distant.name)};query.dispatchEvent(new Event('input'));
+    document.getElementById('workspace-search-option-0').click();
+    await Promise.resolve();
+    const stage=${canvas},ctx=stage.getContext('2d'),fill=ctx.fillText;
+    ctx.fillText=function(text,...args){
+      if(text===${JSON.stringify('ISSN '+distant.issn)})window.fixtureDistantPlate=true;
+      return fill.call(this,text,...args);
+    };
+    stage.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
+  })()`);
+  const releaseDistant=await distantFront;
+  try{
+    await ready(`${waiting} && ${librarySelection}==='${distant.issn}'`);
+    assert.ok(await js('window.fixtureDistantPlate'),'Press started with its selected Journal outside the room');
+  }finally{releaseDistant();}
+  await ready(inspectionOpen);
+}
+
 app.whenReady().then(async()=>{
   try {
     await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -1396,6 +1678,17 @@ app.whenReady().then(async()=>{
     win=new BrowserWindow({width:1200,height:800,show:false,webPreferences:{sandbox:true,contextIsolation:true,backgroundThrottling:false,partition:'layout-test',preload:path.join(__dirname,'workspace-layout-preload.fixture.cjs')}});
     win.webContents.on('console-message',event=>{if(event.level==='error'){rendererErrors.push(event.message);console.error('RENDERER',event.message,event.lineNumber,event.sourceId);}});
     const url=`http://127.0.0.1:${server.address().port}/`;
+    if(roomOnly){
+      initialWorkspaceFailures=0;firstCAS=false;
+      await win.loadURL('about:blank');
+      await withChromiumInput(async cdp=>{
+        await cdp.sendCommand('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'no-preference'}]});
+        await win.loadURL(url);await ready("window.uiWorkspace?.ready() && !document.getElementById('list-candidates').disabled");
+        await verifyRoom(cdp);
+      });
+      assert.deepEqual(rendererErrors,[]);
+      console.log('ROOM DOM PASS');return;
+    }
     if(styleOnly){
       firstCAS=false;initialWorkspaceFailures=0;
       await win.loadURL(url);await ready('window.uiWorkspace?.ready()');

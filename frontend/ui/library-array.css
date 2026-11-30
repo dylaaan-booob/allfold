@@ -5,6 +5,9 @@
 #array{position:absolute;inset:0;width:100%;height:100%;display:block;outline-offset:-4px}
 #library-array-status{position:absolute;z-index:4;top:16px;left:16px;max-width:75%;font-size:var(--text-caption);color:var(--text-muted)}
 #library-array-status button{color:var(--fg);text-decoration:underline}
+#library-array[data-shelf-layout=room] #library-array-status{
+  padding:6px 9px;background:var(--bg);border:var(--rule-thin) solid var(--line-dim)
+}
 #array-empty{position:absolute;inset:0;display:grid;place-content:center;margin:0;text-align:center}
 #library-array .collection,#journal-view,#library-array .inspection-controls{position:absolute;inset:0;pointer-events:none}
 #library-array .collection-bottom{position:absolute;inset:0;pointer-events:none;transition:opacity .16s}
@@ -35,10 +38,12 @@
 #library-array .group-navigation>button{width:36px;height:36px;padding:0;font-size:1rem}
 
 #journal-view{z-index:3}
-#journal-view .inspection-controls:not([data-ready=true]){visibility:hidden}
+#journal-view .inspection-controls:not([data-ready=true],[data-fading=true]){visibility:hidden}
 #journal-view .inspection-heading,#journal-view .review-back{position:absolute;width:max-content}
 #journal-view .inspection-heading{font-size:var(--text-caption);line-height:1rem;letter-spacing:.08em}
 #journal-view #back{background:var(--bg);pointer-events:auto}
+#library-array[data-shelf-layout=room] :is(#open-journal-more,.inspection-heading){background:var(--bg)}
+#library-array[data-shelf-layout=room] .inspection-heading{padding:4px 8px;color:var(--fg)}
 #library-array.inspection-replaying::after{
   content:'INSPECTION REPLAY';position:absolute;z-index:4;pointer-events:none;top:16px;left:16px;
   padding:4px 8px;background:var(--fg);color:var(--bg);font:var(--text-caption)/1rem var(--font-ui)

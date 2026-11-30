@@ -17,9 +17,10 @@ window.visualDebug=(()=>{
     const [min,max]=layout.limits[name];
     return Object.freeze({...parameter,type:'number',unit:'px',min,max,step:1});
   };
-  const number=(name,label,defaultValue,unit,min,max,step=1)=>Object.freeze({
-    id:'array.'+name,name,label,defaultValue,type:'number',unit,min,max,step,
+  const numberFor=domain=>(name,label,defaultValue,unit,min,max,step=1)=>Object.freeze({
+    id:domain+'.'+name,name,label,defaultValue,type:'number',unit,min,max,step,
   });
+  const number=numberFor('array'),roomNumber=numberFor('room');
   const dimension=(name,label)=>Object.freeze({
     id:'array.'+name,name,label,defaultValue:null,type:'dimension',unit:'px',min:0,
   });
@@ -29,11 +30,13 @@ window.visualDebug=(()=>{
   const group=(label,parameters)=>Object.freeze({label,parameters:Object.freeze(parameters)});
   const groups=Object.freeze({
     workbench:group('Workbench Layout',Object.entries(layout.defaults).map(workbenchParameter)),
-    appearance:group('Appearance',appearance.selections),
+    appearance:group('Appearance',appearance.selections.filter(({name})=>!name.startsWith('room'))),
     appearanceColors:group('Palette colors',appearance.colorParameters),
-    array:group('ARRAY',[
+    shelves:group('Shelf capacity',[
       number('minSlots','Minimum shelf slots',10,'',1,120),
       number('maxSlots','Maximum shelf slots',30,'',1,120),
+    ]),
+    array:group('ARRAY',[
       dimension('height','Height'),
       number('caseScale','Base case scale',.54,'×',.2,1.2,.01),
       number('casePitch','Case spacing',1,'',.5,2.5,.05),
@@ -52,11 +55,22 @@ window.visualDebug=(()=>{
       position('count','Count'),position('ruler','Ruler'),position('group','Group'),
       position('inspectionHeading','Inspection heading'),position('inspectionBack','Inspection back'),
     ]),
+    room:group('ROOM',[
+      ...appearance.selections.filter(({name})=>name.startsWith('room')),
+      roomNumber('waveHeight','Wave height',2.4,'',0,6,.05),
+      roomNumber('waveAlong','Along-shelf radius',7,'',.5,20,.1),
+      roomNumber('waveAcross','Across-shelf radius',1.3,'',.1,5,.05),
+      roomNumber('selectedLift','Selected lift',1.6,'',0,4,.05),
+      roomNumber('hoverLift','Hover lift',.6,'',0,2,.05),
+      roomNumber('inspectionLift','Inspection lift',.7,'',0,3,.05),
+      roomNumber('pressMs','Press duration',180,'ms',50,1000),
+      roomNumber('fadeMs','Fade duration',220,'ms',50,2000),
+    ]),
   });
   const parameters=Object.values(groups).flatMap(({parameters})=>parameters);
   const layoutParameters=parameters.filter(parameter=>!parameter.id.startsWith('appearance.'));
   const definitions=new Map(parameters.map(parameter=>[parameter.id,parameter]));
-  const subscribers={workbench:new Set(),array:new Set(),status:new Set()};
+  const subscribers={workbench:new Set(),array:new Set(),room:new Set(),status:new Set()};
   let importPreviews=new WeakMap();
   let enabled=false,working={},saved={},effective;
   const widthPreferences={},savedWidths={},widthSaveErrors=new Set();
@@ -191,21 +205,21 @@ window.visualDebug=(()=>{
     return replaceOverrides(candidate.overrides);
   }
   function resolve() {
-    const workbench={},array={positions:{}},overrides=enabled?working:{};
+    const values={workbench:{},array:{positions:{}},room:{}},overrides=enabled?working:{};
     for(const {id,name,type,defaultValue} of layoutParameters){
-      const inherited=id.startsWith('workbench.')?(widthPreferences[name]??defaultValue):defaultValue;
+      const domain=id.split('.')[0];
+      const inherited=domain==='workbench'?(widthPreferences[name]??defaultValue):defaultValue;
       const value=Object.hasOwn(overrides,id)?overrides[id]:inherited;
-      if(id.startsWith('workbench.'))workbench[name]=value;
-      else if(type==='position')array.positions[name]=value;
-      else array[name]=value;
+      if(type==='position')values.array.positions[name]=value;
+      else values[domain][name]=value;
     }
-    Object.freeze(array.positions);
-    return {workbench:Object.freeze(workbench),array:Object.freeze(array)};
+    Object.freeze(values.array.positions);
+    for(const domain of Object.values(values))Object.freeze(domain);
+    return values;
   }
   function resolvedValue(values,parameter) {
-    if(parameter.id.startsWith('workbench.'))return values.workbench[parameter.name];
     if(parameter.type==='position')return values.array.positions[parameter.name];
-    return values.array[parameter.name];
+    return values[parameter.id.split('.')[0]][parameter.name];
   }
   function status() {
     const pendingChange=pending && changedIds(pending.before,working).length>0;
@@ -226,7 +240,7 @@ window.visualDebug=(()=>{
     const ids=[...new Set([...touched,...changed])];
     effective=next;
     if(touched.some(id=>id.startsWith('appearance.')))appearance.setOverrides(enabled?working:{});
-    for(const name of ['workbench','array']){
+    for(const name of ['workbench','array','room']){
       const relevant=ids.filter(id=>id.startsWith(name+'.'));
       if(!relevant.length)continue;
       const event={ids:relevant,phase,changed:relevant.some(id=>changed.has(id))};

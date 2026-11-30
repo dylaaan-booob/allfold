@@ -34,9 +34,13 @@
   <script defer src="workspace-navigation.js"></script>
   <script defer src="workspace-layout.js"></script>
   <script defer src="case-artwork.js"></script>
+  <script defer src="room-artwork.js"></script>
   <script defer src="style-page.js"></script>
   <script defer src="array-debug.js"></script>
   <script defer src="array-scene.js"></script>
+  <script defer src="library-canvas.js"></script>
+  <script defer src="room-scene.js"></script>
+  <script defer src="library-room.js"></script>
   <script defer src="library-array.js"></script>
   <script defer src="justice.js"></script>
   <script defer src="paragraph-layout.js"></script>
@@ -234,7 +238,7 @@
     <div class="s-content">
       <section id="library-view" hidden class="configuration-page" aria-label="Library"></section>
       <template id="library-array-template">
-        <section id="library-array" data-inspection="browse" aria-label="Journal ARRAY">
+        <section id="library-array" data-inspection="browse" data-shelf-layout="array" aria-label="Journal ARRAY">
           <canvas id="array" tabindex="0" aria-label="期刊档案架"></canvas>
           <div id="library-array-status" role="status" hidden></div>
           <p id="array-empty" class="s-empty" role="status" hidden></p>

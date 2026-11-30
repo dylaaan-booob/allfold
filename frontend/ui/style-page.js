@@ -136,9 +136,14 @@
     caseAction?.status.replaceChildren();
     caseAction=null;
   }
-  function applyCustomCase(recipe,status,apply,preset=false) {
+  function applyCustomCase(recipe,status,apply,preset=null) {
     cancelCaseAction();
     const keys=preset?['caseId','customCase','palette','mode','custom']:['caseId','customCase'];
+    if(preset?.roomCase){
+      keys.push('roomCase');
+      const light=appearance.roomLightField(preference('roomCase'));
+      if(light)keys.push(light);
+    }
     const previous=keys.map(preference);
     const action={status,preset,current:()=>keys.every((key,index)=>preference(key)===previous[index])};
     caseAction=action;
@@ -269,6 +274,14 @@
         caseEditor=customCaseEditor(group);
         options.append(caseEditor.editor);
       }else options.append(customEditor());
+    }else if(key==='room'){
+      const grid=element('div','style-grid');
+      for(const {value,label} of definition('roomCase').options){
+        const image=element('img');
+        image.alt='';image.loading='lazy';image.decoding='async';
+        grid.append(card(label,'roomCase',value,image));
+      }
+      options.append(grid,prefSelect('roomLightWhite'),prefSelect('roomLightBlackout'));
     }else if(key==='presets')presetControls(options);
     else{
       const controls=element('div','style-display');
@@ -289,6 +302,7 @@
         if(target.dataset.caseId==='custom')caseEditor.open();
         else {caseEditor.close();appearance.setPreference('caseId',target.dataset.caseId);}
       }
+      if(target.dataset.roomCase)appearance.setPreference('roomCase',target.dataset.roomCase);
       if(target.dataset.palette){
         if(caseAction?.preset)cancelCaseAction();
         appearance.setPreference('palette',target.dataset.palette);
@@ -297,7 +311,7 @@
         cancelCaseAction();caseEditor.close();
         const id=target.dataset.presetId;
         const preset=appearance.userPresets.find(item=>item.id===id);
-        if(preset?.customCase)applyCustomCase(preset.customCase,$('style-preset-status'),()=>appearance.applyPreset(id),true);
+        if(preset?.customCase)applyCustomCase(preset.customCase,$('style-preset-status'),()=>appearance.applyPreset(id),preset);
         else appearance.applyPreset(id);
       }
       if(target.dataset.deletePreset){
@@ -327,14 +341,40 @@
     if(preference('caseId')!==preset.caseId || preference('palette')!==preset.palette ||
         (preset.mode && preference('mode')!==preset.mode))return false;
     if(preset.customCase && !appearance.sameRecipe(preset.customCase,preference('customCase')))return false;
+    if(preset.roomCase && (preference('roomCase')!==preset.roomCase || ordinaryRoomLight(preset.roomCase)!==preset.roomLight))return false;
     const custom=preference('custom');
     return !preset.custom || modes.every(mode=>Object.keys(colorNames).every(key=>custom[mode][key]===preset.custom[mode][key]));
+  }
+  const ordinaryRoomLight=material=>preference(appearance.roomLightField(material))??null;
+  const roomPreview=material=>roomArtwork.preview(
+    appearance.roomScene(material,ordinaryRoomLight(material)),appearance.current.resolvedMode);
+  function renderRoomPreview(preview,url,tile){
+    const stage=element('div','style-room-preview'),image=element('img');
+    image.alt='';image.decoding='async';image.loading='lazy';
+    const failed=element('div','style-image-error'),retry=button('Retry','style-action');
+    failed.hidden=true;
+    let attempt=0;
+    image.addEventListener('error',()=>{failed.hidden=false;});
+    image.addEventListener('load',()=>{
+      if(document.activeElement===retry)tile?.focus({preventScroll:true});
+      failed.hidden=true;
+    });
+    retry.addEventListener('click',()=>{image.src=url+'?retry='+(++attempt);});
+    failed.append(element('span','','Preview unavailable'),retry);
+    image.src=url;stage.append(image,failed);preview.append(stage);
   }
   function renderPreview(group){
     const {key:section,options,preview,hoverCard}=group;
     if(preview.contains(document.activeElement))return;
     const focused=document.activeElement?.closest('.style-card');
     const tile=options.contains(hoverCard)?hoverCard:options.contains(focused)?focused:null;
+    if(section==='room'){
+      const material=tile?.dataset.roomCase || preference('roomCase'),url=roomPreview(material);
+      if(group.previewKey===url)return;
+      group.previewKey=url;preview.replaceChildren();
+      renderRoomPreview(preview,url,tile ?? options.querySelector('[aria-pressed=true]'));
+      return;
+    }
     const presets=section==='presets'?[...appearance.userPresets,...appearance.builtinPresets]:[];
     const preset=presets.find(item=>item.id===tile?.dataset.presetId) || presets.find(matches);
     const editingCase=section==='case' && caseDraft && (!tile || tile.dataset.caseId==='custom');
@@ -364,9 +404,14 @@
       const stage=casePreview(caseId,'style-hero',1,tile,recipe);
       if(section==='presets')presetSurface(stage,{palette,custom},mode);
       preview.append(stage,element('h3','style-preview-name',preset?.name || labelOf('caseId',caseId)));
-      if(section==='presets')preview.append(element('p','style-preset-summary',[
-        labelOf('palette',palette),labelOf('caseId',caseId),labelOf('mode',preset?.mode || preference('mode')),
-      ].join(' · ')));
+      if(section==='presets'){
+        const labels=[labelOf('palette',palette),labelOf('caseId',caseId),labelOf('mode',preset?.mode || preference('mode'))];
+        if(preset?.roomCase){
+          labels.push('ROOM '+labelOf('roomCase',preset.roomCase));
+          if(preset.roomLight)labels.push(labelOf(appearance.roomLightField(preset.roomCase),preset.roomLight));
+        }
+        preview.append(element('p','style-preset-summary',labels.join(' · ')));
+      }
     }
   }
   function sync(){
@@ -374,6 +419,8 @@
     if(page.hidden)return;
     renderUserPresets();
     for(const select of content.querySelectorAll('[data-appearance]'))select.value=String(preference(select.dataset.appearance));
+    for(const name of ['roomLightWhite','roomLightBlackout'])
+      $('style-'+name).parentElement.hidden=name!==appearance.roomLightField(preference('roomCase'));
     $('style-frost').checked=preference('frost');
     const custom=preference('custom');
     $('style-custom').hidden=preference('palette')!=='custom';
@@ -383,10 +430,15 @@
     }
     const presets=new Map([...appearance.builtinPresets,...appearance.userPresets].map(p=>[p.id,p]));
     for(const tile of content.querySelectorAll('.style-card')){
-      const {palette,caseId,presetId}=tile.dataset;
+      const {palette,caseId,presetId,roomCase}=tile.dataset;
       const preset=presets.get(presetId);
-      const active=preset?matches(preset):palette?palette===preference('palette'):caseId===preference('caseId');
+      const active=preset?matches(preset):palette?palette===preference('palette'):roomCase
+        ?roomCase===preference('roomCase'):caseId===preference('caseId');
       tile.setAttribute('aria-pressed',String(active));
+      if(roomCase){
+        const image=tile.querySelector('img'),url=roomPreview(roomCase);
+        if(image.getAttribute('src')!==url)image.src=url;
+      }
       if(caseId==='custom'){
         const image=tile.querySelector('img'),recipe=preference('customCase');
         if(!appearance.sameRecipe(recipe,imageRecipes.get(image))){
@@ -405,7 +457,7 @@
   window.workspaceNavigation.register('style',{
     enter(){
       if(!sections.size){
-        for(const [key,title] of [['case','ARRAY CASE'],['colour','COLOUR SCHEME'],['display','DISPLAY'],['presets','PRESETS']])
+        for(const [key,title] of [['case','ARRAY CASE'],['room','ROOM CASE'],['colour','COLOUR SCHEME'],['display','DISPLAY'],['presets','PRESETS']])
           mountSection(key,title);
       }
       sync();
