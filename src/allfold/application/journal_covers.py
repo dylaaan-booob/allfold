@@ -220,6 +220,18 @@ def _read_image(root: int, record: dict) -> bytes | None:
             os.close(covers)
 
 
+def _cover_revision(assets_dir: Path, root: int, record: dict) -> str:
+    captured = (str(assets_dir.absolute()), _identity(os.fstat(root)), record)
+    return hashlib.sha256(json.dumps(captured, sort_keys=True).encode("utf-8")).hexdigest()
+
+
+def _saved_cover_detail(assets_dir: Path, root: int, record: dict) -> dict:
+    state = "Uploaded" if record["source_type"] == "uploaded" else "Downloaded"
+    return {"state": state, "message": "", "has_record": True,
+            **{key: record[key] for key in ("sha256", "width", "height")},
+            "crop": record.get("crop"), "revision": _cover_revision(assets_dir, root, record)}
+
+
 def cover_details(assets_dir: Path, journal_key: str) -> dict:
     try:
         with _assets(assets_dir) as root:
@@ -229,10 +241,7 @@ def cover_details(assets_dir: Path, journal_key: str) -> dict:
             if _read_image(root, record) is None:
                 return {"state": "Generated", "message": "Saved image is missing or damaged.",
                         "has_record": True}
-            state = "Uploaded" if record["source_type"] == "uploaded" else "Downloaded"
-            return {"state": state, "message": "", "has_record": True,
-                    **{key: record[key] for key in ("sha256", "width", "height")},
-                    "crop": record.get("crop")}
+            return _saved_cover_detail(assets_dir, root, record)
     except FileNotFoundError:
         return {"state": "Generated", "message": "", "has_record": False}
     except (OSError, CoverError) as error:
@@ -323,15 +332,13 @@ def _write_manifest(root: int, records: dict, journal_key: str, on_change) -> No
             pass
 
 
-def save_crop(assets_dir: Path, journal_key: str, sha256: str, crop: dict, *, config_path: Path,
+def save_crop(assets_dir: Path, journal_key: str, revision: str, crop: dict, *, config_path: Path,
               on_change=None) -> dict:
     with _assets(assets_dir) as root, _manifest_lock(root):
         _saved_journal(journal_key, config_path=config_path)
         records = _manifest(root)
         record = records.get(journal_key)
-        if record is None:
-            raise CoverError("Journal has no saved cover")
-        if record["sha256"] != sha256:
+        if record is None or _cover_revision(assets_dir, root, record) != revision:
             raise CoverConflict("Cover changed; reopen Crop for the current image")
         data = _read_image(root, record)
         if data is None:
@@ -348,9 +355,7 @@ def save_crop(assets_dir: Path, journal_key: str, sha256: str, crop: dict, *, co
         if record.get("crop") != crop:
             record["crop"] = dict(crop)
             _write_manifest(root, records, journal_key, on_change)
-        state = "Uploaded" if record["source_type"] == "uploaded" else "Downloaded"
-        return {"state": state, "message": "", "has_record": True,
-                **{key: record[key] for key in ("sha256", "width", "height", "crop")}}
+        return _saved_cover_detail(assets_dir, root, record)
 
 
 def _save_cover(assets_dir: Path, journal_key: str, data: bytes, *, source_type: str,

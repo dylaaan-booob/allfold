@@ -256,7 +256,19 @@ Ordinary Run completion and healthy focus only confirm pending Paper work.
 
 `GET /api/ui/library` returns the accepted `library` collection of Journals, Groups, Labels and Access Services, Library revision fields, Journal Registry metadata and cover details. It can run before a Workspace exists. The two Library views and Details use the same editable draft. The shared Settings save and autosave responses use `values.library` and the `library_revision_exists` and `library_revision_digest` fields. Autosave sends only edited collection members under `changes.library`. The server applies those members to the revision-checked Library and validates the resulting Library as a whole.
 
-Journal search, resource lookup and Service choice use `/api/ui/library/journals/…`. Cover image, detail, crop, upload and search use `/api/ui/library/covers/…`. Research Scope preview, confirm and export use the Library namespace. Library collection and Journal Registry changes publish `library`. Cover search publishes `library-cover-search`. An updated cover publishes the affected key in `library-cover-image`. Changing the accepted cover assets directory invalidates `library-cover-image` without a key so the renderer refreshes all covers through the Library snapshot. A change to accepted source identities or names invalidates `workspace-structure`. Paper changes publish Workspace resources independently.
+Journal search, resource lookup and Service choice use
+`/api/ui/library/journals/…`. Cover image, detail, crop, upload and search
+use `/api/ui/library/covers/…`. A Crop submission sends the detail's
+`revision` as `cover_revision`, binding the edit to the captured cover
+record and asset directory. Research Scope preview, confirm and export
+use the Library namespace.
+
+Library collection and Journal Registry changes publish `library`. Cover search
+publishes `library-cover-search`. An updated cover publishes the affected key in
+`library-cover-image`. Changing the accepted cover assets directory invalidates
+`library-cover-image` without a key so the renderer refreshes all covers through
+the Library snapshot. A change to accepted source identities or names invalidates
+`workspace-structure`. Paper changes publish Workspace resources independently.
 
 ## Workspace Paper reads
 

@@ -140,10 +140,10 @@ abstract edits compare that field's generation. Other named local fields use the
 latest payload; the last successful explicit edit wins. Body generation prevents
 late completion after unlink/replacement without invalidating metadata increments.
 
-`LibraryMissingError`, `LibraryExistsError`, `LibraryCorruptError`,
-`UnsupportedLibrarySchema`, `UnsafeLibraryPath` and `LibraryBusyError` distinguish
-library failures. `PaperNotFoundError`, `IdentityConflict`, `StaleWriteError` and
-`InvalidPaperState` distinguish Paper failures. All derive from `LibraryError`.
+`PaperDatabaseMissing`, `PaperDatabaseExists`, `PaperDatabaseCorrupt`,
+`UnsupportedPaperSchema`, `UnsafePaperDatabase` and `PaperDatabaseBusy` distinguish
+database failures. `PaperNotFoundError`, `IdentityConflict`, `StaleWriteError` and
+`InvalidPaperState` distinguish Paper failures. All derive from `PaperStorageError`.
 Invalid input raises `ValueError`, including Pydantic validation errors.
 
 ## Identity, metadata and dates
