@@ -57,6 +57,7 @@ app.whenReady().then(async()=>{
     disposeIPC=installBrowserIPC({ipcMain,hostWindow:win,origin,browser});await win.loadURL(origin+'/');
     // Native child Views need a compositor surface for real input and capture on macOS.
     win.show();app.focus({steal:true});win.focus();await ready(()=>Promise.resolve(win.isFocused()),'fixture Window focus');
+    const [windowWidth,windowHeight]=win.getSize(),resizedWindow=[windowWidth-100,windowHeight-40];
     await ready(()=>host('!!window.allfoldWorkbench'),'shell');
     const tab=browser.createTab({present:false});let requestObserved=false;
     const observeRequestStart=tab.navigation.observeRequestStart.bind(tab.navigation);
@@ -77,8 +78,8 @@ app.whenReady().then(async()=>{
       assert(await page(tab,"result.textContent==='Synthetic challenge complete'"),'keyboard could not submit local challenge: '+JSON.stringify(await page(tab,'({active:document.activeElement.id,code:code.value,result:result.textContent})')));
       await click(tab.view.webContents,'#popup');assert(await page(tab,"document.getElementById('local-dialog').open"),'local webpage dialog did not open');await key(tab.view.webContents,'Escape');
       assert(!(await page(tab,"document.getElementById('local-dialog').open")),'Escape did not close local webpage dialog');
-      await size(1100,760);let rect=await bounds('Resized with Docked Tabs');
-      assert(rect.height<wide.height && rect.x===wide.x,'Resize changed Docked Tabs or left stale native bounds');
+      await size(...resizedWindow);let rect=await bounds('Resized with Docked Tabs');
+      assert(rect.width<wide.width && rect.height<wide.height && rect.x===wide.x,'Resize changed Docked Tabs or left stale native bounds');
       await click(win.webContents,'#browser-tabs-toggle');
       const closed=await bounds('Tabs closed');
       assert(closed.x<rect.x && closed.width>rect.width,'Closing Docked Tabs did not release native view space');
@@ -131,7 +132,7 @@ app.whenReady().then(async()=>{
       await capture('run-task-focus',tab);await click(win.webContents,'#browser-return');assert(await host("document.activeElement.id==='fixture-task-page'&&document.getElementById('fixture-run-draft').value==='immutable query'&&document.getElementById('run-view').open&&getComputedStyle(document.getElementById('run-view')).visibility==='visible'"),'Run draft/focus lost');await host("document.getElementById('run-view').close()");
       await host("allfoldWorkbench.showTaskPage({workflowId:'missing',source:'run'})");assert(!browser.presentation.mounted&&await host("$('app-notice-summary').textContent.includes('尚无')"),'missing task page did not remain a no-op');await host("allfoldUI.notice('')");
       await click(win.webContents,'#fixture-list');await click(win.webContents,'#browser-open');
-      win.webContents.setZoomFactor(1.25);await size(1100,760);rect=await bounds('Docked Tabs at host zoom 1.25');
+      win.webContents.setZoomFactor(1.25);await size(...resizedWindow);rect=await bounds('Docked Tabs at host zoom 1.25');
       assert(rect.x>=0&&rect.y>=0&&rect.x+rect.width<=win.getContentSize()[0]&&rect.y+rect.height<=win.getContentSize()[1],'zoomed native rectangle escapes content or is unusably short: '+JSON.stringify(rect));
       await page(tab,'scrollTo(0,0)');await click(tab.view.webContents,'#human');await key(tab.view.webContents,'Tab');await key(tab.view.webContents,'Tab');await key(tab.view.webContents,'Enter');
       assert(await page(tab,"result.textContent==='Try code 42'"),'zoomed Focus input failed');await capture('docked-tabs-zoom-125',tab);
@@ -141,7 +142,7 @@ app.whenReady().then(async()=>{
       reloadResponseDelay=200;
       for(let index=0;index<3;index++){
         await host('window.fixtureReloadPending=true');
-        win.webContents.once('did-start-navigation',()=>win.setSize(1180+index*10,800));
+        win.webContents.once('did-start-navigation',()=>win.setSize(resizedWindow[0]+(index+1)*20,windowHeight));
         win.reload();await ready(()=>host('!window.fixtureReloadPending&&!!window.allfoldWorkbench'),'committed host reload');
         await ready(()=>Promise.resolve(!browser.presentation.visible&&!browser.presentation.mounted),'new host hides old native presentation');
         await host('allfoldWorkbench.show()');await bounds('host reload with final old-document layout '+index);

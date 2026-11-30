@@ -369,7 +369,11 @@ async function ready(condition){
   const actual=await js(`({width:innerWidth,height:innerHeight,workspace:window.workspaceNavigation?.current(),listMode:document.getElementById('list-view')?.dataset.sidebarMode,listWidth:document.getElementById('list-view')?.getBoundingClientRect().width,libraryMode:document.getElementById('s-library-page')?.dataset.sidebarMode})`);
   throw Error('UI readiness timeout: '+condition+'; native='+JSON.stringify(win.getBounds())+'; DOM='+JSON.stringify(actual));
 }
-async function size(width,height,condition){win.setSize(width,height);await ready(`innerWidth===${width} && (${condition})`);}
+async function size([width,height],condition){
+  win.setSize(width,height);
+  const [contentWidth,contentHeight]=win.getContentSize();
+  await ready(`innerWidth===${contentWidth} && innerHeight===${contentHeight} && (${condition})`);
+}
 async function navigateInRenderer(view) {
   const section=['login','discover'].includes(view)?view:undefined;
   const page=section?'workflows':view;
@@ -626,7 +630,7 @@ async function verifyVisualExchange() {
 }
 const gridSelector='#s-journal-layout [data-layout=grid]',arraySelector='#s-journal-layout [data-layout=array]';
 const click=selector=>js('document.querySelector('+JSON.stringify(selector)+').click()');
-const arrayReady="document.getElementById('library-array-status').hidden && document.getElementById('array').width>300";
+const arrayReady="document.getElementById('library-array-status').hidden && document.getElementById('array').width>0 && document.getElementById('array').height>0";
 const inspectionOpen="document.getElementById('library-array').dataset.inspection==='open' && !document.getElementById('journal-view').inert";
 const librarySelection="document.getElementById('s-journal-detail').dataset.journalKey";
 const workspaceSelection="document.getElementById('paper-detail').dataset.paperId";
@@ -861,7 +865,8 @@ async function verifyArtworkRecovery() {
   await navigate('library');
   await ready("document.querySelector('#library-array-status button')");
   await click('#library-array-status button');
-  await ready(arrayReady);
+  await ready(`${arrayReady} && ${canvasSignature}!==0`);
+  const whiteCase=await js(canvasSignature);
   assert.equal(artworkRequests.filter(path=>path==='assets/cases/white/array-frost.webp').length,2);
   assert.equal(artworkRequests.filter(path=>path==='assets/cases/white/array-clear.webp').length,1);
   assert.ok(!artworkRequests.some(path=>path.includes('inspect-')),'ARRAY browse fetched Inspection frames');
@@ -870,7 +875,8 @@ async function verifyArtworkRecovery() {
   await js("allfoldAppearance.setPreference('caseId','glass')");
   const releaseGlass=await staleImage;
   await js("allfoldAppearance.setPreference('caseId','blackout')");
-  await ready(arrayReady);
+  // Resource readiness precedes the first Canvas frame for the new case.
+  await ready(`${arrayReady} && ${canvasSignature}!==0 && ${canvasSignature}!==${whiteCase}`);
   const selectedCase=await js(canvasSignature);
   releaseGlass();
   await ready("performance.getEntriesByType('resource').some(entry=>entry.name.endsWith('/glass/array-frost.webp') && entry.responseEnd>0)");
@@ -1222,7 +1228,7 @@ app.whenReady().then(async()=>{
         reader.scrollTop+=anchor.getBoundingClientRect().top-reader.getBoundingClientRect().top;
         const range=document.createRange();range.selectNodeContents(anchor);
         const selection=getSelection();selection.removeAllRanges();selection.addRange(range);
-        const text=selection.toString(),offset=Number(anchor.dataset.sourceStart),id=reader.dataset.paperId,parent=reader.parentElement;
+        const text=range.toString(),offset=Number(anchor.dataset.sourceStart),id=reader.dataset.paperId,parent=reader.parentElement;
         const before=anchor.getBoundingClientRect().top-reader.getBoundingClientRect().top;
         const abstractSize=parseFloat(getComputedStyle(abstract).fontSize);
         const controlSize=getComputedStyle($('next-paper')).fontSize;
@@ -1239,7 +1245,9 @@ app.whenReady().then(async()=>{
         const wrapped=[...abstract.querySelectorAll('.paragraph-line')].find(node=>Number(node.dataset.sourceStart)<=offset && Number(node.dataset.sourceEnd)>=offset);
         const now=wrapped?.getBoundingClientRect().top-reader.getBoundingClientRect().top;
         if(!wrapped || Math.abs(now-before)>parseFloat(getComputedStyle(abstract).lineHeight))throw Error('Appearance reflow lost reading anchor: '+before+' → '+now);
-        if(getSelection().toString()!==text || reader!==$('paper-detail') || reader.parentElement!==parent || reader.dataset.paperId!==id)throw Error('Appearance change lost Reader selection or identity');
+        // Chromium's Selection string adds visual line breaks at block boundaries.
+        if(!selection.rangeCount || selection.getRangeAt(0).toString()!==text || reader!==$('paper-detail') ||
+          reader.parentElement!==parent || reader.dataset.paperId!==id)throw Error('Appearance change lost Reader selection or identity');
         if(parseFloat(getComputedStyle(abstract).fontSize)!==abstractSize*1.25 || parseFloat(getComputedStyle($('next-paper')).fontSize)!==parseFloat(controlSize)*1.25 ||
           !getComputedStyle(abstract).fontFamily.includes('system-ui'))throw Error('Reading font and abstract size did not reach the shared Reader independently');
         for(const name of ['palette','mode','uiFont','readingFont','abstractSize','uiTextSize']){
@@ -1750,7 +1758,9 @@ app.whenReady().then(async()=>{
       input.focus();window.layoutDraft=input;
     });
     await capture('library-grid-docked');
-    await size(1240,820,"workspaceNavigation.current()==='library'");
+    const windowSize=win.getSize(),beforeResize=win.getContentSize();
+    await size([windowSize[0]-40,windowSize[1]-20],"workspaceNavigation.current()==='library'");
+    assert.notDeepEqual(win.getContentSize(),beforeResize,'Fixture resize did not change Content dimensions');
     await check((_navigate,drag)=>{
       const $=id=>document.getElementById(id),input=$('s-entity-detail').querySelector('[data-service-field=url]');
       if(input!==window.layoutDraft || input.value!=='https://synthetic.test/draft' || document.activeElement!==input)throw Error('resize lost Service draft/focus');
@@ -1842,10 +1852,10 @@ app.whenReady().then(async()=>{
     await highlightMatches('#journal-sidebar');
     await withChromiumInput(async cdp=>{
       const toggleMode="document.getElementById('s-developer-mode').click()";
-      const startWidth=await js("document.getElementById('journal-sidebar').getBoundingClientRect().width");
-      const finalWidth=String(startWidth-40);
+      const startTarget=Number(await js(sidebarValue));
+      const finalWidth=String(startTarget-40);
       await realDrag(cdp,'#journal-sidebar .sidebar-resize',async move=>{
-        await move(20,0);await ready(`${sidebarValue}==='${startWidth-20}'`);
+        await move(20,0);await ready(`${sidebarValue}==='${startTarget-20}'`);
         await move(40,0);await ready(`${sidebarValue}==='${finalWidth}'`);
         await js(toggleMode);
       });
@@ -1872,7 +1882,7 @@ app.whenReady().then(async()=>{
     await clickInspector('edit');
     await selectComponent('rightSidebar');
     await highlightMatches('#list-sidebar');
-    await ready(`${measurement('sidebarMode')}==='docked' && ${measurement('rightSidebarWidth')}===Math.round(document.getElementById('list-sidebar').getBoundingClientRect().width)+' px'`);
+    await ready(`${measurement('sidebarMode')}==='docked' && Math.abs(parseFloat(${measurement('rightSidebarWidth')})-document.getElementById('list-sidebar').getBoundingClientRect().width)<0.01`);
     assert.deepEqual(await js("document.getElementById('list-content').getBoundingClientRect().toJSON()"),listContentBounds,'Observing the Sidebar moved the main content');
     assert.deepEqual(await js(visualObservation),beforeObserving,'Component observation changed visual history or preferences');
     await capture('list-developer');
@@ -1909,7 +1919,7 @@ app.whenReady().then(async()=>{
     await js("document.querySelector('#list-index-sidebar [data-sidebar-close]').click()");
     await ready(`document.getElementById('developer-inspector-highlight').hidden && ${measurement('leftSidebarWidth')}==='Closed'`);
     await clickInspector('preview');
-    await size(1200,800,"document.getElementById('list-view').dataset.sidebarMode==='docked'");
+    await size(windowSize,"document.getElementById('list-view').dataset.sidebarMode==='docked'");
     assert.deepEqual(await js(visualObservation),beforeObservingResize,'Resize and observation changed visual history or preferences');
     await clickInspector('revert');
     await check(async navigate=>{
@@ -1954,7 +1964,6 @@ app.whenReady().then(async()=>{
     await chooseGridJournal(emptyJournal.key);
     await click(arraySelector);
     await ready(arrayReady);
-    await size(1200,800,"workspaceNavigation.current()==='library'");
     await verifyViewportAndContent('#s-library-page .workspace-content');
     await ready(`${measurement('stage')}===${viewSize('#library-array')} && ${measurement('canvas')}===${viewSize('#array')}`);
     const canvasFollowsContent=`(()=>{
@@ -1964,13 +1973,13 @@ app.whenReady().then(async()=>{
         canvas.width===Math.round(rect.width*devicePixelRatio) && canvas.height===Math.round(rect.height*devicePixelRatio);
     })()`;
     assert.ok(await js(canvasFollowsContent),'Canvas dimensions did not match Library Content at normal zoom');
-    const nativeRatio=await js('devicePixelRatio');
+    const [nativeRatio,viewportWidth]=await js('[devicePixelRatio,innerWidth]');
     try{
       win.webContents.setZoomFactor(Math.max(1.25,2.25/nativeRatio));
       await ready('devicePixelRatio>2');
       await ready(canvasFollowsContent);
     }finally{win.webContents.setZoomFactor(1);}
-    await ready(`innerWidth===1200 && (${canvasFollowsContent})`);
+    await ready(`innerWidth===${viewportWidth} && (${canvasFollowsContent})`);
     const arraySelectorState=await js(librarySelection);
     const dockedArrayWidth=await js("document.getElementById('array').getBoundingClientRect().width");
     await setMode('overlay');

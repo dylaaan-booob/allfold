@@ -96,6 +96,7 @@ app.whenReady().then(async()=>{
     win.webContents.session.webRequest.onBeforeRequest({urls:['http://*/*','https://*/*']},(details,callback)=>callback({cancel:new URL(details.url).origin!==origin}));
     browser.sessionEvents.subscribe('beforeRequest',details=>{const url=new URL(details.url);return {cancel:['http:','https:'].includes(url.protocol)&&url.origin!==origin};});
     ipcMain.handle('cas:status',()=>({available:false,configured:false,revision:'fixture'}));disposeIPC=installBrowserIPC({ipcMain,hostWindow:win,origin,browser});await win.loadURL(origin+'/');win.show();app.focus({steal:true});win.focus();await ready(()=>Promise.resolve(win.isFocused()),'fixture Window focus');
+    const windowSize=win.getSize();
     await ready(()=>host("window.uiWorkspace?.ready()&&!document.getElementById('settings-open').disabled&&!document.getElementById('library-open').disabled"),'shipped UI ready');
     assert(await host("Array.from(document.querySelectorAll('.view-nav > button .nav-label'),node=>node.textContent).join('|')==='WORKSPACE|WORKFLOWS|LIBRARY|STYLE|SETTINGS'"),'top-level navigation');
     const type=async value=>host(`Object.assign(document.getElementById('s-search'),{value:${JSON.stringify(value)}}).dispatchEvent(new Event('input'))`);
@@ -141,7 +142,9 @@ app.whenReady().then(async()=>{
     await page("document.title='Synthetic Service Page'");
     await search('Synthetic Service Page');await key(win.webContents,'Enter');
     let rect=await measured('shipped wide Focus');
-    assert(browser.selected===tab&&rect.width>=700&&rect.height>=400,'Search did not mount the selected tab in Focus');
+    const focusedBody=await host("document.getElementById('browser-body').getBoundingClientRect().toJSON()");
+    assert(browser.selected===tab && browser.presentation.mounted===tab && rect.x===Math.ceil(focusedBody.left) && rect.y===Math.ceil(focusedBody.top) &&
+      rect.x+rect.width===win.getContentSize()[0] && rect.y+rect.height===Math.floor(focusedBody.bottom),'Search did not mount the selected tab in the measured Focus viewport');
     await completeChallenge();await capture('shipped-wide-focus');
     assert(await host("!document.getElementById('browser-tabs-sidebar').hidden && document.getElementById('browser-pane').dataset.sidebarMode==='docked'"),'Browser Tabs did not open Docked by default');
     assert(browser.presentation.mounted===tab,'Docked Tabs suspended the Page');
@@ -194,12 +197,12 @@ app.whenReady().then(async()=>{
     await capture('shipped-quick-open');await key(win.webContents,'Escape');await ready(()=>Promise.resolve(!!browser.presentation.mounted),'Search restores native Page');
     await click(win.webContents,'#history-open');await ready(()=>Promise.resolve(browser.presentation.suspended&&!browser.presentation.mounted),'History suspends native Page');
     await click(win.webContents,'#history-close');await ready(()=>Promise.resolve(!!browser.presentation.mounted),'History restores native Page');
-    win.webContents.setZoomFactor(1.25);await size(1140,780);rect=await measured('shipped resized Docked Tabs at zoom 1.25');
+    win.webContents.setZoomFactor(1.25);await size(windowSize[0]-60,windowSize[1]-20);rect=await measured('shipped resized Docked Tabs at zoom 1.25');
     const box=await host("document.getElementById('browser-body').getBoundingClientRect().toJSON()");
     assert(rect.x===Math.ceil(box.x*1.25) && rect.y===Math.ceil(box.y*1.25),'Host zoom incorrectly mapped native View origin');
     await page("code.value='' ");await completeChallenge();await page('scrollTo(0,0)');await capture('shipped-docked-tabs-zoom125');
     await click(win.webContents,'#browser-return');await ready(()=>host("workspaceNavigation.current()==='workspace'&&document.getElementById('view-paper-title').textContent==='Synthetic downloaded paper'"),'Browser returns to the same Paper');
-    win.webContents.setZoomFactor(1);await size(1200,800);
+    win.webContents.setZoomFactor(1);await size(...windowSize);
     await click(win.webContents,'#style-open');
     win.webContents.focus();
     await ready(()=>host('document.hasFocus()'),'Style keyboard focus belongs to the host');
