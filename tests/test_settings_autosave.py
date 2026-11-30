@@ -10,7 +10,7 @@ def patch_body(state, **changes):
     library = {key: changes.pop(key) for key in ('journals', 'access_services', 'groups', 'custom_labels')
                if key in changes}
     if library:
-        changes['library'] = state['values']['library'] | library
+        changes['library'] = library
     return {'csrf_token': state['csrf_token'], 'base': {
         key: state['values'][key] for key in ('monitor_revision_exists', 'monitor_revision_digest',
         'library_revision_exists', 'library_revision_digest')}, 'changes': changes}
@@ -27,6 +27,28 @@ def test_autosave_patches_only_requested_fields_and_rejects_stale_revisions(tmp_
         assert rejected['outcome'] == 'REVISION_CONFLICT'
         actual = client.get('/api/ui/settings').json()
         assert actual['values']['name'] == 'Updated Monitor' and actual['values']['log_level'] == 'INFO'
+
+
+def test_autosave_updates_only_supplied_library_collections(tmp_path):
+    config, _, journal, service = current_library(tmp_path)
+    endpoint = '/api/ui/settings/autosave'
+    with TestClient(create_app(config, electron_bridge=OfflineBridge()), base_url='http://localhost') as client:
+        opened = client.get('/api/ui/settings').json()
+        original = opened['values']['library']
+        saved = client.post(endpoint, json=patch_body(opened, custom_labels=['Independent Label'])).json()
+        assert saved['saved']
+        row, = original['journals']
+        edited = row | {'group': 'New group'}
+        stale = client.post(endpoint, json=patch_body(opened, journals=[edited], groups=['New group'])).json()
+        assert stale['outcome'] == 'REVISION_CONFLICT'
+        applied = client.post(endpoint, json=patch_body(saved, journals=[edited], groups=['New group'])).json()
+        assert applied['saved']
+        assert applied['values']['library'] == original | {
+            'journals': [edited], 'groups': ['New group'], 'custom_labels': ['Independent Label']}
+        accepted = client.get('/api/ui/library').json()['library']
+        assert accepted['journals'][0]['issn'] == journal.issn
+        assert accepted['access_services'][0]['id'] == service.id
+        assert accepted['custom_labels'] == ['Independent Label']
 
 
 @pytest.mark.parametrize('accept_at', ['reload', 'task'])

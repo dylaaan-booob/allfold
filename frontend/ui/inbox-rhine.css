@@ -72,9 +72,3 @@ body>footer>span{white-space:nowrap}
 #selected-view>#list-view{grid-area:1/1/2/-1;height:auto;max-height:none}
 #list-decision-tools{position:static;inset:auto;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:center;gap:12px;height:auto;pointer-events:auto}
 #list-decision-tools>button{min-height:28px;line-height:1.625rem;padding:0 10px}
-:is(#list-journal-profile,#list-import-profile){grid-column:1/-1;min-width:0}
-#list-journal-name{font:500 1.25rem/1.5 var(--font-reading);overflow-wrap:anywhere;margin:0 0 20px}
-.list-profile{margin:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px 12px}
-.list-profile div{min-width:0}
-.list-profile dt{font:var(--text-caption)/1.5 var(--font-ui);letter-spacing:.08em;color:var(--text-muted)}
-.list-profile dd{font:var(--text-body)/1.7 var(--font-reading);margin:4px 0 0;overflow-wrap:anywhere}

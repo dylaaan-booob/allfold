@@ -35,7 +35,7 @@
 #s-library-page .sidebar-scroll dt{font-size:var(--text-small);color:var(--text-muted)}
 #s-library-page .sidebar-scroll dd{margin:0;font-size:var(--text-body);overflow-wrap:anywhere}
 @container workspace-content (max-width:440px){#s-library-page .s-browser-head{gap:8px}#s-library-page .s-browser-head>h2{font-size:1.125rem}}
-@container functional-sidebar (max-width:280px){#s-journal-detail>dl,.list-profile{grid-template-columns:minmax(0,1fr)}}
+@container functional-sidebar (max-width:280px){#s-journal-detail>dl{grid-template-columns:minmax(0,1fr)}}
 @media(max-height:600px){.navigation-rail,.tool-rail{padding-block:6px;gap:2px}.rail-group+.rail-group{margin-top:4px;padding-top:8px}.navigation-flyout,.functional-sidebar{padding-top:6px}.flyout-heading,.sidebar-heading{padding-bottom:4px}#s-library-page>.workspace-content{padding-top:10px}}
 /* One bounded status/debug row; extra controls scroll horizontally. */
 body>footer{flex-wrap:nowrap;max-height:86px;overflow-x:auto;gap:8px 16px;scrollbar-width:thin}

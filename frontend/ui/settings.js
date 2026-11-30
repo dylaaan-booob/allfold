@@ -911,7 +911,7 @@ function renderLibraryViews() {
   stopJournalTitleScroll();
   const container=$('s-journals'),items=entityMembers(),focused=document.activeElement?.dataset.journal;
   const emptyMessage=sources().length?'没有符合筛选的期刊。':'关注列表为空，请添加期刊。';
-  if(!items.some(j=>j.id===ui.journal))ui.journal=items[0]?.id ?? null;
+  if(ui.journal && !items.some(j=>j.id===ui.journal))ui.journal=null;
   libraryArray.update({
     journals:items.map(j=>({key:j.id,name:j.name,issn:j.issn,eissn:j.eissn,groupId:j.groupId,cover:covers.get(j.id)})),
     groups:library().groups,selectedKey:ui.journal,emptyMessage,
@@ -1005,7 +1005,7 @@ function renderJournalDetail() {
     detail.querySelector(`[data-journal-label="${CSS.escape(input.dataset.journalLabel)}"]`)?.focus({preventScroll:true});
   }));
   actions.innerHTML=`<div class="s-context-divider s-remove-operation"><button class="s-button" data-remove-journal="${esc(j.id)}">Remove Journal</button></div>`;
-  const resourceButton=document.createElement('button');resourceButton.className='s-button';resourceButton.textContent='Discover / choose Service';resourceButton.disabled=!isSaved;resourceButton.addEventListener('click',()=>void journalResources(j).catch(error=>message(error.message,'error')));detail.append(resourceButton);
+  const resourceButton=document.createElement('button');resourceButton.id='s-journal-service-choice';resourceButton.className='s-button';resourceButton.textContent='Discover / choose Service';resourceButton.disabled=!isSaved;resourceButton.addEventListener('click',()=>void journalResources(j).catch(error=>message(error.message,'error')));detail.append(resourceButton);
   renderPublicationInfo(j);renderCoverControls();
   if(focused)$(focused)?.focus({preventScroll:true});
 }
@@ -1034,7 +1034,7 @@ async function journalResources(j) {
   if(!stillSelected())return;
   const base=libraryPath+'/journals/'+encodeURIComponent(j.id);
   const catalog=await formRequest(libraryPath+'/catalog',{}, {draft:false});
-  if(catalog.staleState || !stillSelected())return;
+  if(!stillSelected())return;
   const {resources}=catalog,current=library().services.find(s=>s.id===journal(j.id).serviceId);
   const choice=async(method)=>{
     if(context!==window.businessState.currentContext() || !journal(j.id)){message('期刊状态已更新，请重新打开 Service。','error');return false;}
@@ -1056,7 +1056,7 @@ async function journalResources(j) {
       status.textContent='正在查询 GOKB…';evidence.hidden=true;
       try {
         const result=await formRequest(base+'/resolve',{}, {draft:false});
-        if(result.staleState || context!==window.businessState.currentContext() || !dialog.open || !select.isConnected)return false;
+        if(context!==window.businessState.currentContext() || !dialog.open || !select.isConnected)return false;
         const candidate=result.unique_candidate?.resource.production;
         const preselected=select.value===original && candidate && resources.some(r=>r.production===candidate);
         if(preselected)select.value=candidate;
@@ -1144,7 +1144,7 @@ async function createEntity() {
   const scope=ui.scope,{entity:entityLabel}=scopeInfo(scope);
   const access=scope==='access',version=dialogVersion,context=window.businessState.currentContext();
   const catalog=access?await formRequest(libraryPath+'/catalog',{}, {draft:false}):{resources:[]};
-  if(catalog.staleState || context!==window.businessState.currentContext() ||
+  if(context!==window.businessState.currentContext() ||
       scope!==ui.scope || version!==dialogVersion || window.workspaceNavigation.current()!=='library')return;
   const {resources}=catalog;
   const nameField=`<label>${entityLabel} name<input id="s-new-entity-name" autocomplete="off"></label>`;
@@ -1388,18 +1388,18 @@ function confirmImport() {
     {label:'Discard all Draft & Import',primary:true,run:()=>executeImport(true)},
   ]);
 }
-async function exportFile(kind='list',discard=false) {
+async function exportFile(discard=false) {
   if(!discard && !await window.allfoldAutosave?.flush()){message('普通配置尚未落盘，请先处理保存状态。','error');return;}
   if(dirty() && !discard){
     showDialog('Resolve unsaved Settings','<p>导出只使用已保存配置。请选择 Save、丢弃全部 Settings 草稿或 Cancel。</p>',[cancel,
-      {label:'Save & export',run:async()=>{dialog.close();await saveDraft(()=>exportFile(kind));}},
-      {label:'Discard all Draft & export',primary:true,run:()=>exportFile(kind,true)}]);return;
+      {label:'Save & export',run:async()=>{dialog.close();await saveDraft(()=>exportFile());}},
+      {label:'Discard all Draft & export',primary:true,run:()=>exportFile(true)}]);return;
   }
   const result=await formRequest(libraryPath+'/export',discard?{export_discard:'yes'}:{},{download:true});
   if(!result.blob){showIssues(result);return;}
   if(discard){await loadSettings();}
   const text=await result.blob.text();
-  beginPreview(kind,'Export User Data',result.filename,'当前配置已保存的 Journal、Group、Label、Service 与顺序；不含凭据和外部缓存。',[{title:'Saved file',text}],[
+  beginPreview('export','Export User Data',result.filename,'当前配置已保存的 Journal、Group、Label、Service 与顺序；不含凭据和外部缓存。',[{title:'Saved file',text}],[
     {label:'Return',run:closePreview},{label:'Download',primary:true,run:()=>{const url=URL.createObjectURL(result.blob),link=document.createElement('a');link.href=url;link.download=result.filename;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}}]);
 }
 function reloadSettings() {
@@ -1510,22 +1510,33 @@ function clearCoverReads() {
   coverReads.clear();coverChanges.clear();
 }
 const ordinaryMonitorFields={name:'name',keyword_expression:'expression',from_month:'from',to_month:'to',log_level:'log',enabled_providers:'enabledProviders',crossref_mailto:'crossrefMailto',provider_aliases:'aliases',provider_order:'providerOrder',...Object.fromEntries(concurrencyFields.map(([name,key])=>[name,key])),institution_name:'institutionName',institution_idp_entity_id:'idp',institution_use_shibboleth:'useShibboleth',institution_product_tenant_id:'productTenant',institution_gale_location_id:'galeLocation',institution_resource_url:'institutionResource'};
+const ordinaryLibraryFields=['groups','custom_labels','access_services','journals'];
 function ordinaryValues(source=draft) {
-  const values=Object.fromEntries(Object.entries(ordinaryMonitorFields).map(([field,key])=>[field,copy(source.monitor[key])]));
-  values.library={
-    groups:source.library.groups.map(group=>group.name),
-    custom_labels:source.library.labels.map(label=>label.name),
-    access_services:source.library.services.map(service=>({id:service.id,name:service.name,access_url:service.url,access_method:service.method})),
-    journals:source.library.journals.map(journal=>({name:journal.name,issn:journal.issn || '',eissn:journal.eissn || '',group:source.library.groups.find(group=>group.id===journal.groupId)?.name || '',labels:journal.labels.join('; '),access_service_id:journal.serviceId || ''})),
+  const monitor=Object.fromEntries(Object.entries(ordinaryMonitorFields).map(([field,key])=>[field,copy(source.monitor[key])]));
+  return {
+    ...monitor,
+    'library.groups':source.library.groups.map(group=>group.name),
+    'library.custom_labels':source.library.labels.map(label=>label.name),
+    'library.access_services':source.library.services.map(service=>({id:service.id,name:service.name,access_url:service.url,access_method:service.method})),
+    'library.journals':source.library.journals.map(journal=>({name:journal.name,issn:journal.issn || '',eissn:journal.eissn || '',group:source.library.groups.find(group=>group.id===journal.groupId)?.name || '',labels:journal.labels.join('; '),access_service_id:journal.serviceId || ''})),
   };
-  return values;
+}
+function packOrdinaryFields(values) {
+  const packed={...values},library={};
+  for(const field of ordinaryLibraryFields){
+    const key='library.'+field;
+    if(!Object.hasOwn(packed,key))continue;
+    library[field]=packed[key];delete packed[key];
+  }
+  if(Object.keys(library).length)packed.library=library;
+  return packed;
 }
 function ordinaryData(data) {
   return {base:Object.fromEntries(['monitor_revision_exists','monitor_revision_digest',...libraryRevisionFields].map(key=>[key,data.values[key]])),values:ordinaryValues(project(data))};
 }
 function applyOrdinaryValues(values) {
   for(const [field,key] of Object.entries(ordinaryMonitorFields))draft.monitor[key]=copy(values[field]);
-  const projected=project({...serverState,values:{...serverState.values,...values}});
+  const projected=project({...serverState,values:{...serverState.values,...packOrdinaryFields(values)}});
   const libraryChanged=!same(draft.library,projected.library);
   if(libraryChanged)draft.library=projected.library;
   for(const input of document.querySelectorAll('[data-monitor]')){
@@ -1540,7 +1551,7 @@ function initializeAutosave(data,{restore=false}={}) {
     autosave=createAutosave({storage,key:'allfold.library-settings-draft:'+data.config_path,
       write:async patch=>{
         const context=window.businessState.currentContext();
-        const response=await fetch('/api/ui/settings/autosave',{method:'POST',cache:'no-store',headers:{Accept:'application/json','Content-Type':'application/json'},body:JSON.stringify({...patch,csrf_token:allfoldUI.csrf_token})});
+        const response=await fetch('/api/ui/settings/autosave',{method:'POST',cache:'no-store',headers:{Accept:'application/json','Content-Type':'application/json'},body:JSON.stringify({...patch,changes:packOrdinaryFields(patch.changes),csrf_token:allfoldUI.csrf_token})});
         const result=await response.json();if(!response.ok)throw Error(result.message || 'Autosave failed');
         if(context!==window.businessState.currentContext()) {
           reconcileRequired=true;
@@ -1552,7 +1563,10 @@ function initializeAutosave(data,{restore=false}={}) {
       },
       onSaved:(result,values)=>{
         const data=result.response;serverState=data;saved=project(data);draft.revisions=copy(saved.revisions);
-        applyOrdinaryValues(values);syncLibraryResources();reconcileRequired=false;updateDirty();renderRun();
+        applyOrdinaryValues(values);syncLibraryResources();
+        const serviceChoice=$('s-journal-service-choice');
+        if(serviceChoice)serviceChoice.disabled=!saved.library.journals.some(j=>j.id===ui.journal);
+        reconcileRequired=false;updateDirty();renderRun();
         if(!window.businessState.connected())window.businessState.invalidate('library');
         clearValidationIssues();message('');
       },
@@ -1630,9 +1644,10 @@ $('s-autosave-reconcile').addEventListener('click',async()=>{
   if(autosave?.busy)return;
   try {
     const actual=await allfoldUI.request('/api/ui/settings');
-    const lines=Object.entries(ordinaryValues()).filter(([field,value])=>!same(value,ordinaryData(actual).values[field])).map(([field])=>field);
+    const actualData=ordinaryData(actual);
+    const lines=Object.entries(ordinaryValues()).filter(([field,value])=>!same(value,actualData.values[field])).map(([field])=>field);
     showDialog('Review saved configuration',`<p>磁盘已重新读取。保留草稿与磁盘不同的字段：</p>${memberList(lines)}<p>重新应用会以当前磁盘版本再次验证；Reload 将丢弃草稿。</p>`,[cancel,{label:'Reload / discard draft',run:reloadSettings},{label:'Reapply retained draft',primary:true,run:async()=>{
-      serverState=actual;saved=project(actual);draft.revisions=copy(saved.revisions);reconcileRequired=false;autosave.rebase(ordinaryData(actual));return await autosave.flush();
+      serverState=actual;saved=project(actual);draft.revisions=copy(saved.revisions);reconcileRequired=false;autosave.rebase(actualData);return await autosave.flush();
     }}]);
   }catch(error){message(error.message,'error');}
 });
@@ -1724,7 +1739,7 @@ async function formRequest(path,extra={},options={}) {
   const form=options.draft===false?new FormData():submission(options.source || draft);
   if(path==='/settings/save')for(const provider of ['pubmed','openalex'])if((options.source || draft).monitor[provider+'KeyAction']==='replace')form.set(provider+'_api_key',(options.source || draft).monitor[provider+'Key']);
   form.set('csrf_token',allfoldUI.csrf_token || '');for(const [key,value] of Object.entries(extra))form.set(key,value);
-  const business=window.businessState,dispatchedContext=business.currentContext();
+  const business=window.businessState,dispatchedContext=business.currentContext(),dispatchedGeneration=business.currentGeneration();
   const libraryRequest=path.startsWith(libraryPath+'/'),headers={Accept:'application/json'};
   if(libraryRequest && dispatchedContext)headers['X-Allfold-State-Context']=dispatchedContext;
   setOperationPending(true);
@@ -1733,9 +1748,11 @@ async function formRequest(path,extra={},options={}) {
     try {response=await fetch(path,{method:'POST',headers,body:form,cache:'no-store'});}
     catch {if(path==='/settings/save')reconcileRequired=true;throw new Error('无法连接 Allfold；草稿保留，请确认服务仍在运行。');}
     const stamp=response.headers.get('X-Allfold-State-Context');
-    const superseded=()=>stamp
-      ? !business.observeContext(stamp) || (libraryRequest && dispatchedContext!==business.currentContext())
-      : dispatchedContext!==business.currentContext();
+    const superseded=()=>{
+      if(libraryRequest && dispatchedGeneration!==business.currentGeneration())return true;
+      if(stamp && !business.observeContext(stamp))return true;
+      return (!stamp || libraryRequest) && dispatchedContext!==business.currentContext();
+    };
     if(options.download && response.ok && response.headers.get('Content-Disposition')){
       const filename=response.headers.get('Content-Disposition').match(/filename="([^"]+)"/)?.[1] || 'research-scope.md';
       const blob=await response.blob();
@@ -1744,7 +1761,10 @@ async function formRequest(path,extra={},options={}) {
     }
     let data;
     try{data=await response.json();}catch{if(path==='/settings/save')reconcileRequired=true;throw new Error('服务响应无法读取；请 Reload 核对磁盘状态，当前草稿保留。');}
-    if(superseded())data.staleState=true;
+    if(superseded()){
+      if(libraryRequest)throw allfoldUI.staleResponse('Library');
+      data.staleState=true;
+    }
     if(!response.ok){const error=new Error(data.message || data.reset_error || `请求失败 (${response.status})`);error.state=data;throw error;}
     return data;
   } finally {setOperationPending(false);}

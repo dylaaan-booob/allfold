@@ -90,7 +90,7 @@ const carsiResources=[
   {production:'First Catalog Product',url:'https://first.example/'},
   {production:'Matched Catalog Product',url:'https://matched.example/'},
 ];
-let gokbUnavailable=false,holdGokbResponse,holdServiceAutosave;
+let gokbUnavailable=false,holdGokbResponse,holdServiceAutosave,holdImportPreview;
 const collectionRetries=[],fieldWrites=[],bodyActions=[],paperQueries=[];
 let holdFieldResponse,holdFieldRead,holdPaperBatchResponse,localRefreshFailure=false,retryAccessAvailable=false,failCoverDetailOnce=false,holdCoverDetail;
 const artworkRequests=[];
@@ -245,13 +245,14 @@ const server=http.createServer((req,res)=>{
         const resource=service.access_method==='carsi' && carsiResources.find(row=>row.production===service.name);
         if(resource)service.access_url=resource.url;
       }
+      const nextLibrary=library && {...settings.values.library,...library};
       const sourceList=value=>value.journals.map(({name,issn,eissn})=>[name,issn,eissn]).sort();
-      const sourcesChanged=library && JSON.stringify(sourceList(settings.values.library))!==JSON.stringify(sourceList(library));
-      const servicesChanged=library && JSON.stringify(settings.values.library.access_services)!==JSON.stringify(library.access_services);
+      const sourcesChanged=nextLibrary && JSON.stringify(sourceList(settings.values.library))!==JSON.stringify(sourceList(nextLibrary));
+      const servicesChanged=nextLibrary && JSON.stringify(settings.values.library.access_services)!==JSON.stringify(nextLibrary.access_services);
       Object.assign(settings.values,monitor);
       if(Object.keys(monitor).length)settings.values.monitor_revision_digest+='x';
       if(library){
-        settings.values.library=library;settings.values.library_revision_digest+='x';
+        settings.values.library=nextLibrary;settings.values.library_revision_digest+='x';
       }
       businessSocket.change('settings','run',...(library?['library']:[]),...(servicesChanged?['login','browser-services']:[]),
         ...(sourcesChanged?['workspace-structure']:[]));
@@ -259,6 +260,15 @@ const server=http.createServer((req,res)=>{
       if(library && holdServiceAutosave){
         const release=holdServiceAutosave;holdServiceAutosave=null;release(finish);
       }else setTimeout(finish,90);
+    });
+    return;
+  }
+  if(route==='/api/ui/library/import/preview' && holdImportPreview){
+    const stamp=businessSocket.stamp(),release=holdImportPreview;holdImportPreview=null;
+    req.resume();
+    release(()=>{
+      res.writeHead(200,{'Content-Type':'application/json','X-Allfold-State-Context':stamp});
+      res.end(JSON.stringify({import_filename:'fixture.md',import_plan:{changes:[],rows:[],services:[]}}));
     });
     return;
   }
@@ -724,12 +734,20 @@ async function verifyLibraryManagement() {
     await click('[data-flyout="'+scope+'"]');
     await click('#s-entities [data-entity="'+id+'"]');
   };
+  const selectionCleared=`!${librarySelection} && !document.querySelector('#s-journals [data-current=true]') &&
+    document.getElementById('journal-sidebar').hidden && document.getElementById('s-journal-detail').hidden &&
+    document.querySelector('#s-library-page [data-sidebar-view=details]').disabled`;
   await chooseCategory('custom','label:Only this Journal');
+  assert.ok(await js(selectionCleared),'Category filter silently selected a replacement Journal');
   const keys=await js("Array.from(document.querySelectorAll('#s-journals [data-journal]'),row=>row.dataset.journal)");
   assert.deepEqual(keys,[emptyJournal.key],'A multiply labelled Journal was not listed exactly once');
   await click(arraySelector);
   await ready(`${arrayReady} && document.querySelector('#journal-ticks [aria-current=true]')?.dataset.journal==='${emptyJournal.key}'`);
   assert.equal(await js("document.querySelectorAll('#journal-ticks [data-journal]').length"),1);
+  assert.ok(await js(selectionCleared),'The ARRAY shelf cursor opened Details on its own');
+  await click('#open-journal-more');
+  await ready(`${inspectionOpen} && ${librarySelection}==='${emptyJournal.key}'`);
+  await click('#back');await ready("document.getElementById('journal-view').hidden");
   await click(gridSelector);
   await chooseCategory('subject','all');
 
@@ -744,8 +762,17 @@ async function verifyLibraryManagement() {
     await js("Array.from(document.querySelectorAll('#s-dialog-actions button')).find(button=>button.textContent==='Search').click()");
     await ready("document.querySelector('#s-add-results input[type=radio]')");
     await click('#s-add-results input[type=radio]');
+    const pending=new Promise(resolve=>{holdServiceAutosave=resolve;});
     await click('#s-dialog-actions .s-primary');
+    const release=await pending;
+    const serviceButton="document.getElementById('s-journal-service-choice')";
+    try{
+      await js(`window.addedJournalServiceButton=${serviceButton}`);
+      assert.ok(await js('addedJournalServiceButton?.disabled'),'Service choice was enabled before save');
+    }finally{release();}
     await ready(`${librarySelection}==='${key}' && window.allfoldAutosave.status==='Saved'`);
+    assert.ok(await js(`${serviceButton}===addedJournalServiceButton && !addedJournalServiceButton.disabled`),
+      'Following a Journal did not enable Service choice in the existing Details');
     await ready(`workspaceReader.entry('paper-unfollow')?.sourceKey==='${key}'`);
   };
   await attach();
@@ -766,20 +793,31 @@ async function verifyLibraryManagement() {
   rejectAutosave=false;
   assert.equal(await js("window.allfoldAutosave.flush()"),true);
   await ready("window.allfoldAutosave.status==='Saved'");
+  settings.values.library.custom_labels.push('Independent Label');
   settings.values.library_revision_digest+='external';
   await changeGroup('Group 2');
   await ready("window.allfoldAutosave.status==='Conflict'");
   assert.equal(await js("document.getElementById('s-journal-group').value"),'group:Group 2');
   await click('#s-autosave-reconcile');
   await ready("document.getElementById('s-dialog').open");
+  const review=await js("document.getElementById('s-dialog-body').textContent");
+  assert.match(review,/library\.journals/);
+  assert.match(review,/library\.custom_labels/);
   await click('#s-dialog-actions .s-primary');
   await ready("window.allfoldAutosave.status==='Saved' && !document.getElementById('s-dialog').open");
   assert.equal(settings.values.library.journals.find(row=>row.issn===key).group,'Group 2');
-  await click(gridSelector);await chooseGridJournal(key);
+  assert.ok(settings.values.library.custom_labels.includes('Independent Label'),'Reapply removed an independent saved Label');
+  await chooseCategory('subject','group:Group 2');
+  await chooseGridJournal(key);
+  await changeGroup('Group 3');
+  assert.ok(await js(selectionCleared),'An assignment outside the filter selected a replacement Journal');
+  await ready("window.allfoldAutosave.status==='Saved'");
+  await chooseCategory('subject','all');await chooseGridJournal(key);
 
   await click(`[data-remove-journal="${key}"]`);
   await click('#s-dialog-actions .s-primary');
   await ready(`!document.querySelector('#s-journals [data-journal="${key}"]') && window.allfoldAutosave.status==='Saved'`);
+  assert.ok(await js(selectionCleared),'Unfollowing the current Journal selected a replacement Journal');
   await ready("workspaceReader.entry('paper-unfollow')?.sourceKey==='unassigned'");
   await navigate('workspace');
   assert.equal(await js("workspaceList.openPaper('paper-unfollow')"),true);
@@ -992,6 +1030,21 @@ async function verifyLibraryContext() {
   await wait(120);
   assert.ok(await js(`${detailsCover}.endsWith('${current}')`),'Previous context replaced the current cover');
   assert.equal(await js(librarySelection),key);
+
+  await click('#s-files');await click('[data-file-action=import]');
+  await js(`(()=>{
+    const transfer=new DataTransfer();
+    transfer.items.add(new File(['- Synthetic Journal'], 'fixture.md', {type:'text/markdown'}));
+    document.getElementById('s-import-file').files=transfer.files;
+  })()`);
+  const previewPending=new Promise(resolve=>{holdImportPreview=resolve;});
+  await click('#s-dialog-actions .s-primary');
+  const releasePreview=await previewPending;
+  businessSocket.advanceContext();
+  try{await ready("businessState.currentContext()==='fixture.2'");}finally{releasePreview();}
+  await ready("document.getElementById('s-message').textContent.includes('Library 响应已过期') || !document.getElementById('s-file-preview').hidden");
+  assert.ok(await js("document.getElementById('s-file-preview').hidden"),'Previous context opened an import preview');
+  await click('#s-dialog-actions button:first-child');
 }
 app.whenReady().then(async()=>{
   try {
@@ -1152,6 +1205,13 @@ app.whenReady().then(async()=>{
     await ready("document.querySelector('#s-journal-detail img.s-cover')?.naturalWidth>0");
     if(coverReads.length!==2 || coverReads.some(key=>key!==updatedCoverKey) || workspaceReads()!==coverWorkspaceReads)
       throw Error('Cover invalidation queried unrelated covers or refreshed the Workspace');
+    const newCover='a'.repeat(64);
+    covers[updatedCoverKey]={...covers[updatedCoverKey],sha256:newCover};
+    businessSocket.change('library-cover-image');
+    await ready(`document.querySelector('#s-journal-detail img.s-cover')?.src.endsWith('${newCover}') &&
+      document.querySelector('#s-journals [data-journal="${updatedCoverKey}"] img')?.src.endsWith('${newCover}')`);
+    assert.equal(coverReads.length,2,'Replacing the asset root read covers individually');
+    assert.equal(workspaceReads(),coverWorkspaceReads,'Replacing the asset root refreshed the Workspace');
 
     await verifyLibraryManagement();
     await ready("window.workspaceRun.available()");
@@ -1848,11 +1908,20 @@ app.whenReady().then(async()=>{
     await size(1200,800,"workspaceNavigation.current()==='library'");
     await verifyViewportAndContent('#library-array .collection');
     await ready(`${measurement('stage')}===${viewSize('#library-array')} && ${measurement('canvas')}===${viewSize('#array')}`);
-    await js(`(()=>{
-      const c=document.getElementById('array'),stage=document.getElementById('library-array');
-      if(Math.abs(c.getBoundingClientRect().width-stage.getBoundingClientRect().width)>1 ||
-        Math.abs(c.width-c.getBoundingClientRect().width*devicePixelRatio)>2)throw Error('Canvas and central stage disagree on width or DPR');
-    })()`);
+    const canvasFollowsContent=`(()=>{
+      const canvas=document.getElementById('array'),rect=canvas.getBoundingClientRect();
+      const center=document.getElementById('library-center').getBoundingClientRect();
+      return Math.abs(rect.width-center.width)<1 && Math.abs(rect.height-center.height)<1 &&
+        canvas.width===Math.round(rect.width*devicePixelRatio) && canvas.height===Math.round(rect.height*devicePixelRatio);
+    })()`;
+    assert.ok(await js(canvasFollowsContent),'Canvas dimensions did not match Library Content at normal zoom');
+    const nativeRatio=await js('devicePixelRatio');
+    try{
+      win.webContents.setZoomFactor(Math.max(1.25,2.25/nativeRatio));
+      await ready('devicePixelRatio>2');
+      await ready(canvasFollowsContent);
+    }finally{win.webContents.setZoomFactor(1);}
+    await ready(`innerWidth===1200 && (${canvasFollowsContent})`);
     const beforeArrayTuning=apiMutations.length,arrayWorkspaceReads=workspaceReads();
     const heightId='array.height',height=visualValue(heightId);
     const stageHeight="Math.round(document.getElementById('library-array').getBoundingClientRect().height)";

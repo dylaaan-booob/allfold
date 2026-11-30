@@ -240,7 +240,7 @@ def install_autosave_api(app, config_path, csrf_token):
     import hmac
     from starlette.concurrency import run_in_threadpool
     from allfold.application.settings import prepare_settings_save, SettingsSaveOutcome, plan_settings_deletions
-    from allfold.web.settings_form import LibraryFormValues, settings_draft_from_form, SettingsJournalRow, SettingsAccessServiceRow
+    from allfold.web.settings_form import settings_draft_from_form, SettingsJournalRow, SettingsAccessServiceRow
 
     def apply_patch(body, effects):
         with app.state.settings_write_lock:
@@ -264,14 +264,18 @@ def install_autosave_api(app, config_path, csrf_token):
                     updates.setdefault(key, '')
             if 'library' in updates:
                 library = updates['library']
-                fields = {'journals', 'access_services', 'groups', 'custom_labels'}
-                if (not isinstance(library, dict) or set(library) != fields
-                        or any(not isinstance(library[field], list) for field in fields)):
+                convert_collection = {
+                    'journals': lambda rows: tuple(SettingsJournalRow(**row) for row in rows),
+                    'access_services': lambda rows: tuple(SettingsAccessServiceRow(**row) for row in rows),
+                    'groups': tuple,
+                    'custom_labels': tuple,
+                }
+                if (not isinstance(library, dict) or not library.keys() <= convert_collection.keys()
+                        or any(not isinstance(rows, list) for rows in library.values())):
                     raise ValueError('Invalid Library collections')
-                updates['library'] = LibraryFormValues(
-                    journals=tuple(SettingsJournalRow(**row) for row in library['journals']),
-                    access_services=tuple(SettingsAccessServiceRow(**row) for row in library['access_services']),
-                    groups=tuple(library['groups']), custom_labels=tuple(library['custom_labels']))
+                updates['library'] = replace(values.library, **{
+                    field: convert_collection[field](rows) for field, rows in library.items()
+                })
             for key in ('provider_order', 'enabled_providers'):
                 if key in updates:
                     updates[key] = tuple(updates[key])

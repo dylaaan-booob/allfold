@@ -144,7 +144,7 @@ class JournalCoverSearch:
                     if execution.stop.is_set():
                         raise InterruptedError()
                     if inputs is not None:
-                        inputs.verify(browser=True)
+                        inputs.verify(browser=True, workspace=False)
                         if self.workspace_tasks.accepted.config.cover_assets_dir != task['assets_dir']:
                             raise InvalidPaperState('Cover assets directory changed')
                     _save_cover(task['assets_dir'], journal.key, data, source_type='downloaded', source_url=source,

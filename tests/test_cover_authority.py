@@ -216,7 +216,8 @@ def test_cover_search_repairs_a_missing_saved_image_only_while_it_remains_missin
             assert asset.is_symlink() and other.read_bytes() == original
 
 
-def test_late_cover_search_cannot_write_after_reloading_the_asset_location(tmp_path):
+@pytest.mark.parametrize('changed', ['assets', 'workspace'])
+def test_late_cover_search_uses_its_captured_asset_location_on_configuration_change(tmp_path, changed):
     from fastapi.testclient import TestClient
     from allfold.web.app import create_app
     from settings_api_helpers import form
@@ -226,19 +227,42 @@ def test_late_cover_search_cannot_write_after_reloading_the_asset_location(tmp_p
     replacement = tmp_path / 'new-assets'
     bridge = PendingBridge()
     app = create_app(config, electron_bridge=bridge)
-    with TestClient(app, base_url='http://localhost') as client:
+    origin = 'http://127.0.0.1:18767'
+    with TestClient(app, base_url=origin) as client, client.websocket_connect(
+            'ws://127.0.0.1:18767/api/business/ws', headers={'origin': origin}) as socket:
+        socket.send_json({'type': 'auth', **client.get('/api/business/bootstrap').json()})
+        ready = socket.receive_json()
         opened = client.get('/api/ui/settings?accepted=true').json()
         search = '/api/ui/library/covers/search'
         started = client.post(search, data={'csrf_token': opened['csrf_token'], 'journal_key': journal.key})
         assert started.status_code == 200 and bridge.dispatched.wait(2)
         try:
-            config.write_text(config.read_text().replace('cover_assets_dir: journal-assets', 'cover_assets_dir: new-assets'))
-            saved = client.post('/settings/reload', data=form(opened) | {'reload_step': 'confirm', 'reload_word': 'RELOAD'})
-            assert saved.json()['saved']
+            if changed == 'assets':
+                config.write_text(config.read_text().replace('cover_assets_dir: journal-assets', 'cover_assets_dir: new-assets'))
+                saved = client.post('/settings/reload', data=form(opened) | {'reload_step': 'confirm', 'reload_word': 'RELOAD'})
+                assert saved.json()['saved']
+                marker = {'domain': 'history', 'resource': 'asset-root-accepted'}
+                app.state.business_changes.publish(**marker)
+                changes = []
+                while marker not in changes:
+                    event = socket.receive_json()
+                    assert event['context'] == ready['context']
+                    changes.extend(event['changes'])
+                assert {'domain': 'library-cover-image'} in changes
+                assert {'domain': 'workspace-structure'} not in changes
+            else:
+                saved = client.post('/settings/save', data=form(opened) | {'output_dir': 'new-workspace'})
+                assert saved.json()['saved']
+                assert app.state.workspace_tasks.accepted.config.output_dir == tmp_path / 'new-workspace'
         finally:
             bridge.future.set_result({'source_url': 'https://publisher.example/cover.png',
                                       'image_base64': base64.b64encode(image_data()).decode()})
             app.state.journal_cover_search.join()
         state = client.get(search).json()
-        assert state['phase'] == 'Cancelled' and state['resources_released']
-        assert not original.exists() and not replacement.exists()
+        assert state['resources_released']
+        if changed == 'assets':
+            assert state['phase'] == 'Cancelled'
+            assert not original.exists() and not replacement.exists()
+        else:
+            assert state['phase'] == 'Completed'
+            assert cover_details(original, journal.key)['state'] == 'Downloaded'

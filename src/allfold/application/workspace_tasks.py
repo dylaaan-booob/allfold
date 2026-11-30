@@ -327,9 +327,10 @@ class WorkspaceTaskHost:
         journals = actual.browser.journals
         previous_journals = before.browser.journals if before is not None else ()
         if (before is None or before.browser.revision != actual.browser.revision
-                or before.config.journal_registry != actual.config.journal_registry
-                or before.config.cover_assets_dir != actual.config.cover_assets_dir):
+                or before.config.journal_registry != actual.config.journal_registry):
             self._publish_change('library')
+        if before is not None and before.config.cover_assets_dir != actual.config.cover_assets_dir:
+            self._publish_change('library-cover-image')
         if (before is None or before.browser.config_contents != actual.browser.config_contents
                 or RunInputs.from_config(before.config) != RunInputs.from_config(actual.config)
                 or before.credentials != actual.credentials or before.unavailable_credentials != actual.unavailable_credentials):

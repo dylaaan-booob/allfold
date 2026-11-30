@@ -453,7 +453,7 @@ const libraryArray = (() => {
     if(!arrayActive())return;
     debug.layout();
     const {width,height}=canvas.getBoundingClientRect();
-    const scale=Math.min(devicePixelRatio || 1,2);
+    const scale=devicePixelRatio || 1;
     if(W===width && H===height && ratio===scale)return;
     stopInspectionReplay();
     W=width;H=height;ratio=scale;
