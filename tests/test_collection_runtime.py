@@ -331,7 +331,7 @@ def test_queued_cancel_and_expiry_never_create_clients_or_native_pages(tmp_path)
 
 
 def test_queued_collection_starts_one_budget_after_claiming_execution(tmp_path, monkeypatch):
-    now = [time.monotonic()]
+    now = [1000.0]
     clock = SimpleNamespace(monotonic=lambda: now[0], time=time.time)
     monkeypatch.setattr(collection_runtime, 'time', clock)
     monkeypatch.setattr(dynamic_dispatch, 'time', clock)
