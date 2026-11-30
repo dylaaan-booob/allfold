@@ -1,6 +1,7 @@
 /* RhinE aa92ac9: header / manager / head / profile, adapted to DOM.
    Copyright (c) 2026 the Audio Archive authors, MIT. See SOURCES.md. */
 :root{--workspace-gutter:26px}
+#selected-view{display:block;margin-right:0}
 #list-view{--list-gutter:0px;margin:0}
 #login-main{display:flex;flex-direction:column;gap:12px;padding:18px 22px;overflow:auto}
 .workflow-heading,.workflow-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
@@ -16,10 +17,12 @@
 .login-service-row details{flex:1 0 100%;overflow-wrap:anywhere}
 .login-service-row summary{cursor:pointer;width:fit-content}
 @container workspace-content (max-width:500px){#login-main{padding:10px}.workflow-heading h1{font-size:1.25rem}}
-#list-index{flex:1;min-height:0;overflow:auto;padding:0;scrollbar-width:thin}
+#list-index{flex:1;min-height:0;overflow:auto;overflow-anchor:none;padding:0;scrollbar-width:thin}
 .list-center{display:flex;flex-direction:column;min-height:0;min-width:0;padding:20px 24px 12px}
 
-#list-empty{margin:24px var(--list-gutter);color:var(--text-muted);font:0.8125rem/1.8 var(--font-reading)}
+#list-content #load-status,#list-empty{position:static;margin:0;color:var(--text-muted);font:0.8125rem/1.8 var(--font-reading)}
+#list-content #load-status,#list-empty-state{margin:24px var(--list-gutter)}
+#list-clear-source{margin-top:8px}
 #list-reader{display:flex;flex-direction:column;min-height:0;flex:1;padding:0 var(--list-gutter) 12px}
 #list-reader-body{flex:1;min-height:0;position:relative}
 #list-reader-body .review-right{position:relative;inset:auto;width:100%;height:100%;padding:0;pointer-events:auto}
@@ -28,7 +31,9 @@
 @media(max-width:600px){:root{--workspace-gutter:18px}.identity{width:100%;gap:10px}.identity strong{font-size:0.9375rem}.view-nav{margin-right:auto}footer{margin-inline:18px}#snapshot-label{display:none}}
 
 
-#list-primary-actions{flex:0 1 auto;max-height:45%;overflow:auto;min-height:0;scrollbar-width:thin}
+#list-primary-actions{display:flex;align-items:start;justify-content:flex-end;flex-wrap:wrap;gap:8px 14px;flex:0 1 auto;max-height:45%;overflow:auto;min-height:0;scrollbar-width:thin}
+#list-source-filter{min-width:0;max-width:min(100%,22rem);min-height:28px;padding:3px 7px;border:var(--rule-thin) solid var(--line-faint);background:var(--bg);color:var(--fg);font:var(--text-small) var(--font-ui)}
+#list-primary-actions #list-reading-tools{margin:0}
+#list-primary-actions #list-decision-tools{display:flex;flex-wrap:wrap;gap:8px}
 #list-paper-heading{max-height:30%;overflow:auto;scrollbar-width:thin}
-#list-reading-tools{margin:0 0 12px}
 @media(max-height:600px){.list-center{padding-block:10px}}

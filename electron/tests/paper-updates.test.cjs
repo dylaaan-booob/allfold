@@ -12,7 +12,7 @@ function renderer({workspace='library',paperIds=[],servicePaperIds={}}={}) {
     onChange(name,callback){listeners.set(name,callback);},
   };
   window.paperStore={*ids(){yield* paperIds;},*idsForService(id){yield* servicePaperIds[id] || [];},onConflict(){}};
-  const allfoldUI={libraryIdentity:undefined,request(path,body,{signal}) {
+  const allfoldUI={workspaceId:undefined,request(path,body,{signal}) {
     assert.equal(body,undefined);
     const query=new URL(path,'http://127.0.0.1').searchParams;
     return deferred({workspace:query.get('workspace_id'),ids:query.getAll('paper_id'),signal});
@@ -25,9 +25,9 @@ function renderer({workspace='library',paperIds=[],servicePaperIds={}}={}) {
     clearTimeout(id){timers.delete(id);},
   });
   const updates=window.createPaperUpdates({
-    async sync(_selection,signal){
+    async sync(signal){
       const value=await deferred({full:true,signal});
-      if(!signal.aborted)allfoldUI.libraryIdentity=value;
+      if(!signal.aborted)allfoldUI.workspaceId=value;
     },
     apply:value=>applied.push(value),report:error=>reports.push(error.message),
   });
@@ -55,11 +55,11 @@ test('initial and in-flight invalidations are coalesced without losing the secon
 test('the first database identity arrives during Run, then ordinary completions only drain Paper work',async()=>{
   const page=renderer({workspace:null}),{calls,updates}=page;
   await page.initialized();
-  page.notify('workspace-structure',['library-initialized']);page.notify('paper',['created']);
+  page.notify('workspace-structure',['papers-initialized']);page.notify('paper',['created']);
   await flush();assert.equal(calls.length,1);assert.equal(calls[0].full,true);
   calls.shift().resolve('library');await flush();
   const batch=calls.shift();assert.deepEqual(batch.ids,['created']);batch.resolve('created');
-  await updates.drain();page.notify('workspace-structure',['library-initialized']);
+  await updates.drain();page.notify('workspace-structure',['papers-initialized']);
   await updates.drain();assert.equal(calls.length,0);
 });
 
@@ -114,7 +114,7 @@ test('a disconnected initial read stays unready until the new connection establi
   assert.equal(ready,false);assert.equal(first.signal.aborted,true);
   page.connected(true);page.notify('workspace-structure',[],'reconnect');await flush();
   assert.equal(calls.length,1);calls.shift().resolve('current');await initialized;
-  assert.equal(page.allfoldUI.libraryIdentity,'current');
+  assert.equal(page.allfoldUI.workspaceId,'current');
 });
 
 test('fresh hints recover a healthy but still focused connection with no periodic retries',async()=>{
@@ -164,4 +164,17 @@ test('Run confirmation waits for a replacement snapshot already running after ov
   assert.equal(first.signal.aborted,true);first.resolve('obsolete');
   await flush();assert.equal(confirmed,false);assert.deepEqual(applied,[]);
   replacement.resolve('library');await handoff;assert.equal(confirmed,true);
+});
+
+test('an explicit Workspace refresh confirms the complete read after a pending Paper batch',async()=>{
+  const page=renderer(),{calls,updates}=page;
+  await page.initialized();page.notify('paper',['a']);await flush();
+  const first=calls.shift();
+  let confirmed=false;
+  const refresh=updates.synchronize().then(()=>{confirmed=true;});
+  first.resolve('accepted Paper update');await flush();
+  const snapshot=calls.shift();assert.equal(snapshot.full,true);
+  assert.equal(confirmed,false);
+  snapshot.resolve('library');await refresh;
+  assert.equal(confirmed,true);
 });
