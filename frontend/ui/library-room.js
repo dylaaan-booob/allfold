@@ -52,8 +52,8 @@ function createLibraryRoom({canvas,ctx,wake,journalCover,paintCover,selectionPla
     const {shelves,selection,group,appearance}=view;
     if(!geometry || !shelves.length)return false;
     const distance=group-strip.x;
-    // A jump beyond the retained shelves has no strip to animate through.
-    const reduced=appearance.reducedMotion || needsSnap || distance < -front || distance > behind;
+    // Jump past the room only when the destination is beyond its visible fill.
+    const reduced=appearance.reducedMotion || needsSnap || distance < -front || distance > fill;
     strip.to=group;
     let more=stepSpring(strip,dt,reduced);
     const first=Math.max(0,group-front-1),last=Math.min(shelves.length-1,group+behind);
