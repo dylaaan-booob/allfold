@@ -150,7 +150,11 @@ const currentPaper = () => state.pendingPaper && paperLocations.has(state.pendin
 const arrayActive=()=>window.workspaceNavigation.current()==='workspace' && $('selected-view').dataset.workspaceLayout==='array';
 const listActive=()=>window.workspaceNavigation.current()==='workspace' && $('selected-view').dataset.workspaceLayout==='list';
 const inspectionMoving=()=>inspection.target ? inspection.time!==inspection.duration : inspection.time!==0;
-const navigationBusy=()=>decisionPending || Boolean(explicitSync) || paperToolsBusy() || inspectionMoving();
+// Keep the shelf visible and navigation available while the first turn waits for
+// its cropped sprites. Reduced motion can present the Reader immediately.
+const waitingForInspection=()=>Boolean(inspection.target && !inspection.time && !inspectionFrames.length && !effectiveAppearance.reducedMotion);
+const navigationBusy=()=>decisionPending || Boolean(explicitSync) || paperToolsBusy() ||
+  (arrayActive() && inspectionMoving() && !waitingForInspection());
 function syncNavigation() {window.workspaceNavigation.refresh();}
 function refreshArrayControls() {
   const busy=navigationBusy(),previewOpen=$('s-file-preview')?.hidden===false;
@@ -240,8 +244,8 @@ function spine(q, ox, oy, k, identifier, label = 'ISSN / eISSN') {
   ctx.save(); ctx.transform((q[1][0] - q[0][0]) * k / 100, (q[1][1] - q[0][1]) * k / 100,
     (q[3][0] - q[0][0]) * k / 60, (q[3][1] - q[0][1]) * k / 60, ox + q[0][0] * k, oy + q[0][1] * k);
   ctx.fillStyle = journalMeta.skin.topPaper ?? effectiveAppearance.colors.panel; ctx.fillRect(3, 2, 94, 56);
-  ctx.fillStyle = journalMeta.skin.labelInk ?? effectiveAppearance.colors.fg; ctx.font = canvasFont('ui','label',500); ctx.fillText(label, 8, 21);
-  ctx.font = canvasFont('mono','body'); ctx.fillText(identifier, 8, 48); ctx.restore();
+  ctx.fillStyle = journalMeta.skin.labelInk ?? effectiveAppearance.colors.fg; ctx.font = canvasFont('ui','label',500); ctx.fillText(label, 8, 21, 84);
+  ctx.font = canvasFont('mono','body'); ctx.fillText(identifier, 8, 48, 84); ctx.restore();
 }
 function topTitle(group, index, ox, oy, k) {
   const ax = journalMeta.axes, m = journalMeta.array.origin;
@@ -1155,7 +1159,7 @@ function revealCompletionSurface(immediate = false) {
 }
 function stepInspection(dt) {
   const target = inspection.target ? inspection.duration : 0;
-  if (inspection.time === target) return false;
+  if (inspection.time === target || waitingForInspection()) return false;
   const nextTime = effectiveAppearance.reducedMotion ? target : clamp(inspection.time + Math.sign(target - inspection.time) * dt, 0, inspection.duration);
   const lift = liftDuration();
   // Give the completion fade the whole lift phase, even when a frame crosses its boundary.
@@ -2255,6 +2259,7 @@ function presentArtwork(){
     });
     status.replaceChildren(`${resource.label} 图像载入失败。 `,retry);
   }else if(!status.hidden)status.textContent=`正在载入 ${resource.label} 图像…`;
+  if(waitingForInspection())status.append(' ',button('返回 ARRAY','返回 ARRAY',back));
   filePanel.inert=state.view==='journal' || !journalMeta;
   collectionControls.inert=state.view==='journal' || !journalMeta;
   if(resource.status!=='idle')return;
@@ -2266,7 +2271,7 @@ function presentArtwork(){
     presentArtwork();
     if(arrayActive()){
       if(resource===selection.array)resizeArray();
-      refreshArrayControls();wake();
+      syncNavigation();wake();
     }
   },()=>{
     if(selection!==artwork)return;
@@ -2315,7 +2320,8 @@ function closeListReader(snapshot=false) {
 }
 window.workspaceReader={
   available:()=>state.businessReady && !decisionPending && !paperToolsBusy() && !$('run-view').open &&
-    (['selected','empty'].includes(state.view) || (state.view==='journal' && inspection.time===inspection.duration && inspection.target)),
+    (['selected','empty'].includes(state.view) || (state.view==='journal' && inspection.target &&
+      (inspection.time===inspection.duration || waitingForInspection()))),
   busy:()=>decisionPending || paperToolsBusy(),
   ready:()=>state.businessReady,
   ids:memberIds,

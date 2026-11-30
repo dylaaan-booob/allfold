@@ -193,7 +193,7 @@ non-fixture HTTP(S) requests.
   viewport bounds during loading, long messages, zoom, host reload, dialog
   suspension and background updates while a tab button has focus.
 - `browser-workspaces-dom.fixture.cjs` loads the built UI with synthetic APIs.
-  It checks the four navigation entries, keyboard Quick Open for local records
+  It checks the five navigation entries, keyboard Quick Open for local records
   and commands, CARSI/Service/Other groups, collapse and focus, Search/History
   suspension, and Discover task-page handoff.
 The Browser workspace fixture runs both scrolling-only and always-visible

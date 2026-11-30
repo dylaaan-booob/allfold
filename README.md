@@ -52,7 +52,7 @@ retrieval, base admission and its own cleanup have ended; each Paper's collectio
 and cleanup status remain independent. Cancelling Run leaves accepted Paper work
 running. Restart fails interrupted attempts without replaying requests or pages.
 
-**Browser**, **Search** and **History** are available from the header in Workspace, Workflows, Journals and Settings. Search opens local Papers, Journals, saved Services and existing Browser tabs. Enter `>` to find a command. Browser fills the main content area and groups existing pages under CARSI, a saved Service or Other. The Tabs rail opens the grouped directory. Task controls offer **查看任务页面** to open the associated page for inspection or manual verification. Returning keeps the business view, navigation history, shared Session and active task.
+**Browser**, **Search** and **History** are available from the header in Workspace, Workflows, Journals, Style and Settings. Search opens local Papers, Journals, saved Services and existing Browser tabs. Enter `>` to find a command. Browser fills the main content area and groups existing pages under CARSI, a saved Service or Other. The Tabs rail opens the grouped directory. Task controls offer **查看任务页面** to open the associated page for inspection or manual verification. Returning keeps the business view, navigation history, shared Session and active task.
 
 Settings' **禁用全屏运行界面** keeps Discover progress inline. Login prepares each
 selected Service through its catalog entry or the CARSI Portal. Temporary

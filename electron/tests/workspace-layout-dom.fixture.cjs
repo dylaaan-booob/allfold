@@ -664,6 +664,11 @@ async function verifyStyle() {
   const normalShelf=await geometry();assert.ok(normalShelf.shelf>scaled.shelf);assert.equal(normalShelf.expanded,scaled.expanded);
   await click('.paper-list:not([hidden]) .paper-row:not([hidden])');
   await ready("inspectionFrames.length>0 && !running && !document.getElementById('journal-view').inert");
+  await js("document.getElementById('paper-detail').scrollTop=0");
+  await navigate('style');await select('uiTextSize',150);await navigate('workspace');
+  await ready('!running');await capture('inspection-blackout-large-text');
+  assert.equal(await js("document.getElementById('paper-detail').scrollTop"),0,'Sizing should preserve the top of the Reader');
+  await navigate('style');await select('uiTextSize',125);await navigate('workspace');
   await navigate('style');await select('inspectionScale',100);await navigate('workspace');
   assert.ok((await geometry()).expanded<scaled.expanded,'Inspection zoom must change the final pose within the available space');
   await navigate('style');await group('presets');await click('[data-delete-preset]');
@@ -677,6 +682,7 @@ async function verifyStyle() {
 
 async function verifyInspectionReplay() {
   console.log('INSPECTION REPLAY DOM · open Journal');
+  const delayedFrame=new Promise(resolve=>{holdArtwork={resolve,path:'assets/cases/blackout/inspect-59.webp'};});
   const paperId=await check(()=>{
     const $=id=>document.getElementById(id);
     if(matchMedia('(prefers-reduced-motion: reduce)').matches)throw Error('Normal-motion fixture inherited reduced motion');
@@ -693,6 +699,22 @@ async function verifyInspectionReplay() {
     if(!start.hidden && !start.disabled)throw Error('Replay was executable during a real Inspection transition');
     return row.dataset.paperId;
   });
+  const releaseFrame=await delayedFrame;
+  await wait(750); // Longer than the entire normal 600 ms entry.
+  const waiting=await check(()=>({
+    progress:inspection.time,remainingShelf:getComputedStyle(document.querySelector('.file-panel')).opacity,
+    listAvailable:!document.getElementById('workspace-list').disabled,
+  }));
+  releaseFrame(false);
+  assert.deepEqual(waiting,{progress:0,remainingShelf:'1',listAvailable:true});
+  const retryFrame="document.querySelector('#load-status button[aria-label^=重新载入]')";
+  await ready(retryFrame);
+  await js("document.querySelector('#load-status button:last-child').click()");
+  assert.ok(await js("document.getElementById('journal-view').hidden && !document.getElementById('workspace-list').disabled"));
+  await js(`document.querySelector('.paper-list:not([hidden]) [data-paper-id="${paperId}"]').click()`);
+  await ready(retryFrame);
+  await js(retryFrame+'.click()');
+  await ready("inspection.time>0 && inspection.time<inspection.duration && inspectionFrames.length===60");
   await ready(replayReady);
   assert.ok(await js("inspectionFrames.length===60 && inspectionFrames.every(img=>img.src.includes('/blackout/inspect-'))"));
   await capture('inspection-blackout');

@@ -29,7 +29,7 @@ Remote pages have no Node or host IPC capabilities.
 
 | Source | Responsibility |
 | --- | --- |
-| `frontend/ui/` | Workspace, Workflows, Journals and Settings UI, source assets and notices |
+| `frontend/ui/` | Workspace, Workflows, Journals, Style and Settings UI, source assets and notices |
 | `src/allfold/application/` | Use cases, guarded operations and process-local workflow coordination |
 | `src/allfold/providers/` | Provider retrieval, queries and source-specific formats |
 | `src/allfold/persistence/` | Production SQLite Paper library and projections, safe file operations, Registry and local state |
@@ -215,7 +215,7 @@ Journal or cover assets.
 ## Workbench and task presentation
 
 The main Window contains Chrome, a flexible Workbench Content region and Status.
-Its business workspaces are Workspace, Workflows, Journals and Settings.
+Its business workspaces are Workspace, Workflows, Journals, Style and Settings.
 Workflows keeps Login and Discover under one navigation entry.
 Browser, Search and History are shared header tools. Quick Open reads the current
 local Paper, Journal, saved Service and native tab projections, dispatching each

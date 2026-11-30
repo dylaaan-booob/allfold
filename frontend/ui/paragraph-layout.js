@@ -62,6 +62,8 @@
     }
 
     function rememberPosition() {
+      // A reader at the title stays there when the metadata above the abstract reflows.
+      if (scrollRoot.scrollTop === 0) return {atTop:true};
       const bounds = scrollRoot.getBoundingClientRect();
       for (const record of records) {
         if (!record.node.length) continue;
@@ -84,6 +86,7 @@
 
     function restorePosition(saved) {
       if (!saved) return;
+      if (saved.atTop) {scrollRoot.scrollTop = 0; return;}
       const [node, offset] = point(saved.offset);
       const top = characterRect(node, offset).top - scrollRoot.getBoundingClientRect().top;
       scrollRoot.scrollTop += top - saved.top;
