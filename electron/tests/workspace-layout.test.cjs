@@ -313,19 +313,19 @@ test('Save leaves visual history intact and Undo restores explicit defaults, Aut
   assert.equal(reloaded.status().canRedo,false);
 });
 test('only a new sparse change branches history and interruption ends the active edit',()=>{
-  const panelShift='array.panelShift',height='array.height',debug=visualFixture();
+  const capacity='array.shelfCapacity',height='array.height',debug=visualFixture();
   debug.setEnabled(true);
-  debug.update({[panelShift]:12});
-  debug.update({[panelShift]:25});
+  debug.update({[capacity]:12});
+  debug.update({[capacity]:15});
   debug.undo();
-  assert.equal(debug.update({[panelShift]:-1}),false);
-  assert.equal(debug.update({[panelShift]:12}),true);
+  assert.equal(debug.update({[capacity]:-1}),false);
+  assert.equal(debug.update({[capacity]:12}),true);
   assert.equal(debug.update({}),true);
   const noChange=debug.begin();
-  debug.update({[panelShift]:20},'input',noChange);
+  debug.update({[capacity]:20},'input',noChange);
   assert.equal(debug.status().canRedo,false);
-  debug.update({[panelShift]:12},'input',noChange);
-  debug.finish([panelShift],noChange);
+  debug.update({[capacity]:12},'input',noChange);
+  debug.finish([capacity],noChange);
   assert.equal(debug.status().canRedo,true);
   const interrupted=debug.begin();
   debug.update({[height]:null},'input',interrupted);
@@ -339,7 +339,7 @@ test('only a new sparse change branches history and interruption ends the active
   assert.equal(debug.undo(),true);
   assert.equal(debug.hasOverride(height),false);
   assert.equal(debug.undo(),true);
-  assert.equal(debug.hasOverride(panelShift),false);
+  assert.equal(debug.hasOverride(capacity),false);
   assert.equal(debug.status().canUndo,false);
 });
 test('Shelf capacity finishes once even when a later operation interrupted its preview',()=>{

@@ -5,7 +5,7 @@ function rendererDiagnostics() {
   const element=id=>document.getElementById(id);
   const bridge=window.workspaceReader;
   const paperIds=bridge?{
-    candidates:bridge.candidateJournals().flatMap(journal=>bridge.ids('candidates',journal.key)),
+    candidates:bridge.ids('candidates'),
     downloaded:bridge.ids('downloaded'),trash:bridge.ids('trash'),
   }:null;
   const dialog=id=>{
@@ -14,11 +14,10 @@ function rendererDiagnostics() {
   };
   return {
     workspace:window.workspaceNavigation?.current(),
-    layout:element('selected-view')?.dataset.workspaceLayout,
     documentFocused:document.hasFocus(),activeElement:document.activeElement?.id,
     workspaceReady:window.uiWorkspace?.ready(),
-    workspaceBusy:bridge?.busy(),workspaceAvailable:bridge?.available(),
-    navigationDisabled:Object.fromEntries(['workspace','workflows','journals','settings'].map(page=>[page,element(page+'-open')?.disabled])),
+    workspaceBusy:bridge?.busy(),
+    navigationDisabled:Object.fromEntries(['workspace','workflows','library','settings'].map(page=>[page,element(page+'-open')?.disabled])),
     runAvailable:window.workspaceRun?.available(),
     runActive:window.uiRun?.active(),runDialog:dialog('run-view'),
     runCancelDisabled:element('run-cancel')?.disabled,

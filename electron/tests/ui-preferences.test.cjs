@@ -11,37 +11,29 @@ function preferences(saved={},storageError=false) {
   return {api:window.allfoldUIPreferences,storage,events};
 }
 
-test('fresh UI defaults to LIST and fullscreen tasks independently of the old animation setting',()=>{
+test('fullscreen tasks stay enabled with legacy animation and ARRAY values',()=>{
   for(const oldValue of ['true','false']){
-    const {api}=preferences({'allfold.run-animation-disabled':oldValue});
-    assert.equal(api.arrayDisabled(),true);
+    const {api}=preferences({'allfold.run-animation-disabled':oldValue,'allfold.ui.array-disabled':oldValue});
     assert.equal(api.fullscreenDisabled(),false);
   }
 });
-
-test('local UI preferences persist independently and announce only the changed preference',()=>{
+test('fullscreen preference persists and publishes only a changed value',()=>{
   const {api,storage,events}=preferences();
-  api.setArrayDisabled(false);
   api.setFullscreenDisabled(true);
   api.setFullscreenDisabled(true);
-  assert.equal(api.arrayDisabled(),false);
   assert.equal(api.fullscreenDisabled(),true);
   assert.deepEqual(events.map(event=>({type:event.type,...event.detail})),[
-    {type:'ui-preferences-changed',name:'arrayDisabled',value:false},
     {type:'ui-preferences-changed',name:'fullscreenDisabled',value:true},
   ]);
-  const reopened=preferences(Object.fromEntries(storage)).api;
-  assert.equal(reopened.arrayDisabled(),false);
-  assert.equal(reopened.fullscreenDisabled(),true);
+  assert.equal(preferences(Object.fromEntries(storage)).api.fullscreenDisabled(),true);
 });
 
-test('invalid local values fall back to defaults and rejected writes keep a usable session preference',()=>{
-  const {api,events}=preferences({'allfold.ui.array-disabled':'0','allfold.ui.fullscreen-disabled':'yes'},true);
-  assert.equal(api.arrayDisabled(),true);
+test('invalid local values use the default and storage failure keeps the session preference',()=>{
+  const {api,events}=preferences({'allfold.ui.fullscreen-disabled':'yes'},true);
   assert.equal(api.fullscreenDisabled(),false);
-  assert.throws(()=>api.setArrayDisabled(false),/Storage unavailable/);
-  assert.equal(api.arrayDisabled(),false);
-  assert.equal(events[0].detail.value,false);
+  assert.throws(()=>api.setFullscreenDisabled(true),/Storage unavailable/);
+  assert.equal(api.fullscreenDisabled(),true);
+  assert.equal(events[0].detail.value,true);
   assert.throws(()=>api.setFullscreenDisabled('true'),/boolean/);
-  assert.equal(api.fullscreenDisabled(),false);
+  assert.equal(api.fullscreenDisabled(),true);
 });

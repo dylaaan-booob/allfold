@@ -13,7 +13,7 @@ flowchart LR
     BRIDGE <-->|authenticated WebSocket| MAIN[Electron Main]
     UI -->|restricted Preload| MAIN
     MAIN --> BROWSER[Native browser and Session]
-    APP --> DATA[SQLite Paper library and configuration]
+    APP --> DATA[SQLite Paper database and configuration]
     APP --> PROVIDERS[Provider adapters]
 ```
 
@@ -29,10 +29,10 @@ Remote pages have no Node or host IPC capabilities.
 
 | Source | Responsibility |
 | --- | --- |
-| `frontend/ui/` | Workspace, Workflows, Journals, Style and Settings UI, source assets and notices |
+| `frontend/ui/` | Workspace, Workflows, Library, Style and Settings UI, source assets and notices |
 | `src/allfold/application/` | Use cases, guarded operations and process-local workflow coordination |
 | `src/allfold/providers/` | Provider retrieval, queries and source-specific formats |
-| `src/allfold/persistence/` | Production SQLite Paper library and projections, safe file operations, Registry and local state |
+| `src/allfold/persistence/` | Production SQLite Paper storage and projections, safe file operations, Registry and local state |
 | `src/allfold/integrations/` | Credential and Pydoll adapters |
 | `src/allfold/web/` | HTTP adaptation, display formatting, validation, composition and renderer/native WebSocket transports |
 | `src/allfold/http_client.py` | Shared synchronous Python HTTP client, proxy parsing, bypass rules and per-request transport routing; independent of Chromium Session |
@@ -183,7 +183,7 @@ safety checks and marks surviving history when Workspace is reset. See
 ## Configuration editing
 
 One configuration controller owns the saved revisions and ordinary drafts across
-Workflows, Journals and Settings. A shared scheduler serializes safe field patches;
+Workflows, Library and Settings. A shared scheduler serializes safe field patches;
 responses acknowledge the submitted snapshot without replacing later edits.
 Server-side admission coordinates writes with task starts, retaining the existing
 Compare-and-Write and Workspace lock protections. Ordinary edits can save while
@@ -215,7 +215,7 @@ Journal or cover assets.
 ## Workbench and task presentation
 
 The main Window contains Chrome, a flexible Workbench Content region and Status.
-Its business workspaces are Workspace, Workflows, Journals, Style and Settings.
+Its business workspaces are Workspace, Workflows, Library, Style and Settings.
 Workflows keeps Login and Discover under one navigation entry.
 Browser, Search and History are shared header tools. Quick Open reads the current
 local Paper, Journal, saved Service and native tab projections, dispatching each
@@ -224,24 +224,22 @@ Browser fills Workbench Content while the business surface retains its state.
 The address toolbar and left navigation rail occupy trusted DOM space outside
 the native webpage rectangle.
 
-LIST, Workflows, Journals and Settings share a presentation-only Navigation Rail,
+LIST, Workflows, Library and Settings share a presentation-only Navigation Rail,
 overlay Index/Directory flyout, Content and Functional Sidebar/Tool Rail. Their
 mounted hosts retain expansion and compute docked/overlay geometry from actual
-container bounds; targets and measured widths stay separate. Business Controllers
-own selection, drafts and shared Reader lifecycle. See [workspace layout](workspace-layout.md)
+container bounds; targets and measured widths stay separate. Controllers own their own selection. Library shares one configuration draft across ARRAY, GRID and Details. Workspace owns the mounted Reader and Paper operations. See [workspace layout](workspace-layout.md)
 for size constraints, preference behavior and acceptance boundaries.
 
 The renderer initializes appearance before the business and visual consumers. The top-level Style page writes the appearance module’s ordinary preferences. That module owns eight built-in palettes, the two CUSTOM source branches, four font roles, type sizes, case selection and independent shelf and Inspection scales. Named presets capture the ordinary palette, mode and case, with both sets of source colours for CUSTOM. Developer selections take precedence in Developer Mode. System mode resolves against the current OS and the matching palette branch supplies the colors. CSS and Canvas consume the same result. A font or abstract size change reflows the mounted Reader.
 
-Paper subscriptions and LIST can run while ARRAY artwork is unavailable. Style previews load local Hero images. ARRAY loads its layout, the selected case and shared rail resources on first use. Entering Inspection loads that case’s frames separately. Replacing the selection invalidates its geometry and tint cache. Only the current selection installs decoded resources. Each stage reuses pending and successful work and retries failures in the affected view.
+Workspace and Run initialize from Paper state independently of Library. Library lists followed Journals, including Journals without Papers. Style previews load local Hero images. Library ARRAY measures its central container and loads the selected case and rail resources on first use. Entering Inspection loads that case’s frames separately. Replacing the selection invalidates its geometry and tint cache. Only the current selection installs decoded resources. Each stage reuses pending and successful work and retries failures in the affected view.
 
 The Developer Inspector is a renderer-only floating panel. Visual parameter state
 loads before the layout consumers and resolves normal preferences and session overrides
 through shared validation. ARRAY owns its local Canvas geometry and transition boundaries.
 Workbench owns mounted host geometry. The Inspector reads actual layout and observes
 component bounds while retaining its own position and visibility. ARRAY replay uses
-the same drawing phases with a temporary visual playhead. The existing Reader and
-business transition remain under their original owners.
+the same drawing phases with a temporary visual playhead. The playhead uses the current Journal and only affects the Library scene.
 
 BrowserRuntime owns physical pages, task associations and their shared Session. Browser Presentation owns attaching, showing, hiding, sizing and explicitly focusing a selected WebContentsView on the main window. The trusted renderer reports its measured webpage body in CSS pixels through a restricted, sequenced IPC. Main converts with the host's actual Zoom Factor to Electron logical pixels, independently of display DPR, and validates sender, main frame, command, Page ID and rectangle against the host content bounds. Hiding Browser or suspending it for a trusted dialog does not destroy pages or cancel operations. Fullscreen task surfaces can be suspended for explicit Browser interaction and resumed without restarting their player or changing task state.
 
@@ -251,7 +249,7 @@ labels. Unassigned and shared pages use explicit roles and recorded provenance.
 The directory uses the shared layout controller for flyout size, focus and scroll.
 Grouping grants no task, document or authentication authority.
 
-ARRAY availability and fullscreen task presentation are local UI preferences, outside YAML Save and business SQLite. ARRAY defaults disabled while its existing resources and layout preference remain available. Paper links such as `/?view=list&paper=<uuid>` resolve against the current LIST Candidate/Downloaded/Trash projection or report a missing Paper. Login and Discover keep their existing coordinators. Discover captures its display preference at start. Login retains their progress and controls in Workflows independently of Browser visibility.
+Fullscreen task presentation is a local UI preference. Paper links such as `/?paper=<uuid>` enter Workspace and reveal the Paper in its current state, adjusting the source filter when it hides the target. An absent or invisible Paper produces a missing-target message. Login and Discover keep their existing coordinators. Discover captures its display preference at start. Login retains their progress and controls in Workflows independently of Browser visibility.
 
 ## Resources and third-party code
 
@@ -263,16 +261,16 @@ not setup/build inputs after translation-only Runtime retirement. See
 
 ## Data ownership
 
-Local YAML owns monitor settings. The private `.allfold/user-data.sqlite` owns Journals, Groups, Labels, direct Access Services and default Service assignments, isolated by the canonical configuration path. Existing valid `list.md` files seed each configuration once; subsequent Markdown edits do not change saved user state. Migration validates the complete managed data, records its source and digest, and leaves the original file intact. The production [SQLite Paper library](paper-library.md) owns stable UUID/direct
+Local YAML owns monitor settings and explicit Registry and cover paths. The private `.allfold/user-data.sqlite` owns the Library collection of followed Journals, Groups, Labels, direct Access Services and default Service assignments, scoped by the canonical configuration path. New scopes start empty. Research Scope import and Library editing use the existing configuration write coordination. The accepted Library projection adds Registry and cover details. The Workspace projection reads only minimal source identities from that configuration. The [SQLite Paper database](paper-library.md) owns stable UUID/direct
 identities, explicit primary identity, metadata, exclusions and one optional body
 association at `Workspace/papers.sqlite`. HTTP handlers and workers open separate
 thread-confined connections. Read-only uninitialized views create nothing; Run
 performs explicit initialization. Current-attempt, branch and body-output facts
 are bounded. Writes use schema v5 and transactionally advance valid v4 and
-supported v3 libraries, preserving content and unknown historical body
+supported v3 databases, preserving content and unknown historical body
 provenance. Corrupt, retired and unknown formats fail without replacement.
 
-The library revision identifies a durable snapshot. Paper revisions order durable
+The Workspace revision identifies a durable Paper snapshot. The Library revision guards concurrent changes to the configured Journal collection. Paper revisions order durable
 content for the same ID, and process-local observation order tracks the live
 projection independently. WriteToken remains captured asynchronous eligibility,
 with separate abstract generation.
@@ -381,7 +379,7 @@ FastAPI composes one `WorkspaceTaskHost`, its shared Provider pacing/factory and
 the current Workspace registry. Run, Login batches and Cover search compose the
 same foreground execution mechanism for identity, worker startup, rollback,
 cancellation and completion. The Host registers their exact cancellation and
-wait targets. Login can register before the Paper library exists, with separately
+wait targets. Login can register before the Paper database exists, with separately
 registered Service operations. Run retains the slot used by Logs Reset. Each owner
 determines when its actual resources have settled. Workspace switching/Reset
 first reserves admission,

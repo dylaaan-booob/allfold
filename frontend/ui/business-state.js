@@ -3,7 +3,8 @@
   const paths = {
     run: '/api/ui/run',
     login: '/api/login/state',
-    cover: '/settings/covers/search',
+    library: '/api/ui/library',
+    'library-cover-search': '/api/ui/library/covers/search',
     settings: '/api/ui/settings?accepted=true',
     history: '/api/history',
     'browser-services': '/api/ui/browser-services',

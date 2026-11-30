@@ -1,4 +1,4 @@
-# SQLite Paper library
+# SQLite Paper database
 
 `Workspace/papers.sqlite` is the only production Paper store. Run,
 Workspace/Reader/search, local fields, background evidence and Trash share
@@ -69,7 +69,7 @@ lifetime and admit collection; existing body associations remain intact.
 ## Public API and conditional writes
 
 Import the public API and errors from `allfold.persistence.paper_repository`.
-`library_models.py` defines immutable values; `library_database.py` owns schema
+`paper_models.py` defines immutable values; `paper_database.py` owns schema
 and connection safety. These helpers are not alternate application writers.
 
 | Interface | Result and conditions |
@@ -77,7 +77,7 @@ and connection safety. These helpers are not alternate application writers.
 | `create`, `open`, `close`, `validate` | Explicit lifecycle; optional expected Workspace UUID on open; `validate` requests full diagnostics |
 | `get(paper_id)`, `list_papers()` | Immutable `PaperRecord` projections, including excluded and cleared records |
 | `match(direct_ids, additional_identities=...)` | Match saved direct identities; different owners raise `IdentityConflict` |
-| `snapshot()`, `snapshot_many(paper_ids)` | Read a coherent library revision and the complete or requested set of saved records |
+| `snapshot()`, `snapshot_many(paper_ids)` | Read a coherent Workspace revision and the complete or requested set of saved records |
 | `edit_metadata(token, changes)` | Apply only named local fields to the latest payload; no whole-record snapshot save |
 | `exclude(token)` | Mark excluded and revoke prior operation authority |
 | `restore(token)` | Restore a full record, advancing authority; old tokens stay invalid |

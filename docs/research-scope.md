@@ -1,6 +1,6 @@
 # Research scope and Services
 
-Each configuration keeps its own followed Journals, order, Groups, Labels, Access Services and default Service assignments in SQLite. Sharing a Markdown file adds a research scope to the receiving configuration; it does not replace that configuration or change another configuration.
+Each configuration keeps its own Library of followed Journals, order, Groups, Labels, Access Services and default Service assignments in SQLite. Sharing a Markdown file adds a research scope to the receiving configuration; it does not replace that configuration or change another configuration.
 
 ## Identify and import Journals
 
@@ -24,13 +24,13 @@ Ordinary Run uses saved Journal identifiers. Candidate evidence describes a
 resource match. Actual access is checked by the publisher when used.
 [Run Provider roles](providers.md) · [GOKB contract](gokb-api.md)
 
-## Export, backup and migration
+## Export and backup
 
 **Export User Data** generates Markdown from the current configuration's saved SQLite scope. It includes all Journals, their order, Groups, Labels, Services and assignments, including independent Services such as Web of Science. It excludes credentials, institution passwords, API keys, sessions, Workspace papers, Zotero data, and Registry data.
 
 For backup at the same configuration paths, preserve the private `.allfold/` directory along with YAML and other user data. For transfer to another location or configuration, export and import Markdown. Renaming a configuration changes its canonical scope identity.
 
-On first migration, Allfold validates the old managed Markdown sections before creating the scope, records the source and digest, and keeps the original file unchanged. Damaged, incomplete or conflicting source data is not silently repaired or used to overwrite valid SQLite state. Unrecognized Markdown sections are ignored and the original source file is left unchanged. After migration, editing that file does not update saved Journal state.
+A new Library starts empty. To try the format below, import the [example Research Scope](../examples/research-scope.md) through Preview and Confirm.
 
 ## Markdown formats
 

@@ -3,7 +3,7 @@
 window.allfoldUIPreferences=(()=>{
   // Retire exactly the replaced presentation keys when this profile next opens.
   try{
-    for(const key of ['inbox-rhine.archive-debug','inbox-rhine.developer-mode','allfold.ui.archive-disabled','allfold.ui.array-disabled'])
+    for(const key of ['inbox-rhine.archive-debug','inbox-rhine.developer-mode'])
       localStorage.removeItem(key);
   }catch{ /* Preferences are still usable when storage is unavailable. */ }
   const keys={fullscreenDisabled:'allfold.ui.fullscreen-disabled'};

@@ -4,7 +4,7 @@ const runFixture=require('./fixture-process.cjs');
 const run=(t,executable,args,options={})=>runFixture(t,executable,args,{
   timeout:55000,maxBuffer:1024*1024,env:{...process.env,ELECTRON_RUN_AS_NODE:''},...options,
 }).catch(error=>{throw Error(`${error.message}\n${error.stdout || ''}\n${error.stderr || ''}`);});
-test('rendered LIST / Journals and extracted/provider abstracts retain text, selection and reading position',{timeout:90000},async t=>{
+test('Workspace and Library keep independent state and preserve rendered Paper text, selection and scroll',{timeout:90000},async t=>{
   const temp=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'allfold-reader-chain-')));
   t.after(()=>fs.rmSync(temp,{recursive:true,force:true}));
   const native=path.join(temp,'native.json'),workspace=path.join(temp,'workspace.json');
@@ -17,7 +17,7 @@ test('rendered LIST / Journals and extracted/provider abstracts retain text, sel
   const {stdout:result}=await run(t,require('electron'),[path.join(__dirname,'workspace-layout-dom.fixture.cjs'),workspace]);
   assert.match(result,/LAYOUT DOM PASS/);
 });
-test('Inspection replays the normal-motion scene without reopening the Reader',{timeout:45000},async t=>{
+test('a zero-Paper Journal supports normal-motion Inspection and Replay through Paper updates',{timeout:45000},async t=>{
   const {stdout}=await run(t,require('electron'),[path.join(__dirname,'workspace-layout-dom.fixture.cjs'),'--inspection-replay'],{timeout:35000});
   assert.match(stdout,/INSPECTION REPLAY DOM PASS/);
 });

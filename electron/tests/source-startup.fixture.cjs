@@ -49,7 +49,10 @@ app.on('browser-window-created',(_event,window)=>{
     await evaluate('document.fonts.ready.then(()=>true)');
     const workspace=await evaluate('fetch("/api/ui/workspace").then(r=>{if(!r.ok)throw Error(r.status);return r.json();})');
     assert.equal(workspace.initialized,false);
-    assert.deepEqual(workspace.counts,{candidates:0,downloaded:0,trash:0,active_journals:0});
+    assert.deepEqual(workspace.counts,{candidates:0,downloaded:0,trash:0});
+    assert.deepEqual(workspace.sources,[]);
+    const library=await evaluate('fetch("/api/ui/library").then(r=>{if(!r.ok)throw Error(r.status);return r.json();})');
+    assert.deepEqual(library.library.journals,[]);
     const state=await evaluate('window.allfoldDesktop.browserState()');
     assert.equal(state.tabs.length,0);
     server=http.createServer((_request,response)=>{response.writeHead(200,{'content-type':'text/html'});response.end('<!doctype html><title>WF11 isolated Browser</title><h1>Local page</h1>');});

@@ -40,7 +40,7 @@ window.allfoldUI={
   csrf_token:null,
   workspaceEpoch:0,
   workspaceId:undefined,
-  staleResponse() {const error=new Error('Workspace 响应已过期');error.stale=true;return error;},
+  staleResponse(domain='Workspace') {const error=new Error(`${domain} 响应已过期`);error.stale=true;return error;},
   resetWorkspace() {
     this.workspaceEpoch++;this.workspaceId=undefined;
   },
@@ -55,10 +55,12 @@ window.allfoldUI={
     const {businessSnapshot=false,...fetchOptions}=options;
     const paperRequest=/^\/api\/(?:ui\/)?papers(?:[/?]|$)/.test(path);
     const workspaceRequest=path==='/api/ui/workspace' || paperRequest;
+    const libraryRequest=/^\/api\/ui\/library(?:[/?]|$)/.test(path);
+    const context=business?.currentContext?.();
     const paperCommand=paperRequest && body!==undefined;
     if(paperCommand)body={workspace_id:this.workspaceId,...body};
     const headers={...fetchOptions.headers};
-    if(workspaceRequest && business?.currentContext?.())headers['X-Allfold-State-Context']=business.currentContext();
+    if((workspaceRequest || libraryRequest) && context)headers['X-Allfold-State-Context']=context;
     if(body!==undefined)headers['Content-Type']='application/json';
     let response;
     try {
@@ -75,11 +77,13 @@ window.allfoldUI={
       error.retryable=response.ok || response.status>=500;throw error;
     }
     try{
-      const stamp=(workspaceRequest || businessSnapshot) && response.headers?.get('X-Allfold-State-Context');
+      const stamp=(workspaceRequest || libraryRequest || businessSnapshot) && response.headers?.get('X-Allfold-State-Context');
       if(workspaceRequest && (epoch!==this.workspaceEpoch || generation!==business?.currentGeneration?.() || options.signal?.aborted))
         throw this.staleResponse();
-      if(stamp && !business?.observeContext(stamp))throw this.staleResponse();
+      if(libraryRequest && (generation!==business?.currentGeneration?.() || options.signal?.aborted))throw this.staleResponse('Library');
+      if(stamp && !business?.observeContext(stamp))throw this.staleResponse(libraryRequest?'Library':'Workspace');
       if(workspaceRequest && epoch!==this.workspaceEpoch)throw this.staleResponse();
+      if(libraryRequest && context!==business?.currentContext?.())throw this.staleResponse('Library');
       if(!response.ok){
         if(workspaceRequest && this.workspaceId != null && data.workspace_invalidated)
           business?.invalidateWorkspace();

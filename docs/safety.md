@@ -4,9 +4,9 @@ This guide owns cross-runtime data and authority boundaries. Module guides descr
 current interfaces and known limitations; historical implementation checks are not
 requirements to preserve when those modules change.
 
-## Library and user data
+## Paper storage and Library data
 
-Production Paper reads and writes use one [SQLite library](paper-library.md),
+Production Paper reads and writes use one [SQLite Paper database](paper-library.md),
 with stable Workspace/Paper UUIDs and reliable direct-identity uniqueness. A Run
 uses the repository-returned UUID. Repeat full matches preserve saved metadata;
 excluded records stay excluded; only an actual Run hit can rebuild an unexcluded
@@ -46,10 +46,7 @@ after Restore. Restore is local and does not renew old write authority or fetch
 content. Clearing metadata waits for actual conflicting work and preserves UUID,
 reliable identities, exclusion and body association. Exclusion has no expiry.
 
-Journals/Groups/Labels/Services live in canonical-configuration-scoped UserState.
-Compare-and-write protects newer edits; corrupt state is not replaced by defaults.
-First-configuration `list.md` initialization and explicit Research Scope exchange
-remain separate from retired per-Paper Markdown. CARSI selections validate the
+The canonical-configuration-scoped Library stores Journals, Groups, Labels and Services. Compare-and-write protects newer edits and corruption is surfaced. A fresh configuration starts empty. Research Scope import and export use explicit user operations. Unfollowing changes the accepted source mapping without writing Paper records or body files. CARSI selections validate the
 exact product in the bundled directory before saving. The directory supplies the
 resource URL for new selections. Existing Service identities and Journal
 associations stay in UserState. GOKB queries gather evidence for the current

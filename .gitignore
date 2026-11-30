@@ -39,9 +39,10 @@ node_modules/
 !/config.template.yaml
 /.work/
 
-# Publish only the read-only Registry, not its local source lists
-/journal-lists/*
-!/journal-lists/journal-registry.sqlite
+# Local Journal Registry sources and temporary build output
+/journal-lists/
+/resources/*.csv
+/resources/journal-registry-*.sqlite.tmp
 
 # Test output belongs outside the source tree
 .coverage

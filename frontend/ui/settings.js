@@ -1724,20 +1724,27 @@ async function formRequest(path,extra={},options={}) {
   const form=options.draft===false?new FormData():submission(options.source || draft);
   if(path==='/settings/save')for(const provider of ['pubmed','openalex'])if((options.source || draft).monitor[provider+'KeyAction']==='replace')form.set(provider+'_api_key',(options.source || draft).monitor[provider+'Key']);
   form.set('csrf_token',allfoldUI.csrf_token || '');for(const [key,value] of Object.entries(extra))form.set(key,value);
-  const dispatchedContext=window.businessState.currentContext();
+  const business=window.businessState,dispatchedContext=business.currentContext();
+  const libraryRequest=path.startsWith(libraryPath+'/'),headers={Accept:'application/json'};
+  if(libraryRequest && dispatchedContext)headers['X-Allfold-State-Context']=dispatchedContext;
   setOperationPending(true);
   try {
     let response;
-    try {response=await fetch(path,{method:'POST',headers:{Accept:'application/json'},body:form,cache:'no-store'});}
+    try {response=await fetch(path,{method:'POST',headers,body:form,cache:'no-store'});}
     catch {if(path==='/settings/save')reconcileRequired=true;throw new Error('无法连接 Allfold；草稿保留，请确认服务仍在运行。');}
+    const stamp=response.headers.get('X-Allfold-State-Context');
+    const superseded=()=>stamp
+      ? !business.observeContext(stamp) || (libraryRequest && dispatchedContext!==business.currentContext())
+      : dispatchedContext!==business.currentContext();
     if(options.download && response.ok && response.headers.get('Content-Disposition')){
       const filename=response.headers.get('Content-Disposition').match(/filename="([^"]+)"/)?.[1] || 'research-scope.md';
-      return {blob:await response.blob(),filename};
+      const blob=await response.blob();
+      if(superseded())throw allfoldUI.staleResponse('Library');
+      return {blob,filename};
     }
     let data;
     try{data=await response.json();}catch{if(path==='/settings/save')reconcileRequired=true;throw new Error('服务响应无法读取；请 Reload 核对磁盘状态，当前草稿保留。');}
-    const context=response.headers.get('X-Allfold-State-Context');
-    if(context ? !window.businessState.observeContext(context) : dispatchedContext!==window.businessState.currentContext())data.staleState=true;
+    if(superseded())data.staleState=true;
     if(!response.ok){const error=new Error(data.message || data.reset_error || `请求失败 (${response.status})`);error.state=data;throw error;}
     return data;
   } finally {setOperationPending(false);}

@@ -128,10 +128,10 @@ test('confirmed import replaces sparse overrides atomically as one undoable oper
   const {visual:source}=visualFixture();
   source.update({[sidebar]:320,'array.height':null,[count]:{x:.33,y:.67},[lift]:650});
   const file=source.exportParameters();
-  file.changes['array.panelShift']={suggestedValue:72};
+  file.changes['array.shelfCapacity']={suggestedValue:6};
   file.overrides['array.removed']=null;
   const {visual,storage}=visualFixture();
-  visual.update({[sidebar]:500,'array.paneWidth':250});
+  visual.update({[sidebar]:500,'array.shelfCapacity':5});
   assert.equal(visual.save(),true);
   const stored=[...storage],before=json(visual.exportParameters().overrides);
   const preview=visual.previewImport(JSON.stringify(file));
