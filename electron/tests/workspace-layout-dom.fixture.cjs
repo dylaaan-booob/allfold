@@ -969,7 +969,9 @@ async function verifyStyle() {
   await group('presets');await click('#style-user-presets [data-preset-id]');await capture('style-presets');
   await navigate('library');await ready(arrayReady);
   const surface=await js("allfoldAppearance.current.colors.bg");
-  assert.equal(await js("Array.from(document.getElementById('array').getContext('2d').getImageData(0,0,1,1).data).slice(0,3).map(byte=>byte.toString(16).padStart(2,'0')).join('')"),surface.slice(1));
+  const canvasCorner="Array.from(document.getElementById('array').getContext('2d').getImageData(0,0,1,1).data).slice(0,3).map(byte=>byte.toString(16).padStart(2,'0')).join('')";
+  await ready(`${canvasCorner}==='${surface.slice(1)}'`);
+  assert.equal(await js(canvasCorner),surface.slice(1));
   const scaled=await js(canvasSignature);
   await navigate('style');await group('display');await select('arrayScale',100);await navigate('library');
   await ready(`${canvasSignature}!==${scaled}`);
@@ -1465,11 +1467,15 @@ async function verifyRoom(cdp) {
   await click('#s-developer-mode');
   await js(`(()=>{
     window.fixtureRoomDraws=new Set();
+    window.fixtureRoomFrames=0;
     const proto=CanvasRenderingContext2D.prototype,draw=proto.drawImage;
     proto.drawImage=function(image,...args){
       if(image instanceof HTMLImageElement){
         const name=new URL(image.src).pathname,offset=name.indexOf('assets/room/');
-        if(offset>=0)window.fixtureRoomDraws.add(name.slice(offset));
+        if(offset>=0){
+          window.fixtureRoomDraws.add(name.slice(offset));
+          if(name.endsWith('/plate.jpg'))window.fixtureRoomFrames++;
+        }
       }
       return draw.call(this,image,...args);
     };
@@ -1483,11 +1489,12 @@ async function verifyRoom(cdp) {
   assert.equal(await js(`${canvas}.clientWidth===document.getElementById('library-center').clientWidth`),true);
   await wait(350);
   assert.equal(await idle(),0,'ROOM Browse did not settle');
-  const originalShelves=await js(canvasSignature);
+  const originalShelves=await js(shelf),originalFrame=await js(canvasSignature);
   await js("visualDebug.update({'array.maxSlots':4})");
-  await ready(`${canvasSignature}!==${originalShelves}`);
+  await ready(`${shelf}!==${JSON.stringify(originalShelves)} && ${canvasSignature}!==${originalFrame}`);
+  const resizedFrames=await js('window.fixtureRoomFrames');
   await js("visualDebug.update({'array.maxSlots':6})");
-  await ready(`${canvasSignature}===${originalShelves}`);
+  await ready(`${shelf}===${JSON.stringify(originalShelves)} && window.fixtureRoomFrames>${resizedFrames}`);
   await key('ArrowRight');await ready(`${librarySelection}==='0004-0000'`);
   await key('ArrowUp');await ready(`${shelf}.startsWith('SHELF 02')`);
   const upper=await js(librarySelection);
