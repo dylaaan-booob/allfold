@@ -29,7 +29,7 @@ Remote pages have no Node or host IPC capabilities.
 
 | Source | Responsibility |
 | --- | --- |
-| `frontend/ui/` | Workspace, Workflows, Journals and Settings UI, source assets and notices |
+| `frontend/ui/` | Workspace, Workflows, Journals, Style and Settings UI, source assets and notices |
 | `src/allfold/application/` | Use cases, guarded operations and process-local workflow coordination |
 | `src/allfold/providers/` | Provider retrieval, queries and source-specific formats |
 | `src/allfold/persistence/` | Production SQLite Paper library and projections, safe file operations, Registry and local state |
@@ -215,7 +215,7 @@ Journal or cover assets.
 ## Workbench and task presentation
 
 The main Window contains Chrome, a flexible Workbench Content region and Status.
-Its business workspaces are Workspace, Workflows, Journals and Settings.
+Its business workspaces are Workspace, Workflows, Journals, Style and Settings.
 Workflows keeps Login and Discover under one navigation entry.
 Browser, Search and History are shared header tools. Quick Open reads the current
 local Paper, Journal, saved Service and native tab projections, dispatching each
@@ -231,9 +231,9 @@ container bounds; targets and measured widths stay separate. Business Controller
 own selection, drafts and shared Reader lifecycle. See [workspace layout](workspace-layout.md)
 for size constraints, preference behavior and acceptance boundaries.
 
-The renderer initializes appearance before the business and visual consumers. The appearance module owns the eight palettes, four font roles, shared type sizes and ordinary display preferences. Developer selections take precedence in Developer Mode. System mode resolves against the current OS and the matching palette branch supplies the colors. CSS and Canvas consume the same result. A font or abstract size change reflows the mounted Reader.
+The renderer initializes appearance before the business and visual consumers. The top-level Style page writes the appearance module’s ordinary preferences. That module owns eight built-in palettes, the two CUSTOM source branches, four font roles, type sizes, case selection and independent shelf and Inspection scales. Named presets capture the ordinary palette, mode and case, with both sets of source colours for CUSTOM. Developer selections take precedence in Developer Mode. System mode resolves against the current OS and the matching palette branch supplies the colors. CSS and Canvas consume the same result. A font or abstract size change reflows the mounted Reader.
 
-Paper subscriptions and LIST can run while ARRAY artwork is unavailable. ARRAY loads its layout, case and rail resources on first use. Entering Inspection loads its frames separately. Each loader reuses pending and successful work and retries failures in the affected view.
+Paper subscriptions and LIST can run while ARRAY artwork is unavailable. Style previews load local Hero images. ARRAY loads its layout, the selected case and shared rail resources on first use. Entering Inspection loads that case’s frames separately. Replacing the selection invalidates its geometry and tint cache. Only the current selection installs decoded resources. Each stage reuses pending and successful work and retries failures in the affected view.
 
 The Developer Inspector is a renderer-only floating panel. Visual parameter state
 loads before the layout consumers and resolves normal preferences and session overrides

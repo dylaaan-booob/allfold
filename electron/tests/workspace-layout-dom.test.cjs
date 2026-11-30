@@ -21,3 +21,7 @@ test('Inspection replays the normal-motion scene without reopening the Reader',{
   const {stdout}=await run(t,require('electron'),[path.join(__dirname,'workspace-layout-dom.fixture.cjs'),'--inspection-replay'],{timeout:35000});
   assert.match(stdout,/INSPECTION REPLAY DOM PASS/);
 });
+test('Style applies ordinary combinations and independent display sizes across navigation and reload',async t=>{
+  const {stdout}=await run(t,require('electron'),[path.join(__dirname,'workspace-layout-dom.fixture.cjs'),'--style']);
+  assert.match(stdout,/STYLE DOM PASS/);
+});

@@ -6,12 +6,14 @@ const scripts=['appearance.js','workspace-layout-model.js','visual-debug-state.j
   fs.readFileSync(path.join(__dirname,'../../frontend/ui',name),'utf8')).join('\n');
 const json=value=>JSON.parse(JSON.stringify(value));
 function visualFixture(storage=new Map([['allfold.developer-mode','true'],[layoutKey,'{"sidebarPreferredWidth":420}']]),media={}){
-  const window={matchMedia:query=>media[query]};
-  vm.runInNewContext(scripts,{window,TextEncoder,localStorage:{
+  const properties=new Map();
+  const root={style:{setProperty:(name,value)=>properties.set(name,value)},dataset:{}};
+  const window={matchMedia:query=>media[query],document:{documentElement:root}};
+  vm.runInNewContext(scripts,{window,TextEncoder,crypto:require('node:crypto').webcrypto,localStorage:{
     getItem:key=>storage.get(key)??null,
     setItem:(key,value)=>storage.set(key,value),
   }});
-  return {visual:window.visualDebug,appearance:window.allfoldAppearance,storage};
+  return {visual:window.visualDebug,appearance:window.allfoldAppearance,storage,properties};
 }
 
 test('export keeps sparse overrides and suggests only changes from source defaults',()=>{
@@ -255,4 +257,106 @@ test('invalid ordinary fields use formal defaults individually and failed saves 
   assert.equal(appearance.current.readingFont,'system-sans');
   assert.match(appearance.storageError,/未保存/);
   assert.throws(()=>appearance.setPreference('abstractSize',120),/Invalid/);
+});
+
+test('CUSTOM derives the selected mode from six ordinary source colors, including after restart',()=>{
+  const storage=new Map(),dark={matches:false,addEventListener(type,fn){this.change=fn;}};
+  const {appearance,visual}=visualFixture(storage,{'(prefers-color-scheme: dark)':dark});
+  const custom={light:{bg:'#d0e0ff',fg:'#221144',accent:'#202060'},dark:{bg:'#001133',fg:'#fffabc',accent:'#ffffee'}};
+  assert.equal(visual.enabled,false);
+  for(const [mode,source] of Object.entries(custom))
+    for(const [key,value] of Object.entries(source))appearance.setCustomColor(mode,key,value);
+  appearance.setPreference('palette','custom');
+  appearance.setPreference('mode','system');
+  assert.equal(appearance.current.colors['fg-soft'],'#453a69');
+  assert.equal(appearance.current.colors.panel,'#d6e7ff');
+  assert.equal(appearance.current.colors['on-accent'],custom.light.bg);
+  dark.matches=true;dark.change();
+  assert.equal(appearance.current.colors.fg,custom.dark.fg);
+  assert.equal(appearance.current.colors['on-accent'],custom.dark.bg);
+  appearance.setPreference('palette','classic');
+  assert.equal(appearance.current.colors.bg,'#0b0b0b');
+  const reopened=visualFixture(storage).appearance;
+  reopened.setPreference('palette','custom');
+  assert.deepEqual(json(reopened.preference('custom')),custom);
+  assert.equal(reopened.current.colors.accent,custom.light.accent);
+});
+
+test('display percentages persist independently and developer scale overrides inherit the updated ordinary choice',()=>{
+  const {appearance,visual,storage,properties}=visualFixture();
+  for(const key of ['uiTextSize','arrayScale','inspectionScale'])assert.equal(appearance.current[key],100);
+  const beforeAbstract=properties.get('--text-abstract');
+  appearance.setPreference('abstractSize',125);
+  appearance.setPreference('uiTextSize',150);
+  assert.equal(appearance.current.sizes.label,19.5);
+  assert.equal(properties.get('--text-body'),'21px');
+  assert.equal(properties.get('--text-abstract'),beforeAbstract);
+  assert.equal(properties.get('--abstract-scale'),'1.25');
+  assert.equal(properties.get('--ui-text-scale'),'1.5');
+  let change;
+  appearance.subscribe(event=>{change=event;});
+  appearance.setPreference('arrayScale',115);
+  assert.equal(change.arrayScaleChanged,true);
+  assert.equal(change.inspectionScaleChanged,false);
+  appearance.setPreference('inspectionScale',130);
+  visual.update({'appearance.arrayScale':80});
+  appearance.setPreference('arrayScale',90);
+  assert.equal(appearance.current.arrayScale,80);
+  assert.equal(appearance.current.inspectionScale,130);
+  visual.inherit('appearance.arrayScale');
+  assert.equal(appearance.current.arrayScale,90);
+  const reopened=visualFixture(storage).appearance;
+  assert.equal(reopened.current.uiTextSize,150);
+  assert.equal(reopened.current.arrayScale,90);
+  assert.equal(reopened.current.inspectionScale,130);
+  assert.throws(()=>appearance.setPreference('arrayScale','90'),/Invalid/);
+});
+
+test('user presets restore ordinary CUSTOM sources, mode and case without capturing overrides or display choices',()=>{
+  const dark={matches:true,addEventListener(type,fn){this.change=fn;}};
+  const {appearance,visual,storage}=visualFixture(undefined,{'(prefers-color-scheme: dark)':dark});
+  const custom={light:{bg:'#d0e0ff',fg:'#221144',accent:'#dd0000'},dark:{bg:'#21004c',fg:'#eeeeba',accent:'#99ffee'}};
+  for(const [mode,source] of Object.entries(custom))
+    for(const [key,value] of Object.entries(source))appearance.setCustomColor(mode,key,value);
+  appearance.setPreference('palette','custom');
+  appearance.setPreference('mode','system');
+  appearance.setPreference('caseId','blackout');
+  visual.update({'appearance.palette.custom.dark.accent':'#ff1111','appearance.caseId':'white'});
+  assert.equal(appearance.current.colors.accent,'#ff1111');
+  assert.equal(appearance.current.caseId,'white');
+  const id=appearance.savePreset('Deep water');
+  assert.deepEqual(json(appearance.userPresets),[{id,name:'Deep water',palette:'custom',mode:'system',caseId:'blackout',custom}]);
+  appearance.setCustomColor('dark','accent','#dd6622');
+  appearance.setCustomColor('light','fg','#123456');
+  const independent={uiFont:'system-sans',readingFont:'system-sans',uiTextSize:125,abstractSize:110,
+    arrayScale:115,inspectionScale:130,motion:'reduce'};
+  for(const [name,value] of Object.entries(independent))appearance.setPreference(name,value);
+  assert.deepEqual(json(appearance.builtinPresets.map(({name,palette,caseId})=>[name,palette,caseId])),[
+    ['CLASSIC','classic','white'],['BLACKOUT','classic','blackout'],['HAZARD','hazard','hazard'],
+    ['HEARTH','hearth','frost'],['MATCHA','matcha','marble'],['COLD FRONT','front','tide'],
+    ['LIVEWIRE','livewire','glass'],['FLARE','flare','coral'],
+  ]);
+  for(const preset of appearance.builtinPresets){
+    appearance.applyPreset(preset.id);
+    assert.equal(appearance.preference('mode'),'system');
+    assert.equal(appearance.preference('caseId'),preset.caseId);
+    assert.equal(appearance.preference('palette'),preset.palette);
+  }
+  appearance.restoreDefaultPreset();
+  assert.equal(appearance.preference('mode'),'light');
+  assert.equal(appearance.preference('caseId'),'white');
+  assert.equal(appearance.preference('palette'),'classic');
+  const reopened=visualFixture(storage).appearance;
+  assert.equal(reopened.userPresets.length,1);
+  reopened.applyPreset(id);
+  assert.equal(reopened.current.mode,'system');
+  assert.equal(reopened.current.resolvedMode,'light');
+  assert.equal(reopened.current.caseId,'blackout');
+  assert.deepEqual(json(reopened.preference('custom')),custom);
+  assert.equal(reopened.current.palette,'custom');
+  for(const [name,value] of Object.entries(independent))assert.equal(reopened.current[name],value);
+  reopened.deletePreset(id);
+  assert.equal(visualFixture(storage).appearance.userPresets.length,0);
+  assert.equal(reopened.current.caseId,'blackout');
+  assert.equal(reopened.current.palette,'custom');
 });

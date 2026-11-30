@@ -15,8 +15,8 @@
   display:flex;align-items:center;gap:4px;padding:4px 6px 4px 12px;
   background:var(--fg);color:var(--bg);cursor:move;touch-action:none;user-select:none;
 }
-#developer-inspector-title{flex:1;min-width:0;margin:0;font:600 13px/1.5 var(--font-ui)}
-#developer-inspector-titlebar button{width:28px;height:28px;font-size:18px;line-height:1;cursor:pointer}
+#developer-inspector-title{flex:1;min-width:0;margin:0;font:600 0.8125rem/1.5 var(--font-ui)}
+#developer-inspector-titlebar button{width:28px;height:28px;font-size:1.125rem;line-height:1;cursor:pointer}
 #developer-inspector-titlebar button:hover:not(:disabled){color:var(--accent)}
 #developer-inspector-body{display:flex;flex-direction:column;min-height:0}
 .inspector-context,.inspector-actions{flex:0 0 auto;padding:8px 12px}
@@ -40,7 +40,7 @@
 #developer-inspector-groups{min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;padding:0 12px}
 #developer-inspector-groups:has(#developer-inspector-import-preview:not([hidden]))>details{display:none}
 #developer-inspector-import-preview{padding:10px 0;overflow-wrap:anywhere}
-#developer-inspector-import-preview h3{margin:0;font:600 13px/1.5 var(--font-ui)}
+#developer-inspector-import-preview h3{margin:0;font:600 0.8125rem/1.5 var(--font-ui)}
 #developer-inspector-import-preview p,#developer-inspector-import-preview dl{margin:6px 0 0}
 #developer-inspector-import-preview dt{font-weight:600;margin-top:6px}
 #developer-inspector-import-preview dd{margin:0;font-family:var(--font-mono)}

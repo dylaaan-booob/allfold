@@ -336,35 +336,16 @@ settingsPage.querySelector('.s-settings-main').querySelector('fieldset').remove(
 const applicationGroup=settingsPage.querySelector('.s-settings-main fieldset');applicationGroup.querySelector('legend').textContent='Application';applicationGroup.dataset.settingsSection='application';
 const workspaceApply=document.createElement('button');workspaceApply.id='s-workspace-apply';workspaceApply.className='s-button';workspaceApply.textContent='Review Workspace change';applicationGroup.append(workspaceApply);
 const pageLimitsGroup=concurrencyGroup(pageLimitFields,'Browser pages');pageLimitsGroup.dataset.settingsSection='application';settingsPage.querySelector('.s-settings-main').append(pageLimitsGroup);
-const appearanceGroup=document.createElement('fieldset');appearanceGroup.className='s-setting-group';appearanceGroup.dataset.settingsSection='appearance';appearanceGroup.innerHTML='<legend>Appearance</legend>';
-const appearance=window.allfoldAppearance,appearanceFields=new Map();
-for(const parameter of appearance.selections){
-  const row=document.createElement('label'),label=document.createElement('span'),select=document.createElement('select');
-  row.className='s-setting-row';label.className='s-setting-label';label.textContent=parameter.label;
-  select.id='s-appearance-'+parameter.name;
-  for(const {value,label} of parameter.options)select.append(new Option(label,String(value)));
-  select.addEventListener('change',()=>appearance.setPreference(parameter.name,parameter.options[select.selectedIndex].value));
-  row.append(label,select);appearanceGroup.append(row);appearanceFields.set(parameter,select);
-}
-const appearanceStatus=document.createElement('p');appearanceStatus.className='s-help';appearanceStatus.setAttribute('role','status');
-appearanceGroup.append(appearanceStatus);
-function syncAppearancePreferences(){
-  for(const [parameter,select] of appearanceFields)select.value=appearance.preference(parameter.name);
-  appearanceStatus.textContent=[appearance.storageError,appearance.current.hasActiveOverrides?'Inspector overrides active':''].filter(Boolean).join(' · ');
-  appearanceStatus.hidden=!appearanceStatus.textContent;
-}
-appearance.subscribe(syncAppearancePreferences);
-syncAppearancePreferences();
 const developerGroup=document.createElement('fieldset');developerGroup.className='s-setting-group';developerGroup.dataset.settingsSection='developer';developerGroup.innerHTML='<legend>Developer</legend>';
-for(const [id,group] of [['s-disable-array',appearanceGroup],['s-disable-fullscreen',appearanceGroup],['s-developer-mode',developerGroup]]){const label=$(id).closest('label'),help=label.nextElementSibling;group.append(label);if(help?.matches('.s-help'))group.append(help);}
+for(const [id,group] of [['s-disable-array',applicationGroup],['s-disable-fullscreen',applicationGroup],['s-developer-mode',developerGroup]]){const label=$(id).closest('label'),help=label.nextElementSibling;group.append(label);if(help?.matches('.s-help'))group.append(help);}
 const dataGroup=document.createElement('section');dataGroup.dataset.settingsSection='data';dataGroup.innerHTML='<h2>Data</h2>';
 const files=$('s-files').closest('.s-files');dataGroup.append(files,$('s-reset-section') || settingsPage.querySelector('.s-reset'));
-settingsPage.querySelector('.s-settings-main').append(appearanceGroup,dataGroup,developerGroup);
+settingsPage.querySelector('.s-settings-main').append(dataGroup,developerGroup);
 for(const node of settingsPage.querySelectorAll('[data-settings-section]'))node.hidden=node.dataset.settingsSection!=='application';
 const settingsMain=settingsPage.querySelector('.s-settings-main');settingsMain.classList.add('workspace-content');settingsMain.tabIndex=-1;
 const oldSystem=settingsPage.querySelector('.s-system-sidebar'),settingsSidebar=sideShell('settings-system-sidebar','SYSTEM','system');settingsSidebar.querySelector('.sidebar-scroll').append($('s-system'));oldSystem.remove();
 settingsPage.className='s-panel workbench-layout';
-const settingsButtons=['application','appearance','data','developer'].map((name,index)=>`<button class="rail-button" data-settings-open="${name}" title="${name[0].toUpperCase()+name.slice(1)}" aria-label="${name[0].toUpperCase()+name.slice(1)}">${icon(['M4 4h16v16H4zM8 8h8M8 12h8M8 16h4','M12 3a9 9 0 1 0 9 9h-9z','M4 5h16v14H4zM8 9h8M8 13h8','M8 5 2 12l6 7M16 5l6 7-6 7M14 3l-4 18'][index])}</button>`).join('');
+const settingsButtons=['application','data','developer'].map((name,index)=>`<button class="rail-button" data-settings-open="${name}" title="${name[0].toUpperCase()+name.slice(1)}" aria-label="${name[0].toUpperCase()+name.slice(1)}">${icon(['M4 4h16v16H4zM8 8h8M8 12h8M8 16h4','M4 5h16v14H4zM8 9h8M8 13h8','M8 5 2 12l6 7M16 5l6 7-6 7M14 3l-4 18'][index])}</button>`).join('');
 settingsPage.prepend(rail('Settings navigation',settingsButtons));
 const settingsFlyout=document.createElement('aside');settingsFlyout.className='navigation-flyout';settingsFlyout.hidden=true;settingsFlyout.innerHTML='<button data-flyout-close aria-label="Close Settings directory">×</button>';settingsPage.append(settingsFlyout,settingsSidebar,rail('Settings tools',`<button class="rail-button" data-sidebar-view="system" title="System / Diagnostics" aria-label="System / Diagnostics">${icon('M4 4h16v16H4zM12 10v7M12 7v1')}</button>`,true));
 for(const button of settingsPage.querySelectorAll('[data-settings-open]'))button.addEventListener('click',()=>{for(const node of settingsPage.querySelectorAll('[data-settings-section]'))node.hidden=node.dataset.settingsSection!==button.dataset.settingsOpen;for(const entry of settingsPage.querySelectorAll('[data-settings-open]'))entry.setAttribute('aria-pressed',String(entry===button));});
@@ -594,8 +575,8 @@ function bindJournalTitleScroll(node) {
 }
 bindJournalTitleScroll($('s-journals-title'));
 window.addEventListener('resize',stopJournalTitleScroll);
-window.allfoldAppearance.subscribe(({motionChanged,fontsChanged})=>{
-  if((motionChanged && reduced()) || fontsChanged)stopJournalTitleScroll();
+window.allfoldAppearance.subscribe(({motionChanged,fontsChanged,uiTextSizeChanged})=>{
+  if((motionChanged && reduced()) || fontsChanged || uiTextSizeChanged)stopJournalTitleScroll();
 });
 function closeLabelPicker() {const picker=$('s-journal-labels');if(picker)picker.open=false;}
 function setJournalLayout(layout) {

@@ -18,6 +18,7 @@
   <link rel="stylesheet" href="workbench.css">
   <link rel="stylesheet" href="workspace-layout.css">
   <link rel="stylesheet" href="developer-inspector.css">
+  <link rel="stylesheet" href="style-page.css">
   <script defer src="ui-preferences.js"></script>
   <script defer src="appearance.js"></script>
   <script defer src="workspace-layout-model.js"></script>
@@ -30,6 +31,7 @@
   <script defer src="paper-updates.js"></script>
   <script defer src="workspace-search.js"></script>
   <script defer src="workspace-navigation.js"></script>
+  <script defer src="style-page.js"></script>
   <script defer src="array-debug.js"></script>
   <script defer src="workspace-layout.js"></script>
   <script defer src="justice.js"></script>
@@ -49,11 +51,12 @@
   <header class="masthead">
     <div class="identity"><svg class="identity-mark" viewBox="0 0 66 46" aria-hidden="true"><path d="M9 8h18v30H9zM39 8h18v30H39zM27 8l12 4v26l-12-4z" fill="none" stroke="currentColor"/><path d="M33 4v38" stroke="var(--accent)"/></svg><div><strong>ALLFOLD</strong><small>研究档案馆 / Local journal archive</small></div></div>
     <div class="header-browse"><div class="view-nav-scroll"><nav class="view-nav" aria-label="Workspace views">
-      <span id="view-nav-plate" aria-hidden="true"><span class="nav-clip"><span class="nav-inverse"><span><small>01</small><span class="nav-label">WORKSPACE</span></span><span><small>02</small><span class="nav-label">WORKFLOWS</span></span><span><small>03</small><span class="nav-label">JOURNALS</span></span><span><small>04</small><span class="nav-label">SETTINGS</span></span></span></span></span>
+      <span id="view-nav-plate" aria-hidden="true"><span class="nav-clip"><span class="nav-inverse"></span></span></span>
       <button id="workspace-open" aria-current="page" disabled><small>01</small><span class="nav-label">WORKSPACE</span></button>
       <button id="workflows-open" disabled><small>02</small><span class="nav-label">WORKFLOWS</span></button>
       <button id="journals-open" disabled><small>03</small><span class="nav-label">JOURNALS</span></button>
-      <button id="settings-open" disabled><small>04</small><span class="nav-label">SETTINGS</span></button>
+      <button id="style-open" disabled><small>04</small><span class="nav-label">STYLE</span></button>
+      <button id="settings-open" disabled><small>05</small><span class="nav-label">SETTINGS</span></button>
     </nav></div></div>
     <div class="header-utilities" role="group" aria-label="Allfold tools">
       <button id="browser-open" class="s-button" type="button" aria-pressed="false">BROWSER</button>
@@ -235,6 +238,22 @@
     <nav class="tool-rail" aria-label="LIST tools"><button class="rail-button" data-sidebar-view="info" aria-controls="list-sidebar" title="INFO" aria-label="Info"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7v1"/></svg></button></nav>
   </section>
   </main>
+  <section id="style-view" hidden inert aria-labelledby="style-title">
+    <header class="style-heading">
+      <h1 id="style-title">Style</h1>
+      <div class="style-groups" role="group" aria-label="Style categories">
+        <button type="button" data-style-group="case" aria-pressed="true">ARRAY CASE</button>
+        <button type="button" data-style-group="colour" aria-pressed="false">COLOUR SCHEME</button>
+        <button type="button" data-style-group="display" aria-pressed="false">DISPLAY</button>
+        <button type="button" data-style-group="presets" aria-pressed="false">PRESETS</button>
+      </div>
+      <span id="style-status" role="status"></span>
+    </header>
+    <div class="style-body">
+      <div id="style-options"></div>
+      <aside id="style-preview" aria-label="Style preview"></aside>
+    </div>
+  </section>
   <section id="configuration-workspace" hidden class="configuration-ui" aria-label="Workspace configuration">
     <div class="s-content">
       <section id="journals-view" hidden class="configuration-page" aria-label="Journals"></section>

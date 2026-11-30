@@ -52,7 +52,7 @@ retrieval, base admission and its own cleanup have ended; each Paper's collectio
 and cleanup status remain independent. Cancelling Run leaves accepted Paper work
 running. Restart fails interrupted attempts without replaying requests or pages.
 
-**Browser**, **Search** and **History** are available from the header in Workspace, Workflows, Journals and Settings. Search opens local Papers, Journals, saved Services and existing Browser tabs. Enter `>` to find a command. Browser fills the main content area and groups existing pages under CARSI, a saved Service or Other. The Tabs rail opens the grouped directory. Task controls offer **查看任务页面** to open the associated page for inspection or manual verification. Returning keeps the business view, navigation history, shared Session and active task.
+**Browser**, **Search** and **History** are available from the header in Workspace, Workflows, Journals, Style and Settings. Search opens local Papers, Journals, saved Services and existing Browser tabs. Enter `>` to find a command. Browser fills the main content area and groups existing pages under CARSI, a saved Service or Other. The Tabs rail opens the grouped directory. Task controls offer **查看任务页面** to open the associated page for inspection or manual verification. Returning keeps the business view, navigation history, shared Session and active task.
 
 Settings' **禁用全屏运行界面** keeps Discover progress inline. Login prepares each
 selected Service through its catalog entry or the CARSI Portal. Temporary
@@ -66,7 +66,9 @@ See [Research Scope and Services](docs/research-scope.md).
 
 LIST and Journals keep icon rails on both sides. Hover, focus or click Index/Directory to browse without shifting the content; choose a right-hand tool to open or collapse Info/Details. Journal selection opens Details; Directory filtering closes it. Resize the Sidebar from its left edge; narrow windows use an overlay and restore the preferred width when space returns. LIST's Reject/Restore and Trash metadata actions stay beside the Reader. Journals GRID columns adapt to the available content width.
 
-In **Settings → Appearance**, choose one of eight palettes, Light/Dark/System mode, interface and reading fonts, abstract size and reduced motion. Changes apply immediately and save locally. System mode follows the operating system. Use **ARRAY** to browse the journal shelves when the view is enabled. Shelf and Inspection artwork loads on demand.
+Open **Style** from the top navigation or Quick Open (`>Style`). Choose an ARRAY case, a colour scheme and Light, Dark or System mode. CUSTOM keeps separate background, foreground and accent colours for Light and Dark. Display controls set fonts, text sizes, ARRAY and Inspection scale, and motion. Changes take effect immediately and save locally.
+
+**Presets** saves named combinations of palette, mode and case. Built-in combinations keep the current mode. **Restore default combination** applies CLASSIC, Light and WHITE. Fonts, sizes, motion and other independent settings keep their current values. **Settings → Application** controls ARRAY availability and Fullscreen Run. Shelf artwork loads when you enter ARRAY and animation frames load when you open Inspection.
 
 Enable **Developer Mode** in Settings to open **Inspector** from the header. It shows live layout measurements and can replay a settled ARRAY Journal Inspection while retaining the open Reader. Turning Developer Mode off restores the normal appearance and Sidebar preference. Paper Developer Tools stay in the status bar. See [Inspector controls and saving](docs/workspace-layout.md#developer-inspector).
 

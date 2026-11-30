@@ -5,11 +5,11 @@
 .run-background{pointer-events:none}.run-poster,.run-background video{object-fit:cover}
 .run-intro{transition:opacity 180ms linear}
 .run-stage-layer{position:absolute;inset:0;pointer-events:none;padding:56px 64px}
-#run-title{font-size:clamp(24px,2.25vw,40px);line-height:1.2;font-weight:500;letter-spacing:-.04em;margin:0}
+#run-title{font-size:clamp(1.5rem,calc(2.25vw * var(--ui-text-scale,1)),2.5rem);line-height:1.2;font-weight:500;letter-spacing:-.04em;margin:0}
 #run-view #run-title{width:fit-content;max-width:100%;padding:.12em .32em;background:var(--bg)}
 .run-status-area{position:absolute;left:64px;bottom:60px;width:460px;height:126px;padding:12px 16px;background:color-mix(in srgb,var(--panel) 95%,transparent);border-top:var(--rule-heavy) solid var(--fg)}
-.run-time{font-size:9px;letter-spacing:.14em;color:var(--text-muted);margin:0 0 17px}.run-time span{margin-left:16px;color:var(--fg);font-variant-numeric:tabular-nums}
-#run-stage{font-size:17px;font-weight:500;letter-spacing:.03em;margin:0 0 8px}
+.run-time{font-size:0.5625rem;letter-spacing:.14em;color:var(--text-muted);margin:0 0 17px}.run-time span{margin-left:16px;color:var(--fg);font-variant-numeric:tabular-nums}
+#run-stage{font-size:1.0625rem;font-weight:500;letter-spacing:.03em;margin:0 0 8px}
 #run-description{font-size:var(--text-caption);color:var(--text-muted);margin:0;line-height:1.5}
 #run-inputs{font-size:var(--text-caption);max-width:min(65vw,48rem);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #run-wash{background:var(--bg);pointer-events:none}
@@ -23,7 +23,7 @@ html[data-reduced-motion=true] .run-intro{transition:none}
 
 #run-inline{border-block:var(--rule-thin) solid var(--line-faint);margin:0 0 24px;padding:18px 0;min-width:0}
 #run-inline .run-stage-layer{position:static;padding:0;pointer-events:auto}
-#run-inline #run-title{font-size:18px;margin:0 0 12px}
+#run-inline #run-title{font-size:1.125rem;margin:0 0 12px}
 #run-inline .run-status-area{position:static;width:auto;height:auto;min-height:0;padding:0;border:0;background:transparent}
 #run-inline .run-time{margin-bottom:10px}
 #run-inline .run-controls{position:static;margin-top:12px}

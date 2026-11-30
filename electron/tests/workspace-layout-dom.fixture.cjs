@@ -3,7 +3,7 @@
 const {app,BrowserWindow,ipcMain}=require('electron'),http=require('node:http'),fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const assert=require('node:assert/strict');
 const {attachBusinessSocket}=require('./business-socket.fixture.cjs');
-const normalMotion=process.argv.includes('--inspection-replay');
+const normalMotion=process.argv.includes('--inspection-replay'),styleOnly=process.argv.includes('--style');
 const temp=fs.mkdtempSync(path.join(os.tmpdir(),'allfold-layout-dom-'));
 app.setPath('userData',temp);
 if(!normalMotion)app.commandLine.appendSwitch('force-prefers-reduced-motion','reduce');
@@ -49,7 +49,7 @@ const records=journals.map((j,i)=>({key:j.issn,issn:j.issn,name:j.name,group:j.g
 const emptyJournal={key:'0012-0042',issn:'0012-0042',name:'Previously empty Journal',group:'Group 0',
   labels:[],source_type:'journal',cover:null,papers:[]};
 records.push(emptyJournal);
-const extractedPapers=process.argv[2] && !normalMotion?JSON.parse(fs.readFileSync(process.argv[2],'utf8')).papers:[];
+const extractedPapers=process.argv[2] && !normalMotion && !styleOnly?JSON.parse(fs.readFileSync(process.argv[2],'utf8')).papers:[];
 if(extractedPapers.length)records.at(-2).papers=extractedPapers.map(paper=>({...paper,workspace_id:'fixture-library'}));
 if(normalMotion)for(const [index,journal] of records.slice(0,-1).entries()){
   // Enough short rows to give every shelf's initial Journal a scrollable Canvas directory.
@@ -78,7 +78,7 @@ function workspaceSnapshot() {
 const run={snapshot:{status:'IDLE',task_id:null,inputs:null,resources_released:true},current_result:null,
   latest_result:{availability:'not_found'},next_run:{available:false,message:'Offline fixture',inputs:null}};
 let loginState={active:false,phase:'idle',resources_released:true,cancel_requested:false,finished_at:null,services:[]};
-const mimes={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.woff2':'font/woff2','.ttf':'font/ttf','.otf':'font/otf','.png':'image/png','.mp4':'video/mp4'};
+const mimes={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.woff2':'font/woff2','.ttf':'font/ttf','.otf':'font/otf','.png':'image/png','.webp':'image/webp','.mp4':'video/mp4'};
 let initialWorkspaceFailures=2,rejectAutosave=false,holdWorkspaceResponse,holdPaperActionResponse,resolveInitialCAS,credentialState={ok:false,error:'cas_store_unreadable',configured:false,username:'',revision:'d'.repeat(64)};
 const credentialWrites=[],apiRequests=[],apiMutations=[],rendererErrors=[];
 const carsiResources=[
@@ -105,7 +105,7 @@ const server=http.createServer((req,res)=>{
       if(failCoverDetailOnce){failCoverDetailOnce=false;res.writeHead(503);res.end('Synthetic transfer error');return;}
       res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify({cover:settings.covers[id]}));
     }else {
-      res.writeHead(200,{'Content-Type':'image/png'});fs.createReadStream(path.join(ui,'assets/journal/array-clear.png')).pipe(res);
+      res.writeHead(200,{'Content-Type':'image/webp'});fs.createReadStream(path.join(ui,'assets/cases/white/array-clear.webp')).pipe(res);
     }
     return;
   }
@@ -290,11 +290,15 @@ const server=http.createServer((req,res)=>{
     res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(data));return;
   }
   const relative=route==='/'?'index.html':decodeURIComponent(route.replace(/^\/static\/ui\//,''));
-  if(/^assets\/(journal|rail)\//.test(relative)){
+  if(/^assets\/(cases|rail)\//.test(relative)){
     artworkRequests.push(relative);
-    if(relative==='assets/journal/array-frost.png' && holdArtwork){
-      const held=holdArtwork;holdArtwork=null;
-      held(()=>{res.writeHead(200,{'Content-Type':'image/png','Cache-Control':'no-store'});res.end('unreadable fixture image');});
+    if(relative===holdArtwork?.path){
+      const {resolve}=holdArtwork;holdArtwork=null;
+      resolve((ok=true)=>{
+        res.writeHead(200,{'Content-Type':'image/webp','Cache-Control':'no-store'});
+        if(ok)fs.createReadStream(path.join(ui,relative)).pipe(res);
+        else res.end('unreadable fixture image');
+      });
       return;
     }
   }
@@ -578,26 +582,107 @@ async function verifyVisualExchange() {
 }
 async function verifyArtworkRecovery() {
   assert.deepEqual(artworkRequests,[],'LIST requested ARRAY or Inspection artwork at startup');
+  const ids=await js("allfoldAppearance.selections.find(item=>item.name==='caseId').options.map(option=>option.value)");
+  assert.equal(ids.length,11);
+  for(const id of ids){
+    const dir=path.join(ui,'assets/cases',id),meta=JSON.parse(fs.readFileSync(path.join(dir,'case.json'),'utf8'));
+    assert.equal(meta.skin.name,id.toUpperCase());
+    assert.equal(meta.inspect.length,60);
+    const files=['hero.webp','array-clear.webp','array-frost.webp',...meta.inspect.map((_,i)=>`inspect-${String(i).padStart(2,'0')}.webp`)];
+    for(const file of files)assert.ok(fs.statSync(path.join(dir,file)).size>0,`${id}/${file} is empty`);
+  }
   const workspaceReads=()=>apiRequests.filter(route=>route==='/api/ui/workspace').length;
   const readsBefore=workspaceReads();
-  const delayedImage=new Promise(resolve=>{holdArtwork=resolve;});
+  const delayedImage=new Promise(resolve=>{holdArtwork={resolve,path:'assets/cases/white/array-frost.webp'};});
   await js("(allfoldUIPreferences.setArrayDisabled(false),document.getElementById('workspace-array').click())");
   const failImage=await delayedImage;
   await js("document.getElementById('workspace-list').click()");
   assert.equal(await js("workspaceList.openPaper('paper-0')"),true);
   await ready("document.getElementById('paper-detail').dataset.paperId==='paper-0' && document.getElementById('paper-abstract').textContent.length>0");
-  failImage();
+  failImage(false);
   await js("document.getElementById('workspace-array').click()");
   await ready("document.querySelector('#load-status button')");
   await js("document.querySelector('#load-status button').click()");
   await ready("document.getElementById('load-status').hidden && document.getElementById('array').width>300");
-  assert.equal(artworkRequests.filter(path=>path==='assets/journal/array-frost.png').length,2);
-  assert.equal(artworkRequests.filter(path=>path==='assets/journal/array-clear.png').length,1);
+  assert.equal(artworkRequests.filter(path=>path==='assets/cases/white/array-frost.webp').length,2);
+  assert.equal(artworkRequests.filter(path=>path==='assets/cases/white/array-clear.webp').length,1);
   assert.ok(!artworkRequests.some(path=>path.includes('inspect-')),'ARRAY browse fetched Inspection frames');
+  await capture('array-white');
+  const staleImage=new Promise(resolve=>{holdArtwork={resolve,path:'assets/cases/glass/array-frost.webp'};});
+  await js("allfoldAppearance.setPreference('caseId','glass')");
+  const releaseGlass=await staleImage;
+  await js("allfoldAppearance.setPreference('caseId','blackout')");
+  await ready("document.getElementById('load-status').hidden && arrayClear.src.endsWith('/blackout/array-clear.webp')");
+  releaseGlass();
+  await ready("performance.getEntriesByType('resource').some(entry=>entry.name.endsWith('/glass/array-frost.webp') && entry.responseEnd>0)");
+  await js("new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))");
+  assert.equal(await js("journalMeta.skin.name"),'BLACKOUT');
+  assert.ok(await js("arrayFrost.src.endsWith('/blackout/array-frost.webp')"));
+  await capture('array-blackout');
   assert.equal(workspaceReads(),readsBefore,'Artwork failure or retry refreshed the Paper Workspace');
 }
+async function verifyStyle() {
+  const click=selector=>js('document.querySelector('+JSON.stringify(selector)+').click()');
+  const group=name=>click('[data-style-group="'+name+'"]');
+  const select=(name,value)=>js(`(()=>{const field=document.getElementById('style-'+${JSON.stringify(name)});
+    field.value=${JSON.stringify(String(value))};field.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+  const color=(mode,key,value)=>js(`(()=>{const field=document.querySelector('[data-custom-mode="${mode}"][data-custom-key="${key}"]');
+    field.value=${JSON.stringify(value)};field.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+  const reads=()=>apiRequests.filter(route=>route==='/api/ui/workspace').length;
+  const workspaceReads=reads();
+  await click('#search-open');
+  await js("(()=>{const input=document.getElementById('s-search');input.value='>style';input.dispatchEvent(new Event('input'));})()");
+  await click('#workspace-search-option-0');
+  await ready("workspaceNavigation.current()==='style' && document.querySelector('#style-preview img')?.naturalWidth>0");
+  assert.equal(await js("document.querySelectorAll('#style-options [data-case-id]').length"),11);
+  await capture('style-cases');
+  await size(600,480,"workspaceNavigation.current()==='style'");
+  await capture('style-narrow');
+  const clipped=await check(()=>[...document.querySelectorAll('.view-nav>button,[data-style-group]')].filter(node=>{
+    const r=node.getBoundingClientRect();return r.width<=0 || r.left<0 || r.right>innerWidth+1;
+  }).map(node=>node.textContent));
+  assert.deepEqual(clipped,[],'Style navigation must fit the minimum supported window');
+  await size(1200,800,"workspaceNavigation.current()==='style'");
+  await click('[data-case-id="blackout"]');await group('colour');await click('[data-palette="custom"]');
+  await color('light','bg','#e8fbcc');await color('dark','bg','#301542');await color('dark','accent','#f7bb31');
+  await select('mode','dark');
+  assert.equal(await js("getComputedStyle(document.body).backgroundColor"),'rgb(48, 21, 66)');
+  await capture('style-colour');
+  await select('mode','system');await group('presets');
+  await js("document.getElementById('style-preset-name').value='Test combination'");await click('#style-save-preset');
+  await click('#style-restore-default');await group('colour');await click('[data-palette="custom"]');await color('dark','bg','#000101');
+  await group('display');await select('uiTextSize',125);await select('arrayScale',80);await select('inspectionScale',130);
+  await group('presets');await click('#style-user-presets [data-preset-id]');await capture('style-presets');
+  await js("allfoldUIPreferences.setArrayDisabled(false)");
+  await navigate('workspace');await click('#workspace-array');
+  await ready("journalMeta?.skin.name==='BLACKOUT' && !running");
+  const expected=await js("allfoldAppearance.current.colors.bg");
+  assert.equal(await js("Array.from(ctx.getImageData(0,0,1,1).data).slice(0,3).map(byte=>byte.toString(16).padStart(2,'0')).join('')"),expected.slice(1));
+  const geometry=()=>js("({shelf:arrayFrame().k,expanded:inspectionScale()})");
+  const scaled=await geometry();
+  await navigate('style');await group('display');await select('arrayScale',100);await navigate('workspace');
+  const normalShelf=await geometry();assert.ok(normalShelf.shelf>scaled.shelf);assert.equal(normalShelf.expanded,scaled.expanded);
+  await click('.paper-list:not([hidden]) .paper-row:not([hidden])');
+  await ready("inspectionFrames.length>0 && !running && !document.getElementById('journal-view').inert");
+  await js("document.getElementById('paper-detail').scrollTop=0");
+  await navigate('style');await select('uiTextSize',150);await navigate('workspace');
+  await ready('!running');await capture('inspection-blackout-large-text');
+  assert.equal(await js("document.getElementById('paper-detail').scrollTop"),0,'Sizing should preserve the top of the Reader');
+  await navigate('style');await select('uiTextSize',125);await navigate('workspace');
+  await navigate('style');await select('inspectionScale',100);await navigate('workspace');
+  assert.ok((await geometry()).expanded<scaled.expanded,'Inspection zoom must change the final pose within the available space');
+  await navigate('style');await group('presets');await click('[data-delete-preset]');
+  assert.equal(await js("document.querySelectorAll('#style-user-presets [data-preset-id]').length"),0);
+  assert.equal(reads(),workspaceReads,'Style actions fetched the Workspace again');
+  await win.reload();await ready("window.uiWorkspace?.ready()");
+  const restored=await js("['palette','mode','caseId','uiTextSize','custom'].map(key=>allfoldAppearance.preference(key))");
+  assert.deepEqual(restored.slice(0,4),['custom','system','blackout',125]);
+  assert.equal(restored[4].dark.bg,'#301542');assert.equal(restored[4].light.bg,'#e8fbcc');
+}
+
 async function verifyInspectionReplay() {
   console.log('INSPECTION REPLAY DOM · open Journal');
+  const delayedFrame=new Promise(resolve=>{holdArtwork={resolve,path:'assets/cases/blackout/inspect-59.webp'};});
   const paperId=await check(()=>{
     const $=id=>document.getElementById(id);
     if(matchMedia('(prefers-reduced-motion: reduce)').matches)throw Error('Normal-motion fixture inherited reduced motion');
@@ -614,7 +699,35 @@ async function verifyInspectionReplay() {
     if(!start.hidden && !start.disabled)throw Error('Replay was executable during a real Inspection transition');
     return row.dataset.paperId;
   });
+  const releaseFrame=await delayedFrame;
+  await wait(750); // Longer than the entire normal 600 ms entry.
+  const waiting=await check(()=>({
+    progress:inspection.time,remainingShelf:getComputedStyle(document.querySelector('.file-panel')).opacity,
+    listAvailable:!document.getElementById('workspace-list').disabled,
+  }));
+  releaseFrame(false);
+  assert.deepEqual(waiting,{progress:0,remainingShelf:'1',listAvailable:true});
+  const retryFrame="document.querySelector('#load-status button[aria-label^=重新载入]')";
+  await ready(retryFrame);
+  await js("document.querySelector('#load-status button:last-child').click()");
+  assert.ok(await js("document.getElementById('journal-view').hidden && !document.getElementById('workspace-list').disabled"));
+  await js(`document.querySelector('.paper-list:not([hidden]) [data-paper-id="${paperId}"]').click()`);
+  await ready(retryFrame);
+  await js(retryFrame+'.click()');
+  await ready("inspection.time>0 && inspection.time<inspection.duration && inspectionFrames.length===60");
   await ready(replayReady);
+  assert.ok(await js("inspectionFrames.length===60 && inspectionFrames.every(img=>img.src.includes('/blackout/inspect-'))"));
+  await capture('inspection-blackout');
+  await check(()=>{
+    const reader=document.getElementById('paper-detail');
+    reader.scrollTop=120;
+    window.caseReader={node:reader,position:reader.scrollTop,paper:reader.dataset.paperId};
+    allfoldAppearance.setPreference('caseId','white');
+  });
+  await ready("inspectionFrames.length===60 && inspectionFrames.every(img=>img.src.includes('/white/inspect-'))");
+  await ready(replayReady);
+  assert.ok(await js("caseReader.paper===document.getElementById('paper-detail').dataset.paperId && caseReader.node.scrollTop===caseReader.position && !document.getElementById('journal-view').inert"));
+  await capture('inspection-white');
   await clickInspector('edit');
   await ready("document.querySelector('#developer-inspector-component option[value=readerPane]')");
   await selectComponent('readerPane');
@@ -803,6 +916,13 @@ app.whenReady().then(async()=>{
     win=new BrowserWindow({width:1200,height:800,show:false,webPreferences:{sandbox:true,contextIsolation:true,backgroundThrottling:false,partition:'layout-test',preload:path.join(__dirname,'workspace-layout-preload.fixture.cjs')}});
     win.webContents.on('console-message',event=>{if(event.level==='error'){rendererErrors.push(event.message);console.error('RENDERER',event.message,event.lineNumber,event.sourceId);}});
     const url=`http://127.0.0.1:${server.address().port}/`;
+    if(styleOnly){
+      firstCAS=false;initialWorkspaceFailures=0;
+      await win.loadURL(url);await ready('window.uiWorkspace?.ready()');
+      await verifyStyle();
+      assert.deepEqual(rendererErrors,[]);
+      console.log('STYLE DOM PASS');return;
+    }
     if(normalMotion){
       console.log('INSPECTION REPLAY DOM · load normal-motion workspace');
       await win.loadURL('about:blank');
@@ -917,11 +1037,14 @@ app.whenReady().then(async()=>{
         const abstractSize=parseFloat(getComputedStyle(abstract).fontSize);
         const controlSize=getComputedStyle($('next-paper')).fontSize;
         const palette=getComputedStyle(document.body).backgroundColor;
-        await navigate('settings');
-        for(const [name,value] of [['palette','front'],['mode','dark'],['uiFont','system-sans'],['readingFont','system-sans'],['abstractSize','125']]){
-          const field=$('s-appearance-'+name);
-          field.value=value;field.dispatchEvent(new Event('change',{bubbles:true}));
-        }
+        await navigate('style');
+        const group=name=>document.querySelector('[data-style-group="'+name+'"]').click();
+        const select=(name,value)=>{
+          const field=$('style-'+name);field.value=value;field.dispatchEvent(new Event('change',{bubbles:true}));
+        };
+        group('colour');document.querySelector('[data-palette="front"]').click();select('mode','dark');
+        group('display');
+        for(const [name,value] of [['uiFont','system-sans'],['readingFont','system-sans'],['abstractSize','125'],['uiTextSize','125']])select(name,value);
         if(getComputedStyle(document.body).backgroundColor===palette)throw Error('Changing palette and mode left the surface unchanged');
         await navigate('workspace');
         await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
@@ -929,9 +1052,9 @@ app.whenReady().then(async()=>{
         const now=wrapped?.getBoundingClientRect().top-reader.getBoundingClientRect().top;
         if(!wrapped || Math.abs(now-before)>parseFloat(getComputedStyle(abstract).lineHeight))throw Error('Appearance reflow lost reading anchor: '+before+' → '+now);
         if(getSelection().toString()!==text || reader!==$('paper-detail') || reader.parentElement!==parent || reader.dataset.paperId!==id)throw Error('Appearance change lost Reader selection or identity');
-        if(parseFloat(getComputedStyle(abstract).fontSize)!==abstractSize*1.25 || getComputedStyle($('next-paper')).fontSize!==controlSize ||
+        if(parseFloat(getComputedStyle(abstract).fontSize)!==abstractSize*1.25 || parseFloat(getComputedStyle($('next-paper')).fontSize)!==parseFloat(controlSize)*1.25 ||
           !getComputedStyle(abstract).fontFamily.includes('system-ui'))throw Error('Reading font and abstract size did not reach the shared Reader independently');
-        for(const name of ['palette','mode','uiFont','readingFont','abstractSize']){
+        for(const name of ['palette','mode','uiFont','readingFont','abstractSize','uiTextSize']){
           const definition=allfoldAppearance.selections.find(item=>item.name===name);
           allfoldAppearance.setPreference(name,definition.defaultValue);
         }
@@ -1367,7 +1490,7 @@ app.whenReady().then(async()=>{
       await navigate('journals');
     });
     await ready("!document.getElementById('s-journals-page').hidden");
-    await check(async()=>{
+    await check(async navigate=>{
       const $=id=>document.getElementById(id),assert=(ok,message)=>{if(!ok)throw Error(message);};
       $('s-journals').children[0].click();assert(!$('journal-sidebar').hidden,'Journal selection did not open Details');
       const detail=$('s-journal-detail'),original=detail.querySelector('select');
@@ -1410,6 +1533,9 @@ app.whenReady().then(async()=>{
       if(input!==$('s-entity-description').querySelector('[data-service-field=url]') || document.activeElement!==input ||
         input.value!=='https://synthetic.test/draft')throw Error('Appearance change displaced the live Journal configuration draft');
       for(const name of ['palette','uiFont'])allfoldAppearance.setPreference(name,allfoldAppearance.selections.find(item=>item.name===name).defaultValue);
+      await navigate('style');await navigate('journals');
+      assert(input===$('s-entity-description').querySelector('[data-service-field=url]') && input.value==='https://synthetic.test/draft','Style round trip discarded the current Service draft');
+      input.focus();
       window.layoutDraft=input;window.layoutDraftParent=input.parentElement;window.layoutJournalList=$('s-journals');layoutJournalList.scrollTop=100;
     });
     await capture('journals-overlay');
