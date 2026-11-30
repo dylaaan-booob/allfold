@@ -49,7 +49,7 @@
     const {observation, ...paper} = raw;
     const same = previous?.paper && JSON.stringify(previous.paper) === JSON.stringify(paper);
     entries.set(raw.id, {paper: same ? previous.paper : paper, revision: paper.revision,
-      observation, libraryRevision: scope.revision});
+      observation, workspaceRevision: scope.revision});
     if (!same) {
       indexService(raw.id, previous?.paper, paper);
       changes.push({id: raw.id, previous: previous?.paper ?? null, paper});
@@ -59,10 +59,10 @@
   function acceptMissing(id, scope, changes) {
     if (typeof id !== 'string') return;
     const previous = entries.get(id);
-    const known = previous ? {revision: previous.libraryRevision, observation: previous.observation} : complete;
+    const known = previous ? {revision: previous.workspaceRevision, observation: previous.observation} : complete;
     if (!notOlder(scope, known)) return;
     if (!previous?.paper && previous && !strictlyNewer(scope, known)) return;
-    entries.set(id, {paper: null, libraryRevision: scope.revision, revision: scope.revision, observation: scope.observation});
+    entries.set(id, {paper: null, workspaceRevision: scope.revision, revision: scope.revision, observation: scope.observation});
     if (previous?.paper) {
       indexService(id, previous.paper, null);
       changes.push({id, previous: previous.paper, paper: null});

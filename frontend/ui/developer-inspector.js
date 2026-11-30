@@ -1,6 +1,6 @@
 'use strict';
 (() => {
-  const visual=window.visualDebug,layout=window.allfoldLayout,inspectionReplay=window.arrayInspectionReplay;
+  const visual=window.visualDebug,layout=window.allfoldLayout,inspectionReplay=window.arrayInspectionReplay,arrayDebug=libraryArray.debug;
   const $=id=>document.getElementById(`developer-inspector${id?`-${id}`:''}`);
   const panel=$(),launcher=$('open'),titlebar=$('titlebar'),body=$('body');
   const collapse=$('collapse'),preview=$('preview'),edit=$('edit'),status=$('status');
@@ -103,7 +103,7 @@
   measurementHeading.textContent='Measurements';measurementPanel.append(measurementHeading);
   measurementRows({viewport:'Viewport',devicePixelRatio:'DPR',visualViewportScale:'Visual viewport scale',content:'Content'});
   measurementRows({railWidth:'Rail effective',flyoutWidth:'Flyout',sidebarEffectiveWidth:'Sidebar effective',sidebarMode:'Sidebar mode'},'workbench');
-  measurementRows({stage:'Stage',paneWidth:'Pane effective',readerPaneWidth:'Reader pane effective',canvas:'Canvas (CSS size)'},'array');
+  measurementRows({stage:'Stage',canvas:'Canvas (CSS size)'},'array');
   componentPicker.id='developer-inspector-component';componentPicker.append(new Option('None',''));
   measurementRow('Component',componentPicker);
   measurementRows({componentBounds:'Viewport bounds (CSS px)',componentOverflow:'Overflow'},'component');
@@ -150,7 +150,10 @@
       else field.value=`${value} ${parameter.unit}`;
     }
   }
-  const measurementElements=()=>inArray()?arrayDebug.measurementElements():layout.measurementElements();
+  const measurementElements=()=>{
+    const host=layout.measurementElements();
+    return inArray()?{...host,...arrayDebug.measurementElements(),root:host?.root}:host;
+  };
   const viewport=()=>({viewportWidth:window.innerWidth,viewportHeight:window.innerHeight,
     devicePixelRatio:window.devicePixelRatio,visualViewportScale:window.visualViewport?.scale});
   function layoutBox(node){
@@ -210,10 +213,9 @@
     const content=read(elements.content),{viewportWidth,viewportHeight,devicePixelRatio,visualViewportScale}=viewport();
     const values={viewport:size({width:viewportWidth,height:viewportHeight}),devicePixelRatio,visualViewportScale,content:size(content)};
     if(array){
-      const pane=read(elements.pane),readerPane=read(elements.readerPane);
-      Object.assign(values,{stage:size(read(elements.stage)),paneWidth:pane?px(pane.width):'Closed',
-        readerPaneWidth:readerPane?px(readerPane.width):'Closed',canvas:size(read(elements.canvas))});
-    }else if(elements.root){
+      Object.assign(values,{stage:size(read(elements.stage)),canvas:size(read(elements.canvas))});
+    }
+    if(elements.root){
       const rail=read(elements.rail)??read(elements.toolRail),flyout=read(elements.flyout);
       const sidebar=read(elements.sidebar),geometry=layout.geometry();
       Object.assign(values,{railWidth:rail && px(rail.width),sidebarEffectiveWidth:sidebar?px(sidebar.width):'Closed',
@@ -224,16 +226,16 @@
     componentPicker.parentElement.hidden=!editingLayout;
     if(editingLayout)Object.assign(values,syncComponentMeasurement(elements,read));
     for(const [name,{output,context}] of measurements){
-      output.parentElement.hidden=context==='component'?!editingLayout:context!=='' && context!==(array?'array':'workbench');
+      output.parentElement.hidden=context==='component'?!editingLayout:context!=='' && context==='array' && !array;
       const value=String(values[name]??'Unavailable');
       if(output.value!==value)output.value=value;
     }
     observeMeasurements(nodes);
   }
   function syncComponentMeasurement(elements,read){
-    const {root,stage,pane,readerPane,content,rail,toolRail,flyout,sidebar,widgets}=elements;
+    const {root,stage,content,rail,toolRail,flyout,sidebar,widgets}=elements;
     const components=[['rail','Navigation Rail',rail],['toolRail','Tool Rail',toolRail],['flyout','Flyout when open',flyout],['sidebar','Sidebar',sidebar],['stage','Stage',stage],
-      ['content','Content',content],['pane','Pane',pane],['readerPane','Reader pane',readerPane]];
+      ['content','Content',content],['canvas','Canvas',elements.canvas]];
     for(const {name,label} of visual.groups.arrayPositions.parameters){
       const widget=widgets?.[name];
       if(widget)components.push([name,label,widget]);
@@ -254,10 +256,8 @@
     if(!box)return {};
     const container=read(widgets?.[choice]?content:choice==='stage'?null:root);
     const scrollNode=choice==='sidebar'?sidebar.querySelector('.sidebar-scroll:not([hidden])'):
-      choice==='readerPane'?readerPane.querySelector('#paper-detail'):choice==='flyout'?flyout.querySelector('[data-flyout-list]'):null;
+      choice==='flyout'?flyout.querySelector('[data-flyout-list]'):null;
     const scroll=read(scrollNode)?scrollNode:node;
-    if(choice==='readerPane')read(scroll.querySelector('#paper-abstract'));
-    if(choice==='pane')read(scroll.querySelector('#paper-lists'));
     if(choice==='sidebar')read(scroll.firstElementChild);
     Object.assign(highlight.style,{left:`${box.x}px`,top:`${box.y}px`,width:`${box.width}px`,height:`${box.height}px`});
     return {componentBounds:`x ${rounded(box.x)} · y ${rounded(box.y)} · w ${rounded(box.width)} · h ${rounded(box.height)}`,
@@ -270,7 +270,7 @@
     const array=inArray();
     const view=window.workspaceNavigation.current();
     const context=array?(arrayView==='journal'?'ARRAY · Journal':'ARRAY · Browse'):
-      ({workspace:'LIST',login:'Login',run:'Discover',journals:'Journals',style:'Style',settings:'Settings'})[view];
+      ({workspace:'LIST',login:'Login',run:'Discover',library:'Library',style:'Style',settings:'Settings'})[view];
     const next=[enabled,blocked,shown,view,arrayView,arrayDebug.editable,editingLayout].join('|');
     const changed=next!==presentation;
     presentation=next;
@@ -480,7 +480,7 @@
     syncMeasurementsActivity();
   });
   layout.subscribe(scheduleMeasurements);
-  for(const type of ['resize','workspace-ready','array-layout-change','paper-reading-state','workspace-data-changed'])
+  for(const type of ['resize','array-layout-change'])
     window.addEventListener(type,scheduleMeasurements);
   window.visualViewport?.addEventListener('resize',scheduleMeasurements);
   for(const type of ['workspace-navigation-state','workbench-overlay-change','developer-mode-change','array-editability-change'])

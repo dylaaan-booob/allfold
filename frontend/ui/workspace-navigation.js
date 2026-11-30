@@ -2,7 +2,7 @@
 // Owns top-level presentation only; page controllers retain their business state.
 window.workspaceNavigation = (() => {
   const $=id=>document.getElementById(id);
-  const roots={workspace:$('selected-view'),login:$('login-page'),run:$('run-page'),journals:$('journals-view'),style:$('style-view'),settings:$('settings-view')};
+  const roots={workspace:$('selected-view'),login:$('login-page'),run:$('run-page'),library:$('library-view'),style:$('style-view'),settings:$('settings-view')};
   const pages=new Map([['login',{}]]),nav=document.querySelector('.view-nav'),workflowNav=$('workflow-nav');
   const inverse=nav.querySelector('.nav-inverse');
   for(const button of nav.querySelectorAll(':scope>button')){
@@ -13,7 +13,7 @@ window.workspaceNavigation = (() => {
   const isWorkflow=page=>['login','run'].includes(page);
   const primary=page=>isWorkflow(page)?'workflows':page;
   let current='workspace',workflow='login';
-  const configuration=page=>['journals','run','settings'].includes(page);
+  const configuration=page=>['library','run','settings'].includes(page);
   function allowed(to,options={}) {
     if(!pages.has(to) || $('run-view').open)return false;
     const context={from:current,to,...options};
@@ -35,6 +35,8 @@ window.workspaceNavigation = (() => {
     workflowNav.hidden=!isWorkflow(current);
     const footer=document.querySelector('footer');
     footer.inert=footer.hidden=false;
+    $('snapshot-label').hidden=current!=='workspace';
+    $('section-label').hidden=current==='library';
     if(current!=='workspace')$('mode-label').textContent=({run:'DISCOVER'})[current] || current.toUpperCase();
     if(config)document.body.dataset.settingsOpen='true';else delete document.body.dataset.settingsOpen;
   }
@@ -72,7 +74,7 @@ window.workspaceNavigation = (() => {
     const button=event.target.closest('[data-workflow]');
     if(button && !button.disabled)go(button.dataset.workflow,{instant:event.detail===0});
   });
-  for(const [id,name] of [['workspace-open','Workspace'],['journals-open','Journals'],['style-open','Style'],['settings-open','Settings']]){
+  for(const [id,name] of [['workspace-open','Workspace'],['library-open','Library'],['style-open','Style'],['settings-open','Settings']]){
     workspaceSearch.registerCommand(id,{name,run:()=>go(id.replace('-open',''),{instant:true})});
   }
   for(const button of workflowNav.querySelectorAll('button')){

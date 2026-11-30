@@ -5,15 +5,33 @@ function unreadableWorkspace() {
   error.retryable=true;
   return error;
 }
+function validWorkspaceStamp(value) {
+  return Number.isSafeInteger(value?.revision) && value.revision>=0 &&
+    Number.isSafeInteger(value.observation) && value.observation>=0;
+}
+function validateWorkspace(data) {
+  if(!validWorkspaceStamp(data) || (data.workspace_id!==null && typeof data.workspace_id!=='string') ||
+      !Array.isArray(data.sources) || !Array.isArray(data.papers) || (data.workspace_id===null && data.papers.length))
+    throw unreadableWorkspace();
+  const sourceKeys=new Set(['','unassigned']);
+  for(const source of data.sources){
+    if(typeof source?.key!=='string' || typeof source.name!=='string' || sourceKeys.has(source.key))throw unreadableWorkspace();
+    sourceKeys.add(source.key);
+  }
+  const ids=new Set();
+  for(const paper of data.papers){
+    if(!validWorkspaceStamp(paper) || paper.workspace_id!==data.workspace_id || typeof paper.id!=='string' || ids.has(paper.id))
+      throw unreadableWorkspace();
+    ids.add(paper.id);
+  }
+}
 function validatePaperBatch(path,data) {
-  if(!Array.isArray(data?.papers) || !Array.isArray(data?.missing) ||
-      !Number.isSafeInteger(data.revision) || !Number.isSafeInteger(data.observation))throw unreadableWorkspace();
+  if(!Array.isArray(data?.papers) || !Array.isArray(data?.missing) || !validWorkspaceStamp(data))throw unreadableWorkspace();
   const params=new URLSearchParams(path.slice(path.indexOf('?')+1));
   const expected=new Set(params.getAll('paper_id'));
   if(data.workspace_id!==params.get('workspace_id'))throw unreadableWorkspace();
   for(const paper of data.papers){
-    if(paper?.workspace_id!==data.workspace_id || !Number.isSafeInteger(paper.revision) ||
-        !Number.isSafeInteger(paper.observation) || !expected.delete(paper.id))throw unreadableWorkspace();
+    if(paper?.workspace_id!==data.workspace_id || !validWorkspaceStamp(paper) || !expected.delete(paper.id))throw unreadableWorkspace();
   }
   for(const id of data.missing)if(!expected.delete(id))throw unreadableWorkspace();
   if(expected.size)throw unreadableWorkspace();
@@ -21,14 +39,14 @@ function validatePaperBatch(path,data) {
 window.allfoldUI={
   csrf_token:null,
   workspaceEpoch:0,
-  libraryIdentity:undefined,
+  workspaceId:undefined,
   staleResponse() {const error=new Error('Workspace 响应已过期');error.stale=true;return error;},
   resetWorkspace() {
-    this.workspaceEpoch++;this.libraryIdentity=undefined;
+    this.workspaceEpoch++;this.workspaceId=undefined;
   },
   isCurrentEnvelope(value) {
     const capture=workspaceEnvelopes.get(value);
-    return value?.workspace_id===this.libraryIdentity && (!capture ||
+    return value?.workspace_id===this.workspaceId && (!capture ||
       (capture.epoch===this.workspaceEpoch && capture.generation===window.businessState?.currentGeneration?.()));
   },
   async request(path,body,options={}) {
@@ -38,7 +56,7 @@ window.allfoldUI={
     const paperRequest=/^\/api\/(?:ui\/)?papers(?:[/?]|$)/.test(path);
     const workspaceRequest=path==='/api/ui/workspace' || paperRequest;
     const paperCommand=paperRequest && body!==undefined;
-    if(paperCommand)body={workspace_id:this.libraryIdentity,...body};
+    if(paperCommand)body={workspace_id:this.workspaceId,...body};
     const headers={...fetchOptions.headers};
     if(workspaceRequest && business?.currentContext?.())headers['X-Allfold-State-Context']=business.currentContext();
     if(body!==undefined)headers['Content-Type']='application/json';
@@ -58,18 +76,19 @@ window.allfoldUI={
     }
     try{
       const stamp=(workspaceRequest || businessSnapshot) && response.headers?.get('X-Allfold-State-Context');
-      if(workspaceRequest && (epoch!==this.workspaceEpoch || generation!==business?.currentGeneration?.()))throw this.staleResponse();
+      if(workspaceRequest && (epoch!==this.workspaceEpoch || generation!==business?.currentGeneration?.() || options.signal?.aborted))
+        throw this.staleResponse();
       if(stamp && !business?.observeContext(stamp))throw this.staleResponse();
       if(workspaceRequest && epoch!==this.workspaceEpoch)throw this.staleResponse();
       if(!response.ok){
-        if(workspaceRequest && this.libraryIdentity != null && data.workspace_invalidated)
+        if(workspaceRequest && this.workspaceId != null && data.workspace_invalidated)
           business?.invalidateWorkspace();
         const error=new Error(data.message || data.error || `请求失败 (${response.status})`);
         error.state=data;error.retryable=response.status>=500;throw error;
       }
       if(path.startsWith('/api/papers?'))validatePaperBatch(path,data);
       if(workspaceRequest && Object.hasOwn(data || {},'workspace_id')){
-        if(this.libraryIdentity!=null && data.workspace_id!==this.libraryIdentity)throw this.staleResponse();
+        if(this.workspaceId!=null && data.workspace_id!==this.workspaceId)throw this.staleResponse();
         workspaceEnvelopes.set(data,{epoch,generation});
       }
     }
@@ -84,11 +103,12 @@ window.allfoldUI={
     return data;
   },
   async workspace(options){
-    const epoch=this.workspaceEpoch,data=await this.request('/api/ui/workspace',undefined,options);
-    if(epoch!==this.workspaceEpoch)throw this.staleResponse();
-    if(!Object.hasOwn(data || {},'workspace_id') || (data.workspace_id!==null && typeof data.workspace_id!=='string'))
-      throw unreadableWorkspace();
-    this.libraryIdentity=data.workspace_id;
+    const epoch=this.workspaceEpoch,business=window.businessState,generation=business?.currentGeneration?.();
+    const data=await this.request('/api/ui/workspace',undefined,options);
+    if(epoch!==this.workspaceEpoch || generation!==business?.currentGeneration?.() || options?.signal?.aborted)throw this.staleResponse();
+    validateWorkspace(data);
+    if(this.workspaceId!=null && data.workspace_id!==this.workspaceId)throw this.staleResponse();
+    this.workspaceId=data.workspace_id;
     if(data.csrf_token)this.csrf_token=data.csrf_token;
     return data;
   },

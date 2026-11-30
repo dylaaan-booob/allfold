@@ -7,7 +7,7 @@ window.allfoldLayoutModel=(()=>{
     flyoutPreferredWidth:Object.freeze([220,480]),
     sidebarPreferredWidth:Object.freeze([260,560]),
   });
-  const minOperationalSize=Object.freeze({list:360,journals:320,sidebar:260});
+  const minOperationalSize=Object.freeze({list:360,library:320,sidebar:260});
   function validateTarget(name,value) {
     const [min,max]=limits[name];
     if(Number.isFinite(value) && value>=min && value<=max)return Math.round(value);

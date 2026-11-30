@@ -5,12 +5,12 @@ window.createPaperUpdates = ({sync, apply, report}) => {
   const batchSize = 64, pendingLimit = 256, firstRecoveryDelay = 250, maxRecoveryDelay = 8000;
   let active, scheduled = false, enabled = false, failure;
   let recoveryTimer, recoveryDelay = firstRecoveryDelay;
-  let full = true, initializationHint = false, selection;
+  let full = true, initializationHint = false;
   let pending = new Set(), availabilityPending = false, serviceChanges = new Set(), availability;
 
   function hasWork() {
-    return full || (!allfoldUI.libraryIdentity && initializationHint) ||
-      (allfoldUI.libraryIdentity && (pending.size || availabilityPending || serviceChanges.size || availability));
+    return full || (!allfoldUI.workspaceId && initializationHint) ||
+      (allfoldUI.workspaceId && (pending.size || availabilityPending || serviceChanges.size || availability));
   }
 
   function schedule() {
@@ -34,7 +34,7 @@ window.createPaperUpdates = ({sync, apply, report}) => {
 
   function invalidate(id) {
     queueIds([id]);
-    if (!allfoldUI.libraryIdentity) initializationHint = true;
+    if (!allfoldUI.workspaceId) initializationHint = true;
     scheduleChange();
   }
 
@@ -73,19 +73,17 @@ window.createPaperUpdates = ({sync, apply, report}) => {
 
   async function flush(request) {
     const {signal} = request.controller;
-    if (full || initializationHint && !allfoldUI.libraryIdentity) {
+    if (full || initializationHint && !allfoldUI.workspaceId) {
       request.syncing = true;
       full = initializationHint = false;
-      const requestedSelection = selection;
-      selection = undefined;
-      try {await read(() => sync(requestedSelection, signal), request);}
+      try {await read(() => sync(signal), request);}
       catch (error) {if (!signal.aborted) full = true;throw error;}
       finally {request.syncing = false;}
       return;
     }
-    if (signal.aborted || !allfoldUI.libraryIdentity) return;
+    if (signal.aborted || !allfoldUI.workspaceId) return;
 
-    const workspaceId = allfoldUI.libraryIdentity;
+    const workspaceId = allfoldUI.workspaceId;
     const queued = pending;
     pending = new Set();
     let ids = new Set();
@@ -162,7 +160,7 @@ window.createPaperUpdates = ({sync, apply, report}) => {
     if (reason !== 'change') return;
     if (resync) full = true;
     queueIds(resources);
-    if (resources.length && !allfoldUI.libraryIdentity) initializationHint = true;
+    if (resources.length && !allfoldUI.workspaceId) initializationHint = true;
     scheduleChange();
   });
   business.onChange('paper-availability', ({resources, resync, reason}) => {
@@ -183,7 +181,7 @@ window.createPaperUpdates = ({sync, apply, report}) => {
       recover();
       return;
     }
-    if (!resync && resources.length && resources.every(value => value === 'library-initialized')) {
+    if (!resync && resources.length && resources.every(value => value === 'papers-initialized')) {
       initializationHint = true;
     } else {
       full = true;
@@ -195,7 +193,6 @@ window.createPaperUpdates = ({sync, apply, report}) => {
     pending.clear();
     serviceChanges.clear();
     availabilityPending = initializationHint = false;
-    selection = undefined;
     full = true;
     recover();
   });
@@ -221,14 +218,13 @@ window.createPaperUpdates = ({sync, apply, report}) => {
           window.addEventListener('business-connection', reconnect);
         });
         await drive();
-      } while (allfoldUI.libraryIdentity === undefined);
+      } while (allfoldUI.workspaceId === undefined);
     },
-    async synchronize(nextSelection) {
-      if (nextSelection !== undefined) selection = nextSelection;
+    async synchronize() {
       if (!active?.syncing) full = true;
       recover();
       await drive();
-      if (full) await drive();
+      if (full || active?.syncing) await drive();
     },
     async drain() {
       recover();

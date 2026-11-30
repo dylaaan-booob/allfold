@@ -12,9 +12,12 @@ for(const status of ['candidates','downloaded','trash'])test(`Browser controls l
     journal:{key:'journal-'+number,name:'Journal '+number},
   }));
   const f=await taskUI('workspace-list.js',{page:'workspace',papers,request:async url=>url.includes('/queue')?{services:[]}:idle});
-  if(status!=='candidates')await f.get('list-'+status).emit('click');
+  if(status!=='candidates'){
+    await f.get('list-'+status).emit('click');
+    await f.get('list-index').children[0].emit('click');
+  }
   const selected=()=>f.get('list-index').children.find(row=>row.getAttribute('aria-current')==='true')?.dataset.indexId;
-  const first=status==='candidates'?'journal-1':'paper-1',second=status==='candidates'?'journal-2':'paper-2';
+  const first='paper-1',second='paper-2';
   assert.equal(selected(),first);
 
   // Workbench makes the Allfold ancestor inert while trusted Browser controls remain active.

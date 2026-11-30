@@ -29,7 +29,6 @@
    Journals readable sizing follows below; Search uses the global header. */
 .s-browser-title{min-height:28px;align-items:flex-start;gap:16px}
 #configuration-workspace .s-editor-grid .s-browser-title h2{padding-top:0}
-.s-layout{display:flex;align-items:center;gap:12px;white-space:nowrap;margin:0 0 0 auto;font:500 0.5625rem/1 var(--font-ui);letter-spacing:.14em}
 .s-editor-grid>.s-browser>.s-browser-head{min-height:28px;align-content:start}
 /* manager.js::drawManager, TOP 52 / ROW 26; rail length uses real counts. */
 .s-directory-heading{display:flex;align-items:center;justify-content:space-between;font:600 0.5625rem/0.875rem var(--font-ui);letter-spacing:.16em;color:var(--text-muted);padding:0 24px 14px}
@@ -58,12 +57,11 @@
 :is(#configuration-workspace,#settings-shell) :is(.s-primary,[data-run-start]):hover:not(:disabled){background:var(--accent);color:var(--on-accent)}
 .left-review-actions>button{height:auto;min-height:40px;border:var(--rule-thin) solid var(--fg);background:var(--bg);padding:0 14px;font:600 var(--text-caption)/2.375rem var(--font-ui);letter-spacing:.1em;text-align:left;max-width:100%;white-space:normal;overflow-wrap:anywhere}
 /* style.js::cardFrame selection, 4px outer frame and 6px registration marks. */
-:is(.s-journal-card,.s-journal-row):hover{border-color:var(--accent)}
-:is(.s-journal-card,.s-journal-row)[data-current=true]{border-color:transparent;outline:none}
-:is(.s-journal-card,.s-journal-row)[data-current=true]::after{content:'';position:absolute;inset:-5px;width:auto;height:auto;border:1.5px solid var(--fg);background:none;pointer-events:none}
-:is(.s-journal-card,.s-journal-row)[data-current=true]::before{content:'';position:absolute;inset:-8px;pointer-events:none;background:linear-gradient(var(--accent),var(--accent)) left top/6px 6px no-repeat,linear-gradient(var(--accent),var(--accent)) right top/6px 6px no-repeat,linear-gradient(var(--accent),var(--accent)) left bottom/6px 6px no-repeat,linear-gradient(var(--accent),var(--accent)) right bottom/6px 6px no-repeat}
+.s-journal-card:hover{border-color:var(--accent)}
+.s-journal-card[data-current=true]{border-color:transparent;outline:none}
+.s-journal-card[data-current=true]::after{content:'';position:absolute;inset:-5px;width:auto;height:auto;border:1.5px solid var(--fg);background:none;pointer-events:none}
+.s-journal-card[data-current=true]::before{content:'';position:absolute;inset:-8px;pointer-events:none;background:linear-gradient(var(--accent),var(--accent)) left top/6px 6px no-repeat,linear-gradient(var(--accent),var(--accent)) right top/6px 6px no-repeat,linear-gradient(var(--accent),var(--accent)) left bottom/6px 6px no-repeat,linear-gradient(var(--accent),var(--accent)) right bottom/6px 6px no-repeat}
 .s-journal-grid{padding:20px 8px 24px;gap:20px}
-.s-journal-list{padding:20px 8px 24px}
 /* lib/draw.js::chip, inverse and regular variants; card.js profile labels. */
 .s-context-title{font:600 0.59375rem/1.25rem var(--font-ui);letter-spacing:.1em;padding:0 8px;min-height:20px}
 .s-context-title::after{content:none}
@@ -83,7 +81,6 @@
   .view-nav small{display:none}
   #settings-shell .s-dirty{font-size:0.5625rem;flex-basis:auto}
   .s-browser-title{flex-wrap:wrap}
-  .s-layout{margin-left:0}
 }
 @media(max-width:600px){
   .s-directory-heading{padding:0 14px 10px}
@@ -96,19 +93,3 @@ html[data-reduced-motion=true] :is(#view-nav-plate,.nav-inverse){transition:none
 .header-browse>#s-save{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;height:28px;min-height:28px;padding:0 12px;border:var(--rule-thin) solid var(--fg);background:var(--fg);color:var(--bg);font:500 var(--text-caption)/1 var(--font-ui);letter-spacing:.14em;white-space:nowrap}
 .header-browse>#s-save:hover:not(:disabled){background:var(--accent);color:var(--on-accent)}
 body:not([data-settings-open]) .header-browse>#s-save{display:none}
-
-/* archive.js::drawInfo track rows: 24px, 34px number slot. Dates keep their business width. */
-.paper-row{height:24px;padding:0;grid-template-columns:34px minmax(0,1fr) 80px;gap:0}
-.row-number{font-size:var(--text-small)}
-@media(max-width:600px){
-  /* Preserve the ARRAY scene geometry; pan its original control strip locally. */
-  .collection-bottom{left:18px;right:12px;max-width:calc(100% - 30px);overflow-x:auto;overflow-y:hidden;padding-bottom:8px;scrollbar-width:thin}
-  .collection-bottom>*{flex-shrink:0}
-}
-
-
-
-
-#s-journals-page .s-layout{font-size:var(--text-caption);line-height:1.75rem;letter-spacing:.12em;flex-wrap:nowrap;white-space:nowrap}
-#s-journals-page .s-layout-options,#s-journals-page .s-layout-options button{height:28px;min-height:28px}
-#s-journals-page .s-layout-options button{padding-inline:9px}
