@@ -17,12 +17,10 @@ window.visualDebug=(()=>{
     const [min,max]=layout.limits[name];
     return Object.freeze({...parameter,type:'number',unit:'px',min,max,step:1});
   };
-  const number=(name,label,defaultValue,unit,min,max,step=1)=>Object.freeze({
-    id:'array.'+name,name,label,defaultValue,type:'number',unit,min,max,step,
+  const numberFor=domain=>(name,label,defaultValue,unit,min,max,step=1)=>Object.freeze({
+    id:domain+'.'+name,name,label,defaultValue,type:'number',unit,min,max,step,
   });
-  const roomNumber=(name,label,defaultValue,unit,min,max,step=1)=>Object.freeze({
-    id:'room.'+name,name,label,defaultValue,type:'number',unit,min,max,step,
-  });
+  const number=numberFor('array'),roomNumber=numberFor('room');
   const dimension=(name,label)=>Object.freeze({
     id:'array.'+name,name,label,defaultValue:null,type:'dimension',unit:'px',min:0,
   });

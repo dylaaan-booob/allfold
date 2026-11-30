@@ -532,6 +532,7 @@ const libraryShelves = (() => {
     rebuildShelves(selectedJournal()?.key);
     syncScene(true);
     if(shelves.length)updateJournal();
+    wake();
   }
   const shelfParameters=['array.minSlots','array.maxSlots'];
   const geometryParameters=['array.caseScale','array.casePitch','array.shelfPitch',
@@ -937,7 +938,8 @@ const libraryShelves = (() => {
     focusSource=source;
     // Keyboard and ruler selection can get ahead of a moving strip. Keep a
     // clicked case in place, but give an off-screen selection a real start pose.
-    if(!inRoom()){
+    if(inRoom())room.prepareInspection(selectedShelf,selectedRow().sel);
+    else{
       const {sel}=selectedRow(),c=caseState(selectedShelf,sel);
       const quad=caseOutline(selectedShelf,sel,caseLift(c),c.gap.x);
       const outside=quad.every(([x])=>x<0) || quad.every(([x])=>x>W) ||
@@ -1055,6 +1057,7 @@ const libraryShelves = (() => {
     if(!match)return;
     const shelf=shelves[match.group];
     if(match.index===undefined){
+      // Backfill can represent a catalogue shelf outside the kept rows.
       if(shelf?.journals.length)selectJournal(match.group,match.slot<0?0:shelf.journals.length-1);
     }else if(match.group===selectedShelf && match.index===selectedRow().sel &&
         (!inRoom() || explicitKey===selectedJournal().key))openView();

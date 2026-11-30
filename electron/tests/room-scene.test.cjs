@@ -47,6 +47,15 @@ test('ROOM chooses distance levels by ratio and interpolates nearby nodes across
   }
 });
 
+test('dark ROOM node lights keep their authored fog while distant haze stops at the ROOM limit',()=>{
+  for(const scene of ['white-l3','blackout-l1']){
+    const meta=metadata(scene,'dark'),fog=room.tint(meta,30,18,140);
+    close(fog,.97);
+    close(room.hazeTint(fog,1),.9);
+  }
+  close(room.hazeTint(0,.5),.175);
+});
+
 test('every shipped scene has exactly its authored ROOM, front and optional lighting layers',()=>{
   const scenes=['blackout-l1','blackout-l5','blackout-l6','cream','glass','white-l2','white-l3','white-l5'];
   assert.deepEqual(fs.readdirSync(root).sort(),scenes);

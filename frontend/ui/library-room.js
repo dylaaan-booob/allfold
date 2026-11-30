@@ -51,7 +51,9 @@ function createLibraryRoom({canvas,ctx,wake,journalCover,paintCover,selectionPla
   function step(dt,view,values){
     const {shelves,selection,group,appearance}=view;
     if(!geometry || !shelves.length)return false;
-    const reduced=appearance.reducedMotion || needsSnap;
+    const distance=group-strip.x;
+    // A jump beyond the retained shelves has no strip to animate through.
+    const reduced=appearance.reducedMotion || needsSnap || distance < -front || distance > behind;
     strip.to=group;
     let more=stepSpring(strip,dt,reduced);
     const first=Math.max(0,group-front-1),last=Math.min(shelves.length-1,group+behind);
@@ -95,6 +97,11 @@ function createLibraryRoom({canvas,ctx,wake,journalCover,paintCover,selectionPla
     }
     needsSnap=false;
     return more;
+  }
+
+  function prepareInspection(group,index){
+    const row=rows.get(group),state=row?.cases.get(index),{dx,dy}=browse.meta;
+    if(!state || !geometry.box((group-strip.x)*dx,-(index-row.scroll.x+state.gap.x)*dy,state.lift.x))reset();
   }
 
   function items(view,values,press){
@@ -231,19 +238,18 @@ function createLibraryRoom({canvas,ctx,wake,journalCover,paintCover,selectionPla
     const {meta}=browse,clear=item.clear??0;
     const {mist,shell}=commands(item,item.materials??[]);
     const tint=roomScene.tint(meta,item.x,item.y,item.depth);
-    const fogLimit=meta.nodes?.length?meta.fog.amount:.9;
-    const hazeTint=tint>0?Math.min(fogLimit,tint+(1-tint)*.35*item.haze):0;
+    const hazeTint=roomScene.hazeTint(tint,item.haze),coverTint=tint>0?hazeTint:0;
     const coverWindow=geometry.cover(item.x,item.y,item.z);
     const coverQuad=item.selectedWindow
       ?coverWindow.map((point,i)=>point.map((v,j)=>mix(v,item.selectedWindow[i][j],clear))):coverWindow;
     ctx.save();
     ctx.globalAlpha=item.alpha;
     if(item.cover)paintCover(item.cover,coverQuad,0,0,1,
-      !appearance.frost && item.haze<=.5?1:clear,mix(hazeTint,tint,clear),meta.fade);
+      !appearance.frost && item.haze<=.5?1:clear,mix(coverTint,tint,clear),meta.fade);
     else{
       polygonPath(ctx,coverQuad);
       ctx.fillStyle=appearance.colors.well;ctx.fill();
-      if(hazeTint){ctx.globalAlpha*=hazeTint;ctx.fillStyle=meta.fade;ctx.fill();ctx.globalAlpha=item.alpha;}
+      if(coverTint){ctx.globalAlpha*=coverTint;ctx.fillStyle=meta.fade;ctx.fill();ctx.globalAlpha=item.alpha;}
     }
     paintMaterial(mist,hazeTint);
     paintMaterial(shell,tint);
@@ -330,7 +336,7 @@ function createLibraryRoom({canvas,ctx,wake,journalCover,paintCover,selectionPla
   }
 
   return {
-    selectArtwork,resize,reset,setHover,step,draw,inspectionPose,drawInspection,
+    selectArtwork,resize,reset,setHover,step,draw,prepareInspection,inspectionPose,drawInspection,
     get ready(){return Boolean(geometry);},
     get inspectionReady(){return Boolean(inspection);},
     get degraded(){return Boolean(assets?.failed);},

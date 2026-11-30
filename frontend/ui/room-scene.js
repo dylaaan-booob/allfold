@@ -5,6 +5,7 @@
 const roomScene=(()=>{
   const clamp=(n,min=0,max=1)=>Math.max(min,Math.min(max,n));
   const front=2,behind=6,fill=9,slots=[-70,60],endGap=1.5;
+  const hazeLimit=.9;
   const faces=[['side','ADC'],['top','ABD'],['front','ABC']];
   const rowAlpha=position=>clamp((fill+1-position)/2)*clamp(front+1+position);
   const endFade=slot=>clamp((slot-slots[0])/12);
@@ -112,12 +113,13 @@ const roomScene=(()=>{
 
   function tint(meta,x,y,depth){
     const lit=Boolean(meta.nodes?.length);
-    const {start,depth:range,amount,veil=0}=lit?meta.fog:{start:24,depth:55,amount:.9};
+    const {start,depth:range,amount,veil=0}=lit?meta.fog:{start:24,depth:55,amount:hazeLimit};
     const fog=veil+clamp((depth-start)/range)**2*((lit?amount:1)-veil);
     const light=lit?1:.25+.75*Math.exp(-((Math.hypot(x,y)/9)**2));
     return clamp(1-(1-fog)*light,0,amount);
   }
+  const hazeTint=(tint,haze)=>Math.min(hazeLimit,tint+(1-tint)*.35*haze);
 
   return Object.freeze({front,behind,fill,slots,endGap,faces,rowAlpha,endFade,haze,swell,
-    geometry,convexHull,fit,mapPoint,levelIndex,nodeIndex,lightNodes,tint});
+    geometry,convexHull,fit,mapPoint,levelIndex,nodeIndex,lightNodes,tint,hazeTint});
 })();

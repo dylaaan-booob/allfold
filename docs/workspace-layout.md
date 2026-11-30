@@ -67,8 +67,10 @@ of unselected covers.
 Left and Right step through Journals and Up and Down move between shelves.
 Horizontal scrolling and Shift + wheel move between shelves. The ruler and
 vertical wheel select along a shelf. Empty cases participate in hover and
-occlusion. A click past either end of a real shelf selects its first or last
-Journal. Entirely decorative shelves have no Journal to select.
+occlusion. A click past either end of a Journal shelf selects its first or
+last Journal. The same rule applies to backfill at the position of a shelf
+outside the visible Journal range. Fill beyond the catalogue leaves the
+selection intact.
 
 Click the selected Journal, use **Inspect**, or press Enter to start a 180 ms
 Press followed by a 220 ms Fade into the scene's front image. The case holds

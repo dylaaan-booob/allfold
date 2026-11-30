@@ -1481,6 +1481,13 @@ async function verifyRoom(cdp) {
   await ready(drawn('cream','light','rest-L'));
   await ready(`${measurementScene}.roomVisibleJournals>0`);
   assert.equal(await js(`${canvas}.clientWidth===document.getElementById('library-center').clientWidth`),true);
+  await wait(350);
+  assert.equal(await idle(),0,'ROOM Browse did not settle');
+  const originalShelves=await js(canvasSignature);
+  await js("visualDebug.update({'array.maxSlots':4})");
+  await ready(`${canvasSignature}!==${originalShelves}`);
+  await js("visualDebug.update({'array.maxSlots':6})");
+  await ready(`${canvasSignature}===${originalShelves}`);
   await key('ArrowRight');await ready(`${librarySelection}==='0004-0000'`);
   await key('ArrowUp');await ready(`${shelf}.startsWith('SHELF 02')`);
   const upper=await js(librarySelection);
@@ -1620,6 +1627,38 @@ async function verifyRoom(cdp) {
   await click(arraySelector);await ready(arrayReady);
   assert.equal(await js(librarySelection),emptyJournal.key);
   assert.ok(!roomRequests.some(name=>name.includes('/rhine/')));
+
+  const addedGroups=Array.from({length:40},(_,index)=>'Distant Group '+(index+1));
+  const addedJournals=addedGroups.flatMap((group,index)=>Array.from({length:6},(_,slot)=>({
+    name:`Remote Shelf Journal ${index+1} · ${slot+1}`,issn:`${4100+index}-000${slot}`,
+    eissn:null,group,labels:'',access_service_id:null,
+  })));
+  settings.values.library.groups.push(...addedGroups);
+  settings.values.library.journals.push(...addedJournals);
+  await reloadWorkspace();
+  await prefer('motion','system');await prefer('mode','light');await prefer('roomCase','glass');
+  await navigate('library');await click(roomSelector);await expectScene('glass','light');
+  const distant=addedJournals.at(-1);
+  const distantFront=delayArtwork(roomPath('glass','light')+'inspect-00.webp');
+  await click('#search-open');
+  await js(`(async()=>{
+    const query=document.getElementById('s-search');
+    query.value=${JSON.stringify(distant.name)};query.dispatchEvent(new Event('input'));
+    document.getElementById('workspace-search-option-0').click();
+    await Promise.resolve();
+    const stage=${canvas},ctx=stage.getContext('2d'),fill=ctx.fillText;
+    ctx.fillText=function(text,...args){
+      if(text===${JSON.stringify('ISSN '+distant.issn)})window.fixtureDistantPlate=true;
+      return fill.call(this,text,...args);
+    };
+    stage.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
+  })()`);
+  const releaseDistant=await distantFront;
+  try{
+    await ready(`${waiting} && ${librarySelection}==='${distant.issn}'`);
+    assert.ok(await js('window.fixtureDistantPlate'),'Press started with its selected Journal outside the room');
+  }finally{releaseDistant();}
+  await ready(inspectionOpen);
 }
 
 app.whenReady().then(async()=>{
