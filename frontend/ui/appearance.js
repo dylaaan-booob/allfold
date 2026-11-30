@@ -164,7 +164,9 @@ window.allfoldAppearance=(()=>{
     const colors=Object.freeze(Object.fromEntries(Object.entries(base).map(([name,value])=>[name,overrides[prefix+name]??value])));
     const fonts=Object.freeze({ui:selected.uiFont==='system-sans'?systemSans:mono,
       reading:selected.readingFont==='system-sans'?systemSans:reading,mono,display});
-    return Object.freeze({...selected,resolvedMode,colors,fonts,sizes,
+    const hasActiveOverrides=selections.some(({id})=>Object.hasOwn(overrides,id)) ||
+      Object.keys(base).some(name=>Object.hasOwn(overrides,prefix+name));
+    return Object.freeze({...selected,resolvedMode,colors,fonts,sizes,hasActiveOverrides,
       reducedMotion:selected.motion==='reduce' || Boolean(systemReduce?.matches)});
   }
   function publish(){

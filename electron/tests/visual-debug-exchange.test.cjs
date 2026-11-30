@@ -202,6 +202,10 @@ test('normal preferences, System changes and branch-specific colors preserve the
   visual.update({[bg]:'#123456'},'input',owner);
   visual.update({[bg]:'#345678'},'input',owner);
   visual.finish([bg],owner);
+  assert.equal(appearance.current.hasActiveOverrides,true);
+  dark.matches=false;dark.change();
+  assert.equal(appearance.current.hasActiveOverrides,false);
+  dark.matches=true;dark.change();
   assert.equal(appearance.current.colors.bg,'#345678');
   visual.undo();
   assert.equal(appearance.current.colors.bg,'#0b0b0b');
@@ -221,6 +225,8 @@ test('normal preferences, System changes and branch-specific colors preserve the
   assert.equal(appearance.current.palette,'hearth');
   const file=visual.exportParameters();
   assert.equal(file.overrides[bg],'#345678');
+  const sameColor=visual.previewImport(JSON.stringify({...file,baseline:{defaults:{[bg]:'#0B0B0B'}}}));
+  assert.deepEqual(json(sameColor.baselineChanges),[]);
   const preview=visual.previewImport(JSON.stringify({...file,baseline:{defaults:{[bg]:'#ab1234','appearance.mode':'system'}}}));
   assert.deepEqual(json(preview.baselineChanges),[
     {id:'appearance.mode',exportedDefault:'system',currentDefault:'light'},

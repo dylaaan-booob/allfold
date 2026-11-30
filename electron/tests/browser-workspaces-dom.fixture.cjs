@@ -178,8 +178,11 @@ app.whenReady().then(async()=>{
       assert(await host("!document.getElementById('browser-pane').hidden"),'actual Run handoff did not request Run Focus host');assert(browser.selected===tab,'Run retargeted unrelated task page');await capture('shipped-run-fullscreen-handoff');
       await click(win.webContents,'#browser-return');assert(await host("document.getElementById('run-view').open&&getComputedStyle(document.getElementById('run-view')).visibility==='visible'&&document.activeElement.classList.contains('run-task-page')&&!document.getElementById('run-cancel').disabled"),'Run fullscreen return rights/focus');
       assert(tab.id===id&&tab.view.webContents.session===session&&await page('fixtureLoad')===load,'actual workspace presentation recreated native Page/Session');assert((await session.cookies.get({url:origin})).some(cookie=>cookie.name==='synthetic_session'),'actual workspace presentation lost Cookie');
+      const runUsesReadingFont="['run-title','run-stage','run-description'].every(id=>getComputedStyle(document.getElementById(id)).fontFamily===getComputedStyle(document.getElementById('paper-abstract')).fontFamily)";
+      assert(await host(runUsesReadingFont),'Fullscreen Run text lost the reading font');
       await click(win.webContents,'#run-minimize');
       await ready(()=>host("uiRun.active()&&!document.getElementById('run-view').open&&!document.getElementById('run-inline').hidden"),'Run moves inline before completion');
+      assert(await host(runUsesReadingFont),'Inline Run text lost the reading font');
       await click(win.webContents,'#s-run-overview-open');
       await click(win.webContents,'[data-monitor=expression]');
       await win.webContents.insertText(' model');

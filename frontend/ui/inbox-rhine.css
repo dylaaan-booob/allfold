@@ -126,7 +126,7 @@
   .s-run-impact li,.s-run-journals>li>strong,.s-run-journals>li>span){font-family:var(--font-reading)}
 /* The first two Journal context values are ISSN/eISSN, not reading copy. */
 #configuration-workspace #s-journal-detail dl>div:nth-child(n+3)>dd{font-family:var(--font-reading)}
-#run-view :is(#run-title,#run-stage,#run-description),
+:is(#run-view,#run-inline) :is(#run-title,#run-stage,#run-description),
 #app-notice-summary,#app-notice-messages p{font-family:var(--font-reading)}
 /* Interface controls and technical values keep independent font roles. */
 #paper-detail :is(button,input,select,textarea),
@@ -143,7 +143,7 @@
 #selected-view .selection-count>span,
 #configuration-workspace :is(.s-eyebrow,.s-context-title,.s-context dt,.s-layout-caption,.s-directory-heading),
 #configuration-workspace .s-run-metrics dt,
-#run-view .run-time{font-family:var(--font-ui)}
+:is(#run-view,#run-inline) .run-time{font-family:var(--font-ui)}
 #array-subject{font-family:var(--font-mono)}
 .view-nav small,.nav-inverse small,
 #list-count,#profile-identity,#directory-position,#run-elapsed,

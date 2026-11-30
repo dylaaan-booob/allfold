@@ -813,6 +813,27 @@ app.whenReady().then(async()=>{
         await ready("window.uiWorkspace?.ready() && !document.getElementById('list-candidates').disabled");
         await verifyArtworkRecovery();
         await verifyInspectionReplay();
+        await navigate('journals');
+        await check(()=>{
+          const title=document.querySelector('#s-journals [data-journal-title]');
+          title.textContent='Long Journal title '.repeat(40);
+          if(title.scrollWidth<=title.clientWidth)throw Error('Journal fixture has no title overflow');
+          const original=requestAnimationFrame;
+          let next;
+          try{
+            // Deliver just the hover callbacks synchronously while the title changes width.
+            window.requestAnimationFrame=callback=>{next=callback;return 0;};
+            title.dispatchEvent(new PointerEvent('pointerenter'));
+            next(0);
+            title.textContent='A';
+            if(title.scrollWidth!==title.clientWidth)throw Error('Short title still overflows');
+            const step=next;next=null;step(500);
+            if(next || title.scrollLeft)throw Error('Journal hover kept scrolling a shortened title');
+          }finally{
+            window.requestAnimationFrame=original;
+            title.dispatchEvent(new PointerEvent('pointerleave'));
+          }
+        });
       });
       if(rendererErrors.length)throw Error('Renderer errors: '+rendererErrors.join(' | '));
       console.log('INSPECTION REPLAY DOM PASS');

@@ -350,8 +350,7 @@ const appearanceStatus=document.createElement('p');appearanceStatus.className='s
 appearanceGroup.append(appearanceStatus);
 function syncAppearancePreferences(){
   for(const [parameter,select] of appearanceFields)select.value=appearance.preference(parameter.name);
-  const overridden=window.visualDebug.enabled && [...appearance.selections,...appearance.colorParameters].some(({id})=>window.visualDebug.hasOverride(id));
-  appearanceStatus.textContent=[appearance.storageError,overridden?'Inspector overrides active':''].filter(Boolean).join(' · ');
+  appearanceStatus.textContent=[appearance.storageError,appearance.current.hasActiveOverrides?'Inspector overrides active':''].filter(Boolean).join(' · ');
   appearanceStatus.hidden=!appearanceStatus.textContent;
 }
 appearance.subscribe(syncAppearancePreferences);
@@ -567,7 +566,7 @@ function syncLayouts(){
   for(const button of root.querySelectorAll('[data-layout]'))button.setAttribute('aria-pressed',String(button.dataset.layout===journalLayout));
   for(const button of root.querySelectorAll('[data-scope]'))button.setAttribute('aria-pressed',String(button.dataset.scope===ui.scope));
 }
-// Match LIST’s delayed, one-way title reveal without changing its controller or bundle.
+// Reveal overflowing Journal titles once while hovered.
 function stopJournalTitleScroll() {
   if(!journalTitleScroll)return;
   const {node,frame}=journalTitleScroll;
@@ -576,15 +575,16 @@ function stopJournalTitleScroll() {
 }
 function startJournalTitleScroll(node) {
   stopJournalTitleScroll();
-  const distance=node.scrollWidth-node.clientWidth;
-  if(distance<=0 || reduced())return;
+  if(node.scrollWidth<=node.clientWidth || reduced())return;
   node.style.textOverflow='clip';
   const state={node,frame:0};let started=null;
   journalTitleScroll=state;
   const step=now=>{
     started??=now;
-    node.scrollLeft=Math.min(distance,Math.max(0,now-started-400)*.04);
-    state.frame=node.scrollLeft<distance?requestAnimationFrame(step):0;
+    const distance=Math.max(0,node.scrollWidth-node.clientWidth);
+    const travel=Math.max(0,now-started-400)*.04;
+    node.scrollLeft=Math.min(distance,travel);
+    state.frame=travel<distance?requestAnimationFrame(step):0;
   };
   state.frame=requestAnimationFrame(step);
 }

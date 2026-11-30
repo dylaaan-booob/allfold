@@ -139,8 +139,10 @@ window.visualDebug=(()=>{
     if(isRecord(baseline.defaults)){
       for(const parameter of parameters){
         const {id,type,defaultValue:currentDefault}=parameter;
-        const exportedDefault=baseline.defaults[id];
-        const comparable=type==='enum' || type==='color'?validate(parameter,exportedDefault)!==undefined:
+        const supplied=baseline.defaults[id];
+        const choice=type==='enum' || type==='color';
+        const exportedDefault=choice?validate(parameter,supplied):supplied;
+        const comparable=choice?exportedDefault!==undefined:
           (type!=='number' && exportedDefault===null) || (type==='position'?isPosition(exportedDefault):Number.isFinite(exportedDefault));
         if(comparable && !sameValue(exportedDefault,currentDefault))baselineChanges.push({id,exportedDefault,currentDefault});
       }

@@ -491,7 +491,6 @@ function tick(now) {
     strip.to = state.track;
     more = stepSpring(strip, dt) || more;
     rows.forEach((row, g) => {
-      if (effectiveAppearance.reducedMotion) { row.scroll.x = row.scroll.to; row.scroll.v = 0; }
       more = stepSpring(row.scroll, dt) || more;
       syncCaseCache(g);
       row.cases.forEach((c, i) => {
@@ -499,7 +498,6 @@ function tick(now) {
         for (const key of ['lift', 'clear', 'gap']) {
           if(key==='lift')c[key].w=g===state.shelf?13:7;
           c[key].to = target[key];
-          if (effectiveAppearance.reducedMotion) { c[key].x = c[key].to; c[key].v = 0; }
           more = stepSpring(c[key], dt) || more;
         }
       });
