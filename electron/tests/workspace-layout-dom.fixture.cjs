@@ -353,7 +353,9 @@ const server=http.createServer((req,res)=>{
   }
   const file=path.resolve(ui,relative);
   if(!file.startsWith(ui+path.sep) || !fs.existsSync(file)){res.writeHead(404);res.end();return;}
-  res.writeHead(200,{'Content-Type':mimes[path.extname(file)] || 'application/octet-stream'});fs.createReadStream(file).pipe(res);
+  const headers={'Content-Type':mimes[path.extname(file)] || 'application/octet-stream'};
+  if(relative.startsWith('assets/cases/custom-masks/'))headers['Cache-Control']='no-store';
+  res.writeHead(200,headers);fs.createReadStream(file).pipe(res);
 });
 let win;
 const businessSocket=attachBusinessSocket(server);
@@ -507,7 +509,7 @@ async function exportVisualFile(cdp,file) {
   return JSON.parse(fs.readFileSync(file,'utf8'));
 }
 async function verifyVisualExchange() {
-  const sidebarId='workbench.sidebarPreferredWidth',alternate='array.shelfCapacity',positionId='array.positions.count';
+  const sidebarId='workbench.sidebarPreferredWidth',alternate='array.maxSlots',positionId='array.positions.count';
   const sidebar=visualValue(sidebarId),overridden=id=>js(`window.visualDebug.hasOverride(${JSON.stringify(id)})`);
   const apply=patch=>js(`window.visualDebug.update(${JSON.stringify(patch)})`);
   const persistence=()=>js(`({snapshot:localStorage.getItem('allfold.developer-snapshot'),preference:localStorage.getItem('allfold.workbench-layout')})`);
@@ -845,8 +847,8 @@ async function verifyLibraryManagement() {
 async function verifyArtworkRecovery() {
   assert.deepEqual(artworkRequests,[],'Workspace requested Library artwork at startup');
   const ids=await js("allfoldAppearance.selections.find(item=>item.name==='caseId').options.map(option=>option.value)");
-  assert.equal(ids.length,11);
-  for(const id of ids){
+  assert.equal(ids.length,12);
+  for(const id of ids.filter(id=>id!=='custom')){
     const dir=path.join(ui,'assets/cases',id),meta=JSON.parse(fs.readFileSync(path.join(dir,'case.json'),'utf8'));
     assert.equal(meta.skin.name,id.toUpperCase());
     assert.equal(meta.inspect.length,60);
@@ -898,7 +900,7 @@ async function verifyStyle() {
   await js("(()=>{const input=document.getElementById('s-search');input.value='>style';input.dispatchEvent(new Event('input'));})()");
   await click('#workspace-search-option-0');
   await ready("workspaceNavigation.current()==='style' && document.querySelector('#style-preview-case img')?.naturalWidth>0");
-  assert.equal(await js("document.querySelectorAll('#style-content [data-case-id]').length"),11);
+  assert.equal(await js("document.querySelectorAll('#style-content [data-case-id]').length"),12);
   assert.deepEqual(await js("Array.from(document.querySelectorAll('.style-section>h2'),node=>node.textContent)"),
     ['ARRAY CASE','COLOUR SCHEME','DISPLAY','PRESETS']);
   assert.equal(await js("document.querySelectorAll('#style-content .style-display select').length"),7);
@@ -967,6 +969,108 @@ async function verifyStyle() {
   assert.equal(restored[4].dark.bg,'#301542');assert.equal(restored[4].light.bg,'#e8fbcc');
 }
 
+async function verifyCustomCase() {
+  await navigate('style');
+  const customCard='[data-case-id="custom"]',apply='#style-case-apply';
+  const current="allfoldAppearance.preference('customCase')";
+  const isCustom="allfoldAppearance.preference('caseId')==='custom'";
+  const hero="document.querySelector('#style-preview-case img[data-case-image=custom]')";
+  const match=recipe=>`JSON.stringify(${current})===${JSON.stringify(JSON.stringify(recipe))}`;
+  const edit=async recipe=>{
+    await click(customCard);
+    for(const [key,value] of Object.entries(recipe))await js(`(()=>{
+      const field=document.getElementById('style-case-'+${JSON.stringify(key)});
+      field.value=${JSON.stringify(value)};field.dispatchEvent(new Event('change',{bubbles:true}));
+    })()`);
+    await ready(`${hero}?.naturalWidth>0`);
+  };
+  const first={base:'#7fa37a',accent:'#e2722b',pattern:'blocks'};
+  const second={base:'#b7372b',accent:'#84aecb',pattern:'band'};
+  await edit(first);
+  await js("document.getElementById('style-custom-case').scrollIntoView({block:'nearest'})");
+  const failedMask=new Promise(resolve=>{holdArtwork={resolve,path:'assets/cases/custom-masks/array-clear-m1.webp'};});
+  await click(apply);
+  const releaseFailedMask=await failedMask;
+  assert.equal(await js(isCustom),false,'An incomplete recipe replaced the applied case');
+  releaseFailedMask(false);
+  const retry='#style-custom-case .style-case-status button';
+  await ready(`document.querySelector(${JSON.stringify(retry)})`);
+  await click(retry);
+  await ready(`${isCustom} && ${match(first)}`);
+  await capture('ui03-custom-style');
+  await js("document.getElementById('style-preset-name').value='Green blocks'");
+  await click('#style-save-preset');
+
+  const shade=await js(`(async()=>{
+    const read=async url=>{
+      const img=new Image();img.src=url;await img.decode();return img;
+    };
+    const data=image=>{
+      const canvas=document.createElement('canvas');canvas.width=image.width;canvas.height=image.height;
+      const ctx=canvas.getContext('2d');ctx.drawImage(image,0,0);
+      return ctx.getImageData(0,0,canvas.width,canvas.height).data;
+    };
+    const [mask,pattern,...whites]=await Promise.all([
+      read('assets/cases/custom-masks/array-clear-m1.webp'),read('assets/cases/custom-masks/array-clear-m2.webp'),
+      read('assets/cases/white/array-clear.webp'),read('assets/cases/white/array-frost.webp'),
+    ]);
+    const {images}=await caseArtwork.selection('custom',${JSON.stringify(first)}).array();
+    const m=data(mask),p=data(pattern);
+    return images.map((image,frame)=>{
+      const src=data(whites[frame]),out=data(image);
+      const found={body:false,blocks:false,metal:false,edge:false},matches=(i,target)=>[0,1,2].every(c=>Math.abs(out[i+c]-target[c])<=5);
+      for(let i=0;i<src.length;i+=4){
+        if(src[i+3]!==out[i+3])throw Error('CUSTOM changed the WHITE alpha channel');
+        if(src[i+3]>10 && src[i+3]<220)found.edge=true;
+        if(src[i+3]<250 || src[i]<70)continue;
+        const tinted=rgb=>rgb.map((x,c)=>Math.min(255,src[i+c]*x/(255*.92)));
+        if(m[i]>248 && m[i+1]<6 && m[i+2]<6 && p[i+1]<6 && matches(i,tinted([127,163,122])))found.body=true;
+        if(p[i+1]>248 && m[i+2]<6 && matches(i,tinted([226,114,43])))found.blocks=true;
+        if(m[i+2]>248 && matches(i,[src[i],src[i+1],src[i+2]]))found.metal=true;
+      }
+      return found;
+    });
+  })()`);
+  assert.deepEqual(shade,Array.from({length:2},()=>({body:true,blocks:true,metal:true,edge:true})));
+  const inspections=()=>artworkRequests.filter(url=>url.includes('custom-masks/inspect-')).length;
+  const before=inspections();
+  await navigate('library');
+  await ready(`${arrayReady} && ${canvasSignature}!==0`);
+  assert.equal(inspections(),before,'CUSTOM Browse generated Inspection frames in advance');
+  await capture('ui03-custom-frost');
+  const frosted=await js(canvasSignature);
+  await navigate('style');
+  await click('#style-frost');
+  await navigate('library');
+  await ready(`${arrayReady} && ${canvasSignature}!==${frosted}`);
+  await capture('ui03-custom-clear');
+  await click('#open-journal-more');
+  await ready(inspectionOpen);
+  assert.ok(inspections()>before);
+  await capture('ui03-custom-inspection');
+  await click('#back');
+
+  await navigate('style');
+  await edit(second);
+  assert.equal(await js(match(first)),true,'Editing replaced the saved CUSTOM recipe');
+  const staleMask=new Promise(resolve=>{holdArtwork={resolve,path:'assets/cases/custom-masks/array-clear-m1.webp'};});
+  await click(apply);
+  const releaseStale=await staleMask;
+  await click('[data-case-id="white"]');
+  releaseStale();
+  await js(`caseArtwork.selection('custom',${JSON.stringify(second)}).array().then(()=>true)`);
+  assert.equal(await js("allfoldAppearance.preference('caseId')"),'white','A stale CUSTOM task overrode a built-in case');
+  await edit(second);await click(apply);
+  await ready(`${isCustom} && ${match(second)}`);
+  await click('#style-user-presets [data-preset-id]');
+  await ready(`${isCustom} && ${match(first)}`);
+  assert.equal(await js("allfoldAppearance.preference('frost')"),false,'Preset restored Frost');
+  await win.reload();await ready('window.uiWorkspace?.ready()');
+  assert.ok(await js(`${isCustom} && ${match(first)}`));
+  await navigate('style');
+  await ready(`${hero}?.naturalWidth>0`);
+}
+
 async function verifyInspectionReplay() {
   assert.equal(await js("matchMedia('(prefers-reduced-motion: reduce)').matches"),false);
   await chooseGridJournal(emptyJournal.key);
@@ -977,9 +1081,22 @@ async function verifyInspectionReplay() {
   assert.ok(await js(replayUnavailable),'Replay was executable from Browse');
 
   const delayedFrame=new Promise(resolve=>{holdArtwork={resolve,path:'assets/cases/blackout/inspect-59.webp'};});
+  await wait(180);
+  const browse=await js(canvasSignature);
   await click('#open-journal-more');
   const releaseFrame=await delayedFrame;
-  await wait(750);
+  await ready("document.getElementById('library-array').dataset.inspection==='waiting'");
+  const lifted=await js(canvasSignature);
+  assert.notEqual(lifted,browse,'Inspection did not lift before its final frame was available');
+  const idleFrames=await js(`(async()=>{
+    const schedule=window.requestAnimationFrame;
+    let frames=0;
+    window.requestAnimationFrame=callback=>{frames++;return schedule.call(window,callback);};
+    try{await new Promise(resolve=>setTimeout(resolve,200));return frames;}
+    finally{window.requestAnimationFrame=schedule;}
+  })()`);
+  assert.equal(idleFrames,0,'An idle lifted Inspection scheduled animation frames');
+  assert.equal(await js(canvasSignature),lifted,'The case moved while Inspection frames were unavailable');
   assert.ok(await js(`!(${inspectionOpen}) && (${replayUnavailable}) && !document.getElementById('workspace-open').disabled`),
     'Inspection advanced or blocked Workspace while artwork was unavailable');
   assert.ok(await js(`document.querySelector('[data-visual-value="workbench.sidebarMode"]').checkVisibility() && !document.querySelector('[data-visual-value="workbench.sidebarMode"]').disabled`),
@@ -1071,6 +1188,86 @@ async function verifyInspectionReplay() {
   await ready(`document.querySelector('#s-journals [data-current=true]')?.dataset.journal===${JSON.stringify(selected)}`);
   assert.deepEqual(apiMutations,mutations);
 }
+async function verifyArrayScene(cdp) {
+  await clickInspector('close');
+  await js(`(()=>{
+    allfoldAppearance.setPreference('motion','system');
+    allfoldAppearance.setPreference('mode','light');
+    visualDebug.update({'array.minSlots':2,'array.maxSlots':4});
+    const groups=document.querySelector('#s-journal-scope [data-sidebar-trigger=subject]');
+    if(groups.getAttribute('aria-expanded')!=='true')groups.click();
+    const details=document.querySelector('#s-library-page [data-sidebar-trigger=details]');
+    if(details.getAttribute('aria-expanded')==='true')details.click();
+  })()`);
+  const first=journals[0].issn;
+  await chooseGridJournal(first);
+  await click(arraySelector);
+  const scene="libraryArray.debug.measurementElements()?.scene";
+  const composition=mode=>`${scene}?.sceneMode===${JSON.stringify(mode)}`;
+  const shelf="document.getElementById('group-number').textContent";
+  const hit="getComputedStyle(document.getElementById('array')).cursor==='pointer'";
+  const key=name=>js(`document.getElementById('array').dispatchEvent(new KeyboardEvent('keydown',
+    {bubbles:true,cancelable:true,key:${JSON.stringify(name)}}))`);
+  const point=()=>js(`(()=>{
+    const {sceneOrigin,sceneShelfSpacing}=${scene};
+    const pair=text=>text.split(', ').map(Number);
+    const [x,y]=pair(sceneOrigin),[dx,dy]=pair(sceneShelfSpacing);
+    const box=document.getElementById('array').getBoundingClientRect();
+    return {x:Math.round(box.left+x+dx+12),y:Math.round(box.top+y+dy-92)};
+  })()`);
+  const tap=async position=>{
+    await mouse(cdp,'mousePressed',position);
+    await mouse(cdp,'mouseReleased',position);
+  };
+  await ready(composition('Ordinary'));
+  assert.match(await js(`${scene}.sceneOrigin`),/^\d+\.\d, \d+\.\d$/);
+  await key('ArrowLeft');
+  await ready(`${shelf}.startsWith('SHELF 02')`);
+  const second=await js("document.querySelector('#journal-ticks button:first-child').dataset.journal");
+  await key('ArrowRight');
+  await ready(`${librarySelection}===${JSON.stringify(first)}`);
+  await wait(560);
+  const normalPoint=await point(),beforeHover=await js(canvasSignature);
+  await mouse(cdp,'mouseMoved',normalPoint,false);
+  await ready(hit);
+  await ready(`${canvasSignature}!==${beforeHover}`);
+  await capture('ui03-array-ordinary');
+  await tap(normalPoint);
+  await ready(`${librarySelection}===${JSON.stringify(second)}`);
+  assert.ok(await js("document.getElementById('journal-view').hidden"),'The first cross-shelf click inspected a local index');
+  await wait(650);
+  await tap(normalPoint);
+  await ready(`${shelf}.startsWith('SHELF 03')`);
+
+  await chooseGridJournal(first);
+  await click(arraySelector);
+  await js(`(()=>{
+    const width=document.getElementById('array').clientWidth;
+    const side=document.getElementById('journal-directory-sidebar').clientWidth;
+    visualDebug.update({'array.height':Math.floor((width+side/2)/2)});
+  })()`);
+  await ready(composition('Ordinary'));
+  await click('#journal-directory-sidebar [data-sidebar-close]');
+  await ready(composition('Wide'));
+  await capture('ui03-array-wide');
+  const widePoint=await point(),windowBefore=await js(`${scene}.sceneShelves`);
+  await mouse(cdp,'mouseMoved',widePoint,false);
+  await ready(hit);
+  await tap(widePoint);
+  await ready(`${librarySelection}===${JSON.stringify(second)}`);
+  assert.equal(await js(`${scene}.sceneShelves`),windowBefore,'Wide selection displaced a visible shelf');
+  await wait(650);
+  await tap(widePoint);
+  await ready(inspectionOpen);
+  await capture('ui03-inspection-wide');
+  await key('Escape');
+  await ready("document.getElementById('journal-view').hidden");
+  assert.equal(await js(librarySelection),second);
+  const total=Number((await js(shelf)).split(' / ')[1]),count=parseInt(windowBefore,10);
+  for(let i=0;i<total;i++)await key('ArrowLeft');
+  await ready(`${scene}.sceneShelves===${JSON.stringify(`${count} (${total-count+1}–${total})`)}`);
+  await js("['height','maxSlots','minSlots'].forEach(name=>visualDebug.inherit('array.'+name))");
+}
 async function verifyLibraryContext() {
   const key=emptyJournal.key,stale='a'.repeat(64),current='b'.repeat(64);
   await chooseGridJournal(key);
@@ -1134,6 +1331,7 @@ app.whenReady().then(async()=>{
       firstCAS=false;initialWorkspaceFailures=0;
       await win.loadURL(url);await ready('window.uiWorkspace?.ready()');
       await verifyStyle();
+      await verifyCustomCase();
       assert.deepEqual(rendererErrors,[]);
       console.log('STYLE DOM PASS');return;
     }
@@ -1147,6 +1345,7 @@ app.whenReady().then(async()=>{
         await ready("window.uiWorkspace?.ready() && !document.getElementById('list-candidates').disabled");
         await verifyArtworkRecovery();
         await verifyInspectionReplay();
+        await verifyArrayScene(cdp);
         await verifyLibraryContext();
         await js("allfoldAppearance.setPreference('motion','system')");
         await navigate('library');
@@ -2037,12 +2236,13 @@ app.whenReady().then(async()=>{
       await ready(`${height}==='Auto' && ${stageHeight}===${autoHeight}`);
       await clickInspector('redo');
       await ready(`${stageHeight}===${savedArrayHeight}`);
-      const capacityId='array.shelfCapacity',shelf="document.getElementById('group-number').textContent";
+      await js("visualDebug.update({'array.minSlots':1})");
+      const slotsId='array.maxSlots',shelf="document.getElementById('group-number').textContent";
       const before=await js(shelf);
-      await js(`document.querySelector(${JSON.stringify(visualInput(capacityId))}).scrollIntoView({block:'nearest'})`);
-      await inspectorNumber(cdp,capacityId,'1');
+      await js(`document.querySelector(${JSON.stringify(visualInput(slotsId))}).scrollIntoView({block:'nearest'})`);
+      await inspectorNumber(cdp,slotsId,'1');
       assert.equal(await js(shelf),before,'ARRAY reallocated shelves during a continuous edit');
-      await js(`document.querySelector(${JSON.stringify(visualInput(capacityId))}).blur()`);
+      await js(`document.querySelector(${JSON.stringify(visualInput(slotsId))}).blur()`);
       await ready(`${shelf}!==${JSON.stringify(before)}`);
       await clickInspector('undo');
       await ready(`${shelf}===${JSON.stringify(before)}`);

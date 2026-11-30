@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import subprocess
 
-from PIL import Image
+from PIL import Image, ImageChops
 
 
 REVISION = "e8a32cb680c3b2669e5c67c29714ac593e781956"
@@ -47,18 +47,54 @@ def prepare_case(source, output):
     (output / "case.json").write_text(json.dumps(meta, separators=(",", ":")) + "\n", encoding="utf-8")
 
 
+def prepare_masks(white, masks, output):
+    destination = output / "custom-masks"
+    destination.mkdir(parents=True, exist_ok=True)
+    meta = json.loads((output / "white" / "case.json").read_text(encoding="utf-8"))
+    sprites = ("array-clear", "hero-clear", *(f"inspect-{i:02d}" for i in range(len(meta["inspect"]))))
+    for name in sprites:
+        with Image.open(white / f"{name}.png") as original:
+            size = original.size
+        prepared = "hero" if name == "hero-clear" else name
+        with Image.open(output / "white" / f"{prepared}.webp") as artwork:
+            half_size = artwork.size
+        if half_size != tuple((value + 1) // 2 for value in size):
+            raise ValueError(f"{name}: prepared WHITE dimensions do not match the source")
+        for layer in ("m1", "m2"):
+            with Image.open(masks / f"{name}-{layer}.png") as mask:
+                if mask.mode != "RGB" or mask.size != size:
+                    raise ValueError(f"{name}-{layer}: expected an RGB mask matching WHITE")
+                if name == "array-clear":
+                    with Image.open(masks / f"array-frost-{layer}.png") as frost:
+                        if (mask.mode != frost.mode or mask.size != frost.size
+                                or ImageChops.difference(mask, frost).getbbox() is not None):
+                            raise ValueError(f"ARRAY clear and frost {layer} differ")
+                    with Image.open(output / "white" / "array-frost.webp") as artwork:
+                        if artwork.size != half_size:
+                            raise ValueError("ARRAY clear and frost dimensions differ")
+                mask.resize(half_size, Image.Resampling.LANCZOS).save(
+                    destination / f"{prepared}-{layer}.webp", format="WEBP",
+                    lossless=True, exact=True, method=4
+                )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("rhine", type=Path, help="local RhinE checkout")
     parser.add_argument("--output", type=Path, default=ASSET_ROOT)
+    parser.add_argument("--masks-only", action="store_true", help="use the already prepared WHITE artwork")
     args = parser.parse_args()
     relative = "theme/assets/render/case"
+    mask_path = "theme/assets/render/case-custom"
     git = ["git", "-C", str(args.rhine)]
     head = subprocess.check_output([*git, "rev-parse", "HEAD"], text=True).strip()
-    if head != REVISION or subprocess.run([*git, "diff", "--quiet", "HEAD", "--", relative]).returncode:
+    if head != REVISION or subprocess.run(
+            [*git, "diff", "--quiet", "HEAD", "--", relative, mask_path, "LICENSE"]).returncode:
         parser.error(f"Use unmodified case artwork at RhinE {REVISION}")
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        list(pool.map(lambda key: prepare_case(args.rhine / relative / key, args.output / key), CASE_IDS))
+    if not args.masks_only:
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            list(pool.map(lambda key: prepare_case(args.rhine / relative / key, args.output / key), CASE_IDS))
+    prepare_masks(args.rhine / relative / "white", args.rhine / mask_path, args.output)
 
 
 if __name__ == "__main__":

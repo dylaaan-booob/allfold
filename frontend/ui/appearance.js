@@ -168,7 +168,17 @@ window.allfoldAppearance=(()=>{
     options:Object.freeze(entries.map(([value,label])=>Object.freeze({value,label}))),
   });
   const percentage=(name,label,levels)=>choice(name,label,100,levels.map(level=>[level,level+'%']));
-  const caseIds=['white','blackout','marble','hazard','glass','frost','red','blue','coral','tide','aurora'];
+  const caseIds=['white','blackout','marble','hazard','glass','frost','red','blue','coral','tide','aurora','custom'];
+  const caseColors=Object.freeze(['#f1efe8','#d9cfbb','#b9b2a5','#8a8d84','#5f6570','#2b3240','#1d1d1f',
+    '#b7372b','#e2722b','#e6c44a','#7fa37a','#84aecb','#a596c8','#e3a2ae']);
+  const casePatterns=Object.freeze({none:'NONE',stripes:'STRIPES',blocks:'BLOCKS',band:'EDGE BAND'});
+  const defaultCustomCase=Object.freeze({base:'#2b3240',accent:'#e2722b',pattern:'stripes'});
+  function customCaseRecipe(value) {
+    const base=color(value?.base),accent=color(value?.accent),pattern=value?.pattern;
+    if(caseColors.includes(base) && caseColors.includes(accent) && typeof pattern==='string' &&
+        Object.hasOwn(casePatterns,pattern))return Object.freeze({base,accent,pattern});
+  }
+  const sameRecipe=(a,b)=>a?.base===b?.base && a?.accent===b?.accent && a?.pattern===b?.pattern;
   const selections=Object.freeze([
     choice('palette','Palette','classic',[...Object.entries(palettes).map(([key,palette])=>[key,palette.label]),['custom','CUSTOM']]),
     choice('mode','Mode','light',[['light','Light'],['dark','Dark'],['system','System']]),
@@ -201,13 +211,17 @@ window.allfoldAppearance=(()=>{
   function loadPresets(records){
     const presets=[],ids=new Set();
     for(const record of Array.isArray(records)?records:[]){
-      const {id,name,palette,mode,caseId,custom}=record??{};
+      const {id,name,palette,mode,caseId,custom,customCase}=record??{};
       if(typeof id!=='string' || !id.startsWith('user:') || ids.has(id) || typeof name!=='string' || !name.trim())continue;
       if(!validate(definition.palette,palette) || !validate(definition.mode,mode) || !validate(definition.caseId,caseId))continue;
       const preset={id,name,palette,mode,caseId};
       if(palette==='custom'){
         if(!modes.every(mode=>customKeys.every(key=>color(custom?.[mode]?.[key]))))continue;
         preset.custom=customSources(custom);
+      }
+      if(caseId==='custom'){
+        preset.customCase=customCaseRecipe(customCase);
+        if(!preset.customCase)continue;
       }
       presets.push(Object.freeze(preset));
       ids.add(id);
@@ -226,18 +240,20 @@ window.allfoldAppearance=(()=>{
     catch{storageError='无法读取已保存的外观偏好';}
     const values=Object.fromEntries(selections.map(parameter=>[parameter.name,
       validate(parameter,record?.[parameter.name])??parameter.defaultValue]));
-    return {...values,custom:customSources(record?.custom),userPresets:loadPresets(record?.userPresets)};
+    return {...values,custom:customSources(record?.custom),frost:record?.frost!==false,
+      customCase:customCaseRecipe(record?.customCase)??defaultCustomCase,userPresets:loadPresets(record?.userPresets)};
   }
   function persist(){
     try{localStorage.setItem(preferenceKey,JSON.stringify(preferences));storageError='';}
     catch{storageError='外观偏好已应用，本次更改未保存';}
     publish();
   }
-  function applyCombination({palette,caseId,mode,custom}){
+  function applyCombination({palette,caseId,mode,custom,customCase}){
     preferences.palette=palette;
     preferences.caseId=caseId;
     if(mode!==undefined)preferences.mode=mode;
     if(custom!==undefined)preferences.custom=custom;
+    if(customCase!==undefined)preferences.customCase=customCase;
     persist();
   }
   function resolve(){
@@ -253,6 +269,7 @@ window.allfoldAppearance=(()=>{
       Object.keys(base).some(name=>Object.hasOwn(overrides,prefix+name));
     const canvasSizes=Object.freeze(Object.fromEntries(Object.entries(sizes).map(([name,px])=>[name,px*selected.uiTextSize/100])));
     return Object.freeze({...selected,resolvedMode,colors,fonts,sizes:canvasSizes,hasActiveOverrides,
+      customCase:preferences.customCase,frost:preferences.frost,
       reducedMotion:selected.motion==='reduce' || Boolean(systemReduce?.matches)});
   }
   function publish(){
@@ -263,7 +280,9 @@ window.allfoldAppearance=(()=>{
     const sizeChanged=!previous || previous.abstractSize!==current.abstractSize;
     const motionChanged=!previous || previous.reducedMotion!==current.reducedMotion;
     const uiTextSizeChanged=previous?.uiTextSize!==current.uiTextSize;
-    const change={current,previous,colorsChanged,fontsChanged,sizeChanged,motionChanged,uiTextSizeChanged,caseChanged:previous?.caseId!==current.caseId,
+    const caseChanged=previous?.caseId!==current.caseId ||
+      (current.caseId==='custom' && !sameRecipe(previous.customCase,current.customCase));
+    const change={current,previous,colorsChanged,fontsChanged,sizeChanged,motionChanged,uiTextSizeChanged,caseChanged,
       arrayScaleChanged:previous?.arrayScale!==current.arrayScale,inspectionScaleChanged:previous?.inspectionScale!==current.inspectionScale};
     for(const callback of beforeSubscribers)callback(change);
     const root=window.document?.documentElement;
@@ -289,13 +308,14 @@ window.allfoldAppearance=(()=>{
   for(const media of [systemDark,systemReduce])media?.addEventListener('change',publish);
 
   return Object.freeze({
-    selections,colorParameters,validate,paletteColors,resolveMode,builtinPresets,
+    selections,colorParameters,validate,paletteColors,resolveMode,builtinPresets,caseColors,casePatterns,sameRecipe,
     get userPresets(){return preferences.userPresets;},
     savePreset(name){
       if(typeof name!=='string' || !name.trim())throw new TypeError('Enter a preset name');
-      const {palette,mode,caseId,custom}=preferences;
+      const {palette,mode,caseId,custom,customCase}=preferences;
       const preset={id:'user:'+crypto.randomUUID(),name:name.trim(),palette,mode,caseId};
       if(palette==='custom')preset.custom=custom;
+      if(caseId==='custom')preset.customCase=customCase;
       preferences.userPresets=Object.freeze([...preferences.userPresets,Object.freeze(preset)]);
       persist();
       return preset.id;
@@ -317,9 +337,17 @@ window.allfoldAppearance=(()=>{
     get storageError(){return storageError;},
     preference:name=>preferences[name],
     setPreference(name,value){
+      if(name==='frost' && typeof value==='boolean'){preferences.frost=value;persist();return;}
       const parameter=Object.hasOwn(definition,name)?definition[name]:undefined;
       if(!parameter || validate(parameter,value)===undefined)throw new TypeError('Invalid appearance preference');
       preferences[name]=value;
+      persist();
+    },
+    setCustomCase(recipe){
+      const customCase=customCaseRecipe(recipe);
+      if(!customCase)throw new TypeError('Invalid custom case recipe');
+      preferences.customCase=customCase;
+      preferences.caseId='custom';
       persist();
     },
     setCustomColor(mode,key,value){
