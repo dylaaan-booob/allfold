@@ -4,7 +4,7 @@ import {renderRunResult} from './run-results.js';
 import {readImportChoices,renderImportRows} from './research-scope-import.js';
 import {providerNames as providerDefaults} from './business-results.js';
 import {resetImpact} from './history-view.js';
-const keyMask='••••••••';
+const keyMask='••••••••',libraryPath='/api/ui/library';
 const root=document.getElementById('configuration-workspace');
 const markup=document.createElement('template');
 markup.innerHTML=`<header class="s-header">
@@ -104,11 +104,6 @@ markup.innerHTML=`<header class="s-header">
 <span class="s-setting-label">Developer Mode</span>
 </label>
 <p class="s-help">开启后从顶部 INSPECTOR 调节界面。开发模式下拖动 Sidebar 只修改开发覆盖，关闭后恢复普通偏好。Paper 工具仍在底栏。</p>
-<label class="s-setting-row s-check s-field-wide">
-<input id="s-disable-array" type="checkbox">
-<span class="s-setting-label">禁用 ARRAY 视图</span>
-</label>
-<p class="s-help">Workspace 使用 LIST；活动操作结束后再切换布局。此本地偏好立即生效。</p>
 <label class="s-setting-row s-check s-field-wide">
 <input id="s-disable-fullscreen" type="checkbox">
 <span class="s-setting-label">禁用全屏运行界面</span>
@@ -230,21 +225,21 @@ markup.innerHTML=`<header class="s-header">
 <button id="s-run-refresh" class="s-button">Refresh</button>
 </aside>
 </section>
-<section id="s-journals-page" class="s-panel workbench-layout" aria-labelledby="journals-open" hidden>
-<nav class="navigation-rail" aria-label="Journals navigation"><div id="s-journal-scope" class="rail-group" role="group" aria-label="Journal scope"><button class="rail-button" data-scope="subject" data-flyout="subject" title="SUBJECT" aria-label="SUBJECT"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h7l2 3h9v12H3z"/></svg></button><button class="rail-button" data-scope="access" data-flyout="access" title="ACCESS" aria-label="ACCESS"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10h16v11H4zM8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg></button><button class="rail-button" data-scope="custom" data-flyout="custom" title="LABEL" aria-label="LABEL"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 3 9 1 9 9-8 8-9-9z"/><circle cx="8" cy="8" r="1"/></svg></button></div><div id="s-journal-layout" class="rail-group" role="group" aria-label="Journal layout"><button class="rail-button" data-layout="list" title="LIST" aria-label="LIST"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v4H4zM4 15h16v4H4z"/></svg></button><button class="rail-button" data-layout="grid" title="GRID" aria-label="GRID"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"/></svg></button></div></nav><aside id="journal-flyout" class="navigation-flyout" aria-label="Journal directory" tabindex="-1" hidden><div class="flyout-heading"><span id="journal-directory-title">SUBJECT</span><button data-flyout-close aria-label="Close Directory">×</button></div>
+<section id="s-library-page" class="s-panel workbench-layout" aria-labelledby="library-open" hidden>
+<nav class="navigation-rail" aria-label="Library navigation"><div id="s-journal-scope" class="rail-group" role="group" aria-label="Journal scope"><button class="rail-button" data-scope="subject" data-flyout="subject" title="SUBJECT" aria-label="SUBJECT"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h7l2 3h9v12H3z"/></svg></button><button class="rail-button" data-scope="access" data-flyout="access" title="ACCESS" aria-label="ACCESS"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10h16v11H4zM8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg></button><button class="rail-button" data-scope="custom" data-flyout="custom" title="LABEL" aria-label="LABEL"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 3 9 1 9 9-8 8-9-9z"/><circle cx="8" cy="8" r="1"/></svg></button></div><div id="s-journal-layout" class="rail-group" role="group" aria-label="Journal layout"><button class="rail-button" data-layout="array" title="ARRAY" aria-label="ARRAY"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 15l6-9h10l-6 9zM4 15v3h10l6-9V6M14 15v3"/></svg></button><button class="rail-button" data-layout="grid" title="GRID" aria-label="GRID"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"/></svg></button></div></nav><aside id="journal-flyout" class="navigation-flyout" aria-label="Journal directory" tabindex="-1" hidden><div class="flyout-heading"><span id="journal-directory-title">SUBJECT</span><button data-flyout-close aria-label="Close Directory">×</button></div>
 <div id="s-entities" class="s-directory-list" data-flyout-list></div>
 <div class="s-directory-order"><button id="s-edit-entity" class="s-button" title="Edit Group" aria-label="Edit Group">Edit</button><button id="s-new-entity" class="s-button">+</button><button id="s-delete-entity" class="s-button" disabled>−</button><button id="s-entity-up" class="s-button">↑</button><button id="s-entity-down" class="s-button">↓</button></div>
+<div id="s-entity-detail" hidden></div>
 </aside>
 <div class="s-browser workspace-content" tabindex="-1"><div class="s-browser-head s-journals-head"><h2 id="s-journals-title" data-journal-title>All Journals</h2>
 <div class="s-journal-add"><button id="s-add-journal" class="s-button">+ JOURNAL</button></div></div>
-<div id="s-journals" class="s-journal-list"></div></div>
-<aside id="journal-sidebar" class="functional-sidebar" aria-label="Journal and directory details" hidden>
+<p id="s-library-feedback" class="s-help" role="status" hidden></p>
+<div id="library-center"><div id="s-journals" class="s-journal-grid" hidden></div></div></div>
+<aside id="journal-sidebar" class="functional-sidebar" aria-label="Journal Details" hidden>
 <div class="sidebar-resize" role="separator" tabindex="0" aria-label="Resize Details" aria-orientation="vertical"></div>
 <div class="sidebar-heading"><span>DETAILS</span><button data-sidebar-close aria-label="Close Details">×</button></div><div class="sidebar-scroll" data-functional-view="details">
-<div id="s-entity-detail"><div id="s-entity-description"></div>
-</div>
 <div id="s-journal-detail" hidden></div><div id="s-journal-actions" hidden></div>
-</div></aside><nav class="tool-rail" aria-label="Journals tools"><button class="rail-button" data-sidebar-view="details" aria-controls="journal-sidebar" title="DETAILS" aria-label="Details"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3h16v18H4zM8 7h8M8 12h8M8 17h4"/></svg></button></nav></section>
+</div></aside><nav class="tool-rail" aria-label="Library tools"><button class="rail-button" data-sidebar-view="details" aria-controls="journal-sidebar" title="DETAILS" aria-label="Details"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3h16v18H4zM8 7h8M8 12h8M8 17h4"/></svg></button></nav></section>
     <section id="s-file-preview" class="s-file-preview" hidden aria-label="Full file preview">
 <div class="s-preview-head">
 <div>
@@ -274,7 +269,7 @@ markup.innerHTML=`<header class="s-header">
 </div>
 </dialog>`;
 const $=id=>document.getElementById(id);
-for(const [panel,page]of [['s-journals-page','journals-view'],['s-run','run-page'],['s-settings','settings-view']]){
+for(const [panel,page]of [['s-library-page','library-view'],['s-run','run-page'],['s-settings','settings-view']]){
   $(page).append(markup.content.querySelector('#'+panel));
 }
 root.querySelector('.s-content').append(markup.content.querySelector('#s-file-preview'));
@@ -337,7 +332,7 @@ const applicationGroup=settingsPage.querySelector('.s-settings-main fieldset');a
 const workspaceApply=document.createElement('button');workspaceApply.id='s-workspace-apply';workspaceApply.className='s-button';workspaceApply.textContent='Review Workspace change';applicationGroup.append(workspaceApply);
 const pageLimitsGroup=concurrencyGroup(pageLimitFields,'Browser pages');pageLimitsGroup.dataset.settingsSection='application';settingsPage.querySelector('.s-settings-main').append(pageLimitsGroup);
 const developerGroup=document.createElement('fieldset');developerGroup.className='s-setting-group';developerGroup.dataset.settingsSection='developer';developerGroup.innerHTML='<legend>Developer</legend>';
-for(const [id,group] of [['s-disable-array',applicationGroup],['s-disable-fullscreen',applicationGroup],['s-developer-mode',developerGroup]]){const label=$(id).closest('label'),help=label.nextElementSibling;group.append(label);if(help?.matches('.s-help'))group.append(help);}
+for(const [id,group] of [['s-disable-fullscreen',applicationGroup],['s-developer-mode',developerGroup]]){const label=$(id).closest('label'),help=label.nextElementSibling;group.append(label);if(help?.matches('.s-help'))group.append(help);}
 const dataGroup=document.createElement('section');dataGroup.dataset.settingsSection='data';dataGroup.innerHTML='<h2>Data</h2>';
 const files=$('s-files').closest('.s-files');dataGroup.append(files,$('s-reset-section') || settingsPage.querySelector('.s-reset'));
 settingsPage.querySelector('.s-settings-main').append(dataGroup,developerGroup);
@@ -362,8 +357,8 @@ const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;
 const copy=value=>structuredClone(value);
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 const reduced=()=>window.allfoldAppearance.current.reducedMotion;
-const views=['journals-page','run','settings'];
-const navigation={'journals-page':'journals',run:'run',settings:'settings'};
+const views=['library-page','run','settings'];
+const navigation={'library-page':'library',run:'run',settings:'settings'};
 const transitions=new Map(views.map(view=>[view,new SurfaceTransition($('s-'+view),$('s-'+view),180,180)]));
 let saved=null,draft=null,view='settings',preview=null,revision=0,loading=true,operationPending=false;
 let serverState=null,reconcileRequired=false,autosave=null;
@@ -374,21 +369,23 @@ const casAPI=typeof window.allfoldDesktop?.casStatus==='function'?window.allfold
 let casSaved={configured:false,username:'',revision:null},casDraft={username:'',password:''},casError='',casReadVersion=0,casHasBaseline=false;
 const casEditVersions={username:0,password:0};
 let selectedProvider='overview',queryPreview=null,runState=null,expressionTimer,expressionVersion=0;
-let journalLayout='list';
+let libraryLayout='array',gridScroll=0;
 let journalTitleScroll=null;
-const ui={scope:'subject',directory:{subject:'all',access:'all',custom:'all'},journal:null,detail:'entity',search:''};
+const ui={scope:'subject',directory:{subject:'all',access:'all',custom:'all'},journal:null};
 let assignmentUndo=null;
 const covers=new Map();
+let libraryState=null,journalMetadata={};
 const identifiers=j=>[j.issn,j.eissn].filter(Boolean);
 let coverJob={phase:'Idle',journal_key:null,busy:false,supported:false};
 const coverReads=new Map();
 const coverChanges=new Set();
 const dialog=$('s-dialog');let dialogFocus=null,dialogVersion=0;
-let directoryScope='subject';
-const journalLayoutHost=window.allfoldLayout.create({root:$('s-journals-page'),workspace:'journals',
-  minContentWidth:window.allfoldLayoutModel.minOperationalSize.journals,
+let directoryScope='subject',entityEditor=null;
+const libraryLayoutHost=window.allfoldLayout.create({root:$('s-library-page'),workspace:'library',
+  minContentWidth:window.allfoldLayoutModel.minOperationalSize.library,
   preview(scope){directoryScope=scope;if(draft)renderDirectory();},
 });
+libraryArray.mount($('library-center'),selectJournal);
 const runLayoutHost=window.allfoldLayout.create({root:runPanel,workspace:'run',minContentWidth:360});
 const settingsLayoutHost=window.allfoldLayout.create({root:settingsPage,workspace:'settings',minContentWidth:360});
 let cropEditor=null;
@@ -398,11 +395,11 @@ const casPasswordAction=()=>casDraft.password===keyMask?'keep':casDraft.password
 const casDirty=()=>Boolean(casAPI && (casDraft.username.trim()!==casSaved.username || casPasswordAction()!=='keep'));
 const dirty=()=>configurationDirty() || casDirty() || institutionInputInvalid || autosaveStatus.dirty;
 
-const list=()=>draft.list;
-const sources=()=>list().journals;
+const library=()=>draft.library;
+const sources=()=>library().journals;
 const sourceName=()=>'Journals';
-const journal=id=>list().journals.find(j=>j.id===id);
-const group=id=>list().groups.find(g=>g.id===id);
+const journal=id=>library().journals.find(j=>j.id===id);
+const group=id=>library().groups.find(g=>g.id===id);
 const groupName=id=>group(id)?.name || 'Ungrouped';
 function message(text,tone='normal') {$('s-message').textContent=text;$('s-message').dataset.tone=tone;$('s-message').hidden=!text;}
 function updateDirty() {
@@ -418,7 +415,7 @@ function updateDirty() {
   $('settings-open').setAttribute('aria-label',unsaved?'Settings · Pending changes':'Settings');
   $('s-workspace-apply').disabled=loading || maintenance || operationPending || draft?.monitor.workspace===saved?.monitor.workspace;
   for(const button of document.querySelectorAll('#s-cas-save,[data-secret-provider]'))button.disabled=maintenance || operationPending;
-  $('s-undo').hidden=window.workspaceNavigation.current()!=='journals';
+  $('s-undo').hidden=window.workspaceNavigation.current()!=='library';
   $('s-undo').disabled=loading || operationPending || reconcileRequired || Boolean(preview) || !assignmentUndo;
   $('s-reset-path').textContent=$('s-reset-scope').value==='logs'?'当前配置的 Logs':serverState?.saved_workspace || 'Unavailable';
   const logging=serverState?.logging;
@@ -429,6 +426,7 @@ document.addEventListener('focusout',event=>{if(event.target.matches('#s-provide
 function changed({immediate=false}={}) {revision++;if(autosave && !loading)autosave.edit(ordinaryValues(),{immediate});updateDirty();renderRun();}
 function setOperationPending(value) {
   operationPending=value;root.dataset.busy=String(value);
+  $('s-library-page').inert=value || loading;
   root.querySelector('.s-content').inert=value || loading;$('login-access-settings').inert=value || loading;updateDirty();
   if(!value){resumeSettingsObservation();if(credentialsRefreshDeferred)queueMicrotask(refreshCredentialAvailability);}
 }
@@ -508,7 +506,7 @@ window.addEventListener('resize',closeMenu);
 const scrollPositions=new Map();
 function pageScrollers() {
   const panel=$('s-'+view);
-  return [panel,...panel.querySelectorAll('.s-directory-list,.s-journal-list,.s-journal-grid,.s-context,.sidebar-scroll,.s-settings-main,.s-system-sidebar,.s-run-body')];
+  return [panel,...panel.querySelectorAll('.s-directory-list,.s-journal-grid,.s-context,.sidebar-scroll,.s-settings-main,.s-system-sidebar,.s-run-body')];
 }
 function rememberScroll() {
   // A hidden previous root reports zero scroll after top-level presentation changes.
@@ -533,18 +531,19 @@ function openSettings(next='settings',instant=false) {
   if(samePage){switchView(next,instant);restoreScroll();window.workspaceNavigation.refresh();}
   return true;
 }
-for(const page of ['journals','run','settings'])window.workspaceNavigation.register(page,{
+for(const page of ['library','run','settings'])window.workspaceNavigation.register(page,{
   canEnter:configurationAvailable,canLeave:configurationAvailable,
-  leave:()=>{rememberScroll();journalLayoutHost.closeFlyout({restoreFocus:false});runLayoutHost.closeFlyout({restoreFocus:false});stopJournalTitleScroll();closeLabelPicker();transitions.get(view).dispose();closeMenu();},
+  leave:()=>{rememberScroll();libraryLayoutHost.closeFlyout({restoreFocus:false});runLayoutHost.closeFlyout({restoreFocus:false});stopJournalTitleScroll();closeLabelPicker();transitions.get(view).dispose();closeMenu();},
   enter:({instant})=>{
-    const next=page==='journals'?'journals-page':page;
+    const next=page==='library'?'library-page':page;
+    if(page==='library')$('s-library-page').querySelector('.s-journal-add')?.append(files);else dataGroup.prepend(files);
     if(next===view)transitions.get(view).show(instant || reduced());else switchView(next,instant);
     updateDirty();restoreScroll();syncLayouts();
   },
 });
 function syncLayouts(){
-  journalLayoutHost.sync();runLayoutHost.sync();settingsLayoutHost.sync();
-  for(const button of root.querySelectorAll('[data-layout]'))button.setAttribute('aria-pressed',String(button.dataset.layout===journalLayout));
+  libraryLayoutHost.sync();runLayoutHost.sync();settingsLayoutHost.sync();
+  for(const button of $('s-journal-layout').querySelectorAll('[data-layout]'))button.setAttribute('aria-pressed',String(button.dataset.layout===libraryLayout));
   for(const button of root.querySelectorAll('[data-scope]'))button.setAttribute('aria-pressed',String(button.dataset.scope===ui.scope));
 }
 // Reveal overflowing Journal titles once while hovered.
@@ -579,16 +578,16 @@ window.allfoldAppearance.subscribe(({motionChanged,fontsChanged,uiTextSizeChange
   if((motionChanged && reduced()) || fontsChanged || uiTextSizeChanged)stopJournalTitleScroll();
 });
 function closeLabelPicker() {const picker=$('s-journal-labels');if(picker)picker.open=false;}
-function setJournalLayout(layout) {
-  if(!['list','grid'].includes(layout) || layout===journalLayout)return;
-  journalLayout=layout;renderJournals();syncLayouts();
+function setLibraryLayout(layout) {
+  if(!['array','grid'].includes(layout) || layout===libraryLayout)return;
+  libraryLayout=layout;if(draft)renderLibraryViews();syncLayouts();
 }
-function setJournalScope(scope) {
+function setLibraryScope(scope) {
   if(!['subject','access','custom'].includes(scope) || scope===ui.scope)return;
-  ui.scope=scope;directoryScope=scope;reconcileSelections(true);renderJournalsPage();
+  ui.scope=scope;directoryScope=scope;entityEditor=null;renderLibrary();
 }
-for(const button of root.querySelectorAll('[data-layout]'))button.addEventListener('click',()=>setJournalLayout(button.dataset.layout));
-for(const button of root.querySelectorAll('[data-scope]'))button.addEventListener('click',()=>setJournalScope(button.dataset.scope));
+for(const button of $('s-journal-layout').querySelectorAll('[data-layout]'))button.addEventListener('click',()=>setLibraryLayout(button.dataset.layout));
+for(const button of root.querySelectorAll('[data-scope]'))button.addEventListener('click',()=>setLibraryScope(button.dataset.scope));
 syncLayouts();
 for(const surface of [root,shell])surface.addEventListener('keydown',event=>{
   if(event.key==='Escape' && !dialog.open){if($('s-journal-labels')?.open){event.preventDefault();closeLabelPicker();$('s-journal-labels').querySelector('summary').focus({preventScroll:true});}else if(preview)closePreview();else if($('s-file-menu').matches(':popover-open')){closeMenu();$('s-files').focus({preventScroll:true});}}
@@ -626,17 +625,18 @@ $('s-files').addEventListener('click',()=>{
 });
 document.addEventListener('pointerdown',event=>{if(!event.target.closest('.s-files'))closeMenu();if(!event.target.closest('.s-label-field'))closeLabelPicker();});
 
-workspaceSearch.register('journals',{
+workspaceSearch.register('library',{
   label:'Journal',
-  items:()=>saved?.list.journals.map(j=>({
-    id:j.id,name:j.name,detail:identifiers(j).join(' / '),keywords:(j.aliases || []).join(' '),
+  items:()=>draft?.library.journals.map(j=>({
+    id:j.id,name:j.name,detail:identifiers(j).join(' / '),keywords:(journalMetadata[j.id]?.sources || []).map(source=>source.title).join(' '),
   })) || [],
   select:item=>{
-    if(!journal(item.id) || !openSettings('journals-page',true))return false;
+    if(!draft || !journal(item.id) || !openSettings('library-page',true))return false;
     if(!entityMembers().some(j=>j.id===item.id))ui.directory[ui.scope]='all';
     selectJournal(item.id);
     const row=[...$('s-journals').querySelectorAll('[data-journal]')].find(row=>row.dataset.journal===item.id);
-    row?.focus({preventScroll:true});row?.scrollIntoView({block:'nearest'});
+    const target=libraryLayout==='grid'?row:$('array');
+    target?.focus({preventScroll:true});if(libraryLayout==='grid')target?.scrollIntoView({block:'nearest'});
     return true;
   },
 });
@@ -867,9 +867,9 @@ function entityName(value,labels=false) {
 function labelName(value) {return entityName(value,true);}
 const labelKey=name=>'label:'+name;
 function scopeInfo(scope=ui.scope) {
-  return scope==='subject'?{items:list().groups,entity:'Group',empty:'Ungrouped',kind:'group'}:
-    scope==='access'?{items:list().services,entity:'Service',empty:'Unassigned',kind:'service'}:
-      {items:list().labels,entity:'Label',empty:'Unlabeled',kind:'label'};
+  return scope==='subject'?{items:library().groups,entity:'Group',empty:'Ungrouped',kind:'group'}:
+    scope==='access'?{items:library().services,entity:'Service',empty:'Unassigned',kind:'service'}:
+      {items:library().labels,entity:'Label',empty:'Unlabeled',kind:'label'};
 }
 function entityMembers(id=ui.directory[ui.scope],scope=ui.scope) {
   return sources().filter(j=>{
@@ -897,10 +897,7 @@ function renderDirectory() {
     $(button).setAttribute('aria-label',`${action} ${info.entity}`);$(button).title=`${action} ${info.entity}`;
   }
   $('journal-directory-title').textContent={subject:'SUBJECT',access:'ACCESS',custom:'LABEL'}[directoryScope];
-}
-function visibleJournals() {
-  const query=ui.search.trim().toLowerCase();
-  return entityMembers().filter(j=>`${j.name} ${identifiers(j).join(' ')} ${(j.aliases || []).join(' ')}`.toLowerCase().includes(query));
+  renderEntityEditor();
 }
 function coverOf(j) {return covers.get(j.id) || {image:null,phase:'Generated'};}
 function coverStyle(cover) {
@@ -910,19 +907,29 @@ function coverStyle(cover) {
 function coverCard(j,cover) {
   return cover.image?`<img src="${esc(cover.image)}" alt="${esc(j.name)} cover" loading="lazy" style="${coverStyle(cover)}">`:'<span class="s-eyebrow">GENERATED COVER</span>';
 }
-function renderJournals() {
+function renderLibraryViews() {
   stopJournalTitleScroll();
-  const container=$('s-journals'),scroll=container.scrollTop,items=visibleJournals(),focused=document.activeElement?.dataset.journal;
-  container.className=journalLayout==='grid'?'s-journal-grid':'s-journal-list';
+  const container=$('s-journals'),items=entityMembers(),focused=document.activeElement?.dataset.journal;
+  const emptyMessage=sources().length?'没有符合筛选的期刊。':'关注列表为空，请添加期刊。';
+  if(!items.some(j=>j.id===ui.journal))ui.journal=items[0]?.id ?? null;
+  libraryArray.update({
+    journals:items.map(j=>({key:j.id,name:j.name,issn:j.issn,eissn:j.eissn,groupId:j.groupId,cover:covers.get(j.id)})),
+    groups:library().groups,selectedKey:ui.journal,emptyMessage,
+  });
+  const scroll=container.scrollTop;
   container.innerHTML=items.length?items.map(j=>{
-    const attrs=`data-journal="${esc(j.id)}" data-current="${ui.journal===j.id && ui.detail==='journal'}" draggable="true" tabindex="0" role="group" aria-label="${esc(j.name)} · Enter for details"`;
-    if(journalLayout==='list')return `<article class="s-journal-row" ${attrs}><div><strong data-journal-title title="${esc(j.name)}">${esc(j.name)}</strong><small>${esc(identifiers(j).join(' / '))} · ${esc(groupName(j.groupId))}</small></div></article>`;
-    const cover=coverOf(j);
-    return `<article class="s-journal-card" ${attrs}><div class="s-card-art">${coverCard(j,cover)}</div><h3 data-journal-title title="${esc(j.name)}">${esc(j.name)}</h3><p class="s-card-meta">${esc(identifiers(j).join(' / '))}<br>${esc(groupName(j.groupId))}</p>${j.labels.length?`<p class="s-card-labels">${j.labels.map(esc).join(' · ')}</p>`:''}</article>`;
-  }).join(''):`<p class="s-empty">${sources().length?'没有符合筛选的来源。':'关注列表为空，请添加来源。'}</p>`;
-  container.scrollTop=scroll;
-  container.querySelectorAll('[data-journal-title]').forEach(bindJournalTitleScroll);
-  if(focused)container.querySelector(`[data-journal="${CSS.escape(focused)}"]`)?.focus({preventScroll:true});
+    const attrs=`data-journal="${esc(j.id)}" data-current="${ui.journal===j.id}" draggable="true" tabindex="0" role="group" aria-label="${esc(j.name)} · Enter for details"`;
+    return `<article class="s-journal-card" ${attrs}><div class="s-card-art">${coverCard(j,coverOf(j))}</div><h3 data-journal-title title="${esc(j.name)}">${esc(j.name)}</h3><p class="s-card-meta">${esc(identifiers(j).join(' / '))}<br>${esc(groupName(j.groupId))}</p>${j.labels.length?`<p class="s-card-labels">${j.labels.map(esc).join(' · ')}</p>`:''}</article>`;
+  }).join(''):`<p class="s-empty">${emptyMessage}</p>`;
+  const grid=libraryLayout==='grid';
+  if(!container.hidden)gridScroll=scroll;
+  container.hidden=!grid;
+  if(grid) {
+    container.scrollTop=gridScroll;
+    container.querySelectorAll('[data-journal-title]').forEach(bindJournalTitleScroll);
+    if(focused)container.querySelector(`[data-journal="${CSS.escape(focused)}"]`)?.focus({preventScroll:true});
+  }
+  libraryArray.show(!grid);
 }
 function assignmentOf(j) {return {groupId:j.groupId,serviceId:j.serviceId,labels:[...j.labels]};}
 function clearAssignmentUndo() {assignmentUndo=null;}
@@ -930,47 +937,65 @@ function changeJournalAssignment(j,patch) {
   const before=assignmentOf(j),after={...before,...patch};
   if(same(before,after))return;
   Object.assign(j,copy(after));assignmentUndo={id:j.id,before,after};
-  changed({immediate:true});renderJournalsPage();
+  changed({immediate:true});renderLibrary();
 }
 function undoJournalAssignment() {
   if(loading || operationPending || preview || reconcileRequired || !assignmentUndo)return;
   const {id,before,after}=assignmentUndo,j=journal(id);
   if(!j || !same(assignmentOf(j),after)){clearAssignmentUndo();updateDirty();return;}
-  Object.assign(j,copy(before));clearAssignmentUndo();changed({immediate:true});renderJournalsPage();
+  Object.assign(j,copy(before));clearAssignmentUndo();changed({immediate:true});renderLibrary();
 }
 $('s-undo').addEventListener('click',undoJournalAssignment);
-function journalIdentity(j) {
-  return `<dl><div><dt>ISSN</dt><dd>${esc(j.issn || '—')}</dd></div><div><dt>eISSN</dt><dd>${esc(j.eissn || '—')}</dd></div></dl>`;
+function renderPublicationInfo(j) {
+  const metadata=j && journalMetadata[j.id];
+  const entries=(metadata?.sources || []).map(source=>[source.source,source.status,source.title===j.name?'':source.title].filter(Boolean).join(' · '));
+  const node=$('s-journal-publication');
+  node.hidden=!metadata?.publisher && !entries.length;
+  node.innerHTML=(metadata?.publisher?`<div><dt>Publisher</dt><dd>${esc(metadata.publisher)}</dd></div>`:'')+
+    (entries.length?`<div><dt>Registry sources</dt><dd>${memberList(entries)}</dd></div>`:'');
 }
-function renderEntityDetail() {
-  const info=scopeInfo(),entity=selectedEntity(),description=$('s-entity-description'),rows=entityMembers();
-  $('s-entity-detail').hidden=ui.detail!=='entity';
-  if(!entity){description.innerHTML=`<h2>${esc(ui.directory[ui.scope]==='all'?'All '+sourceName():info.empty)}</h2><p class="s-help">${rows.length} ${sourceName()}</p>`;return;}
-  description.innerHTML=`<label>${info.entity} name<input id="s-entity-name" value="${esc(entity.name)}" autocomplete="off"></label>${ui.scope==='access'?`<label>Access Method<select data-service-field="method"><option value="carsi">CARSI</option><option value="manual">Manual Login</option></select></label><label>Service URL<input data-service-field="url" value="${esc(entity.url)}" type="url" placeholder="Optional public HTTP(S) URL"></label>`:''}<p class="s-help">${rows.length} ${sourceName()}</p>`;
-  $('s-entity-name').addEventListener('change',event=>renameEntity(entity,event.target.value));
-  if(ui.scope==='access'){
-    const method=description.querySelector('[data-service-field=method]'),url=description.querySelector('[data-service-field=url]');
+function renderEntityEditor() {
+  const scope=directoryScope,entity=selectedEntity(scope),editor=$('s-entity-detail');
+  const current=entity && entityEditor?.scope===scope && entityEditor.id===entity.id;
+  editor.hidden=!current;
+  if(!current){editor.replaceChildren();return;}
+  // Keep inputs intact while observing unrelated changes.
+  if(editor.dataset.entityScope===scope && editor.dataset.entityId===entity.id && editor.contains(document.activeElement))return;
+  editor.dataset.entityScope=scope;
+  editor.dataset.entityId=entity.id;
+  editor.innerHTML=`<label>${scopeInfo(scope).entity} name<input id="s-entity-name" value="${esc(entity.name)}" autocomplete="off"></label>${scope==='access'?`<label>Access Method<select data-service-field="method"><option value="carsi">CARSI</option><option value="manual">Manual Login</option></select></label><label>Service URL<input data-service-field="url" value="${esc(entity.url)}" type="url" placeholder="Optional public HTTP(S) URL"></label>`:''}`;
+  const target=()=>scopeInfo(scope).items.find(item=>item.id===entity.id);
+  $('s-entity-name').addEventListener('change',event=>{
+    const row=target();if(row)renameEntity(row,event.target.value);
+  });
+  if(scope==='access'){
+    const method=editor.querySelector('[data-service-field=method]'),url=editor.querySelector('[data-service-field=url]');
     method.value=entity.method;
     url.readOnly=entity.method==='carsi';
     method.addEventListener('change',()=>{
-      if(entity.method===method.value)return;
-      entity.method=method.value;url.readOnly=entity.method==='carsi';changed({immediate:true});
+      const row=target();if(!row || row.method===method.value)return;
+      row.method=method.value;url.readOnly=row.method==='carsi';changed({immediate:true});
     });
     url.addEventListener('input',()=>{
-      if(url.readOnly || entity.url===url.value)return;
-      entity.url=url.value;changed();
+      const row=target();if(!row || url.readOnly || row.url===url.value)return;
+      row.url=url.value;changed();
     });
   }
 }
 function renderJournalDetail() {
   const j=journal(ui.journal),detail=$('s-journal-detail'),actions=$('s-journal-actions');
-  detail.hidden=actions.hidden=ui.detail!=='journal' || !j;
-  if(!j){detail.innerHTML='';actions.innerHTML='';return;}
-  const isSaved=saved.list.journals.some(row=>row.id===j.id);
+  detail.hidden=actions.hidden=!j;
+  const tool=$('s-library-page').querySelector('[data-sidebar-view="details"]');
+  if(!j)libraryLayoutHost.closeSidebar();
+  tool.disabled=!j;
+  if(!j){detail.innerHTML='';actions.innerHTML='';delete detail.dataset.journalKey;return;}
+  detail.dataset.journalKey=j.id;
+  const isSaved=saved.library.journals.some(row=>row.id===j.id);
+  const focused=detail.contains(document.activeElement)?document.activeElement.id:null;
   const previous=$('s-journal-labels'),open=previous?.dataset.journalId===j.id && previous.open;
   const labelScroll=previous?.querySelector('.s-label-options')?.scrollTop || 0;
   const labelSummary=j.labels.join('; ') || 'Unlabeled';
-  detail.innerHTML=`<h2>${esc(j.name)}</h2><section class="s-journal-cover" aria-label="Cover"></section>`+journalIdentity(j)+`<label>Group<select id="s-journal-group"><option value="">Ungrouped</option>${list().groups.map(g=>`<option value="${esc(g.id)}">${esc(g.name)}</option>`).join('')}</select></label><label>Service<select id="s-journal-service"><option value="">Unassigned</option>${list().services.map(s=>`<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('')}</select></label><div class="s-label-field"><span id="s-label-caption">Label</span><details id="s-journal-labels" class="s-label-select" data-journal-id="${esc(j.id)}" ${open?'open':''}><summary aria-labelledby="s-label-caption s-label-summary"><span id="s-label-summary" title="${esc(labelSummary)}">${esc(labelSummary)}</span></summary><div class="s-label-options" role="group" aria-label="Label assignments">${list().labels.map(label=>`<label class="s-check"><input type="checkbox" data-journal-label="${esc(label.name)}" ${j.labels.includes(label.name)?'checked':''}>${esc(label.name)}</label>`).join('')}${list().labels.length?'':'<p class="s-help">在 LABEL 目录中添加标签。</p>'}</div></details></div>`;
+  detail.innerHTML=`<h2>${esc(j.name)}</h2><section class="s-journal-cover" aria-label="Cover"></section>`+`<dl><div><dt>ISSN</dt><dd>${esc(j.issn || '—')}</dd></div><div><dt>eISSN</dt><dd>${esc(j.eissn || '—')}</dd></div></dl><dl id="s-journal-publication"></dl>`+`<label>Group<select id="s-journal-group"><option value="">Ungrouped</option>${library().groups.map(g=>`<option value="${esc(g.id)}">${esc(g.name)}</option>`).join('')}</select></label><label>Service<select id="s-journal-service"><option value="">Unassigned</option>${library().services.map(s=>`<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('')}</select></label><div class="s-label-field"><span id="s-label-caption">Label</span><details id="s-journal-labels" class="s-label-select" data-journal-id="${esc(j.id)}" ${open?'open':''}><summary aria-labelledby="s-label-caption s-label-summary"><span id="s-label-summary" title="${esc(labelSummary)}">${esc(labelSummary)}</span></summary><div class="s-label-options" role="group" aria-label="Label assignments">${library().labels.map(label=>`<label class="s-check"><input type="checkbox" data-journal-label="${esc(label.name)}" ${j.labels.includes(label.name)?'checked':''}>${esc(label.name)}</label>`).join('')}${library().labels.length?'':'<p class="s-help">在 LABEL 目录中添加标签。</p>'}</div></details></div>`;
   $('s-journal-group').value=j.groupId || '';$('s-journal-service').value=j.serviceId || '';
   $('s-journal-labels').querySelector('.s-label-options').scrollTop=labelScroll;
   $('s-journal-group').addEventListener('change',event=>changeJournalAssignment(j,{groupId:event.target.value || null}));
@@ -981,19 +1006,20 @@ function renderJournalDetail() {
   }));
   actions.innerHTML=`<div class="s-context-divider s-remove-operation"><button class="s-button" data-remove-journal="${esc(j.id)}">Remove Journal</button></div>`;
   const resourceButton=document.createElement('button');resourceButton.className='s-button';resourceButton.textContent='Discover / choose Service';resourceButton.disabled=!isSaved;resourceButton.addEventListener('click',()=>void journalResources(j).catch(error=>message(error.message,'error')));detail.append(resourceButton);
-  renderCoverControls();
+  renderPublicationInfo(j);renderCoverControls();
+  if(focused)$(focused)?.focus({preventScroll:true});
 }
 function renderCoverControls() {
   const section=$('s-journal-detail').querySelector('.s-journal-cover'),j=draft && journal(ui.journal);
   if(!section || !j)return;
-  const cover=coverOf(j),isSaved=saved.list.journals.some(row=>row.id===j.id),busy=coverJob.busy;
+  const cover=coverOf(j),isSaved=saved.library.journals.some(row=>row.id===j.id),busy=coverJob.busy;
   const current=coverJob.journal_key===j.id,focused=section.contains(document.activeElement)?document.activeElement.dataset.cover:null;
   section.innerHTML=`<div class="s-context-title">COVER</div>${cover.image?`<img class="s-cover" src="${esc(cover.image)}" alt="${esc(j.name)} cover">`:''}<div class="s-cover-status" role="status">${esc(cover.phase)}${current && coverJob.message?' · '+esc(coverJob.message):''}${isSaved?'':' · Save Journal before Cover operations'}</div><div class="s-cover-controls"><button data-cover="search" class="s-button" ${!isSaved || busy || !coverJob.supported || coverJob.admission_open===false?'disabled':''}>Search</button><button data-cover="upload" class="s-button" ${!isSaved || busy?'disabled':''}>Upload</button><button data-cover="crop" class="s-button" ${!isSaved || busy || !cover.image?'disabled':''}>Crop</button>${coverJob.phase==='Running' && current?`<button data-cover="cancel" class="s-button" ${coverJob.cancel_requested?'disabled':''}>Cancel</button>`:''}</div>`;
   section.querySelector('[data-cover=search]').addEventListener('click',()=>startCovers(j.id));
   section.querySelector('[data-cover=upload]').addEventListener('click',()=>uploadCover(j));
   section.querySelector('[data-cover=crop]').addEventListener('click',()=>cropCover(j));
   const requestId=coverJob.request_id;
-  section.querySelector('[data-cover=cancel]')?.addEventListener('click',()=>void coverAction('/settings/covers/search/cancel',{request_id:requestId}));
+  section.querySelector('[data-cover=cancel]')?.addEventListener('click',()=>void coverAction(libraryPath+'/covers/search/cancel',{request_id:requestId}));
   if(focused)section.querySelector(`[data-cover="${focused}"]:enabled`)?.focus({preventScroll:true});
 }
 function carsiOptions(resources) {
@@ -1001,11 +1027,17 @@ function carsiOptions(resources) {
     `<option value="${esc(r.production)}">${esc(r.production)}${r.unavailable_reason?' (Unavailable)':''}</option>`).join('');
 }
 async function journalResources(j) {
+  const context=window.businessState.currentContext(),version=dialogVersion;
+  const stillSelected=()=>window.workspaceNavigation.current()==='library' && ui.journal===j.id && !$('journal-sidebar').hidden &&
+    saved.library.journals.some(row=>row.id===j.id) && context===window.businessState.currentContext() && version===dialogVersion;
   if(!await window.allfoldAutosave?.flush()){message('配置尚未保存，草稿保留；请重试或处理冲突。','error');return;}
-  const base='/api/ui/settings/journals/'+encodeURIComponent(j.id);
-  const {resources}=await formRequest('/api/ui/settings/catalog',{}, {draft:false});
-  const current=list().services.find(s=>s.id===j.serviceId);
+  if(!stillSelected())return;
+  const base=libraryPath+'/journals/'+encodeURIComponent(j.id);
+  const catalog=await formRequest(libraryPath+'/catalog',{}, {draft:false});
+  if(catalog.staleState || !stillSelected())return;
+  const {resources}=catalog,current=library().services.find(s=>s.id===journal(j.id).serviceId);
   const choice=async(method)=>{
+    if(context!==window.businessState.currentContext() || !journal(j.id)){message('期刊状态已更新，请重新打开 Service。','error');return false;}
     const extra={selection_method:method};
     if(method==='carsi'){
       extra.selection_name=$('s-resource-catalog').value;
@@ -1024,7 +1056,7 @@ async function journalResources(j) {
       status.textContent='正在查询 GOKB…';evidence.hidden=true;
       try {
         const result=await formRequest(base+'/resolve',{}, {draft:false});
-        if(!dialog.open || !select.isConnected)return false;
+        if(result.staleState || context!==window.businessState.currentContext() || !dialog.open || !select.isConnected)return false;
         const candidate=result.unique_candidate?.resource.production;
         const preselected=select.value===original && candidate && resources.some(r=>r.production===candidate);
         if(preselected)select.value=candidate;
@@ -1048,67 +1080,73 @@ async function journalResources(j) {
   ]);
   if(current?.method==='carsi' && resources.some(r=>r.production===current.name))$('s-resource-catalog').value=current.name;
 }
-function renderJournalsPage() {
+function renderLibrary() {
+  reconcileSelections();
   renderDirectory();
   stopJournalTitleScroll();
   const info=scopeInfo(),id=ui.directory[ui.scope];
   $('s-journals-title').textContent=$('s-journals-title').title=id==='all'?'All '+sourceName():id==='none'?info.empty:selectedEntity()?.name || 'All '+sourceName();
-  renderJournals();renderEntityDetail();renderJournalDetail();syncLayouts();workspaceSearch.refresh();
+  renderLibraryViews();renderJournalDetail();syncLayouts();workspaceSearch.refresh();
 }
 function assignLabel(j,name,assigned) {
-  if(!list().labels.some(label=>label.name===name))return;
+  if(!library().labels.some(label=>label.name===name))return;
   const labels=assigned?[...new Set([...j.labels,name])]:j.labels.filter(label=>label!==name);
   changeJournalAssignment(j,{labels});
 }
 function renameEntity(entity,value) {
   const info=scopeInfo();let name;
-  try{name=entityName(value,ui.scope==='custom');}catch(error){message(error.message,'error');renderEntityDetail();return;}
+  try{name=entityName(value,ui.scope==='custom');}catch(error){message(error.message,'error');renderEntityEditor();return;}
   if(name===entity.name)return;
   const target=info.items.find(row=>row.id!==entity.id && (ui.scope==='custom'?row.name===name:row.name.toLowerCase()===name.toLowerCase()));
-  if(target && ui.scope!=='custom'){message('名称重复。','error');renderEntityDetail();return;}
+  if(target && ui.scope!=='custom'){message('名称重复。','error');renderEntityEditor();return;}
   const previous=entity.id,oldName=entity.name;
   if(ui.scope==='subject'){
     entity.id=groupKey(name);
-    for(const j of list().journals)if(j.groupId===previous)j.groupId=entity.id;
+    for(const j of library().journals)if(j.groupId===previous)j.groupId=entity.id;
     if(assignmentUndo)for(const snapshot of [assignmentUndo.before,assignmentUndo.after])if(snapshot.groupId===previous)snapshot.groupId=entity.id;
   }else if(ui.scope==='custom'){
     const replace=labels=>[...new Set(labels.map(label=>label===oldName?name:label))];
-    for(const j of list().journals)j.labels=replace(j.labels);
+    for(const j of library().journals)j.labels=replace(j.labels);
     if(assignmentUndo)for(const snapshot of [assignmentUndo.before,assignmentUndo.after])snapshot.labels=replace(snapshot.labels);
-    if(target)list().labels=list().labels.filter(row=>row.id!==previous);else entity.id=labelKey(name);
+    if(target)library().labels=library().labels.filter(row=>row.id!==previous);else entity.id=labelKey(name);
   }
   entity.name=name;ui.directory[ui.scope]=target?.id || entity.id;
-  changed({immediate:true});renderJournalsPage();
+  entityEditor={scope:ui.scope,id:ui.directory[ui.scope]};
+  changed({immediate:true});renderLibrary();$('s-entity-name')?.focus({preventScroll:true});
 }
 function moveEntity(direction) {
   const items=scopeInfo().items,from=items.indexOf(selectedEntity()),to=from+direction;
   if(from<0 || to<0 || to>=items.length)return;
-  const [entity]=items.splice(from,1);items.splice(to,0,entity);changed({immediate:true});renderDirectory();
+  const [entity]=items.splice(from,1);items.splice(to,0,entity);changed({immediate:true});renderLibrary();
 }
 function deleteEntity() {
   const entity=selectedEntity();if(!entity)return;
-  const info=scopeInfo(),scope=ui.scope,members=list().journals.filter(j=>ui.scope==='subject'?j.groupId===entity.id:ui.scope==='custom'?j.labels.includes(entity.name):j.serviceId===entity.id);
+  const info=scopeInfo(),scope=ui.scope,members=library().journals.filter(j=>ui.scope==='subject'?j.groupId===entity.id:ui.scope==='custom'?j.labels.includes(entity.name):j.serviceId===entity.id);
   const effect=scope==='subject'?'将移至 Ungrouped，保留 Custom Labels。':scope==='access'?'将成为 Unassigned。':'将移除此标签的全部分配。';
   showDialog(`Delete ${info.entity}`,`<p>${esc(entity.name)}${scope==='access'?' / '+esc(entity.id):''}</p><p>${members.length} Journals ${effect}</p>${memberList(members.map(j=>j.name))}`,[cancel,{label:`Delete ${info.entity}`,primary:true,run:async()=>{
+    if(!info.items.includes(entity) || !scopeInfo(scope).items.includes(entity)){message('分类已更新，请重新确认删除。','error');return false;}
     if(scope==='access'){
       if(!await autosave?.flush())return false;
-      const source=copy(saved);source.list.services=source.list.services.filter(row=>row.id!==entity.id);
-      for(const journal of source.list.journals)if(journal.serviceId===entity.id)journal.serviceId=null;
+      const source=copy(saved);source.library.services=source.library.services.filter(row=>row.id!==entity.id);
+      for(const journal of source.library.journals)if(journal.serviceId===entity.id)journal.serviceId=null;
       return applyExplicit(source,{}, {skipFlush:true});
     }
     const refers=snapshot=>scope==='subject'?snapshot.groupId===entity.id:scope==='access'?snapshot.serviceId===entity.id:snapshot.labels.includes(entity.name);
     if(assignmentUndo && [assignmentUndo.before,assignmentUndo.after].some(refers))clearAssignmentUndo();
     for(const j of members){if(scope==='subject')j.groupId=null;else if(scope==='access')j.serviceId=null;else j.labels=j.labels.filter(label=>label!==entity.name);}
-    if(scope==='subject')list().groups=list().groups.filter(row=>row.id!==entity.id);
-    else if(scope==='access')list().services=list().services.filter(row=>row.id!==entity.id);
-    else list().labels=list().labels.filter(row=>row.id!==entity.id);
-    ui.directory[scope]='none';ui.detail='entity';changed({immediate:true});renderJournalsPage();
+    if(scope==='subject')library().groups=library().groups.filter(row=>row.id!==entity.id);
+    else if(scope==='access')library().services=library().services.filter(row=>row.id!==entity.id);
+    else library().labels=library().labels.filter(row=>row.id!==entity.id);
+    ui.directory[scope]='none';entityEditor=null;changed({immediate:true});renderLibrary();
   }}]);
 }
 async function createEntity() {
   const scope=ui.scope,{entity:entityLabel}=scopeInfo(scope);
-  const access=scope==='access',resources=access?(await formRequest('/api/ui/settings/catalog',{}, {draft:false})).resources:[];
-  if(scope!==ui.scope)return;
+  const access=scope==='access',version=dialogVersion,context=window.businessState.currentContext();
+  const catalog=access?await formRequest(libraryPath+'/catalog',{}, {draft:false}):{resources:[]};
+  if(catalog.staleState || context!==window.businessState.currentContext() ||
+      scope!==ui.scope || version!==dialogVersion || window.workspaceNavigation.current()!=='library')return;
+  const {resources}=catalog;
   const nameField=`<label>${entityLabel} name<input id="s-new-entity-name" autocomplete="off"></label>`;
   showDialog(`New ${entityLabel}`,`${access?`<label>Access Method<select id="s-new-service-method"><option value="carsi">CARSI</option><option value="manual">Manual Login</option></select></label><label>CARSI Resource<select id="s-new-service-catalog">${carsiOptions(resources)}</select></label>`:''}${nameField}${access?'<label>Service URL<input id="s-new-service-url" type="url"></label>':''}<p id="s-entity-error" role="alert"></p>`,[cancel,{label:'Create',primary:true,run:()=>{
     const method=access?$('s-new-service-method').value:null;
@@ -1117,7 +1155,13 @@ async function createEntity() {
     const items=scopeInfo(scope).items;
     if(items.some(item=>scope==='custom'?item.name===name:item.name.toLowerCase()===name.toLowerCase())){$('s-entity-error').textContent='名称重复。';return false;}
     const entity=access?{id:'svc_'+crypto.randomUUID().replaceAll('-',''),name,url:method==='manual'?$('s-new-service-url').value.trim():'',method}:{id:scope==='subject'?groupKey(name):labelKey(name),name};
-    items.push(entity);ui.directory[scope]=entity.id;ui.detail='entity';changed({immediate:true});renderJournalsPage();journalLayoutHost.openSidebar('details');
+    items.push(entity);ui.directory[scope]=entity.id;entityEditor={scope,id:entity.id};
+    changed({immediate:true});renderLibrary();
+    dialog.addEventListener('close',()=>{
+      if(dialog.open || window.workspaceNavigation.current()!=='library' || entityEditor?.id!==entity.id)return;
+      $('s-journal-scope').querySelector(`[data-flyout="${scope}"]`).click();
+      $('s-entity-name')?.focus({preventScroll:true});
+    },{once:true});
   }}]);
   if(access){
     const method=$('s-new-service-method'),catalog=$('s-new-service-catalog'),name=$('s-new-entity-name'),url=$('s-new-service-url');
@@ -1129,13 +1173,24 @@ async function createEntity() {
     method.addEventListener('change',sync);sync();catalog.focus();
   }else $('s-new-entity-name').focus();
 }
-function activateDirectory() {if(ui.scope!==directoryScope)setJournalScope(directoryScope);}
-$('s-edit-entity').addEventListener('click',()=>{activateDirectory();ui.detail='entity';renderEntityDetail();renderJournalDetail();journalLayoutHost.openSidebar('details');journalLayoutHost.closeFlyout();});
+function activateDirectory() {if(ui.scope!==directoryScope)setLibraryScope(directoryScope);}
+$('s-edit-entity').addEventListener('click',()=>{
+  activateDirectory();
+  const entity=selectedEntity();if(!entity)return;
+  entityEditor={scope:ui.scope,id:entity.id};
+  renderEntityEditor();
+  $('s-entity-name').focus({preventScroll:true});
+});
 $('s-new-entity').addEventListener('click',()=>{activateDirectory();void createEntity().catch(error=>message(error.message,'error'));});
 $('s-entity-up').addEventListener('click',()=>{activateDirectory();moveEntity(-1);});$('s-entity-down').addEventListener('click',()=>{activateDirectory();moveEntity(1);});
 $('s-delete-entity').addEventListener('click',()=>{activateDirectory();deleteEntity();});
-$('s-entities').addEventListener('click',event=>{const row=event.target.closest('[data-entity]');if(!row)return;ui.scope=directoryScope;ui.directory[ui.scope]=row.dataset.entity;ui.detail='entity';ui.journal=null;renderJournalsPage();journalLayoutHost.closeSidebar();journalLayoutHost.closeFlyout();});
-function selectJournal(id) {ui.journal=id;ui.detail='journal';renderJournalsPage();journalLayoutHost.openSidebar('details');}
+$('s-entities').addEventListener('click',event=>{const row=event.target.closest('[data-entity]');if(!row)return;ui.scope=directoryScope;ui.directory[ui.scope]=row.dataset.entity;entityEditor=null;renderLibrary();libraryLayoutHost.closeSidebar();libraryLayoutHost.closeFlyout();});
+function selectJournal(id) {
+  if(!journal(id))return;
+  ui.journal=id;
+  renderLibrary();
+  libraryLayoutHost.openSidebar('details');
+}
 $('s-journals').addEventListener('click',event=>{const row=event.target.closest('[data-journal]');if(row)selectJournal(row.dataset.journal);});
 $('s-journals').addEventListener('keydown',event=>{if(event.target.matches('[data-journal]') && ['Enter',' '].includes(event.key)){event.preventDefault();selectJournal(event.target.dataset.journal);$('s-journals').querySelector(`[data-journal="${CSS.escape(ui.journal)}"]`)?.focus({preventScroll:true});}});
 root.addEventListener('click',event=>{const button=event.target.closest('[data-remove-journal]');if(button)removeJournal(journal(button.dataset.removeJournal));});
@@ -1143,44 +1198,46 @@ function removeJournal(j) {
   if(!j)return;
   confirm('Remove Journal',`${j.name} / ${identifiers(j).join(' / ')}。仅从监测名单移除；保留 Workspace Papers、封面资产、Group 和 Label 注册项。`,()=>{
     if(assignmentUndo?.id===j.id)clearAssignmentUndo();
-    list().journals=list().journals.filter(row=>row.id!==j.id);
-    if(ui.journal===j.id){ui.journal=null;ui.detail='entity';}
-    changed({immediate:true});renderJournalsPage();
+    library().journals=library().journals.filter(row=>row.id!==j.id);
+    if(ui.journal===j.id)ui.journal=null;
+    changed({immediate:true});renderLibrary();
   },'Remove from list');
 }
 $('s-add-journal').addEventListener('click',()=>{
-  let candidates=[];
+  let candidates=[],lookup=0;
+  const context=window.businessState.currentContext();
   showDialog('Add Journal','<label>Name / ISSN / eISSN<input id="s-add-query" autocomplete="off"></label><div id="s-add-results"></div><p id="s-add-error" role="alert"></p>',[
     cancel,
     {label:'Search',run:async()=>{
-      const query=$('s-add-query').value.trim();
-      candidates=[];$('s-add-results').replaceChildren();$('s-add-error').textContent='';
-      if(!query){$('s-add-error').textContent='请输入期刊名称、ISSN 或 eISSN。';return false;}
+      const input=$('s-add-query'),results=$('s-add-results'),status=$('s-add-error'),version=++lookup;
+      const query=input.value.trim();
+      const current=()=>dialog.open && input.isConnected && version===lookup && context===window.businessState.currentContext();
+      candidates=[];results.replaceChildren();status.textContent='';
+      if(!query){status.textContent='请输入期刊名称、ISSN 或 eISSN。';return false;}
       try {
-        const response=await fetch('/api/ui/settings/journals/search?q='+encodeURIComponent(query),{cache:'no-store'});
-        const data=await response.json();
-        if(!response.ok)throw new Error(data.message || 'Journal lookup failed');
-        if(!dialog.open || $('s-add-query')?.value.trim()!==query)return false;
+        const data=await allfoldUI.request(libraryPath+'/journals/search?q='+encodeURIComponent(query),undefined,{businessSnapshot:true});
+        if(!current())return false;
         candidates=data.candidates;
-        $('s-add-results').innerHTML=candidates.map((c,i)=>`<label class="s-lookup-candidate"><input type="radio" name="journal-candidate" value="${i}"><span><strong>${esc(c.name)}</strong><small>ISSN ${esc(c.issn || '—')} · eISSN ${esc(c.eissn || '—')}</small></span></label>`).join('');
-        if(!candidates.length)$('s-add-error').textContent='未找到具有有效标识的期刊。';
-      }catch(error){if($('s-add-error'))$('s-add-error').textContent=error.message;}
+        results.innerHTML=candidates.map((c,i)=>`<label class="s-lookup-candidate"><input type="radio" name="journal-candidate" value="${i}"><span><strong>${esc(c.name)}</strong><small>ISSN ${esc(c.issn || '—')} · eISSN ${esc(c.eissn || '—')}</small></span></label>`).join('');
+        if(!candidates.length)status.textContent='未找到具有有效标识的期刊。';
+      }catch(error){if(current())status.textContent=error.message;}
       return false;
     }},
     {label:'Add to Draft',primary:true,run:()=>{
+      if(context!==window.businessState.currentContext()){$('s-add-error').textContent='配置状态已更新，请重新打开 Add Journal。';return false;}
       const chosen=$('s-add-results').querySelector('input:checked');
       if(!chosen){$('s-add-error').textContent='请选择一条候选记录。';return false;}
       const c=candidates[Number(chosen.value)];
-      if(list().journals.some(j=>identifiers(j).some(i=>[c.issn,c.eissn].includes(i)))){
+      if(library().journals.some(j=>identifiers(j).some(i=>[c.issn,c.eissn].includes(i)))){
         $('s-add-error').textContent='候选标识与已有 Journal 重叠；请检查身份冲突，不会自动合并。';return false;
       }
       const id=c.issn || c.eissn;
       const added={id,name:c.name,issn:c.issn,eissn:c.eissn,serviceId:ui.scope==='access'?(selectedEntity()?.id || null):null,groupId:ui.scope==='subject'?(selectedEntity()?.id || null):null,labels:ui.scope==='custom' && selectedEntity()?[selectedEntity().name]:[]};
-      list().journals.push(added);
-      ui.journal=id;ui.detail='journal';changed({immediate:true});renderJournalsPage();message('Journal 已加入 Draft。');
+      library().journals.push(added);
+      changed({immediate:true});selectJournal(id);message('Journal 已加入 Draft。');
     }}
   ]);
-  $('s-add-query').addEventListener('input',()=>{candidates=[];$('s-add-results').replaceChildren();});
+  $('s-add-query').addEventListener('input',()=>{lookup++;candidates=[];$('s-add-results').replaceChildren();});
   $('s-add-query').focus();
 });
 
@@ -1205,26 +1262,26 @@ root.addEventListener('drop',event=>{
     const j=journal(drag.id),next=target.dataset.entity==='none'?null:target.dataset.entity;
     if(j)changeJournalAssignment(j,directoryScope==='subject'?{groupId:next}:{serviceId:next});
   }else{
-    const items=list().groups,from=items.findIndex(g=>g.id===drag.id),to=items.findIndex(g=>g.id===target.dataset.entity);
-    if(from>=0 && to>=0 && from!==to){const [g]=items.splice(from,1);items.splice(to,0,g);changed({immediate:true});renderDirectory();}
+    const items=library().groups,from=items.findIndex(g=>g.id===drag.id),to=items.findIndex(g=>g.id===target.dataset.entity);
+    if(from>=0 && to>=0 && from!==to){const [g]=items.splice(from,1);items.splice(to,0,g);changed({immediate:true});renderLibrary();}
   }
   drag=null;root.querySelectorAll('[data-drop]').forEach(node=>node.removeAttribute('data-drop'));
 });
 root.addEventListener('dragend',()=>{drag=null;root.querySelectorAll('[data-drop]').forEach(node=>node.removeAttribute('data-drop'));});
 
 async function coverAction(path,extra={},journalKey=null) {
-  try {await formRequest(path,extra,{draft:false});}
-  catch(error){message(error.message,'error');}
+  try {await formRequest(path,extra,{draft:false});return true;}
+  catch(error){message(error.message,'error');return false;}
   finally {
     if(!window.businessState.connected()) {
       if(journalKey)refreshCoverImage(journalKey);
-      void window.businessState.refresh('cover').catch(()=>{});
+      void window.businessState.refresh('library-cover-search').catch(()=>{});
     }
   }
 }
 function startCovers(id) {
   if(typeof id!=='string' || !id.trim())return;
-  void coverAction('/settings/covers/search',{journal_key:id});
+  void coverAction(libraryPath+'/covers/search',{journal_key:id});
 }
 
 function cropCover(j) {
@@ -1238,7 +1295,7 @@ function cropCover(j) {
       const data=editor.instance.getData(),epsilon=Math.max(cover.width,cover.height)*1e-7;
       const edge=(value,limit)=>value<0 && value>=-epsilon?0:value>limit && value<=limit+epsilon?limit:value;
       const size=edge(Math.min(data.width,data.height),Math.min(cover.width,cover.height));
-      await formRequest('/settings/covers/'+encodeURIComponent(j.id)+'/crop',{
+      await formRequest(libraryPath+'/covers/'+encodeURIComponent(j.id)+'/crop',{
         sha256:cover.sha256,x:edge(data.x,cover.width-size),y:edge(data.y,cover.height-size),size,
       },{draft:false});
       if(!window.businessState.connected())refreshCoverImage(j.id);
@@ -1273,7 +1330,7 @@ function cropCover(j) {
 function uploadCover(j) {
   showDialog('Upload Cover','<label>Image file<input id="s-upload-file" type="file" accept="image/*"></label><p id="s-upload-error" role="alert"></p>',[cancel,{label:'Upload',primary:true,run:async()=>{
     const file=$('s-upload-file').files[0];if(!file){$('s-upload-error').textContent='请选择图片。';return false;}
-    await coverAction('/settings/covers/'+encodeURIComponent(j.id)+'/upload',{file},j.id);
+    return await coverAction(libraryPath+'/covers/'+encodeURIComponent(j.id)+'/upload',{file},j.id);
   }}]);
 }
 
@@ -1303,7 +1360,7 @@ function importChoices() {
 }
 async function openImport(file,choices={},query=false) {
   if(!await window.allfoldAutosave?.flush()){message('普通配置尚未落盘，请先处理保存状态。','error');return;}
-  const data=await formRequest('/settings/import/preview',{markdown_file:file,import_choices:JSON.stringify(choices),query_gokb:query?'yes':'no'});
+  const data=await formRequest(libraryPath+'/import/preview',{markdown_file:file,import_choices:JSON.stringify(choices),query_gokb:query?'yes':'no'});
   showIssues(data);
   if(!data.import_plan)return false;
   const p=data.import_plan;
@@ -1319,7 +1376,7 @@ async function openImport(file,choices={},query=false) {
 }
 async function executeImport(discard=false) {
   const current=preview;if(!current || current.kind!=='import')return;
-  const data=await formRequest('/settings/import/confirm',{
+  const data=await formRequest(libraryPath+'/import/confirm',{
     markdown_import_payload:current.data.import_payload,markdown_import_filename:current.data.import_filename,
     markdown_import_proof:current.data.import_proof,confirm_full_import:'yes',...(discard?{import_discard:'yes'}:{})});
   if(await acceptOperation(data) && discard)await loadCASStatus();
@@ -1338,12 +1395,12 @@ async function exportFile(kind='list',discard=false) {
       {label:'Save & export',run:async()=>{dialog.close();await saveDraft(()=>exportFile(kind));}},
       {label:'Discard all Draft & export',primary:true,run:()=>exportFile(kind,true)}]);return;
   }
-  const result=await formRequest('/settings/export',discard?{export_discard:'yes'}:{},{download:true});
+  const result=await formRequest(libraryPath+'/export',discard?{export_discard:'yes'}:{},{download:true});
   if(!result.blob){showIssues(result);return;}
   if(discard){await loadSettings();}
   const text=await result.blob.text();
   beginPreview(kind,'Export User Data',result.filename,'当前配置已保存的 Journal、Group、Label、Service 与顺序；不含凭据和外部缓存。',[{title:'Saved file',text}],[
-    {label:'Return to Settings',run:closePreview},{label:'Download',primary:true,run:()=>{const url=URL.createObjectURL(result.blob),link=document.createElement('a');link.href=url;link.download=result.filename;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}}]);
+    {label:'Return',run:closePreview},{label:'Download',primary:true,run:()=>{const url=URL.createObjectURL(result.blob),link=document.createElement('a');link.href=url;link.download=result.filename;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}}]);
 }
 function reloadSettings() {
   if(!draft){void loadSettings();return;}
@@ -1360,17 +1417,17 @@ root.querySelectorAll('[data-file-action]').forEach(button=>button.addEventListe
   Promise.resolve(actions[button.dataset.fileAction]()).catch(error=>message(error.message,'error'));
 }));
 
-function reconcileSelections(filter=false) {
-  for(const [scope,items] of [['subject',list().groups],['access',list().services],['custom',list().labels]]){
+function reconcileSelections() {
+  for(const [scope,items] of [['subject',library().groups],['access',library().services],['custom',library().labels]]){
     const id=ui.directory[scope];if(!['all','none'].includes(id) && !items.some(item=>item.id===id))ui.directory[scope]='all';
   }
-  if(!journal(ui.journal) || (filter && !visibleJournals().some(j=>j.id===ui.journal))){ui.journal=null;ui.detail='entity';}
+  if(ui.journal && !journal(ui.journal))ui.journal=null;
 }
 
 // Group keys are derived from names and are never a persisted identity.
 function groupKey(name) {return 'group:'+name;}
 function project(data) {
-  const v=data.values,order=v.provider_order;
+  const v=data.values,order=v.provider_order,journals=v.library;
   if(!Array.isArray(order) || order.length!==Object.keys(providerDefaults).length || new Set(order).size!==order.length || order.some(id=>!Object.hasOwn(providerDefaults,id)))throw new Error('provider_order 必须完整且不重复地列出所有支持的 Provider；请修正 YAML 后 Reload。');
   return {monitor:{name:v.name,expression:v.keyword_expression,enabledProviders:[...(v.enabled_providers || [])],aliases:{...(v.provider_aliases || {})},providerOrder:[...order],crossrefMailto:v.crossref_mailto || "",pubmedKeyAction:"keep",pubmedKey:v.pubmed_key_configured?keyMask:"",openalexKeyAction:"keep",openalexKey:v.openalex_key_configured?keyMask:"",from:v.from_month,to:v.to_month,
     workspace:v.output_dir,log:v.log_level,
@@ -1379,32 +1436,53 @@ function project(data) {
     productTenant:v.institution_product_tenant_id || '',galeLocation:v.institution_gale_location_id || '',
     institutionResource:v.institution_resource_url || ''},
     revisions:{pubmed_key_revision:v.pubmed_key_revision || "missing",openalex_key_revision:v.openalex_key_revision || "missing",monitor_revision_exists:v.monitor_revision_exists,monitor_revision_digest:v.monitor_revision_digest,
-      journal_revision_exists:v.journal_revision_exists,journal_revision_digest:v.journal_revision_digest},
-    list:{journals:v.journals.map(j=>({id:j.issn || j.eissn,name:j.name,issn:j.issn || null,eissn:j.eissn || null,
+      library_revision_exists:v.library_revision_exists,library_revision_digest:v.library_revision_digest},
+    library:{journals:journals.journals.map(j=>({id:j.issn || j.eissn,name:j.name,issn:j.issn || null,eissn:j.eissn || null,
         serviceId:j.access_service_id || null,groupId:j.group?groupKey(j.group):null,labels:j.labels?j.labels.split(';').map(labelName):[]})),
-      services:v.access_services.map(s=>({id:s.id,name:s.name,url:s.access_url,method:s.access_method})),
-      groups:v.groups.map(name=>({id:groupKey(name),name})),
-      labels:v.custom_labels.map(name=>({id:labelKey(name),name}))}};
+      services:journals.access_services.map(s=>({id:s.id,name:s.name,url:s.access_url,method:s.access_method})),
+      groups:journals.groups.map(name=>({id:groupKey(name),name})),
+      labels:journals.custom_labels.map(name=>({id:labelKey(name),name}))}};
 }
 function setCoverDetail(id,detail) {
-  const previous=covers.get(id),next={...detail,
-    image:['Uploaded','Downloaded'].includes(detail.state)?'/settings/covers/'+encodeURIComponent(id)+'/image?revision='+detail.sha256:null,
-    phase:detail.state+(detail.message?' · '+detail.message:'')};
-  covers.set(id,next);
+  const previous=covers.get(id),next=detail?{...detail,
+    image:['Uploaded','Downloaded'].includes(detail.state)?libraryPath+'/covers/'+encodeURIComponent(id)+'/image?revision='+detail.sha256:null,
+    phase:detail.state+(detail.message?' · '+detail.message:'')}:undefined;
   if(same(previous,next))return;
-  window.dispatchEvent(new CustomEvent('journal-cover-changed',{detail:{journalKey:id,cover:detail}}));
+  if(next)covers.set(id,next);else covers.delete(id);
+  libraryArray.updateCover(id,next);
   const item=draft && journal(id);
   if(!item)return;
   const art=$('s-journals').querySelector(`[data-journal="${CSS.escape(id)}"] .s-card-art`);
-  if(art)art.innerHTML=coverCard(item,next);
+  if(art)art.innerHTML=coverCard(item,coverOf(item));
   if(ui.journal===id)renderCoverControls();
 }
-function applyCoverDetails(data) {
-  const savedCovers=data.covers || {};
+const libraryRevisionFields=['library_revision_exists','library_revision_digest'];
+function syncLibraryResources() {
+  if(!saved || !libraryState || !libraryRevisionFields.every(key=>libraryState[key]===saved.revisions[key]))return;
+  const savedCovers=libraryState.covers || {};
   for(const [id,detail] of Object.entries(savedCovers))if(!coverChanges.has(id))setCoverDetail(id,detail);
   for(const id of covers.keys())if(!Object.hasOwn(savedCovers,id) && !coverReads.has(id)) {
-    covers.delete(id);coverChanges.delete(id);
+    setCoverDetail(id,undefined);coverChanges.delete(id);
   }
+  const next=libraryState.journal_metadata || {};
+  if(same(journalMetadata,next))return;
+  const current=ui.journal;
+  const currentChanged=!same(journalMetadata[current],next[current]);
+  journalMetadata=next;
+  if(draft && currentChanged && $('s-journal-publication'))renderPublicationInfo(journal(current));
+  workspaceSearch.refresh();
+}
+function observeLibrary(data,{error}={}) {
+  const status=$('s-library-feedback');
+  if(error){
+    status.textContent=error.message;status.hidden=false;
+    return;
+  }
+  libraryState=data;
+  if(!data)return;
+  status.textContent=(data.issues || []).map(issue=>issue.message).join(' ');
+  status.hidden=!status.textContent;
+  syncLibraryResources();
 }
 function refreshCoverImage(id) {
   coverChanges.add(id);
@@ -1416,7 +1494,7 @@ function refreshCoverImage(id) {
     while(read.dirty && context===window.businessState.currentContext() && coverReads.get(id)===read) {
       read.dirty=false;
       try {
-        const data=await allfoldUI.request('/settings/covers/'+encodeURIComponent(id)+'/detail',undefined,{businessSnapshot:true,signal:read.controller.signal});
+        const data=await allfoldUI.request(libraryPath+'/covers/'+encodeURIComponent(id)+'/detail',undefined,{businessSnapshot:true,signal:read.controller.signal});
         retried=false;
         if(context===window.businessState.currentContext() && coverReads.get(id)===read && !read.dirty)setCoverDetail(id,data.cover);
       } catch(error){
@@ -1434,29 +1512,32 @@ function clearCoverReads() {
 const ordinaryMonitorFields={name:'name',keyword_expression:'expression',from_month:'from',to_month:'to',log_level:'log',enabled_providers:'enabledProviders',crossref_mailto:'crossrefMailto',provider_aliases:'aliases',provider_order:'providerOrder',...Object.fromEntries(concurrencyFields.map(([name,key])=>[name,key])),institution_name:'institutionName',institution_idp_entity_id:'idp',institution_use_shibboleth:'useShibboleth',institution_product_tenant_id:'productTenant',institution_gale_location_id:'galeLocation',institution_resource_url:'institutionResource'};
 function ordinaryValues(source=draft) {
   const values=Object.fromEntries(Object.entries(ordinaryMonitorFields).map(([field,key])=>[field,copy(source.monitor[key])]));
-  values.groups=source.list.groups.map(group=>group.name);values.custom_labels=source.list.labels.map(label=>label.name);
-  values.access_services=source.list.services.map(service=>({id:service.id,name:service.name,access_url:service.url,access_method:service.method}));
-  values.journals=source.list.journals.map(journal=>({name:journal.name,issn:journal.issn || '',eissn:journal.eissn || '',group:source.list.groups.find(group=>group.id===journal.groupId)?.name || '',labels:journal.labels.join('; '),access_service_id:journal.serviceId || ''}));
+  values.library={
+    groups:source.library.groups.map(group=>group.name),
+    custom_labels:source.library.labels.map(label=>label.name),
+    access_services:source.library.services.map(service=>({id:service.id,name:service.name,access_url:service.url,access_method:service.method})),
+    journals:source.library.journals.map(journal=>({name:journal.name,issn:journal.issn || '',eissn:journal.eissn || '',group:source.library.groups.find(group=>group.id===journal.groupId)?.name || '',labels:journal.labels.join('; '),access_service_id:journal.serviceId || ''})),
+  };
   return values;
 }
 function ordinaryData(data) {
-  return {base:Object.fromEntries(['monitor_revision_exists','monitor_revision_digest','journal_revision_exists','journal_revision_digest'].map(key=>[key,data.values[key]])),values:ordinaryValues(project(data))};
+  return {base:Object.fromEntries(['monitor_revision_exists','monitor_revision_digest',...libraryRevisionFields].map(key=>[key,data.values[key]])),values:ordinaryValues(project(data))};
 }
 function applyOrdinaryValues(values) {
   for(const [field,key] of Object.entries(ordinaryMonitorFields))draft.monitor[key]=copy(values[field]);
   const projected=project({...serverState,values:{...serverState.values,...values}});
-  const listChanged=!same(draft.list,projected.list);
-  if(listChanged)draft.list=projected.list;
+  const libraryChanged=!same(draft.library,projected.library);
+  if(libraryChanged)draft.library=projected.library;
   for(const input of document.querySelectorAll('[data-monitor]')){
     if(document.activeElement===input || !Object.values(ordinaryMonitorFields).includes(input.dataset.monitor))continue;
     const value=draft.monitor[input.dataset.monitor];if(input.type==='checkbox')input.checked=value;else if(input.value!==String(value??''))input.value=value??'';
   }
-  if(listChanged){reconcileSelections();renderJournalsPage();}
+  if(libraryChanged){renderLibrary();}
 }
 function initializeAutosave(data,{restore=false}={}) {
   if(!autosave) {
     let storage;try{storage=localStorage;}catch{}
-    autosave=createAutosave({storage,key:'allfold.configuration-draft:'+data.config_path,
+    autosave=createAutosave({storage,key:'allfold.library-settings-draft:'+data.config_path,
       write:async patch=>{
         const context=window.businessState.currentContext();
         const response=await fetch('/api/ui/settings/autosave',{method:'POST',cache:'no-store',headers:{Accept:'application/json','Content-Type':'application/json'},body:JSON.stringify({...patch,csrf_token:allfoldUI.csrf_token})});
@@ -1471,7 +1552,8 @@ function initializeAutosave(data,{restore=false}={}) {
       },
       onSaved:(result,values)=>{
         const data=result.response;serverState=data;saved=project(data);draft.revisions=copy(saved.revisions);
-        applyOrdinaryValues(values);reconcileRequired=false;updateDirty();renderRun();
+        applyOrdinaryValues(values);syncLibraryResources();reconcileRequired=false;updateDirty();renderRun();
+        if(!window.businessState.connected())window.businessState.invalidate('library');
         clearValidationIssues();message('');
       },
       onRestore:values=>{applyOrdinaryValues(values);},
@@ -1499,7 +1581,7 @@ async function applyExplicit(source,approval={}, {skipFlush=false}={}) {
   serverState=data;saved=project(data);draft=copy(saved);
   for(const key of ['workspace','pubmedKey','pubmedKeyAction','openalexKey','openalexKeyAction'])
     if(!same(retained[key],source.monitor[key]) || same(source.monitor[key],previous[key]))draft.monitor[key]=retained[key];
-  initializeAutosave(data);syncMonitor();renderJournalsPage();updateDirty();showIssues(data);return true;
+  initializeAutosave(data);syncLibraryResources();syncMonitor();renderLibrary();updateDirty();showIssues(data);return true;
 }
 async function saveProviderKey(provider) {
   if(!await autosave?.flush())return false;
@@ -1561,7 +1643,7 @@ function adoptState(data) {
   closeLabelPicker();
   const resetChanged=serverState && serverState.values.monitor_revision_digest!==data.values.monitor_revision_digest;
   const firstLoad=!serverState;clearAssignmentUndo();serverState=data;allfoldUI.csrf_token=data.csrf_token;saved=project(data);draft=copy(saved);revision++;
-  loading=false;reconcileRequired=false;initializeAutosave(data,{restore:firstLoad});applyCoverDetails(data);reconcileSelections();syncMonitor();renderJournalsPage();setOperationPending(operationPending);
+  loading=false;reconcileRequired=false;initializeAutosave(data,{restore:firstLoad});syncLibraryResources();syncMonitor();renderLibrary();setOperationPending(operationPending);
   if(resetChanged){clearReset();if($('s-reset-section').open)void refreshResetPreview();}
 }
 function resumeSettingsObservation() {
@@ -1583,11 +1665,10 @@ function observeSettings(data,{error}={}) {
   if(!data)return;
   maintenance=data.maintenance===true;
   if(!saved) {
-    adoptState(data);journalLayoutHost.sync();void loadCASStatus({background:true});
+    adoptState(data);libraryLayoutHost.sync();void loadCASStatus({background:true});
     if(data.issues?.length)message(data.issues.map(i=>`${i.message}${i.path?' · '+i.path:''}`).join('\n'),'error');
     return;
   }
-  applyCoverDetails(data);
   if(operationPending || autosave?.busy) {
     deferredSettings=data;
     updateDirty();return;
@@ -1600,11 +1681,12 @@ function observeSettings(data,{error}={}) {
     reconcileRequired=true;updateDirty();return;
   }
   const resetChanged=saved.revisions.monitor_revision_digest!==next.revisions.monitor_revision_digest;
-  const listChanged=!same(saved.list,next.list);
+  const libraryChanged=!same(saved.library,next.library);
   const previewExpression=saved.monitor.expression!==next.monitor.expression;
   serverState=data;saved=next;draft=copy(saved);revision++;
   syncMonitor({previewExpression});
-  if(listChanged){clearAssignmentUndo();reconcileSelections();renderJournalsPage();}
+  syncLibraryResources();
+  if(libraryChanged){clearAssignmentUndo();renderLibrary();}
   if(resetChanged){clearReset();if($('s-reset-section').open)void refreshResetPreview();}
   updateDirty();
 }
@@ -1628,12 +1710,12 @@ function submission(source=draft) {
   form.set('institution_gale_location_id',m.galeLocation);
   form.set('institution_resource_url',m.institutionResource);
   for(const [key,value] of Object.entries(source.revisions))form.set(key,value);
-  for(const g of source.list.groups)form.append('settings_group',g.name);
-  for(const label of source.list.labels)form.append('settings_custom_label',label.name);
-  const journals=source.list.journals;
+  for(const g of source.library.groups)form.append('settings_group',g.name);
+  for(const label of source.library.labels)form.append('settings_custom_label',label.name);
+  const journals=source.library.journals;
   journals.forEach((j,i)=>{for(const [key,value] of Object.entries({journal_name:j.name,journal_issn:j.issn || '',journal_eissn:j.eissn || '',
-    journal_group:source.list.groups.find(group=>group.id===j.groupId)?.name || '',journal_access_service_id:j.serviceId || '',journal_labels:j.labels.join('; '),journal_order:String(i)}))form.append(key,value);});
-  for(const s of source.list.services)for(const [key,value] of Object.entries({service_id:s.id,service_name:s.name,service_access_url:s.url,service_access_method:s.method}))form.append(key,value);
+    journal_group:source.library.groups.find(group=>group.id===j.groupId)?.name || '',journal_access_service_id:j.serviceId || '',journal_labels:j.labels.join('; '),journal_order:String(i)}))form.append(key,value);});
+  for(const s of source.library.services)for(const [key,value] of Object.entries({service_id:s.id,service_name:s.name,service_access_url:s.url,service_access_method:s.method}))form.append(key,value);
   return form;
 }
 async function formRequest(path,extra={},options={}) {
@@ -1649,7 +1731,7 @@ async function formRequest(path,extra={},options={}) {
     try {response=await fetch(path,{method:'POST',headers:{Accept:'application/json'},body:form,cache:'no-store'});}
     catch {if(path==='/settings/save')reconcileRequired=true;throw new Error('无法连接 Allfold；草稿保留，请确认服务仍在运行。');}
     if(options.download && response.ok && response.headers.get('Content-Disposition')){
-      const filename=response.headers.get('Content-Disposition').match(/filename="([^"]+)"/)?.[1] || 'list.md';
+      const filename=response.headers.get('Content-Disposition').match(/filename="([^"]+)"/)?.[1] || 'research-scope.md';
       return {blob:await response.blob(),filename};
     }
     let data;
@@ -1679,7 +1761,7 @@ function showIssues(data) {
     const hint=document.createElement('span');hint.className='s-field-error s-validation-error';hint.textContent=issue.message;input.parentElement.append(hint);first ||= input;}
   if(all.length){if(preview)closePreview();if(dialog.open)dialog.close();}
   if(!first && all.some(issue=>issue.field?.startsWith('provider_aliases'))){selectedProvider='openalex';openSettings('run',true);renderRun();$('s-provider-alias').focus();}
-  if(!first && all.some(issue=>/journal|access_service|groups|custom_labels/.test(issue.field || '')))openSettings('journals-page',true);
+  if(!first && all.some(issue=>/library|journal|access_service|groups|custom_labels/.test(issue.field || '')))openSettings('library-page',true);
   if(first){const key=first.dataset.monitor;
     if(['name','expression','from','to','pubmedKey','openalexKey','crossrefMailto'].includes(key)){selectedProvider=key==='pubmedKey'?'pubmed':key==='openalexKey'?'openalex':key==='crossrefMailto'?'crossref':'overview';openSettings('run',true);renderRun();}
     else if(['institutionName','idp','useShibboleth','productTenant','galeLocation','institutionResource'].includes(key)){
@@ -1780,7 +1862,6 @@ developerModeToggle.addEventListener('change',()=>{
   catch{message('Developer Mode 已切换，但浏览器不允许保存该设置。','error');}
 });
 const presentationPreferences=[
-  {id:'s-disable-array',read:'arrayDisabled',write:'setArrayDisabled'},
   {id:'s-disable-fullscreen',read:'fullscreenDisabled',write:'setFullscreenDisabled'},
 ];
 function syncPresentationPreferences() {
@@ -1794,15 +1875,17 @@ for(const {id,write} of presentationPreferences)$(id).addEventListener('change',
 window.addEventListener('ui-preferences-changed',syncPresentationPreferences);
 void loadInstitutionCatalog();
 root.querySelector('.s-content').inert=true;
+$('s-library-page').inert=true;
+window.businessState.watch('library',observeLibrary);
 window.businessState.watch('settings',(data,metadata)=>{
   try {observeSettings(data,metadata);}catch(error){message(error.message,'error');}
 });
 window.businessState.watch('run',state=>{runState=state;updateRunButtons();renderRunRecords();});
-window.businessState.watch('cover',state=>{
+window.businessState.watch('library-cover-search',state=>{
   coverJob=state || {phase:'Idle',journal_key:null,busy:false,supported:false};renderCoverControls();
 });
-window.businessState.onChange('cover-image',({resources,resync,reason})=>{
-  if(resync){clearCoverReads();if(reason==='change')window.businessState.invalidate('settings');}
+window.businessState.onChange('library-cover-image',({resources,resync,reason})=>{
+  if(resync){clearCoverReads();if(reason==='change')window.businessState.invalidate('library');}
   for(const id of resources)refreshCoverImage(id);
 });
 window.businessState.onChange('credentials',refreshCredentialAvailability);

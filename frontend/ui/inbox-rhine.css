@@ -2,92 +2,13 @@
    Native CSS/DOM controls; the existing Canvas owns case artwork only. */
 .masthead{position:relative;z-index:10}
 .header-utilities{grid-area:actions;display:flex;align-items:center;justify-self:end;gap:18px;min-width:0}
-#selected-view{--array-pane-width:504px;--array-gap:24px;--array-right-margin:24px;--reader-pane-width:640px;--array-control-height:40px;grid-template-columns:minmax(0,1fr) var(--array-pane-width);margin-right:0}
-#selected-view #array{width:100vw}
-#journal-view .review-left{right:var(--reader-pane-width)}
-#journal-view .review-right{left:calc(100% - var(--reader-pane-width))}
-#selected-view .array-eyebrow{display:flex;align-items:baseline;color:var(--text-muted);font-size:var(--text-caption);line-height:1rem;letter-spacing:.12em;flex-shrink:0}
-#selected-view .array-context{display:inline-flex;align-items:baseline;gap:12px;min-width:0}
-#selected-view .array-eyebrow strong{color:var(--fg);font-weight:500}
-#selected-view .file-panel #journal-title{font:600 var(--text-journal-title)/2.625rem var(--font-ui);letter-spacing:0;margin:20px 0 18px;display:flex;flex-direction:column;align-items:flex-start;gap:2px;overflow:visible}
-#selected-view .file-panel #journal-title>span{display:block;flex:0 0 2.625rem;width:max-content;max-width:100%;height:2.625rem;margin:0;padding:0 12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:var(--fg);color:var(--bg)}
-#selected-view .profile-heading{font-size:var(--text-caption);line-height:1.125rem;letter-spacing:.08em;margin:0 0 8px;flex-shrink:0;flex-wrap:wrap}
-#selected-view .journal-profile{font-size:var(--text-body);margin:0 8px 18px;gap:8px;flex-shrink:0}
-#selected-view .journal-profile div{grid-template-columns:132px minmax(0,1fr);line-height:1.25rem}
-#selected-view .journal-profile dt{font-size:var(--text-caption);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#selected-view .journal-profile dd{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;overflow-wrap:normal}
-/* RhinE aa92ac9 archive.js::drawRuler/drawInspection and grid.js::segToggle,
-   adapted to DOM/Canvas. MIT, Copyright (c) 2026 the Audio Archive authors.
-   ARRAY controls retain the readable sizing of the other screens. */
-#selected-view .file-panel{padding:24px var(--array-right-margin) 24px var(--array-gap);overflow-x:hidden;overflow-y:auto}
-#selected-view .file-panel #journal-title{flex:0 0 5.375rem;height:5.375rem}
-#array-preview{flex:1;min-height:40px;display:flex;flex-direction:column}
-#selected-view .file-panel #paper-lists{flex:0 0 auto;min-height:0}
-#selected-view .file-panel .paper-list{height:auto;overflow:visible;padding-right:0}
-#selected-view .file-panel .paper-row[hidden]{display:none}
-#open-journal-more{display:block;flex:0 0 1.75rem;width:100%;height:1.75rem;min-height:1.75rem;margin-top:12px;padding:0 0 0 33px;text-align:left;color:var(--text-muted);font:var(--text-caption)/1.75rem var(--font-ui);letter-spacing:.06em}
-#open-journal-more:hover:not(:disabled){color:var(--fg);text-decoration:underline;text-underline-offset:4px}
-#selected-view .file-panel h1{margin-top:0}
-#selected-view .file-panel .paper-row{position:relative;height:1.875rem;padding:0;grid-template-columns:34px minmax(0,1fr) 80px;gap:0}
-#selected-view .file-panel .paper-row:hover{background:transparent;color:var(--fg);outline:none}
-#selected-view .file-panel .paper-row::before{content:'';position:absolute;left:-8px;top:0;width:3px;height:100%;background:var(--accent);opacity:0;pointer-events:none}
-#selected-view .file-panel .paper-row:hover::before{opacity:1}
-#selected-view .file-panel .title-clip{height:1.3125rem}
-#selected-view .file-panel .title-text{display:block;-webkit-line-clamp:unset;line-clamp:unset;white-space:nowrap;width:100%;max-width:100%;font-size:var(--text-body);line-height:1.3125rem;overflow:hidden;text-overflow:ellipsis;overflow-wrap:normal;animation:none;transform:none}
-#selected-view .file-panel .row-number{font-size:0.8125rem}
-#selected-view .file-panel time{font-size:var(--text-small)}
-#selected-view .file-panel[data-ghost-hidden=true] #ghost-subject{visibility:hidden}
-#selected-view .collection-bottom{inset:0;display:block;padding:0;max-width:none;overflow:visible;pointer-events:none}
-#selected-view .collection-bottom>*{pointer-events:auto}
-#selected-view.inspecting .collection-bottom>*{pointer-events:none}
-#selected-view .selection-count{position:absolute;bottom:auto;width:max-content;height:auto;display:block}
-#selected-view .selection-count>span{display:block;width:max-content;background:transparent;white-space:nowrap;font-size:0.5625rem;line-height:0.875rem;letter-spacing:.11em}
-#selected-view .selection-count>div{gap:9px;align-items:baseline;margin-top:8px}
-#selected-view .selection-count strong{font-size:3.1875rem;font-weight:400;line-height:1;letter-spacing:-.04em}
-#selected-view .selection-count small{font-size:var(--text-small)}
-#selected-view .journal-navigation{position:absolute;display:block;bottom:auto;height:var(--array-control-height);margin:0}
-#selected-view .journal-navigation>button{position:absolute;top:calc((var(--array-control-height) - 32px)/2);width:32px;height:32px;padding:0;font-size:1rem;line-height:2rem}
-#previous-journal{left:0}
-#selected-view #journal-ticks{position:absolute;left:40px;top:0;display:block;height:var(--array-control-height);overflow:hidden;touch-action:none}
-#selected-view #journal-ticks button{position:absolute;padding:0;margin:0;background:var(--mark);transform:none}
-#selected-view #journal-ticks button[aria-current=true]{background:var(--fg)}
-#selected-view .group-navigation{position:absolute;bottom:auto;display:grid;grid-template-columns:36px minmax(0,1fr) 36px;align-items:center;width:232px;min-height:var(--array-control-height);height:auto;margin:0}
-#selected-view .group-navigation>div{min-width:0}
-#selected-view .group-navigation small{font-size:0.5625rem;line-height:0.75rem;letter-spacing:.08em;margin-bottom:3px;white-space:nowrap}
-#selected-view .group-navigation strong{display:block;font-size:var(--text-caption);font-weight:600;line-height:1rem;letter-spacing:normal}
-#selected-view .group-navigation strong>span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#selected-view .group-navigation>button{width:36px;height:36px;padding:0;font-size:1rem}
-#journal-tick-label{position:absolute;z-index:5;max-width:min(320px,calc(100% - 16px));width:max-content;padding:6px 8px;background:var(--fg);color:var(--bg);font:var(--text-small)/1.5 var(--font-ui);pointer-events:none}
-#journal-tick-label>span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#journal-tick-label::after{content:'';position:absolute;top:100%;left:var(--ruler-stem-left);height:10px;width:1px;background:var(--fg)}
-.inspecting #journal-tick-label{display:none}
-#journal-view .review-left:not([data-ready=true]){visibility:hidden}
-#journal-view .inspection-heading{position:absolute;transform:none;width:max-content;pointer-events:none}
-#journal-view .inspection-info{display:grid;gap:4px;font-size:var(--text-caption);line-height:1rem;letter-spacing:.08em}
-#journal-view .review-back{height:auto;width:max-content;max-width:none;display:flex;align-items:center}
-#journal-view #back{font-size:var(--text-caption);line-height:1.125rem;min-height:28px;padding:4px 10px;border:var(--rule-thin) solid var(--fg);background:var(--bg);text-align:left;max-width:100%;white-space:normal}
-#directory-position{font-size:var(--text-caption);color:var(--text-muted);font-variant-numeric:tabular-nums;white-space:nowrap}
-#journal-view .left-review-actions{position:absolute;bottom:auto;display:flex;width:max-content;height:auto;gap:12px;margin:0}
-#journal-view .left-review-actions>button{height:auto;min-height:28px;line-height:1.625rem;padding:0 12px;font-size:var(--text-caption);max-width:100%}
-#journal-view .paper-navigation{display:none}
-#journal-view .review-right{padding-top:24px;background:transparent;isolation:isolate}
-#journal-view .review-right::before{content:'';position:absolute;inset:0;z-index:0;background:var(--bg);opacity:var(--journal-reveal-progress,0);pointer-events:none}
-#journal-view .review-right>*{position:relative;z-index:1}
-#selected-view.inspection-replaying::after{
-  content:'INSPECTION REPLAY';position:absolute;z-index:7;pointer-events:none;
-  top:calc(var(--workspace-control-top) + 36px);left:calc(var(--workspace-gutter) + var(--workspace-control-inset));
-  padding:4px 8px;background:var(--fg);color:var(--bg);font:var(--text-caption)/1rem var(--font-ui)
-}
-:is(#journal-view,#list-reader-body,.list-paper-infos) button.missing-field{width:100%;text-align:left;font:inherit}
-:is(#journal-view,#list-reader-body,.list-paper-infos) button.missing-field:disabled{opacity:1}
-:is(#journal-view,#list-reader-body,.list-paper-infos) .date-precision{margin:0;padding:0;border:0;font:inherit;color:inherit;white-space:nowrap}
-#selected-view.returning-complete #array-empty{left:calc(100% - var(--array-pane-width));padding:24px;align-items:flex-start}
-#selected-view.returning-complete #array-empty h1{font-size:1.375rem}
-#selected-view.returning-complete #array-empty p{max-width:40ch}
-:is(#journal-view,#list-reader-body) #paper-detail.abstract-locked{overflow:auto}
-:is(#journal-view,#list-reader-body) #paper-detail.abstract-locked #paper-abstract{min-height:56px}
-:is(#journal-view,#list-reader-body,.list-paper-infos) .paper-author{display:inline;overflow-wrap:anywhere}
-:is(#journal-view,#list-reader-body) #paper-abstract .missing-field::after{content:'摘要尚未获得';display:block;position:absolute;top:0;left:0;right:0;margin:0;text-align:center;font:var(--text-small)/1.25rem var(--font-ui);color:var(--text-muted)}
+:is(#list-reader-body,.list-paper-infos) button.missing-field{width:100%;text-align:left;font:inherit}
+:is(#list-reader-body,.list-paper-infos) button.missing-field:disabled{opacity:1}
+:is(#list-reader-body,.list-paper-infos) .date-precision{margin:0;padding:0;border:0;font:inherit;color:inherit;white-space:nowrap}
+#list-reader-body #paper-detail.abstract-locked{overflow:auto}
+#list-reader-body #paper-detail.abstract-locked #paper-abstract{min-height:56px}
+:is(#list-reader-body,.list-paper-infos) .paper-author{display:inline;overflow-wrap:anywhere}
+#list-reader-body #paper-abstract .missing-field::after{content:'摘要尚未获得';display:block;position:absolute;top:0;left:0;right:0;margin:0;text-align:center;font:var(--text-small)/1.25rem var(--font-ui);color:var(--text-muted)}
 
 /* LIST moves the shared full Paper title above its Abstract, without a rule. */
 #list-paper-heading{min-width:0;flex-shrink:0}
@@ -109,23 +30,20 @@
 
 /* Reading roles. Keep the reader's column measure and all type sizes;
    select content, never the Kept film or a whole page/control container. */
-.title-text,
 #view-paper-title,
 #paper-authors,
 .abstract-heading,
 #paper-abstract,
 #load-status,
-#array-empty :is(h1,p),
 #list-view #list-empty{font-family:var(--font-reading)}
 #configuration-workspace :where(.s-browser-title h2,.s-journals-head>h2,.s-run-head>h2,.s-context h2,.s-reset h2,
-  .s-journal-card h3,.s-journal-row strong,.s-lookup-candidate strong,
+  .s-journal-card h3,.s-lookup-candidate strong,
   .s-help,.s-field-error,.s-message,.s-empty,.s-cover-status,.s-diagnostic p,
   .s-diagnostic-summary,.s-preview-summary,#s-dialog-title,#s-dialog-body p,
   #s-dialog-body li,
   .s-run-operation strong,.s-run-operation p,.s-run-record p,
   .s-run-impact li,.s-run-journals>li>strong,.s-run-journals>li>span){font-family:var(--font-reading)}
-/* The first two Journal context values are ISSN/eISSN, not reading copy. */
-#configuration-workspace #s-journal-detail dl>div:nth-child(n+3)>dd{font-family:var(--font-reading)}
+#configuration-workspace #s-journal-publication dd{font-family:var(--font-reading)}
 :is(#run-view,#run-inline) :is(#run-title,#run-stage,#run-description),
 #app-notice-summary,#app-notice-messages p{font-family:var(--font-reading)}
 /* Interface controls and technical values keep independent font roles. */
@@ -138,58 +56,19 @@
 #configuration-workspace .s-run-journals>li>details>ul>li>span,
 #app-notice :is(code,pre,kbd){font-family:var(--font-mono)}
 
-#selected-view .array-context,
-#selected-view .profile-heading>span:first-child,
-#selected-view .selection-count>span,
-#configuration-workspace :is(.s-eyebrow,.s-context-title,.s-context dt,.s-layout-caption,.s-directory-heading),
+#configuration-workspace :is(.s-eyebrow,.s-context-title,.s-context dt,.s-directory-heading),
 #configuration-workspace .s-run-metrics dt,
 :is(#run-view,#run-inline) .run-time{font-family:var(--font-ui)}
-#array-subject{font-family:var(--font-mono)}
 .view-nav small,.nav-inverse small,
-#list-count,#profile-identity,#directory-position,#run-elapsed,
+#list-count,#run-elapsed,
 #configuration-workspace :is(#s-preview-file,#s-group-count,#s-service-count),
 #configuration-workspace .s-run-metrics dd{font-family:var(--font-mono)}
 
 /* Display lettering; preserve the existing metrics and decoration. */
-.identity strong,#ghost-subject{font-family:var(--font-display)}
+.identity strong{font-family:var(--font-display)}
 
 body>footer{height:auto;min-height:35px;gap:8px 20px;flex-wrap:wrap;padding:4px 0}
 body>footer>span{white-space:nowrap}
-.array-debug-handle{display:none;position:absolute;z-index:8;touch-action:none;outline-offset:-3px}
-#selected-view.debug-resize.debug-editable #debug-split,
-#selected-view[data-debug-view=selected].debug-resize.debug-editable #debug-bottom{display:block}
-.array-widget-handle{display:none;position:absolute;z-index:4;left:0;top:-18px;width:24px;height:18px;cursor:move;touch-action:none;text-align:center;color:var(--accent);font:1rem/1.125rem var(--font-ui);background:transparent;pointer-events:auto}
-#selected-view[data-debug-view=selected].debug-resize.debug-editable .collection-bottom .array-widget-handle,
-#selected-view[data-debug-view=journal].debug-resize.debug-editable #journal-view .array-widget-handle{display:block}
-#debug-split{top:0;bottom:0;left:calc(100% - var(--array-pane-width) - 5px);width:10px;cursor:col-resize}
-#selected-view[data-debug-view=journal] #debug-split{left:calc(100% - var(--reader-pane-width) - 5px)}
-#debug-bottom{left:0;right:0;bottom:-5px;height:10px;cursor:row-resize}
-.array-debug-handle::after{content:'';position:absolute;background:var(--accent);opacity:.55}
-#debug-split::after{left:4px;top:0;bottom:0;width:1px}
-#debug-bottom::after{top:4px;left:0;right:0;height:1px}
-.array-debug-handle:hover::after{opacity:1}
-.debug-dragging{user-select:none}
-#selected-view .array-eyebrow{overflow:hidden}
-#selected-view .array-context{display:flex;white-space:nowrap;overflow:hidden}
-#selected-view .array-context strong{overflow:hidden;text-overflow:ellipsis}
-#selected-view .profile-heading{flex-wrap:nowrap;white-space:nowrap;gap:10px}
-#selected-view .profile-heading>span{min-width:0;overflow:hidden;text-overflow:ellipsis}
-#selected-view .profile-heading>span:last-child{margin-left:auto}
-/* Workspace layouts share one root; ARRAY keeps its own camera and geometry. */
-#selected-view{--workspace-control-inset:var(--index-rail-start);--workspace-control-top:24px}
-#array-layout-controls{position:absolute;left:calc(var(--workspace-gutter) + var(--workspace-control-inset));top:var(--workspace-control-top);z-index:9;background:var(--bg)}
-#selected-view[data-workspace-layout=list]>#array-layout-controls{display:none}
-#workspace-layout{display:flex;align-items:center;flex-wrap:nowrap;gap:10px;margin:0;min-width:0;max-width:100%;font:500 var(--text-caption)/1rem var(--font-ui);letter-spacing:.08em;white-space:nowrap}
-#workspace-layout .s-layout-options{max-width:100%;height:28px}
-#workspace-layout .s-layout-options>button{height:28px;min-height:28px;white-space:nowrap;padding-inline:9px}
-#list-layout-controls{min-width:0;padding:0 0 14px var(--workspace-control-inset)}
-@media(max-width:1200px){
-  #workspace-layout{gap:8px}
-  #workspace-layout .s-layout-options>button{padding-inline:5px}
-}
-@media(max-width:600px){#selected-view{--workspace-control-top:12px}}
-#selected-view[data-workspace-layout=list]{grid-template-columns:minmax(0,1fr)}
-#selected-view[data-workspace-layout=list]>:is(.collection,.file-panel,#journal-view,#array-empty,.array-debug-handle){display:none!important}
 #selected-view>#list-view{grid-area:1/1/2/-1;height:auto;max-height:none}
 #list-decision-tools{position:static;inset:auto;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:center;gap:12px;height:auto;pointer-events:auto}
 #list-decision-tools>button{min-height:28px;line-height:1.625rem;padding:0 10px}
