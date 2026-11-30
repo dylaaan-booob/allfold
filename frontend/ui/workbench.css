@@ -58,11 +58,11 @@ body[data-workbench=browser] #run-view{visibility:hidden;pointer-events:none}
 #workspace-search::backdrop{background:color-mix(in srgb,var(--fg) 22%,transparent)}
 .quick-open-field{display:flex;gap:6px;border-bottom:var(--rule-thin) solid var(--line-faint);padding:0 0 6px}
 .quick-open-field input{flex:1 1 0;min-width:0;height:36px;border:0;background:transparent;color:var(--fg);padding:0 8px;font:var(--text-body) var(--font-reading)}
-.quick-open-field button{flex:0 0 34px;font-size:20px}
+.quick-open-field button{flex:0 0 34px;font-size:1.25rem}
 #workspace-search-results{min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
 #workspace-search-results button{display:block;width:100%;min-height:46px;text-align:left;padding:6px 8px}
 #workspace-search-results button[aria-selected=true]{background:var(--fg);color:var(--bg)}
 #workspace-search-results strong,#workspace-search-results small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #workspace-search-results strong{font:500 var(--text-body) var(--font-reading)}
-#workspace-search-results small{font-size:10px;margin-top:3px;opacity:.75}
+#workspace-search-results small{font-size:0.625rem;margin-top:3px;opacity:.75}
 #workspace-search-empty{font-size:var(--text-small);margin:8px}

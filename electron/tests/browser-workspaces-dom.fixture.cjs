@@ -95,7 +95,7 @@ app.whenReady().then(async()=>{
     browser.sessionEvents.subscribe('beforeRequest',details=>{const url=new URL(details.url);return {cancel:['http:','https:'].includes(url.protocol)&&url.origin!==origin};});
     ipcMain.handle('cas:status',()=>({available:false,configured:false,revision:'fixture'}));disposeIPC=installBrowserIPC({ipcMain,hostWindow:win,origin,browser});await win.loadURL(origin+'/');win.show();app.focus({steal:true});win.focus();await ready(()=>Promise.resolve(win.isFocused()),'fixture Window focus');
     await ready(()=>host("window.uiWorkspace?.ready()&&!document.getElementById('settings-open').disabled&&document.querySelectorAll('#s-journals [data-journal]').length===1"),'shipped UI ready');
-    assert(await host("Array.from(document.querySelectorAll('.view-nav > button .nav-label'),node=>node.textContent).join('|')==='WORKSPACE|WORKFLOWS|JOURNALS|SETTINGS'"),'top-level Workflows navigation');
+    assert(await host("Array.from(document.querySelectorAll('.view-nav > button .nav-label'),node=>node.textContent).join('|')==='WORKSPACE|WORKFLOWS|JOURNALS|STYLE|SETTINGS'"),'top-level Workflows navigation');
     const type=async value=>host(`Object.assign(document.getElementById('s-search'),{value:${JSON.stringify(value)}}).dispatchEvent(new Event('input'))`);
     const search=async value=>{await click(win.webContents,'#search-open');await ready(()=>host("document.activeElement.id==='s-search'"),'Quick Open focus');await type(value);};
     await click(win.webContents,'#settings-open');
@@ -167,6 +167,11 @@ app.whenReady().then(async()=>{
     await page("code.value='' ");await completeChallenge();await page('scrollTo(0,0)');await capture('shipped-600x480-zoom125-complete');
     await click(win.webContents,'#browser-return');await ready(()=>host("workspaceNavigation.current()==='workspace'&&document.getElementById('view-paper-title').textContent==='Synthetic downloaded paper'"),'Browser returns to the same Paper');
     win.webContents.setZoomFactor(1);await size(1200,800);
+    await click(win.webContents,'#style-open');
+    await click(win.webContents,'[data-style-group="display"]');
+    await click(win.webContents,'#browser-open');await measured('shipped Style Focus');
+    await click(win.webContents,'#browser-return');
+    assert(await host("workspaceNavigation.current()==='style' && document.querySelector('[data-style-group=display]').getAttribute('aria-pressed')==='true' && document.activeElement.id==='browser-open'"),'Browser returns to the same Style category and focus');
     await click(win.webContents,'#workflows-open');await click(win.webContents,'#workflow-nav [data-workflow="login"]');
     await click(win.webContents,'#browser-open');await measured('shipped Login Focus');
     await click(win.webContents,'#browser-return');assert(await host("workspaceNavigation.current()==='login'&&document.activeElement.id==='browser-open'"),'Login page return focus');

@@ -293,12 +293,12 @@
     observer.observe(root);
     const fontLoaded = () => schedule(true);
     document.fonts?.addEventListener('loadingdone', fontLoaded);
-    const needsReflow = ({fontsChanged,sizeChanged}) => fontsChanged || sizeChanged;
     const beforeAppearance = window.allfoldAppearance.subscribeBefore(change => {
-      if (needsReflow(change)) rememberReadingState();
+      if (change.fontsChanged || change.sizeChanged || change.uiTextSizeChanged) rememberReadingState();
     });
     const afterAppearance = window.allfoldAppearance.subscribe(change => {
-      if (needsReflow(change)) schedule(true);
+      if (change.fontsChanged || change.sizeChanged) schedule(true);
+      else if (change.uiTextSizeChanged) schedule();
     });
     document.addEventListener('copy', copy);
 

@@ -270,7 +270,7 @@
     const array=inArray();
     const view=window.workspaceNavigation.current();
     const context=array?(arrayView==='journal'?'ARRAY · Journal':'ARRAY · Browse'):
-      ({workspace:'LIST',login:'Login',run:'Discover',journals:'Journals',settings:'Settings'})[view];
+      ({workspace:'LIST',login:'Login',run:'Discover',journals:'Journals',style:'Style',settings:'Settings'})[view];
     const next=[enabled,blocked,shown,view,arrayView,arrayDebug.editable,editingLayout].join('|');
     const changed=next!==presentation;
     presentation=next;

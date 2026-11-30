@@ -116,6 +116,46 @@ window.allfoldAppearance=(()=>{
       },
     },
   };
+  const modes=['light','dark'],customKeys=['bg','fg','accent'];
+  const rgb=hex=>[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16));
+  const hexByte=channel=>Math.max(0,Math.min(255,Math.round(channel))).toString(16).padStart(2,'0');
+  function luminance(hex){
+    const [r,g,b]=rgb(hex).map(value=>{
+      const channel=value/255;
+      return channel<=.04045?channel/12.92:((channel+.055)/1.055)**2.4;
+    });
+    return .2126*r+.7152*g+.0722*b;
+  }
+  function contrast(a,b){return (Math.max(a,b)+.05)/(Math.min(a,b)+.05);}
+  function deriveCustomMode(source,mode){
+    const reference=palettes.classic[mode],from=rgb(reference.bg),to=rgb(reference.fg);
+    const bg=rgb(source.bg),fg=rgb(source.fg),colors={...source};
+    for(const [key,value] of Object.entries(reference)){
+      if(customKeys.includes(key) || key==='on-accent')continue;
+      const referenceColor=rgb(value);
+      const steps=from.flatMap((v,i)=>Math.abs(to[i]-v)>8?[(referenceColor[i]-v)/(to[i]-v)]:[]);
+      const step=steps.length?steps.reduce((sum,value)=>sum+value,0)/steps.length:.5;
+      colors[key]='#'+bg.map((v,i)=>hexByte(v+(fg[i]-v)*step)).join('');
+    }
+    const accent=luminance(source.accent);
+    colors['on-accent']=contrast(luminance(source.bg),accent)>contrast(luminance(source.fg),accent)?source.bg:source.fg;
+    return Object.freeze(colors);
+  }
+  function color(value){
+    if(typeof value==='string' && /^#[0-9a-f]{6}$/i.test(value))return value.toLowerCase();
+  }
+  function customSources(value){
+    const custom={};
+    for(const mode of modes){
+      const source={};
+      for(const key of customKeys)source[key]=color(value?.[mode]?.[key])??palettes.classic[mode][key];
+      custom[mode]=Object.freeze(source);
+    }
+    return Object.freeze(custom);
+  }
+  function paletteColors(id,mode,custom=preferences.custom){
+    return id==='custom'?deriveCustomMode(custom[mode],mode):{...palettes[id][mode]};
+  }
   const sizes=Object.freeze({caption:9,label:13,body:15,directoryMeta:18,directoryTitle:24,directoryHeading:26});
   const textSizes={'caption':11,'small':12,'body':14,'abstract':16,'journal-title':25};
   const rules={thin:1,heavy:2};
@@ -127,46 +167,92 @@ window.allfoldAppearance=(()=>{
     id:'appearance.'+name,name,label,type:'enum',defaultValue,
     options:Object.freeze(entries.map(([value,label])=>Object.freeze({value,label}))),
   });
+  const percentage=(name,label,levels)=>choice(name,label,100,levels.map(level=>[level,level+'%']));
+  const caseIds=['white','blackout','marble','hazard','glass','frost','red','blue','coral','tide','aurora'];
   const selections=Object.freeze([
-    choice('palette','Palette','classic',Object.entries(palettes).map(([key,palette])=>[key,palette.label])),
+    choice('palette','Palette','classic',[...Object.entries(palettes).map(([key,palette])=>[key,palette.label]),['custom','CUSTOM']]),
     choice('mode','Mode','light',[['light','Light'],['dark','Dark'],['system','System']]),
+    choice('caseId','ARRAY case','white',caseIds.map(id=>[id,id.toUpperCase()])),
     choice('uiFont','Interface font','geist-mono',[['geist-mono','Geist Mono'],['system-sans','System Sans']]),
     choice('readingFont','Reading font','source-sans-3',[['source-sans-3','Source Sans 3'],['system-sans','System Sans']]),
-    choice('abstractSize','Abstract size',100,[[100,'100%'],[110,'110%'],[125,'125%']]),
+    percentage('abstractSize','Abstract size',[100,110,125]),
+    percentage('uiTextSize','Interface text size',[80,90,100,110,125,150]),
+    percentage('arrayScale','ARRAY scale',[80,90,100,115,130]),
+    percentage('inspectionScale','Inspection scale',[100,115,130,150]),
     choice('motion','Motion','system',[['system','Follow system'],['reduce','Reduce motion']]),
   ]);
+  const definition=Object.fromEntries(selections.map(parameter=>[parameter.name,parameter]));
+  const builtinPresets=Object.freeze([
+    ['CLASSIC','classic','white'],['BLACKOUT','classic','blackout'],['HAZARD','hazard','hazard'],
+    ['HEARTH','hearth','frost'],['MATCHA','matcha','marble'],['COLD FRONT','front','tide'],
+    ['LIVEWIRE','livewire','glass'],['FLARE','flare','coral'],
+  ].map(([name,palette,caseId])=>Object.freeze({id:'builtin:'+caseId,name,palette,caseId})));
   const editableColors={'bg':'Background','fg':'Foreground','fg-soft':'Soft foreground','text-muted':'Muted text',
     'panel':'Panel','line-dim':'Divider','accent':'Accent','on-accent':'On accent'};
-  const colorParameters=Object.freeze(Object.entries(palettes).flatMap(([palette,branches])=>
-    ['light','dark'].flatMap(mode=>Object.entries(editableColors).map(([name,label])=>Object.freeze({
-      id:'appearance.palette.'+palette+'.'+mode+'.'+name,palette,mode,name,label,type:'color',defaultValue:branches[mode][name],
+  const colorParameters=Object.freeze([...Object.keys(palettes),'custom'].flatMap(palette=>
+    modes.flatMap(mode=>(palette==='custom'?customKeys:Object.keys(editableColors)).map(name=>Object.freeze({
+      id:'appearance.palette.'+palette+'.'+mode+'.'+name,palette,mode,name,label:editableColors[name],type:'color',
+      defaultValue:(palette==='custom'?palettes.classic:palettes[palette])[mode][name],
     })))));
   function validate(parameter,value){
     if(parameter.type==='enum')return parameter.options.find(option=>option.value===value)?.value;
-    if(parameter.type==='color' && typeof value==='string' && /^#[0-9a-f]{6}$/i.test(value))return value.toLowerCase();
+    if(parameter.type==='color')return color(value);
+  }
+  function loadPresets(records){
+    const presets=[],ids=new Set();
+    for(const record of Array.isArray(records)?records:[]){
+      const {id,name,palette,mode,caseId,custom}=record??{};
+      if(typeof id!=='string' || !id.startsWith('user:') || ids.has(id) || typeof name!=='string' || !name.trim())continue;
+      if(!validate(definition.palette,palette) || !validate(definition.mode,mode) || !validate(definition.caseId,caseId))continue;
+      const preset={id,name,palette,mode,caseId};
+      if(palette==='custom'){
+        if(!modes.every(mode=>customKeys.every(key=>color(custom?.[mode]?.[key]))))continue;
+        preset.custom=customSources(custom);
+      }
+      presets.push(Object.freeze(preset));
+      ids.add(id);
+    }
+    return Object.freeze(presets);
   }
 
   const preferenceKey='allfold.ui.appearance',subscribers=new Set(),beforeSubscribers=new Set();
   const systemDark=window.matchMedia?.('(prefers-color-scheme: dark)');
   const systemReduce=window.matchMedia?.('(prefers-reduced-motion: reduce)');
+  function resolveMode(mode){return mode==='system'?(systemDark?.matches?'dark':'light'):mode;}
   let preferences,overrides={},current,storageError='';
   function load(){
     let record;
     try{record=JSON.parse(localStorage.getItem(preferenceKey));}
     catch{storageError='无法读取已保存的外观偏好';}
-    return Object.fromEntries(selections.map(parameter=>[parameter.name,
+    const values=Object.fromEntries(selections.map(parameter=>[parameter.name,
       validate(parameter,record?.[parameter.name])??parameter.defaultValue]));
+    return {...values,custom:customSources(record?.custom),userPresets:loadPresets(record?.userPresets)};
+  }
+  function persist(){
+    try{localStorage.setItem(preferenceKey,JSON.stringify(preferences));storageError='';}
+    catch{storageError='外观偏好已应用，本次更改未保存';}
+    publish();
+  }
+  function applyCombination({palette,caseId,mode,custom}){
+    preferences.palette=palette;
+    preferences.caseId=caseId;
+    if(mode!==undefined)preferences.mode=mode;
+    if(custom!==undefined)preferences.custom=custom;
+    persist();
   }
   function resolve(){
     const selected=Object.fromEntries(selections.map(({id,name})=>[name,overrides[id]??preferences[name]]));
-    const resolvedMode=selected.mode==='system'?(systemDark?.matches?'dark':'light'):selected.mode;
-    const base=palettes[selected.palette][resolvedMode],prefix='appearance.palette.'+selected.palette+'.'+resolvedMode+'.';
-    const colors=Object.freeze(Object.fromEntries(Object.entries(base).map(([name,value])=>[name,overrides[prefix+name]??value])));
+    const resolvedMode=resolveMode(selected.mode);
+    const custom=selected.palette==='custom',prefix='appearance.palette.'+selected.palette+'.'+resolvedMode+'.';
+    const base=custom?preferences.custom[resolvedMode]:palettes[selected.palette][resolvedMode];
+    const branch=Object.freeze(Object.fromEntries(Object.entries(base).map(([name,value])=>[name,overrides[prefix+name]??value])));
+    const colors=custom?deriveCustomMode(branch,resolvedMode):branch;
     const fonts=Object.freeze({ui:selected.uiFont==='system-sans'?systemSans:mono,
       reading:selected.readingFont==='system-sans'?systemSans:reading,mono,display});
     const hasActiveOverrides=selections.some(({id})=>Object.hasOwn(overrides,id)) ||
       Object.keys(base).some(name=>Object.hasOwn(overrides,prefix+name));
-    return Object.freeze({...selected,resolvedMode,colors,fonts,sizes,hasActiveOverrides,
+    const canvasSizes=Object.freeze(Object.fromEntries(Object.entries(sizes).map(([name,px])=>[name,px*selected.uiTextSize/100])));
+    return Object.freeze({...selected,resolvedMode,colors,fonts,sizes:canvasSizes,hasActiveOverrides,
       reducedMotion:selected.motion==='reduce' || Boolean(systemReduce?.matches)});
   }
   function publish(){
@@ -176,13 +262,19 @@ window.allfoldAppearance=(()=>{
     const fontsChanged=!previous || previous.uiFont!==current.uiFont || previous.readingFont!==current.readingFont;
     const sizeChanged=!previous || previous.abstractSize!==current.abstractSize;
     const motionChanged=!previous || previous.reducedMotion!==current.reducedMotion;
-    const change={current,previous,colorsChanged,fontsChanged,sizeChanged,motionChanged};
+    const uiTextSizeChanged=previous?.uiTextSize!==current.uiTextSize;
+    const change={current,previous,colorsChanged,fontsChanged,sizeChanged,motionChanged,uiTextSizeChanged,caseChanged:previous?.caseId!==current.caseId,
+      arrayScaleChanged:previous?.arrayScale!==current.arrayScale,inspectionScaleChanged:previous?.inspectionScale!==current.inspectionScale};
     for(const callback of beforeSubscribers)callback(change);
     const root=window.document?.documentElement;
     if(root){
       if(!previous){
-        for(const [name,size] of Object.entries(textSizes))root.style.setProperty('--text-'+name,size+'px');
         for(const [name,width] of Object.entries(rules))root.style.setProperty('--rule-'+name,width+'px');
+      }
+      if(uiTextSizeChanged){
+        root.style.setProperty('--ui-text-scale',String(current.uiTextSize/100));
+        for(const [name,size] of Object.entries(textSizes))
+          root.style.setProperty('--text-'+name,(name==='abstract'?size:size*current.uiTextSize/100)+'px');
       }
       if(colorsChanged)for(const [name,value] of Object.entries(current.colors))root.style.setProperty('--'+name,value);
       if(fontsChanged)for(const [name,value] of Object.entries(current.fonts))root.style.setProperty('--font-'+name,value);
@@ -197,20 +289,51 @@ window.allfoldAppearance=(()=>{
   for(const media of [systemDark,systemReduce])media?.addEventListener('change',publish);
 
   return Object.freeze({
-    selections,colorParameters,validate,
+    selections,colorParameters,validate,paletteColors,resolveMode,builtinPresets,
+    get userPresets(){return preferences.userPresets;},
+    savePreset(name){
+      if(typeof name!=='string' || !name.trim())throw new TypeError('Enter a preset name');
+      const {palette,mode,caseId,custom}=preferences;
+      const preset={id:'user:'+crypto.randomUUID(),name:name.trim(),palette,mode,caseId};
+      if(palette==='custom')preset.custom=custom;
+      preferences.userPresets=Object.freeze([...preferences.userPresets,Object.freeze(preset)]);
+      persist();
+      return preset.id;
+    },
+    applyPreset(id){
+      const preset=builtinPresets.find(preset=>preset.id===id)??preferences.userPresets.find(preset=>preset.id===id);
+      if(preset)applyCombination(preset);
+    },
+    deletePreset(id){
+      if(preferences.userPresets.some(preset=>preset.id===id)){
+        preferences.userPresets=Object.freeze(preferences.userPresets.filter(preset=>preset.id!==id));
+        persist();
+      }
+    },
+    restoreDefaultPreset(){
+      applyCombination({palette:definition.palette.defaultValue,caseId:definition.caseId.defaultValue,mode:definition.mode.defaultValue});
+    },
     get current(){return current;},
     get storageError(){return storageError;},
     preference:name=>preferences[name],
     setPreference(name,value){
-      const parameter=selections.find(parameter=>parameter.name===name);
+      const parameter=Object.hasOwn(definition,name)?definition[name]:undefined;
       if(!parameter || validate(parameter,value)===undefined)throw new TypeError('Invalid appearance preference');
       preferences[name]=value;
-      try{localStorage.setItem(preferenceKey,JSON.stringify(preferences));storageError='';}
-      catch{storageError='外观偏好已应用，本次更改未保存';}
-      publish();
+      persist();
+    },
+    setCustomColor(mode,key,value){
+      const normalized=color(value);
+      if(!modes.includes(mode) || !customKeys.includes(key) || !normalized)throw new TypeError('Invalid custom color');
+      const custom=preferences.custom;
+      preferences.custom=customSources({...custom,[mode]:{...custom[mode],[key]:normalized}});
+      persist();
     },
     setOverrides(values){overrides=values;publish();},
-    parameterValue(parameter){return parameter.type==='color'?(overrides[parameter.id]??parameter.defaultValue):current[parameter.name];},
+    parameterValue(parameter){
+      if(parameter.type!=='color')return current[parameter.name];
+      return overrides[parameter.id]??(parameter.palette==='custom'?preferences.custom[parameter.mode][parameter.name]:parameter.defaultValue);
+    },
     subscribeBefore(callback){beforeSubscribers.add(callback);return ()=>beforeSubscribers.delete(callback);},
     subscribe(callback){subscribers.add(callback);return ()=>subscribers.delete(callback);},
   });

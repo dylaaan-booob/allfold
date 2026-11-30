@@ -6,14 +6,24 @@ These are the editable UI sources and local assets. The build copies delivery re
 
 | Source | Fixed revision | Use and notice |
 | --- | --- | --- |
-| RhinE | `aa92ac9aa8fd8c611f5121583ae7c2a406b52607`, `7ebb9dbbcc0dacf89fb9a8f49a6b523aefe063ce` | Archive sprites, inspection frames, layout and control adaptations. MIT, Copyright (c) 2026 the Audio Archive authors. [Notice](licenses/RhinE-MIT.txt) |
-| [RhinE 2.4.1](https://github.com/ericzhang12111-cell/RhinE/tree/e8a32cb680c3b2669e5c67c29714ac593e781956) | `e8a32cb680c3b2669e5c67c29714ac593e781956` | Eight ordinary Light/Dark palettes from `theme/tokens/tokens.json`. Allfold calls the original ARCHIVE palette CLASSIC. Semantic colors, local preferences, font invalidation and motion follow the token, settings and motion modules. [MIT notice](licenses/RhinE-MIT.txt) |
+| RhinE | `aa92ac9aa8fd8c611f5121583ae7c2a406b52607`, `7ebb9dbbcc0dacf89fb9a8f49a6b523aefe063ce` | Shelf rails, layout and control adaptations. MIT, Copyright (c) 2026 the Audio Archive authors. [Notice](licenses/RhinE-MIT.txt) |
+| [RhinE 2.4.1](https://github.com/ericzhang12111-cell/RhinE/tree/e8a32cb680c3b2669e5c67c29714ac593e781956) | `e8a32cb680c3b2669e5c67c29714ac593e781956` | Eleven local case sets from `theme/assets/render/case`; Style cards and built-in combinations from `theme/js/style.js`; eight Light/Dark palettes from `theme/tokens/tokens.json` and CUSTOM derivation from `theme/js/lib/custom.js`. Allfold calls the upstream ARCHIVE palette CLASSIC. Local preference resolution and rendering use the Allfold DOM and Canvas. [MIT notice](licenses/RhinE-MIT.txt) |
 | Blog Theme | `6f1e5b0c9a7e9b253db8b8a9b93a397c07d7ba93` | Transitions, abstract line metrics, Discover video and retained Kept scene inputs. MIT, Copyright (c) 2026 LBEILC. [Notice](licenses/Blog-Theme-MIT.txt) |
 | RhineLabUI | `12cc5e4013acb9408f753ff71de6b8492299b7c8` | Settings form and controls. MIT, Copyright (c) 2026 LBEILC. [Notice](licenses/RhineLabUI-MIT.txt) |
 | [Justice](https://github.com/kitlangton/justice) | `@kitlangton/justice` 0.3.1, `0930a34b1fb0421e859cb66db4ce2ae9b6778f90` | Local `justice.js` engine. MIT, Copyright (c) 2026 Kit Langton. [Notice](licenses/Justice-MIT.txt) |
 | [Cropper.js](https://github.com/fengyuanchen/cropperjs/tree/v1.7.0) | 1.7.0 | Unmodified JS/CSS in `assets/vendor/cropperjs-1.7.0/`. MIT, Chen Fengyuan. [Notice](licenses/Cropperjs-MIT.txt) |
 
 Justice is a retained local asset, rebuilt from the fixed npm package's `dist/engine.js` with esbuild as an IIFE named `Justice`; normal UI setup does not redownload it. Version 0.3.1 supplies the MIT notice for the unchanged 0.3.0 engine. Cropper.js is loaded locally without a CDN.
+
+## ARRAY case artwork
+
+The editable distribution assets live under `assets/cases/<id>/`. Regenerate from a local checkout at the RhinE 2.4.1 revision above with the project's locked Pillow dependency:
+
+```sh
+uv run --locked python tools/prepare_array_cases.py /path/to/RhinE
+```
+
+Each case includes one clear Hero for Style cards and the selected preview, two shelf sprites, 60 cropped Inspection frames and its own geometry and ink metadata. The preparation halves each source raster with alpha-aware Lanczos resampling and encodes the result as lossless WebP. Shelf geometry already uses 600 × 600 logical pixels. Inspection coordinates, crop rectangles and pixels per unit are halved together for the 900 × 900 logical canvas. The renderer stretches each cropped raster into its recorded rectangle, independently of its encoded pixel dimensions. The normal UI build copies these prepared assets offline.
 
 ## Fonts
 

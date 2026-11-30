@@ -38,7 +38,12 @@ The Electron window minimum is 600 × 480 logical pixels. The Chromium fixtures 
 
 ## Appearance
 
-**Settings → Appearance** saves the palette, mode, interface font, reading font, abstract size and motion preference in the local renderer. The defaults are CLASSIC Light, Geist Mono for the interface, Source Sans 3 for reading, 100% abstract size and Follow system motion. System Sans uses the platform font stack. Technical and display text retain their own font roles. Abstract size applies to paragraphs and subsection headings in the Reader.
+**Style** has its own top-level navigation and Quick Open command. Cards preview on hover or keyboard focus and apply on activation. The renderer saves ordinary choices locally.
+
+- **ARRAY CASE** chooses one of 11 cases. WHITE is the default. Style loads Hero previews. ARRAY loads the selected case's shelf images and geometry, then loads its frames for Journal Inspection. Switching the case keeps the Journal and Paper selection. A failed stage can be retried in place.
+- **COLOUR SCHEME** offers eight built-in palettes plus CUSTOM. CUSTOM records the background, foreground and accent of both Light and Dark, and derives the other semantic colours from them.
+- **DISPLAY** starts with Geist Mono for the interface, Source Sans 3 for reading and Follow system motion. System Sans uses the platform stack. Interface text, abstract text, shelf size and expanded Inspection size each default to 100%. Abstract size applies to paragraphs and subsection headings independently of interface text size. Shelf and Inspection zoom respect the available pane space.
+- **PRESETS** saves the ordinary palette, mode and case. A named CUSTOM combination also captures its two sets of source colours. Built-in combinations keep the current mode. Deleting a saved combination leaves the applied appearance in place. Restoring the default applies CLASSIC, Light and WHITE. Fonts, text sizes, zoom, motion and layout preferences remain independent.
 
 **System** resolves light or dark as the OS changes. **Reduce motion** and the OS reduced-motion preference both settle active transitions. Discover progress and elapsed time continue while visual motion is reduced.
 
@@ -48,7 +53,7 @@ Enable **Developer Mode** in Settings and use **Inspector** in the header. The p
 
 - Workbench layout fields show preferred widths. Ordinary Sidebar resizing in Developer Mode changes the developer override, including during **Preview**.
 - ARRAY fields show size targets, timing and positions. **Edit Layout** exposes the existing pointer handles and arrow-key adjustments. Size and position fields show **Auto** for source-driven layout. Positions stay normalized to their containers. ARRAY applies timing changes at a settled transition boundary and applies shelf-capacity changes when an input finishes.
-- Appearance fields select a palette, mode, fonts, abstract size and motion. The visible color controls edit the resolved palette and mode. For example, `appearance.palette.classic.dark.bg` affects only CLASSIC Dark. Ordinary settings continue saving while a developer override is active. Inherit resumes the current ordinary preference.
+- Appearance fields share Style’s palette, case, mode, font, size, zoom and motion definitions. The visible color controls edit the resolved palette and mode. For example, `appearance.palette.classic.dark.bg` affects only CLASSIC Dark. Ordinary settings continue saving while a developer override is active. Inherit resumes the current ordinary preference.
 - Save, Revert, Defaults and file exchange cover the full set of defined parameters, including groups outside the current view. Paper Developer Tools retain their independent entry and permissions.
 
 Normal rendering resolves source defaults with the user's appearance and Sidebar preferences. Developer Mode adds the session's sparse working overrides. Closing the panel or turning off Developer Mode keeps those overrides in memory. Only the last successful snapshot initializes the next session. Responsive allocation reads preferred sizes and produces effective widths, Sidebar mode and content width for display.
@@ -110,8 +115,8 @@ Import validates known overrides against the current definitions and checks link
 
 #### Principles for UI01–UI08
 
-- Expose parameters with a concrete manual tuning use. Keep their stable IDs and formal defaults with the owning definitions. The appearance module owns the product preferences and design tokens used by Settings and future Style controls. The Inspector references those definitions and layers Working Overrides over normal resolution. Theme values, Tokens and user presets have one owner each.
-- Normal settings write user preferences. Inspector edits and direct developer gestures write Working Overrides. For a shared control, define both write paths and the value that resolves when Developer Mode is off. Keep the current Sidebar rule and determine specific Style parameters and controls in UI02.
+- Expose parameters with a concrete manual tuning use. Keep their stable IDs and formal defaults with the owning definitions. The appearance module owns the product preferences and design tokens used by Style. The Inspector references those definitions and layers Working Overrides over normal resolution. Theme values, Tokens and user presets have one owner each.
+- Normal settings write user preferences. Inspector edits and direct developer gestures write Working Overrides. For a shared control, define both write paths and the value that resolves when Developer Mode is off. The appearance module resolves Style preferences beneath Inspector overrides.
 - DOM, Canvas and animation share parameter validation, history and exchange. Components own their rendering and responsive constraints. Measurements are observations. Preserve local updates and on-demand frames, and keep Paper actions, task state, the Reader lifecycle and configuration drafts with their existing owners.
 
 ## Workspace ownership and retained boundaries
@@ -141,7 +146,7 @@ initialization, explicit Sync, Reset/Switch, structural changes and resync.
 | --- | --- | --- |
 | Discover | Overview and Provider Directory share a Rail/Flyout; provider configuration uses the Functional Sidebar. Fullscreen Run can minimize into the inline status while its original task continues. | Synthetic DOM checks cover normal and constrained layouts and editing during an active Run. Real Provider and WoS results require separate service acceptance. |
 | Browser | One grouped Tabs flyout opens from the left rail, with the webpage in Focus. Search and History temporarily suspend the native View. | Rendered fixtures use synthetic pages and check Page identity, overlays, input, focus and host zoom. |
-| Settings | Application/Appearance/Data/Developer use one bounded column; System diagnostics open through the Tool Rail. Container rules adapt fields without globally stacking workspace columns. | File, Reset and credential operations retain their own previews/confirmation. |
+| Settings | Application/Data/Developer use one bounded column; System diagnostics open through the Tool Rail. Container rules adapt fields without globally stacking workspace columns. | File, Reset and credential operations retain their own previews/confirmation. |
 | ARRAY | Canvas retains its own geometry, Inspection transitions and shared Reader lifecycle. Disable preference and the Index flyout's ARRAY entry remain. | Chromium fixtures cover restoration, normal-motion replay and reduced-motion skip. Visual judgment remains part of manual acceptance. |
 | CSS/build | Window variables remain in shell rules; workspace dimensions stay local. The build bundles the retained LIST Reader controller. | Generated resources are rebuilt; the Discover animation retains its existing assets. |
 

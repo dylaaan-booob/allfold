@@ -202,8 +202,10 @@ function arrayFrame(width = W, height = H) {
   const ax=journalMeta.axes, m=journalMeta.array, points=casePoly();
   const boxWidth=Math.max(...points.map(p=>p[0]))-Math.min(...points.map(p=>p[0]));
   const boxHeight=Math.max(...points.map(p=>p[1]))-Math.min(...points.map(p=>p[1]));
-  const k=Math.max(.05,Math.min(.54 * ARRAY_FRAME.scale * clamp(Math.min(width/936,height/731),1,1.6),
-    (width-dp(48))/boxWidth,(height-dp(106))/boxHeight));
+  const preferred=.54 * ARRAY_FRAME.scale * clamp(Math.min(width/936,height/731),1,1.6);
+  const available=Math.max(.05,Math.min((width-dp(48))/boxWidth,(height-dp(106))/boxHeight));
+  const baseK=Math.min(preferred,available);
+  const k=Math.min(preferred * effectiveAppearance.arrayScale/100,available);
   const lift=caseTargets(0,{sel:0},true,null,-1).lift;
   const center=m.cover.reduce((p,q)=>[p[0]+q[0]/4,p[1]+q[1]/4],[0,0]);
   const offset=[(center[0]-m.origin[0])*k,(center[1]-m.origin[1]+lift*ax.z[1])*k];
@@ -213,7 +215,7 @@ function arrayFrame(width = W, height = H) {
   const anchor=Math.max(0,((height-dp(56))/2-y-offset[1])/(ax.y[1]*k));
   // The resting cover center passes through the center of the artwork area.
   // This origin depends on the viewport only, never on the selected Journal.
-  return {k,baseK:k,x:width/2-offset[0]-anchor*ax.y[0]*k,y,anchor,width,height};
+  return {k,baseK,x:width/2-offset[0]-anchor*ax.y[0]*k,y,anchor,width,height};
 }
 function geometry() {
   return arrayFrame();
@@ -237,8 +239,8 @@ function sourceIdentity(source) {
 function spine(q, ox, oy, k, identifier, label = 'ISSN / eISSN') {
   ctx.save(); ctx.transform((q[1][0] - q[0][0]) * k / 100, (q[1][1] - q[0][1]) * k / 100,
     (q[3][0] - q[0][0]) * k / 60, (q[3][1] - q[0][1]) * k / 60, ox + q[0][0] * k, oy + q[0][1] * k);
-  ctx.fillStyle = effectiveAppearance.colors.panel; ctx.fillRect(3, 2, 94, 56);
-  ctx.fillStyle = effectiveAppearance.colors.fg; ctx.font = canvasFont('ui','label',500); ctx.fillText(label, 8, 21);
+  ctx.fillStyle = journalMeta.skin.topPaper ?? effectiveAppearance.colors.panel; ctx.fillRect(3, 2, 94, 56);
+  ctx.fillStyle = journalMeta.skin.labelInk ?? effectiveAppearance.colors.fg; ctx.font = canvasFont('ui','label',500); ctx.fillText(label, 8, 21);
   ctx.font = canvasFont('mono','body'); ctx.fillText(identifier, 8, 48); ctx.restore();
 }
 function topTitle(group, index, ox, oy, k) {
@@ -246,7 +248,8 @@ function topTitle(group, index, ox, oy, k) {
   const map = (x, y, z) => [ox + (m[0] + x * ax.x[0] + y * ax.y[0] + z * ax.z[0]) * k, oy + (m[1] + x * ax.x[1] + y * ax.y[1] + z * ax.z[1]) * k];
   const a = map(-1.8, .15, 3.5), b = map(1.1, .15, 3.5), c = map(-1.8, -.15, 3.5);
   ctx.save(); ctx.transform((b[0] - a[0]) / 290, (b[1] - a[1]) / 290, (c[0] - a[0]) / 33, (c[1] - a[1]) / 33, ...a);
-  ctx.fillStyle = effectiveAppearance.colors.panel; ctx.fillRect(0, 0, 290, 33); ctx.fillStyle = effectiveAppearance.colors.fg;
+  ctx.fillStyle = journalMeta.skin.topPaper ?? effectiveAppearance.colors.panel; ctx.fillRect(0, 0, 290, 33);
+  ctx.fillStyle = journalMeta.skin.topInk ?? effectiveAppearance.colors.fg;
   ctx.font = canvasFont('ui','label',500);
   let title = shelves[group].journals[index].name.toUpperCase();
   if (ctx.measureText(title).width > 275) {
@@ -265,7 +268,7 @@ function arrayCase(group, index, track, frame) {
   const clear = active ? c.clear.x : 0;
   const g = geometry(), m = journalMeta.array;
   const [sx, sy] = projection(group, index, c.lift.x + (isInspected ? 2.2 * phaseLift(frame) : 0), c.gap.x, position);
-  const ox = sx - m.origin[0] * g.k, oy = sy - m.origin[1] * g.k, size = 600 * g.k;
+  const ox = sx - m.origin[0] * g.k, oy = sy - m.origin[1] * g.k, [width,height] = journalMeta.array_res.map(size=>size*g.k);
   ctx.save();
   const artworkPair = journal && journalCover(journal);
   const tint = rowTint(position);
@@ -278,11 +281,11 @@ function arrayCase(group, index, track, frame) {
     ctx.save(); ctx.globalAlpha *= tint;
     ctx.beginPath(); transformedQuad(m.cover, ox, oy, g.k).forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y));
     ctx.closePath(); ctx.fillStyle = effectiveAppearance.colors.bg; ctx.fill(); ctx.restore();
-    ctx.drawImage(tintedSprite(arrayFrost, tint, 'case'), ox, oy, size, size);
+    ctx.drawImage(tintedSprite(arrayFrost, tint, 'case'), ox, oy, width, height);
   } else {
     if (artworkPair && clear > .01) quadImage(artworkPair.image, m.cover, ox, oy, g.k, clamp(clear));
-    ctx.save(); ctx.globalAlpha *= 1 - clamp(clear); ctx.drawImage(arrayFrost, ox, oy, size, size); ctx.restore();
-    ctx.save(); ctx.globalAlpha *= clamp(clear); ctx.drawImage(arrayClear, ox, oy, size, size); ctx.restore();
+    ctx.save(); ctx.globalAlpha *= 1 - clamp(clear); ctx.drawImage(arrayFrost, ox, oy, width, height); ctx.restore();
+    ctx.save(); ctx.globalAlpha *= clamp(clear); ctx.drawImage(arrayClear, ox, oy, width, height); ctx.restore();
   }
   ctx.restore();
   ctx.save();
@@ -476,7 +479,7 @@ function syncCaseCache(group) {
 }
 
 function tick(now) {
-  if(!arrayActive() || !journalMeta){running=false;lastTime=0;return;}
+  if(!arrayActive()){running=false;lastTime=0;return;}
   const dt = lastTime ? Math.min(.05, (now - lastTime) / 1000) : .016;
   lastTime = now;
   let more = false;
@@ -486,7 +489,7 @@ function tick(now) {
     syncInspectionPanel(inspectionReplay??inspection);
   }
   if (arrayActive() && !shelves.length && !readerContext) { draw(); running = false; lastTime = 0; return; }
-  if (arrayActive() && state.view === 'selected') {
+  if (journalMeta && state.view === 'selected') {
     more = updateRuler(dt) || more;
     strip.to = state.track;
     more = stepSpring(strip, dt) || more;
@@ -511,7 +514,7 @@ function tick(now) {
   if (more) requestAnimationFrame(tick);
   else { running = false; lastTime = 0; }
 }
-function wake() { if (arrayActive() && journalMeta && !running && state.businessReady) { running = true; lastTime = 0; requestAnimationFrame(tick); } }
+function wake() { if (arrayActive() && (journalMeta || inspectionMoving()) && !running && state.businessReady) { running = true; lastTime = 0; requestAnimationFrame(tick); } }
 function resize({preserveDirectory=false}={}) {
   syncNavigation();
   if(readerContext && listActive())fillAbstractPlaceholder();
@@ -519,8 +522,10 @@ function resize({preserveDirectory=false}={}) {
 }
 function resizeArray({preserveDirectory=true}={}) {
   if(!arrayActive() || !arrayLayout)return;
-  const dimensions=arrayDebug.layout(dp(arrayLayout.infoWidth+arrayLayout.rightMargin)+dp(arrayLayout.gap),
-    clamp($('selected-view').clientWidth*.48,640,900));
+  const width=arrayStage.clientWidth;
+  // Keep space for the artwork and its controls at the supported window minimum.
+  const dimensions=arrayDebug.layout(Math.min(dp(arrayLayout.infoWidth+arrayLayout.rightMargin)+dp(arrayLayout.gap),width*.60),
+    Math.min(clamp(width*.48,640,900),width*.60));
   const r = canvas.getBoundingClientRect();
   stageWidth=r.width;H=r.height;
   // RhinE infoX / arrayW: round the content + right margin together, then the gap.
@@ -724,13 +729,15 @@ function renderJournalFile(groupIndex, slot) {
 }
 function layoutPaperPreview() {
   const list=lists.get(filePanel.dataset.journal),more=$('open-journal-more');
-  if (!list || filePanel.hidden) return;
+  if (!list || filePanel.hidden || !list.getClientRects().length) return;
   const total=list.children.length;
-  // More follows the final visible row in normal flow; reserve its 28px plus 12px gap only when needed.
-  const room=$('array-preview').clientHeight,allFit=total*30<=room;
-  const fit=Math.min(total,Math.max(0,Math.floor((room-(allFit?0:40))/30)));
+  const rowHeight=total?parseFloat(getComputedStyle(list.firstElementChild).height):1;
+  const room=$('array-preview').clientHeight,allFit=total*rowHeight<=room;
+  const moreStyle=getComputedStyle(more);
+  const moreHeight=parseFloat(moreStyle.height)+parseFloat(moreStyle.marginTop);
+  const fit=Math.min(total,Math.max(0,Math.floor((room-(allFit?0:moreHeight))/rowHeight)));
   [...list.children].forEach((row,i)=>{row.hidden=i>=fit;});
-  $('paper-lists').style.height=`${fit*30}px`;
+  $('paper-lists').style.height=`${fit*rowHeight}px`;
   const remaining=Math.max(0,total-fit);
   more.hidden=remaining===0;
   more.textContent=`+ ${remaining} MORE · OPEN JOURNAL`;
@@ -1032,11 +1039,14 @@ window.addEventListener('workspace-data-changed',refreshInspectionReplay);
 function inspectionScale() {
   const crop = journalMeta.inspect.at(-1).crop;
   const k0 = geometry().baseK * journalMeta.array_ppu / journalMeta.inspect_ppu;
-  return Math.max(Number.EPSILON, Math.min(k0 * 2.05, inspectionWidth * .9 / crop[2], Math.max(1,H - 190) / crop[3]));
+  const normal=Math.min(k0 * 2.05, inspectionWidth * .9 / crop[2], Math.max(1,H - 190) / crop[3]);
+  // At larger settings the artwork can use the default composition's spare margins.
+  return Math.max(Number.EPSILON, Math.min(normal * effectiveAppearance.inspectionScale/100,
+    Math.max(1,inspectionWidth-16) / crop[2], Math.max(1,H-128) / crop[3]));
 }
 function inspectionPose(frame=inspection) {
   const turning = phaseTurn(frame);
-  if (!turning) return null;
+  if (!turning || !journalMeta) return null;
   const g = geometry(), c = caseState(state.shelf,selectedRow().sel);
   const [sx, sy] = projection(state.shelf, selectedRow().sel, c.lift.x + 2.2 * phaseLift(frame), c.gap.x);
   const start = [sx + (journalMeta.array.center[0] - journalMeta.array.origin[0]) * g.k,
@@ -1075,6 +1085,15 @@ function layoutJournalControls(bounds) {
   const boxes=journalControlGeometry(area.clientWidth,area.clientHeight,bounds,
     {headingWidth:heading.width,headingHeight:heading.height,backWidth:back.width,backHeight:back.height,
       actionsWidth:actions.width,actionsHeight:actions.height},arrayDebug.values.positions);
+  if(!arrayDebug.values.positions.inspectionHeading){
+    const layout=$('array-layout-controls').getBoundingClientRect(),pane=area.getBoundingClientRect();
+    const target=boxes.inspectionHeading,right=layout.right-pane.left,bottom=layout.bottom-pane.top;
+    if(target.left<right && target.left+heading.width>layout.left-pane.left &&
+        target.top<bottom && target.top+heading.height>layout.top-pane.top){
+      if(right+8+heading.width<=pane.width)target.left=right+8;
+      else target.top=bottom+4;
+    }
+  }
   let changed=false;
   for(const widget of widgets){
     const box=boxes[widget.dataset.journalWidget],{left,top}=widget.style;
@@ -1239,9 +1258,9 @@ function finishReturn() {
 }
 function directoryLayout() {
   if (!journalMeta || W <= 0 || H <= 0 || !selectedJournal()) return null;
-  // Match the formal (8000) 768px directory typography, independent of reader text.
-  const top=86,start=90,bottom=730,row=116,pitch=128,gap=pitch-row,height=bottom-top;
-  return {top,start,bottom,height,row,pitch,x:30,width:708,
+  const scale=effectiveAppearance.uiTextSize/100;
+  const top=86,start=90,bottom=730,row=116*scale,pitch=row+12,gap=pitch-row,height=bottom-top;
+  return {top,start,bottom,height,row,pitch,scale,x:30,width:708,
     maxScroll:Math.max(0,start-top+selectedJournal().members.candidates.length*pitch-gap-height)};
 }
 function resetDirectory(immediate = false) {
@@ -1289,11 +1308,12 @@ function paintDirectory() {
     if(y+m.row<m.top)continue;
     const selected=paper.id===state.pendingPaper;
     g.fillStyle=selected?effectiveAppearance.colors.fg:effectiveAppearance.colors.well;g.fillRect(m.x,y,m.width,m.row);
-    g.fillStyle=selected?effectiveAppearance.colors.bg:effectiveAppearance.colors.fg;g.font=canvasFont('mono','directoryMeta');g.fillText(pad(index+1),46,y+30);
+    const titleX=46+45*m.scale;
+    g.fillStyle=selected?effectiveAppearance.colors.bg:effectiveAppearance.colors.fg;g.font=canvasFont('mono','directoryMeta');g.fillText(pad(index+1),46,y+30*m.scale);
     g.font=canvasFont('reading','directoryTitle',500);
-    directoryTitleLines(displayTitle(paper),575).forEach((line,i)=>g.fillText(line,91,y+31+i*29));
+    directoryTitleLines(displayTitle(paper),666-titleX).forEach((line,i)=>g.fillText(line,titleX,y+(31+i*29)*m.scale));
     g.fillStyle=selected?effectiveAppearance.colors.hair:effectiveAppearance.colors['text-muted'];g.font=canvasFont('mono','directoryMeta');
-    g.fillText(paper.publication_date || 'DATE UNAVAILABLE',91,y+98);
+    g.fillText(paper.publication_date || 'DATE UNAVAILABLE',titleX,y+98*m.scale);
     const top=Math.max(m.top,y),bottom=Math.min(m.bottom,y+m.row);
     directoryAreas.push({id:paper.id,x:m.x,y:top,width:m.width,height:bottom-top});
   }
@@ -1797,17 +1817,20 @@ function arrayFontsChanged() {
   }
   fillAbstractPlaceholder();
 }
-window.allfoldAppearance.subscribe(({current,previous,colorsChanged,fontsChanged,sizeChanged,motionChanged})=>{
+window.allfoldAppearance.subscribe(({current,previous,colorsChanged,fontsChanged,sizeChanged,motionChanged,
+    uiTextSizeChanged,arrayScaleChanged,inspectionScaleChanged,caseChanged})=>{
   effectiveAppearance=current;
+  if(caseChanged)selectCaseArtwork();
   if(colorsChanged && current.colors.bg!==previous.colors.bg)fadedSprites.clear();
-  if(colorsChanged || fontsChanged)placeholderRevision++;
-  if(fontsChanged)arrayFontsChanged();
+  if(colorsChanged || fontsChanged || uiTextSizeChanged)placeholderRevision++;
+  if(fontsChanged || uiTextSizeChanged)arrayFontsChanged();
   else if(sizeChanged)fillAbstractPlaceholder();
+  if(arrayScaleChanged)resizeArray();
   if(motionChanged){
     refreshInspectionReplay();
     if(current.reducedMotion && state.view==='journal'){stepInspection(0);syncInspectionPanel();}
   }
-  if(colorsChanged || fontsChanged || motionChanged)wake();
+  if(colorsChanged || fontsChanged || uiTextSizeChanged || inspectionScaleChanged || motionChanged)wake();
 });
 document.fonts.addEventListener('loadingdone',()=>{
   placeholderRevision++;
@@ -2182,32 +2205,48 @@ window.addEventListener('business-workspace-context',()=>{
   completionSurface.dispose();updateSnapshotCount();renderReadingControls();wake();
   window.dispatchEvent(new Event('workspace-data-changed'));
 });
-// Two independently retryable stages share only the immutable artwork files.
-// A retry can reuse decoded files (and requests still in flight) in its stage.
-const sceneFiles=new Map();
-function sceneFile(path,read=image){
-  if(!sceneFiles.has(path))sceneFiles.set(path,read(path).catch(error=>{
-    sceneFiles.delete(path);throw error;
+// Only the selected case retains decoded files. Retries share successful or
+// pending files within that selection; rails and layout are common to all cases.
+function sceneFile(cache,path,read=image){
+  if(!cache.has(path))cache.set(path,read(path).catch(error=>{
+    cache.delete(path);throw error;
   }));
-  return sceneFiles.get(path);
+  return cache.get(path);
 }
-const arrayArtwork={label:'ARRAY',status:'idle',async read(){
-  const railNames=['front','mid','back'];
-  const [meta,rail,layout,clear,frost,rails]=await Promise.all([
-    sceneFile('assets/journal/case.json',json),sceneFile('assets/rail/rail.json',json),
-    sceneFile('array-layout.json',json),
-    sceneFile('assets/journal/array-clear.png'),sceneFile('assets/journal/array-frost.png'),
-    Promise.all(railNames.map(name=>sceneFile(`assets/rail/rail-${name}.png`))),
-  ]);
-  journalMeta=meta;railMeta=rail;arrayLayout=layout;arrayClear=clear;arrayFrost=frost;
-  railImages=Object.fromEntries(railNames.map((name,i)=>[name,rails[i]]));
-}};
-const inspectionArtwork={label:'Inspection',status:'idle',async read(){
-  inspectionFrames=await Promise.all(Array.from({length:60},(_,i)=>sceneFile(`assets/journal/inspect-${pad(i)}.png`)));
-}};
+const sharedSceneFiles=new Map();
+function caseArtwork(id){
+  const files=new Map();
+  const file=(name,read)=>sceneFile(files,`assets/cases/${id}/${name}`,read);
+  const shared=(path,read)=>sceneFile(sharedSceneFiles,path,read);
+  return {
+    array:{label:'ARRAY',status:'idle',async read(){
+      const railNames=['front','mid','back'];
+      return Promise.all([file('case.json',json),shared('assets/rail/rail.json',json),
+        shared('array-layout.json',json),file('array-clear.webp'),file('array-frost.webp'),
+        Promise.all(railNames.map(async name=>[name,await shared(`assets/rail/rail-${name}.png`)]))]);
+    },install([meta,rail,layout,clear,frost,rails]){
+      journalMeta=meta;railMeta=rail;arrayLayout=layout;arrayClear=clear;arrayFrost=frost;
+      railImages=Object.fromEntries(rails);
+    }},
+    inspection:{label:'Inspection',status:'idle',
+      read:()=>Promise.all(journalMeta.inspect.map((_,i)=>file(`inspect-${pad(i)}.webp`))),
+      install(frames){inspectionFrames=frames;}},
+  };
+}
+let artwork=caseArtwork(effectiveAppearance.caseId);
+function selectCaseArtwork(){
+  artwork=caseArtwork(effectiveAppearance.caseId);
+  journalMeta=arrayClear=arrayFrost=CASE_POLY=null;
+  inspectionFrames=[];hitAreas.length=0;selectedCoverQuad=[];
+  fadedSprites.clear();
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  refreshArrayControls();presentArtwork();
+}
 function presentArtwork(){
   if(!state.businessReady || !arrayActive())return;
-  const resource=state.view==='journal'?inspectionArtwork:arrayArtwork;
+  // Inspection also draws its shelf during the lift and return.
+  const selection=artwork;
+  const resource=state.view==='journal' && selection.array.status==='ready'?selection.inspection:selection.array;
   const status=$('load-status');
   status.hidden=resource.status==='ready';
   if(resource.status==='failed'){
@@ -2220,14 +2259,17 @@ function presentArtwork(){
   collectionControls.inert=state.view==='journal' || !journalMeta;
   if(resource.status!=='idle')return;
   resource.status='loading';
-  resource.read().then(()=>{
+  resource.read().then(data=>{
+    if(selection!==artwork)return;
+    resource.install(data);
     resource.status='ready';
     presentArtwork();
     if(arrayActive()){
-      if(resource===arrayArtwork)resizeArray();
+      if(resource===selection.array)resizeArray();
       refreshArrayControls();wake();
     }
   },()=>{
+    if(selection!==artwork)return;
     resource.status='failed';presentArtwork();
   });
 }

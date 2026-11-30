@@ -1,19 +1,20 @@
 /* Approved readable sizing over the RhinE DOM adaptation. See SOURCES.md. */
+:root{font-size:calc(16px * var(--ui-text-scale,1))}
 body{font-size:var(--text-body)}
 .view-nav>button,.nav-inverse>span{height:32px;font-size:var(--text-small)}
-.view-nav small{font-size:10px}
+.view-nav small{font-size:0.625rem}
 #view-nav-plate{height:32px}
 #settings-shell .s-dirty{font-size:var(--text-small)}
 .header-browse>#s-save{height:32px;min-height:32px;font-size:var(--text-caption)}
-.list-manager-row{height:30px;min-height:30px;line-height:30px}
-.list-manager-row::before{top:14px}
-.list-manager-row[aria-current=true]::after{top:12px}
+.list-manager-row{height:1.875rem;min-height:1.875rem;line-height:1.875rem}
+.list-manager-row::before{top:calc(50% - 1px)}
+.list-manager-row[aria-current=true]::after{top:calc(50% - 3px)}
 .rhine-index-number,.rhine-index-count{font-size:var(--text-small)}
-.rhine-index-name{font-size:13px}
-.s-directory-heading{font-size:var(--text-small);line-height:16px;letter-spacing:.1em}
+.rhine-index-name{font-size:0.8125rem}
+.s-directory-heading{font-size:var(--text-small);line-height:1rem;letter-spacing:.1em}
 .paper-row{height:30px}
 .title-text{font-size:var(--text-body)}
-.row-number{font-size:13px}
+.row-number{font-size:0.8125rem}
 .paper-row time{font-size:var(--text-small)}
 
 
@@ -28,23 +29,23 @@ body{font-size:var(--text-body)}
 .paper-metadata{font-size:var(--text-body)}
 .paper-metadata dt{font-size:var(--text-small)}
 .paper-navigation{font-size:var(--text-small)}
-#configuration-workspace .s-browser-title h2{font-size:22px}
-#configuration-workspace .s-context h2{font-size:22px!important}
+#configuration-workspace .s-browser-title h2{font-size:1.375rem}
+#configuration-workspace .s-context h2{font-size:1.375rem!important}
 .s-help,.s-field-error,.s-card-meta,.s-context dt,.s-cover-status,.s-cover-controls{font-size:var(--text-small)}
 .s-context dd,.s-journal-row strong{font-size:var(--text-body)}
 .s-journal-row small{font-size:var(--text-small)}
 .s-journal-card h3{font-size:var(--text-body)!important}
-.s-context-title{font-size:var(--text-small);line-height:22px;letter-spacing:.08em}
+.s-context-title{font-size:var(--text-small);line-height:1.375rem;letter-spacing:.08em}
 .s-settings-main{gap:32px}
-:is(#s-settings,#s-run) .s-setting-label{font-size:13px}
+:is(#s-settings,#s-run) .s-setting-label{font-size:0.8125rem}
 :is(#s-settings,#s-run) .s-setting-group legend{font-size:var(--text-body)}
 :is(#configuration-workspace,#settings-shell) :is(input,select,textarea){font-size:var(--text-body);height:42px}
 :is(#s-settings,#s-run) .s-setting-row :is(input,select){height:42px;font-size:var(--text-body)}
 /* Keep checkboxes square and search compact instead of stretching them with fields. */
 :is(#configuration-workspace,#settings-shell) input[type=checkbox]{width:18px;height:18px}
-:is(#configuration-workspace,#settings-shell,#list-view) .s-button{font-size:var(--text-caption);height:auto;min-height:28px;line-height:26px}
-#configuration-workspace .s-directory-tools .s-button{font-size:var(--text-caption);height:auto;min-height:28px;line-height:26px}
-.s-header-search input::placeholder{font-size:var(--text-caption);line-height:28px}
+:is(#configuration-workspace,#settings-shell,#list-view) .s-button{font-size:var(--text-caption);height:auto;min-height:28px;line-height:1.625rem}
+#configuration-workspace .s-directory-tools .s-button{font-size:var(--text-caption);height:auto;min-height:28px;line-height:1.625rem}
+.s-header-search input::placeholder{font-size:var(--text-caption);line-height:1.75rem}
 .s-header-search svg{height:28px}
 .s-layout{font-size:var(--text-caption);letter-spacing:.08em}
 .s-layout-options,.s-layout-options>button{height:22px;min-height:22px}

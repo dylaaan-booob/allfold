@@ -2,8 +2,14 @@
 // Owns top-level presentation only; page controllers retain their business state.
 window.workspaceNavigation = (() => {
   const $=id=>document.getElementById(id);
-  const roots={workspace:$('selected-view'),login:$('login-page'),run:$('run-page'),journals:$('journals-view'),settings:$('settings-view')};
+  const roots={workspace:$('selected-view'),login:$('login-page'),run:$('run-page'),journals:$('journals-view'),style:$('style-view'),settings:$('settings-view')};
   const pages=new Map([['login',{}]]),nav=document.querySelector('.view-nav'),workflowNav=$('workflow-nav');
+  const inverse=nav.querySelector('.nav-inverse');
+  for(const button of nav.querySelectorAll(':scope>button')){
+    const label=document.createElement('span');
+    label.append(...[...button.children].map(child=>child.cloneNode(true)));
+    inverse.append(label);
+  }
   const isWorkflow=page=>['login','run'].includes(page);
   const primary=page=>isWorkflow(page)?'workflows':page;
   let current='workspace',workflow='login';
@@ -29,7 +35,7 @@ window.workspaceNavigation = (() => {
     workflowNav.hidden=!isWorkflow(current);
     const footer=document.querySelector('footer');
     footer.inert=footer.hidden=false;
-    if(config || isWorkflow(current))$('mode-label').textContent=({run:'DISCOVER'})[current] || current.toUpperCase();
+    if(current!=='workspace')$('mode-label').textContent=({run:'DISCOVER'})[current] || current.toUpperCase();
     if(config)document.body.dataset.settingsOpen='true';else delete document.body.dataset.settingsOpen;
   }
   function refresh() {
@@ -54,6 +60,7 @@ window.workspaceNavigation = (() => {
     pages.get(current)?.leave?.(context);
     current=to;if(isWorkflow(to))workflow=to;
     present();
+    $(primary(to)+'-open').scrollIntoView({block:'nearest',inline:'nearest'});
     pages.get(to).enter?.(context);
     refresh();return true;
   }
@@ -65,7 +72,7 @@ window.workspaceNavigation = (() => {
     const button=event.target.closest('[data-workflow]');
     if(button && !button.disabled)go(button.dataset.workflow,{instant:event.detail===0});
   });
-  for(const [id,name] of [['workspace-open','Workspace'],['journals-open','Journals'],['settings-open','Settings']]){
+  for(const [id,name] of [['workspace-open','Workspace'],['journals-open','Journals'],['style-open','Style'],['settings-open','Settings']]){
     workspaceSearch.registerCommand(id,{name,run:()=>go(id.replace('-open',''),{instant:true})});
   }
   for(const button of workflowNav.querySelectorAll('button')){
@@ -78,7 +85,7 @@ window.workspaceNavigation = (() => {
     dialog.addEventListener('close',refresh);
   }
   document.fonts.addEventListener('loadingdone',layout);
-  window.allfoldAppearance.subscribe(({fontsChanged})=>{if(fontsChanged)layout();});
+  window.allfoldAppearance.subscribe(({fontsChanged,uiTextSizeChanged})=>{if(fontsChanged || uiTextSizeChanged)layout();});
   new ResizeObserver(()=>{
     document.documentElement.style.setProperty('--prototype-header',document.querySelector('.masthead').getBoundingClientRect().height+'px');
     layout();
