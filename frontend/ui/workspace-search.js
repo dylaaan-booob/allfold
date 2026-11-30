@@ -54,6 +54,7 @@ window.workspaceSearch = (() => {
     if(document.querySelector('dialog[open]:modal'))return;
     input.value='';active=0;
     dialog.showModal();refresh();
+    input.focus({preventScroll:true});
     window.dispatchEvent(new Event('quick-open-shown'));
   }
   input.addEventListener('input',()=>{active=0;refresh();});
