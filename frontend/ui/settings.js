@@ -955,16 +955,20 @@ function moveJournal(j,target,from,to) {
   assignmentUndo={id:j.id,before,after,from,expectedOrder:items.map(item=>item.id)};
   applyJournalEdit(j,before,after,from!==to);
 }
+function validJournalUndo({id,before,after,expectedOrder}) {
+  const j=journal(id);
+  return j && same(assignmentOf(j),after) &&
+    (!before.groupId || group(before.groupId)) &&
+    (!before.serviceId || library().services.some(service=>service.id===before.serviceId)) &&
+    before.labels.every(name=>library().labels.some(label=>label.name===name)) &&
+    (!expectedOrder || same(sources().map(item=>item.id),expectedOrder));
+}
 function undoJournalEdit() {
   if(loading || operationPending || preview || reconcileRequired || !assignmentUndo)return;
-  const {id,before,after,from,expectedOrder}=assignmentUndo,j=journal(id),items=sources();
+  const edit=assignmentUndo;
   clearAssignmentUndo();
-  const canRestore=(!before.groupId || group(before.groupId)) &&
-    (!before.serviceId || library().services.some(service=>service.id===before.serviceId)) &&
-    before.labels.every(name=>library().labels.some(label=>label.name===name));
-  if(!j || !canRestore || !same(assignmentOf(j),after) || (expectedOrder && !same(items.map(item=>item.id),expectedOrder))){
-    updateDirty();return;
-  }
+  if(!validJournalUndo(edit)){updateDirty();return;}
+  const {id,before,after,from,expectedOrder}=edit,j=journal(id),items=sources();
   if(expectedOrder){items.splice(items.indexOf(j),1);items.splice(from,0,j);}
   applyJournalEdit(j,after,before,Boolean(expectedOrder));
 }
@@ -1170,6 +1174,7 @@ function renderFilteredJournals() {
   presentLibraryLayout();renderJournalFile();
 }
 function renderLibrary({searchChanged=true}={}) {
+  if(assignmentUndo && !validJournalUndo(assignmentUndo)){clearAssignmentUndo();updateDirty();}
   reconcileSelections();renderDirectory();renderFilteredJournals();
   if(searchChanged)workspaceSearch.refresh();
 }

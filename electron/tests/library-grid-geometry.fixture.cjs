@@ -94,8 +94,23 @@ module.exports=async function verifyGridGeometry({js,click,ready,capture,setting
 
   await click(fileButton);
   const docked=await geometry();
+  assert.ok(await visible(),'Docking the File should keep the previously visible deep selection on screen');
   await click(groupButton);await click(fileButton);
   const folded=await geometry();
+  assert.ok(await visible(),'Folding both Sidebars should keep the previously visible deep selection on screen');
+
+  // Browse away from the selection. Keep the first visible row under the same scroll offset.
+  const anchor=await js(`(()=>{
+    const v=document.querySelector('${viewport}'),node=document.querySelector('${card(expected[1][0].issn)}');
+    v.scrollTop+=node.getBoundingClientRect().top-v.getBoundingClientRect().top+8;
+    return {id:node.dataset.journal,offset:node.getBoundingClientRect().top-v.getBoundingClientRect().top};
+  })()`);
+  await paint();assert.equal(await visible(),false);
+  await click(groupButton);await paint();
+  const offset=await js(`document.querySelector('${card(anchor.id)}').getBoundingClientRect().top-document.querySelector('${viewport}').getBoundingClientRect().top`);
+  assert.ok(Math.abs(offset-anchor.offset)<2,'The visible row should retain its scroll offset after docking');
+  assert.equal(await visible(),false,'Resizing must not jump to an off-screen selection');
+  await click(groupButton);await paint();
   assert.ok(docked.width<standard.width && standard.width<folded.width);
   assert.ok(docked.columns[0]<folded.columns[0],'Docked Sidebars should change the actual GRID allocation');
   await click('#s-developer-mode');

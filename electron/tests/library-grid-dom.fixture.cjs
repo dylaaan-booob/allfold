@@ -72,10 +72,10 @@ module.exports=async function verifyGrid({js,click,ready,capture,settings,apiMut
   await click(card(initial[3]));await click('#s-remove-journal');
   await click('#s-dialog-actions .s-primary');assert.ok(await settle());
   const retained=structuredClone(settings.values.library.journals),savedWrites=writes();
+  assert.equal(await js("document.getElementById('s-undo').disabled"),true,'An unrelated membership change immediately discards the position Undo');
   await click('#s-undo');assert.ok(await settle());
   assert.equal(writes(),savedWrites);
   assert.deepEqual(settings.values.library.journals,retained);
-  assert.equal(await js("document.getElementById('s-undo').disabled"),true);
 
   // A late save receipt must keep a second GRID drop made while the first write is in flight.
   const receipt=holdNextLibrarySave();

@@ -74,6 +74,7 @@ export function createLibraryGrid(host,{select,coverOf,coverStyle}) {
   const viewport=host.querySelector('.s-grid-viewport'),sections=viewport.firstElementChild,empty=viewport.lastElementChild;
   const cards=new Map(),sectionNodes=new Map();
   let groups=[],rows=[],columns=0,current=null,tabStop=null;
+  let settledAnchor=null,layoutWidth=0,layoutHeight=0;
   const card=id=>cards.get(id)?.node;
   function updateCover(journal) {
     const entry=cards.get(journal.id);
@@ -149,7 +150,8 @@ export function createLibraryGrid(host,{select,coverOf,coverStyle}) {
     if(!rows.length || !viewport.clientHeight)return null;
     const {top,bottom}=viewport.getBoundingClientRect();
     const selected=current?.getBoundingClientRect();
-    if(selected && selected.top<bottom && selected.bottom>top)return {node:current,offset:selected.top-top};
+    if(selected && selected.top<bottom && selected.bottom>top)
+      return {node:current,offset:selected.top-top,fullyVisible:selected.top>=top && selected.bottom<=bottom};
     // Row bounds are monotone even across headings and incomplete rows.
     let start=0,end=rows.length;
     while(start<end){
@@ -159,10 +161,18 @@ export function createLibraryGrid(host,{select,coverOf,coverStyle}) {
     const node=card(rows[start]?.[0]);
     return node?{node,offset:node.getBoundingClientRect().top-top}:null;
   }
+  // ResizeObserver and font notifications arrive after CSS has reflowed. Keep a
+  // snapshot of the last presented rows; native scrolling only observes this state.
+  function rememberAnchor() {
+    if(layoutWidth && viewport.clientWidth===layoutWidth && viewport.clientHeight===layoutHeight)
+      settledAnchor=captureAnchor();
+  }
+  viewport.addEventListener('scroll',rememberAnchor,{passive:true});
   function reveal(id) {
     const node=card(id);
     if(!node || !viewport.clientHeight)return;
     node.scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'});
+    rememberAnchor();
   }
   function layout(anchor) {
     if(!viewport.clientWidth || !viewport.clientHeight)return;
@@ -188,13 +198,18 @@ export function createLibraryGrid(host,{select,coverOf,coverStyle}) {
         for(let i=0;i<journals.length;i+=columns)rows.push(journals.slice(i,i+columns).map(j=>j.id));
       }
     }
-    if(anchor && viewport.contains(anchor.node))
-      viewport.scrollTop+=anchor.node.getBoundingClientRect().top-viewport.getBoundingClientRect().top-anchor.offset;
+    layoutWidth=viewport.clientWidth;layoutHeight=viewport.clientHeight;
+    if(anchor && viewport.contains(anchor.node)){
+      const box=anchor.node.getBoundingClientRect();
+      const offset=anchor.fullyVisible?Math.max(0,Math.min(anchor.offset,layoutHeight-box.height)):Math.max(anchor.offset,1-box.height);
+      viewport.scrollTop+=box.top-viewport.getBoundingClientRect().top-offset;
+    }
+    rememberAnchor();
     syncFocusName();
     window.dispatchEvent(new Event('grid-layout-change'));
   }
   function update({groups:registry,journals,selected,emptyMessage}) {
-    const anchor=captureAnchor(),focused=document.activeElement;
+    const anchor=captureAnchor()??settledAnchor,focused=document.activeElement;
     groups=groupJournals(registry,journals);
     const ids=new Set(journals.map(j=>j.id));
     for(const [id,{node}] of cards)if(!ids.has(id)){node.remove();cards.delete(id);}
@@ -210,7 +225,7 @@ export function createLibraryGrid(host,{select,coverOf,coverStyle}) {
   for(const {value,label} of appearance.selections.find(p=>p.name==='gridDensity').options)density.add(new Option(label,String(value)));
   density.value=String(appearance.preference('gridDensity'));
   density.addEventListener('change',()=>appearance.setPreference('gridDensity',Number(density.value)));
-  function reflow(){layout(captureAnchor());}
+  function reflow(){layout(settledAnchor);}
   appearance.subscribe(({gridDensityChanged,fontsChanged,uiTextSizeChanged})=>{
     density.value=String(appearance.preference('gridDensity'));
     if(gridDensityChanged || fontsChanged || uiTextSizeChanged)reflow();
@@ -230,5 +245,5 @@ export function createLibraryGrid(host,{select,coverOf,coverStyle}) {
     if(!next)return;
     event.preventDefault();select(next);card(next).focus({preventScroll:true});reveal(next);
   });
-  return {update,select:selectCard,card,updateCover,reveal};
+  return {update,select(id){selectCard(id);rememberAnchor();},card,updateCover,reveal};
 }
