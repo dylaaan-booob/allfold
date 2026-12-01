@@ -164,7 +164,7 @@ class DiscoveryClient:
         self.cache = {}
         self._cache_lock = RLock()
         self._lookup_lock = RLock()
-        self._openalex_full_raw = {}
+        self._openalex_details = {}
         self._openalex_full_pending = {}
 
     @property
@@ -206,7 +206,7 @@ class DiscoveryClient:
         with self._cache_lock:
             self._settling = True
             failures = {id(self._completion_responses[key]) for key in self._settlement_operations}
-            for cache in (self.cache, self._openalex_full_raw):
+            for cache in (self.cache, self._openalex_details):
                 for key in [key for key, value in cache.items() if id(value) in failures]:
                     del cache[key]
 
@@ -742,15 +742,16 @@ class DiscoveryClient:
             params['cursor'] = cursor
 
     def _openalex_record(self, raw):
+        source = SourceScope('journal', '')
         try:
-            full = self._complete_openalex(raw)
+            return self._complete_openalex(raw, source), None
         except (Cancelled, ProviderBudgetExceeded):
             raise
-        except DiscoveryError as error:
+        except (ValueError, KeyError, TypeError, AttributeError) as error:
             if not _short_authorships(raw) or not normalize_external_id('openalex', raw.get('id')):
                 raise
             # The list Work still owns its title, IDs and other observed fields.
-            record = self.normalize(dict(raw, authorships=[]), SourceScope('journal', ''))
+            record = self.normalize(dict(raw, authorships=[]), source)
             if record is not None:
                 # New truncation evidence also supersedes a previous list's
                 # unflagged byline and any DOI aliases served from that Work.
@@ -760,52 +761,49 @@ class DiscoveryClient:
                         for key in _openalex_full_keys(row):
                             self.cache.pop(key, None)
             return record, f'Incomplete: OpenAlex authors could not be verified: {error}'
-        return self.normalize(full, SourceScope('journal', '')), None
 
-    def _complete_openalex(self, raw):
+    def _complete_openalex(self, raw, source):
         native = normalize_external_id('openalex',raw.get('id'))
         if not native:
             raise IdentityMismatch('OpenAlex returned invalid Work identity')
         shortened = _short_authorships(raw) or (raw.get('locations_count') or 0) > len(raw.get('locations') or [])
+        pending = None
         with self._cache_lock:
-            cached = self._openalex_full_raw.get(native)
-            if isinstance(cached, dict):
-                _check_openalex_details(raw, cached)
-                return cached
-            if not shortened:
-                return raw
-            if isinstance(cached, Exception):
-                raise cached
-            pending = self._openalex_full_pending.get(native)
-            owner = pending is None
-            if owner:
-                pending = self._openalex_full_pending[native] = Event()
-        if not owner:
+            cached = self._openalex_details.get(native)
+            if cached is None and shortened:
+                pending = self._openalex_full_pending.get(native)
+                if pending is None:
+                    self._openalex_full_pending[native] = Event()
+        if pending is not None:
             while not pending.wait(0.1):
                 self.check_cancel()
             self.check_cancel()
             with self._cache_lock:
-                cached = self._openalex_full_raw[native]
-            if isinstance(cached, Exception):
-                raise cached
-            _check_openalex_details(raw, cached)
-            return cached
+                cached = self._openalex_details[native]
+        if isinstance(cached, tuple):
+            details, record = cached
+            _check_openalex_details(raw, details)
+            return record
+        if not shortened:
+            return self.normalize(raw, source)
+        if isinstance(cached, Exception):
+            raise cached
         try:
             details = self.request('/works/' + native,{})
             if normalize_external_id('openalex',details.get('id')) != native:
                 raise IdentityMismatch('OpenAlex singleton returned another Work identity')
             _check_openalex_details(raw, details)
+            record = self.normalize(details, source)
             with self._cache_lock:
-                self._openalex_full_raw[native] = details
-            return details
+                self._openalex_details[native] = details, record
+            return record
         except (DiscoveryError, ValueError, KeyError, TypeError, AttributeError) as error:
             with self._cache_lock:
-                self._openalex_full_raw.setdefault(native,error)
+                self._openalex_details.setdefault(native,error)
             raise
         finally:
             with self._cache_lock:
-                self._openalex_full_pending.pop(native,None)
-                pending.set()
+                self._openalex_full_pending.pop(native).set()
 
     def _remember_openalex(self, record):
         with self._cache_lock:
