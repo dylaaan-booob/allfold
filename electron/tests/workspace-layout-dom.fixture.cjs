@@ -814,6 +814,19 @@ async function verifyLibraryManagement() {
   await ready(`${arrayReady} && document.querySelector('#journal-ticks [aria-current=true]')?.dataset.journal==='${emptyJournal.key}'`);
   assert.equal(await js("document.querySelectorAll('#journal-ticks [data-journal]').length"),1);
   assert.ok(await js(selectionCleared),'The ARRAY shelf cursor selected a Journal on its own');
+  await check(async()=>{
+    // Find the one actual case through the Canvas hit area at the current docked width.
+    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    const canvas=document.getElementById('array'),box=canvas.getBoundingClientRect();
+    for(let y=box.top+8;y<box.bottom;y+=12)for(let x=box.left+8;x<box.right;x+=12){
+      const position={clientX:x,clientY:y,bubbles:true};
+      canvas.dispatchEvent(new PointerEvent('pointermove',position));
+      if(canvas.style.cursor==='pointer'){canvas.dispatchEvent(new MouseEvent('click',position));return;}
+    }
+    throw Error('No selectable Journal on the single-Journal shelf');
+  });
+  assert.ok(await js(`${librarySelection}==='${emptyJournal.key}' && document.getElementById('library-array').dataset.inspection==='browse'`),
+    'First click on the initial shelf cursor should select the Journal');
   await click('#open-journal-more');
   await ready(`${inspectionOpen} && ${librarySelection}==='${emptyJournal.key}'`);
   await click('#back');await ready("document.getElementById('journal-view').hidden");
@@ -2416,6 +2429,23 @@ app.whenReady().then(async()=>{
       assert(details.hidden,'Journal selection opened a folded Journal File');
       document.querySelector('[data-sidebar-trigger=file]').click();
       const detail=$('s-journal-file'),original=detail.querySelector('select');
+      const serviceField=$('s-journal-service'),firstCard=grid.firstElementChild,originalService=serviceField.value;
+      serviceField.value=originalService?'':'svc_fixture';
+      serviceField.dispatchEvent(new Event('change',{bubbles:true}));
+      assert(directoryRow===$('s-entities').firstElementChild && firstCard===grid.firstElementChild &&
+        otherCard===grid.children[2] && serviceField.value!==originalService,'Service assignment rebuilt an unrelated Group or GRID card');
+      $('s-undo').click();
+      assert(serviceField.value===originalService && firstCard===grid.firstElementChild,'Undo replaced the unchanged GRID');
+      await navigate('workspace');await navigate('library');
+      $('s-entities').scrollTop=120;
+      const searchScroll=$('s-entities').scrollTop,match=grid.children[1];
+      $('search-open').click();$('s-search').value=match.dataset.journal;
+      $('s-search').dispatchEvent(new Event('input'));
+      [...$('workspace-search-results').children].find(row=>row.querySelector('strong').textContent===match.querySelector('h3').textContent).click();
+      await Promise.resolve();
+      assert(searchScroll>0 && $('s-entities').scrollTop===searchScroll && detail.dataset.journalKey===match.dataset.journal,
+        'Quick Open changed Group scroll '+searchScroll+' → '+$('s-entities').scrollTop+' or missed Journal '+match.dataset.journal+' (selected '+detail.dataset.journalKey+')');
+      firstCard.click();
       document.querySelector('#s-journal-layout [data-layout=array]').click();
       assert(detail.querySelector('select')===original && !details.hidden,'ARRAY rebuilt or closed Journal File');
       document.querySelector('#s-journal-layout [data-layout=grid]').click();
@@ -2427,6 +2457,7 @@ app.whenReady().then(async()=>{
       assert(directoryScroll>0,'Group directory fixture does not scroll');
       service.click();
       assert(!directory.hidden && $('journal-directory-title').textContent==='SERVICE','Switching category did not keep the Directory open');
+      assert(firstCard===grid.firstElementChild && otherCard===grid.children[2],'Switching equivalent All filters rebuilt GRID');
       group.click();
       assert($('s-entities').scrollTop===directoryScroll,'Category round trip lost Directory scroll');
       $('s-entities').scrollTop=0;
@@ -3054,6 +3085,7 @@ app.whenReady().then(async()=>{
     await js("document.getElementById('clear-paper-metadata').click()");
     await ready("document.getElementById('view-paper-title').textContent==='openalex: W123' && document.getElementById('paper-dev-tools').hidden");
     await check(()=>{
+      if(document.getElementById('paper-source').textContent!=='Unknown')throw Error('Missing bibliography displayed a Workspace filter value');
       if(document.getElementById('paper-date-evidence').children.length || [...document.querySelectorAll('#paper-dates dd')].some(node=>node.textContent!=='—'))throw Error('Cleared metadata reappeared');
     });
     for(const id of ['paper-8','paper-9']){

@@ -9,7 +9,7 @@ const paperTools={paperId:null,fields:null,loading:false,error:'',generation:0,p
 const paperToolsBusy=()=>paperTools.pending || $('paper-tools-dialog').open;
 const readerBusy=()=>decisionPending || paperToolsBusy();
 let ready=false,decisionPending=false,explicitSync;
-let renderedPaper=null,renderedSourceName,readingIds=[];
+let renderedPaper=null,readingIds=[];
 const currentPaper=()=>renderedPaper && paperStore.get(renderedPaper.id);
 
 const params=new URLSearchParams(location.search);
@@ -43,7 +43,7 @@ function renderPaper(previous) {
   }
   if(['ordinary_dates','first_public_at','preprints'].some(differs))
     window.allfoldPaperDates.render(paper,$('paper-dates'),$('paper-date-evidence'));
-  text('paper-source',paper.conference || paper.journal || renderedSourceName || '—');
+  text('paper-source',paper.conference || paper.journal || 'Unknown');
   text('paper-identifiers',Object.entries(paper.external_ids).filter(([key])=>key!=='doi').map(([key,value])=>`${key}: ${value}`).join('; ') || '—');
   text('paper-indexed-terms',(paper.indexed_terms || []).map(item=>`${item.value}${item.kind || item.source ? ` (${[item.kind,item.source].filter(Boolean).join(' · ')})` : ''}`).join('; ') || '—');
   text('paper-providers',(paper.sources || []).map(source=>`${source.provider}${source.role?` (${source.role})`:''}: ${source.record_id}${source.version?` · ${source.version}`:''}`).join('; ') || '—');
@@ -383,10 +383,8 @@ function updateSources(data) {
 function renderReader(paperId,ids) {
   const paper=paperStore.get(paperId),previous=renderedPaper;
   if(!paper)return;
-  const sourceName=sourceOf(paper).name;
   renderedPaper=paper;readingIds=ids;
-  if(previous!==paper || renderedSourceName!==sourceName){
-    renderedSourceName=sourceName;
+  if(previous!==paper){
     renderPaper(previous?.id===paperId?previous:null);
   }else{
     renderPaperPosition();
@@ -395,7 +393,7 @@ function renderReader(paperId,ids) {
 }
 function closeReader() {
   if(!renderedPaper)return;
-  renderedPaper=null;renderedSourceName=undefined;readingIds=[];
+  renderedPaper=null;readingIds=[];
   paragraphLayout?.clear();
   for(const id of ['view-paper-title','paper-position','paper-authors','paper-date','paper-source',
     'paper-identifiers','paper-indexed-terms','paper-providers','paper-doi','paper-abstract','paper-collection-status','paper-download-status'])$(id).replaceChildren();

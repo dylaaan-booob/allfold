@@ -1060,7 +1060,7 @@ const libraryShelves = (() => {
       // Backfill can represent a catalogue shelf outside the kept rows.
       if(shelf?.journals.length)selectJournal(match.group,match.slot<0?0:shelf.journals.length-1);
     }else if(match.group===selectedShelf && match.index===selectedRow().sel &&
-        (!inRoom() || explicitKey===selectedJournal().key))openView();
+        explicitKey===selectedJournal().key)openView();
     else selectJournal(match.group,match.index);
   });
   function arrayFontsChanged() {
