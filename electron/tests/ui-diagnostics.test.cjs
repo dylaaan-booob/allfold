@@ -26,18 +26,17 @@ test('an uncaught TypeError in a sandboxed Electron window reaches the recent di
   t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
   fs.writeFileSync(path.join(root,'fixture.yaml'),'keyword_expression: synthetic\n');
   const runtimeId=randomUUID(),marker='private-ui-message-'+randomUUID();
-  const {stderr}=await runFixture(t,require('electron'),[
-    path.join(__dirname,'ui-diagnostics-ipc.fixture.cjs'),root,runtimeId,marker,
-  ],{env:{...process.env,ELECTRON_RUN_AS_NODE:''}}).catch(error=>{
-    throw Error([error.message,error.stderr].join('\n'));
-  });
-  for(const line of stderr.split('\n').filter(line=>line.startsWith('{')))assert.ok(!line.includes(marker));
   const project=path.resolve(__dirname,'../..');
-  await runFixture(t,path.join(project,'.venv/bin/python'),[
-    path.join(project,'tests/electron_ui_diagnostics_export.py'),root,runtimeId,marker,
-  ],{env:{...process.env,PYTHONPATH:path.join(project,'src')}}).catch(error=>{
-    throw Error([error.message,error.stderr].join('\n'));
+  const run=(executable,script,env)=>runFixture(t,executable,[script,root,runtimeId,marker],{
+    env:{...process.env,...env},
+  }).catch(error=>{
+    throw new Error(`${path.basename(script)}: ${error.stderr || error.message}`,{cause:error});
   });
+  const {stderr}=await run(require('electron'),path.join(__dirname,'ui-diagnostics-ipc.fixture.cjs'),
+    {ELECTRON_RUN_AS_NODE:''});
+  for(const line of stderr.split('\n').filter(line=>line.startsWith('{')))assert.ok(!line.includes(marker));
+  await run(path.join(project,'.venv/bin/python'),path.join(project,'tests/electron_ui_diagnostics_export.py'),
+    {PYTHONPATH:path.join(project,'src')});
 });
 
 function start(options={}) {
