@@ -24,8 +24,7 @@ body{font-size:var(--text-body)}
 .journal-profile dt{font-size:var(--text-small);white-space:normal}
 .journal-profile dd{white-space:normal;overflow-wrap:anywhere}
 
-.s-help,.s-field-error,.s-card-meta,.s-cover-status,.s-cover-controls{font-size:var(--text-small)}
-.s-journal-card h3{font-size:var(--text-body)!important}
+.s-help,.s-field-error,.s-cover-status,.s-cover-controls{font-size:var(--text-small)}
 .s-context-title{font-size:var(--text-small);line-height:1.375rem;letter-spacing:.08em}
 .s-settings-main{gap:32px}
 :is(#s-settings,#s-run,#login-access-settings) .s-setting-label{font-size:0.8125rem}

@@ -197,6 +197,7 @@ window.allfoldAppearance=(()=>{
     percentage('uiTextSize','Interface text size',[80,90,100,110,125,150]),
     percentage('arrayScale','ARRAY scale',[80,90,100,115,130]),
     percentage('inspectionScale','Inspection scale',[100,115,130,150]),
+    choice('gridDensity','GRID density',24,[[12,'12 · Large'],[24,'24 · Standard'],[48,'48 · Compact'],[80,'80 · Dense']]),
     choice('motion','Motion','system',[['system','Follow system'],['reduce','Reduce motion']]),
     ...roomSelections,
   ]);
@@ -307,7 +308,8 @@ window.allfoldAppearance=(()=>{
       (current.caseId==='custom' && !sameRecipe(previous.customCase,current.customCase));
     const roomSceneChanged=previous?.roomScene!==current.roomScene || previous?.resolvedMode!==current.resolvedMode;
     const change={current,previous,colorsChanged,fontsChanged,sizeChanged,motionChanged,uiTextSizeChanged,caseChanged,roomSceneChanged,
-      arrayScaleChanged:previous?.arrayScale!==current.arrayScale,inspectionScaleChanged:previous?.inspectionScale!==current.inspectionScale};
+      arrayScaleChanged:previous?.arrayScale!==current.arrayScale,inspectionScaleChanged:previous?.inspectionScale!==current.inspectionScale,
+      gridDensityChanged:previous?.gridDensity!==current.gridDensity};
     for(const callback of beforeSubscribers)callback(change);
     const root=window.document?.documentElement;
     if(root){

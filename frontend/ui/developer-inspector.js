@@ -12,7 +12,7 @@
   const measurementPanel=document.createElement('details'),measurementHeading=document.createElement('summary');
   const componentPicker=document.createElement('select'),highlight=document.createElement('div');
   const measurementResize=new ResizeObserver(scheduleMeasurements);
-  let measurementContext,measurementFrame,observed=new Set(),selectedComponent='',componentOptions='';
+  let measurementContext,measurementFrame,measuredGrid,observed=new Set(),selectedComponent='',componentOptions='';
   let shown=false,editingLayout=false,drag=null,typing=null,continuousEdit=null;
   let presentation,importRequest=null;
 
@@ -112,6 +112,8 @@
     sceneCaseSpacing:'Case offset (CSS px)',sceneShelfSpacing:'Shelf offset (CSS px)'},'array');
   measurementRows({roomScene:'Scene',roomMode:'Resource mode',roomScale:'Scene scale',
     roomVisibleJournals:'Visible Journals',roomVisibleDecorative:'Visible empty cases'},'room');
+  measurementRows({gridViewport:'GRID viewport',gridTarget:'Target density',gridColumns:'Columns',
+    gridCover:'Cover side',gridVisible:'Covers in viewport (including partial)'},'grid');
   componentPicker.id='developer-inspector-component';componentPicker.append(new Option('None',''));
   measurementRow('Component',componentPicker);
   measurementRows({componentBounds:'Viewport bounds (CSS px)',componentOverflow:'Overflow'},'component');
@@ -129,6 +131,7 @@
   const inShelves=()=>!layout.browserVisible() && arrayDebug.view!=='none';
   const inArray=()=>inShelves() && arrayDebug.scene==='array';
   const inRoom=()=>inShelves() && arrayDebug.scene==='room';
+  const gridViewport=()=>layout.measurementElements()?.content?.querySelector('#s-journals:not([hidden]) .s-grid-viewport');
   const canUse=()=>visual.enabled && shown && !body.hidden && !layout.modalActive();
   const canApply=()=>canUse() && !inspectionReplay.status().active;
   function canEditField(field,details){
@@ -191,6 +194,12 @@
     for(const node of next)if(!observed.has(node))measurementResize.observe(node);
     observed=next;
   }
+  function observeGridScroll(grid){
+    if(measuredGrid===grid)return;
+    measuredGrid?.removeEventListener('scroll',scheduleMeasurements);
+    measuredGrid=grid;
+    grid?.addEventListener('scroll',scheduleMeasurements,{passive:true});
+  }
   function syncMeasurementsActivity(){
     const context=inShelves()?arrayDebug.scene+' '+arrayDebug.view:layout.measurementElements()?.root;
     if(context!==measurementContext){
@@ -200,6 +209,7 @@
     measurementPanel.hidden=inspectionReplay.status().active;
     if(!editingLayout)highlight.hidden=true;
     if(canMeasure()){scheduleMeasurements();return;}
+    observeGridScroll(null);
     if(measurementFrame!==undefined){cancelAnimationFrame(measurementFrame);measurementFrame=undefined;}
     measurementResize.disconnect();observed.clear();highlight.hidden=true;
   }
@@ -236,6 +246,21 @@
     if(shelves){
       Object.assign(values,{stage:size(read(elements.stage)),canvas:size(read(elements.canvas))},elements.scene);
     }
+    const grid=gridViewport(),gridBox=read(grid);
+    observeGridScroll(gridBox?grid:null);
+    if(gridBox){
+      const covers=grid.querySelectorAll('.s-journal-card .s-card-art');
+      const cover=read(covers[0]);
+      const top=gridBox.top+grid.clientTop,bottom=top+grid.clientHeight;
+      let visible=0;
+      for(const element of covers){
+        const box=element.getBoundingClientRect();
+        if(box.bottom>top && box.top<bottom)visible++;
+      }
+      Object.assign(values,{gridViewport:size({width:grid.clientWidth,height:grid.clientHeight}),
+        gridTarget:window.allfoldAppearance.current.gridDensity,gridColumns:grid.dataset.columns,
+        gridCover:cover?px(cover.width):undefined,gridVisible:visible});
+    }
     for(const side of ['left','right']){
       const rail=read(elements[side+'Rail']),sidebar=elements[side+'Sidebar'];
       if(rail)values[side+'RailWidth']=px(rail.width);
@@ -250,7 +275,8 @@
     for(const [name,{output,context}] of measurements){
       output.parentElement.hidden=context==='component'?!editingLayout:
         (context==='shelves' && !shelves) || (context==='array' && !inArray()) ||
-        (context==='room' && !inRoom()) || (context==='workbench' && values[name]===undefined);
+        (context==='room' && !inRoom()) || (context==='grid' && !gridBox) ||
+        (context==='workbench' && values[name]===undefined);
       const value=String(values[name]??'Unavailable');
       if(output.value!==value)output.value=value;
     }
@@ -308,6 +334,7 @@
     launcher.setAttribute('aria-expanded',String(!panel.hidden));
     $('context').textContent=context;
     groups.get('reader').details.hidden=view!=='workspace';
+    groups.get('grid').details.hidden=!gridViewport();
     for(const key of ['array','arrayPositions'])groups.get(key).details.hidden=!inArray();
     groups.get('shelves').details.hidden=!shelves;
     groups.get('room').details.hidden=!inRoom();
@@ -506,6 +533,7 @@
   visual.subscribe('appearance',()=>{syncValues('appearance');syncValues('appearanceColors');syncValues('room');});
   visual.subscribe('workbench',()=>syncValues('workbench'));
   visual.subscribe('reader',()=>syncValues('reader'));
+  visual.subscribe('grid',()=>syncValues('grid'));
   visual.subscribe('array',()=>{syncValues('shelves');syncValues('array');syncValues('arrayPositions');scheduleMeasurements();});
   visual.subscribe('room',()=>{syncValues('room');scheduleMeasurements();});
   visual.subscribe('status',syncStatus);
@@ -514,7 +542,7 @@
     syncMeasurementsActivity();
   });
   layout.subscribe(scheduleMeasurements);
-  for(const type of ['resize','array-layout-change'])
+  for(const type of ['resize','array-layout-change','grid-layout-change'])
     window.addEventListener(type,scheduleMeasurements);
   window.visualViewport?.addEventListener('resize',scheduleMeasurements);
   for(const type of ['workspace-navigation-state','workbench-overlay-change','developer-mode-change','array-editability-change'])

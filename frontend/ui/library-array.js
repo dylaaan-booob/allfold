@@ -1304,15 +1304,12 @@ const libraryShelves = (() => {
     if(next!=='grid')positionSelection(key);
     present();
   }
-  function update({journals,groups,selectedKey,emptyMessage,layout:nextLayout}) {
+  function update({groups,selectedKey,emptyMessage,layout:nextLayout}) {
     setLayout(nextLayout);
     explicitKey=selectedKey;
-    journalByKey=new Map(journals.map(journal=>[journal.key,journal]));
+    logicalGroups=groups;
+    journalByKey=new Map(groups.flatMap(({journals})=>journals.map(journal=>[journal.key,journal])));
     for(const key of covers.keys())if(!journalByKey.has(key))covers.delete(key);
-    const groupsById=new Map(groups.map(({id,name})=>[id,{id,name,journals:[]}]));
-    groupsById.set(null,{id:null,name:'Ungrouped',journals:[]});
-    for(const journal of journals)(groupsById.get(journal.groupId)??groupsById.get(null)).journals.push(journal);
-    logicalGroups=[...groupsById.values()].filter(group=>group.journals.length);
     const nextStructure=JSON.stringify(logicalGroups.map(({id,name,journals})=>[id,name,journals.map(j=>j.key)]));
     const currentKey=selectedJournal()?.key;
     if(inspecting() && (currentKey!==selectedKey || (inRoom() && nextStructure!==structure)))finishReturn();

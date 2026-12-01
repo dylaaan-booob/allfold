@@ -1,4 +1,6 @@
 // RhinE / RhineLabUI MIT adaptation; see SOURCES.md and licenses/.
+import {groupJournals} from './library-groups.js';
+import {createLibraryGrid} from './library-grid.js';
 import {createAutosave} from './settings-autosave.js';
 import {renderRunResult} from './run-results.js';
 import {readImportChoices,renderImportRows} from './research-scope-import.js';
@@ -378,6 +380,7 @@ const dialog=$('s-dialog');let dialogFocus=null,dialogVersion=0;
 let entityEditor=null;
 const libraryLayoutHost=window.allfoldLayout.create({root:$('s-library-page'),onViewChange:(_,scope)=>setLibraryScope(scope)});
 libraryShelves.mount($('library-center'),selectJournal);
+const journalGrid=createLibraryGrid($('s-journals'),{select:selectJournal,coverOf:j=>covers.get(j.id),coverStyle});
 window.allfoldLayout.create({root:settingsPage});
 let cropEditor=null;
 const configurationDirty=()=>Boolean(saved && draft && !same(saved,draft));
@@ -496,7 +499,7 @@ window.addEventListener('resize',closeMenu);
 const scrollPositions=new Map();
 function pageScrollers() {
   const panel=$('s-'+view);
-  return [panel,...panel.querySelectorAll('.s-directory-list,.s-journal-grid,.sidebar-scroll,.s-settings-main')];
+  return [panel,...panel.querySelectorAll('.s-directory-list,.s-grid-viewport,.sidebar-scroll,.s-settings-main')];
 }
 function rememberScroll() {
   // A hidden previous root reports zero scroll after top-level presentation changes.
@@ -528,6 +531,7 @@ for(const page of ['library','settings'])window.workspaceNavigation.register(pag
     const next=page==='library'?'library-page':page;
     if(page==='library')$('s-library-page').querySelector('.s-journal-add')?.append(files);else dataGroup.prepend(files);
     if(next===view)transitions.get(view).show(instant || reduced());else switchView(next,instant);
+    if(page==='library' && draft && (libraryLayout==='grid'?gridDirty:shelvesDirty))presentLibraryLayout();
     updateDirty();restoreScroll();syncLibraryLayoutControls();
   },
 });
@@ -569,7 +573,10 @@ function closeLabelPicker() {const picker=$('s-journal-labels');if(picker)picker
 function setLibraryLayout(layout) {
   if(!['array','room','grid'].includes(layout) || layout===libraryLayout)return;
   stopJournalTitleScroll();libraryLayout=layout;
-  if(draft)presentLibraryLayout();
+  if(draft){
+    presentLibraryLayout();
+    if(layout==='grid')journalGrid.reveal(ui.journal);
+  }
   syncLibraryLayoutControls();
 }
 function setLibraryScope(scope) {
@@ -621,8 +628,8 @@ workspaceSearch.register('library',{
       ui.directory[ui.scope]='all';entityEditor=null;ui.journal=item.id;
       updateDirectorySelection();renderFilteredJournals();
     }else selectJournal(item.id);
-    const target=libraryLayout==='grid'?gridCard(item.id):libraryShelves.canvas;
-    target?.focus({preventScroll:true});if(libraryLayout==='grid')target?.scrollIntoView({block:'nearest'});
+    const target=libraryLayout==='grid'?journalGrid.card(item.id):libraryShelves.canvas;
+    target?.focus({preventScroll:true});if(libraryLayout==='grid')journalGrid.reveal(item.id);
     return true;
   },
 });
@@ -902,48 +909,25 @@ function coverStyle(cover) {
   const crop=libraryCanvas.coverCrop(cover.width,cover.height,cover.crop);
   return `width:${cover.width/crop.size*100}%;left:${-crop.x/crop.size*100}%;top:${-crop.y/crop.size*100}%`;
 }
-function coverCard(j,cover) {
-  return cover.image?`<img src="${esc(cover.image)}" alt="${esc(j.name)} cover" loading="lazy" style="${coverStyle(cover)}">`:'<span class="s-eyebrow">GENERATED COVER</span>';
-}
-function gridCard(id) {
-  return id && $('s-journals').querySelector(`[data-journal="${CSS.escape(id)}"]`);
-}
-function updateGridSelection() {
-  const previous=$('s-journals').querySelector('[data-current=true]'),next=gridCard(ui.journal);
-  if(previous===next)return;
-  if(previous)previous.dataset.current='false';
-  if(next)next.dataset.current='true';
-}
-function renderGrid(items,emptyMessage) {
-  const container=$('s-journals'),scroll=container.scrollTop,focused=document.activeElement?.dataset.journal;
-  container.innerHTML=items.length?items.map(j=>{
-    const attrs=`data-journal="${esc(j.id)}" data-current="${ui.journal===j.id}" draggable="true" tabindex="0" role="group" aria-label="${esc(j.name)} · Enter for Journal File"`;
-    return `<article class="s-journal-card" ${attrs}><div class="s-card-art">${coverCard(j,coverOf(j))}</div><h3 data-journal-title title="${esc(j.name)}">${esc(j.name)}</h3><p class="s-card-meta">${esc(identifiers(j).join(' / '))}<br><span>${esc(groupName(j.groupId))}</span></p><p class="s-card-labels" ${j.labels.length?'':'hidden'}>${esc(j.labels.join(' · '))}</p></article>`;
-  }).join(''):`<p class="s-empty">${emptyMessage}</p>`;
-  container.scrollTop=scroll;
-  container.querySelectorAll('[data-journal-title]').forEach(bindJournalTitleScroll);
-  if(focused)gridCard(focused)?.focus({preventScroll:true});
-}
 function presentLibraryLayout() {
+  if(window.workspaceNavigation.current()!=='library')return;
   const grid=libraryLayout==='grid';
   $('s-journals').hidden=!grid;
   if(grid)libraryShelves.show('grid');
-  if(grid && !gridDirty){updateGridSelection();return;}
+  if(grid && !gridDirty){journalGrid.select(ui.journal);return;}
   if(!grid && !shelvesDirty){libraryShelves.show(libraryLayout,ui.journal);return;}
   const items=entityMembers(),emptyMessage=sources().length?'没有符合筛选的期刊。':'关注列表为空，请添加期刊。';
   if(grid){
-    renderGrid(items,emptyMessage);gridDirty=false;
+    journalGrid.update({groups:library().groups,journals:items,selected:ui.journal,emptyMessage});gridDirty=false;
   }else{
-    libraryShelves.update({
-      journals:items.map(j=>({key:j.id,name:j.name,issn:j.issn,eissn:j.eissn,groupId:j.groupId,cover:covers.get(j.id)})),
-      groups:library().groups,selectedKey:ui.journal,emptyMessage,layout:libraryLayout,
-    });
+    const journals=items.map(j=>({key:j.id,name:j.name,issn:j.issn,eissn:j.eissn,groupId:j.groupId,cover:covers.get(j.id)}));
+    libraryShelves.update({groups:groupJournals(library().groups,journals),selectedKey:ui.journal,emptyMessage,layout:libraryLayout});
     shelvesDirty=false;
   }
 }
 function assignmentOf(j) {return {groupId:j.groupId,serviceId:j.serviceId,labels:[...j.labels]};}
 function clearAssignmentUndo() {assignmentUndo=null;}
-function applyJournalAssignment(j,before,after) {
+function applyJournalEdit(j,before,after,positionChanged=false) {
   Object.assign(j,copy(after));changed({immediate:true});
   for(const row of $('s-entities').children){
     const id=row.dataset.entity;
@@ -954,35 +938,41 @@ function applyJournalAssignment(j,before,after) {
   }
   const visible=matchesEntity(j);
   if(visible!==matchesEntity(before)){renderFilteredJournals();return;}
-  const groupChanged=before.groupId!==j.groupId,labelsChanged=!same(before.labels,j.labels);
-  if(visible && (groupChanged || labelsChanged)){
-    if(!gridDirty){
-      const card=gridCard(j.id);
-      if(groupChanged)card.querySelector('.s-card-meta span').textContent=groupName(j.groupId);
-      if(labelsChanged){
-        const labels=card.querySelector('.s-card-labels');
-        labels.textContent=j.labels.join(' · ');labels.hidden=!j.labels.length;
-      }
-    }
-    if(groupChanged){
-      shelvesDirty=true;
-      if(libraryLayout!=='grid')presentLibraryLayout();
-    }
+  if(visible && (positionChanged || before.groupId!==j.groupId)){
+    gridDirty=shelvesDirty=true;
+    presentLibraryLayout();
   }
-  if(ui.journal===j.id)renderJournalFile();
+  if(ui.journal===j.id && !same(before,after))renderJournalFile();
 }
 function changeJournalAssignment(j,patch) {
   const before=assignmentOf(j),after={...before,...patch};
   if(same(before,after))return;
-  assignmentUndo={id:j.id,before,after};applyJournalAssignment(j,before,after);
+  assignmentUndo={id:j.id,before,after};applyJournalEdit(j,before,after);
 }
-function undoJournalAssignment() {
+function moveJournal(j,target,from,to) {
+  const items=sources(),before=assignmentOf(j),after={...before,groupId:target.groupId};
+  items.splice(from,1);items.splice(to,0,j);
+  assignmentUndo={id:j.id,before,after,from,expectedOrder:items.map(item=>item.id)};
+  applyJournalEdit(j,before,after,from!==to);
+}
+function validJournalUndo({id,before,after,expectedOrder}) {
+  const j=journal(id);
+  return j && same(assignmentOf(j),after) &&
+    (!before.groupId || group(before.groupId)) &&
+    (!before.serviceId || library().services.some(service=>service.id===before.serviceId)) &&
+    before.labels.every(name=>library().labels.some(label=>label.name===name)) &&
+    (!expectedOrder || same(sources().map(item=>item.id),expectedOrder));
+}
+function undoJournalEdit() {
   if(loading || operationPending || preview || reconcileRequired || !assignmentUndo)return;
-  const {id,before,after}=assignmentUndo,j=journal(id);
-  if(!j || !same(assignmentOf(j),after)){clearAssignmentUndo();updateDirty();return;}
-  clearAssignmentUndo();applyJournalAssignment(j,after,before);
+  const edit=assignmentUndo;
+  clearAssignmentUndo();
+  if(!validJournalUndo(edit)){updateDirty();return;}
+  const {id,before,after,from,expectedOrder}=edit,j=journal(id),items=sources();
+  if(expectedOrder){items.splice(items.indexOf(j),1);items.splice(from,0,j);}
+  applyJournalEdit(j,after,before,Boolean(expectedOrder));
 }
-$('s-undo').addEventListener('click',undoJournalAssignment);
+$('s-undo').addEventListener('click',undoJournalEdit);
 function renderPublicationInfo(j) {
   const metadata=j && journalMetadata[j.id];
   const entries=(metadata?.sources || []).map(source=>[source.source,source.status,source.title===j.name?'':source.title].filter(Boolean).join(' · '));
@@ -1184,6 +1174,7 @@ function renderFilteredJournals() {
   presentLibraryLayout();renderJournalFile();
 }
 function renderLibrary({searchChanged=true}={}) {
+  if(assignmentUndo && !validJournalUndo(assignmentUndo)){clearAssignmentUndo();updateDirty();}
   reconcileSelections();renderDirectory();renderFilteredJournals();
   if(searchChanged)workspaceSearch.refresh();
 }
@@ -1217,10 +1208,15 @@ function reorderEntity(from,to) {
   const items=scopeInfo().items;
   if(from<0 || to<0 || to>=items.length || from===to)return;
   const [entity]=items.splice(from,1);items.splice(to,0,entity);changed({immediate:true});
-  renderDirectory();renderJournalFile();
+  const directory=$('s-entities'),rowFor=id=>directory.querySelector(`[data-entity="${CSS.escape(id)}"]`);
+  directory.moveBefore(rowFor(entity.id),items[to+1]?rowFor(items[to+1].id):null);
+  // The directory numbers its All and unassigned rows before the configured entities.
+  for(let i=Math.min(from,to);i<=Math.max(from,to);i++)
+    rowFor(items[i].id).querySelector('.rhine-index-number').textContent=String(i+2).padStart(2,'0');
+  updateDirectorySelection();renderJournalFile();
   if(ui.scope==='subject'){
-    shelvesDirty=true;
-    if(libraryLayout!=='grid')presentLibraryLayout();
+    gridDirty=shelvesDirty=true;
+    presentLibraryLayout();
   }
 }
 function moveEntity(direction) {
@@ -1298,11 +1294,9 @@ function selectJournal(id) {
   const j=journal(id);
   if(!j || !matchesEntity(j) || ui.journal===id)return;
   ui.journal=id;
-  if(libraryLayout==='grid')updateGridSelection();else libraryShelves.select(id);
+  if(libraryLayout==='grid')journalGrid.select(id);else libraryShelves.select(id);
   renderJournalFile();
 }
-$('s-journals').addEventListener('click',event=>{const row=event.target.closest('[data-journal]');if(row)selectJournal(row.dataset.journal);});
-$('s-journals').addEventListener('keydown',event=>{if(event.target.matches('[data-journal]') && ['Enter',' '].includes(event.key)){event.preventDefault();selectJournal(event.target.dataset.journal);$('s-journals').querySelector(`[data-journal="${CSS.escape(ui.journal)}"]`)?.focus({preventScroll:true});}});
 $('s-remove-journal').addEventListener('click',()=>removeJournal(journal(ui.journal)));
 function removeJournal(j) {
   if(!j)return;
@@ -1351,33 +1345,72 @@ $('s-add-journal').addEventListener('click',()=>{
   $('s-add-query').focus();
 });
 
-// One native drag payload; assignment controls provide the keyboard alternative.
-let drag=null;
+// Only the local drag session grants an edit. The transfer payload carries no authority.
+let drag=null,dropMarker=null;
+function markDrop(node=null,side='true') {
+  if(dropMarker!==node)dropMarker?.removeAttribute('data-drop');
+  dropMarker=node;
+  if(node)node.dataset.drop=side;
+}
+function endDrag(){drag=null;markDrop();}
+function canDrag(){
+  return draft && !loading && !operationPending && !preview && !reconcileRequired && !dialog.open &&
+    window.workspaceNavigation.current()==='library';
+}
 root.addEventListener('dragstart',event=>{
-  const node=event.target.closest('[data-journal],[data-entity][draggable]');if(!node)return;
-  drag=node.dataset.journal?{kind:'journal',id:node.dataset.journal}:{kind:'group',id:node.dataset.entity};
-  event.dataTransfer.setData('text/plain',JSON.stringify(drag));event.dataTransfer.effectAllowed='move';
+  endDrag();
+  const node=event.target.closest('[data-journal],[data-entity][draggable]');
+  if(!node || !canDrag())return;
+  const kind=node.dataset.journal?'journal':'group',id=node.dataset.journal || node.dataset.entity;
+  drag={kind,id,revision,library:library(),context:window.businessState.currentContext(),
+    scope:ui.scope,filter:ui.directory[ui.scope],layout:libraryLayout};
+  event.dataTransfer.setData('text/plain',JSON.stringify({kind,id}));event.dataTransfer.effectAllowed='move';
 });
 function dropTarget(event) {
-  const node=event.target.closest('[data-entity]');if(!drag || !node || node.dataset.entity==='all')return null;
-  if(drag.kind==='journal' && ['subject','access'].includes(ui.scope))return node;
-  if(drag.kind==='group' && ui.scope==='subject' && group(node.dataset.entity))return node;
-  return null;
-}
-root.addEventListener('dragover',event=>{const target=dropTarget(event);if(target){event.preventDefault();event.dataTransfer.dropEffect='move';target.dataset.drop='true';}});
-root.addEventListener('dragleave',event=>{event.target.closest('[data-drop]')?.removeAttribute('data-drop');});
-root.addEventListener('drop',event=>{
-  const target=dropTarget(event);if(!target)return;event.preventDefault();
-  if(drag.kind==='journal'){
-    const j=journal(drag.id),next=target.dataset.entity==='none'?null:target.dataset.entity;
-    if(j)changeJournalAssignment(j,ui.scope==='subject'?{groupId:next}:{serviceId:next});
-  }else{
-    const items=library().groups,from=items.findIndex(g=>g.id===drag.id),to=items.findIndex(g=>g.id===target.dataset.entity);
-    reorderEntity(from,to);
+  if(!drag || !canDrag() || drag.revision!==revision || drag.library!==library() ||
+    drag.context!==window.businessState.currentContext() || drag.layout!==libraryLayout ||
+    drag.scope!==ui.scope || drag.filter!==ui.directory[ui.scope])return null;
+  const node=event.target.closest('[data-journal],[data-entity]');
+  if(!node)return null;
+  if(drag.kind==='group'){
+    if(ui.scope==='subject' && node.dataset.entity!==drag.id && group(node.dataset.entity) && group(drag.id))return {node};
+    return null;
   }
-  drag=null;root.querySelectorAll('[data-drop]').forEach(node=>node.removeAttribute('data-drop'));
+  const j=journal(drag.id);
+  if(!j || !matchesEntity(j) || libraryLayout!=='grid')return null;
+  if(node.dataset.entity){
+    const id=node.dataset.entity;
+    if(!['subject','access'].includes(ui.scope) || (id!=='none' && !scopeInfo().items.some(item=>item.id===id)))return null;
+    const key=ui.scope==='subject'?'groupId':'serviceId',value=id==='none'?null:id;
+    return j[key]===value?null:{node,j,patch:{[key]:value}};
+  }
+  const target=journal(node.dataset.journal);
+  if(!target || target===j || !matchesEntity(target) || node!==journalGrid.card(target.id))return null;
+  const rect=node.getBoundingClientRect(),after=event.clientX>=rect.left+rect.width/2;
+  const items=sources(),from=items.indexOf(j),at=items.indexOf(target),to=at+(after?1:0)-(from<at?1:0);
+  if(from===to && j.groupId===target.groupId)return null;
+  return {node,j,target,from,to,side:after?'after':'before'};
+}
+root.addEventListener('dragover',event=>{
+  const drop=dropTarget(event);markDrop(drop?.node,drop?.side);
+  if(drop){event.preventDefault();event.dataTransfer.dropEffect='move';}
 });
-root.addEventListener('dragend',()=>{drag=null;root.querySelectorAll('[data-drop]').forEach(node=>node.removeAttribute('data-drop'));});
+root.addEventListener('dragleave',event=>{
+  if(dropMarker && !dropMarker.contains(event.relatedTarget))markDrop();
+});
+root.addEventListener('drop',event=>{
+  const drop=dropTarget(event),source=drag;
+  endDrag();
+  if(!drop || event.dataTransfer.getData('text/plain')!==JSON.stringify({kind:source.kind,id:source.id}))return;
+  event.preventDefault();
+  if(drop.target)moveJournal(drop.j,drop.target,drop.from,drop.to);
+  else if(drop.patch)changeJournalAssignment(drop.j,drop.patch);
+  else{
+    const items=library().groups;
+    reorderEntity(items.findIndex(g=>g.id===source.id),items.findIndex(g=>g.id===drop.node.dataset.entity));
+  }
+});
+root.addEventListener('dragend',endDrag);
 
 async function coverAction(path,extra={},journalKey=null) {
   try {await formRequest(path,extra,{draft:false});return true;}
@@ -1563,8 +1596,7 @@ function setCoverDetail(id,detail) {
   libraryShelves.updateCover(id,next);
   const item=draft && journal(id);
   if(!item)return;
-  const art=$('s-journals').querySelector(`[data-journal="${CSS.escape(id)}"] .s-card-art`);
-  if(art)art.innerHTML=coverCard(item,coverOf(item));
+  if(libraryLayout==='grid' && window.workspaceNavigation.current()==='library')journalGrid.updateCover(item);else gridDirty=true;
   if(ui.journal===id)renderCoverControls();
 }
 const libraryRevisionFields=['library_revision_exists','library_revision_digest'];

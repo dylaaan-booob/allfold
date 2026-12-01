@@ -44,12 +44,11 @@
 #configuration-workspace .s-directory-order .s-button{border:0;background:transparent}
 :is(#configuration-workspace,#workflows-page,#settings-shell) :is(.s-primary,[data-run-start]){background:var(--fg);color:var(--bg)}
 :is(#configuration-workspace,#workflows-page,#settings-shell) :is(.s-primary,[data-run-start]):hover:not(:disabled){background:var(--accent);color:var(--on-accent)}
-/* style.js::cardFrame selection, 4px outer frame and 6px registration marks. */
-.s-journal-card:hover{border-color:var(--accent)}
-.s-journal-card[data-current=true]{border-color:transparent;outline:none}
-.s-journal-card[data-current=true]::after{content:'';position:absolute;inset:-5px;width:auto;height:auto;border:1.5px solid var(--fg);background:none;pointer-events:none}
-.s-journal-card[data-current=true]::before{content:'';position:absolute;inset:-8px;pointer-events:none;background:linear-gradient(var(--accent),var(--accent)) left top/6px 6px no-repeat,linear-gradient(var(--accent),var(--accent)) right top/6px 6px no-repeat,linear-gradient(var(--accent),var(--accent)) left bottom/6px 6px no-repeat,linear-gradient(var(--accent),var(--accent)) right bottom/6px 6px no-repeat}
-.s-journal-grid{padding:20px 8px 24px;gap:20px}
+/* grid.js::drawGrid: square frame and four 6px corner markers on the cover. */
+.s-journal-card:hover .s-grid-frame{outline:1px solid var(--accent)}
+.s-journal-card:focus-visible .s-grid-frame{outline:2px solid var(--accent);outline-offset:1px}
+.s-journal-card[data-current=true] .s-grid-frame::after{content:'';position:absolute;inset:-5px;border:1.5px solid var(--fg);pointer-events:none}
+.s-journal-card[data-current=true] .s-grid-frame::before{content:'';position:absolute;z-index:1;inset:-8px;pointer-events:none;background:linear-gradient(var(--accent),var(--accent)) left top/6px 6px no-repeat,linear-gradient(var(--accent),var(--accent)) right top/6px 6px no-repeat,linear-gradient(var(--accent),var(--accent)) left bottom/6px 6px no-repeat,linear-gradient(var(--accent),var(--accent)) right bottom/6px 6px no-repeat}
 /* lib/draw.js::chip, inverse and regular variants; card.js profile labels. */
 .s-context-title{font:600 0.59375rem/1.25rem var(--font-ui);letter-spacing:.1em;padding:0 8px;min-height:20px}
 .s-context-title::after{content:none}

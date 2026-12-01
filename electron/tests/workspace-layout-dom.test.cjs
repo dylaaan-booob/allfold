@@ -29,3 +29,7 @@ test('ROOM uses the shared Library and its own lighting, Inspection artwork and 
   const {stdout}=await run(t,require('electron'),[path.join(__dirname,'workspace-layout-dom.fixture.cjs'),'--room']);
   assert.match(stdout,/ROOM DOM PASS/);
 });
+test('GRID organizes filtered Journals in the shared Library draft',async t=>{
+  const {stdout}=await run(t,require('electron'),[path.join(__dirname,'workspace-layout-dom.fixture.cjs'),'--grid']);
+  assert.match(stdout,/GRID DOM PASS/);
+});

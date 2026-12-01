@@ -22,15 +22,23 @@ The [layout model](../frontend/ui/workspace-layout-model.js) defines the Workben
 | `sidebarPreferredWidth` | Right Sidebar, 320 px, allowed 260–560 px |
 | `sidebarMode` | Docked. The Inspector can set Docked or Overlay globally. |
 
-The two modes share expansion and width targets. An expanded Docked Sidebar consumes layout space on its side. Folding it restores that space to Content. An Overlay covers part of Content and leaves its rectangle intact. Only present rails occupy space. Resize and host zoom affect actual geometry while keeping the chosen mode and targets. The Reader restores its visible Abstract position by source character when a width change rewraps the text. GRID uses `auto-fill` with a 200 px card minimum constrained to the actual central container. ARRAY and ROOM measure that container and size their Canvas at device pixel ratio. Allfold starts in a 1440 × 920 window.
+The two modes share expansion and width targets. An expanded Docked Sidebar consumes layout space on its side. Folding it restores that space to Content. An Overlay covers part of Content and leaves its rectangle intact. Only present rails occupy space. Resize and host zoom affect actual geometry while keeping the chosen mode and targets. The Reader restores its visible Abstract position by source character when a width change rewraps the text. GRID sizes its covers to its measured scroll viewport. ARRAY and ROOM measure that container and size their Canvas at device pixel ratio. Allfold starts in a 1440 × 920 window.
 
 ## Interaction and preferences
 
 - The left Sidebar starts open on pages with a directory. Right tools start folded. Activate a trigger to toggle its current panel or switch to another panel on the same side. Directory arrow keys move focus. Enter and Space activate buttons. Each open panel also has a close button.
 - In Overlay, a pointer click outside a panel and its triggers closes that panel and leaves focus with the destination. The Inspector and its launcher keep the current Sidebars available while editing layout. An unhandled Escape closes the focused or most recently opened Overlay and returns focus to its trigger. Modal interfaces and internal controls can consume Escape first.
-- Docked expansion follows its triggers and close button. Selecting a Paper, Journal, category or Browser Page updates business content. An open Info or Journal File panel shows an empty state when selection is cleared. Journal assignment and reordering use the currently visible directory.
+- Docked expansion follows its triggers and close button. Selecting a Paper, Journal, category or Browser Page updates business content. An open Info or Journal File panel shows an empty state when selection is cleared. Directory rows accept Journal drops to assign a Group or Service. Group ordering stays in the directory.
 - Leaving a view hides its host and retains Docked expansion in the Renderer session. Open Overlays can close on departure. Turning Developer Mode off returns to Docked and keeps the session working set.
 - Drag the inside edge of either Sidebar, or focus its separator and use the arrow keys, Home and End. Ordinary edits save the corresponding width independently. Developer gestures change the matching working override. Ending or interrupting the gesture settles the edit.
+
+## Library GRID
+
+GRID shows each filtered Journal once in its configured Group, followed by Ungrouped. Section counts reflect the current filter. All sections use the same columns and square crop. Hover or focus a cover to identify the Journal. GRID DENSITY selects a target of 12, 24 (default), 48 or 80 covers per viewport. Group headings and short rows affect the actual count. Large and Standard include captions. Compact includes them when space allows, and Dense reserves the space for covers. Density is a local Appearance preference independent of presets.
+
+With focus on a cover, Left and Right select adjacent Journals. Up and Down follow the displayed rows across Group boundaries. Page Up and Page Down move about one viewport. Home and End select the first and last filtered Journals. Enter and Space select the focused Journal for Journal File.
+
+Drag a cover to the leading or trailing edge of a target to insert the Journal at that position in the full Library order. The target supplies the Group, including Ungrouped. Other Journals retain their relative order, including those hidden by a filter. Group and position autosave together. ARRAY and ROOM use that same order within their shelves. The Library Undo button reverses the most recent valid position or assignment edit. A change that invalidates its expected Journal order or classification discards that Undo.
 
 ## Journal File and Paper Reader
 
@@ -93,6 +101,7 @@ Enable **Developer Mode** in Settings and use **Inspector** in the header. The p
 
 - Workbench Layout includes Sidebar mode and both preferred widths. These parameters stay available in ARRAY while artwork loads. Resizing a Sidebar in Developer Mode changes its override, including during **Preview**.
 - **Shelf capacity** sets the common ARRAY and ROOM slot limits once the input finishes and Inspection settles. ARRAY fields show geometry, timing and positions. **Edit Layout** exposes pointer handles and arrow-key adjustments. Automatic size and position fields show **Auto**. Positions stay normalized to their containers.
+- GRID fields control cover gap, horizontal inset and section gap. GRID density also accepts an Appearance override with Inherit.
 - ROOM fields cover material and its available light, wave height and radii, lifts, and Press and Fade durations. Inspection accepts timing changes at a settled transition boundary. Scene metadata supplies camera and lighting geometry.
 - Appearance fields share Style’s palette, case, mode, font, size, zoom and motion definitions. The visible color controls edit the resolved palette and mode. For example, `appearance.palette.classic.dark.bg` affects only CLASSIC Dark. Ordinary settings continue saving while a developer override is active. Inherit resumes the current ordinary preference.
 - Save, Revert, Defaults and file exchange cover the full set of defined parameters, including groups outside the current view. Paper Developer Tools retain their independent entry and permissions.
@@ -107,7 +116,7 @@ The left and right ordinary width preferences are stored separately from develop
 
 ### Measurements and component bounds
 
-Open **Measurements** to read the Renderer viewport and the current Content area in CSS pixels. Device pixel ratio comes from `devicePixelRatio`. The visual viewport scale is `visualViewport.scale` when available. Electron host zoom is a separate value used by Browser Presentation. Reader reports the actual reading column width. The Journal File viewport and Paper Action Bar report their visible bounds in the corresponding workspace. Library Content is the shared central container. Canvas reports its CSS size and draws at device pixel ratio. ARRAY reports composition, resolved case scale, origin, shelf and case offsets, and the visible range at rest. ROOM reports the active scene, asset mode, cover-fit scale and visible Journal and empty case counts.
+Open **Measurements** to read the Renderer viewport and the current Content area in CSS pixels. Device pixel ratio comes from `devicePixelRatio`. The visual viewport scale is `visualViewport.scale` when available. Electron host zoom is a separate value used by Browser Presentation. Reader reports the actual reading column width. The Journal File viewport and Paper Action Bar report their visible bounds in the corresponding workspace. Library Content is the shared central container. GRID reports the scroll viewport, target density, columns, cover side and number of at least partially visible covers. Canvas reports its CSS size and draws at device pixel ratio. ARRAY reports composition, resolved case scale, origin, shelf and case offsets, and the visible range at rest. ROOM reports the active scene, asset mode, cover-fit scale and visible Journal and empty case counts.
 
 Workbench measurements show each existing rail and Sidebar. An expanded Sidebar reports its displayed width and a folded Sidebar reports **Closed**. Pages with no Sidebar still report their Content rectangle. In **Edit Layout**, the component selector highlights visible rails, Sidebars, Content or ARRAY controls in the active host. Bounds use viewport-relative CSS pixels. Scroll overflow reports content beyond the scroll box. **Preview** clears the outline. Measuring and highlighting leave overrides, layout and pointer input intact.
 
@@ -162,7 +171,7 @@ Import validates known overrides against the current definitions and checks link
 
 Workspace reads and edits the [SQLite Paper database](paper-library.md).
 Candidate, Downloaded and Trash each list Papers in state order across the selected source filter.
-Index, Reader and navigation share the same visible results. Identity-only rows show their reliable IDs.
+The source selector at the top of Index applies to the Index, Reader and Previous / Next. Up and Down on an Index row move focus. Enter or Space opens the focused Paper. The Reader retains its native scrolling and selection. Identity-only rows show their reliable IDs.
 Ordinary updates retain valid selection, filter and reading position.
 Download acceptance releases the short request lock; it does not hold
 `decisionPending` for the transfer. Collection, Download and cleanup changes

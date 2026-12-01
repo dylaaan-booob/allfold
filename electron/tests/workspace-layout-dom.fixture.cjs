@@ -3,6 +3,7 @@
 const {app,BrowserWindow,ipcMain}=require('electron'),http=require('node:http'),fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const assert=require('node:assert/strict');
 const {attachBusinessSocket}=require('./business-socket.fixture.cjs');
+const gridOnly=process.argv.includes('--grid');
 const roomOnly=process.argv.includes('--room');
 const normalMotion=roomOnly || process.argv.includes('--inspection-replay'),styleOnly=process.argv.includes('--style');
 const temp=fs.mkdtempSync(path.join(os.tmpdir(),'allfold-layout-dom-'));
@@ -57,7 +58,7 @@ const paper=(i,status='candidate')=>({
 });
 const records=journals.map((j,i)=>({key:j.issn,papers:[paper(i*2),paper(i*2+1)]}));
 records.push(emptyJournal);
-const extractedPapers=process.argv[2] && !normalMotion && !styleOnly?JSON.parse(fs.readFileSync(process.argv[2],'utf8')).papers:[];
+const extractedPapers=process.argv[2] && !normalMotion && !styleOnly && !gridOnly?JSON.parse(fs.readFileSync(process.argv[2],'utf8')).papers:[];
 if(extractedPapers.length)records.at(-2).papers=extractedPapers.map(paper=>({...paper,workspace_id:'fixture-library'}));
 const workspace={workspace_id:'fixture-library',revision:0,
   trash:{papers:[]},downloaded:{papers:[{paper:paper(100,'downloaded'),journal:records[0]},{paper:paper(101,'downloaded'),journal:records[1]}]}};
@@ -707,11 +708,30 @@ async function verifyWorkspaceDirectory() {
   await click(`[data-index-id="${a.id}"]`);
   await ready(`${workspaceSelection}==='${a.id}'`);
   assert.match(await js("document.getElementById('paper-position').textContent"),/^02 \/ /);
-  await js("document.getElementById('paper-detail').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true,cancelable:true}))");
-  await ready(`${workspaceSelection}==='${b.id}'`);
+  await check(()=>{
+    const $=id=>document.getElementById(id),filter=$('list-source-filter');
+    if(!filter.closest('#list-index-sidebar') || filter.closest('[data-sidebar-list]') ||
+      $('list-content').querySelector('select'))throw Error('Source filter must sit above the Index rows');
+    for(const [target,key] of [[$('paper-detail'),'ArrowLeft'],[filter,'ArrowDown']]){
+      target.focus();
+      if(!target.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true})) ||
+        document.activeElement!==target)throw Error('Paper navigation consumed a native key');
+    }
+  });
+  assert.equal(await js(workspaceSelection),a.id);
+  await withChromiumInput(async cdp=>{
+    for(const [id,key,code,text,keyCode] of [[b.id,'Enter','Enter','\r',13],[a.id,' ','Space',' ',32]]){
+      await js(`document.querySelector('[data-index-id="${id}"]').focus()`);
+      const input={key,code,windowsVirtualKeyCode:keyCode};
+      await cdp.sendCommand('Input.dispatchKeyEvent',{type:'keyDown',...input,text});
+      await cdp.sendCommand('Input.dispatchKeyEvent',{type:'keyUp',...input});
+      await ready(`${workspaceSelection}===${JSON.stringify(id)}`);
+    }
+  });
   const infoTrigger='[data-sidebar-trigger=info]';
   assert.ok(await js("document.getElementById('list-sidebar').hidden"),'Navigation opened Info');
   await click(infoTrigger);
+  await click('#previous-paper');await ready(`${workspaceSelection}==='${b.id}'`);
   await check(()=>{
     const $=id=>document.getElementById(id),reader=$('paper-detail'),column=$('paper-reading-content');
     const info=$('paper-info'),bar=$('paper-action-bar'),viewport=info.closest('.sidebar-scroll');
@@ -773,8 +793,12 @@ async function verifyWorkspaceDirectory() {
     assert.equal(await js("document.getElementById('list-source-filter').value"),emptyJournal.key);
     assert.ok(await js("document.getElementById('list-empty-state').getClientRects().length>0 && document.getElementById('list-reader').hidden"));
     assert.ok(await js("document.getElementById('paper-action-bar').hidden && document.getElementById('paper-info').hidden"));
+    if(key==='candidates')await click('#list-index-toggle');
     await click('#list-clear-source');
     assert.deepEqual(await ordered(),all);
+    if(key==='candidates'){
+      assert.ok(await js("document.getElementById('list-index-sidebar').hidden && document.activeElement.id==='list-index-toggle'"));
+    }else assert.equal(await js("document.activeElement.id"),'list-source-filter');
   }
   await filter(records[0].key);
   await click('#search-open');
@@ -1740,6 +1764,9 @@ async function verifyRoom(cdp) {
   });
   for(const crop of [inspectionCrop,...crops])assert.deepEqual(crop,[96,20,508,508],'File, GRID and Inspection must use the saved original-pixel square');
   await capture('ui05-journal-file',cdp);
+  await js("document.querySelector('#s-journals [data-current=true] img').src='data:image/png;base64,AA=='");
+  await ready("document.querySelector('#s-journals [data-current=true] .s-grid-placeholder')?.textContent===document.getElementById('s-file-title').textContent");
+  assert.equal(await js("document.querySelector('#s-file-cover img').naturalWidth"),720,'A GRID image failure affected Journal File');
   await click('[data-cover=crop]');
   await ready("document.getElementById('s-crop-image')?.cropper && !document.getElementById('s-crop-zoom').disabled");
   assert.deepEqual(await js(`(()=>{
@@ -1759,6 +1786,19 @@ app.whenReady().then(async()=>{
     win=new BrowserWindow({width:1200,height:800,show:false,webPreferences:{sandbox:true,contextIsolation:true,backgroundThrottling:false,partition:'layout-test',preload:path.join(__dirname,'workspace-layout-preload.fixture.cjs')}});
     win.webContents.on('console-message',event=>{if(event.level==='error'){rendererErrors.push(event.message);console.error('RENDERER',event.message,event.lineNumber,event.sourceId);}});
     const url=`http://127.0.0.1:${server.address().port}/`;
+    if(gridOnly){
+      initialWorkspaceFailures=0;firstCAS=false;
+      const list=settings.values.library.journals;
+      list[3].group='';
+      for(const j of list){j.eissn??='';j.access_service_id??='';}
+      await win.loadURL(url);await ready("window.uiWorkspace?.ready()");
+      await navigate('library');await click(gridSelector);
+      await require('./library-grid-geometry.fixture.cjs')({js,click,ready,capture,settings});
+      const holdNextLibrarySave=()=>new Promise(resolve=>{holdServiceAutosave=resolve;});
+      await require('./library-grid-dom.fixture.cjs')({js,click,ready,capture,settings,apiMutations,holdNextLibrarySave});
+      assert.deepEqual(rendererErrors,[]);
+      console.log('GRID DOM PASS');return;
+    }
     if(roomOnly){
       initialWorkspaceFailures=0;firstCAS=false;
       await win.loadURL('about:blank');
@@ -1793,7 +1833,7 @@ app.whenReady().then(async()=>{
         await js("allfoldAppearance.setPreference('motion','system')");
         await navigate('library');
         await check(()=>{
-          const title=document.querySelector('#s-journals [data-journal-title]');
+          const title=document.getElementById('s-journals-title');
           title.textContent='Long Journal title '.repeat(40);
           if(title.scrollWidth<=title.clientWidth)throw Error('Journal fixture has no title overflow');
           const original=requestAnimationFrame;
@@ -2418,30 +2458,31 @@ app.whenReady().then(async()=>{
       const group=document.querySelector('[data-sidebar-trigger=subject]'),service=document.querySelector('[data-sidebar-trigger=access]');
       if(group.getAttribute('aria-expanded')!=='true')group.click();
       if(!details.hidden)document.querySelector('#journal-sidebar [data-sidebar-close]').click();
-      const grid=$('s-journals'),directoryRow=$('s-entities').firstElementChild,otherCard=grid.children[2];
+      const cards=()=>$('s-journals').querySelectorAll('[data-journal]');
+      const directoryRow=$('s-entities').firstElementChild,otherCard=cards()[2];
       const refresh=workspaceSearch.refresh;
       let searches=0;
       workspaceSearch.refresh=()=>{searches++;refresh();};
-      try{grid.children[1].click();grid.children[0].click();}finally{workspaceSearch.refresh=refresh;}
-      assert(directoryRow===$('s-entities').firstElementChild && otherCard===grid.children[2] && !searches &&
-        grid.children[0].dataset.current==='true' && $('s-journal-file').dataset.journalKey===grid.children[0].dataset.journal,
+      try{cards()[1].click();cards()[0].click();}finally{workspaceSearch.refresh=refresh;}
+      assert(directoryRow===$('s-entities').firstElementChild && otherCard===cards()[2] && !searches &&
+        cards()[0].dataset.current==='true' && $('s-journal-file').dataset.journalKey===cards()[0].dataset.journal,
         'Pure selection rebuilt the directory, GRID or search, or failed to select the Journal');
       assert(details.hidden,'Journal selection opened a folded Journal File');
       document.querySelector('[data-sidebar-trigger=file]').click();
       const detail=$('s-journal-file'),original=detail.querySelector('select');
-      const serviceField=$('s-journal-service'),firstCard=grid.firstElementChild,originalService=serviceField.value;
+      const serviceField=$('s-journal-service'),firstCard=cards()[0],originalService=serviceField.value;
       serviceField.value=originalService?'':'svc_fixture';
       serviceField.dispatchEvent(new Event('change',{bubbles:true}));
-      assert(directoryRow===$('s-entities').firstElementChild && firstCard===grid.firstElementChild &&
-        otherCard===grid.children[2] && serviceField.value!==originalService,'Service assignment rebuilt an unrelated Group or GRID card');
+      assert(directoryRow===$('s-entities').firstElementChild && firstCard===cards()[0] &&
+        otherCard===cards()[2] && serviceField.value!==originalService,'Service assignment rebuilt an unrelated Group or GRID card');
       $('s-undo').click();
-      assert(serviceField.value===originalService && firstCard===grid.firstElementChild,'Undo replaced the unchanged GRID');
+      assert(serviceField.value===originalService && firstCard===cards()[0],'Undo replaced the unchanged GRID');
       await navigate('workspace');await navigate('library');
       $('s-entities').scrollTop=120;
-      const searchScroll=$('s-entities').scrollTop,match=grid.children[1];
+      const searchScroll=$('s-entities').scrollTop,match=cards()[1];
       $('search-open').click();$('s-search').value=match.dataset.journal;
       $('s-search').dispatchEvent(new Event('input'));
-      [...$('workspace-search-results').children].find(row=>row.querySelector('strong').textContent===match.querySelector('h3').textContent).click();
+      [...$('workspace-search-results').children].find(row=>row.querySelector('strong').textContent===match.getAttribute('title')).click();
       await Promise.resolve();
       assert(searchScroll>0 && $('s-entities').scrollTop===searchScroll && detail.dataset.journalKey===match.dataset.journal,
         'Quick Open changed Group scroll '+searchScroll+' → '+$('s-entities').scrollTop+' or missed Journal '+match.dataset.journal+' (selected '+detail.dataset.journalKey+')');
@@ -2457,7 +2498,7 @@ app.whenReady().then(async()=>{
       assert(directoryScroll>0,'Group directory fixture does not scroll');
       service.click();
       assert(!directory.hidden && $('journal-directory-title').textContent==='SERVICE','Switching category did not keep the Directory open');
-      assert(firstCard===grid.firstElementChild && otherCard===grid.children[2],'Switching equivalent All filters rebuilt GRID');
+      assert(firstCard===cards()[0] && otherCard===cards()[2],'Switching equivalent All filters rebuilt GRID');
       group.click();
       assert($('s-entities').scrollTop===directoryScroll,'Category round trip lost Directory scroll');
       $('s-entities').scrollTop=0;
@@ -2467,7 +2508,7 @@ app.whenReady().then(async()=>{
       assert($('s-entities').scrollTop===foldedScroll,'Switching a folded Directory lost the current scroll');
       service.click();
 
-      const transfer=new DataTransfer(),row=$('s-journals').children[0],target=$('s-entities').children[2];
+      const transfer=new DataTransfer(),row=cards()[0],target=$('s-entities').children[2];
       row.dispatchEvent(new DragEvent('dragstart',{bubbles:true,dataTransfer:transfer}));
       target.dispatchEvent(new DragEvent('dragover',{bubbles:true,cancelable:true,dataTransfer:transfer}));
       target.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:transfer}));
@@ -2723,6 +2764,15 @@ app.whenReady().then(async()=>{
       document.querySelector('#s-entities [data-entity=all]').click();
     })()`);
     await chooseGridJournal(emptyJournal.key);
+    await verifyViewportAndContent('#s-library-page .workspace-content');
+    await ready(`(()=>{
+      const grid=document.querySelector('.s-grid-viewport'),cover=grid.querySelector('.s-card-art');
+      return !document.querySelector('[data-visual-group=grid]').hidden &&
+        ${measurement('gridViewport')}===grid.clientWidth+' × '+grid.clientHeight+' px' &&
+        ${measurement('gridTarget')}==='24' && Number(${measurement('gridColumns')})>0 &&
+        Math.abs(parseFloat(${measurement('gridCover')})-cover.getBoundingClientRect().width)<.01 &&
+        Number(${measurement('gridVisible')})>0;
+    })()`);
     await click(arraySelector);
     await ready(arrayReady);
     await verifyViewportAndContent('#s-library-page .workspace-content');

@@ -315,6 +315,33 @@ test('display percentages persist independently and developer scale overrides in
   assert.throws(()=>appearance.setPreference('arrayScale','90'),/Invalid/);
 });
 
+test('GRID density persists and inherits the latest ordinary choice independently of its spacing overrides',()=>{
+  const {appearance,visual,storage}=visualFixture();
+  const id='appearance.gridDensity';
+  assert.equal(appearance.current.gridDensity,24);
+  for(const density of [12,24,48,80]){
+    appearance.setPreference('gridDensity',density);
+    assert.equal(visualFixture(storage).appearance.current.gridDensity,density);
+  }
+  assert.throws(()=>appearance.setPreference('gridDensity',40),/Invalid/);
+  assert.equal(visual.update({[id]:12,'grid.gap':12,'grid.inset':20,'grid.sectionGap':32}),true);
+  assert.deepEqual(json(visual.values('grid')),{gap:12,inset:20,sectionGap:32});
+  assert.equal(visual.save(),true);
+  const reopened=visualFixture(storage);
+  assert.equal(reopened.appearance.current.gridDensity,12);
+  assert.equal(reopened.visual.values('grid').sectionGap,32);
+  appearance.setPreference('gridDensity',48);
+  assert.equal(appearance.current.gridDensity,12);
+  assert.equal(visual.update({'grid.inset':-1}),false);
+  visual.inherit(id);
+  assert.equal(appearance.current.gridDensity,48);
+  visual.undo();
+  assert.equal(appearance.current.gridDensity,12);
+  visual.setEnabled(false);
+  assert.equal(appearance.current.gridDensity,48);
+  assert.deepEqual(json(visual.values('grid')),{gap:16,inset:24,sectionGap:24});
+});
+
 test('user presets restore ordinary CUSTOM sources, mode and case without capturing overrides or display choices',()=>{
   const dark={matches:true,addEventListener(type,fn){this.change=fn;}};
   const {appearance,visual,storage}=visualFixture(undefined,{'(prefers-color-scheme: dark)':dark});
@@ -333,7 +360,7 @@ test('user presets restore ordinary CUSTOM sources, mode and case without captur
   appearance.setCustomColor('dark','accent','#dd6622');
   appearance.setCustomColor('light','fg','#123456');
   const independent={uiFont:'system-sans',readingFont:'system-sans',uiTextSize:125,abstractSize:110,
-    arrayScale:115,inspectionScale:130,motion:'reduce'};
+    arrayScale:115,inspectionScale:130,gridDensity:80,motion:'reduce'};
   for(const [name,value] of Object.entries(independent))appearance.setPreference(name,value);
   assert.deepEqual(json(appearance.builtinPresets.map(({name,palette,caseId})=>[name,palette,caseId])),[
     ['CLASSIC','classic','white'],['BLACKOUT','classic','blackout'],['HAZARD','hazard','hazard'],
