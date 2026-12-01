@@ -86,7 +86,10 @@ def test_run_first_collection_uses_new_verified_doi_without_replacing_saved_prim
         assert result.facts.existing_papers == 1 and result.facts.created_papers == 0
         assert bridge.started.wait(2), 'A newly confirmed DOI must enable the first Document collection'
         assert not bridge.operation.done(), 'Run returns with the accepted Document collection still active'
-        assert bridge.identities == [{'doi': saved_doi or '10.5555/formal'}]
+        # Navigate with the saved primary; the PDF clues also receive verified direct aliases.
+        expected_identity = ({'doi': saved_doi, 'doi_aliases': ['10.5555/formal']}
+                             if saved_doi else {'doi': '10.5555/formal'})
+        assert bridge.identities == [expected_identity]
         # API collection can still commit/close SQLite sidecars while Document
         # waits. Read through the same owner gate used by the application.
         with host.current().paper_gate(), PaperRepository.open(tmp_path / 'workspace') as repository:
