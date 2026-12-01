@@ -91,7 +91,14 @@ module.exports=async function verifyIntroFrames(win) {
     assert.equal(await sample(5.2,"find('.boot-logo text').textContent"),'ALLFOLD');
     assert.ok(await sample(8.8,`find('.boot-logo text').getBBox().x>=0 &&
       find('.boot-logo text').getBBox().x+find('.boot-logo text').getBBox().width<=310`),'the full logo label fits its viewBox');
-    assert.equal(await sample(8.8,"find('.auth-message').firstChild.data"),'ID CONFIRMED : ALLFOLD');
+    const identity=await js(`Array.from({length:43},(_,i)=>{
+      introFrames.render((320+i)/25-5);
+      return introFrames.find('.auth-message').textContent;
+    })`);
+    assert.deepEqual([...new Set(identity)],['','A','AL','ALL','ALLF','ALLFO','ALLFOL','ALLFOLD']
+      .map(prefix=>'ID CONFIRMED : '+prefix),'every identity frame reveals Allfold');
+    assert.equal(await sample(8.8,"find('.auth-message').textContent"),'ID CONFIRMED : ALLFOLD');
+    assert.equal(await sample(8.8,"find('.cinema-caption')===null"),true);
     await capture('02-logo-and-session');
     const earlyWidth=await sample(15,"box('.permission .phrase').width");
     const lateWidth=await sample(16.4,"box('.permission .phrase').width");

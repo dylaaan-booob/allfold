@@ -49,13 +49,13 @@ module.exports=async function verifyGrid({js,click,ready,capture,settings,apiMut
   const projected=[initial[1],initial[7],...initial.filter((_,i)=>i%4===1 && i!==1),
     ...initial.filter((_,i)=>i%4===3 && i!==3 && i!==7),initial[3]];
   assert.deepEqual(await js(`Array.from(document.querySelectorAll('${cards}'),el=>el.dataset.journal)`),projected);
-  for(const layout of ['array','room']){
-    await click('#s-journal-layout [data-layout='+layout+']');
-    await ready("document.querySelector('#journal-ticks [data-journal]')");
-    assert.deepEqual(await js("Array.from(document.querySelectorAll('#journal-ticks [data-journal]'),el=>el.dataset.journal)"),
-      projected);
-  }
+  await click('#s-journal-layout [data-layout=array]');
+  await ready("document.querySelector('#journal-ticks [data-journal]')");
+  assert.deepEqual(await js("Array.from(document.querySelectorAll('#journal-ticks [data-journal]'),el=>el.dataset.journal)"),
+    projected);
+  assert.equal(await js("document.getElementById('s-journal-file').dataset.journalKey"),initial[7]);
   await click('#s-journal-layout [data-layout=grid]');
+  assert.equal(await js("document.getElementById('s-journal-file').dataset.journalKey"),initial[7]);
   await click('#s-undo');assert.ok(await settle());
   assert.deepEqual(settings.values.library.journals,original);
   await capture('grid-service-filter');

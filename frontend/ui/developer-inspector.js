@@ -106,12 +106,9 @@
   measurementRows({leftRailWidth:'Left rail',rightRailWidth:'Right rail',leftSidebarWidth:'Left Sidebar',
     rightSidebarWidth:'Right Sidebar',sidebarMode:'Sidebar mode',readerContentWidth:'Reader content width',
     journalFileBounds:'Journal File viewport (CSS px)',paperActionBarBounds:'Paper Action Bar (CSS px)'},'workbench');
-  measurementRows({stage:'Stage',canvas:'Canvas (CSS size)'},'shelves');
-  measurementRows({sceneMode:'Composition',sceneScale:'Case scale',
+  measurementRows({stage:'Stage',canvas:'Canvas (CSS size)',sceneMode:'Composition',sceneScale:'Case scale',
     sceneOrigin:'Origin (CSS px)',sceneShelves:'Shelves in view',sceneSlots:'Selected shelf slots in view',
     sceneCaseSpacing:'Case offset (CSS px)',sceneShelfSpacing:'Shelf offset (CSS px)'},'array');
-  measurementRows({roomScene:'Scene',roomMode:'Resource mode',roomScale:'Scene scale',
-    roomVisibleJournals:'Visible Journals',roomVisibleDecorative:'Visible empty cases'},'room');
   measurementRows({gridViewport:'GRID viewport',gridTarget:'Target density',gridColumns:'Columns',
     gridCover:'Cover side',gridVisible:'Covers in viewport (including partial)'},'grid');
   componentPicker.id='developer-inspector-component';componentPicker.append(new Option('None',''));
@@ -128,9 +125,7 @@
     visual.finish([id],owner);
     syncValues(key);
   }
-  const inShelves=()=>!layout.browserVisible() && arrayDebug.view!=='none';
-  const inArray=()=>inShelves() && arrayDebug.scene==='array';
-  const inRoom=()=>inShelves() && arrayDebug.scene==='room';
+  const inArray=()=>!layout.browserVisible() && arrayDebug.view!=='none';
   const gridViewport=()=>layout.measurementElements()?.content?.querySelector('#s-journals:not([hidden]) .s-grid-viewport');
   const canUse=()=>visual.enabled && shown && !body.hidden && !layout.modalActive();
   const canApply=()=>canUse() && !inspectionReplay.status().active;
@@ -142,8 +137,6 @@
     const values=visual.values(key==='arrayPositions' || key==='shelves'?'array':key);
     for(const [parameter,field] of groups.get(key).fields){
       if(parameter.type==='enum' || parameter.type==='color'){
-        if(parameter.name.startsWith('roomLight'))
-          field.closest('.inspector-field').hidden=parameter.name!==appearance.roomLightField(appearance.current.roomCase);
         if(parameter.type==='color'){
           const {palette,resolvedMode}=appearance.current;
           const row=field.closest('.inspector-field');
@@ -168,7 +161,7 @@
   }
   const measurementElements=()=>{
     const host=layout.measurementElements();
-    return inShelves()?{...host,...arrayDebug.measurementElements()}:host;
+    return inArray()?{...host,...arrayDebug.measurementElements()}:host;
   };
   const viewport=()=>({viewportWidth:window.innerWidth,viewportHeight:window.innerHeight,
     devicePixelRatio:window.devicePixelRatio,visualViewportScale:window.visualViewport?.scale});
@@ -201,7 +194,7 @@
     grid?.addEventListener('scroll',scheduleMeasurements,{passive:true});
   }
   function syncMeasurementsActivity(){
-    const context=inShelves()?arrayDebug.scene+' '+arrayDebug.view:layout.measurementElements()?.root;
+    const context=inArray()?arrayDebug.view:layout.measurementElements()?.root;
     if(context!==measurementContext){
       measurementContext=context;selectedComponent='';highlight.hidden=true;
       observeMeasurements(new Set());
@@ -227,7 +220,7 @@
   function syncMeasurements(){
     measurementFrame=undefined;
     if(!canMeasure())return;
-    const shelves=inShelves(),elements=measurementElements()??{},nodes=new Set(),boxes=new Map();
+    const array=inArray(),elements=measurementElements()??{},nodes=new Set(),boxes=new Map();
     const read=node=>{
       if(!node)return null;
       nodes.add(node);
@@ -243,7 +236,7 @@
     const file=elements.rightSidebar?.querySelector('#s-journal-file');
     const fileViewport=read(file) && read(file.closest('.sidebar-scroll'));
     if(fileViewport)values.journalFileBounds=bounds(fileViewport);
-    if(shelves){
+    if(array){
       Object.assign(values,{stage:size(read(elements.stage)),canvas:size(read(elements.canvas))},elements.scene);
     }
     const grid=gridViewport(),gridBox=read(grid);
@@ -274,8 +267,7 @@
     if(editingLayout)Object.assign(values,syncComponentMeasurement(elements,read));
     for(const [name,{output,context}] of measurements){
       output.parentElement.hidden=context==='component'?!editingLayout:
-        (context==='shelves' && !shelves) || (context==='array' && !inArray()) ||
-        (context==='room' && !inRoom()) || (context==='grid' && !gridBox) ||
+        (context==='array' && !array) || (context==='grid' && !gridBox) ||
         (context==='workbench' && values[name]===undefined);
       const value=String(values[name]??'Unavailable');
       if(output.value!==value)output.value=value;
@@ -316,11 +308,11 @@
     const enabled=visual.enabled;
     const blocked=layout.modalActive();
     const arrayView=arrayDebug.view;
-    const shelves=inShelves(),scene=arrayDebug.scene;
+    const array=inArray();
     const view=layout.browserVisible()?'browser':window.workspaceNavigation.current();
-    const context=shelves?`${scene.toUpperCase()} · ${arrayView==='journal'?'Journal':'Browse'}`:
+    const context=array?`ARRAY · ${arrayView==='journal'?'Journal':'Browse'}`:
       ({workspace:'LIST',workflows:'Workflows',library:'Library',style:'Style',settings:'Settings',browser:'Browser'})[view];
-    const next=[enabled,blocked,shown,view,scene,arrayView,arrayDebug.editable,editingLayout].join('|');
+    const next=[enabled,blocked,shown,view,arrayView,arrayDebug.editable,editingLayout].join('|');
     const changed=next!==presentation;
     presentation=next;
     document.documentElement.classList.toggle('developer-mode',enabled);
@@ -335,9 +327,7 @@
     $('context').textContent=context;
     groups.get('reader').details.hidden=view!=='workspace';
     groups.get('grid').details.hidden=!gridViewport();
-    for(const key of ['array','arrayPositions'])groups.get(key).details.hidden=!inArray();
-    groups.get('shelves').details.hidden=!shelves;
-    groups.get('room').details.hidden=!inRoom();
+    for(const key of ['array','arrayPositions','shelves'])groups.get(key).details.hidden=!array;
     preview.setAttribute('aria-pressed',String(!editingLayout));edit.setAttribute('aria-pressed',String(editingLayout));
     if(changed){
       finishContinuous();
@@ -347,7 +337,8 @@
     syncMeasurementsActivity();
   }
   function syncReplayControls(){
-    const visible=canUse() && inShelves() && arrayDebug.view==='journal' && !importRequest;
+    const array=inArray();
+    const visible=canUse() && array && arrayDebug.view==='journal' && !importRequest;
     inspectionReplay.setInspectorAvailable(visible);
     const {active,available,reason}=inspectionReplay.status();
     const focus=document.activeElement;
@@ -358,11 +349,10 @@
     if(replayStatus.textContent!==message)replayStatus.textContent=message;
     if(visible && active && focus===replay)stopReplay.focus({preventScroll:true});
     if(visible && !active && focus===stopReplay)(available?replay:preview).focus({preventScroll:true});
-    for(const [key,available] of [['array',inArray()],['shelves',inShelves()],['room',inRoom()]]){
-      for(const [parameter,field] of groups.get(key).fields)
-        field.disabled=!available || active || (!parameter.id.startsWith('appearance.') && !arrayDebug.editable);
-    }
-    arrayDebug.setEditing(canUse() && inArray() && editingLayout && arrayDebug.editable && !active);
+    const editable=array && arrayDebug.editable && !active;
+    for(const key of ['array','shelves'])
+      for(const field of groups.get(key).fields.values())field.disabled=!editable;
+    arrayDebug.setEditing(canUse() && editingLayout && editable);
   }
   function syncStatus(){
     if(importRequest && importRequest.revision!==visual.revision)
@@ -371,8 +361,7 @@
     const {dirty,error,canUndo,canRedo}=visual.status();
     const blocked=!canApply();
     for(const [id,button] of inheritButtons){
-      const sceneParameter=id.startsWith('array.') || id.startsWith('room.');
-      button.disabled=blocked || (sceneParameter && !arrayDebug.editable) || !visual.hasOverride(id);
+      button.disabled=blocked || (id.startsWith('array.') && !arrayDebug.editable) || !visual.hasOverride(id);
     }
     for(const key of ['appearance','appearanceColors'])
       for(const field of groups.get(key).fields.values())field.disabled=blocked;
@@ -530,12 +519,11 @@
     if(drag?.id===event.pointerId)drag=null;
   });
 
-  visual.subscribe('appearance',()=>{syncValues('appearance');syncValues('appearanceColors');syncValues('room');});
+  visual.subscribe('appearance',()=>{syncValues('appearance');syncValues('appearanceColors');});
   visual.subscribe('workbench',()=>syncValues('workbench'));
   visual.subscribe('reader',()=>syncValues('reader'));
   visual.subscribe('grid',()=>syncValues('grid'));
   visual.subscribe('array',()=>{syncValues('shelves');syncValues('array');syncValues('arrayPositions');scheduleMeasurements();});
-  visual.subscribe('room',()=>{syncValues('room');scheduleMeasurements();});
   visual.subscribe('status',syncStatus);
   inspectionReplay.subscribe(()=>{
     syncStatus();

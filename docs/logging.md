@@ -146,6 +146,8 @@ an exact list of packaged scripts and retains its static identifier and bounded
 line and column. It reads the current view, applicable Workspace or Library
 layout, Palette identifier, effective mode, reduced motion and viewport size at
 the time of the fault. Missing location or presentation data is allowed.
+The schema retains the retired ROOM layout and its three script identifiers
+at their original enum positions so recent exports can still read older events.
 
 Only bounded integers (including enum indexes) and the reduced-motion flag
 cross the sandbox IPC channel. Main checks the sender and main document frame,

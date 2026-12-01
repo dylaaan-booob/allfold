@@ -1,6 +1,6 @@
 'use strict';
 
-// Canvas and motion primitives shared by the two Library shelf renderers.
+// Canvas drawing and motion primitives for the Library.
 const libraryCanvas=(()=>{
   const mix=(a,b,t)=>a+(b-a)*t;
   const clamp=(v,a=0,b=1)=>Math.max(a,Math.min(b,v));
@@ -48,7 +48,7 @@ const libraryCanvas=(()=>{
     ctx.font=font(appearance,'mono','body');ctx.fillText(identity.value,8,48,84);
     ctx.restore();
   }
-  // GRID, Journal File, Crop and both shelf scenes use original image pixels.
+  // GRID, Journal File, Crop and ARRAY use original image pixels.
   function coverCrop(width,height,crop){
     const size=Math.min(width,height);
     return crop || {x:(width-size)/2,y:(height-size)/2,size};

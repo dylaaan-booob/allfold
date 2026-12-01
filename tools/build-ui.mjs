@@ -24,6 +24,6 @@ export async function buildUI(root=projectRoot) {
     banner:{js:'// Includes cmdk command-score. See SOURCES.md and licenses/{cmdk-MIT,command-score-MIT}.txt.'}});
   await build({entryPoints:[path.join(introSource,'scene.js')],outfile:path.join(output,'startup-intro-app.js'),
     bundle:true,format:'esm',target:'es2022',loader:{'.css':'text','.html':'text'},legalComments:'eof',
-    banner:{js:'// Blog Theme MIT adaptation. See SOURCES.md and licenses/Blog-Theme-boot-lettering-notice.txt.'}});
+    banner:{js:'// RhineLabUI MIT adaptation. See SOURCES.md and licenses/RhineLabUI-boot-lettering-notice.txt.'}});
 }
 if(process.argv[1] && path.resolve(process.argv[1])===fileURLToPath(import.meta.url))await buildUI();

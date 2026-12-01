@@ -1,5 +1,5 @@
 /* Mounted in the Intro's shadow root. The 1920 × 1080 film coordinates
-   and viewport fit follow the pinned Blog Theme opening layout. */
+   and viewport fit follow the pinned RhineLabUI opening layout. */
 :host {
   display: block; position: absolute; inset: 0; container-type: size;
   overflow: hidden; pointer-events: none; user-select: none;
@@ -75,7 +75,6 @@
 .welcome-highlight { background: var(--fg); color: var(--bg); }
 .welcome-database { position: absolute; top: 134px; width: 100%; white-space: nowrap; font-size: 36px; line-height: 43px; }
 .welcome-logo { position: absolute; top: 187px; left: 138.5px; width: 203px; height: 121px; }
-.cinema-caption { position: absolute; bottom: 30px; width: 100%; text-align: center; font-size: 24px; color: var(--text-muted); }
 .phrase { display: inline-flex; height: 1em; vertical-align: -.16em; line-height: 1; letter-spacing: 0; white-space: nowrap; }
 .letter { display: block; flex: none; height: 1em; margin-inline-end: var(--tracking, 0px); }
 .letter:last-child { margin-inline-end: 0; }

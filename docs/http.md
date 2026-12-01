@@ -254,7 +254,7 @@ Ordinary Run completion and healthy focus only confirm pending Paper work.
 
 ## Library reads and edits
 
-`GET /api/ui/library` returns the accepted `library` collection of Journals, Groups, Labels and Access Services, Library revision fields, Journal Registry metadata and cover details. It can run before a Workspace exists. ARRAY, ROOM, GRID and Journal File use the same editable draft. The shared Settings save and autosave responses use `values.library` and the `library_revision_exists` and `library_revision_digest` fields. Autosave sends only edited collection members under `changes.library`. The server applies those members to the revision-checked Library and validates the resulting Library as a whole.
+`GET /api/ui/library` returns the accepted `library` collection of Journals, Groups, Labels and Access Services, Library revision fields, Journal Registry metadata and cover details. It can run before a Workspace exists. ARRAY, GRID and Journal File use the same editable draft. The shared Settings save and autosave responses use `values.library` and the `library_revision_exists` and `library_revision_digest` fields. Autosave sends only edited collection members under `changes.library`. The server applies those members to the revision-checked Library and validates the resulting Library as a whole.
 
 Journal search, resource lookup and Service choice use
 `/api/ui/library/journals/…`. Cover image, detail, crop, upload and search

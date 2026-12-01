@@ -355,8 +355,7 @@ test('user presets restore ordinary CUSTOM sources, mode and case without captur
   assert.equal(appearance.current.colors.accent,'#ff1111');
   assert.equal(appearance.current.caseId,'white');
   const id=appearance.savePreset('Deep water');
-  assert.deepEqual(json(appearance.userPresets),[{id,name:'Deep water',palette:'custom',mode:'system',caseId:'blackout',
-    roomCase:'frost',roomLight:null,custom}]);
+  assert.deepEqual(json(appearance.userPresets),[{id,name:'Deep water',palette:'custom',mode:'system',caseId:'blackout',custom}]);
   appearance.setCustomColor('dark','accent','#dd6622');
   appearance.setCustomColor('light','fg','#123456');
   const independent={uiFont:'system-sans',readingFont:'system-sans',uiTextSize:125,abstractSize:110,
@@ -440,42 +439,48 @@ test('ARRAY slot limits and decimal steps are validated together in edits and ex
   assert.deepEqual([reopened.values('array').liftEndMs,reopened.values('array').totalDurationMs],[650,651]);
 });
 
-test('ROOM combinations keep material lights, legacy presets and ordinary choices independent',()=>{
+test('older Appearance settings and presets keep active fields on the next ordinary save',()=>{
   const key='allfold.ui.appearance';
-  const storage=new Map([['allfold.developer-mode','true'],[key,JSON.stringify({userPresets:[
-    {id:'user:legacy',name:'Legacy',palette:'classic',mode:'dark',caseId:'white'},
-  ]})]]);
-  const {appearance,visual}=visualFixture(storage);
-  assert.equal(appearance.current.roomScene,'cream');
-  appearance.setPreference('roomCase','white');
-  assert.equal(appearance.current.roomScene,'white-l2');
-  appearance.setPreference('roomLightWhite','l3');
-  assert.throws(()=>appearance.setPreference('roomLightWhite','l6'),/Invalid/);
-  appearance.setPreference('roomCase','blackout');
-  appearance.setPreference('roomLightBlackout','l6');
-  appearance.setPreference('roomCase','white');
-  appearance.setPreference('caseId','glass');
-  visual.update({'appearance.roomCase':'blackout','appearance.roomLightBlackout':'l5','room.pressMs':240});
-  assert.equal(appearance.current.roomScene,'blackout-l5');
-  assert.equal(visual.values('room').pressMs,240);
-  assert.equal(visual.update({'appearance.roomLightBlackout':'l3'}),false);
-  const id=appearance.savePreset('Backlight');
-  appearance.applyPreset('user:legacy');
-  assert.equal(appearance.preference('roomCase'),'white');
-  assert.equal(appearance.preference('roomLightWhite'),'l3');
+  const custom={light:{bg:'#eeeedd',fg:'#111122',accent:'#c04e25'},dark:{bg:'#122330',fg:'#e4e9ce',accent:'#4fc9b2'}};
+  const customCase={base:'#7fa37a',accent:'#84aecb',pattern:'blocks'};
+  const preset={id:'user:old',name:'Saved combination',palette:'custom',mode:'dark',caseId:'custom',custom,customCase};
+  const previous=JSON.stringify({palette:'flare',caseId:'frost',readingFont:'system-sans',roomCase:'white',
+    roomLightWhite:'l3',userPresets:[{...preset,roomCase:'blackout',roomLight:'unrecognized'}]});
+  const storage=new Map([[key,previous]]);
+  const {appearance}=visualFixture(storage);
+  assert.equal(storage.get(key),previous);
+  assert.equal(appearance.current.palette,'flare');
+  assert.equal(appearance.current.caseId,'frost');
+  assert.deepEqual(json(appearance.userPresets),[preset]);
+  appearance.applyPreset(preset.id);
+  const saved=JSON.parse(storage.get(key));
+  assert.equal(saved.palette,'custom');
+  assert.equal(saved.mode,'dark');
+  assert.equal(saved.caseId,'custom');
+  assert.deepEqual(saved.custom,custom);
+  assert.deepEqual(saved.customCase,customCase);
+  assert.equal(saved.readingFont,'system-sans');
+  assert.equal(Object.hasOwn(saved,'roomCase'),false);
+  assert.equal(Object.hasOwn(saved,'roomLightWhite'),false);
+  assert.deepEqual(saved.userPresets,[preset]);
+});
+
+test('older Inspector snapshots and imports retain active overrides through save, export and Undo',()=>{
+  const previous=JSON.stringify({version:2,overrides:{'array.caseScale':.7,'appearance.roomCase':'white','room.fadeMs':260}});
+  const storage=new Map([['allfold.developer-mode','true'],[snapshotKey,previous]]);
+  const {visual}=visualFixture(storage);
+  assert.equal(storage.get(snapshotKey),previous);
+  assert.equal(visual.values('array').caseScale,.7);
+  assert.deepEqual(json(visual.exportParameters().overrides),{'array.caseScale':.7});
+  const preview=visual.previewImport(JSON.stringify({schemaVersion:2,overrides:{
+    'appearance.roomLightWhite':'l3','room.pressMs':250,'grid.gap':8,
+  }}));
+  assert.deepEqual(json(preview.skipped),['appearance.roomLightWhite','room.pressMs']);
+  assert.ok(visual.applyImport(preview));
+  assert.equal(visual.values('grid').gap,8);
+  assert.deepEqual(json(visual.exportParameters().overrides),{'grid.gap':8});
   visual.undo();
-  assert.equal(appearance.current.roomScene,'white-l3');
-  assert.equal(visual.values('room').pressMs,180);
-  visual.redo();
-  visual.save();
-  const reopened=visualFixture(storage);
-  assert.equal(reopened.appearance.current.roomScene,'blackout-l5');
-  reopened.visual.setEnabled(false);
-  reopened.appearance.restoreDefaultPreset();
-  assert.equal(reopened.appearance.current.roomScene,'cream');
-  assert.equal(reopened.appearance.preference('roomLightBlackout'),'l1');
-  const events=[];
-  reopened.appearance.subscribe(event=>events.push([event.current.caseId,event.current.roomScene,event.roomSceneChanged]));
-  reopened.appearance.applyPreset(id);
-  assert.deepEqual(events,[['glass','white-l3',true]]);
+  assert.deepEqual(json(visual.exportParameters().overrides),{'array.caseScale':.7});
+  assert.ok(visual.save());
+  assert.deepEqual(JSON.parse(storage.get(snapshotKey)),{version:2,overrides:{'array.caseScale':.7}});
 });
