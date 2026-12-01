@@ -232,20 +232,31 @@ def _saved_cover_detail(assets_dir: Path, root: int, record: dict) -> dict:
             "crop": record.get("crop"), "revision": _cover_revision(assets_dir, root, record)}
 
 
-def cover_details(assets_dir: Path, journal_key: str) -> dict:
+def cover_details_for_journals(assets_dir: Path, journal_keys: list[str]) -> dict[str, dict]:
+    details = {key: {"state": "Generated", "message": "", "has_record": False} for key in journal_keys}
+    if not details:
+        return details
     try:
         with _assets(assets_dir) as root:
-            record = _manifest(root).get(journal_key)
-            if record is None:
-                return {"state": "Generated", "message": "", "has_record": False}
-            if _read_image(root, record) is None:
-                return {"state": "Generated", "message": "Saved image is missing or damaged.",
-                        "has_record": True}
-            return _saved_cover_detail(assets_dir, root, record)
+            records = _manifest(root)
+            for key in details:
+                record = records.get(key)
+                if record is None:
+                    continue
+                if _read_image(root, record) is None:
+                    details[key] = {"state": "Generated", "message": "Saved image is missing or damaged.",
+                                    "has_record": True}
+                else:
+                    details[key] = _saved_cover_detail(assets_dir, root, record)
     except FileNotFoundError:
-        return {"state": "Generated", "message": "", "has_record": False}
+        pass
     except (OSError, CoverError) as error:
-        return {"state": "Generated", "message": str(error), "has_record": True}
+        return {key: {"state": "Generated", "message": str(error), "has_record": True} for key in details}
+    return details
+
+
+def cover_details(assets_dir: Path, journal_key: str) -> dict:
+    return cover_details_for_journals(assets_dir, [journal_key])[journal_key]
 
 
 def cover_image(assets_dir: Path, journal_key: str) -> tuple[bytes, str] | None:

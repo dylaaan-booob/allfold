@@ -44,6 +44,10 @@ def local_candidates(registry_path: Path, query: str) -> list[dict]:
                 if not extra:
                     break
                 seen.update(extra)
+            for row in seen:
+                if row[0] is None or any(value is not None and not isinstance(value, str) for value in row):
+                    raise ConfigurationError(f"Invalid Journal Registry row for {query}: expected a title and text fields",
+                                             field="journal_registry", path=path)
             priority = {name: index for index, name in enumerate(("Scopus", "SCIE", "SSCI", "ESCI", "AHCI"))}
             rows = sorted(seen, key=lambda row: (priority.get(row[4], 5), row[0].casefold(), row[1] or "", row[2] or ""))
     except (sqlite3.Error, OSError) as error:

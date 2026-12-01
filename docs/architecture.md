@@ -55,7 +55,7 @@ exact workflow/task loan across Query and Export. Its final
 cancellation or input loss. Shutdown stops admission and drains Run and its
 native stage, Login, Covers and the Workspace host before closing shared resources.
 
-Journal lookup and remote fallback belong to the application layer; persistence only reads the local Registry. WoS export parsing continues to reuse safe file-reading helpers.
+The application uses the local Journal Registry for Library snapshots. Explicit Journal Search, identity verification and Research Scope import can fall back to OpenAlex. WoS export parsing continues to reuse safe file-reading helpers.
 
 Paper native requests release their temporary pages/items before Main sends the
 terminal DTO. Their Python owners await that actual terminal and do not send a
@@ -268,7 +268,14 @@ not setup/build inputs after translation-only Runtime retirement. See
 
 ## Data ownership
 
-Local YAML owns monitor settings and explicit Registry and cover paths. The private `.allfold/user-data.sqlite` owns the Library collection of followed Journals, Groups, Labels, direct Access Services and default Service assignments, scoped by the canonical configuration path. New scopes start empty. Research Scope import and Library editing use the existing configuration write coordination. The accepted Library projection adds Registry and cover details. The Workspace projection reads only minimal source identities from that configuration. The [SQLite Paper database](paper-library.md) owns stable UUID/direct
+Local YAML owns monitor settings and explicit Registry and cover paths. The private `.allfold/user-data.sqlite` owns the Library collection of followed Journals, Groups, Labels, direct Access Services and default Service assignments, scoped by the canonical configuration path. New scopes start empty. Research Scope import and Library editing use the existing configuration write coordination.
+
+Each Library snapshot enriches the accepted collection with reliable local
+Registry matches and reports lookup errors alongside the available details.
+Cover Assets validates the manifest once per snapshot and checks each referenced
+image against its recorded digest before returning its crop and revision.
+
+The Workspace projection reads only minimal source identities from that configuration. The [SQLite Paper database](paper-library.md) owns stable UUID/direct
 identities, explicit primary identity, metadata, exclusions and one optional body
 association at `Workspace/papers.sqlite`. HTTP handlers and workers open separate
 thread-confined connections. Read-only uninitialized views create nothing; Run
