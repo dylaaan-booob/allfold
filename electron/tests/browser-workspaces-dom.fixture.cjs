@@ -115,7 +115,7 @@ app.whenReady().then(async()=>{
     await click(win.webContents,'#history-close');
     await ready(()=>host("!document.getElementById('history-dialog').open"),'History closed');
     await search('Synthetic Journal 0000-0001');await key(win.webContents,'Enter');
-    await ready(()=>host("workspaceNavigation.current()==='library' && document.getElementById('journal-sidebar').hidden && document.getElementById('s-journal-detail').dataset.journalKey==='0000-0001'"),'Journal search selects without opening Details');
+    await ready(()=>host("workspaceNavigation.current()==='library' && document.getElementById('journal-sidebar').hidden && document.getElementById('s-journal-file').dataset.journalKey==='0000-0001'"),'Journal search selects without opening Journal File');
     await host("window.addEventListener('workflow-service-selected',event=>window.selectedService=event.detail.serviceId)");
     await search('Synthetic Service A');await key(win.webContents,'Enter');
     await ready(()=>host(`workspaceNavigation.current()==='workflows'&&window.selectedService===${JSON.stringify(serviceId)}`),'service search opens Login');

@@ -112,6 +112,7 @@ test('import rejects files whose current parameters would need coercion or timin
     [exchange({[sidebar]:480,[lift]:'400'}),/array\.liftEndMs/],
     [exchange({[sidebar]:480.5}),/sidebarPreferredWidth/],
     [exchange({[sidebar]:900}),/sidebarPreferredWidth/],
+    [exchange({'reader.gutter':-1}),/reader\.gutter/],
     [exchange({[count]:{x:1.1,y:.2}}),/array\.positions\.count/],
     [exchange({[count]:{x:.3,y:.2,unit:'px'}}),/array\.positions\.count/],
     ['{"schemaVersion":2,"overrides":{"array.height":1e309}}',/array\.height/],
@@ -126,7 +127,7 @@ test('import rejects files whose current parameters would need coercion or timin
 
 test('confirmed import replaces sparse overrides atomically as one undoable operation',()=>{
   const {visual:source}=visualFixture();
-  source.update({[sidebar]:320,'array.height':null,[count]:{x:.33,y:.67},[lift]:650});
+  source.update({[sidebar]:320,'reader.maxWidth':600,'array.height':null,[count]:{x:.33,y:.67},[lift]:650});
   const file=source.exportParameters();
   file.overrides['array.shelfCapacity']=6;
   file.overrides['array.removed']=null;
@@ -137,11 +138,12 @@ test('confirmed import replaces sparse overrides atomically as one undoable oper
   const preview=visual.previewImport(JSON.stringify(file));
   assert.ok(preview.skipped.includes('array.shelfCapacity'));
   const events=[];
-  for(const group of ['workbench','array'])visual.subscribe(group,event=>events.push({group,...event}));
+  for(const group of ['workbench','reader','array'])visual.subscribe(group,event=>events.push({group,...event}));
   assert.equal(visual.applyImport(preview),true);
   const imported=json(visual.exportParameters().overrides);
-  assert.deepEqual(imported,{[sidebar]:320,'array.height':null,[count]:{x:.33,y:.67},[lift]:650,[total]:651});
-  assert.deepEqual(events.map(({group,phase})=>[group,phase]),[['workbench','finish'],['array','finish']]);
+  assert.deepEqual(imported,{[sidebar]:320,'reader.maxWidth':600,'array.height':null,[count]:{x:.33,y:.67},[lift]:650,[total]:651});
+  assert.deepEqual(events.map(({group,phase})=>[group,phase]),[['workbench','finish'],['reader','finish'],['array','finish']]);
+  assert.equal(visual.values('reader').maxWidth,600);
   assert.equal(visual.status().dirty,true);
   assert.deepEqual([...storage],stored);
 
@@ -156,7 +158,7 @@ test('confirmed import replaces sparse overrides atomically as one undoable oper
 
   const empty=visual.previewImport('{"schemaVersion":2,"overrides":{}}');
   assert.equal(empty.applied.length,0);
-  assert.equal(empty.removed.length,5);
+  assert.equal(empty.removed.length,6);
   assert.equal(visual.applyImport(empty),true);
   assert.deepEqual(json(visual.exportParameters().overrides),{});
   assert.equal(visual.values('workbench').sidebarPreferredWidth,420);

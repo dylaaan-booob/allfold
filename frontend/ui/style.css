@@ -11,51 +11,8 @@
 .masthead{flex-shrink:0}
 #selected-view,#configuration-workspace{height:100%;max-height:100%;min-height:0;flex-shrink:1}
 #selected-view{position:relative;display:grid;grid-template-columns:minmax(0,1fr)}
-#load-status{position:absolute;left:28px;bottom:130px;max-width:75%;font-size:var(--text-caption);color:var(--text-muted)}
 footer{height:35px;flex-shrink:0;border-top:var(--rule-thin) solid var(--line-faint);margin:auto 26px 0;display:flex;align-items:center;justify-content:space-between;letter-spacing:.1em;font-size:0.5rem}footer i{display:inline-block;width:17px;height:4px;background:var(--fg);margin-right:10px}footer b{font-weight:500;margin-left:15px}footer>span:last-child{color:var(--text-muted)}
 html[data-reduced-motion=true] *{scroll-behavior:auto!important}
-
-.review-right{position:absolute;top:0;bottom:0;left:50%;right:0;display:flex;flex-direction:column;min-width:0;padding:0 0 14px 24px;background:var(--bg);pointer-events:auto}
-.paper-navigation{display:flex;align-items:center;justify-content:space-between;padding:23px 0 16px;border-bottom:var(--rule-heavy) solid var(--fg);margin-bottom:18px;min-height:72px;font-size:0.5625rem;letter-spacing:.05em;color:var(--text-muted)}.paper-navigation>div{display:flex;align-items:center;gap:17px;color:var(--fg)}.paper-navigation button{font-size:1.125rem;padding:2px 8px}.paper-navigation strong{font-weight:400;font-size:0.8125rem;min-width:64px;text-align:center}
-#paper-detail{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:0 24px 18px 0;scrollbar-width:thin;scrollbar-color:var(--mark) transparent;outline:none}#view-paper-title{font-size:1.6875rem;font-weight:500;line-height:1.45;letter-spacing:-.025em;margin:0 0 24px;overflow-wrap:anywhere}.paper-metadata{margin:0 0 28px;font-size:var(--text-small)}.paper-metadata>div{display:grid;grid-template-columns:132px minmax(0,1fr);gap:18px;margin:9px 0;align-items:baseline}.paper-metadata dt{font-size:0.5625rem;color:var(--text-muted);padding-top:3px}.paper-metadata dd{margin:0;min-width:0;overflow-wrap:anywhere}#paper-doi{color:inherit;text-underline-offset:4px}#paper-doi:hover{color:var(--accent)}.date-precision{font-size:0.5rem;border:var(--rule-thin) solid var(--line-faint);padding:2px 5px;margin-left:9px;color:var(--text-muted);white-space:nowrap}
-#list-view #view-paper-title{font-family:var(--font-reading);font-size:1.75rem;font-weight:600;line-height:1.28;letter-spacing:-.01em;text-align:left;margin-bottom:16px}
-/* Match the heading and body measure using the same font metrics for ch. */
-.abstract-heading,#paper-abstract{font-family:var(--font-reading);font-size:var(--text-abstract);width:100%;max-width:72ch}
-.abstract-heading{display:flex;gap:12px;align-items:center;padding-bottom:9px;margin-bottom:12px;border-bottom:var(--rule-thin) solid var(--line-faint)}
-.abstract-heading h2{font-family:var(--font-ui);font-size:var(--text-small);font-weight:500;margin:0}
-#paper-abstract{font-size:calc(var(--text-abstract) * var(--abstract-scale));line-height:1.8;white-space:pre-wrap;overflow-wrap:anywhere;text-align:justify;text-align-last:left}
-.paper-uuid{font-size:0.5rem;color:var(--text-muted);margin-top:30px;overflow-wrap:anywhere;letter-spacing:.03em}
-.missing-field{display:block;position:relative;min-height:24px;padding:5px 0}.missing-ink{display:block;width:75%;height:13px;background:var(--fg-soft);margin:7px 0}.missing-ink:nth-child(2){width:91%}.missing-ink:nth-child(3){width:83%}.missing-ink:nth-child(4){width:57%}#paper-abstract .missing-field{padding:6px 0 18px}.missing-field::after{content:'尚未获得 / unavailable';display:block;font:0.5625rem var(--font-ui);color:var(--text-muted);margin-top:10px}
-.left-review-actions>button{border:0;padding:8px 15px;font-size:var(--text-small)}
-
-/* One flow and one text width before and after Abstract enrichment. */
-#paper-detail{overflow-anchor:none;display:flex;flex-direction:column;scrollbar-gutter:stable;padding-bottom:0}
-#paper-detail>*{flex-shrink:0}
-#paper-detail.abstract-locked{overflow:hidden}
-#paper-detail.abstract-locked #paper-abstract{flex:1;min-height:0;overflow:hidden}
-#paper-abstract .missing-field{height:100%;padding:0}
-#paper-abstract .missing-field::after{content:none}
-#paper-abstract .missing-ink{position:absolute;left:0;width:100%;height:var(--abstract-ink-height);top:calc(var(--abstract-ink-top) + var(--abstract-line) * var(--abstract-line-height));margin:0}
-/* Compact spacing stays the same before and after save. */
-
-#view-paper-title{margin-bottom:12px}
-#paper-detail .paper-metadata{margin-bottom:12px}
-#paper-detail .paper-metadata>div{margin:6px 0}
-#view-paper-id{display:none}
-#list-reader-body #paper-abstract{line-height:1.65}
-#paper-metadata-details{margin:0 0 16px;font-size:var(--text-small)}
-.paper-date-evidence{list-style:none;margin:0;padding:0}
-.paper-date-evidence li+li{margin-top:8px}
-.paper-date-evidence :is(span,a){display:block}
-.paper-date-evidence a{color:inherit;text-underline-offset:3px}
-#paper-metadata-summary{width:fit-content;padding:4px 0;cursor:pointer;color:var(--text-muted)}
-#paper-metadata-summary:hover{color:var(--fg)}
-#paper-metadata-details[open] #paper-metadata-summary{margin-bottom:8px}
-#list-reader-body #paper-abstract.paragraph-layout{white-space:normal;text-align:left}
-#list-reader-body #paper-abstract.paragraph-narrow{text-align:left}
-.paragraph-segment{display:block;min-height:1.65em;white-space:pre-wrap;text-align:justify;text-align-last:left}
-.paragraph-fitted{white-space:normal;text-align:left}
-.paragraph-line{display:block;white-space:pre;overflow-wrap:normal;text-align:left}
 
 /* Paper developer tools; layout tuning remains independently scoped. */
 html.developer-mode.paper-tools-active body>footer{flex-wrap:nowrap}
@@ -68,8 +25,6 @@ html.developer-mode.paper-tools-active body>footer{flex-wrap:nowrap}
 #paper-tools-dialog textarea{width:100%;resize:vertical;min-height:180px;background:transparent;border:var(--rule-thin) solid var(--line-faint);padding:10px;color:var(--fg);font:var(--text-body)/1.7 var(--font-ui)}
 #paper-tools-dialog .s-field-error{color:var(--accent);margin:0}
 #paper-tools-dialog .s-actions{display:flex;gap:8px}
-#paper-collection,#paper-body-actions{margin:16px 0}
-#paper-collection-status,#paper-download-status{margin:0 0 8px;font-size:0.8125rem;color:var(--text-muted)}
 #paper-tools-dialog .s-button{min-height:28px;padding:0 10px;border:var(--rule-thin) solid var(--fg);background:var(--bg);font:500 var(--text-caption)/1.625rem var(--font-ui)}
 #paper-tools-dialog .s-primary{background:var(--fg);color:var(--bg)}
 #paper-tools-dialog #paper-tools-paper{margin:0}

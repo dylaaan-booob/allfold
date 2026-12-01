@@ -228,13 +228,13 @@ Workspace, Library, Browser and Settings share a presentation controller for the
 mounted rails, Sidebars and Content. Hosts retain per-side expansion and content
 with one resolved Docked or Overlay mode. Workflows and Style mount Content
 without Sidebars. Width targets and rendered bounds stay separate. Library
-shares one configuration draft across ARRAY, ROOM, GRID and Details. Workspace owns
-the mounted Reader and Paper operations. See [workspace layout](workspace-layout.md)
+shares one configuration draft across ARRAY, ROOM, GRID and Journal File. Workspace owns
+the mounted Reader and the Paper commands in its Info Sidebar. See [workspace layout](workspace-layout.md)
 for ownership, preference and acceptance details.
 
 The renderer initializes appearance before the business and visual consumers. The top-level Style page writes the appearance module’s ordinary preferences. That module owns eight built-in palettes, the two CUSTOM source branches, four font roles, type sizes, independent ARRAY and Inspection scales, Frost, ARRAY case and ROOM case and light. Named presets capture the ordinary palette, mode and case combinations, including any CUSTOM palette colours and case recipe. Developer selections take precedence in Developer Mode. The current OS mode selects the palette branch and ROOM resource mode when System is active. CSS and Canvas consume the same result. A font or abstract size change reflows the mounted Reader.
 
-Workspace and Run initialize from Paper state independently of Library. Library lists followed Journals, including Journals without Papers. ARRAY and ROOM share the central Canvas host, shelf allocation, selection controls, cover crops and Inspection lifecycle. GRID uses the same Journal data and Details. ARRAY loads 60 Inspection frames during its lift. A worker colours WHITE artwork for CUSTOM in memory. The bounded Hero and shelf cache is keyed by validated recipe and asset revision. ROOM uses a perspective renderer with pre-rendered faces, distance levels and lighting samples. Only the active ROOM scene owns its decoded assets. Its square-on front loads during Press. Each stage retries failures in the affected view.
+Workspace and Run initialize from Paper state independently of Library. Library lists followed Journals, including Journals without Papers. ARRAY and ROOM share the central Canvas host, shelf allocation, selection controls, cover crops and Inspection lifecycle. GRID and Journal File use the same cover crop in original image coordinates. A Journal selection updates File and the active layout. Collection and classification changes update the affected directory and layout projections. ARRAY loads 60 Inspection frames during its lift. A worker colours WHITE artwork for CUSTOM in memory. The bounded Hero and shelf cache is keyed by validated recipe and asset revision. ROOM uses a perspective renderer with pre-rendered faces, distance levels and lighting samples. Only the active ROOM scene owns its decoded assets. Its square-on front loads during Press. Each stage retries failures in the affected view.
 
 The Developer Inspector is a renderer-only floating panel. Visual parameter state
 loads before the layout consumers and resolves normal preferences and session overrides

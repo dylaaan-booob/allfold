@@ -298,7 +298,7 @@
 
     const observer = new ResizeObserver(() => schedule());
     observer.observe(root);
-    // Status and date rows can move the Abstract without resizing it.
+    // The title, bibliography and dates can move the Abstract without resizing it.
     for (let preceding = root.previousElementSibling; preceding; preceding = preceding.previousElementSibling) {
       observer.observe(preceding, {box:'border-box'});
     }

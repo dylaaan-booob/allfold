@@ -48,6 +48,11 @@ const libraryCanvas=(()=>{
     ctx.font=font(appearance,'mono','body');ctx.fillText(identity.value,8,48,84);
     ctx.restore();
   }
+  // GRID, Journal File, Crop and both shelf scenes use original image pixels.
+  function coverCrop(width,height,crop){
+    const size=Math.min(width,height);
+    return crop || {x:(width-size)/2,y:(height-size)/2,size};
+  }
   function coverPainter(ctx){
     const blend=surface(256,256),g=blend.getContext('2d');
     return function paintCover({image,blur},quad,x,y,k,clear,tint,color){
@@ -62,5 +67,5 @@ const libraryCanvas=(()=>{
     };
   }
   return Object.freeze({mix,clamp,easeInOut,spring,snap,stepSpring,surface,transformedQuad,quadImage,
-    polygonPath,cornerMarks,sourceIdentity,font,spine,coverPainter});
+    polygonPath,cornerMarks,sourceIdentity,font,spine,coverCrop,coverPainter});
 })();

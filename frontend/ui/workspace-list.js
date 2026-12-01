@@ -8,6 +8,13 @@ let status='candidates',filter='',filterName='',selected=null,missingPaper=false
 let sourceOptions;
 const indexRows=new Map(),indexPositions=new Map();
 let indexResult,restorePending=false;
+function applyReaderLayout(){
+  const {maxWidth,gutter}=window.visualDebug.values('reader'),style=$('list-view').style;
+  style.setProperty('--reader-max-width',maxWidth+'px');
+  style.setProperty('--reader-gutter',gutter+'px');
+}
+applyReaderLayout();
+window.visualDebug.subscribe('reader',({changed})=>{if(changed)applyReaderLayout();});
 function rememberIndex(){
   if(indexResult!==undefined && index.clientHeight)indexPositions.set(indexResult,index.scrollTop);
 }
@@ -96,7 +103,7 @@ function refreshActions() {
 function renderSelection({reveal=false}={}) {
   const reading=Boolean(selected);
   syncIndexSelection();
-  for(const id of ['list-reader','list-reading-tools','paper-metadata-details'])$(id).hidden=!reading;
+  for(const id of ['list-reader','paper-info','paper-action-bar'])$(id).hidden=!reading;
   $('list-info-empty').hidden=reading;
   $('list-empty-state').hidden=$('list-empty').hidden=reading || !reader.ready();
   if(reading){

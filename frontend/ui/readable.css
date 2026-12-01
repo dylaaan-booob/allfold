@@ -24,9 +24,6 @@ body{font-size:var(--text-body)}
 .journal-profile dt{font-size:var(--text-small);white-space:normal}
 .journal-profile dd{white-space:normal;overflow-wrap:anywhere}
 
-.paper-metadata{font-size:var(--text-body)}
-.paper-metadata dt{font-size:var(--text-small)}
-.paper-navigation{font-size:var(--text-small)}
 .s-help,.s-field-error,.s-card-meta,.s-cover-status,.s-cover-controls{font-size:var(--text-small)}
 .s-journal-card h3{font-size:var(--text-body)!important}
 .s-context-title{font-size:var(--text-small);line-height:1.375rem;letter-spacing:.08em}

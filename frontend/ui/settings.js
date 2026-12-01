@@ -233,12 +233,33 @@ markup.innerHTML=`<header class="s-header">
 <div class="s-journal-add"><button id="s-add-journal" class="s-button">+ JOURNAL</button></div></div>
 <p id="s-library-feedback" class="s-help" role="status" hidden></p>
 <div id="library-center"><div id="s-journals" class="s-journal-grid" hidden></div></div></div>
-<aside id="journal-sidebar" class="workspace-sidebar" data-sidebar="right" aria-label="Journal Details" hidden>
-<div class="sidebar-resize" role="separator" tabindex="0" aria-label="Resize Details" aria-orientation="vertical"></div>
-<div class="sidebar-heading"><span>DETAILS</span><button data-sidebar-close aria-label="Close Details">×</button></div><div class="sidebar-scroll">
-<p id="s-journal-details-empty" class="s-help">选择 Journal 查看资料。</p>
-<div id="s-journal-detail" hidden></div><div id="s-journal-actions" hidden></div>
-</div></aside><nav class="tool-rail" aria-label="Library tools"><button class="rail-button" data-sidebar-trigger="details" aria-controls="journal-sidebar" title="DETAILS" aria-label="Details"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3h16v18H4zM8 7h8M8 12h8M8 17h4"/></svg></button></nav></section>
+<aside id="journal-sidebar" class="workspace-sidebar" data-sidebar="right" aria-label="Journal File" hidden>
+<div class="sidebar-resize" role="separator" tabindex="0" aria-label="Resize Journal File" aria-orientation="vertical"></div>
+<div class="sidebar-heading"><span>JOURNAL FILE</span><button data-sidebar-close aria-label="Close Journal File">×</button></div>
+<div class="sidebar-scroll">
+<p id="s-journal-file-empty" class="s-help">选择 Journal 查看资料。</p>
+<article id="s-journal-file" hidden>
+<header>
+<p class="s-file-context">Library / <span id="s-file-group"></span></p>
+<h2 id="s-file-title"></h2><p id="s-file-identifiers"></p>
+</header>
+<section aria-labelledby="s-file-cover-heading"><h3 id="s-file-cover-heading">Cover</h3>
+<div id="s-file-cover" class="s-card-art" hidden></div>
+<p id="s-file-cover-status" class="s-cover-status" role="status"></p>
+<div class="s-cover-controls"><button data-cover="search" class="s-button">Search</button>
+<button data-cover="upload" class="s-button">Upload</button><button data-cover="crop" class="s-button">Crop</button>
+</div></section>
+<section aria-labelledby="s-file-profile-heading" hidden><h3 id="s-file-profile-heading">Profile</h3><dl id="s-journal-publication"></dl></section>
+<section aria-labelledby="s-file-organization-heading"><h3 id="s-file-organization-heading">Organization</h3>
+<label>Group<select id="s-journal-group"></select></label>
+<label>Service<select id="s-journal-service"></select></label>
+<button id="s-journal-service-choice" class="s-button">Discover / choose Service</button>
+<div class="s-label-field"><span id="s-label-caption">Label</span><details id="s-journal-labels" class="s-label-select">
+<summary aria-labelledby="s-label-caption s-label-summary"><span id="s-label-summary"></span></summary>
+<div class="s-label-options" role="group" aria-label="Label assignments"></div></details></div></section>
+<section aria-labelledby="s-file-actions-heading"><h3 id="s-file-actions-heading">Actions</h3>
+<button id="s-remove-journal" class="s-button">Remove Journal</button></section>
+</article></div></aside><nav class="tool-rail" aria-label="Library tools"><button class="rail-button" data-sidebar-trigger="file" aria-controls="journal-sidebar" title="Journal File" aria-label="Journal File"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3h16v18H4zM8 7h8M8 12h8M8 17h4"/></svg></button></nav></section>
     <section id="s-file-preview" class="s-file-preview" hidden aria-label="Full file preview">
 <div class="s-preview-head">
 <div>
@@ -343,7 +364,7 @@ const casAPI=typeof window.allfoldDesktop?.casStatus==='function'?window.allfold
 let casSaved={configured:false,username:'',revision:null},casDraft={username:'',password:''},casError='',casReadVersion=0,casHasBaseline=false;
 const casEditVersions={username:0,password:0};
 let selectedProvider,queryPreview=null,runState=null,expressionTimer,expressionVersion=0;
-let libraryLayout='array',gridScroll=0;
+let libraryLayout='array',gridDirty=true,shelvesDirty=true;
 let journalTitleScroll=null;
 const ui={scope:'subject',directory:{subject:'all',access:'all',custom:'all'},journal:null};
 let assignmentUndo=null;
@@ -547,11 +568,15 @@ window.allfoldAppearance.subscribe(({motionChanged,fontsChanged,uiTextSizeChange
 function closeLabelPicker() {const picker=$('s-journal-labels');if(picker)picker.open=false;}
 function setLibraryLayout(layout) {
   if(!['array','room','grid'].includes(layout) || layout===libraryLayout)return;
-  libraryLayout=layout;if(draft)renderLibraryViews();syncLibraryLayoutControls();
+  stopJournalTitleScroll();libraryLayout=layout;
+  if(draft)presentLibraryLayout();
+  syncLibraryLayoutControls();
 }
 function setLibraryScope(scope) {
   if(!['subject','access','custom'].includes(scope) || scope===ui.scope)return;
-  ui.scope=scope;entityEditor=null;if(draft)renderLibrary();
+  const previous=ui.scope;
+  ui.scope=scope;entityEditor=null;
+  if(draft){renderDirectory();renderFilterChange(previous,ui.directory[previous]);}
 }
 for(const button of $('s-journal-layout').querySelectorAll('[data-layout]'))button.addEventListener('click',()=>setLibraryLayout(button.dataset.layout));
 syncLibraryLayoutControls();
@@ -586,16 +611,17 @@ $('s-files').addEventListener('click',()=>{
 document.addEventListener('pointerdown',event=>{if(!event.target.closest('.s-files'))closeMenu();if(!event.target.closest('.s-label-field'))closeLabelPicker();});
 
 workspaceSearch.register('library',{
-  label:'Journal',
+  label:'Journal',get:id=>draft && journal(id),
   items:()=>draft?.library.journals.map(j=>({
     id:j.id,name:j.name,detail:identifiers(j).join(' / '),keywords:(journalMetadata[j.id]?.sources || []).map(source=>source.title).join(' '),
   })) || [],
   select:item=>{
-    if(!draft || !journal(item.id) || !openSettings('library-page',true))return false;
-    if(!entityMembers().some(j=>j.id===item.id))ui.directory[ui.scope]='all';
-    selectJournal(item.id);
-    const row=[...$('s-journals').querySelectorAll('[data-journal]')].find(row=>row.dataset.journal===item.id);
-    const target=libraryLayout==='grid'?row:libraryShelves.canvas;
+    if(!draft || !journal(item.id) || !window.workspaceNavigation.go('library',{instant:true}))return false;
+    if(!matchesEntity(journal(item.id))){
+      ui.directory[ui.scope]='all';entityEditor=null;ui.journal=item.id;
+      updateDirectorySelection();renderFilteredJournals();
+    }else selectJournal(item.id);
+    const target=libraryLayout==='grid'?gridCard(item.id):libraryShelves.canvas;
     target?.focus({preventScroll:true});if(libraryLayout==='grid')target?.scrollIntoView({block:'nearest'});
     return true;
   },
@@ -837,25 +863,31 @@ function scopeInfo(scope=ui.scope) {
     scope==='access'?{items:library().services,entity:'Service',empty:'Unassigned',kind:'service'}:
       {items:library().labels,entity:'Label',empty:'Unlabeled',kind:'label'};
 }
+function matchesEntity(j,id=ui.directory[ui.scope],scope=ui.scope) {
+  if(id==='all')return true;
+  if(scope==='subject')return id==='none'?!j.groupId:j.groupId===id;
+  if(scope==='access')return id==='none'?!j.serviceId:j.serviceId===id;
+  return id==='none'?!j.labels.length:j.labels.some(name=>labelKey(name)===id);
+}
 function entityMembers(id=ui.directory[ui.scope],scope=ui.scope) {
-  return sources().filter(j=>{
-    if(id==='all')return true;
-    if(scope==='subject')return id==='none'?!j.groupId:j.groupId===id;
-    if(scope==='access')return id==='none'?!j.serviceId:j.serviceId===id;
-    return id==='none'?!j.labels.length:j.labels.some(name=>labelKey(name)===id);
-  });
+  return sources().filter(j=>matchesEntity(j,id,scope));
 }
 function selectedEntity(scope=ui.scope) {return scopeInfo(scope).items.find(item=>item.id===ui.directory[scope]);}
-function directoryRow(id,name,count,index,current,kind) {
-  const rail=Math.round(6+18*Math.log10(count+1)/Math.log10(Math.max(10,sources().length)+1));
-  return `<button class="list-manager-row s-directory-row" data-entity="${esc(id)}" data-kind="${kind}" title="${esc(name)}" style="--index-rail:${rail}px" aria-current="${current===id}" ${kind==='group' && !['all','none'].includes(id)?'draggable="true"':''}><span class="rhine-index-number">${String(index).padStart(2,'0')}</span><span class="rhine-index-name">${esc(name)}</span><span class="rhine-index-count">${count}</span></button>`;
+const directoryRail=count=>Math.round(6+18*Math.log10(count+1)/Math.log10(Math.max(10,sources().length)+1))+'px';
+function directoryRow(id,name,count,index,kind) {
+  return `<button class="list-manager-row s-directory-row" data-entity="${esc(id)}" data-kind="${kind}" title="${esc(name)}" style="--index-rail:${directoryRail(count)}" ${kind==='group' && !['all','none'].includes(id)?'draggable="true"':''}><span class="rhine-index-number">${String(index).padStart(2,'0')}</span><span class="rhine-index-name">${esc(name)}</span><span class="rhine-index-count">${count}</span></button>`;
 }
 function renderDirectory() {
-  const info=scopeInfo(ui.scope),id=ui.directory[ui.scope],container=$('s-entities'),scroll=container.scrollTop,horizontal=container.scrollLeft,focused=document.activeElement?.dataset.entity;
+  const info=scopeInfo(ui.scope),container=$('s-entities'),scroll=container.scrollTop,horizontal=container.scrollLeft,focused=document.activeElement?.dataset.entity;
   const entries=[{id:'all',name:'All '+sourceName()},{id:'none',name:info.empty},...info.items];
-  container.innerHTML=entries.map((item,i)=>directoryRow(item.id,item.name,entityMembers(item.id,ui.scope).length,i,id,info.kind)).join('');
+  container.innerHTML=entries.map((item,i)=>directoryRow(item.id,item.name,entityMembers(item.id,ui.scope).length,i,info.kind)).join('');
   container.scrollTop=scroll;container.scrollLeft=horizontal;
   if(focused)container.querySelector(`[data-entity="${CSS.escape(focused)}"]`)?.focus({preventScroll:true});
+  updateDirectorySelection();
+}
+function updateDirectorySelection() {
+  const info=scopeInfo(),id=ui.directory[ui.scope];
+  for(const row of $('s-entities').children)row.setAttribute('aria-current',String(row.dataset.entity===id));
   const index=info.items.indexOf(selectedEntity(ui.scope));
   $('s-edit-entity').disabled=$('s-delete-entity').disabled=index<0;
   $('s-entity-up').disabled=index<=0;$('s-entity-down').disabled=index<0 || index===info.items.length-1;
@@ -867,55 +899,95 @@ function renderDirectory() {
 }
 function coverOf(j) {return covers.get(j.id) || {image:null,phase:'Generated'};}
 function coverStyle(cover) {
-  const size=Math.min(cover.width,cover.height),crop=cover.crop || {x:(cover.width-size)/2,y:(cover.height-size)/2,size};
+  const crop=libraryCanvas.coverCrop(cover.width,cover.height,cover.crop);
   return `width:${cover.width/crop.size*100}%;left:${-crop.x/crop.size*100}%;top:${-crop.y/crop.size*100}%`;
 }
 function coverCard(j,cover) {
   return cover.image?`<img src="${esc(cover.image)}" alt="${esc(j.name)} cover" loading="lazy" style="${coverStyle(cover)}">`:'<span class="s-eyebrow">GENERATED COVER</span>';
 }
-function renderLibraryViews() {
-  stopJournalTitleScroll();
-  const container=$('s-journals'),items=entityMembers(),focused=document.activeElement?.dataset.journal;
-  const emptyMessage=sources().length?'没有符合筛选的期刊。':'关注列表为空，请添加期刊。';
-  if(ui.journal && !items.some(j=>j.id===ui.journal))ui.journal=null;
-  const scroll=container.scrollTop;
+function gridCard(id) {
+  return id && $('s-journals').querySelector(`[data-journal="${CSS.escape(id)}"]`);
+}
+function updateGridSelection() {
+  const previous=$('s-journals').querySelector('[data-current=true]'),next=gridCard(ui.journal);
+  if(previous===next)return;
+  if(previous)previous.dataset.current='false';
+  if(next)next.dataset.current='true';
+}
+function renderGrid(items,emptyMessage) {
+  const container=$('s-journals'),scroll=container.scrollTop,focused=document.activeElement?.dataset.journal;
   container.innerHTML=items.length?items.map(j=>{
-    const attrs=`data-journal="${esc(j.id)}" data-current="${ui.journal===j.id}" draggable="true" tabindex="0" role="group" aria-label="${esc(j.name)} · Enter for details"`;
-    return `<article class="s-journal-card" ${attrs}><div class="s-card-art">${coverCard(j,coverOf(j))}</div><h3 data-journal-title title="${esc(j.name)}">${esc(j.name)}</h3><p class="s-card-meta">${esc(identifiers(j).join(' / '))}<br>${esc(groupName(j.groupId))}</p>${j.labels.length?`<p class="s-card-labels">${j.labels.map(esc).join(' · ')}</p>`:''}</article>`;
+    const attrs=`data-journal="${esc(j.id)}" data-current="${ui.journal===j.id}" draggable="true" tabindex="0" role="group" aria-label="${esc(j.name)} · Enter for Journal File"`;
+    return `<article class="s-journal-card" ${attrs}><div class="s-card-art">${coverCard(j,coverOf(j))}</div><h3 data-journal-title title="${esc(j.name)}">${esc(j.name)}</h3><p class="s-card-meta">${esc(identifiers(j).join(' / '))}<br><span>${esc(groupName(j.groupId))}</span></p><p class="s-card-labels" ${j.labels.length?'':'hidden'}>${esc(j.labels.join(' · '))}</p></article>`;
   }).join(''):`<p class="s-empty">${emptyMessage}</p>`;
+  container.scrollTop=scroll;
+  container.querySelectorAll('[data-journal-title]').forEach(bindJournalTitleScroll);
+  if(focused)gridCard(focused)?.focus({preventScroll:true});
+}
+function presentLibraryLayout() {
   const grid=libraryLayout==='grid';
-  if(!container.hidden)gridScroll=scroll;
-  container.hidden=!grid;
-  if(grid) {
-    container.scrollTop=gridScroll;
-    container.querySelectorAll('[data-journal-title]').forEach(bindJournalTitleScroll);
-    if(focused)container.querySelector(`[data-journal="${CSS.escape(focused)}"]`)?.focus({preventScroll:true});
+  $('s-journals').hidden=!grid;
+  if(grid)libraryShelves.show('grid');
+  if(grid && !gridDirty){updateGridSelection();return;}
+  if(!grid && !shelvesDirty){libraryShelves.show(libraryLayout,ui.journal);return;}
+  const items=entityMembers(),emptyMessage=sources().length?'没有符合筛选的期刊。':'关注列表为空，请添加期刊。';
+  if(grid){
+    renderGrid(items,emptyMessage);gridDirty=false;
+  }else{
+    libraryShelves.update({
+      journals:items.map(j=>({key:j.id,name:j.name,issn:j.issn,eissn:j.eissn,groupId:j.groupId,cover:covers.get(j.id)})),
+      groups:library().groups,selectedKey:ui.journal,emptyMessage,layout:libraryLayout,
+    });
+    shelvesDirty=false;
   }
-  libraryShelves.update({
-    journals:items.map(j=>({key:j.id,name:j.name,issn:j.issn,eissn:j.eissn,groupId:j.groupId,cover:covers.get(j.id)})),
-    groups:library().groups,selectedKey:ui.journal,emptyMessage,layout:libraryLayout,
-  });
 }
 function assignmentOf(j) {return {groupId:j.groupId,serviceId:j.serviceId,labels:[...j.labels]};}
 function clearAssignmentUndo() {assignmentUndo=null;}
+function applyJournalAssignment(j,before,after) {
+  Object.assign(j,copy(after));changed({immediate:true});
+  for(const row of $('s-entities').children){
+    const id=row.dataset.entity;
+    if(matchesEntity(before,id)===matchesEntity(j,id))continue;
+    const count=entityMembers(id).length;
+    row.querySelector('.rhine-index-count').textContent=count;
+    row.style.setProperty('--index-rail',directoryRail(count));
+  }
+  const visible=matchesEntity(j);
+  if(visible!==matchesEntity(before)){renderFilteredJournals();return;}
+  const groupChanged=before.groupId!==j.groupId,labelsChanged=!same(before.labels,j.labels);
+  if(visible && (groupChanged || labelsChanged)){
+    if(!gridDirty){
+      const card=gridCard(j.id);
+      if(groupChanged)card.querySelector('.s-card-meta span').textContent=groupName(j.groupId);
+      if(labelsChanged){
+        const labels=card.querySelector('.s-card-labels');
+        labels.textContent=j.labels.join(' · ');labels.hidden=!j.labels.length;
+      }
+    }
+    if(groupChanged){
+      shelvesDirty=true;
+      if(libraryLayout!=='grid')presentLibraryLayout();
+    }
+  }
+  if(ui.journal===j.id)renderJournalFile();
+}
 function changeJournalAssignment(j,patch) {
   const before=assignmentOf(j),after={...before,...patch};
   if(same(before,after))return;
-  Object.assign(j,copy(after));assignmentUndo={id:j.id,before,after};
-  changed({immediate:true});renderLibrary();
+  assignmentUndo={id:j.id,before,after};applyJournalAssignment(j,before,after);
 }
 function undoJournalAssignment() {
   if(loading || operationPending || preview || reconcileRequired || !assignmentUndo)return;
   const {id,before,after}=assignmentUndo,j=journal(id);
   if(!j || !same(assignmentOf(j),after)){clearAssignmentUndo();updateDirty();return;}
-  Object.assign(j,copy(before));clearAssignmentUndo();changed({immediate:true});renderLibrary();
+  clearAssignmentUndo();applyJournalAssignment(j,after,before);
 }
 $('s-undo').addEventListener('click',undoJournalAssignment);
 function renderPublicationInfo(j) {
   const metadata=j && journalMetadata[j.id];
   const entries=(metadata?.sources || []).map(source=>[source.source,source.status,source.title===j.name?'':source.title].filter(Boolean).join(' · '));
   const node=$('s-journal-publication');
-  node.hidden=!metadata?.publisher && !entries.length;
+  node.parentElement.hidden=!metadata?.publisher && !entries.length;
   node.innerHTML=(metadata?.publisher?`<div><dt>Publisher</dt><dd>${esc(metadata.publisher)}</dd></div>`:'')+
     (entries.length?`<div><dt>Registry sources</dt><dd>${memberList(entries)}</dd></div>`:'');
 }
@@ -947,44 +1019,95 @@ function renderEntityEditor() {
     });
   }
 }
-function renderJournalDetail() {
-  const j=journal(ui.journal),detail=$('s-journal-detail'),actions=$('s-journal-actions');
-  detail.hidden=actions.hidden=!j;
-  $('s-journal-details-empty').hidden=Boolean(j);
-  if(!j){detail.innerHTML='';actions.innerHTML='';delete detail.dataset.journalKey;return;}
-  detail.dataset.journalKey=j.id;
-  const isSaved=saved.library.journals.some(row=>row.id===j.id);
-  const focused=detail.contains(document.activeElement)?document.activeElement.id:null;
-  const previous=$('s-journal-labels'),open=previous?.dataset.journalId===j.id && previous.open;
-  const labelScroll=previous?.querySelector('.s-label-options')?.scrollTop || 0;
-  const labelSummary=j.labels.join('; ') || 'Unlabeled';
-  detail.innerHTML=`<h2>${esc(j.name)}</h2><section class="s-journal-cover" aria-label="Cover"></section>`+`<dl><div><dt>ISSN</dt><dd>${esc(j.issn || '—')}</dd></div><div><dt>eISSN</dt><dd>${esc(j.eissn || '—')}</dd></div></dl><dl id="s-journal-publication"></dl>`+`<label>Group<select id="s-journal-group"><option value="">Ungrouped</option>${library().groups.map(g=>`<option value="${esc(g.id)}">${esc(g.name)}</option>`).join('')}</select></label><label>Service<select id="s-journal-service"><option value="">Unassigned</option>${library().services.map(s=>`<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('')}</select></label><div class="s-label-field"><span id="s-label-caption">Label</span><details id="s-journal-labels" class="s-label-select" data-journal-id="${esc(j.id)}" ${open?'open':''}><summary aria-labelledby="s-label-caption s-label-summary"><span id="s-label-summary" title="${esc(labelSummary)}">${esc(labelSummary)}</span></summary><div class="s-label-options" role="group" aria-label="Label assignments">${library().labels.map(label=>`<label class="s-check"><input type="checkbox" data-journal-label="${esc(label.name)}" ${j.labels.includes(label.name)?'checked':''}>${esc(label.name)}</label>`).join('')}${library().labels.length?'':'<p class="s-help">在 LABEL 目录中添加标签。</p>'}</div></details></div>`;
-  $('s-journal-group').value=j.groupId || '';$('s-journal-service').value=j.serviceId || '';
-  $('s-journal-labels').querySelector('.s-label-options').scrollTop=labelScroll;
-  $('s-journal-group').addEventListener('change',event=>changeJournalAssignment(j,{groupId:event.target.value || null}));
-  $('s-journal-service').addEventListener('change',event=>changeJournalAssignment(j,{serviceId:event.target.value || null}));
-  detail.querySelectorAll('[data-journal-label]').forEach(input=>input.addEventListener('change',()=>{
-    assignLabel(j,input.dataset.journalLabel,input.checked);
-    detail.querySelector(`[data-journal-label="${CSS.escape(input.dataset.journalLabel)}"]`)?.focus({preventScroll:true});
-  }));
-  actions.innerHTML=`<div class="s-context-divider s-remove-operation"><button class="s-button" data-remove-journal="${esc(j.id)}">Remove Journal</button></div>`;
-  const resourceButton=document.createElement('button');resourceButton.id='s-journal-service-choice';resourceButton.className='s-button';resourceButton.textContent='Discover / choose Service';resourceButton.disabled=!isSaved;resourceButton.addEventListener('click',()=>void journalResources(j).catch(error=>message(error.message,'error')));detail.append(resourceButton);
-  renderPublicationInfo(j);renderCoverControls();
-  if(focused)$(focused)?.focus({preventScroll:true});
+function syncAssignmentOptions(select,items,empty,value) {
+  if(select.options.length!==items.length+1 || items.some(({id,name},index)=>{
+    const option=select.options[index+1];
+    return option.value!==id || option.text!==name;
+  }))select.replaceChildren(new Option(empty,''),...items.map(({id,name})=>new Option(name,id)));
+  select.value=value || '';
 }
+function renderJournalFile() {
+  const j=journal(ui.journal),file=$('s-journal-file'),picker=$('s-journal-labels');
+  file.hidden=!j;$('s-journal-file-empty').hidden=Boolean(j);
+  const changedJournal=file.dataset.journalKey!==j?.id;
+  if(changedJournal){
+    picker.open=false;
+    picker.querySelector('.s-label-options').scrollTop=0;
+    file.parentElement.scrollTop=0;
+  }
+  if(!j){delete file.dataset.journalKey;return;}
+  file.dataset.journalKey=j.id;
+  $('s-file-group').textContent=groupName(j.groupId);
+  if(changedJournal || $('s-file-title').textContent!==j.name){
+    $('s-file-title').textContent=j.name;renderPublicationInfo(j);
+  }
+  $('s-file-identifiers').textContent=[j.issn && 'ISSN '+j.issn,j.eissn && 'eISSN '+j.eissn].filter(Boolean).join(' · ');
+  syncAssignmentOptions($('s-journal-group'),library().groups,'Ungrouped',j.groupId);
+  syncAssignmentOptions($('s-journal-service'),library().services,'Unassigned',j.serviceId);
+  const labels=library().labels,options=picker.querySelector('.s-label-options'),inputs=options.querySelectorAll('input');
+  if(!options.childElementCount || labels.length!==inputs.length || labels.some(({name},i)=>inputs[i].dataset.journalLabel!==name)){
+    const focused=options.contains(document.activeElement)?document.activeElement.dataset.journalLabel:null;
+    options.innerHTML=labels.map(({name})=>`<label class="s-check"><input type="checkbox" data-journal-label="${esc(name)}">${esc(name)}</label>`).join('') || '<p class="s-help">在 LABEL 目录中添加标签。</p>';
+    if(focused)options.querySelector(`[data-journal-label="${CSS.escape(focused)}"]`)?.focus({preventScroll:true});
+  }
+  for(const input of options.querySelectorAll('input'))input.checked=j.labels.includes(input.dataset.journalLabel);
+  $('s-label-summary').textContent=j.labels.join('; ') || 'Unlabeled';
+  renderCoverControls();
+}
+$('s-journal-file').addEventListener('change',event=>{
+  const j=journal(ui.journal),input=event.target;
+  if(!j)return;
+  if(input.id==='s-journal-group')changeJournalAssignment(j,{groupId:input.value || null});
+  else if(input.id==='s-journal-service')changeJournalAssignment(j,{serviceId:input.value || null});
+  else if(input.hasAttribute('data-journal-label'))assignLabel(j,input.dataset.journalLabel,input.checked);
+});
+$('s-journal-service-choice').addEventListener('click',()=>{
+  const j=journal(ui.journal);
+  if(j)void journalResources(j).catch(error=>message(error.message,'error'));
+});
 function renderCoverControls() {
-  const section=$('s-journal-detail').querySelector('.s-journal-cover'),j=draft && journal(ui.journal);
-  if(!section || !j)return;
-  const cover=coverOf(j),isSaved=saved.library.journals.some(row=>row.id===j.id),busy=coverJob.busy;
-  const current=coverJob.journal_key===j.id,focused=section.contains(document.activeElement)?document.activeElement.dataset.cover:null;
-  section.innerHTML=`<div class="s-context-title">COVER</div>${cover.image?`<img class="s-cover" src="${esc(cover.image)}" alt="${esc(j.name)} cover">`:''}<div class="s-cover-status" role="status">${esc(cover.phase)}${current && coverJob.message?' · '+esc(coverJob.message):''}${isSaved?'':' · Save Journal before Cover operations'}</div><div class="s-cover-controls"><button data-cover="search" class="s-button" ${!isSaved || busy || !coverJob.supported || coverJob.admission_open===false?'disabled':''}>Search</button><button data-cover="upload" class="s-button" ${!isSaved || busy?'disabled':''}>Upload</button><button data-cover="crop" class="s-button" ${!isSaved || busy || !cover.image?'disabled':''}>Crop</button>${coverJob.phase==='Running' && current?`<button data-cover="cancel" class="s-button" ${coverJob.cancel_requested?'disabled':''}>Cancel</button>`:''}</div>`;
-  section.querySelector('[data-cover=search]').addEventListener('click',()=>startCovers(j.id));
-  section.querySelector('[data-cover=upload]').addEventListener('click',()=>uploadCover(j));
-  section.querySelector('[data-cover=crop]').addEventListener('click',()=>cropCover(j));
-  const requestId=coverJob.request_id;
-  section.querySelector('[data-cover=cancel]')?.addEventListener('click',()=>void coverAction(libraryPath+'/covers/search/cancel',{request_id:requestId}));
-  if(focused)section.querySelector(`[data-cover="${focused}"]:enabled`)?.focus({preventScroll:true});
+  const j=draft && journal(ui.journal);
+  if(!j || $('s-journal-file').dataset.journalKey!==j.id)return;
+  const cover=coverOf(j),art=$('s-file-cover'),isSaved=saved.library.journals.some(row=>row.id===j.id);
+  const current=coverJob.journal_key===j.id,busy=coverJob.busy;
+  art.hidden=!cover.image;
+  if(cover.image){
+    let img=art.firstElementChild;
+    if(!img || img.getAttribute('src')!==cover.image){
+      img=document.createElement('img');img.src=cover.image;art.replaceChildren(img);
+    }
+    img.alt=j.name+' cover';img.style.cssText=coverStyle(cover);
+  }else art.replaceChildren();
+  $('s-file-cover-status').textContent=cover.phase+(current && coverJob.message?' · '+coverJob.message:'')+
+    (isSaved?'':' · Save Journal before Cover operations');
+  const controls=$('s-journal-file').querySelector('.s-cover-controls');
+  controls.querySelector('[data-cover=search]').disabled=!isSaved || busy || !coverJob.supported || coverJob.admission_open===false;
+  controls.querySelector('[data-cover=upload]').disabled=!isSaved || busy;
+  controls.querySelector('[data-cover=crop]').disabled=!isSaved || busy || !cover.image;
+  const requestId=current && coverJob.phase==='Running'?coverJob.request_id:null;
+  let cancelButton=controls.querySelector('[data-cover=cancel]');
+  if(cancelButton && cancelButton.dataset.requestId!==requestId){cancelButton.remove();cancelButton=null;}
+  if(requestId){
+    if(!cancelButton){
+      cancelButton=document.createElement('button');cancelButton.className='s-button';cancelButton.textContent='Cancel';
+      cancelButton.dataset.cover='cancel';cancelButton.dataset.requestId=requestId;controls.append(cancelButton);
+    }
+    cancelButton.disabled=coverJob.cancel_requested;
+  }
+  $('s-journal-service-choice').disabled=!isSaved;
 }
+$('s-journal-file').addEventListener('click',event=>{
+  const button=event.target.closest('[data-cover]'),j=journal(ui.journal);
+  if(!button || button.disabled || !j)return;
+  switch(button.dataset.cover){
+    case 'search':startCovers(j.id);break;
+    case 'upload':uploadCover(j);break;
+    case 'crop':cropCover(j);break;
+    case 'cancel':
+      if(coverJob.journal_key===j.id && coverJob.request_id===button.dataset.requestId && coverJob.phase==='Running')
+        void coverAction(libraryPath+'/covers/search/cancel',{request_id:button.dataset.requestId});
+  }
+});
 function carsiOptions(resources) {
   return '<option value="">Choose a resource</option>'+resources.map(r=>
     `<option value="${esc(r.production)}">${esc(r.production)}${r.unavailable_reason?' (Unavailable)':''}</option>`).join('');
@@ -1043,13 +1166,26 @@ async function journalResources(j) {
   ]);
   if(current?.method==='carsi' && resources.some(r=>r.production===current.name))$('s-resource-catalog').value=current.name;
 }
-function renderLibrary() {
-  reconcileSelections();
-  renderDirectory();
+function renderFilterTitle() {
   stopJournalTitleScroll();
-  const info=scopeInfo(),id=ui.directory[ui.scope];
-  $('s-journals-title').textContent=$('s-journals-title').title=id==='all'?'All '+sourceName():id==='none'?info.empty:selectedEntity()?.name || 'All '+sourceName();
-  renderLibraryViews();renderJournalDetail();syncLibraryLayoutControls();workspaceSearch.refresh();
+  const id=ui.directory[ui.scope];
+  $('s-journals-title').textContent=$('s-journals-title').title=id==='all'?'All '+sourceName():id==='none'?scopeInfo().empty:selectedEntity()?.name || 'All '+sourceName();
+}
+function renderFilterChange(previousScope,previousId) {
+  if(previousId==='all' && ui.directory[ui.scope]==='all')return;
+  if(sources().some(j=>matchesEntity(j,previousId,previousScope)!==matchesEntity(j)))renderFilteredJournals();
+  else renderFilterTitle();
+}
+function renderFilteredJournals() {
+  renderFilterTitle();
+  const current=journal(ui.journal);
+  if(!current || !matchesEntity(current))ui.journal=null;
+  gridDirty=shelvesDirty=true;
+  presentLibraryLayout();renderJournalFile();
+}
+function renderLibrary({searchChanged=true}={}) {
+  reconcileSelections();renderDirectory();renderFilteredJournals();
+  if(searchChanged)workspaceSearch.refresh();
 }
 function assignLabel(j,name,assigned) {
   if(!library().labels.some(label=>label.name===name))return;
@@ -1075,12 +1211,20 @@ function renameEntity(entity,value) {
   }
   entity.name=name;ui.directory[ui.scope]=target?.id || entity.id;
   entityEditor={scope:ui.scope,id:ui.directory[ui.scope]};
-  changed({immediate:true});renderLibrary();$('s-entity-name')?.focus({preventScroll:true});
+  changed({immediate:true});renderLibrary({searchChanged:false});$('s-entity-name')?.focus({preventScroll:true});
+}
+function reorderEntity(from,to) {
+  const items=scopeInfo().items;
+  if(from<0 || to<0 || to>=items.length || from===to)return;
+  const [entity]=items.splice(from,1);items.splice(to,0,entity);changed({immediate:true});
+  renderDirectory();renderJournalFile();
+  if(ui.scope==='subject'){
+    shelvesDirty=true;
+    if(libraryLayout!=='grid')presentLibraryLayout();
+  }
 }
 function moveEntity(direction) {
-  const items=scopeInfo().items,from=items.indexOf(selectedEntity()),to=from+direction;
-  if(from<0 || to<0 || to>=items.length)return;
-  const [entity]=items.splice(from,1);items.splice(to,0,entity);changed({immediate:true});renderLibrary();
+  const from=scopeInfo().items.indexOf(selectedEntity());reorderEntity(from,from+direction);
 }
 function deleteEntity() {
   const entity=selectedEntity();if(!entity)return;
@@ -1100,7 +1244,7 @@ function deleteEntity() {
     if(scope==='subject')library().groups=library().groups.filter(row=>row.id!==entity.id);
     else if(scope==='access')library().services=library().services.filter(row=>row.id!==entity.id);
     else library().labels=library().labels.filter(row=>row.id!==entity.id);
-    ui.directory[scope]='none';entityEditor=null;changed({immediate:true});renderLibrary();
+    ui.directory[scope]='none';entityEditor=null;changed({immediate:true});renderLibrary({searchChanged:false});
   }}]);
 }
 async function createEntity() {
@@ -1119,7 +1263,7 @@ async function createEntity() {
     if(items.some(item=>scope==='custom'?item.name===name:item.name.toLowerCase()===name.toLowerCase())){$('s-entity-error').textContent='名称重复。';return false;}
     const entity=access?{id:'svc_'+crypto.randomUUID().replaceAll('-',''),name,url:method==='manual'?$('s-new-service-url').value.trim():'',method}:{id:scope==='subject'?groupKey(name):labelKey(name),name};
     items.push(entity);ui.directory[scope]=entity.id;entityEditor={scope,id:entity.id};
-    changed({immediate:true});renderLibrary();
+    changed({immediate:true});renderLibrary({searchChanged:false});
     dialog.addEventListener('close',()=>{
       if(dialog.open || window.workspaceNavigation.current()!=='library' || entityEditor?.id!==entity.id)return;
       libraryLayoutHost.open('left',scope);
@@ -1146,15 +1290,20 @@ $('s-edit-entity').addEventListener('click',()=>{
 $('s-new-entity').addEventListener('click',()=>{void createEntity().catch(error=>message(error.message,'error'));});
 $('s-entity-up').addEventListener('click',()=>{moveEntity(-1);});$('s-entity-down').addEventListener('click',()=>{moveEntity(1);});
 $('s-delete-entity').addEventListener('click',()=>{deleteEntity();});
-$('s-entities').addEventListener('click',event=>{const row=event.target.closest('[data-entity]');if(!row)return;ui.directory[ui.scope]=row.dataset.entity;entityEditor=null;renderLibrary();});
+$('s-entities').addEventListener('click',event=>{const row=event.target.closest('[data-entity]');if(!row)return;
+  const previous=ui.directory[ui.scope];
+  ui.directory[ui.scope]=row.dataset.entity;entityEditor=null;updateDirectorySelection();
+  if(previous!==row.dataset.entity)renderFilterChange(ui.scope,previous);});
 function selectJournal(id) {
-  if(!journal(id))return;
+  const j=journal(id);
+  if(!j || !matchesEntity(j) || ui.journal===id)return;
   ui.journal=id;
-  renderLibrary();
+  if(libraryLayout==='grid')updateGridSelection();else libraryShelves.select(id);
+  renderJournalFile();
 }
 $('s-journals').addEventListener('click',event=>{const row=event.target.closest('[data-journal]');if(row)selectJournal(row.dataset.journal);});
 $('s-journals').addEventListener('keydown',event=>{if(event.target.matches('[data-journal]') && ['Enter',' '].includes(event.key)){event.preventDefault();selectJournal(event.target.dataset.journal);$('s-journals').querySelector(`[data-journal="${CSS.escape(ui.journal)}"]`)?.focus({preventScroll:true});}});
-root.addEventListener('click',event=>{const button=event.target.closest('[data-remove-journal]');if(button)removeJournal(journal(button.dataset.removeJournal));});
+$('s-remove-journal').addEventListener('click',()=>removeJournal(journal(ui.journal)));
 function removeJournal(j) {
   if(!j)return;
   confirm('Remove Journal',`${j.name} / ${identifiers(j).join(' / ')}。仅从监测名单移除；保留 Workspace Papers、封面资产、Group 和 Label 注册项。`,()=>{
@@ -1195,7 +1344,7 @@ $('s-add-journal').addEventListener('click',()=>{
       const id=c.issn || c.eissn;
       const added={id,name:c.name,issn:c.issn,eissn:c.eissn,serviceId:ui.scope==='access'?(selectedEntity()?.id || null):null,groupId:ui.scope==='subject'?(selectedEntity()?.id || null):null,labels:ui.scope==='custom' && selectedEntity()?[selectedEntity().name]:[]};
       library().journals.push(added);
-      changed({immediate:true});selectJournal(id);libraryLayoutHost.open('right','details');message('Journal 已加入 Draft。');
+      ui.journal=id;changed({immediate:true});renderLibrary();libraryLayoutHost.open('right','file');message('Journal 已加入 Draft。');
     }}
   ]);
   $('s-add-query').addEventListener('input',()=>{lookup++;candidates=[];$('s-add-results').replaceChildren();});
@@ -1224,7 +1373,7 @@ root.addEventListener('drop',event=>{
     if(j)changeJournalAssignment(j,ui.scope==='subject'?{groupId:next}:{serviceId:next});
   }else{
     const items=library().groups,from=items.findIndex(g=>g.id===drag.id),to=items.findIndex(g=>g.id===target.dataset.entity);
-    if(from>=0 && to>=0 && from!==to){const [g]=items.splice(from,1);items.splice(to,0,g);changed({immediate:true});renderLibrary();}
+    reorderEntity(from,to);
   }
   drag=null;root.querySelectorAll('[data-drop]').forEach(node=>node.removeAttribute('data-drop'));
 });
@@ -1272,7 +1421,7 @@ function cropCover(j) {
   void img.decode().then(()=>{
     if(!active())return;
     if(img.naturalWidth!==cover.width || img.naturalHeight!==cover.height)throw new Error('封面已更换，请重新打开 Crop。');
-    const side=Math.min(cover.width,cover.height),crop=cover.crop || {x:(cover.width-side)/2,y:(cover.height-side)/2,size:side};
+    const crop=libraryCanvas.coverCrop(cover.width,cover.height,cover.crop);
     editor.instance=new window.Cropper(img,{
       aspectRatio:1,viewMode:1,dragMode:'move',autoCropArea:1,
       movable:true,cropBoxMovable:true,cropBoxResizable:true,zoomable:true,
@@ -1431,7 +1580,7 @@ function syncLibraryResources() {
   const current=ui.journal;
   const currentChanged=!same(journalMetadata[current],next[current]);
   journalMetadata=next;
-  if(draft && currentChanged && $('s-journal-publication'))renderPublicationInfo(journal(current));
+  if(draft && current && currentChanged)renderPublicationInfo(journal(current));
   workspaceSearch.refresh();
 }
 function observeLibrary(data,{error}={}) {
@@ -1526,8 +1675,7 @@ function initializeAutosave(data,{restore=false}={}) {
       onSaved:(result,values)=>{
         const data=result.response;serverState=data;saved=project(data);draft.revisions=copy(saved.revisions);
         applyOrdinaryValues(values);syncLibraryResources();
-        const serviceChoice=$('s-journal-service-choice');
-        if(serviceChoice)serviceChoice.disabled=!saved.library.journals.some(j=>j.id===ui.journal);
+        renderCoverControls();
         reconcileRequired=false;updateDirty();renderRun();
         if(!window.businessState.connected())window.businessState.invalidate('library');
         clearValidationIssues();message('');

@@ -1060,7 +1060,7 @@ const libraryShelves = (() => {
       // Backfill can represent a catalogue shelf outside the kept rows.
       if(shelf?.journals.length)selectJournal(match.group,match.slot<0?0:shelf.journals.length-1);
     }else if(match.group===selectedShelf && match.index===selectedRow().sel &&
-        (!inRoom() || explicitKey===selectedJournal().key))openView();
+        explicitKey===selectedJournal().key)openView();
     else selectJournal(match.group,match.index);
   });
   function arrayFontsChanged() {
@@ -1113,8 +1113,7 @@ const libraryShelves = (() => {
     const g=square.getContext('2d',{alpha:false});
     g.fillStyle=effectiveAppearance.colors.case;g.fillRect(0,0,512,512);
     if (source) {
-      const side = Math.min(source.naturalWidth, source.naturalHeight);
-      const crop=journal.cover?.crop || {x:(source.naturalWidth-side)/2,y:(source.naturalHeight-side)/2,size:side};
+      const crop=libraryCanvas.coverCrop(source.naturalWidth,source.naturalHeight,journal.cover?.crop);
       g.drawImage(source,crop.x,crop.y,crop.size,crop.size,0,0,512,512);
     } else {
       g.strokeStyle = effectiveAppearance.colors.mark; g.strokeRect(26, 26, 460, 460);
@@ -1288,6 +1287,23 @@ const libraryShelves = (() => {
     if(replace)replaceArtwork();
     applyInspectionTiming();
   }
+  function positionSelection(key) {
+    explicitKey=key;
+    if(selectedJournal()?.key===key)return;
+    if(inspecting())finishReturn();
+    const group=shelves.findIndex(shelf=>shelf.journals.some(j=>j.key===key));
+    if(group>=0)bringIntoView(group,shelves[group].journals.findIndex(j=>j.key===key));
+  }
+  function select(key) {
+    positionSelection(key);
+    if(arrayActive() && shelves.length){updateJournal();wake();}
+  }
+  function show(next,key) {
+    if(layout===next && next==='grid')return;
+    setLayout(next);
+    if(next!=='grid')positionSelection(key);
+    present();
+  }
   function update({journals,groups,selectedKey,emptyMessage,layout:nextLayout}) {
     setLayout(nextLayout);
     explicitKey=selectedKey;
@@ -1308,10 +1324,7 @@ const libraryShelves = (() => {
       for(const shelf of shelves){
         shelf.journals=shelf.journals.map(j=>journalByKey.get(j.key));
       }
-      if(currentKey!==selectedKey){
-        const group=shelves.findIndex(shelf=>shelf.journals.some(j=>j.key===selectedKey));
-        if(group>=0)bringIntoView(group,shelves[group].journals.findIndex(j=>j.key===selectedKey));
-      }
+      positionSelection(selectedKey);
     }
     dataReady=true;
     if(!shelves.length && inRoom() && artwork)replaceArtwork();
@@ -1347,7 +1360,7 @@ const libraryShelves = (() => {
     else present();
   });
   return Object.freeze({
-    debug,replay,update,updateCover,
+    debug,replay,update,updateCover,select,show,
     get canvas(){return canvas;},
     mount(center,select){
       onSelect=select;

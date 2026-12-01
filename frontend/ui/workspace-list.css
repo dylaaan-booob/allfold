@@ -2,20 +2,73 @@
    Copyright (c) 2026 the Audio Archive authors, MIT. See SOURCES.md. */
 :root{--workspace-gutter:26px}
 #selected-view{display:block;margin-right:0}
-#list-view{--list-gutter:0px;margin:0}
 #list-index{flex:1;min-height:0;overflow:auto;overflow-anchor:none;padding:0;scrollbar-width:thin}
-.list-center{display:flex;flex-direction:column;min-height:0;min-width:0;padding:20px 24px 12px}
-
-#list-content #load-status,#list-empty{position:static;margin:0;color:var(--text-muted);font:0.8125rem/1.8 var(--font-reading)}
-#list-content #load-status,#list-empty-state{margin:24px var(--list-gutter)}
+#list-content{display:flex;flex-direction:column;padding-top:20px}
+#list-source-filter{
+  align-self:flex-end;flex:none;margin-inline:24px;min-height:28px;max-width:min(calc(100% - 48px),22rem);
+  padding:3px 7px;border:var(--rule-thin) solid var(--line-faint);background:var(--bg);color:var(--fg);font:var(--text-small) var(--font-ui)
+}
+#load-status,#list-empty-state{margin:24px}
+#load-status,#list-empty{color:var(--text-muted);font:0.8125rem/1.8 var(--font-reading)}
+#list-empty{margin:0}
 #list-clear-source{margin-top:8px}
-#list-reader{display:flex;flex-direction:column;min-height:0;flex:1;padding:0 var(--list-gutter) 12px}
-#list-reader-body{flex:1;min-height:0;position:relative}
-#list-reader-body .review-right{position:relative;inset:auto;width:100%;height:100%;padding:0;pointer-events:auto}
-#list-reader-body #paper-detail{padding-right:12px}
 
-#list-primary-actions{display:flex;align-items:start;justify-content:flex-end;flex-wrap:wrap;gap:8px 14px;flex:0 1 auto;max-height:45%;overflow:auto;min-height:0;scrollbar-width:thin}
-#list-source-filter{min-width:0;max-width:min(100%,22rem);min-height:28px;padding:3px 7px;border:var(--rule-thin) solid var(--line-faint);background:var(--bg);color:var(--fg);font:var(--text-small) var(--font-ui)}
-#list-primary-actions #list-reading-tools{margin:0}
-#list-primary-actions #list-decision-tools{display:flex;flex-wrap:wrap;gap:8px}
-#list-paper-heading{max-height:30%;overflow:auto;scrollbar-width:thin}
+/* Only the article scrolls. The Workbench already reserves the Docked Sidebar widths. */
+#list-reader{display:flex;min-height:0;flex:1;margin-top:16px}
+#paper-detail{
+  flex:1;min-width:0;overflow:auto;overflow-anchor:none;overscroll-behavior:contain;
+  scrollbar-width:thin;scrollbar-gutter:stable both-edges;scrollbar-color:var(--mark) transparent;
+  padding:0 var(--reader-gutter) 36px
+}
+#paper-reading-content{max-width:var(--reader-max-width);margin-inline:auto;overflow-wrap:anywhere}
+#view-paper-title{margin:0;font:600 1.75rem/1.28 var(--font-reading);letter-spacing:-.01em}
+#paper-authors{margin:14px 0 0;font:var(--text-body)/1.6 var(--font-reading)}
+#paper-source{margin:4px 0 0;font:var(--text-body)/1.5 var(--font-reading);color:var(--fg-soft)}
+#paper-dates{display:grid;gap:4px;margin:18px 0 0}
+#paper-dates>div{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 12px}
+#paper-dates dt,#paper-info dt{color:var(--text-muted);font:var(--text-small)/1.5 var(--font-ui)}
+#paper-dates dt{min-width:5em}
+#paper-dates dd{margin:0;font:var(--text-small)/1.5 var(--font-mono)}
+#paper-abstract-heading{
+  margin:26px 0 12px;border-top:var(--rule-thin) solid var(--line-faint);padding-top:14px;
+  font:600 1.125rem/1.35 var(--font-reading)
+}
+#paper-abstract{
+  font:calc(var(--text-abstract) * var(--abstract-scale))/1.65 var(--font-reading);
+  white-space:pre-wrap;overflow-wrap:anywhere;text-align:justify;text-align-last:left
+}
+#paper-abstract.paragraph-layout{white-space:normal;text-align:left}
+#paper-abstract.paragraph-narrow{text-align:left}
+.paragraph-segment{display:block;min-height:1.65em;white-space:pre-wrap;text-align:justify;text-align-last:left}
+.paragraph-fitted{white-space:normal;text-align:left}
+.paragraph-line{display:block;white-space:pre;overflow-wrap:normal;text-align:left}
+
+/* Supplemental Paper information scrolls above its action bar. */
+#paper-info{overflow-wrap:anywhere}
+#paper-info section{padding-block:14px;border-top:var(--rule-thin) solid var(--line-faint)}
+#paper-info h2{margin:0 0 10px;font:600 1rem/1.35 var(--font-reading)}
+#paper-info dl,#paper-info dd{margin:0}
+#paper-info dd{font-size:var(--text-body)}
+#paper-info dd+dt{margin-top:10px}
+#paper-date,#paper-doi,#paper-identifiers,#paper-providers{font-family:var(--font-mono)}
+#paper-info a{color:inherit;text-underline-offset:3px}
+#paper-info a:hover{color:var(--accent)}
+#paper-date-evidence{list-style:none;margin:0;padding:0;font-size:var(--text-small)}
+#paper-date-evidence li+li{margin-top:10px}
+#paper-date-evidence :is(span,a){display:block}
+#paper-info section:has(#paper-date-evidence:empty){display:none}
+
+#paper-action-bar{
+  flex:0 0 auto;display:grid;gap:9px;padding:10px 16px 14px;border-top:var(--rule-heavy) solid var(--fg);
+  max-height:65%;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin
+}
+.paper-stepper{display:flex;align-items:center;justify-content:space-between}
+.paper-stepper button{min-width:32px;min-height:28px;padding:0 6px;font:1rem var(--font-ui)}
+#paper-position{font:var(--text-small) var(--font-mono)}
+.paper-action-row,.paper-destructive-actions{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+#paper-action-bar #paper-download{background:var(--fg);color:var(--bg)}
+.paper-action-status{max-height:6em;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;overflow-wrap:anywhere}
+.paper-action-status p{margin:0;font:var(--text-small)/1.5 var(--font-ui);color:var(--text-muted)}
+.paper-action-status p+p:not([hidden]){margin-top:3px}
+.paper-destructive-actions{border-top:var(--rule-thin) solid var(--line-faint);padding-top:9px}
+.paper-action-status:not(:has(p:not([hidden]))),.paper-destructive-actions:not(:has(button:not([hidden]))){display:none}

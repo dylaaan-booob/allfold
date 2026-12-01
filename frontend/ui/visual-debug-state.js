@@ -20,7 +20,7 @@ window.visualDebug=(()=>{
   const numberFor=domain=>(name,label,defaultValue,unit,min,max,step=1)=>Object.freeze({
     id:domain+'.'+name,name,label,defaultValue,type:'number',unit,min,max,step,
   });
-  const number=numberFor('array'),roomNumber=numberFor('room');
+  const number=numberFor('array'),roomNumber=numberFor('room'),readerNumber=numberFor('reader');
   const dimension=(name,label)=>Object.freeze({
     id:'array.'+name,name,label,defaultValue:null,type:'dimension',unit:'px',min:0,
   });
@@ -30,6 +30,10 @@ window.visualDebug=(()=>{
   const group=(label,parameters)=>Object.freeze({label,parameters:Object.freeze(parameters)});
   const groups=Object.freeze({
     workbench:group('Workbench Layout',Object.entries(layout.defaults).map(workbenchParameter)),
+    reader:group('Paper Reader',[
+      readerNumber('maxWidth','Maximum reading width',720,'px',320,1440),
+      readerNumber('gutter','Horizontal margin',24,'px',0,80),
+    ]),
     appearance:group('Appearance',appearance.selections.filter(({name})=>!name.startsWith('room'))),
     appearanceColors:group('Palette colors',appearance.colorParameters),
     shelves:group('Shelf capacity',[
@@ -70,7 +74,7 @@ window.visualDebug=(()=>{
   const parameters=Object.values(groups).flatMap(({parameters})=>parameters);
   const layoutParameters=parameters.filter(parameter=>!parameter.id.startsWith('appearance.'));
   const definitions=new Map(parameters.map(parameter=>[parameter.id,parameter]));
-  const subscribers={workbench:new Set(),array:new Set(),room:new Set(),status:new Set()};
+  const subscribers={workbench:new Set(),reader:new Set(),array:new Set(),room:new Set(),status:new Set()};
   let importPreviews=new WeakMap();
   let enabled=false,working={},saved={},effective;
   const widthPreferences={},savedWidths={},widthSaveErrors=new Set();
@@ -205,7 +209,7 @@ window.visualDebug=(()=>{
     return replaceOverrides(candidate.overrides);
   }
   function resolve() {
-    const values={workbench:{},array:{positions:{}},room:{}},overrides=enabled?working:{};
+    const values={workbench:{},reader:{},array:{positions:{}},room:{}},overrides=enabled?working:{};
     for(const {id,name,type,defaultValue} of layoutParameters){
       const domain=id.split('.')[0];
       const inherited=domain==='workbench'?(widthPreferences[name]??defaultValue):defaultValue;
@@ -240,7 +244,7 @@ window.visualDebug=(()=>{
     const ids=[...new Set([...touched,...changed])];
     effective=next;
     if(touched.some(id=>id.startsWith('appearance.')))appearance.setOverrides(enabled?working:{});
-    for(const name of ['workbench','array','room']){
+    for(const name of ['workbench','reader','array','room']){
       const relevant=ids.filter(id=>id.startsWith(name+'.'));
       if(!relevant.length)continue;
       const event={ids:relevant,phase,changed:relevant.some(id=>changed.has(id))};
