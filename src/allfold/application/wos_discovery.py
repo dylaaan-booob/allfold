@@ -429,6 +429,8 @@ class WoSDiscoveryStage:
         conflicts = task['records'].conflicts
         problems = (*task['issues'],
                     *(f'{identity}: conflicting incoming WoS records' for identity in sorted(conflicts)))
+        if unmatched := task['unmatched_journal_records']:
+            problems += (f'Incomplete: {unmatched} exported WoS record(s) lack a unique followed journal match',)
         status = ('cancelled' if task['cancelled'].is_set() else 'partial' if problems and records else
                   'failed' if problems else 'complete' if records else 'empty')
         config = task['snapshot'].config
