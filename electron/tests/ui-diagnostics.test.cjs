@@ -17,6 +17,29 @@ test('UI errors are recorded once per startup independently of presentation and 
 const {fixture,ErrorEvent,origin}=require('./ui-diagnostics.fixture.cjs');
 const {initializeLogging,diagnosticsStatus}=require('../src/shared/logging.cjs');
 const {ui_exception_limit:limit}=require('../../src/allfold/diagnostic_schema.json');
+const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+const {randomUUID}=require('node:crypto');
+const runFixture=require('./fixture-process.cjs');
+
+test('an uncaught TypeError in a sandboxed Electron window reaches the recent diagnostics ZIP',{timeout:35000},async t=>{
+  const root=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'allfold-ui-ipc-')));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  fs.writeFileSync(path.join(root,'fixture.yaml'),'keyword_expression: synthetic\n');
+  const runtimeId=randomUUID(),marker='private-ui-message-'+randomUUID();
+  const {stderr}=await runFixture(t,require('electron'),[
+    path.join(__dirname,'ui-diagnostics-ipc.fixture.cjs'),root,runtimeId,marker,
+  ],{env:{...process.env,ELECTRON_RUN_AS_NODE:''}}).catch(error=>{
+    throw Error([error.message,error.stderr].join('\n'));
+  });
+  for(const line of stderr.split('\n').filter(line=>line.startsWith('{')))assert.ok(!line.includes(marker));
+  const project=path.resolve(__dirname,'../..');
+  await runFixture(t,path.join(project,'.venv/bin/python'),[
+    path.join(project,'tests/electron_ui_diagnostics_export.py'),root,runtimeId,marker,
+  ],{env:{...process.env,PYTHONPATH:path.join(project,'src')}}).catch(error=>{
+    throw Error([error.message,error.stderr].join('\n'));
+  });
+});
+
 function start(options={}) {
   const output=[];
   initializeLogging({runtimeId:'fixture',scopeId:'a'.repeat(64),stderr:line=>output.push(JSON.parse(line)),...options});
@@ -141,7 +164,6 @@ test('failed delivery, unusable context and throwing stack getters preserve the 
 });
 
 test('suppressed faults never reach the file writer or publish sink status, including after a disk failure',t=>{
-  const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
   const root=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'allfold-ui-faults-')));
   t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
   let notifications=0;

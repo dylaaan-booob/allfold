@@ -161,8 +161,7 @@ window.allfoldAppearance=(()=>{
   const rules={thin:1,heavy:2};
   const systemSans='system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "MiSans", sans-serif';
   const mono='"Geist Mono", "MiSans", ui-monospace, monospace';
-  const reading='"Source Sans 3", "MiSans", system-ui, sans-serif';
-  const display='"Novecento Sans Wide", "MiSans", system-ui, sans-serif';
+  const sourceSans='"Source Sans 3", "MiSans", system-ui, sans-serif';
   const choice=(name,label,defaultValue,entries)=>Object.freeze({
     id:'appearance.'+name,name,label,type:'enum',defaultValue,
     options:Object.freeze(entries.map(([value,label])=>Object.freeze({value,label}))),
@@ -286,7 +285,7 @@ window.allfoldAppearance=(()=>{
     const branch=Object.freeze(Object.fromEntries(Object.entries(base).map(([name,value])=>[name,overrides[prefix+name]??value])));
     const colors=custom?deriveCustomMode(branch,resolvedMode):branch;
     const fonts=Object.freeze({ui:selected.uiFont==='system-sans'?systemSans:mono,
-      reading:selected.readingFont==='system-sans'?systemSans:reading,mono,display});
+      reading:selected.readingFont==='system-sans'?systemSans:sourceSans,mono,display:sourceSans});
     const hasActiveOverrides=selections.some(({id})=>Object.hasOwn(overrides,id)) ||
       Object.keys(base).some(name=>Object.hasOwn(overrides,prefix+name));
     const canvasSizes=Object.freeze(Object.fromEntries(Object.entries(sizes).map(([name,px])=>[name,px*selected.uiTextSize/100])));

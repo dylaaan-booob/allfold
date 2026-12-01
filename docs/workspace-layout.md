@@ -60,6 +60,8 @@ Open **Info** to read the publication date, indexed terms, identifiers, source r
 
 **System** resolves light or dark as the OS changes. **Reduce motion** and the OS reduced-motion preference both settle active transitions. Discover progress and elapsed time continue while visual motion is reduced.
 
+The Header wordmark, startup Intro wordmark and ordinary welcome text use the bundled Source Sans 3 at weight 700, independently of the interface and reading font preferences.
+
 ## Library shelves and Inspection
 
 ARRAY and ROOM lay out the current Group, Service or Label filter results in Library Group order. A Group joins the current shelf when it fits. An underfilled shelf can take a prefix of the next Group. The rest of a long Group is split evenly across as few shelves as possible. By default the physical shelves hold 10–30 slots. ARRAY rails extend to the minimum length while cases appear only for Journals.
@@ -195,7 +197,7 @@ initialization, explicit Sync, Reset/Switch, structural changes and resync.
 | Browser | Docked Tabs resize the webpage area beneath the toolbar. Overlapping Overlay Tabs, Inspector and trusted popovers suspend native display along with modal dialogs. The same Page resumes after coverage clears. | Loopback fixtures check identity, coverage, input, focus, resize and host zoom. |
 | Settings | Application, Data and Developer switch through the left rail. System and Diagnostics use the right Sidebar. | File and Reset operations retain their previews and confirmation. |
 | Library | ARRAY, ROOM and GRID use one filtered Journal catalogue and one Journal File. The Canvas follows the central container. Journal Inspection can open a Journal without Papers. | Chromium fixtures cover shared selection, ROOM lights and assets, normal Replay and reduced motion. |
-| CSS/build | Window variables remain in shell rules; workspace dimensions stay local. The build bundles the retained LIST Reader controller. | Generated resources are rebuilt; the Discover animation retains its existing assets. |
+| CSS/build | Window variables remain in shell rules and workspace dimensions stay local. The build bundles the LIST Reader controller and the standalone startup Intro. | The fullscreen Run uses its packaged opening, idle loop and poster. |
 
 ## Verification boundaries
 

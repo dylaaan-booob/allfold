@@ -1,8 +1,8 @@
 // Adapted from the Blog Theme opening. Fixed source and lettering notices are in SOURCES.md.
 import markup from './scene.html';
 import styles from './scene.css';
-import {bootMotion} from '../kept/vendor/boot-motion';
-import {logo,bootMarkContour,brandHeading} from '../kept/vendor/brand';
+import {bootMotion} from './vendor/boot-motion';
+import {logo,bootMarkContour,brandHeading} from './vendor/brand';
 import {access,request,processing,processingGlitch,permission,welcome,database} from './vendor/boot-lettering-art.json';
 import {bindLettering} from './lettering.js';
 

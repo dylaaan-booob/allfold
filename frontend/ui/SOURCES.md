@@ -9,7 +9,7 @@ These are the editable UI sources and local assets. The build copies delivery re
 | RhinE | `aa92ac9aa8fd8c611f5121583ae7c2a406b52607`, `7ebb9dbbcc0dacf89fb9a8f49a6b523aefe063ce` | Shelf rails, layout and control adaptations. MIT, Copyright (c) 2026 the Audio Archive authors. [Notice](licenses/RhinE-MIT.txt) |
 | [RhinE 2.4.1](https://github.com/ericzhang12111-cell/RhinE/tree/e8a32cb680c3b2669e5c67c29714ac593e781956) | `e8a32cb680c3b2669e5c67c29714ac593e781956` | Eleven case sets from `theme/assets/render/case` and WHITE masks from `theme/assets/render/case-custom`. Shelf allocation, composition, fading, hover, Inspection and Journal File organization from `theme/js/archive.js`. GRID adapts the viewport density search, grouped covers, selection marks, visibility and row navigation from [theme/js/grid.js](https://github.com/ericzhang12111-cell/RhinE/blob/e8a32cb680c3b2669e5c67c29714ac593e781956/theme/js/grid.js) to native DOM and CSS Grid. Rail tinting is informed by `theme/js/lib/draw.js`. The CUSTOM case uses the palette, patterns and layer order from `theme/js/customcase.js`. Style cards and combinations follow `theme/js/style.js`. Eight Light/Dark palettes and custom colours come from `theme/tokens/tokens.json` and `theme/js/lib/custom.js`. Allfold calls the upstream ARCHIVE palette CLASSIC. [MIT notice](licenses/RhinE-MIT.txt) |
 | [RhinE ROOM](https://github.com/ericzhang12111-cell/RhinE/tree/e8a32cb680c3b2669e5c67c29714ac593e781956/theme/assets/render/room) | `e8a32cb680c3b2669e5c67c29714ac593e781956` | Four ROOM materials with eight lighting sets in Light and Dark. Camera, shelf motion, fill and face placement follow `theme/js/room.js`. The square-on Press/Fade Inspection follows `theme/js/archive.js`. [MIT notice](licenses/RhinE-MIT.txt) |
-| Blog Theme | `6f1e5b0c9a7e9b253db8b8a9b93a397c07d7ba93` | Transitions, Discover video and retained Kept scene inputs. MIT, Copyright (c) 2026 LBEILC. [Notice](licenses/Blog-Theme-MIT.txt) |
+| Blog Theme | `6f1e5b0c9a7e9b253db8b8a9b93a397c07d7ba93` | Surface transitions in Settings and Run, the prerecorded fullscreen Run sequence in `assets/run/`, and the startup Intro described below. MIT, Copyright (c) 2026 LBEILC. [Notice](licenses/Blog-Theme-MIT.txt) |
 | RhineLabUI | `12cc5e4013acb9408f753ff71de6b8492299b7c8` | Settings form and controls. MIT, Copyright (c) 2026 LBEILC. [Notice](licenses/RhineLabUI-MIT.txt) |
 | [Justice](https://github.com/kitlangton/justice) | `@kitlangton/justice` 0.3.1, `0930a34b1fb0421e859cb66db4ce2ae9b6778f90` | Local `justice.js` engine. MIT, Copyright (c) 2026 Kit Langton. [Notice](licenses/Justice-MIT.txt) |
 | [Cropper.js](https://github.com/fengyuanchen/cropperjs/tree/v1.7.0) | 1.7.0 | Unmodified JS/CSS in `assets/vendor/cropperjs-1.7.0/`. MIT, Chen Fengyuan. [Notice](licenses/Cropperjs-MIT.txt) |
@@ -19,7 +19,9 @@ Justice is a retained local asset, rebuilt from the fixed npm package's `dist/en
 
 ## Startup Intro
 
-The startup Intro uses the opening from [Blog Theme at the fixed revision](https://github.com/JesseLee-CN/rhinelab-blog-theme/tree/6f1e5b0c9a7e9b253db8b8a9b93a397c07d7ba93). The stage follows its `main.ts` markup, `boot.ts` drawing, opening layout and CSS. The motion, orbit and logo tracks and brand geometry under `kept/vendor/` match the corresponding original sources. The Intro imports those inputs and supplies its own DOM renderer, Allfold lettering and Appearance colours. The startup bundle includes the fixed phrase graphics it uses from the unmodified upstream `src/boot-lettering-art.json`. Adapted names use ordinary text with existing fonts. The [original lettering notice](licenses/Blog-Theme-boot-lettering-notice.txt) describes the distinct rights for the outlined Novecento artwork. [Code license](licenses/Blog-Theme-MIT.txt)
+The Intro adapts the opening layout, drawing and timing from the [pinned Blog Theme](https://github.com/JesseLee-CN/rhinelab-blog-theme/tree/6f1e5b0c9a7e9b253db8b8a9b93a397c07d7ba93). Its DOM/SVG renderer imports the original motion, tracks and brand geometry from `startup-intro/vendor/` and applies Allfold Appearance colours. The scene loads on demand from `startup-intro-app.js`. The ALLFOLD heading and the ordinary welcome text use Source Sans 3 Bold. Fixed phrases use the upstream outlined graphics in `startup-intro/vendor/boot-lettering-art.json`. The original lettering notice describes the separate rights for those Novecento outlines. [Lettering notice](licenses/Blog-Theme-boot-lettering-notice.txt) · [Code license](licenses/Blog-Theme-MIT.txt)
+
+Fullscreen Run plays `assets/run/intro.mp4` and hands off to `idle.mp4`. The bundled `poster.png` supplies the still image for reduced motion or failed playback.
 
 ## ARRAY case artwork
 
@@ -64,12 +66,9 @@ assets and their MIT notice offline.
 
 | Font | Local asset and source | Notice |
 | --- | --- | --- |
-| Geist Mono | Bundled regular, medium and SemiBold font files | [SIL OFL](licenses/Geist-OFL.txt) |
+| Geist Mono | Bundled Regular, Medium, SemiBold and Bold font files | [SIL OFL](licenses/Geist-OFL.txt) |
 | MiSans | Bundled font files | Original notice and license PDF in [licenses](licenses/) |
-| Source Sans 3 | Unmodified variable upright WOFF2, [Adobe 3.052R](https://github.com/adobe-fonts/source-sans/tree/3.052R), `assets/fonts/SourceSans3VF-Upright.ttf.woff2` | SIL OFL 1.1, Copyright 2010-2022 Adobe, Reserved Font Name 'Source'. [Complete notice](licenses/Source-Sans-3-OFL.txt) |
-| Novecento Sans Wide Bold | Version 3.001, Jan Tonellato / Synthview; unchanged `assets/fonts/fonnts.com-Novecento_sans_wide_Bold.otf` | Original embedded notice retained |
-
-Novecento was acquired on 2026-10-19 from the [Fonnts distribution](https://fonnts.com/font_weights/novecento_sans_wide_bold-otf/). The original 77,356-byte OpenType file is retained unchanged. [Family reference](https://typography.synthview.com/novecento-sans-font-family.php).
+| Source Sans 3 | Unmodified variable upright WOFF2, `assets/fonts/SourceSans3VF-Upright.ttf.woff2`. Provides the reading font option and the display face at weight 700. [Adobe 3.052R](https://github.com/adobe-fonts/source-sans/tree/ed1808970eb3c7301c9a523bee26473ba0bb62fa) | SIL OFL 1.1, Copyright 2010-2022 Adobe, Reserved Font Name 'Source'. [Complete notice](licenses/Source-Sans-3-OFL.txt) |
 
 ## Public institution catalog and design references
 

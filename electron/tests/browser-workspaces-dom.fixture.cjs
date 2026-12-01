@@ -86,6 +86,71 @@ async function key(contents,keyCode,modifiers=[]){contents.sendInputEvent({type:
 async function measured(label){await host('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');await ready(async()=>{const r=await host("document.getElementById('browser-body').getBoundingClientRect().toJSON()"),reported=browser.presentation.bounds;return browser.presentation.mounted&&reported&&['x','y','width','height'].every(name=>Math.abs(r[name]-reported[name])<1);},label);const value={label,window:win.getBounds(),content:win.getContentSize(),zoom:win.webContents.getZoomFactor(),viewport:tab.view.getBounds()};measurements.push(value);return value.viewport;}
 async function size(width,height){win.setSize(width,height);await ready(async()=>{const actual=await host('({width:innerWidth,height:innerHeight})'),zoom=win.webContents.getZoomFactor(),content=win.getContentSize();return Math.abs(actual.width*zoom-content[0])<2&&Math.abs(actual.height*zoom-content[1])<2;},'resize');}
 async function capture(name){const directory=process.env.ALLFOLD_BROWSER_WORKSPACES_SCREENSHOTS;if(!directory)return;fs.mkdirSync(directory,{recursive:true});fs.writeFileSync(path.join(directory,name+'.png'),(await win.webContents.capturePage()).toPNG());if(browser.presentation.mounted)fs.writeFileSync(path.join(directory,name+'-page.png'),(await tab.view.webContents.capturePage()).toPNG());}
+async function checkDialogFocus(search){
+  const contents=win.webContents;
+  async function focused(selector){
+    const result=await host(`(()=>{
+      const element=document.activeElement, style=getComputedStyle(element);
+      const dialog=element.closest('dialog');
+      return {matches:element.matches(${JSON.stringify(selector)}),visible:element.matches(':focus-visible'),
+        name:element.id || element.textContent,outline:style.outlineStyle,width:parseFloat(style.outlineWidth),
+        ink:style.outlineColor,foreground:dialog && getComputedStyle(dialog).color,
+        background:dialog && getComputedStyle(dialog).backgroundColor};
+    })()`);
+    assert(result.matches && result.visible && result.outline==='solid' && result.width>=2 &&
+      result.ink===result.foreground && result.ink!==result.background,
+      'Keyboard focus '+selector+': '+JSON.stringify(result));
+  }
+  await search('>');
+  await key(contents,'Tab');
+  for(const [palette,mode] of [['classic','light'],['classic','dark'],['flare','light']]){
+    await host(`(allfoldAppearance.setPreference('palette','${palette}'),allfoldAppearance.setPreference('mode','${mode}'))`);
+    await focused('#search-close');
+    assert(await host(`(()=>{
+      const search=document.getElementById('s-search'),option=document.getElementById(search.getAttribute('aria-activedescendant'));
+      return option?.getAttribute('aria-selected')==='true' &&
+        getComputedStyle(option).backgroundColor===getComputedStyle(search.closest('dialog')).color;
+    })()`),'Tab changed Quick Open result selection');
+    await capture('quick-open-focus-'+palette+'-'+mode);
+  }
+  await host("allfoldAppearance.setPreference('palette','classic')");
+  await key(contents,'Tab',['shift']);
+  await focused('#s-search');
+  await key(contents,'Tab');
+  await key(contents,'Escape');
+  assert(await host("document.activeElement.id==='search-open'"),'Quick Open Escape lost its trigger');
+
+  await click(contents,'#history-open');
+  await ready(()=>host("!document.getElementById('history-refresh').disabled"),'History actions');
+  await key(contents,'Tab');
+  await focused('#history-refresh');
+  await key(contents,'Tab');
+  await focused('#history-close');
+  await key(contents,'Escape');
+  assert(await host("document.activeElement.id==='history-open'"),'History Escape lost its trigger');
+
+  await click(contents,'#library-open');
+  await click(contents,'#s-add-journal');
+  await key(contents,'Tab');
+  await focused('#s-dialog-actions button:first-child');
+  await click(contents,'#s-dialog-actions button:first-child');
+  assert(await host("document.activeElement.id==='s-add-journal'"),'Settings dialog Cancel lost its trigger');
+
+  await click(contents,'#workspace-open');
+  await host("document.getElementById('s-developer-mode').click()");
+  await ready(()=>host("!document.getElementById('paper-abstract-input').disabled"),'Paper Tools action');
+  await click(contents,'#paper-abstract-input');
+  await contents.insertText('Fixture draft');
+  await key(contents,'Tab');
+  await focused('#paper-dialog-cancel');
+  await key(contents,'Tab');
+  await focused('#paper-dialog-save');
+  await key(contents,'Tab',['shift']);
+  await focused('#paper-dialog-cancel');
+  await key(contents,'Escape');
+  assert(await host("!document.getElementById('paper-tools-dialog').open"),'Paper Tools Escape');
+  await host("document.getElementById('s-developer-mode').click()");
+}
 async function completeChallenge(){await page('scrollTo(0,0)');const checked=await page('human.checked');await click(tab.view.webContents,'#human');if(checked)await key(tab.view.webContents,'Space');await key(tab.view.webContents,'Tab');await key(tab.view.webContents,'Tab',['shift']);assert(await page("document.activeElement.id==='human'"),'Shift+Tab focus');await key(tab.view.webContents,'Tab');await tab.view.webContents.insertText('42');await key(tab.view.webContents,'Tab');await key(tab.view.webContents,'Enter');assert(await page("result.textContent==='Synthetic challenge complete'"),'constrained challenge did not complete');}
 app.whenReady().then(async()=>{
   try{
@@ -126,6 +191,7 @@ app.whenReady().then(async()=>{
     assert(requests.filter(request=>request.route==='/api/login/start').length===1,'Login did not submit one explicit task');
     await search('Synthetic downloaded paper');await key(win.webContents,'Enter');
     await ready(()=>host("workspaceNavigation.current()==='workspace'&&document.getElementById('view-paper-title').textContent==='Synthetic downloaded paper'"),'paper search opens Reader');
+    await checkDialogFocus(search);
     const {renderer}=await diagnostics();
     assert(renderer.paperIds?.downloaded.includes(paper.id),'Diagnostics did not see the loaded Downloaded Paper: '+JSON.stringify(renderer));
     const background=browser.createTab({present:false});await background.view.webContents.loadURL(origin+'/background-layout');

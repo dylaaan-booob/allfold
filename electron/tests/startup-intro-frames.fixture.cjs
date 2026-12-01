@@ -12,6 +12,8 @@ module.exports=async function verifyIntroFrames(win) {
     const frame=await win.webContents.capturePage();
     fs.writeFileSync(path.join(captureDir,name+'.png'),frame.toPNG());
   }
+  await js('document.fonts.ready.then(()=>true)');
+  await capture('header-wide');
   await js(`(async()=>{
     const {createIntroScene}=await import('/static/ui/startup-intro-app.js');
     const container=document.createElement('div');
@@ -55,7 +57,33 @@ module.exports=async function verifyIntroFrames(win) {
       render(${time});
       return ${read};
     })()`);
+    async function checkDisplayText() {
+      const labels=await js(`(()=>{
+        const {find,render}=introFrames;
+        function measure(node){
+          const range=document.createRange();
+          range.selectNodeContents(node);
+          const text=range.getBoundingClientRect(),slot=node.getBoundingClientRect(),style=getComputedStyle(node);
+          return {
+            family:style.fontFamily,weight:style.fontWeight,
+            fits:text.width>0 && text.left>=Math.max(0,slot.left)-1 && text.right<=Math.min(innerWidth,slot.right)+1 &&
+              text.top>=0 && text.bottom<=innerHeight,
+          };
+        }
+        render(8.8);
+        const header=measure(document.querySelector('.identity strong')),brand=measure(find('.brand h1'));
+        render(20.4);
+        return [header,brand,...Array.from(find('.welcome-company').children,measure)];
+      })()`);
+      for(const label of labels){
+        assert.match(label.family,/^"Source Sans 3"/);
+        assert.equal(label.weight,'700');
+        assert.ok(label.fits,'display text fits its slot and viewport');
+      }
+    }
     await js("introFrames.palette('classic','light')");
+    assert.ok(await js(`[...document.fonts].some(face=>face.family.includes('Source Sans 3') && face.status==='loaded')`));
+    await checkDisplayText();
     assert.equal(await sample(1.76,"find('.stage').dataset.bootFrame"),'169');
     assert.equal(await sample(2.9,"find('.access-text .phrase').querySelectorAll('.letter:not([hidden])').length"),26);
     await capture('01-access');
@@ -107,6 +135,9 @@ module.exports=async function verifyIntroFrames(win) {
     await capture('07-finish-custom');
     win.setContentSize(480,700);
     await js('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
+    await checkDisplayText();
+    await capture('welcome-portrait');
+    await sample(8.8,"find('.stage').dataset.bootFrame");await capture('brand-portrait');
     assert.deepEqual(await sample(15,`[
       css('.access-text','font-size'),css('.auth-status','font-size'),css('.permission','font-size'),
       css('.permission .letter','margin-inline-end'),css('.powered','left'),
@@ -114,4 +145,5 @@ module.exports=async function verifyIntroFrames(win) {
     ]`),['36px','36px','52px','1px','59px',true],'portrait keeps the complete outlined scan label on screen');
     await capture('08-portrait-scan');
   } finally {await js('introFrames.dispose()');}
+  await capture('header-portrait');
 };
