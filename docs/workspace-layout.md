@@ -4,8 +4,8 @@ Window Chrome and Status reserve space outside Workbench Content. A mounted host
 
 | Workspace | Left rail and Sidebar | Content | Right Sidebar and rail |
 | --- | --- | --- | --- |
-| Workspace | Paper states and Index | Paper Reader and actions | Paper Info |
-| Library | Layout controls and Group, Service and Label directory | ARRAY, ROOM and GRID | Journal Details |
+| Workspace | Paper states and Index | Paper Reader | Paper Info and fixed Action Bar |
+| Library | Layout controls and Group, Service and Label directory | ARRAY, ROOM and GRID | Journal File |
 | Browser | New page and grouped Tabs | Address toolbar and native webpage | — |
 | Settings | Application, Data and Developer navigation | Settings fields | System and Diagnostics |
 | Workflows | — | Login and Discover in one scroll area | — |
@@ -28,9 +28,17 @@ The two modes share expansion and width targets. An expanded Docked Sidebar cons
 
 - The left Sidebar starts open on pages with a directory. Right tools start folded. Activate a trigger to toggle its current panel or switch to another panel on the same side. Directory arrow keys move focus. Enter and Space activate buttons. Each open panel also has a close button.
 - In Overlay, a pointer click outside a panel and its triggers closes that panel and leaves focus with the destination. The Inspector and its launcher keep the current Sidebars available while editing layout. An unhandled Escape closes the focused or most recently opened Overlay and returns focus to its trigger. Modal interfaces and internal controls can consume Escape first.
-- Docked expansion follows its triggers and close button. Selecting a Paper, Journal, category or Browser Page updates business content. An open Info or Details panel shows an empty state when selection is cleared. Journal assignment and reordering use the currently visible directory.
+- Docked expansion follows its triggers and close button. Selecting a Paper, Journal, category or Browser Page updates business content. An open Info or Journal File panel shows an empty state when selection is cleared. Journal assignment and reordering use the currently visible directory.
 - Leaving a view hides its host and retains Docked expansion in the Renderer session. Open Overlays can close on departure. Turning Developer Mode off returns to Docked and keeps the session working set.
 - Drag the inside edge of either Sidebar, or focus its separator and use the arrow keys, Home and End. Ordinary edits save the corresponding width independently. Developer gestures change the matching working override. Ending or interrupting the gesture settles the edit.
+
+## Journal File and Paper Reader
+
+Select a Journal in ARRAY, ROOM or GRID to inspect the same File. A shelf can position its cursor before a Journal is selected. File stays empty in that case and when a filter removes the selected Journal. Its title and identifiers precede the cover and registry profile. Organization edits use the Library draft and autosave. Remove Journal unfollows the Journal and preserves its Papers, cover assets and registered Groups and Labels. Crop opens the original image. File, GRID and Inspection display the saved square crop or the centered square when no crop is saved.
+
+In Workspace, the Reader scrolls the title, authors, Journal or Conference, ordinary dates, independent Preprint date and abstract together. The column is centered, capped at 720 CSS pixels and leaves 24 CSS pixels of horizontal padding on each side of the Reader. In Developer Mode the Inspector can adjust the cap and padding. A missing abstract reads **Unknown**. Collection status and retry eligibility remain visible in Info.
+
+Open **Info** to read the publication date, indexed terms, identifiers, source records and Preprint evidence. The **Paper Action Bar** stays below the scrolling evidence. It provides the position in the filtered Index, Previous and Next, Paper and PDF actions, collection and download feedback, and eligible Retry and Cancel controls. Selection and progress updates keep the Reader mounted. Closing Info gives its space back to the Reader in Docked mode. Reopen it from the same rail.
 
 ## Appearance
 
@@ -52,7 +60,7 @@ ARRAY and ROOM lay out the current Group, Service or Label filter results in Lib
 
 The ordinary scene starts at 37% of the center pane and 87 CSS px from its bottom. A central pane more than twice as wide as it is tall spreads the visible shelves horizontally. The shelf range uses the available space, scale and longest physical shelf. Selection scrolls within its rail as needed. In a wide scene it keeps the current range when possible and keeps the trailing range filled at the end.
 
-Hover outlines the case under the pointer and lifts it and nearby cases. Click a visible case on any shelf to select its Journal in Details. Click the selected case again, press Enter on the Canvas, or use **Inspect** to open the Inspection. The ruler selects within a shelf. Up and Down step through its Journals and Left and Right turn shelves while the Canvas has focus. A vertical wheel or trackpad gesture steps Journals and a horizontal gesture turns shelves.
+Hover outlines the case under the pointer and lifts it and nearby cases. Click a visible case on any shelf to select its Journal in Journal File. Click the selected case again, press Enter on the Canvas, or use **Inspect** to open the Inspection. The ruler selects within a shelf. Up and Down step through its Journals and Left and Right turn shelves while the Canvas has focus. A vertical wheel or trackpad gesture steps Journals and a horizontal gesture turns shelves.
 
 Inspection starts with a 180 ms lift and a 420 ms turn by default. If its frames are still loading, the case holds its lifted pose and resumes when they arrive. Reduced motion shows the front pose when the frames are available. Retry and Return remain available during a failed load. Escape or **Return to ARRAY** brings the same Journal back to its shelf.
 
@@ -77,7 +85,7 @@ Press followed by a 220 ms Fade into the scene's front image. The case holds
 its pressed pose if the front image is delayed. Retry and Return remain
 available if it fails. With reduced motion, the settled Inspection appears
 as soon as the front is available. Return reverses the sequence. Switching
-layouts ends Inspection and retains the valid Journal selection in Details.
+layouts ends Inspection and retains the valid Journal selection in Journal File.
 
 ## Developer Inspector
 
@@ -99,13 +107,13 @@ The left and right ordinary width preferences are stored separately from develop
 
 ### Measurements and component bounds
 
-Open **Measurements** to read the Renderer viewport and the current Content area in CSS pixels. Device pixel ratio comes from `devicePixelRatio`. The visual viewport scale is `visualViewport.scale` when available. Electron host zoom is a separate value used by Browser Presentation. Content is the shared central Library container. Canvas reports its CSS size and draws at device pixel ratio. ARRAY reports composition, resolved case scale, origin, shelf and case offsets, and the visible range at rest. ROOM reports the active scene, asset mode, cover-fit scale and visible Journal and empty case counts.
+Open **Measurements** to read the Renderer viewport and the current Content area in CSS pixels. Device pixel ratio comes from `devicePixelRatio`. The visual viewport scale is `visualViewport.scale` when available. Electron host zoom is a separate value used by Browser Presentation. Reader reports the actual reading column width. The Journal File viewport and Paper Action Bar report their visible bounds in the corresponding workspace. Library Content is the shared central container. Canvas reports its CSS size and draws at device pixel ratio. ARRAY reports composition, resolved case scale, origin, shelf and case offsets, and the visible range at rest. ROOM reports the active scene, asset mode, cover-fit scale and visible Journal and empty case counts.
 
 Workbench measurements show each existing rail and Sidebar. An expanded Sidebar reports its displayed width and a folded Sidebar reports **Closed**. Pages with no Sidebar still report their Content rectangle. In **Edit Layout**, the component selector highlights visible rails, Sidebars, Content or ARRAY controls in the active host. Bounds use viewport-relative CSS pixels. Scroll overflow reports content beyond the scroll box. **Preview** clears the outline. Measuring and highlighting leave overrides, layout and pointer input intact.
 
 ### Replaying a Journal Inspection
 
-Enter a Journal from ARRAY or ROOM Browse and wait for Inspection to settle. Choose **Replay Inspection** to show the current Journal returning to its shelf and moving back into Inspection. Replay uses the active scene and the normal drawing phases. The Inspector and workspace navigation remain available during playback. The Journal and its shared Details stay selected.
+Enter a Journal from ARRAY or ROOM Browse and wait for Inspection to settle. Choose **Replay Inspection** to show the current Journal returning to its shelf and moving back into Inspection. Replay uses the active scene and the normal drawing phases. The Inspector and workspace navigation remain available during playback. The File continues to show the selected Journal.
 
 To compare adjustments, edit ARRAY **Lift end** or **Total duration**, or ROOM **Press duration** or **Fade duration**, then replay the same Journal. **Stop Replay** returns immediately to the settled Journal Inspection. Changes to layout, assets or visual parameters, hiding the Inspector, an overlay or loss of the current Journal end playback. When reduced motion is enabled the Inspector reports that continuous playback is skipped. Replay and Stop leave the working set, history and saved snapshot untouched.
 
@@ -177,7 +185,7 @@ initialization, explicit Sync, Reset/Switch, structural changes and resync.
 | Workflows | Login and Discover remain mounted in one scroll area. Quick Open and Open Login focus the corresponding section. Institution and credential controls live in Login. Discover keeps global inputs, Run, results and the selected Provider's details in view order. Fullscreen Run can minimize into its inline status. | Synthetic checks cover task handoff, editing during active Run, save and credential boundaries. |
 | Browser | Docked Tabs resize the webpage area beneath the toolbar. Overlapping Overlay Tabs, Inspector and trusted popovers suspend native display along with modal dialogs. The same Page resumes after coverage clears. | Loopback fixtures check identity, coverage, input, focus, resize and host zoom. |
 | Settings | Application, Data and Developer switch through the left rail. System and Diagnostics use the right Sidebar. | File and Reset operations retain their previews and confirmation. |
-| Library | ARRAY, ROOM and GRID use one filtered Journal catalogue and one Details panel. The Canvas follows the central container. Journal Inspection can open a Journal without Papers. | Chromium fixtures cover shared selection, ROOM lights and assets, normal Replay and reduced motion. |
+| Library | ARRAY, ROOM and GRID use one filtered Journal catalogue and one Journal File. The Canvas follows the central container. Journal Inspection can open a Journal without Papers. | Chromium fixtures cover shared selection, ROOM lights and assets, normal Replay and reduced motion. |
 | CSS/build | Window variables remain in shell rules; workspace dimensions stay local. The build bundles the retained LIST Reader controller. | Generated resources are rebuilt; the Discover animation retains its existing assets. |
 
 ## Verification boundaries
@@ -194,17 +202,17 @@ review, use a disposable profile with cover artwork. Compare FROST or GLASS
 with two lights of WHITE or BLACKOUT, switch Light/Dark, resize a Sidebar,
 and check hover, real and empty case hits, Inspection Return and Replay.
 
-For a visual check at a standard desktop size, use an isolated profile with Papers across Candidate, Downloaded and Trash and a followed Journal without Papers. Visit the three Paper states, apply each source filter and click a non-first Index row. Check that ARRAY and GRID show the same filtered Journals and Details. Inspect the zero-Paper Journal, compare Light and Dark and both scale controls, and confirm that **Return** restores the shelf.
+For a visual check at a standard desktop size, use an isolated profile with Papers across Candidate, Downloaded and Trash and a followed Journal without Papers. Visit the three Paper states, apply each source filter and click a non-first Index row. Check that ARRAY and GRID show the same filtered Journals and Journal File. Inspect the zero-Paper Journal, compare Light and Dark and both scale controls, and confirm that **Return** restores the shelf.
 
 ### UI00 manual acceptance
 
-Use an isolated app profile, a followed Journal with cover artwork and a disposable Workspace with sample Papers. Open Info in Workspace or Details in Library.
+Use an isolated app profile, a followed Journal with cover artwork and a disposable Workspace with sample Papers. Open Info in Workspace or Journal File in Library.
 
 1. With Developer Mode off, give the Sidebar an ordinary preferred width distinct from the source default so inheritance is visible. Note normal Sidebar and ARRAY geometry at a comfortable window size. Turn Developer Mode on. Open, move, collapse, hide and reopen the Inspector. Check that Content retains the same bounds as the Inspector moves, opens and closes. Toggle Sidebar mode with both sides expanded.
 2. Edit the Sidebar width with a continuous numeric input. In ARRAY, choose **Edit Layout** and drag a size or position handle through several values. Check that the target and presented geometry agree where space permits, and use Measurements and the component outline to compare actual bounds. Undo and redo each complete edit with one press. Try an arrow-key adjustment. Leave one ARRAY size on Auto, shrink the window and restore it. Preferred and Auto stay as set while Effective values follow the window.
 3. Save a known working set as a checkpoint. In Workbench, choose **Defaults** and confirm the Sidebar shows the explicit source width. Choose **Inherit** and confirm it returns to the ordinary preference. **Revert** returns the saved set. Make another edit and **Export** without saving. Change a value, then **Import** that file, inspect the preview and choose **Apply Import**. The exported working set returns and remains unsaved.
 4. Turn Developer Mode off and compare with the normal layout at the same window size as step 1. Turn it on again and verify in-session edits and Undo are still available. Reload without saving again. The saved checkpoint returns and history starts fresh.
-5. In Library, open a settled Journal Inspection and run **Replay Inspection**. Edit **Lift end** or **Total duration** and replay again. Stop midway with **Stop Replay** or Escape. Hide the Inspector during another replay. Check that the Journal and Details selection persist and normal interaction resumes. Enable reduced motion and confirm continuous replay is skipped.
+5. In Library, open a settled Journal Inspection and run **Replay Inspection**. Edit **Lift end** or **Total duration** and replay again. Stop midway with **Stop Replay** or Escape. Hide the Inspector during another replay. Check that the Journal selection and File persist and normal interaction resumes. Enable reduced motion and confirm continuous replay is skipped.
 
 The fixtures establish synthetic layout and interaction evidence. Confirm pointer feel, keyboard navigation and the apparent lift, turn and panel movement on the actual app. Record any steps left unobserved.
 
@@ -256,9 +264,9 @@ attachment import is retired.
 ## Source categories and Paper dates
 
 Library manages followed Journals. Reader shows the bibliographic source,
-ordinary date set and independent verified Preprint date. Info retains authors,
-publication date, reliable identities, source provenance and Preprint version-family
-proof. No Received/Accepted/Published columns or Enrich question buttons remain.
+authors, ordinary date set and independent verified Preprint date. Info holds the
+bibliographic publication date, reliable identities, source provenance and Preprint
+version-family proof. No Received/Accepted/Published columns or Enrich question buttons remain.
 The standalone Info Preprint query is retired, including its cancel and status
 controls. Opening, switching or closing Reader and refreshing Workspace start no
 query. DOI-free complete Papers retain reading and local field tools; saved
@@ -284,7 +292,7 @@ qualification.
 Shared maintenance and access changes refresh command availability at the same
 Paper revision. The Paper Store owns the Workspace's display records. Workspace derives membership, ordering, search and the Index. Reader
 resolves its selection by ID. Background updates patch the affected rows and
-fields while retaining selection, scroll anchors, filters, Info expansion, text
+fields while retaining selection, scroll anchors, filters, Sidebar expansion, text
 selection and editor drafts. Progress updates leave unchanged abstract nodes
 and unrelated Paper rows in place. A successful field-save acknowledgement
 can settle its editor even if a newer projection has already arrived; its older

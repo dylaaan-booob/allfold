@@ -63,6 +63,7 @@ async function taskUI(script,{inline=true,request,ready=true,reduced=false,page=
   window.workspaceNavigation={current:()=>currentPage,go:page=>{currentPage=page;return true;},register(){},refresh(){}};
   window.allfoldWorkbench={showTaskPage:async identity=>{presentations.push(identity);return true;}};
   window.allfoldLayout={create(){}};
+  window.visualDebug={values:()=>({maxWidth:680,gutter:16}),subscribe(){}};
   const allfoldUI={workspaceId:'library-fixture',workspaceEpoch:0,data:{},notice:message=>calls.push(['notice',message]),request:async(url,body)=>{calls.push([String(url),body]);return request(String(url),body);}};
   window.allfoldUI=allfoldUI;
   const paths={run:'/api/ui/run',login:'/api/login/state',history:'/api/history',settings:'/api/ui/settings'};

@@ -53,7 +53,6 @@
 .s-directory-row[data-drop=true]{outline:var(--rule-thin) solid var(--accent);outline-offset:-1px}
 .s-browser{display:flex;flex-direction:column;min-width:0;min-height:0;padding:24px 0 18px}
 .s-browser-head{flex-shrink:0;display:grid;gap:12px;padding-bottom:16px;border-bottom:var(--rule-thin) solid var(--line-faint)}
-#s-journal-actions{margin-top:16px}
 .s-journal-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(200px,100%),1fr));gap:16px;align-content:start;overflow:auto;min-height:0;padding:16px 5px 16px;scrollbar-width:thin;flex:1}
 #s-library-page{position:relative}
 .s-journal-card{background:var(--panel);border:var(--rule-thin) solid var(--line-faint);position:relative;padding:14px;min-width:0;cursor:pointer}
@@ -61,10 +60,8 @@
 .s-card-art img{position:absolute;max-width:none;height:auto;display:block}
 .s-journal-card h3{font-size:0.8125rem!important;line-height:1.5;overflow-wrap:anywhere;margin-bottom:8px!important}
 .s-card-meta{font-size:var(--text-caption);line-height:1.6;color:var(--text-muted);overflow-wrap:anywhere}
-.s-cover{height:145px;object-fit:contain;max-width:100%;justify-self:center}
 .s-cover-controls{display:flex;gap:12px;flex-wrap:wrap;min-width:0}
 .s-cover-status{font-size:var(--text-caption);line-height:1.7;color:var(--text-muted);overflow-wrap:anywhere}
-.s-context-divider{border-top:var(--rule-thin) solid var(--line-faint);padding-top:16px}
 .s-empty{padding:28px 0;font-size:0.8125rem;color:var(--text-muted);line-height:1.9;grid-column:1/-1}
 .s-system{margin:0}
 .s-system .s-diagnostic{flex-direction:column;gap:14px}
@@ -183,13 +180,21 @@
 .s-directory-order{display:flex;gap:4px;align-items:center}
 #configuration-workspace .s-directory-order .s-button{height:24px;min-height:24px;padding:0 7px;line-height:1.375rem}
 
-/* The shared Journal detail uses paired identifiers and sequential assignment fields. */
-#s-journal-detail,#s-journal-actions{grid-template-columns:minmax(0,1fr);gap:16px}
-#s-journal-detail>dl{grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
-#s-journal-detail .s-journal-cover{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;min-width:0;align-items:start}
-#s-journal-detail .s-journal-cover>.s-cover{object-position:center top}
-#s-journal-actions{margin-top:16px}
-
+/* Journal File shares the square crop used on GRID cards. */
+#s-journal-file{display:grid;gap:20px;min-width:0;overflow-wrap:anywhere}
+#s-journal-file :is(header,section){display:grid;grid-template-columns:minmax(0,1fr);gap:12px;align-items:start}
+#s-journal-file section{padding-top:14px;border-top:var(--rule-thin) solid var(--line-faint)}
+#s-journal-file section>h3{font:600 var(--text-small)/1.35 var(--font-ui);text-transform:uppercase;letter-spacing:.07em}
+#s-journal-file .s-file-context,#s-file-identifiers{font:400 var(--text-small)/1.5 var(--font-mono);color:var(--text-muted)}
+#s-journal-file .s-button{justify-self:start}
+#s-file-cover{width:min(100%,12rem);margin:0;border:var(--rule-thin) solid var(--line-faint)}
+#s-journal-file h2{font:500 1.375rem/1.45 var(--font-reading)}
+#s-journal-publication{display:grid;gap:13px;margin:0}
+#s-journal-publication div{display:grid;gap:4px;min-width:0}
+#s-journal-publication dt{font-size:var(--text-small);color:var(--text-muted)}
+#s-journal-publication dd{margin:0;font:400 var(--text-body)/1.5 var(--font-reading)}
+#s-journal-publication ul{margin:0;padding-inline-start:1rem}
+#s-journal-file .s-label-select>summary>span{white-space:normal;overflow-wrap:anywhere}
 /* Directory scope, browser actions and layout each belong to their own pane. */
 .s-journals-head{grid-template-columns:minmax(0,1fr) max-content;gap:12px 16px;align-items:center}
 #configuration-workspace .s-journals-head>h2{grid-column:1;grid-row:1;font-size:1.375rem;font-weight:500;line-height:1.75rem}

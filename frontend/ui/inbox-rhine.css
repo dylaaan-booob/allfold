@@ -2,39 +2,6 @@
    Native CSS/DOM controls; the existing Canvas owns case artwork only. */
 .masthead{position:relative;z-index:10}
 .header-utilities{grid-area:actions;display:flex;align-items:center;justify-self:end;gap:18px;min-width:0}
-:is(#list-reader-body,.list-paper-infos) button.missing-field{width:100%;text-align:left;font:inherit}
-:is(#list-reader-body,.list-paper-infos) button.missing-field:disabled{opacity:1}
-:is(#list-reader-body,.list-paper-infos) .date-precision{margin:0;padding:0;border:0;font:inherit;color:inherit;white-space:nowrap}
-#list-reader-body #paper-detail.abstract-locked{overflow:auto}
-#list-reader-body #paper-detail.abstract-locked #paper-abstract{min-height:56px}
-:is(#list-reader-body,.list-paper-infos) .paper-author{display:inline;overflow-wrap:anywhere}
-#list-reader-body #paper-abstract .missing-field::after{content:'摘要尚未获得';display:block;position:absolute;top:0;left:0;right:0;margin:0;text-align:center;font:var(--text-small)/1.25rem var(--font-ui);color:var(--text-muted)}
-
-/* LIST moves the shared full Paper title above its Abstract, without a rule. */
-#list-paper-heading{min-width:0;flex-shrink:0}
-.list-paper-infos{min-width:0;margin-top:24px}
-.list-paper-infos:empty{display:none}
-.list-paper-infos .paper-metadata{margin:0;font-size:var(--text-body)}
-.list-paper-infos .paper-metadata>div{display:block;margin:12px 0}
-.list-paper-infos .paper-metadata dd{margin:4px 0 0}
-.list-paper-infos #paper-metadata-summary{display:none}
-#list-reading-tools{display:flex;flex-direction:column;flex-shrink:0;align-items:stretch;min-height:28px;margin-bottom:12px}
-#list-reader-body .abstract-heading .paper-navigation{flex:0 1 180px;min-width:0;min-height:28px;margin:0 0 0 auto;padding:0;border:0}
-#list-reader-body .abstract-heading .paper-stepper{width:100%;justify-content:space-between;gap:6px}
-#list-reader-body .abstract-heading .paper-stepper button{height:28px;padding:0 6px;font-size:1rem}
-#list-reader-body .abstract-heading .paper-stepper strong{font-size:var(--text-small);min-width:58px}
-#list-view #list-reader{padding-top:16px}
-/* Keep the LIST reader on one content measure after the font change. */
-#list-reader-body .abstract-heading,#list-reader-body #paper-abstract{max-width:none}
-
-/* Reading roles. Keep the reader's column measure and all type sizes;
-   select content, never the Kept film or a whole page/control container. */
-#view-paper-title,
-#paper-authors,
-.abstract-heading,
-#paper-abstract,
-#load-status,
-#list-view #list-empty{font-family:var(--font-reading)}
 :is(#configuration-workspace,#workflows-page) :where(.s-journals-head>h2,.s-reset h2,
   .s-journal-card h3,.s-lookup-candidate strong,
   .s-help,.s-field-error,.s-message,.s-empty,.s-cover-status,.s-diagnostic p,
@@ -42,15 +9,12 @@
   #s-dialog-body li,
   .s-run-operation p,.s-run-record p,
   .s-run-impact li,.s-run-journals>li>strong,.s-run-journals>li>span){font-family:var(--font-reading)}
-:is(#configuration-workspace,#workflows-page) #s-journal-publication dd{font-family:var(--font-reading)}
 :is(#run-view,#run-inline) :is(#run-title,#run-stage,#run-description),
 #app-notice-summary,#app-notice-messages p{font-family:var(--font-reading)}
 /* Interface controls and technical values keep independent font roles. */
-#paper-detail :is(button,input,select,textarea),
 :is(#configuration-workspace,#workflows-page) :is(button,input,select,textarea,.s-setting-label),
 #app-notice :is(button,summary){font-family:var(--font-ui)}
-:is(code,pre,kbd),#paper-doi,#paper-date,.paper-uuid,.file-path,
-#paper-detail :is(code,pre,kbd),
+:is(code,pre,kbd),.file-path,
 :is(#configuration-workspace,#workflows-page) :is(code,pre,kbd,.s-card-meta,.s-run-metrics,.s-run-timing),
 :is(#configuration-workspace,#workflows-page) .s-run-journals>li>details>ul>li>span,
 #app-notice :is(code,pre,kbd){font-family:var(--font-mono)}
@@ -68,6 +32,3 @@
 
 body>footer{height:auto;min-height:35px;gap:8px 20px;flex-wrap:wrap;padding:4px 0}
 body>footer>span{white-space:nowrap}
-#selected-view>#list-view{grid-area:1/1/2/-1;height:auto;max-height:none}
-#list-decision-tools{position:static;inset:auto;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:center;gap:12px;height:auto;pointer-events:auto}
-#list-decision-tools>button{min-height:28px;line-height:1.625rem;padding:0 10px}

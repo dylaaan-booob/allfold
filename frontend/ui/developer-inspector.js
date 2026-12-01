@@ -104,7 +104,8 @@
   measurementHeading.textContent='Measurements';measurementPanel.append(measurementHeading);
   measurementRows({viewport:'Viewport',devicePixelRatio:'DPR',visualViewportScale:'Visual viewport scale',content:'Content'});
   measurementRows({leftRailWidth:'Left rail',rightRailWidth:'Right rail',leftSidebarWidth:'Left Sidebar',
-    rightSidebarWidth:'Right Sidebar',sidebarMode:'Sidebar mode'},'workbench');
+    rightSidebarWidth:'Right Sidebar',sidebarMode:'Sidebar mode',readerContentWidth:'Reader content width',
+    journalFileBounds:'Journal File viewport (CSS px)',paperActionBarBounds:'Paper Action Bar (CSS px)'},'workbench');
   measurementRows({stage:'Stage',canvas:'Canvas (CSS size)'},'shelves');
   measurementRows({sceneMode:'Composition',sceneScale:'Case scale',
     sceneOrigin:'Origin (CSS px)',sceneShelves:'Shelves in view',sceneSlots:'Selected shelf slots in view',
@@ -180,6 +181,7 @@
   const rounded=value=>Math.round(value*100)/100;
   const px=value=>`${rounded(value)} px`;
   const size=box=>box && `${rounded(box.width)} × ${rounded(box.height)} px`;
+  const bounds=box=>`x ${rounded(box.x)} · y ${rounded(box.y)} · w ${rounded(box.width)} · h ${rounded(box.height)}`;
   const canMeasure=()=>canUse() && measurementPanel.open && !measurementPanel.hidden && importPreview.hidden;
   function scheduleMeasurements(){
     if(measurementFrame===undefined && canMeasure())measurementFrame=requestAnimationFrame(syncMeasurements);
@@ -224,6 +226,13 @@
     };
     const content=read(elements.content),{viewportWidth,viewportHeight,devicePixelRatio,visualViewportScale}=viewport();
     const values={viewport:size({width:viewportWidth,height:viewportHeight}),devicePixelRatio,visualViewportScale,content:size(content)};
+    const reading=read(elements.content?.querySelector('#paper-reading-content'));
+    if(reading)values.readerContentWidth=px(reading.width);
+    const actionBar=read(elements.rightSidebar?.querySelector('#paper-action-bar'));
+    if(actionBar)values.paperActionBarBounds=bounds(actionBar);
+    const file=elements.rightSidebar?.querySelector('#s-journal-file');
+    const fileViewport=read(file) && read(file.closest('.sidebar-scroll'));
+    if(fileViewport)values.journalFileBounds=bounds(fileViewport);
     if(shelves){
       Object.assign(values,{stage:size(read(elements.stage)),canvas:size(read(elements.canvas))},elements.scene);
     }
@@ -274,7 +283,7 @@
     const scroll=read(scrollNode)?scrollNode:node;
     if(scroll!==node)read(scroll.firstElementChild);
     Object.assign(highlight.style,{left:`${box.x}px`,top:`${box.y}px`,width:`${box.width}px`,height:`${box.height}px`});
-    return {componentBounds:`x ${rounded(box.x)} · y ${rounded(box.y)} · w ${rounded(box.width)} · h ${rounded(box.height)}`,
+    return {componentBounds:bounds(box),
       componentOverflow:measureOverflow(scroll,box,container)};
   }
   function syncPresentation(){
@@ -298,6 +307,7 @@
     }
     launcher.setAttribute('aria-expanded',String(!panel.hidden));
     $('context').textContent=context;
+    groups.get('reader').details.hidden=view!=='workspace';
     for(const key of ['array','arrayPositions'])groups.get(key).details.hidden=!inArray();
     groups.get('shelves').details.hidden=!shelves;
     groups.get('room').details.hidden=!inRoom();
@@ -495,6 +505,7 @@
 
   visual.subscribe('appearance',()=>{syncValues('appearance');syncValues('appearanceColors');syncValues('room');});
   visual.subscribe('workbench',()=>syncValues('workbench'));
+  visual.subscribe('reader',()=>syncValues('reader'));
   visual.subscribe('array',()=>{syncValues('shelves');syncValues('array');syncValues('arrayPositions');scheduleMeasurements();});
   visual.subscribe('room',()=>{syncValues('room');scheduleMeasurements();});
   visual.subscribe('status',syncStatus);
