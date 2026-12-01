@@ -14,7 +14,8 @@ module.exports=async function verifyGridGeometry({js,click,ready,capture,setting
       const cards=[...view.querySelectorAll('[data-journal]')],covers=cards.map(c=>c.querySelector('.s-card-art').getBoundingClientRect());
       const captions=cards.map(c=>Boolean(c.querySelector('[data-journal-title]').getClientRects().length));
       const columns=sections.map(s=>getComputedStyle(s.querySelector('[data-journal]').parentElement).gridTemplateColumns.split(' ').length);
-      return {width:view.clientWidth,height:view.clientHeight,columns,side:covers[0].width,captions,
+      const tracks=cards[0].parentElement,gap=parseFloat(getComputedStyle(tracks).columnGap);
+      return {width:view.clientWidth,height:view.clientHeight,trackWidth:tracks.clientWidth,gap,columns,side:covers[0].width,captions,
         uniform:covers.every(c=>Math.abs(c.width-covers[0].width)<1 && Math.abs(c.height-c.width)<1),
         headings:sections.map(s=>[s.querySelector('.s-grid-name').textContent,Number(s.querySelector('.s-grid-count').textContent)]),
         groups:sections.map(s=>[...s.querySelectorAll('[data-journal]')].map(c=>c.dataset.journal)),
@@ -47,18 +48,22 @@ module.exports=async function verifyGridGeometry({js,click,ready,capture,setting
   const first=expected[0][0].issn,last=expected.at(-1).at(-1).issn;
   await click(card(first));
   await js(`window.gridFixtureCard=document.querySelector('${card(first)}')`);
-  const sides=[];
+  let previousSide=Infinity;
   for(const value of [12,24,48,80]){
     await setDensity(value);
     const layout=await geometry();
-    sides.push(layout.side);
+    assert.ok(layout.side<=previousSide,'Increasing the target density must not enlarge the covers');
+    if(layout.side===previousSide){
+      const columns=layout.columns[0],nextSide=(layout.trackWidth-columns*layout.gap)/(columns+1);
+      assert.ok(nextSide<56,`Tied densities still have room for another column (${nextSide}px covers)`);
+    }
+    previousSide=layout.side;
     assert.ok(layout.uniform && new Set(layout.columns).size===1,'All sections use the same square cover size and track count');
     assert.ok(layout.side>=55.9 && new Set(layout.captions).size===1);
     if(value!==48)assert.equal(layout.captions[0],value!==80);
     assert.ok(await js(`document.querySelector('${card(first)}')===gridFixtureCard && ${selected}==='${first}'`),
       'Density change replaced the selected Journal');
   }
-  assert.ok(sides.every((side,i)=>!i || side<sides[i-1]),'Increasing density should reduce cover size in this desktop viewport');
   await setDensity(24);
   await capture('ui06-grid-standard');
   const columns=standard.columns[0];
