@@ -105,5 +105,13 @@ module.exports=async function verifyIntroFrames(win) {
     assert.equal(await sample(21.92,"find('.stage').dataset.bootFrame"),'673');
     assert.equal(await sample(21.92,"css('.welcome','opacity')"),'0');
     await capture('07-finish-custom');
+    win.setContentSize(480,700);
+    await js('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
+    assert.deepEqual(await sample(15,`[
+      css('.access-text','font-size'),css('.auth-status','font-size'),css('.permission','font-size'),
+      css('.permission .letter','margin-inline-end'),css('.powered','left'),
+      box('.permission .phrase').left>=0 && box('.permission .phrase').right<=innerWidth
+    ]`),['36px','36px','52px','1px','59px',true],'portrait keeps the complete outlined scan label on screen');
+    await capture('08-portrait-scan');
   } finally {await js('introFrames.dispose()');}
 };

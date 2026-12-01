@@ -1,16 +1,29 @@
 'use strict';
 const {contextBridge, ipcRenderer} = require('electron');
-// The sandbox bridge accepts only these numeric enum indexes, dimensions, positions and motion flag.
-const uiFields=new Set(['ui_category','ui_error_type','ui_script','ui_line','ui_column','ui_view','ui_layout',
-  'ui_palette','ui_mode','ui_reduced_motion','ui_viewport_width','ui_viewport_height']);
+// A sandboxed preload cannot require local JSON. The contract test checks these IPC bounds against the schema.
+const uiBounds=Object.freeze({
+  ui_category:[0,2],ui_error_type:[0,8],ui_script:[0,42],
+  ui_line:[1,1000000],ui_column:[1,1000000],ui_view:[0,6],ui_layout:[0,3],
+  ui_palette:[0,8],ui_mode:[0,1],ui_viewport_width:[0,32768],ui_viewport_height:[0,32768],
+});
+const listLayout=0,workspaceView=0,libraryView=2;
 function reportUIException(report) {
   if(!report || typeof report!=='object' || Array.isArray(report))return;
   const safe={};
   for(const [key,value] of Object.entries(report)) {
-    if(!uiFields.has(key))return;
-    if(key==='ui_reduced_motion'?typeof value!=='boolean':!(Number.isSafeInteger(value) && value>=0 && value<=1000000))return;
+    if(key==='ui_reduced_motion') {
+      if(typeof value!=='boolean')return;
+    } else {
+      if(!Object.hasOwn(uiBounds,key))return;
+      const [minimum,maximum]=uiBounds[key];
+      if(!Number.isSafeInteger(value) || value<minimum || value>maximum)return;
+    }
     safe[key]=value;
   }
+  if(safe.ui_category===undefined || safe.ui_error_type===undefined)return;
+  if(safe.ui_line!==undefined && safe.ui_script===undefined)return;
+  if(safe.ui_column!==undefined && safe.ui_line===undefined)return;
+  if(safe.ui_layout!==undefined && safe.ui_view!==(safe.ui_layout===listLayout?workspaceView:libraryView))return;
   ipcRenderer.send('ui:exception',safe);
 }
 const subscribe=(channel,callback)=>{

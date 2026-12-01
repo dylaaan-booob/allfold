@@ -49,16 +49,17 @@ function setup(){
 app.whenReady().then(async()=>{
   let win;
   try{
-    const bootstrap=['app-startup.js','appearance.js','ui-preferences.js','workspace-layout-model.js','visual-debug-state.js'];
+    const bootstrap=['ui-preferences.js','appearance.js','workspace-layout-model.js','visual-debug-state.js','ui-transitions.js'];
     for(const name of bootstrap)
       fs.copyFileSync(path.join(built,name),path.join(temp,name));
     fs.writeFileSync(path.join(temp,'startup-intro-app.js'),scene);
-    fs.writeFileSync(path.join(temp,'setup.js'),"import './appearance.js';\n("+setup.toString()+')();');
+    fs.writeFileSync(path.join(temp,'setup.js'),'('+setup.toString()+')();');
     fs.writeFileSync(path.join(temp,'index.html'),`<!doctype html><meta charset=utf-8>
       <button id="queue">Workspace</button><p id="status">Loading</p>
       <script>
         localStorage.clear();
         const mode=new URLSearchParams(location.search).get('case');
+        if(mode!=='reload')sessionStorage.clear();
         if(mode==='skip')localStorage.setItem('allfold.ui.skip-startup-intro','true');
         if(mode==='reduce')localStorage.setItem('allfold.ui.appearance',JSON.stringify({motion:'reduce'}));
         if(mode==='inspector'){
@@ -66,7 +67,8 @@ app.whenReady().then(async()=>{
           localStorage.setItem('allfold.developer-snapshot',JSON.stringify({version:2,overrides:{'appearance.motion':'reduce'}}));
         }
       </script>
-      <script type=module src="setup.js"></script><script type=module src="app-startup.js"></script>`);
+      ${bootstrap.slice(0,-1).map(file=>`<script defer src="${file}"></script>`).join('')}
+      <script defer src="setup.js"></script><script defer src="ui-transitions.js"></script>`);
     win=new BrowserWindow({show:false,webPreferences:{sandbox:true,contextIsolation:true,backgroundThrottling:false,partition:'startup-test'}});
     const contents=win.webContents,js=code=>contents.executeJavaScript(code);
     contents.debugger.attach('1.3');
@@ -85,7 +87,7 @@ app.whenReady().then(async()=>{
     async function start(mode){
       requests.length=0;
       await win.loadFile(path.join(temp,'index.html'),{query:{case:mode}});
-      if(!['skip','reduce','inspector'].includes(mode)){
+      if(!['skip','reduce','inspector','reload'].includes(mode)){
         await ready('sceneRequested && !!document.querySelector("dialog:modal")');
         // Retain the fixture nodes to inspect their actual Chromium listeners after removal.
         await js("window.introNodes=[...document.querySelectorAll('dialog,dialog *')]; true");
@@ -109,6 +111,10 @@ app.whenReady().then(async()=>{
       assert.deepEqual(await js('[sceneRequested,scenes,rafCount]'),[false,0,0]);
       assert.deepEqual(new Set(requests),new Set(['index.html','setup.js',...bootstrap]),mode+' loaded an unexpected dedicated asset');
       await released({saved:mode==='skip'});
+      // The preference and motion overrides are clear on the second document in this window.
+      await start('reload');
+      assert.ok(!requests.includes('startup-intro-app.js'),'a pre-skipped startup was replayed');
+      await released();
     }
     await start('play');
     await js('releaseModule.resolve()');await ready('frameTimes.length===1');
@@ -117,6 +123,9 @@ app.whenReady().then(async()=>{
     assert.equal(await js("!!document.querySelector('dialog:modal')"),true);
     await js('step(20160);step(40000)');
     assert.deepEqual(await js('[frameTimes.at(-1),frameTimes.length,scenes]'),[21.92,5,1]);
+    await released();
+    await start('reload');
+    assert.ok(!requests.includes('startup-intro-app.js'),'a finished startup was replayed');
     await released();
     for(const mode of ['late-success','late-error']){
       await start(mode);

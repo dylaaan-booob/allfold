@@ -51,7 +51,17 @@
 .scan circle { stroke: none; fill: currentColor; }
 .scan .inner-cap { fill: var(--line-dim); }
 .scan .orbit-dot { fill: var(--accent); }
-.permission { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; white-space: nowrap; }
+.permission {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  white-space: nowrap; font-size: var(--scan-font);
+}
+@container (aspect-ratio < 1) {
+  .access-text, .auth-status { font-size: 36px; }
+  .permission { font-size: 52px; letter-spacing: 1px; --tracking: 1px; }
+}
+@media (width < 1100px), (pointer: coarse) {
+  .powered { left: 59px; right: auto; bottom: 50px; }
+}
 .welcome {
   position: absolute; left: 720px; top: 403px; width: 480px; height: 340px;
   transform-origin: 50% 44%; text-align: center; font: 700 55px/1.05 var(--font-display);

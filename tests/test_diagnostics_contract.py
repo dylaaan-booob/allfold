@@ -238,7 +238,7 @@ const page=renderer({workspaceNavigation:{current:()=>'library'},
   allfoldAppearance:{current:{palette:'custom',resolvedMode:'dark',reducedMotion:true}}});
 withLogContext({workflow_id:'login_workflow',task_id:'login_task',request_id:'native_request'},()=>{
   const error=new TypeError('PRIVATE_SENTINEL title, token and configuration path');
-  error.stack='PRIVATE_SENTINEL\n    at fail ('+origin+'/static/ui/app-startup.js:19:8)';
+  error.stack='PRIVATE_SENTINEL\n    at fail ('+origin+'/static/ui/ui-transitions.js:19:8)';
   page.emit('error',new ErrorEvent({error}));
   page.emit('unhandledrejection',{reason:{message:'PRIVATE_SENTINEL',url:'https://private.test'}});
   page.window.allfoldUIDiagnostics.introFailure(error);
@@ -257,7 +257,7 @@ withLogContext({workflow_id:'login_workflow',task_id:'login_task',request_id:'na
         runtime = next(e for e in faults if e['ui_category'] == 'runtime')
         assert runtime == dict(schema_version=1, time=runtime['time'], level='error', source='electron',
             event='ui_exception', code='ui_exception', runtime_id='ui_fixture', scope_id=store.scope_id,
-            ui_category='runtime', ui_error_type='TypeError', ui_script='app-startup.js', ui_line=19, ui_column=8,
+            ui_category='runtime', ui_error_type='TypeError', ui_script='ui-transitions.js', ui_line=19, ui_column=8,
             ui_view='library', ui_layout='room', ui_palette='custom', ui_mode='dark', ui_reduced_motion=True,
             ui_viewport_width=1280, ui_viewport_height=720)
         assert all(not {'workflow_id', 'task_id', 'request_id'} & e.keys() for e in faults)
@@ -273,3 +273,29 @@ withLogContext({workflow_id:'login_workflow',task_id:'login_task',request_id:'na
         assert b'ui_exception' not in task.read('events.jsonl')
         assert json.loads(task.read('summary.json'))['key_errors'] == []
     assert [r['task_id'] for r in store.history()['records']] == ['login_task']
+
+
+def test_crowded_recent_summary_retains_an_included_ui_fault(tmp_path):
+    store = DiagnosticStore(tmp_path / 'fixture.yaml', root=tmp_path / 'logs')
+    store.begin('login', 'login_task')
+    script = r"""
+const {createLogger}=require('./electron/src/shared/logging.cjs');
+const logger=createLogger({root:process.argv[1],scopeId:process.argv[2],runtimeId:'summary_fixture',stderr(){}});
+for(let status=400;status<500;status++)logger.log('error','task_finished',{
+  task_id:'login_task',request_id:'request_'+status,action:'prepare_service',code:'http_error',status,
+});
+logger.logUIException({ui_category:'runtime',ui_error_type:'TypeError'});
+"""
+    subprocess.run(['node', '-e', script, str(tmp_path / 'logs'), store.scope_id],
+                   cwd=Path(__file__).resolve().parents[1], check=True)
+    store.finish('login_task', 'opened')
+    with zipfile.ZipFile(io.BytesIO(store.export())) as recent:
+        events = [json.loads(line) for line in recent.read('events.jsonl').splitlines()]
+        assert sum(e['level'] == 'error' for e in events) == 101
+        errors = json.loads(recent.read('summary.json'))['key_errors']
+        assert len(errors) == 100
+        assert [e['status'] for e in errors[:-1]] == list(range(400, 499))
+        assert errors[-1] == {'code': 'ui_exception'}
+    with zipfile.ZipFile(io.BytesIO(store.export('login_task'))) as task:
+        errors = json.loads(task.read('summary.json'))['key_errors']
+        assert [e['status'] for e in errors] == list(range(400, 500))

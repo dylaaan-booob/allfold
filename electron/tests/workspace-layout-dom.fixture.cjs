@@ -6,7 +6,8 @@ const {attachBusinessSocket}=require('./business-socket.fixture.cjs');
 const gridOnly=process.argv.includes('--grid');
 const roomOnly=process.argv.includes('--room');
 const introFrames=process.argv.includes('--intro-frames');
-const normalMotion=roomOnly || introFrames || process.argv.includes('--inspection-replay'),styleOnly=process.argv.includes('--style');
+const introFailure=process.argv.includes('--intro-failure');
+const normalMotion=roomOnly || introFrames || introFailure || process.argv.includes('--inspection-replay'),styleOnly=process.argv.includes('--style');
 const temp=fs.mkdtempSync(path.join(os.tmpdir(),'allfold-layout-dom-'));
 app.setPath('userData',temp);
 if(!normalMotion)app.commandLine.appendSwitch('force-prefers-reduced-motion','reduce');
@@ -346,6 +347,11 @@ const server=http.createServer((req,res)=>{
     res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(data));return;
   }
   const relative=route==='/'?'index.html':decodeURIComponent(route.replace(/^\/static\/ui\//,''));
+  if(introFailure && relative==='startup-intro-app.js'){
+    res.writeHead(200,{'Content-Type':'text/javascript'});
+    res.end("window.fixtureIntroLoadFailed=true;throw new Error('Synthetic scene module failure');");
+    return;
+  }
   if(/^assets\/(cases|rail|room)\//.test(relative)){
     (relative.startsWith('assets/room/')?roomRequests:artworkRequests).push(relative);
     if(relative===holdArtwork?.path){
@@ -1789,6 +1795,22 @@ app.whenReady().then(async()=>{
     win=new BrowserWindow({width:1200,height:800,show:false,webPreferences:{sandbox:true,contextIsolation:true,backgroundThrottling:false,partition:'layout-test',preload:path.join(__dirname,'workspace-layout-preload.fixture.cjs')}});
     win.webContents.on('console-message',event=>{if(event.level==='error'){rendererErrors.push(event.message);console.error('RENDERER',event.message,event.lineNumber,event.sourceId);}});
     const url=`http://127.0.0.1:${server.address().port}/`;
+    if(introFailure){
+      initialWorkspaceFailures=0;firstCAS=false;
+      const held=new Promise(resolve=>{holdWorkspaceResponse=resolve;});
+      await win.loadURL('about:blank');
+      await withChromiumInput(async cdp=>{
+        await cdp.sendCommand('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'no-preference'}]});
+        await win.loadURL(url);
+        await ready("window.fixtureIntroLoadFailed && !document.querySelector('#startup-intro')");
+        assert.equal(await js("document.getElementById('load-status').checkVisibility()"),true);
+        (await held)();
+        await ready("window.uiWorkspace.ready() && !document.getElementById('list-candidates').disabled");
+        await navigate('settings');
+      });
+      assert.deepEqual(rendererErrors,[]);
+      console.log('INTRO FAILURE RECOVERY PASS');return;
+    }
     if(introFrames){
       initialWorkspaceFailures=0;firstCAS=false;
       await win.loadURL(url);await ready('window.uiWorkspace?.ready()');

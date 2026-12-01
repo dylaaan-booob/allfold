@@ -890,7 +890,6 @@
         "run-visual.js",
         "settings.js",
         "settings-autosave.js",
-        "app-startup.js",
         "startup-intro-app.js",
         "style-page.js",
         "ui-diagnostics.js",

@@ -5,6 +5,7 @@ from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 import hashlib
 import io
+from itertools import islice
 import json
 import os
 from pathlib import Path
@@ -668,9 +669,16 @@ class DiagnosticStore:
                 limits=dict(event_bytes=self.max_export_bytes, history_records=self.max_history,
                     file_bytes=self.max_file_bytes, producer_files=self.max_files),
                 environment={'platform': sys.platform, 'python': f'{sys.version_info.major}.{sys.version_info.minor}'})
+            errors = (e for e in reversed(included_events) if e['level'] == 'error')
+            summary_errors = list(islice(errors, 100))
+            if task_id is None and not any(e['event'] == 'ui_exception' for e in summary_errors):
+                # Reserve the last slot for an included UI fault if the first 100 errors hid it.
+                ui_fault = next((e for e in errors if e['event'] == 'ui_exception'), None)
+                if ui_fault is not None:
+                    summary_errors[-1] = ui_fault
             summary = dict(records=records, known_outcomes=[r['outcome'] for r in records],
                 key_errors=[{k: e[k] for k in ('task_id', 'stage', 'code', 'status') if k in e}
-                            for e in reversed(included_events) if e.get('level') == 'error'][:100],
+                            for e in summary_errors],
                 uncertain=any(r['outcome'] in {'running', 'uncertain', 'interrupted'} for r in records))
             output = io.BytesIO()
             with zipfile.ZipFile(output, 'w', zipfile.ZIP_DEFLATED) as archive:

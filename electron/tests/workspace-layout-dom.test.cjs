@@ -37,3 +37,7 @@ test('startup Intro renders its continuous 2D sequence with effective Appearance
   const {stdout}=await run(t,require('electron'),[path.join(__dirname,'workspace-layout-dom.fixture.cjs'),'--intro-frames']);
   assert.match(stdout,/INTRO FRAMES PASS/);
 });
+test('a failed Intro module leaves the Workspace loading status and navigation usable',async t=>{
+  const {stdout}=await run(t,require('electron'),[path.join(__dirname,'workspace-layout-dom.fixture.cjs'),'--intro-failure']);
+  assert.match(stdout,/INTRO FAILURE RECOVERY PASS/);
+});

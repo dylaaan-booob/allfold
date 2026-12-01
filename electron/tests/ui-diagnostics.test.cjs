@@ -71,8 +71,38 @@ test('untrusted sender, unexpected data and absent local position do not manufac
     transport(sender,forged);
     page.window.allfoldDesktop.reportUIException(forged);
   }
+  assert.equal(page.packets.length,1,'forged reports must not cross preload IPC');
   assert.equal(output.length,1);assert.doesNotMatch(JSON.stringify(page.packets),/private|path\.js|workflow_id|scope_id/);
   dispose();transport(sender,{...wire,ui_error_type:2});assert.equal(output.length,1);
+});
+
+test('sandbox preload enforces the shared wire bounds, including required and linked fields',()=>{
+  const {ui_exception_fields:fields}=require('../../src/allfold/diagnostic_schema.json');
+  const {renderer}=start(),page=renderer(),base={ui_category:0,ui_error_type:0};
+  const submit=(report,accepted)=>{
+    const count=page.packets.length;
+    page.window.allfoldDesktop.reportUIException(report);
+    assert.equal(page.packets.length,count+Number(accepted),JSON.stringify(report));
+  };
+  for(const report of [{},{ui_category:0},{ui_error_type:0},{...base,ui_line:1},
+    {...base,ui_column:1,ui_script:0},{...base,ui_layout:0}])submit(report,false);
+  for(const [key,rule] of Object.entries(fields)){
+    const bounds=rule.enum?[0,rule.enum.length-1]:[rule.minimum,rule.maximum];
+    const valid=rule.type==='boolean'?[true,false]:bounds;
+    const invalid=rule.type==='boolean'?[0,'false']:[bounds[0]-1,bounds[1]+1,0.5];
+    for(const [values,accepted] of [[valid,true],[invalid,false]])for(const value of values){
+      const report={...base,[key]:value};
+      if(key==='ui_line' || key==='ui_column')report.ui_script=0;
+      if(key==='ui_column')report.ui_line=1;
+      if(key==='ui_layout')report.ui_view=fields.ui_view.enum.indexOf(fields.ui_layout.enum[value]==='list'?'workspace':'library');
+      submit(report,accepted);
+    }
+  }
+  for(const [view,viewName] of fields.ui_view.enum.entries()){
+    for(const [layout,layoutName] of fields.ui_layout.enum.entries()){
+      submit({...base,ui_view:view,ui_layout:layout},viewName===(layoutName==='list'?'workspace':'library'));
+    }
+  }
 });
 
 test('a reloaded renderer cannot replenish the startup budget or repeat an earlier fingerprint',()=>{

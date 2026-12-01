@@ -55,8 +55,8 @@ function bindScan(scan) {
     circle(outerCap,960+Math.cos(end)*s.radius,540+Math.sin(end)*s.radius,s.blackCap);
     circle(innerCap,960+Math.cos(s.whiteStart)*s.whiteRadius,540+Math.sin(s.whiteStart)*s.whiteRadius,s.whiteCap);
     opacity(label,state.permissionOpacity);
-    label.style.setProperty('--tracking',state.scanTracking+'px');
-    label.style.fontSize=state.scanFont+'px';
+    scan.style.setProperty('--tracking',state.scanTracking+'px');
+    scan.style.setProperty('--scan-font',state.scanFont+'px');
   };
 }
 
