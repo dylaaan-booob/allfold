@@ -307,3 +307,149 @@ def test_supported_old_version_still_requires_exact_schema_before_migration(tmp_
     with pytest.raises(PaperDatabaseCorrupt):
         PaperRepository.open(tmp_path)
     assert path.read_bytes() == original
+
+
+@pytest.mark.parametrize('version', [3, 4, 5])
+def test_full_snapshot_scans_each_relation_once_and_matches_point_reads(tmp_path, version):
+    from contextlib import closing
+    from allfold.persistence.paper_models import OutputOwnership
+    from library_helpers import seed_body
+
+    path = tmp_path / DATABASE_NAME
+    with PaperRepository.create(tmp_path) as repository:
+        assert repository.snapshot() == (0, ())
+        first = repository.admit_collection(repository.workspace_id, lifecycle_id=uuid4(),
+            branches=('document', 'api'), direct_ids=ExternalIds(pmid='111', doi='10.5555/z'),
+            metadata=PaperMetadata(title='保留', journal_issns=('0006-341X',), ordinary_dates=('2026-05',)))
+        for name in ('document', 'api'):
+            repository.commit_collection_branch(first.token, name, sequence=1, outcome='completed')
+        repository.finish_collection(first.token)
+        body = seed_body(repository, first.paper.token, 'Documents/copy.pdf', size_bytes=23)
+        second = seed_paper(repository, direct_ids=ExternalIds(pmid='222'), metadata=PaperMetadata(title='Clear'))
+        repository.clear_metadata(repository.exclude(second.token).token)
+        pending = seed_paper(repository, direct_ids=ExternalIds(doi='10.5555/pending'), metadata=PaperMetadata(title='Pending'))
+        attempt = repository.begin_download(pending.token, lifecycle_id=uuid4())
+        ownership = OutputOwnership(temporary='Documents/.pending.pdf', target='Documents/pending.pdf',
+            workspace=(1, 2), documents=(1, 3), staging=(1, 4), disposal=(1, 5), file=(1, 6))
+        repository.record_download_output(attempt, ownership)
+        revision = repository.revision
+    with closing(sqlite3.connect(path)) as connection, connection:
+        connection.execute('UPDATE paper_core SET rowid = 4 WHERE paper_id = ?', (str(body.id),))
+        if version < 5:
+            connection.execute('DROP TABLE paper_body_source')
+        else:
+            connection.execute("INSERT INTO paper_body_source VALUES (?, 'P3', 1)", (str(body.id),))
+        if version == 3:
+            connection.execute('DROP TABLE paper_download')
+        connection.execute(f'PRAGMA user_version = {version}')
+    before = path.read_bytes()
+    with PaperRepository.open(tmp_path, read_only=True) as reader:
+        rich, cleared, active = reader.get(body.id), reader.get(second.id), reader.get(pending.id)
+        if version >= 4:
+            assert active.download.token == attempt and active.download.output == ownership
+        else:
+            assert active.download is None
+        assert rich.body.pdf_source == ('P3' if version == 5 else None)
+        assert rich.body.fallback_used == (True if version == 5 else None)
+        assert (rich.download is not None) == (version >= 4)
+        assert [identity.namespace for identity in rich.identities] == ['doi', 'pmid']
+        assert [branch.name for branch in rich.collection.branches] == ['api', 'document']
+        assert cleared.metadata is None and cleared.excluded
+        assert reader.snapshot_many((rich.id, uuid4(), cleared.id)) == (revision, (rich, cleared))
+        statements = []
+        reader._database.connection.set_trace_callback(statements.append)
+        assert reader.snapshot() == (revision, (cleared, active, rich))
+        selects = [sql.lower().split(' from ')[1].split()[0] for sql in statements if sql.startswith('SELECT')]
+        tables = {'library_state', 'paper_core', 'paper_metadata', 'paper_body', 'paper_projection',
+                  'paper_identities', 'paper_collection', 'paper_collection_branch'}
+        if version >= 4:
+            tables.add('paper_download')
+        if version >= 5:
+            tables.add('paper_body_source')
+        assert set(selects) == tables and len(selects) == len(tables)
+    assert path.read_bytes() == before
+
+
+def test_malformed_current_metadata_columns_fail_at_the_storage_boundary(tmp_path):
+    with PaperRepository.create(tmp_path) as repository:
+        paper = seed_paper(repository, direct_ids=ExternalIds(pmid='47'), metadata=PaperMetadata(title='Saved'))
+    path = tmp_path / DATABASE_NAME
+    with sqlite3.connect(path) as connection:
+        connection.execute('ALTER TABLE paper_metadata RENAME COLUMN payload TO missing_payload')
+    before = path.read_bytes()
+    with PaperRepository.open(tmp_path, read_only=True) as reader:
+        with pytest.raises(PaperStorageError, match='no such column'):
+            reader.get(paper.id)
+        with pytest.raises(PaperStorageError, match='no such column'):
+            reader.snapshot()
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize('version, damage, message', [
+    (3, 'DELETE FROM paper_projection', 'Paper projection is missing'),
+    (3, 'UPDATE paper_collection SET metadata_generation = 12', 'Invalid saved Paper'),
+    (4, "UPDATE paper_metadata SET payload = '{}'", 'Invalid saved Paper'),
+    (4, "UPDATE paper_download SET lifecycle_id = 'invalid'", 'Invalid saved Paper'),
+    (5, "UPDATE paper_download SET output = '{}'", 'Invalid saved Paper'),
+    (5, "UPDATE paper_body SET relative_path = '../outside.pdf'", 'Invalid saved Paper'),
+])
+def test_malformed_records_fail_identically_in_full_point_and_bounded_reads(tmp_path, version, damage, message):
+    from library_helpers import seed_body
+    with PaperRepository.create(tmp_path) as repository:
+        paper = seed_paper(repository, direct_ids=ExternalIds(doi='10.5555/fixture'), metadata=PaperMetadata(title='Saved'))
+        seed_body(repository, paper.token, 'Documents/body.pdf')
+    path = tmp_path / DATABASE_NAME
+    with sqlite3.connect(path) as connection:
+        if version < 5:
+            connection.execute('DROP TABLE paper_body_source')
+        if version == 3:
+            connection.execute('DROP TABLE paper_download')
+        connection.execute(f'PRAGMA user_version = {version}')
+        connection.execute(damage)
+    before = path.read_bytes()
+    with PaperRepository.open(tmp_path, read_only=True) as reader:
+        for read in (reader.snapshot, lambda: reader.get(paper.id), lambda: reader.snapshot_many((paper.id,))):
+            with pytest.raises(PaperDatabaseCorrupt, match=message):
+                read()
+    assert path.read_bytes() == before
+
+
+def test_full_snapshot_uses_canonical_uuid_lookup_for_malformed_stored_ids(tmp_path):
+    from allfold.persistence.paper_repository import PaperNotFoundError
+    with PaperRepository.create(tmp_path) as repository:
+        paper = seed_paper(repository, direct_ids=ExternalIds(pmid='47'), metadata=PaperMetadata(title='Saved'))
+        revision = repository.revision
+    path = tmp_path / DATABASE_NAME
+    # A second stored spelling of a UUID enumerates the same canonical record.
+    with sqlite3.connect(path) as connection:
+        connection.execute('INSERT INTO paper_core (paper_id) VALUES (?)', (paper.id.hex,))
+    with PaperRepository.open(tmp_path, read_only=True) as reader:
+        assert reader.snapshot() == (revision, (paper, paper))
+    with sqlite3.connect(path) as connection:
+        connection.execute('UPDATE paper_core SET paper_id = ? WHERE paper_id = ?', (uuid4().hex, paper.id.hex))
+    with PaperRepository.open(tmp_path, read_only=True) as reader:
+        with pytest.raises(PaperNotFoundError):
+            reader.snapshot()
+    with sqlite3.connect(path) as connection:
+        connection.execute("UPDATE paper_core SET paper_id = 'bad UUID' WHERE rowid = 2")
+    with PaperRepository.open(tmp_path, read_only=True) as reader:
+        with pytest.raises(ValueError, match='UUID'):
+            reader.snapshot()
+
+
+def test_full_snapshot_refuses_file_replaced_during_table_scans(tmp_path):
+    from shutil import copyfile
+    with PaperRepository.create(tmp_path) as repository:
+        seed_paper(repository, direct_ids=ExternalIds(pmid='47'), metadata=PaperMetadata(title='Original'))
+    path = tmp_path / DATABASE_NAME
+    retired = tmp_path / 'original.sqlite'
+    original = path.read_bytes()
+    with PaperRepository.open(tmp_path, read_only=True) as reader:
+        def replace_file(sql):
+            if 'FROM paper_metadata' in sql and not retired.exists():
+                path.rename(retired)
+                copyfile(retired, path)
+        reader._database.connection.set_trace_callback(replace_file)
+        with pytest.raises(UnsafePaperDatabase, match='replaced during operation'):
+            reader.snapshot()
+    assert path.read_bytes() == retired.read_bytes() == original
