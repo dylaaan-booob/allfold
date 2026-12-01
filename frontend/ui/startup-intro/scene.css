@@ -1,0 +1,72 @@
+/* Mounted in the Intro's shadow root. The 1920 × 1080 film coordinates
+   and viewport fit follow the pinned Blog Theme opening layout. */
+:host {
+  display: block; position: absolute; inset: 0; container-type: size;
+  overflow: hidden; pointer-events: none; user-select: none;
+  background: var(--bg); color: var(--fg); font: 16px/1.25 MiSans, system-ui, sans-serif;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+.stage {
+  --scale: min(calc(100cqh / 1080px), calc(100cqw / 1280px));
+  width: calc(100cqw / var(--scale)); height: calc(100cqh / var(--scale));
+  transform: scale(var(--scale)); transform-origin: 0 0;
+  position: relative; overflow: hidden; background: var(--bg);
+}
+.boot-background, .boot-white { position: absolute; inset: 0; }
+.boot-background { background: radial-gradient(ellipse at 51% 48%, var(--panel), var(--bg) 76%); }
+.boot-background svg { width: 100%; height: 100%; opacity: .15; filter: blur(3px); }
+.boot-white { background: var(--bg); }
+.boot {
+  position: absolute; width: 1920px; height: 1080px;
+  left: calc(50% - 960px); top: calc(50% - 540px);
+}
+.brand { position: absolute; left: 59px; top: 114px; width: 270px; line-height: 1; white-space: nowrap; }
+.brand h1 { margin: 0; height: 48px; font: 700 50.75px/48px var(--font-display); letter-spacing: 1px; }
+.brand > div { font-size: 19px; line-height: 23px; font-weight: 600; letter-spacing: .65px; color: var(--fg-soft); }
+.brand p { display: flex; justify-content: space-between; margin: 0; font-size: 35px; line-height: 40px; }
+.brand p b { font-weight: 750; letter-spacing: 3px; }
+.brand-analysis { position: relative; display: block; width: 189px; height: 40px; }
+.brand-analysis > span { position: absolute; top: 0; }
+.powered {
+  position: absolute; right: 59px; bottom: 108px;
+  display: flex; align-items: center; gap: 5px; font-size: 19px; line-height: 24px; color: var(--fg-soft);
+}
+.powered b { font-weight: 750; color: var(--fg); }
+.powered i { height: 6px; width: 25px; margin-left: 11px; background: var(--fg); }
+.access-text { position: absolute; left: 800px; top: 532px; width: 420px; font-size: 18px; }
+.boot-logo { position: absolute; width: 296px; height: 177px; left: 518px; top: 462px; }
+.boot-logo svg, .welcome-logo svg, .scan > svg { width: 100%; height: 100%; }
+.boot-logo text, .welcome-logo text { fill: currentColor; }
+.auth-status {
+  position: absolute; left: 931px; top: 527px; font-size: 21.35px;
+  display: flex; align-items: center; gap: 10px; white-space: nowrap;
+}
+.auth-status > span:first-child { font-size: 14px; }
+.auth-message { --tracking: -.00909em; }
+.scan {
+  position: absolute; inset: 0;
+  transform: scale(min(1, calc(100cqw / var(--scale) / 1920px)));
+}
+.scan circle { stroke: none; fill: currentColor; }
+.scan .inner-cap { fill: var(--line-dim); }
+.scan .orbit-dot { fill: var(--accent); }
+.permission { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; white-space: nowrap; }
+.welcome {
+  position: absolute; left: 720px; top: 403px; width: 480px; height: 340px;
+  transform-origin: 50% 44%; text-align: center; font: 700 55px/1.05 var(--font-display);
+}
+.welcome-panel { position: absolute; top: -59px; left: 5px; width: 470px; height: 392px; background: var(--fg); }
+.welcome-heading { position: relative; line-height: 65px; white-space: nowrap; }
+.welcome-company { position: absolute; top: 67px; left: 35px; width: 410px; height: 60px; }
+.welcome-company strong {
+  position: absolute; inset: 0; padding: 5px 8px; font-size: 48px; line-height: 50px; letter-spacing: -.5px;
+}
+.welcome-highlight { background: var(--fg); color: var(--bg); }
+.welcome-database { position: absolute; top: 134px; width: 100%; white-space: nowrap; font-size: 36px; line-height: 43px; }
+.welcome-logo { position: absolute; top: 187px; left: 138.5px; width: 203px; height: 121px; }
+.cinema-caption { position: absolute; bottom: 30px; width: 100%; text-align: center; font-size: 24px; color: var(--text-muted); }
+.phrase { display: inline-flex; height: 1em; vertical-align: -.16em; line-height: 1; letter-spacing: 0; white-space: nowrap; }
+.letter { display: block; flex: none; height: 1em; margin-inline-end: var(--tracking, 0px); }
+.letter:last-child { margin-inline-end: 0; }
+.letter svg { display: block; width: 100%; height: 100%; overflow: visible; fill: currentColor; }

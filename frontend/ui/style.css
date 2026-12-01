@@ -28,3 +28,31 @@ html.developer-mode.paper-tools-active body>footer{flex-wrap:nowrap}
 #paper-tools-dialog .s-button{min-height:28px;padding:0 10px;border:var(--rule-thin) solid var(--fg);background:var(--bg);font:500 var(--text-caption)/1.625rem var(--font-ui)}
 #paper-tools-dialog .s-primary{background:var(--fg);color:var(--bg)}
 #paper-tools-dialog #paper-tools-paper{margin:0}
+
+#startup-intro {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  border: 0;
+  padding: 0;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--fg);
+}
+#startup-intro::backdrop { background: var(--bg); }
+#startup-intro > div { position: absolute; inset: 0; }
+#startup-intro > button {
+  position: absolute;
+  right: 24px;
+  bottom: 20px;
+  padding: 6px 14px;
+  border: var(--rule-thin) solid var(--line-dim);
+  color: var(--fg);
+  background: var(--bg);
+  font: 500 var(--text-small)/1.4 var(--font-ui);
+}
+#startup-intro > button:focus-visible { outline: 2px solid var(--fg); outline-offset: 3px; }

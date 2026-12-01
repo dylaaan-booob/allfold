@@ -37,3 +37,25 @@ test('invalid local values use the default and storage failure keeps the session
   assert.throws(()=>api.setFullscreenDisabled('true'),/boolean/);
   assert.equal(api.fullscreenDisabled(),true);
 });
+
+test('startup skip persists across restarts independently of Run and Style',()=>{
+  const {api,storage}=preferences({'allfold.ui.fullscreen-disabled':'true'});
+  assert.equal(api.skipStartupIntro(),false);
+  api.setSkipStartupIntro(true);
+  const appearance=preferencesContextAppearance(storage);
+  appearance.applyPreset('builtin:glass');
+  appearance.restoreDefaultPreset();
+  const restored=preferences(Object.fromEntries(storage)).api;
+  assert.equal(restored.skipStartupIntro(),true);
+  assert.equal(restored.fullscreenDisabled(),true);
+  restored.setFullscreenDisabled(false);
+  assert.equal(restored.skipStartupIntro(),true);
+});
+
+function preferencesContextAppearance(storage){
+  const window={};
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../../frontend/ui/appearance.js'),'utf8'),{
+    window,localStorage:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value)},
+  });
+  return window.allfoldAppearance;
+}

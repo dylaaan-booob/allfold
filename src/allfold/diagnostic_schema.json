@@ -118,7 +118,8 @@
         "ebsco_profile_ready",
         "ebsco_profile_reused",
         "ebsco_record_ready",
-        "ebsco_viewer_reused"
+        "ebsco_viewer_reused",
+        "ui_exception"
       ]
     },
     "action": {
@@ -339,7 +340,8 @@
         "write_stopped",
         "checkbox_ambiguous",
         "checkbox_not_interactable",
-        "target_closed"
+        "target_closed",
+        "ui_exception"
       ]
     },
     "net_error": {
@@ -809,6 +811,12 @@
       "pdf_rule",
       "pdf_reason",
       "pdf_attempt"
+    ],
+    "ui_exception": [
+      "ui_category",
+      "ui_error_type",
+      "code",
+      "scope_id"
     ]
   },
   "recovery_evidence_fields": [
@@ -824,5 +832,145 @@
     "recovery_stop",
     "page_id",
     "source_page_id"
-  ]
+  ],
+  "ui_exception_limit": 24,
+  "ui_exception_fingerprint": ["ui_category", "ui_error_type", "ui_script", "ui_line", "ui_column"],
+  "ui_exception_fields": {
+    "ui_category": {
+      "type": "string",
+      "enum": [
+        "runtime",
+        "unhandled_rejection",
+        "intro_failure"
+      ]
+    },
+    "ui_error_type": {
+      "type": "string",
+      "enum": [
+        "Error",
+        "TypeError",
+        "SyntaxError",
+        "RangeError",
+        "ReferenceError",
+        "EvalError",
+        "URIError",
+        "AggregateError",
+        "Unknown"
+      ]
+    },
+    "ui_script": {
+      "type": "string",
+      "enum": [
+        "api.js",
+        "appearance.js",
+        "array-debug.js",
+        "array-scene.js",
+        "business-results.js",
+        "business-state.js",
+        "case-artwork.js",
+        "developer-inspector.js",
+        "history.js",
+        "history-view.js",
+        "justice.js",
+        "library-array.js",
+        "library-canvas.js",
+        "library-grid.js",
+        "library-groups.js",
+        "library-room.js",
+        "login.js",
+        "paper-dates.js",
+        "paper-store.js",
+        "paper-updates.js",
+        "paragraph-layout.js",
+        "research-scope-import.js",
+        "room-artwork.js",
+        "room-scene.js",
+        "run.js",
+        "run-results.js",
+        "run-visual.js",
+        "settings.js",
+        "settings-autosave.js",
+        "app-startup.js",
+        "startup-intro-app.js",
+        "style-page.js",
+        "ui-diagnostics.js",
+        "ui-preferences.js",
+        "ui-transitions.js",
+        "visual-debug-state.js",
+        "workbench.js",
+        "workspace.js",
+        "workspace-layout.js",
+        "workspace-layout-model.js",
+        "workspace-list-app.js",
+        "workspace-navigation.js",
+        "workspace-search.js",
+        "assets/vendor/cropperjs-1.7.0/cropper.min.js"
+      ]
+    },
+    "ui_line": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1000000
+    },
+    "ui_column": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1000000
+    },
+    "ui_view": {
+      "type": "string",
+      "enum": [
+        "workspace",
+        "workflows",
+        "library",
+        "settings",
+        "style",
+        "browser",
+        "run"
+      ]
+    },
+    "ui_layout": {
+      "type": "string",
+      "enum": [
+        "list",
+        "array",
+        "room",
+        "grid"
+      ]
+    },
+    "ui_palette": {
+      "type": "string",
+      "enum": [
+        "classic",
+        "hazard",
+        "flare",
+        "field",
+        "front",
+        "hearth",
+        "livewire",
+        "matcha",
+        "custom"
+      ]
+    },
+    "ui_mode": {
+      "type": "string",
+      "enum": [
+        "light",
+        "dark"
+      ]
+    },
+    "ui_reduced_motion": {
+      "type": "boolean"
+    },
+    "ui_viewport_width": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 32768
+    },
+    "ui_viewport_height": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 32768
+    }
+  }
 }

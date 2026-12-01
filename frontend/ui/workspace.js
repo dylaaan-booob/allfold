@@ -432,9 +432,8 @@ function searchPaper({paper,sourceName}) {
 workspaceSearch.register('papers',{
   label:'Paper',
   *items(){for(const status of statuses)for(const id of memberIds(status))yield searchPaper(paperEntry(id));},
-  // Recheck the Paper's current classification or absence when opening the result.
-  get:id=>({id}),
-  select:({id})=>window.workspaceList?.openPaper(id),
+  get:paperEntry,
+  select:({paper})=>window.workspaceList?.openPaper(paper.id),
 });
 const paperUpdates=window.createPaperUpdates({
   async sync(signal){

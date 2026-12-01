@@ -217,9 +217,12 @@ Journal or cover assets.
 The main Window contains Chrome, a flexible Workbench Content region and Status.
 Its business workspaces are Workspace, Workflows, Library, Style and Settings.
 Workflows keeps Login and Discover in one scrollable view. Each is a focus destination for commands and error recovery.
-Browser, Search and History are shared header tools. Quick Open reads the current
+Browser, Quick Open and History are shared header tools. Quick Open reads the current
 local Paper, Journal, saved Service and native tab projections, dispatching each
-selection to its owning controller. A `>` prefix searches the command registry.
+selection to its owning controller. It ranks names by fuzzy match, with exact
+substring matches in existing details and keywords also eligible. It retains
+the best eight per source, ranks them together, and preserves the selected
+source and object ID on refresh. A `>` prefix searches the full command registry.
 Browser fills Workbench Content while the business surface retains its state.
 The address toolbar and left navigation rail occupy trusted DOM space outside
 the native webpage rectangle.
@@ -233,6 +236,8 @@ the mounted Reader and the Paper commands in its Info Sidebar. See [workspace la
 for ownership, preference and acceptance details.
 
 The renderer initializes appearance before the business and visual consumers. The top-level Style page writes the appearance module’s ordinary preferences. That module owns eight built-in palettes, the two CUSTOM source branches, four font roles, type sizes, independent ARRAY and Inspection scales, Frost, ARRAY case and ROOM case and light. Named presets capture the ordinary palette, mode and case combinations, including any CUSTOM palette colours and case recipe. Developer selections take precedence in Developer Mode. The current OS mode selects the palette branch and ROOM resource mode when System is active. CSS and Canvas consume the same result. A font or abstract size change reflows the mounted Reader.
+
+On initial page load the startup entry reads UI Preferences and effective Appearance. When playback is enabled, it opens a skippable modal before importing the 2D scene. A single animation-frame clock advances from 1.76 to 21.92. Workspace loads underneath and continues to own its static loading, ready and error states. Finishing or dismissing the modal releases the scene and its clock. Settings stores the startup skip flag separately from Appearance and the Run fullscreen preference.
 
 Workspace and Run initialize from Paper state independently of Library. Library lists followed Journals, including Journals without Papers. ARRAY and ROOM share the central Canvas host, shelf allocation, selection controls, cover crops and Inspection lifecycle. GRID and shelves project the filtered Journal array into the same ordered logical Groups. GRID owns its DOM sections and viewport geometry. A GRID drop repositions one Journal in the full Library draft and adopts the target Group in one autosave edit. GRID and Journal File use the same cover crop in original image coordinates. A Journal selection updates File and the active layout. Collection and classification changes update the affected directory and layout projections. ARRAY loads 60 Inspection frames during its lift. A worker colours WHITE artwork for CUSTOM in memory. The bounded Hero and shelf cache is keyed by validated recipe and asset revision. ROOM uses a perspective renderer with pre-rendered faces, distance levels and lighting samples. Only the active ROOM scene owns its decoded assets. Its square-on front loads during Press. Each stage retries failures in the affected view.
 

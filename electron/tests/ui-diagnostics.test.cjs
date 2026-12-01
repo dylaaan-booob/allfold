@@ -1,0 +1,135 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const {createLogger,withLogContext}=require('../src/shared/logging.cjs');
+
+test('UI errors are recorded once per startup independently of presentation and task context',()=>{
+  const output=[];
+  const logger=createLogger({runtimeId:'fixture',scopeId:'a'.repeat(64),stderr:line=>output.push(JSON.parse(line))});
+  const error={ui_category:'runtime',ui_error_type:'TypeError',ui_script:'workspace.js',ui_line:12,ui_column:5};
+  withLogContext({workflow_id:'some_workflow'},()=>logger.logUIException(error));
+  logger.logUIException({...error,ui_view:'library',ui_layout:'room'});
+  assert.equal(output.length,1);
+  assert.equal(output[0].event,'ui_exception');
+  assert.equal(output[0].code,'ui_exception');
+  assert.equal(output[0].workflow_id,undefined);
+});
+
+const {fixture,ErrorEvent,origin}=require('./ui-diagnostics.fixture.cjs');
+const {initializeLogging,diagnosticsStatus}=require('../src/shared/logging.cjs');
+const {ui_exception_limit:limit}=require('../../src/allfold/diagnostic_schema.json');
+function start(options={}) {
+  const output=[];
+  initializeLogging({runtimeId:'fixture',scopeId:'a'.repeat(64),stderr:line=>output.push(JSON.parse(line)),...options});
+  return {output,...fixture()};
+}
+test('runtime, rejected Error, non-Error rejection and Intro failure use bounded facts across the preload',()=>{
+  const {renderer,output}=start(),page=renderer();
+  const script=origin+'/static/ui/workspace.js';
+  page.emit('error',new ErrorEvent({error:new TypeError('private token'),filename:script,lineno:20,colno:4}));
+  Object.assign(page.window,{workspaceNavigation:{current:()=>'library'},
+    allfoldAppearance:{current:{palette:'classic',resolvedMode:'light',reducedMotion:false}}});
+  const rejection=new SyntaxError('private title');
+  rejection.stack='private title\n    at parse (https://private.test/static/ui/workspace.js:94:8)\n    at parse ('+script+':22:6)';
+  page.emit('unhandledrejection',{reason:rejection});
+  page.emit('unhandledrejection',{reason:{name:'private',stack:'private',url:'https://private.test'}});
+  page.emit('error',new ErrorEvent({error:'private',filename:origin+'/other/workspace.js',lineno:1}));
+  page.emit('error',{target:{src:'https://private.test'}}); // Resource error
+  page.window.allfoldUIDiagnostics.introFailure(new Error('private file'));
+  assert.equal(output.length,5);
+  assert.deepEqual(output.map(e=>[e.ui_category,e.ui_error_type,e.ui_script,e.ui_line,e.ui_column]),[
+    ['runtime','TypeError','workspace.js',20,4],['unhandled_rejection','SyntaxError','workspace.js',22,6],
+    ['unhandled_rejection','Unknown',undefined,undefined,undefined],['runtime','Unknown',undefined,undefined,undefined],
+    ['intro_failure','Error',undefined,undefined,undefined],
+  ]);
+  assert.equal(output[0].ui_view,undefined);
+  assert.deepEqual([output[1].ui_view,output[1].ui_layout,output[1].ui_palette,output[1].ui_mode,
+    output[1].ui_reduced_motion,output[1].ui_viewport_width,output[1].ui_viewport_height],
+    ['library','room','classic','light',false,1280,720]);
+  for(const packet of page.packets)assert.ok(Object.values(packet).every(v=>typeof v==='boolean' || Number.isSafeInteger(v)));
+  assert.doesNotMatch(JSON.stringify([...page.packets,...output]),/private|https?:|reason|stack/);
+});
+
+test('untrusted sender, unexpected data and absent local position do not manufacture log fields',()=>{
+  const {renderer,output,ipcMain,contents,sender,dispose}=start(),page=renderer();
+  const transport=(event,wire)=>ipcMain.emit('ui:exception',event,wire);
+  const url=origin+'/static/ui/workspace.js';
+  for(const filename of [origin+'/static/ui/not-shipped.js',origin+'/other/workspace.js',url+'?private',
+    url+'#private','https://private.test/static/ui/workspace.js']){
+    page.emit('error',new ErrorEvent({error:new Error('private'),filename,lineno:2,colno:4}));
+  }
+  const wire=page.packets[0];
+  assert.equal(page.packets.length,1);assert.equal(output.length,1);assert.equal(output[0].ui_script,undefined);
+  for(const bad of [{...sender,sender:{}},{...sender,senderFrame:{url:origin+'/'}}])transport(bad,{...wire,ui_error_type:2});
+  for(const bad of ['https://other.test/','about:blank',origin+'/static/ui/index.html','http://user@127.0.0.1:18767/']){
+    contents.mainFrame.url=bad;transport(sender,{...wire,ui_error_type:2});
+  }
+  contents.mainFrame.url=origin+'/';
+  for(const bad of [{ui_script:'private/path.js'},{ui_error_type:900},{ui_line:2},{ui_mode:true},
+    {scope_id:'a'.repeat(64)},{workflow_id:'private'},{level:'error'},{ui_viewport_width:32769},
+    {ui_reduced_motion:'false'},{ui_column:0},{ui_palette:5,ui_layout:2},{ui_script:0,ui_line:1,ui_column:1000001}]){
+    const forged={...wire,ui_error_type:2,...bad};
+    transport(sender,forged);
+    page.window.allfoldDesktop.reportUIException(forged);
+  }
+  assert.equal(output.length,1);assert.doesNotMatch(JSON.stringify(page.packets),/private|path\.js|workflow_id|scope_id/);
+  dispose();transport(sender,{...wire,ui_error_type:2});assert.equal(output.length,1);
+});
+
+test('a reloaded renderer cannot replenish the startup budget or repeat an earlier fingerprint',()=>{
+  const {renderer,output}=start();
+  const send=(page,i)=>page.emit('error',new ErrorEvent({error:new TypeError('private'),
+    filename:origin+'/static/ui/workspace.js',lineno:i,colno:1}));
+  const page=renderer();
+  send(page,1);page.window.innerWidth=300;send(page,1);
+  for(let i=2;i<=limit/2;i++)send(page,i);
+  assert.equal(page.packets.length,limit/2);assert.equal(output.length,limit/2);
+  const second=renderer();send(second,1);
+  for(let i=1;i<limit*5;i++)send(second,i+1);
+  assert.equal(second.packets.length,limit);assert.equal(output.length,limit);
+  assert.deepEqual(output.map(e=>e.ui_line),Array.from({length:limit},(_,i)=>i+1));
+});
+
+test('failed delivery, unusable context and throwing stack getters preserve the original exception path',async()=>{
+  const {renderer,output}=start();
+  const page=renderer();
+  Object.defineProperty(page.window,'allfoldAppearance',{get:()=>{throw Error('private environment');}});
+  Object.defineProperty(page.window,'location',{get:()=>{throw Error('private location');}});
+  const reason=new Error('private');
+  Object.defineProperty(reason,'stack',{get(){throw Error('private stack');}});
+  page.emit('unhandledrejection',{reason,preventDefault:()=>assert.fail('the collector must preserve default propagation')});
+  assert.equal(output.length,1);assert.equal(output[0].ui_script,undefined);assert.equal(output[0].ui_palette,undefined);
+  let calls=0;
+  for(const deliver of [()=>{throw Error('private IPC');},()=>Promise.reject(Error('private IPC'))]){
+    const failed=renderer({allfoldDesktop:{reportUIException(){calls++;return deliver();}}});
+    failed.emit('error',new ErrorEvent({error:new TypeError()}));
+  }
+  const offline=renderer({allfoldDesktop:undefined});
+  offline.emit('unhandledrejection',{reason});
+  assert.equal(offline.window.allfoldUIDiagnostics,undefined);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(calls,2);
+});
+
+test('suppressed faults never reach the file writer or publish sink status, including after a disk failure',t=>{
+  const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+  const root=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'allfold-ui-faults-')));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  let notifications=0;
+  const {renderer,output}=start({root,onStatusChange:()=>notifications++}),page=renderer();
+  const send=i=>page.emit('error',new ErrorEvent({error:new Error('private body'),
+    filename:origin+'/static/ui/workspace.js',lineno:i,colno:1}));
+  const spy=t.mock.method(fs,'writeFileSync');
+  for(let i=1;i<limit;i++)send(i);
+  assert.equal(spy.mock.callCount(),limit-1);
+  spy.mock.mockImplementation(()=>{throw Error('private path');});
+  send(limit);
+  const writes=spy.mock.callCount(),status=diagnosticsStatus();
+  assert.equal(writes,limit);assert.equal(notifications,1);assert.equal(status.write_failures,1);
+  const reloaded=renderer();
+  for(let i=limit;i<=limit*4;i++)reloaded.emit('error',new ErrorEvent({error:new Error('private'),
+    filename:origin+'/static/ui/workspace.js',lineno:i,colno:1}));
+  assert.equal(spy.mock.callCount(),writes);
+  assert.equal(notifications,1);assert.deepEqual(diagnosticsStatus(),status);
+  assert.equal(output.filter(e=>e.event==='ui_exception').length,limit);
+  assert.doesNotMatch(JSON.stringify(output),/private/);
+});

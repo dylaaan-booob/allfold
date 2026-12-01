@@ -5,7 +5,8 @@ const assert=require('node:assert/strict');
 const {attachBusinessSocket}=require('./business-socket.fixture.cjs');
 const gridOnly=process.argv.includes('--grid');
 const roomOnly=process.argv.includes('--room');
-const normalMotion=roomOnly || process.argv.includes('--inspection-replay'),styleOnly=process.argv.includes('--style');
+const introFrames=process.argv.includes('--intro-frames');
+const normalMotion=roomOnly || introFrames || process.argv.includes('--inspection-replay'),styleOnly=process.argv.includes('--style');
 const temp=fs.mkdtempSync(path.join(os.tmpdir(),'allfold-layout-dom-'));
 app.setPath('userData',temp);
 if(!normalMotion)app.commandLine.appendSwitch('force-prefers-reduced-motion','reduce');
@@ -1727,6 +1728,8 @@ async function verifyRoom(cdp) {
   settings.values.library.groups.push(...addedGroups);
   settings.values.library.journals.push(...addedJournals);
   await reloadWorkspace();
+  assert.equal(await js("Boolean(document.getElementById('startup-intro'))"),false);
+  assert.equal(await js("performance.getEntriesByType('resource').some(r=>r.name.endsWith('/startup-intro-app.js'))"),false);
   await prefer('motion','system');await prefer('mode','light');await prefer('roomCase','glass');
   await navigate('library');await click(roomSelector);await expectScene('glass','light');
   const distant=addedJournals.at(-1);
@@ -1786,6 +1789,14 @@ app.whenReady().then(async()=>{
     win=new BrowserWindow({width:1200,height:800,show:false,webPreferences:{sandbox:true,contextIsolation:true,backgroundThrottling:false,partition:'layout-test',preload:path.join(__dirname,'workspace-layout-preload.fixture.cjs')}});
     win.webContents.on('console-message',event=>{if(event.level==='error'){rendererErrors.push(event.message);console.error('RENDERER',event.message,event.lineNumber,event.sourceId);}});
     const url=`http://127.0.0.1:${server.address().port}/`;
+    if(introFrames){
+      initialWorkspaceFailures=0;firstCAS=false;
+      await win.loadURL(url);await ready('window.uiWorkspace?.ready()');
+      await js("document.querySelector('#startup-intro > button')?.click()");
+      await require('./startup-intro-frames.fixture.cjs')(win);
+      assert.deepEqual(rendererErrors,[]);
+      console.log('INTRO FRAMES PASS');return;
+    }
     if(gridOnly){
       initialWorkspaceFailures=0;firstCAS=false;
       const list=settings.values.library.journals;
@@ -1805,6 +1816,13 @@ app.whenReady().then(async()=>{
       await withChromiumInput(async cdp=>{
         await cdp.sendCommand('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'no-preference'}]});
         await win.loadURL(url);await ready("window.uiWorkspace?.ready() && !document.getElementById('list-candidates').disabled");
+        // Workspace can finish while the real, independently loaded scene is still playing.
+        await ready("document.querySelector('#startup-intro:modal > div')?.firstElementChild");
+        await click('#startup-intro > button');
+        assert.equal(await js("allfoldUIPreferences.skipStartupIntro()"),false);
+        await navigate('settings');
+        await click('#s-skip-startup-intro');
+        assert.equal(await js("allfoldUIPreferences.skipStartupIntro()"),true);
         await verifyRoom(cdp);
       });
       assert.deepEqual(rendererErrors,[]);
@@ -1813,6 +1831,8 @@ app.whenReady().then(async()=>{
     if(styleOnly){
       firstCAS=false;initialWorkspaceFailures=0;
       await win.loadURL(url);await ready('window.uiWorkspace?.ready()');
+      assert.equal(await js("Boolean(document.getElementById('startup-intro'))"),false);
+      assert.equal(await js("performance.getEntriesByType('resource').some(r=>r.name.endsWith('/startup-intro-app.js'))"),false);
       await verifyStyle();
       await verifyCustomCase();
       assert.deepEqual(rendererErrors,[]);
@@ -1826,6 +1846,7 @@ app.whenReady().then(async()=>{
         initialWorkspaceFailures=0;firstCAS=false;
         await win.loadURL(url);
         await ready("window.uiWorkspace?.ready() && !document.getElementById('list-candidates').disabled");
+        await click('#startup-intro > button');
         await verifyArtworkRecovery();
         await verifyInspectionReplay();
         await verifyArrayScene(cdp);

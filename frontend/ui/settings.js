@@ -44,6 +44,10 @@ markup.innerHTML=`<header class="s-header">
 </select>
 </label>
 <p id="s-log-help" class="s-help s-field-wide">级别修改后重启应用生效；运行记录与关键结果始终保留。</p>
+<label class="s-setting-row s-check s-field-wide">
+<input id="s-skip-startup-intro" type="checkbox">
+<span class="s-setting-label">跳过启动动画</span>
+</label>
 </fieldset>
 <fieldset id="s-institution" class="s-setting-group" aria-label="Institution">
 <label class="s-setting-row s-field-wide" data-field="institutionName">
@@ -2040,6 +2044,7 @@ developerModeToggle.addEventListener('change',()=>{
   catch{message('Developer Mode 已切换，但浏览器不允许保存该设置。','error');}
 });
 const presentationPreferences=[
+  {id:'s-skip-startup-intro',read:'skipStartupIntro',write:'setSkipStartupIntro'},
   {id:'s-disable-fullscreen',read:'fullscreenDisabled',write:'setFullscreenDisabled'},
 ];
 function syncPresentationPreferences() {

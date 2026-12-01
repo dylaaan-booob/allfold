@@ -13,8 +13,13 @@ These are the editable UI sources and local assets. The build copies delivery re
 | RhineLabUI | `12cc5e4013acb9408f753ff71de6b8492299b7c8` | Settings form and controls. MIT, Copyright (c) 2026 LBEILC. [Notice](licenses/RhineLabUI-MIT.txt) |
 | [Justice](https://github.com/kitlangton/justice) | `@kitlangton/justice` 0.3.1, `0930a34b1fb0421e859cb66db4ce2ae9b6778f90` | Local `justice.js` engine. MIT, Copyright (c) 2026 Kit Langton. [Notice](licenses/Justice-MIT.txt) |
 | [Cropper.js](https://github.com/fengyuanchen/cropperjs/tree/v1.7.0) | 1.7.0 | Unmodified JS/CSS in `assets/vendor/cropperjs-1.7.0/`. MIT, Chen Fengyuan. [Notice](licenses/Cropperjs-MIT.txt) |
+| [cmdk command-score](https://github.com/dip/cmdk/blob/fb4ea04e9ec211777fbb39c6104e3c5f2ee107d2/cmdk/src/command-score.ts) | v1.1.1, `fb4ea04e9ec211777fbb39c6104e3c5f2ee107d2` | Quick Open bundles the unmodified standalone name scorer from `assets/vendor/cmdk-1.1.1/`. [cmdk MIT notice](licenses/cmdk-MIT.txt) and [Superhuman command-score MIT notice](licenses/command-score-MIT.txt) from [its pinned source](https://github.com/superhuman/command-score/tree/a192b81315c6c4836918e6af87b2d80bf0afa9c1). |
 
 Justice is a retained local asset, rebuilt from the fixed npm package's `dist/engine.js` with esbuild as an IIFE named `Justice`; normal UI setup does not redownload it. Version 0.3.1 supplies the MIT notice for the unchanged 0.3.0 engine. Cropper.js is loaded locally without a CDN.
+
+## Startup Intro
+
+The startup Intro uses the opening from [Blog Theme at the fixed revision](https://github.com/JesseLee-CN/rhinelab-blog-theme/tree/6f1e5b0c9a7e9b253db8b8a9b93a397c07d7ba93). The stage follows its `main.ts` markup, `boot.ts` drawing, opening layout and CSS. The motion, orbit and logo tracks and brand geometry under `kept/vendor/` match the corresponding original sources. The Intro imports those inputs and supplies its own DOM renderer, Allfold lettering and Appearance colours. The startup bundle includes the fixed phrase graphics it uses from the unmodified upstream `src/boot-lettering-art.json`. Adapted names use ordinary text with existing fonts. The [original lettering notice](licenses/Blog-Theme-boot-lettering-notice.txt) describes the distinct rights for the outlined Novecento artwork. [Code license](licenses/Blog-Theme-MIT.txt)
 
 ## ARRAY case artwork
 

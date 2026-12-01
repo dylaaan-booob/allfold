@@ -152,6 +152,20 @@ def validate_event(value):
     result = {key: value[key] for key, rule in _SCHEMA['fields'].items() if field_valid(value.get(key), rule)}
     if any(key not in result for key in _SCHEMA['required']):
         return None
+    if result['event'] == 'ui_exception':
+        if (result['source'], result['level'], result.get('code')) != ('electron', 'error', 'ui_exception'):
+            return None
+        fields = _SCHEMA['ui_exception_fields']
+        for key in value.keys() - set(_SCHEMA['required']) - {'scope_id', 'code'}:
+            if key not in fields or not field_valid(value[key], fields[key]):
+                return None
+            result[key] = value[key]
+        if ('ui_line' in result and 'ui_script' not in result or
+                'ui_column' in result and 'ui_line' not in result):
+            return None
+        layout = result.get('ui_layout')
+        if layout and result.get('ui_view') != ('workspace' if layout == 'list' else 'library'):
+            return None
     if not _time(result['time']):
         return None
     if any(key not in result for key in _SCHEMA['events_require'].get(result['event'], ())):
@@ -674,6 +688,7 @@ class DiagnosticStore:
                     'page_id, source_page_id, role and generation describe the captured page relationship; '
                     'scope_id and service_id describe verified configuration metadata, never permission or task authority. '
                     'source distinguishes Python/Electron; event, stage, step, code, status and net_error are fixed technical facts. '
+                    'ui_exception is a main UI fault. Its optional packaged script position and UI environment are stored in events.jsonl. '
                     'imperva_edet and imperva_incident_id identify a recognized Imperva response when present. '
                     'History outcome is coordinator-confirmed business state; a native event outcome describes only that operation. '
                     'recent_scope includes only the last seven UTC days across startups, using one export time. '

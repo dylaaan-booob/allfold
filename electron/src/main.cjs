@@ -6,6 +6,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const {BrowserRuntime} = require('./browser/browser-runtime.cjs');
 const {installBrowserIPC}=require('./browser/browser-ipc.cjs');
+const {installUIDiagnosticsIPC}=require('./shared/ui-diagnostics-ipc.cjs');
 const {verifyLocalBodyAssociation,settleLocalBodyAssociation}=require('./workflows/recovery-authority.cjs');
 const {invocationRecovery}=require('./shared/recovery-summary.cjs');
 const {BrowserFailure,diagnosticFor}=require('./browser/browser-errors.cjs');
@@ -391,6 +392,7 @@ async function main() {
   browser.events.on('access-pages-closed',page_ids=>{if(socket?.readyState===WebSocket.OPEN)send({type:'access_pages_closed',page_ids});});
   const removeBrowserIPC=installBrowserIPC({ipcMain,hostWindow:window,origin:base,browser});
   window.once('closed',removeBrowserIPC);
+  window.once('closed',installUIDiagnosticsIPC({ipcMain,hostWindow:window,origin:base}));
   window.webContents.on('did-finish-load',()=>browser.publish());
   // Credential mutations use the authenticated bridge after Python task admission.
   for(const [channel,handler] of Object.entries({'cas:status':casStatus})) {

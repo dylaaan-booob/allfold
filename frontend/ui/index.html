@@ -20,10 +20,8 @@
   <link rel="stylesheet" href="workspace-layout.css">
   <link rel="stylesheet" href="developer-inspector.css">
   <link rel="stylesheet" href="style-page.css">
-  <script defer src="ui-preferences.js"></script>
-  <script defer src="appearance.js"></script>
-  <script defer src="workspace-layout-model.js"></script>
-  <script defer src="visual-debug-state.js"></script>
+  <script defer src="ui-diagnostics.js"></script>
+  <script type="module" src="app-startup.js"></script>
   <script defer src="ui-transitions.js"></script>
   <script defer src="api.js"></script>
   <script defer src="business-state.js"></script>
@@ -67,7 +65,7 @@
     </nav></div></div>
     <div class="header-utilities" role="group" aria-label="Allfold tools">
       <button id="browser-open" class="s-button" type="button" aria-pressed="false">BROWSER</button>
-      <button id="search-open" class="s-button" type="button" aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K">SEARCH</button>
+      <button id="search-open" class="s-button" type="button" aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K">QUICK OPEN</button>
       <button id="history-open" class="s-button" type="button" aria-haspopup="dialog">HISTORY</button>
       <button id="developer-inspector-open" class="s-button" type="button" aria-controls="developer-inspector" aria-expanded="false" hidden>INSPECTOR</button>
     </div>
@@ -325,11 +323,11 @@
   <dialog id="workspace-search" aria-label="Quick Open">
     <div class="quick-open-field">
       <input id="s-search" type="search" role="combobox" aria-controls="workspace-search-results" aria-expanded="false"
-        aria-autocomplete="list" aria-label="Quick Open" placeholder="Search or type &gt; for commands" autocomplete="off" autofocus>
-      <button id="search-close" type="button" aria-label="Close Search">×</button>
+        aria-autocomplete="list" aria-label="Quick Open" aria-describedby="workspace-search-empty" autocomplete="off" autofocus>
+      <button id="search-close" type="button" aria-label="Close Quick Open">×</button>
     </div>
     <div id="workspace-search-results" role="listbox" aria-label="Search results"></div>
-    <p id="workspace-search-empty" role="status" hidden>没有匹配的结果。</p>
+    <p id="workspace-search-empty" role="status"></p>
   </dialog>
   <dialog id="history-dialog" class="s-dialog" aria-labelledby="history-title">
     <h2 id="history-title">运行历史</h2>
