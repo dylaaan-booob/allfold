@@ -59,7 +59,7 @@ Open **Info** to read the publication date, indexed terms, identifiers, source r
 
 **System** resolves light or dark as the OS changes. **Reduce motion** and the OS reduced-motion preference both settle active transitions. Discover progress and elapsed time continue while visual motion is reduced.
 
-The Header wordmark, startup Intro wordmark and ordinary welcome text use the bundled Source Sans 3 at weight 700, independently of the interface and reading font preferences.
+The Header wordmark, the upper-left ALLFOLD heading in the startup Intro, and the ordinary welcome text use the bundled Source Sans 3 at weight 700, independently of the interface and reading font preferences.
 
 ## Library shelves and Inspection
 

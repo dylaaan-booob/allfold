@@ -1498,22 +1498,26 @@ async function verifyJournalCoverCrop() {
   })()`),'base64');
   covers[emptyJournal.key]={state:'Uploaded',width:720,height:548,
     crop:{x:96,y:20,size:508},sha256:'a'.repeat(64),revision:'fixture-crop'};
-  businessSocket.change({domain:'library-cover-image',resource:emptyJournal.key});
   await js(`(()=>{
-    const proto=CanvasRenderingContext2D.prototype,draw=proto.drawImage;
+    const proto=CanvasRenderingContext2D.prototype,draw=proto.drawImage,crops=new WeakMap();
+    const canvas=document.getElementById('array'),stage=document.getElementById('library-array');
     proto.drawImage=function(image,...args){
+      draw.call(this,image,...args);
       if(image instanceof HTMLImageElement && image.naturalWidth===720 && args.length===8 &&
           new URL(image.src).pathname.includes('/covers/')){
-        window.fixtureCanvasCrop=args.slice(0,4);
+        crops.set(this.canvas,args.slice(0,4));
+      }
+      if(this.canvas===canvas && stage.dataset.inspection==='open' && crops.has(image)){
+        window.fixtureInspectionCrop=crops.get(image);
         proto.drawImage=draw;
       }
-      return draw.call(this,image,...args);
     };
   })()`);
+  businessSocket.change({domain:'library-cover-image',resource:emptyJournal.key});
   await click(arraySelector);await ready(arrayReady);
   await click('#open-journal-more');await ready(inspectionOpen);
-  await ready('window.fixtureCanvasCrop');
-  const inspectionCrop=await js('window.fixtureCanvasCrop');
+  await ready('window.fixtureInspectionCrop');
+  const inspectionCrop=await js('window.fixtureInspectionCrop');
   assert.equal(await js(librarySelection),emptyJournal.key);
   await click(gridSelector);
   if(await js("document.getElementById('journal-sidebar').hidden"))await click('[data-sidebar-trigger=file]');
