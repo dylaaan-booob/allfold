@@ -258,7 +258,7 @@ withLogContext({workflow_id:'login_workflow',task_id:'login_task',request_id:'na
         assert runtime == dict(schema_version=1, time=runtime['time'], level='error', source='electron',
             event='ui_exception', code='ui_exception', runtime_id='ui_fixture', scope_id=store.scope_id,
             ui_category='runtime', ui_error_type='TypeError', ui_script='ui-transitions.js', ui_line=19, ui_column=8,
-            ui_view='library', ui_layout='room', ui_palette='custom', ui_mode='dark', ui_reduced_motion=True,
+            ui_view='library', ui_layout='array', ui_palette='custom', ui_mode='dark', ui_reduced_motion=True,
             ui_viewport_width=1280, ui_viewport_height=720)
         assert all(not {'workflow_id', 'task_id', 'request_id'} & e.keys() for e in faults)
         assert json.loads(recent.read('summary.json'))['key_errors'] == [{'code': 'ui_exception'}] * 3
@@ -273,6 +273,20 @@ withLogContext({workflow_id:'login_workflow',task_id:'login_task',request_id:'na
         assert b'ui_exception' not in task.read('events.jsonl')
         assert json.loads(task.read('summary.json'))['key_errors'] == []
     assert [r['task_id'] for r in store.history()['records']] == ['login_task']
+
+
+def test_recent_export_preserves_historical_room_ui_event(tmp_path, monkeypatch):
+    monkeypatch.setattr('allfold.diagnostics._now', lambda: '2026-12-01T00:00:00.000Z')
+    store = DiagnosticStore(tmp_path / 'fixture.yaml', root=tmp_path / 'logs')
+    event = dict(schema_version=1, time='2026-11-30T12:00:00.000Z', source='electron',
+        runtime_id='previous_startup', scope_id=store.scope_id, level='error', event='ui_exception',
+        code='ui_exception', ui_category='runtime', ui_error_type='TypeError',
+        ui_view='library', ui_layout='room', ui_script='library-room.js', ui_line=32)
+    native = store.root / 'scopes' / store.scope_id / 'electron'
+    native.mkdir(parents=True, exist_ok=True)
+    (native / 'events.0.jsonl').write_text(json.dumps(event) + '\n')
+    with zipfile.ZipFile(io.BytesIO(store.export())) as recent:
+        assert event in [json.loads(line) for line in recent.read('events.jsonl').splitlines()]
 
 
 def test_crowded_recent_summary_retains_an_included_ui_fault(tmp_path):

@@ -7,9 +7,10 @@ Dependencies and assets retain their individual terms.
 
 - Frontend assets and complete notices: [SOURCES](../frontend/ui/SOURCES.md) and
   [licenses](../frontend/ui/licenses/).
-- The startup Intro includes fixed outlined English lettering from the Blog Theme.
-  Its [lettering notice](../frontend/ui/licenses/Blog-Theme-boot-lettering-notice.txt)
-  accompanies the animation's MIT notice in the delivered UI.
+- The startup Intro adapts RhineLabUI’s 2D opening. Its fixed English phrase
+  graphics have separate typeface rights. Both notices ship with the UI.
+  [RhineLabUI MIT license](../frontend/ui/licenses/RhineLabUI-MIT.txt) ·
+  [Original lettering notice](../frontend/ui/licenses/RhineLabUI-boot-lettering-notice.txt)
 - Browser identity: `browser-identity.cjs` reads the tracked unmodified
   UserAgent-Switcher Agent/Network/override and embedded UAParser files. Their
   notices, full UAParser corresponding source and MPL license remain under

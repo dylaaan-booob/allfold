@@ -1,12 +1,13 @@
-// Adapted from the Blog Theme opening. Fixed source and lettering notices are in SOURCES.md.
+// Adapted from the RhineLabUI 2D opening. Fixed source and lettering notices are in SOURCES.md.
 import markup from './scene.html';
 import styles from './scene.css';
-import {bootMotion} from '../kept/vendor/boot-motion';
-import {logo,bootMarkContour,brandHeading} from '../kept/vendor/brand';
+import {bootMotion} from './vendor/boot-motion';
+import {logo,bootMarkContour,brandHeading} from './vendor/brand';
 import {access,request,processing,processingGlitch,permission,welcome,database} from './vendor/boot-lettering-art.json';
 import {bindLettering} from './lettering.js';
 
 const product='ALLFOLD';
+const identityPrefix='ID CONFIRMED : ';
 const svgNS='http://www.w3.org/2000/svg';
 const opacity=(node,value)=>{node.style.opacity=String(Number(value));};
 function arc(radius,start,sweep,x=960,y=540) {
@@ -60,6 +61,12 @@ function bindScan(scan) {
   };
 }
 
+// Keep the original first and last reveal frames for the Allfold wordmark.
+function revealProduct(frame,first,last) {
+  const count=frame<first?0:1+Math.floor((frame-first)*(product.length-1)/(last-first));
+  return product.slice(0,count);
+}
+
 function bindLogo(host,staticHost) {
   for(const slot of [host,staticHost]){
     slot.innerHTML=logo;
@@ -81,9 +88,7 @@ function bindLogo(host,staticHost) {
     contour.style.strokeDasharray=`${logo.length} ${1-logo.length}`;
     contour.style.strokeDashoffset=String(-logo.start);
     contour.setAttribute('stroke-width',logo.strokeWidth);
-    // Use the measured first and last reveal frames for the shorter name.
-    const count=f<232?0:1+Math.floor((f-232)*(product.length-1)/(255-232));
-    const letters=product.slice(0,count);
+    const letters=revealProduct(f,232,255);
     if(text.textContent!==letters)text.textContent=letters;
     opacity(plus,logo.symbolScale>0);opacity(minus,logo.symbolScale>0);
     plus.setAttribute('transform',`translate(${logo.plusX} 70) rotate(${logo.plusAngle}) scale(${logo.symbolScale}) translate(-69 -70)`);
@@ -101,7 +106,7 @@ export function createIntroScene(container) {
   const style=document.createElement('style');
   style.textContent=styles;root.prepend(style);
   const find=selector=>root.querySelector(selector);
-  const stage=find('.stage'),brand=find('.brand'),powered=find('.powered'),caption=find('.cinema-caption');
+  const stage=find('.stage'),brand=find('.brand'),powered=find('.powered');
   brand.innerHTML=brandHeading;
   brand.querySelector('h1').textContent=product;
   const accessHost=find('.access-text'),authHost=find('.auth-status');
@@ -118,11 +123,12 @@ export function createIntroScene(container) {
   container.append(scene);
 
   return appTime=>{
-    const state=bootMotion(appTime,product);
+    const state=bootMotion(appTime);
     stage.dataset.bootFrame=String(state.f);
     setAccess(state.access);opacity(accessHost,state.accessOpacity);
     updateLogo(state);
-    setAuth(state.auth);opacity(authHost,state.authOpacity);
+    setAuth(state.auth.startsWith(identityPrefix)?identityPrefix+revealProduct(state.f,321,339):state.auth);
+    opacity(authHost,state.authOpacity);
     state.brand.forEach((line,i)=>{
       const node=brand.children[i];
       opacity(node,line.opacity);
@@ -148,10 +154,5 @@ export function createIntroScene(container) {
     opacity(db,state.databaseOpacity);opacity(logoSlot,state.welcomeLogo);
     opacity(background,state.backgroundOpacity);opacity(white,state.white);
     lines.style.transform=`translate(${Math.sin(state.t*.16)*18}px, ${-(state.t-6)*5}px) scale(1.08)`;
-
-    const label=state.step==='auth'?(appTime<9.52?'身份信息确认：ALLFOLD':appTime<11.84?'请求已接收':'开始处理'):
-      state.step==='scan'?'权限验证通过':state.step==='welcome'?'欢迎访问 Allfold 研究档案馆':'';
-    if(caption.textContent!==label)caption.textContent=label;
-    opacity(caption,1-state.white);
   };
 }

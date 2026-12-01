@@ -20,7 +20,7 @@ window.visualDebug=(()=>{
   const numberFor=domain=>(name,label,defaultValue,unit,min,max,step=1)=>Object.freeze({
     id:domain+'.'+name,name,label,defaultValue,type:'number',unit,min,max,step,
   });
-  const number=numberFor('array'),roomNumber=numberFor('room'),readerNumber=numberFor('reader'),gridNumber=numberFor('grid');
+  const number=numberFor('array'),readerNumber=numberFor('reader'),gridNumber=numberFor('grid');
   const dimension=(name,label)=>Object.freeze({
     id:'array.'+name,name,label,defaultValue:null,type:'dimension',unit:'px',min:0,
   });
@@ -34,7 +34,7 @@ window.visualDebug=(()=>{
       readerNumber('maxWidth','Maximum reading width',720,'px',320,1440),
       readerNumber('gutter','Horizontal margin',24,'px',0,80),
     ]),
-    appearance:group('Appearance',appearance.selections.filter(({name})=>!name.startsWith('room'))),
+    appearance:group('Appearance',appearance.selections),
     appearanceColors:group('Palette colors',appearance.colorParameters),
     grid:group('GRID',[
       gridNumber('gap','Cover spacing',16,'px',0,64),
@@ -64,22 +64,11 @@ window.visualDebug=(()=>{
       position('count','Count'),position('ruler','Ruler'),position('group','Group'),
       position('inspectionHeading','Inspection heading'),position('inspectionBack','Inspection back'),
     ]),
-    room:group('ROOM',[
-      ...appearance.selections.filter(({name})=>name.startsWith('room')),
-      roomNumber('waveHeight','Wave height',2.4,'',0,6,.05),
-      roomNumber('waveAlong','Along-shelf radius',7,'',.5,20,.1),
-      roomNumber('waveAcross','Across-shelf radius',1.3,'',.1,5,.05),
-      roomNumber('selectedLift','Selected lift',1.6,'',0,4,.05),
-      roomNumber('hoverLift','Hover lift',.6,'',0,2,.05),
-      roomNumber('inspectionLift','Inspection lift',.7,'',0,3,.05),
-      roomNumber('pressMs','Press duration',180,'ms',50,1000),
-      roomNumber('fadeMs','Fade duration',220,'ms',50,2000),
-    ]),
   });
   const parameters=Object.values(groups).flatMap(({parameters})=>parameters);
   const layoutParameters=parameters.filter(parameter=>!parameter.id.startsWith('appearance.'));
   const definitions=new Map(parameters.map(parameter=>[parameter.id,parameter]));
-  const subscribers={workbench:new Set(),reader:new Set(),array:new Set(),room:new Set(),grid:new Set(),status:new Set()};
+  const subscribers={workbench:new Set(),reader:new Set(),array:new Set(),grid:new Set(),status:new Set()};
   let importPreviews=new WeakMap();
   let enabled=false,working={},saved={},effective;
   const widthPreferences={},savedWidths={},widthSaveErrors=new Set();
@@ -214,7 +203,7 @@ window.visualDebug=(()=>{
     return replaceOverrides(candidate.overrides);
   }
   function resolve() {
-    const values={workbench:{},reader:{},array:{positions:{}},room:{},grid:{}},overrides=enabled?working:{};
+    const values={workbench:{},reader:{},array:{positions:{}},grid:{}},overrides=enabled?working:{};
     for(const {id,name,type,defaultValue} of layoutParameters){
       const domain=id.split('.')[0];
       const inherited=domain==='workbench'?(widthPreferences[name]??defaultValue):defaultValue;

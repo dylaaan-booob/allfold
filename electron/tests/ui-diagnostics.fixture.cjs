@@ -15,7 +15,7 @@ function fixture() {
     const packets=[],listeners=new Map();
     const window={location:{origin},innerWidth:1280,innerHeight:720,
       addEventListener:(type,fn)=>listeners.set(type,fn)};
-    const document={getElementById:()=>null,querySelector:()=>({dataset:{layout:'room'}})};
+    const document={getElementById:()=>null,querySelector:()=>({dataset:{layout:'array'}})};
     const ipcRenderer={send:(channel,data)=>{
       packets.push(structuredClone(data));ipcMain.emit(channel,sender,data);
     }};

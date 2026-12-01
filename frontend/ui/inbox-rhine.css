@@ -27,8 +27,5 @@
 :is(#configuration-workspace,#workflows-page) :is(#s-preview-file,#s-group-count,#s-service-count),
 :is(#configuration-workspace,#workflows-page) .s-run-metrics dd{font-family:var(--font-mono)}
 
-/* Display lettering; preserve the existing metrics and decoration. */
-.identity strong{font-family:var(--font-display)}
-
 body>footer{height:auto;min-height:35px;gap:8px 20px;flex-wrap:wrap;padding:4px 0}
 body>footer>span{white-space:nowrap}

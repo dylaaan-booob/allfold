@@ -1,5 +1,5 @@
 /* Mounted in the Intro's shadow root. The 1920 × 1080 film coordinates
-   and viewport fit follow the pinned Blog Theme opening layout. */
+   and viewport fit follow the pinned RhineLabUI opening layout. */
 :host {
   display: block; position: absolute; inset: 0; container-type: size;
   overflow: hidden; pointer-events: none; user-select: none;
@@ -22,7 +22,7 @@
   left: calc(50% - 960px); top: calc(50% - 540px);
 }
 .brand { position: absolute; left: 59px; top: 114px; width: 270px; line-height: 1; white-space: nowrap; }
-.brand h1 { margin: 0; height: 48px; font: 700 50.75px/48px var(--font-display); letter-spacing: 1px; }
+.brand h1 { margin: 0; height: 48px; font: 700 54px/48px var(--font-display); letter-spacing: 1.5px; }
 .brand > div { font-size: 19px; line-height: 23px; font-weight: 600; letter-spacing: .65px; color: var(--fg-soft); }
 .brand p { display: flex; justify-content: space-between; margin: 0; font-size: 35px; line-height: 40px; }
 .brand p b { font-weight: 750; letter-spacing: 3px; }
@@ -70,12 +70,11 @@
 .welcome-heading { position: relative; line-height: 65px; white-space: nowrap; }
 .welcome-company { position: absolute; top: 67px; left: 35px; width: 410px; height: 60px; }
 .welcome-company strong {
-  position: absolute; inset: 0; padding: 5px 8px; font-size: 48px; line-height: 50px; letter-spacing: -.5px;
+  position: absolute; inset: 0; padding: 5px 8px; font-size: 52px; font-weight: inherit; line-height: 50px; letter-spacing: 1px;
 }
 .welcome-highlight { background: var(--fg); color: var(--bg); }
 .welcome-database { position: absolute; top: 134px; width: 100%; white-space: nowrap; font-size: 36px; line-height: 43px; }
 .welcome-logo { position: absolute; top: 187px; left: 138.5px; width: 203px; height: 121px; }
-.cinema-caption { position: absolute; bottom: 30px; width: 100%; text-align: center; font-size: 24px; color: var(--text-muted); }
 .phrase { display: inline-flex; height: 1em; vertical-align: -.16em; line-height: 1; letter-spacing: 0; white-space: nowrap; }
 .letter { display: block; flex: none; height: 1em; margin-inline-end: var(--tracking, 0px); }
 .letter:last-child { margin-inline-end: 0; }

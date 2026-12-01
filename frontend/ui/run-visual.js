@@ -1,4 +1,4 @@
-// Playback only. Three.js is used exclusively by tools/record-run.mjs.
+// Fullscreen Run hands off from the opening video to the idle loop.
 export class RunVisual {
   constructor(root, reduced) {
     this.reduced=reduced;

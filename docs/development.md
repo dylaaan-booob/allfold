@@ -82,7 +82,7 @@ Editable UI files are in [frontend/ui](../frontend/ui/). Build the complete deli
 node tools/build-ui.mjs
 ```
 
-This copies static assets into ignored `src/allfold/web/static/ui/`. The served URL is `/static/ui/`. Edit sources, not generated files; the application reports missing UI resources instead of using an old source location.
+The build replaces the ignored `src/allfold/web/static/ui/` delivery tree, served at `/static/ui/`. It bundles the startup Intro and its vendor inputs into the lazy-loaded `startup-intro-app.js` and copies the Run media, fonts and notices as static assets. Edit the sources under `frontend/ui/` and rerun the build to check the delivered files.
 
 The full Translator Runtime has no current production caller and is not assembled.
 Setup and CI no longer fetch vendor sources or assert that retired inventory.
@@ -185,6 +185,8 @@ ends that group on parent exit or test cancellation. This prevents a timed-out
 Electron/Python descendant from retaining the runner's output pipes. Fixture
 stdout streams once as case progress; bounded stderr remains available on failure.
 This test-only cleanup never targets the running application or personal data.
+
+`ui-diagnostics.test.cjs` exercises one uncaught page error in a sandboxed Electron window with the shipped collector, preload and Main IPC handler. It reads the resulting scoped log and checks the recent diagnostics ZIP produced by Python. The Node and Python contract tests cover the field limits, sender validation and per-startup budget.
 
 Workspace field tests overlap the public read with an active collection and a
 real SQLite commit in a disposable library. Browser PDF fixtures exercise the

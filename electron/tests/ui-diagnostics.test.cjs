@@ -7,7 +7,7 @@ test('UI errors are recorded once per startup independently of presentation and 
   const logger=createLogger({runtimeId:'fixture',scopeId:'a'.repeat(64),stderr:line=>output.push(JSON.parse(line))});
   const error={ui_category:'runtime',ui_error_type:'TypeError',ui_script:'workspace.js',ui_line:12,ui_column:5};
   withLogContext({workflow_id:'some_workflow'},()=>logger.logUIException(error));
-  logger.logUIException({...error,ui_view:'library',ui_layout:'room'});
+  logger.logUIException({...error,ui_view:'library',ui_layout:'array'});
   assert.equal(output.length,1);
   assert.equal(output[0].event,'ui_exception');
   assert.equal(output[0].code,'ui_exception');
@@ -17,6 +17,28 @@ test('UI errors are recorded once per startup independently of presentation and 
 const {fixture,ErrorEvent,origin}=require('./ui-diagnostics.fixture.cjs');
 const {initializeLogging,diagnosticsStatus}=require('../src/shared/logging.cjs');
 const {ui_exception_limit:limit}=require('../../src/allfold/diagnostic_schema.json');
+const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+const {randomUUID}=require('node:crypto');
+const runFixture=require('./fixture-process.cjs');
+
+test('an uncaught TypeError in a sandboxed Electron window reaches the recent diagnostics ZIP',{timeout:35000},async t=>{
+  const root=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'allfold-ui-ipc-')));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  fs.writeFileSync(path.join(root,'fixture.yaml'),'keyword_expression: synthetic\n');
+  const runtimeId=randomUUID(),marker='private-ui-message-'+randomUUID();
+  const project=path.resolve(__dirname,'../..');
+  const run=(executable,script,env)=>runFixture(t,executable,[script,root,runtimeId,marker],{
+    env:{...process.env,...env},
+  }).catch(error=>{
+    throw new Error(`${path.basename(script)}: ${error.stderr || error.message}`,{cause:error});
+  });
+  const {stderr}=await run(require('electron'),path.join(__dirname,'ui-diagnostics-ipc.fixture.cjs'),
+    {ELECTRON_RUN_AS_NODE:''});
+  for(const line of stderr.split('\n').filter(line=>line.startsWith('{')))assert.ok(!line.includes(marker));
+  await run(path.join(project,'.venv/bin/python'),path.join(project,'tests/electron_ui_diagnostics_export.py'),
+    {PYTHONPATH:path.join(project,'src')});
+});
+
 function start(options={}) {
   const output=[];
   initializeLogging({runtimeId:'fixture',scopeId:'a'.repeat(64),stderr:line=>output.push(JSON.parse(line)),...options});
@@ -44,7 +66,7 @@ test('runtime, rejected Error, non-Error rejection and Intro failure use bounded
   assert.equal(output[0].ui_view,undefined);
   assert.deepEqual([output[1].ui_view,output[1].ui_layout,output[1].ui_palette,output[1].ui_mode,
     output[1].ui_reduced_motion,output[1].ui_viewport_width,output[1].ui_viewport_height],
-    ['library','room','classic','light',false,1280,720]);
+    ['library','array','classic','light',false,1280,720]);
   for(const packet of page.packets)assert.ok(Object.values(packet).every(v=>typeof v==='boolean' || Number.isSafeInteger(v)));
   assert.doesNotMatch(JSON.stringify([...page.packets,...output]),/private|https?:|reason|stack/);
 });
@@ -141,7 +163,6 @@ test('failed delivery, unusable context and throwing stack getters preserve the 
 });
 
 test('suppressed faults never reach the file writer or publish sink status, including after a disk failure',t=>{
-  const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
   const root=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'allfold-ui-faults-')));
   t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
   let notifications=0;

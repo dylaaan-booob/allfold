@@ -4,9 +4,12 @@
 @font-face{font-family:Geist Mono;src:url('assets/fonts/GeistMono-Bold.ttf');font-weight:700;font-display:swap}
 @font-face{font-family:MiSans;src:url('assets/fonts/MiSans-Regular.woff2');font-weight:400 700;font-display:swap}
 @font-face{font-family:'Source Sans 3';src:url('assets/fonts/SourceSans3VF-Upright.ttf.woff2') format('woff2');font-style:normal;font-weight:200 900;font-display:swap}
-@font-face{font-family:'Novecento Sans Wide';src:url('assets/fonts/fonnts.com-Novecento_sans_wide_Bold.otf') format('opentype');font-style:normal;font-weight:700;font-display:swap}
 *{box-sizing:border-box}body{height:100dvh;display:flex;flex-direction:column;margin:0;background:var(--bg);color:var(--fg);font:0.8125rem/1.5 var(--font-ui);overflow:hidden}button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;touch-action:manipulation}button:disabled{opacity:.3;cursor:default}:focus-visible{outline:none}button:hover:not(:disabled){color:var(--accent)}button:active:not(:disabled){transform:translateY(1px)}[hidden]{display:none!important}::selection{color:var(--bg);background:var(--fg)}kbd{font:0.625rem var(--font-ui);border:var(--rule-thin) solid var(--line-faint);padding:2px 4px;color:var(--text-muted)}
-.identity{display:flex;align-items:center;gap:14px}.identity-mark{height:46px;width:66px;background:var(--fg);color:var(--bg)}.identity strong{font-size:1.1875rem;line-height:1.2;letter-spacing:-.035em;display:block}.identity small{font-size:0.5625rem;letter-spacing:.08em;margin-top:3px;display:block}
+.identity{display:flex;align-items:center;gap:14px}.identity-mark{height:46px;width:66px;background:var(--fg);color:var(--bg)}.identity strong{font:700 1.3125rem/1.1 var(--font-display);letter-spacing:.02em;display:block}.identity small{font-size:0.5625rem;letter-spacing:.08em;margin-top:3px;display:block}
+:where(body > dialog, body > footer) :where(button, input, select, textarea, summary, a[href]):focus-visible {
+  outline: var(--rule-heavy) solid var(--fg);
+  outline-offset: 2px;
+}
 /* Shared viewport bounds. */
 .masthead{flex-shrink:0}
 #selected-view,#configuration-workspace{height:100%;max-height:100%;min-height:0;flex-shrink:1}
