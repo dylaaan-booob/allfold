@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 from pathlib import Path
 from datetime import datetime, timezone
 import re
@@ -44,6 +45,19 @@ __all__ = [
     "MetadataDelta", "PaperMetadata", "PaperNotFoundError", "PaperRecord", "PaperRepository",
     "PreprintResult", "RetryToken", "StaleWriteError", "UnsafePaperDatabase", "UnsupportedPaperSchema", "WriteToken",
 ]
+
+
+# Selecting the same columns for scoped and full reads also lets SQLite report
+# missing required columns before a malformed row reaches the shared decoder.
+_CORE = "SELECT paper_id, excluded, metadata_generation, operation_generation, body_generation FROM paper_core"
+_IDENTITIES = "SELECT paper_id, namespace, normalized_value FROM paper_identities"
+_METADATA = "SELECT paper_id, payload, abstract_generation FROM paper_metadata"
+_BODY = "SELECT paper_id, relative_path, source_url, size_bytes FROM paper_body"
+_BODY_SOURCE = "SELECT paper_id, pdf_source, fallback_used FROM paper_body_source"
+_PROJECTION = "SELECT paper_id, primary_namespace, primary_value, revision FROM paper_projection"
+_COLLECTION = "SELECT * FROM paper_collection"
+_BRANCHES = "SELECT * FROM paper_collection_branch"
+_DOWNLOAD = "SELECT * FROM paper_download"
 
 
 def _identities(direct_ids: ExternalIds) -> tuple[DirectIdentity, ...]:
@@ -105,39 +119,72 @@ class PaperRepository:
         self._database.validate()
 
     def _read(self, connection, paper_id: UUID) -> PaperRecord:
-        row = connection.execute("SELECT * FROM paper_core WHERE paper_id = ?", (str(paper_id),)).fetchone()
+        key = (str(paper_id),)
+
+        def one(query):
+            return connection.execute(query + " WHERE paper_id = ?", key).fetchone()
+
+        row = one(_CORE)
         if row is None:
             raise PaperNotFoundError(str(paper_id))
-        identities = tuple(DirectIdentity(*identity) for identity in connection.execute(
-            "SELECT namespace, normalized_value FROM paper_identities WHERE paper_id = ? ORDER BY namespace, normalized_value",
-            (str(paper_id),)))
-        metadata = connection.execute("SELECT payload, abstract_generation FROM paper_metadata WHERE paper_id = ?",
-                                      (str(paper_id),)).fetchone()
-        body = connection.execute("SELECT relative_path, source_url, size_bytes FROM paper_body WHERE paper_id = ?",
-                                  (str(paper_id),)).fetchone()
-        body_source = (connection.execute("SELECT pdf_source, fallback_used FROM paper_body_source WHERE paper_id = ?",
-                                        (str(paper_id),)).fetchone() if self._database.schema_version >= 5 else None)
-        projection = connection.execute("SELECT primary_namespace, primary_value, revision FROM paper_projection WHERE paper_id = ?",
-                                        (str(paper_id),)).fetchone()
+        identities = connection.execute(_IDENTITIES + " WHERE paper_id = ? ORDER BY namespace, normalized_value", key)
+        collection = one(_COLLECTION)
+        branches = connection.execute(_BRANCHES + " WHERE paper_id = ? ORDER BY name", key) if collection else ()
+        return self._decode(paper_id, row, identities=identities, metadata=one(_METADATA), body=one(_BODY),
+            body_source=one(_BODY_SOURCE) if self._database.schema_version >= 5 else None,
+            projection=one(_PROJECTION), collection=collection, branches=branches,
+            download=one(_DOWNLOAD) if self._database.schema_version >= 4 else None)
+
+    def _read_all(self, connection):
+        def by_paper(query):
+            return {row["paper_id"]: row for row in connection.execute(query)}
+
+        def children(query):
+            groups = defaultdict(list)
+            for row in connection.execute(query):
+                groups[row["paper_id"]].append(row)
+            return groups
+
+        core = by_paper(_CORE + " ORDER BY rowid")
+        if not core:
+            return ()
+        metadata = by_paper(_METADATA)
+        bodies = by_paper(_BODY)
+        sources = by_paper(_BODY_SOURCE) if self._database.schema_version >= 5 else {}
+        projections = by_paper(_PROJECTION)
+        collections = by_paper(_COLLECTION)
+        downloads = by_paper(_DOWNLOAD) if self._database.schema_version >= 4 else {}
+        identities = children(_IDENTITIES + " ORDER BY paper_id, namespace, normalized_value")
+        branches = children(_BRANCHES + " ORDER BY paper_id, name") if collections else {}
+
+        papers = []
+        # As in a point read, each enumerated UUID addresses its canonical spelling.
+        for stored_id in core:
+            paper_id = UUID(stored_id)
+            key = str(paper_id)
+            row = core.get(key)
+            if row is None:
+                raise PaperNotFoundError(key)
+            papers.append(self._decode(paper_id, row, identities=identities.get(key, ()), metadata=metadata.get(key),
+                body=bodies.get(key), body_source=sources.get(key), projection=projections.get(key),
+                collection=collections.get(key), branches=branches.get(key, ()), download=downloads.get(key)))
+        return tuple(papers)
+
+    def _decode(self, paper_id, row, *, identities, metadata, body, body_source, projection, collection, branches, download):
         if projection is None:
             raise PaperDatabaseCorrupt("Paper projection is missing")
-        collection = connection.execute("SELECT * FROM paper_collection WHERE paper_id = ?", (str(paper_id),)).fetchone()
         try:
             collection_record = None
             if collection is not None:
                 if collection["metadata_generation"] != row["metadata_generation"]:
                     raise ValueError("Collection belongs to another metadata lifetime")
-                branches = tuple(CollectionBranch(branch["name"], branch["state"], branch["last_sequence"], branch["reason"])
-                                 for branch in connection.execute(
-                                     "SELECT * FROM paper_collection_branch WHERE paper_id = ? ORDER BY name", (str(paper_id),)))
+                saved_branches = tuple(CollectionBranch(branch["name"], branch["state"], branch["last_sequence"], branch["reason"])
+                                       for branch in branches)
                 collection_record = CollectionRecord(collection["metadata_generation"], collection["attempt"],
-                                                     UUID(collection["lifecycle_id"]), collection["status"],
-                                                     bool(collection["cancel_requested"]), collection["reason"], branches,
-                                                     WriteToken(self.workspace_id, paper_id, collection["metadata_generation"],
-                                                                collection["operation_generation"], collection["abstract_generation"],
-                                                                collection["body_generation"]))
-            download = (connection.execute("SELECT * FROM paper_download WHERE paper_id = ?", (str(paper_id),)).fetchone()
-                        if self._database.schema_version >= 4 else None)
+                    UUID(collection["lifecycle_id"]), collection["status"], bool(collection["cancel_requested"]),
+                    collection["reason"], saved_branches, WriteToken(self.workspace_id, paper_id,
+                        collection["metadata_generation"], collection["operation_generation"],
+                        collection["abstract_generation"], collection["body_generation"]))
             download_record = None
             if download is not None:
                 captured = WriteToken(self.workspace_id, paper_id, download["metadata_generation"],
@@ -145,14 +192,19 @@ class PaperRepository:
                 download_record = DownloadRecord(DownloadToken(captured, download["attempt"], UUID(download["lifecycle_id"]),
                     DirectIdentity(download["primary_namespace"], download["primary_value"])), download["status"],
                     download["reason"], OutputOwnership.model_validate_json(download["output"]) if download["output"] else None)
+            body_record = None
+            if body is not None:
+                fields = dict(relative_path=body["relative_path"], source_url=body["source_url"], size_bytes=body["size_bytes"])
+                if body_source:
+                    fields.update(pdf_source=body_source["pdf_source"], fallback_used=bool(body_source["fallback_used"]))
+                body_record = BodyReference.model_validate(fields)
             return PaperRecord(self.workspace_id, UUID(row["paper_id"]), bool(row["excluded"]),
                                row["metadata_generation"], row["operation_generation"],
-                               metadata["abstract_generation"] if metadata else None,
-                               row["body_generation"], identities,
-                               PaperMetadata.model_validate_json(metadata["payload"]) if metadata else None,
-                               BodyReference.model_validate(dict(body) | (dict(pdf_source=body_source['pdf_source'],
-                                   fallback_used=bool(body_source['fallback_used'])) if body_source else {})) if body else None,
-                               DirectIdentity(projection[0], projection[1]) if projection[0] else None,
+                               metadata["abstract_generation"] if metadata else None, row["body_generation"],
+                               tuple(DirectIdentity(item["namespace"], item["normalized_value"]) for item in identities),
+                               PaperMetadata.model_validate_json(metadata["payload"]) if metadata else None, body_record,
+                               DirectIdentity(projection["primary_namespace"], projection["primary_value"])
+                               if projection["primary_namespace"] else None,
                                projection["revision"], collection_record, download_record)
         except ValueError as error:
             raise PaperDatabaseCorrupt("Invalid saved Paper") from error
@@ -170,10 +222,9 @@ class PaperRepository:
         """One coherent UI snapshot; qualification tokens are not revisions."""
         with self._database.transaction() as connection:
             revision = connection.execute("SELECT revision FROM library_state WHERE singleton = 1").fetchone()[0]
-            ids = (paper_id,) if paper_id is not None else (
-                UUID(row[0]) for row in connection.execute("SELECT paper_id FROM paper_core ORDER BY rowid"))
-            papers = tuple(self._read(connection, key) for key in ids)
-            return revision, papers
+            if paper_id is not None:
+                return revision, (self._read(connection, paper_id),)
+            return revision, self._read_all(connection)
 
     def snapshot_many(self, paper_ids: tuple[UUID, ...]) -> tuple[int, tuple[PaperRecord, ...]]:
         """Read only requested records with their one SQLite snapshot revision."""

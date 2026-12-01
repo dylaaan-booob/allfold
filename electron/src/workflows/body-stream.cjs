@@ -215,6 +215,14 @@ async function readResponse(response,signal) {
   }
   return {body:chunks.join(''),partial};
 }
+function isPartialRepresentation(response) {
+  if(response.status!==206)return false;
+  const range=/^bytes (\d+)-(\d+)\/(\d+)$/i.exec(response.headers.get('content-range') || '');
+  if(!range)return false;
+  const [,first,last,total]=range;
+  const start=BigInt(first),end=BigInt(last),length=BigInt(total);
+  return start<=end && end<length && (start>0n || end+1n<length);
+}
 async function sniffBody(body,signal) {
   if(!body)return {pdf:false,body:null};
   const reader=body.getReader(),chunks=[];let prefix=Buffer.alloc(0),ended=false,firstByteAt;
@@ -308,6 +316,8 @@ async function executeBodyStream(browser,data,{signal,progress=()=>{},observe=()
     const contentType=(response.headers.get('content-type')||'').split(';')[0].trim().toLowerCase();
     const sniffed=await sniffBody(response.body,stop);body=sniffed.body;
     if(response.status>=200&&response.status<300&&sniffed.pdf) {
+      // This GET has no range assembler. The finally block settles the stream and fd.
+      if(isPartialRepresentation(response))return {outcome:'failed',kind:'failed',diagnostic_code:'transport-failed'};
       const writerFS=Object.create(fs);
       for(const method of ['write','writev','fsync','close'])writerFS[method]=(...args)=>{
         const callback=args.pop();fs[method](...args,(error,...values)=>{

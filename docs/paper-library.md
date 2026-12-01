@@ -300,9 +300,12 @@ Workspace and file identity to the application. Rollback or failed COMMIT
 publishes nothing. Notification delivery is independent of the committed
 result and does not read the changed Papers again.
 
-Bounded ID snapshots read saved facts and revisions together in one read
-transaction. Shared Paper projections preserve absent IDs separately from
-identity-only records. Runtime reservations publish live changes without
+A complete snapshot reads the revision and scans each applicable relation once
+inside the checked read transaction. Core rows retain rowid order. Identities
+and Collection branches retain their per-Paper ordering. Reads for specific IDs
+use indexed lookups and share record decoding and validation with full reads.
+Bounded snapshots read saved facts and revisions together in one transaction and
+distinguish absent IDs from identity-only records. Runtime reservations publish live changes without
 writing SQLite. Finished work releases occupancy even after terminal storage
 failure. The exact original token can still require settlement on the next
 explicit operation. Read projections never perform that write or renew

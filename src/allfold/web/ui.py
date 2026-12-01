@@ -118,11 +118,13 @@ def install_ui(app: FastAPI, csrf_token: str) -> None:
             workspace = view.workspace
             papers = list(view.papers.values())
             counts = Counter(paper['status'] for paper in papers)
-            return response(dict(workspace_id=workspace.workspace_id, revision=workspace.revision, observation=view.observation,
+            # Paper projections already contain JSON values. Only the envelope carries a UUID.
+            return JSONResponse(dict(workspace_id=str(workspace.workspace_id) if workspace.workspace_id else None,
+                revision=workspace.revision, observation=view.observation,
                 initialized=workspace.initialized, papers=papers,
                 sources=[dict(key=key, name=name) for key, name in view.sources], csrf_token=csrf_token,
                 counts=dict(candidates=counts[PaperStatus.CANDIDATE], downloaded=counts[PaperStatus.DOWNLOADED],
-                            trash=counts[PaperStatus.TRASH])))
+                            trash=counts[PaperStatus.TRASH])), headers={"Cache-Control": "no-store"})
         except UnsafePaperDatabase as error:
             return response(dict(message=str(error), code='workspace_identity_changed', workspace_invalidated=True), 409)
         except (ContentChangedError, PaperDatabaseBusy) as error:
