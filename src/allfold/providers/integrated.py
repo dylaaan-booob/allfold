@@ -91,15 +91,23 @@ def _short_authorships(raw):
 
 
 def _check_openalex_details(listing, details):
-    if _short_authorships(details) or (details.get('locations_count') or 0) > len(details.get('locations') or ()):
+    authors = details.get('authorships')
+    locations = details.get('locations')
+    location_count = details.get('locations_count')
+    if ((authors is not None and not isinstance(authors, list))
+            or (locations is not None and not isinstance(locations, list))
+            or (location_count is not None and (type(location_count) is not int or location_count < 0))):
+        raise DiscoveryError('Incomplete: OpenAlex singleton has invalid authorships or locations')
+    if _short_authorships(details) or (location_count or 0) > len(locations or ()):
         raise DiscoveryError('Incomplete: OpenAlex singleton still has shortened authorships or locations')
     if not _short_authorships(listing):
         return
-    authors = details.get('authorships')
     listed = len(listing.get('authorships') or ())
-    expected = _positive(listing.get('authors_count') or 0, 'OpenAlex authors_count')
-    if not isinstance(authors, list) or not authors or len(authors) < max(expected, listed):
+    if not authors or len(authors) < listed:
         raise DiscoveryError('Incomplete: OpenAlex singleton has missing authors')
+    expected = listing.get('authors_count')
+    if expected is not None and len(authors) != _positive(expected, 'OpenAlex authors_count'):
+        raise DiscoveryError('Incomplete: OpenAlex singleton byline disagrees with list author count')
     returned_count = details.get('authors_count')
     if returned_count is not None and (type(returned_count) is not int or returned_count != len(authors)):
         raise DiscoveryError('Incomplete: OpenAlex singleton author count disagrees with byline')

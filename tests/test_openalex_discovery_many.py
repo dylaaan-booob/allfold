@@ -231,7 +231,8 @@ def test_record_isolation_does_not_continue_after_authority_revocation(revocatio
 
 @pytest.mark.parametrize('singleton', ['unavailable', 'wrong_work', 'still_flagged', 'missing_authors',
                                        'shorter_than_count', 'unnamed_author', 'malformed_name', 'same_unknown_total',
-                                       'contradictory_count', 'malformed_count'])
+                                       'contradictory_count', 'malformed_count', 'changed_total',
+                                       'byline_not_array', 'locations_not_array', 'invalid_locations_count', 'non_object'])
 def test_incomplete_authors_leave_other_fields_usable_without_full_cache(singleton):
     listing = work(1, is_authors_truncated=True, authors_count=2, abstract_inverted_index={'Verified': [0]})
     details = work(1, authorships=[{'author': {'display_name': 'Correct A'}},
@@ -246,7 +247,17 @@ def test_incomplete_authors_leave_other_fields_usable_without_full_cache(singlet
         details['authorships'].pop()
     elif singleton == 'unnamed_author':
         details['authorships'][1] = {}
-
+    elif singleton == 'changed_total':
+        details['authorships'].append({'author': {'display_name': 'Correct C'}})
+        details['authors_count'] = 3
+    elif singleton == 'byline_not_array':
+        details['authorships'] = 7
+    elif singleton == 'locations_not_array':
+        details['locations'] = 7
+    elif singleton == 'invalid_locations_count':
+        details['locations_count'] = 'unknown'
+    elif singleton == 'non_object':
+        details = []
     elif singleton == 'contradictory_count':
         details['authors_count'] = 1
     elif singleton == 'malformed_count':
