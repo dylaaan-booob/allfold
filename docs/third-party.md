@@ -7,6 +7,9 @@ Dependencies and assets retain their individual terms.
 
 - Frontend assets and complete notices: [SOURCES](../frontend/ui/SOURCES.md) and
   [licenses](../frontend/ui/licenses/).
+- The startup Intro includes fixed outlined English lettering from the Blog Theme.
+  Its [lettering notice](../frontend/ui/licenses/Blog-Theme-boot-lettering-notice.txt)
+  accompanies the animation's MIT notice in the delivered UI.
 - Browser identity: `browser-identity.cjs` reads the tracked unmodified
   UserAgent-Switcher Agent/Network/override and embedded UAParser files. Their
   notices, full UAParser corresponding source and MPL license remain under

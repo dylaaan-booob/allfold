@@ -136,6 +136,30 @@ task starts, final results, state transitions and failures remain recorded at al
 levels; user history is independent of technical verbosity. Configuration changes
 retain existing workflow-stop rules and do not migrate active Service mappings.
 
+### Main UI exceptions
+
+The main Allfold document installs its collector before the application scripts.
+It listens for script errors and unhandled Promise rejections. A startup Intro
+failure uses the same channel. Each report carries a fixed category and a known
+error type or `Unknown`. When available, the renderer resolves a frame against
+an exact list of packaged scripts and retains its static identifier and bounded
+line and column. It reads the current view, applicable Workspace or Library
+layout, Palette identifier, effective mode, reduced motion and viewport size at
+the time of the fault. Missing location or presentation data is allowed.
+
+Only bounded integers (including enum indexes) and the reduced-motion flag
+cross the sandbox IPC channel. Main checks the sender and main document frame,
+validates the payload independently and emits an Electron error with the fixed
+code `ui_exception` under the current startup and configuration. Category, error
+type and optional script/line/column identify a fault. The renderer suppresses
+repeats. Main retains at most 24 distinct fingerprints per startup, including
+across renderer reloads and Logs Reset. Filtering happens before any file write
+or integrity notification. The recent export shows the code in `key_errors`
+and the controlled fields in `events.jsonl`. These faults have no business
+associations and create no History tasks. Resource errors, external Browser
+documents, Workers and raw error messages, reasons and stacks are outside
+this collection.
+
 ## Local export
 
 History offers **导出本次诊断** for a retained task. Settings offers **导出最近诊断**

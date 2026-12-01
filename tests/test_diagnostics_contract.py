@@ -221,3 +221,81 @@ process.stdout.write(JSON.stringify(recovery.summary()));
     assert validate_event({**native_events[1], 'recovery_action': {'url': 'https://PRIVATE_SENTINEL'}}) is None
     assert validate_event({**native_events[1], 'event': 'recovery_exhausted'}) is None
     assert 'wait_ms' not in validate_event({**native_events[1], 'wait_ms': True, 'body': 'PRIVATE_SENTINEL'})
+
+
+def test_main_ui_errors_have_recent_evidence_without_task_associations(tmp_path):
+    from allfold.diagnostics import validate_event
+
+    root = tmp_path / 'logs'
+    store = DiagnosticStore(tmp_path / 'fixture.yaml', root=root, runtime_id='ui_fixture')
+    store.begin('login', 'login_task', workflow_id='login_workflow')
+    script = r"""
+const {initializeLogging,withLogContext}=require('./electron/src/shared/logging.cjs');
+const {fixture,ErrorEvent,origin}=require('./electron/tests/ui-diagnostics.fixture.cjs');
+initializeLogging({root:process.argv[1],scopeId:process.argv[2],runtimeId:'ui_fixture'});
+const {renderer}=fixture();
+const page=renderer({workspaceNavigation:{current:()=>'library'},
+  allfoldAppearance:{current:{palette:'custom',resolvedMode:'dark',reducedMotion:true}}});
+withLogContext({workflow_id:'login_workflow',task_id:'login_task',request_id:'native_request'},()=>{
+  const error=new TypeError('PRIVATE_SENTINEL title, token and configuration path');
+  error.stack='PRIVATE_SENTINEL\n    at fail ('+origin+'/static/ui/ui-transitions.js:19:8)';
+  page.emit('error',new ErrorEvent({error}));
+  page.emit('unhandledrejection',{reason:{message:'PRIVATE_SENTINEL',url:'https://private.test'}});
+  page.window.allfoldUIDiagnostics.introFailure(error);
+});
+"""
+    completed = subprocess.run(['node', '-e', script, str(root), store.scope_id], check=True,
+        cwd=Path(__file__).resolve().parents[1], capture_output=True)
+    assert b'PRIVATE_SENTINEL' not in completed.stderr and b'private.test' not in completed.stderr
+    assert store.finish('login_task', 'opened')
+
+    with zipfile.ZipFile(io.BytesIO(store.export())) as recent:
+        events = [json.loads(line) for line in recent.read('events.jsonl').splitlines()]
+        faults = [e for e in events if e['event'] == 'ui_exception']
+        assert len(faults) == 3
+        assert {e['ui_category'] for e in faults} == {'runtime', 'unhandled_rejection', 'intro_failure'}
+        runtime = next(e for e in faults if e['ui_category'] == 'runtime')
+        assert runtime == dict(schema_version=1, time=runtime['time'], level='error', source='electron',
+            event='ui_exception', code='ui_exception', runtime_id='ui_fixture', scope_id=store.scope_id,
+            ui_category='runtime', ui_error_type='TypeError', ui_script='ui-transitions.js', ui_line=19, ui_column=8,
+            ui_view='library', ui_layout='room', ui_palette='custom', ui_mode='dark', ui_reduced_motion=True,
+            ui_viewport_width=1280, ui_viewport_height=720)
+        assert all(not {'workflow_id', 'task_id', 'request_id'} & e.keys() for e in faults)
+        assert json.loads(recent.read('summary.json'))['key_errors'] == [{'code': 'ui_exception'}] * 3
+        assert json.loads(recent.read('manifest.json'))['integrity']['invalid_records'] == 0
+        for forged in [dict(ui_script='/private/workspace.js'), dict(workflow_id='login_workflow'),
+                       dict(source='python'), dict(level='info'), dict(code='failed'), dict(ui_line=True),
+                       dict(ui_viewport_width=99999), dict(ui_palette='private palette'), dict(ui_mode='x' * 200)]:
+            assert validate_event({**runtime, **forged}) is None
+        assert all(b'PRIVATE_SENTINEL' not in recent.read(name) and b'private.test' not in recent.read(name)
+                   for name in recent.namelist())
+    with zipfile.ZipFile(io.BytesIO(store.export('login_task'))) as task:
+        assert b'ui_exception' not in task.read('events.jsonl')
+        assert json.loads(task.read('summary.json'))['key_errors'] == []
+    assert [r['task_id'] for r in store.history()['records']] == ['login_task']
+
+
+def test_crowded_recent_summary_retains_an_included_ui_fault(tmp_path):
+    store = DiagnosticStore(tmp_path / 'fixture.yaml', root=tmp_path / 'logs')
+    store.begin('login', 'login_task')
+    script = r"""
+const {createLogger}=require('./electron/src/shared/logging.cjs');
+const logger=createLogger({root:process.argv[1],scopeId:process.argv[2],runtimeId:'summary_fixture',stderr(){}});
+for(let status=400;status<500;status++)logger.log('error','task_finished',{
+  task_id:'login_task',request_id:'request_'+status,action:'prepare_service',code:'http_error',status,
+});
+logger.logUIException({ui_category:'runtime',ui_error_type:'TypeError'});
+"""
+    subprocess.run(['node', '-e', script, str(tmp_path / 'logs'), store.scope_id],
+                   cwd=Path(__file__).resolve().parents[1], check=True)
+    store.finish('login_task', 'opened')
+    with zipfile.ZipFile(io.BytesIO(store.export())) as recent:
+        events = [json.loads(line) for line in recent.read('events.jsonl').splitlines()]
+        assert sum(e['level'] == 'error' for e in events) == 101
+        errors = json.loads(recent.read('summary.json'))['key_errors']
+        assert len(errors) == 100
+        assert [e['status'] for e in errors[:-1]] == list(range(400, 499))
+        assert errors[-1] == {'code': 'ui_exception'}
+    with zipfile.ZipFile(io.BytesIO(store.export('login_task'))) as task:
+        errors = json.loads(task.read('summary.json'))['key_errors']
+        assert [e['status'] for e in errors] == list(range(400, 500))

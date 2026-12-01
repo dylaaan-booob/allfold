@@ -23,6 +23,18 @@ function recoveryEvidence(details) {
 function sanitize(record) {
   const result={};
   for(const [key,value] of Object.entries(record || {}))if(schema.fields[key] && valid(value,schema.fields[key]))result[key]=value;
+  if(result.event==='ui_exception') {
+    if(result.level!=='error' || result.source!=='electron' || result.code!=='ui_exception')return null;
+    const payload={};
+    for(const [key,value] of Object.entries(record)) {
+      if(schema.required.includes(key) || key==='code' || key==='scope_id')continue;
+      if(!Object.hasOwn(schema.ui_exception_fields,key) || !valid(value,schema.ui_exception_fields[key]))return null;
+      payload[key]=value;
+    }
+    if((payload.ui_line!==undefined && !payload.ui_script) || (payload.ui_column!==undefined && !payload.ui_line))return null;
+    if(payload.ui_layout && (payload.ui_layout==='list'?payload.ui_view!=='workspace':payload.ui_view!=='library'))return null;
+    Object.assign(result,payload);
+  }
   if(schema.required.some(key=>result[key]===undefined)
     || (schema.events_require[result.event] || []).some(key=>result[key]===undefined))return null;
   return result;
@@ -30,7 +42,14 @@ function sanitize(record) {
 function createLogger({root,runtimeId='uninitialized',scopeId,level,stderr=line=>process.stderr.write(line),...limits}={}) {
   const writer=root?new DiagnosticWriter({root,scopeId,...limits}):null;
   let detailLevel=normalizedLevel(level);
+  const uiFingerprints=new Set();
   return {
+    logUIException(payload) {
+      if(uiFingerprints.size>=schema.ui_exception_limit || !payload || typeof payload!=='object' || Array.isArray(payload))return;
+      // Reject renderer-provided metadata, unknown fields and malformed optional values before any writer call.
+      if(Object.keys(payload).some(key=>!Object.hasOwn(schema.ui_exception_fields,key)))return;
+      context.run({},()=>this.log('error','ui_exception',{...payload,code:'ui_exception'}));
+    },
     log(level,event,details={}) {
       const supplied={...context.getStore(),...details};
       if(scopeId && supplied.scope_id && supplied.scope_id!==scopeId){writer?.omit();return;}
@@ -40,6 +59,11 @@ function createLogger({root,runtimeId='uninitialized',scopeId,level,stderr=line=
       const record=sanitize({...supplied,schema_version:1,time:new Date().toISOString(),level,event,source:'electron',runtime_id:runtimeId,
         ...(scopeId?{scope_id:scopeId}:{})});
       if(!record)return;
+      if(event==='ui_exception'){
+        const fingerprint=JSON.stringify(schema.ui_exception_fingerprint.map(key=>record[key]??null));
+        if(uiFingerprints.size>=schema.ui_exception_limit || uiFingerprints.has(fingerprint))return;
+        uiFingerprints.add(fingerprint);
+      }
       const threshold=levels[normalizedLevel(process.env.ALLFOLD_LOG_LEVEL || detailLevel)];
       if(schema.optional_detail_events.includes(event) && levels[level]<threshold)return;
       // A logging failure never changes the caller's result or save settlement.
@@ -71,6 +95,7 @@ function errorCode(error) {
     || (error?.name==='AbortError'?'canceled':/timed out|timeout/i.test(error?.message || '')?'timeout':'failed');
 }
 function hostname(url) {try{return new URL(url).hostname;}catch{return undefined;}}
-module.exports={log:(...args)=>logger.log(...args),initializeLogging,createLogger,withLogContext,associationLogContext,
+module.exports={log:(...args)=>logger.log(...args),logUIException:value=>logger.logUIException(value),
+  initializeLogging,createLogger,withLogContext,associationLogContext,
   diagnosticsStatus:()=>logger.status(),diagnosticsReset:data=>logger.reset(data),setLogLevel:level=>logger.setLevel(level),
   sanitize,errorCode,hostname,recoveryEvidence};
