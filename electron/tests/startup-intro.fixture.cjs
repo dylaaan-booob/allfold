@@ -70,6 +70,7 @@ app.whenReady().then(async()=>{
       ${bootstrap.slice(0,-1).map(file=>`<script defer src="${file}"></script>`).join('')}
       <script defer src="setup.js"></script><script defer src="ui-transitions.js"></script>`);
     win=new BrowserWindow({show:false,webPreferences:{sandbox:true,contextIsolation:true,backgroundThrottling:false,partition:'startup-test'}});
+    await win.loadURL('about:blank');
     const contents=win.webContents,js=code=>contents.executeJavaScript(code);
     contents.debugger.attach('1.3');
     const requests=[];
@@ -86,8 +87,11 @@ app.whenReady().then(async()=>{
     }
     async function start(mode){
       requests.length=0;
+      await contents.debugger.sendCommand('Emulation.setEmulatedMedia',{features:[{
+        name:'prefers-reduced-motion',value:mode==='system-reduce'?'reduce':'no-preference',
+      }]});
       await win.loadFile(path.join(temp,'index.html'),{query:{case:mode}});
-      if(!['skip','reduce','inspector','reload'].includes(mode)){
+      if(!['skip','reduce','system-reduce','inspector','reload'].includes(mode)){
         await ready('sceneRequested && !!document.querySelector("dialog:modal")');
         // Retain the fixture nodes to inspect their actual Chromium listeners after removal.
         await js("window.introNodes=[...document.querySelectorAll('dialog,dialog *')]; true");
@@ -106,7 +110,7 @@ app.whenReady().then(async()=>{
       });
       assert.equal(exceptionDetails,undefined);assert.equal(result.value,true,'all Intro listeners released');
     }
-    for(const mode of ['inspector','skip','reduce']){
+    for(const mode of ['inspector','skip','reduce','system-reduce']){
       await start(mode);
       assert.deepEqual(await js('[sceneRequested,scenes,rafCount]'),[false,0,0]);
       assert.deepEqual(new Set(requests),new Set(['index.html','setup.js',...bootstrap]),mode+' loaded an unexpected dedicated asset');
