@@ -148,9 +148,13 @@
         <button id="list-trash" class="rail-button" title="TRASH" aria-label="Trash" aria-pressed="false" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7"/></svg><span id="trash-count" class="rail-badge">00</span></button>
       </div>
     </nav>
-    <aside id="list-index-sidebar" class="workspace-sidebar" data-sidebar="left" aria-label="Index" tabindex="-1" hidden><div class="sidebar-resize" role="separator" tabindex="0" aria-label="Resize Index" aria-orientation="vertical"></div><div class="sidebar-heading"><span>INDEX</span><button data-sidebar-close aria-label="Close Index">×</button></div><div id="list-index" data-sidebar-list tabindex="-1" aria-label="Candidate Papers"></div></aside>
-    <div id="list-content" class="workspace-content" tabindex="-1">
+    <aside id="list-index-sidebar" class="workspace-sidebar" data-sidebar="left" aria-label="Index" tabindex="-1" hidden>
+      <div class="sidebar-resize" role="separator" tabindex="0" aria-label="Resize Index" aria-orientation="vertical"></div>
+      <div class="sidebar-heading"><span>INDEX</span><button data-sidebar-close aria-label="Close Index">×</button></div>
       <select id="list-source-filter" aria-label="Filter by source" disabled><option value="">All sources</option></select>
+      <div id="list-index" data-sidebar-list tabindex="-1" aria-label="Candidate Papers"></div>
+    </aside>
+    <div id="list-content" class="workspace-content" tabindex="-1">
       <p id="load-status" role="status">正在载入 Workspace…</p>
       <div id="list-empty-state" hidden>
         <p id="list-empty" role="status"></p>

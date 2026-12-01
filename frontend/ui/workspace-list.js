@@ -130,18 +130,15 @@ function renderIndex({preserveViewport=false,reordered}={}) {
   renderSelection();refreshActions();
 }
 function selectPaper(id) {
-  if(busy() || !ids.includes(id))return false;
+  if(busy() || !ids.includes(id))return;
   selected=id;missingPaper=false;
   renderSelection({reveal:true});
-  return true;
 }
-function moveSelection(delta,{focusIndex=false}={}) {
-  if(!shown() || busy() || !ids.length)return false;
+function moveSelection(delta) {
+  if(!shown() || busy() || !ids.length)return;
   const current=ids.indexOf(selected);
   const next=current<0?(delta<0?ids.length-1:0):(current+delta+ids.length)%ids.length;
-  if(!selectPaper(ids[next]))return false;
-  if(focusIndex && !$('list-index-sidebar').hidden)indexRows.get(selected).focus({preventScroll:true});
-  return true;
+  selectPaper(ids[next]);
 }
 function changeResult(nextStatus,nextFilter) {
   if(!shown() || busy() || (status===nextStatus && filter===nextFilter))return;
@@ -191,7 +188,8 @@ window.addEventListener('business-workspace-context',()=>{
 for(const next of statuses)$('list-'+next).addEventListener('click',()=>changeResult(next,filter));
 filterInput.addEventListener('change',()=>changeResult(status,filterInput.value));
 $('list-clear-source').addEventListener('click',()=>{
-  changeResult(status,'');filterInput.focus({preventScroll:true});
+  changeResult(status,'');
+  ($('list-index-sidebar').hidden?indexToggle:filterInput).focus({preventScroll:true});
 });
 $('previous-paper').addEventListener('click',()=>moveSelection(-1));
 $('next-paper').addEventListener('click',()=>moveSelection(1));
@@ -213,13 +211,3 @@ window.addEventListener('workspace-ready',initialize);
 if(reader.ready())initialize();else refreshActions();
 for(const event of ['paper-reading-state','workspace-navigation-state'])
   window.addEventListener(event,()=>{refreshActions();openLinkedPaper();});
-function arrowKey(event) {
-  if(event.defaultPrevented || $('selected-view').closest('[inert]') || !shown() || busy() ||
-      event.altKey || event.metaKey || event.ctrlKey || event.shiftKey || document.querySelector('dialog[open]') ||
-      event.target.isContentEditable || event.target.closest('input,textarea,select,[contenteditable]'))return;
-  const vertical=event.key==='ArrowUp' || event.key==='ArrowDown';
-  const horizontal=event.key==='ArrowLeft' || event.key==='ArrowRight';
-  if(!vertical && (!horizontal || !selected || ids.length<2))return;
-  if(moveSelection(event.key==='ArrowUp' || event.key==='ArrowLeft'?-1:1,{focusIndex:vertical}))event.preventDefault();
-}
-document.addEventListener('keydown',arrowKey);

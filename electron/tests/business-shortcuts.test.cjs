@@ -17,7 +17,7 @@ for(const status of ['candidates','downloaded','trash'])test(`Browser controls l
     await f.get('list-index').children[0].emit('click');
   }
   const selected=()=>f.get('list-index').children.find(row=>row.getAttribute('aria-current')==='true')?.dataset.indexId;
-  const first='paper-1',second='paper-2';
+  const first='paper-1';
   assert.equal(selected(),first);
 
   // Workbench makes the Allfold ancestor inert while trusted Browser controls remain active.
@@ -27,9 +27,4 @@ for(const status of ['candidates','downloaded','trash'])test(`Browser controls l
     assert.equal(selected(),first,`${id} must preserve the hidden selection`);
     assert.equal(event.defaultPrevented,false,`${id} must retain its own keyboard behavior`);
   }
-
-  f.get('allfold-pane').inert=false;
-  const event=keydown(f.document,f.get('list-index'),'ArrowDown');
-  assert.equal(selected(),second);
-  assert.equal(event.defaultPrevented,true);
 });

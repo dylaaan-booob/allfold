@@ -51,6 +51,31 @@ def test_autosave_updates_only_supplied_library_collections(tmp_path):
         assert accepted['custom_labels'] == ['Independent Label']
 
 
+def test_journal_move_saves_group_and_order_together_across_restart(tmp_path):
+    from allfold.config import JournalConfig
+    from settings_api_helpers import seed_library
+
+    config, _, biometrics, service = current_library(tmp_path)
+    annals = JournalConfig(name='Annals', issn='0090-5364')
+    applied = JournalConfig(name='Annals of Applied Statistics', issn='1932-6157',
+                            access_service_id=service.id, labels=('Read',))
+    seed_library(config, biometrics, annals, applied, groups=('Statistics',),
+                 custom_labels=('Read',), access_services=(service,))
+    endpoint = '/api/ui/settings/autosave'
+    with TestClient(create_app(config, electron_bridge=OfflineBridge()), base_url='http://localhost') as client:
+        opened = client.get('/api/ui/settings').json()
+        original = opened['values']['library']
+        first, middle, last = original['journals']
+        moved = [last | {'group': first['group']}, first, middle]
+        saved = client.post(endpoint, json=patch_body(opened, journals=moved)).json()
+        assert saved['saved']
+        stale = client.post(endpoint, json=patch_body(opened, journals=original['journals'])).json()
+        assert not stale['saved'] and stale['outcome'] == 'REVISION_CONFLICT'
+
+    with TestClient(create_app(config, electron_bridge=OfflineBridge()), base_url='http://localhost') as client:
+        assert client.get('/api/ui/library').json()['library'] == original | {'journals': moved}
+
+
 @pytest.mark.parametrize('accept_at', ['reload', 'task'])
 def test_settings_subscription_reflects_only_saved_and_accepted_configuration(tmp_path, accept_at):
     from settings_api_helpers import form

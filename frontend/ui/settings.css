@@ -40,7 +40,6 @@
 .s-field-error{font-size:var(--text-caption);color:var(--accent);line-height:1.7}
 :is(#configuration-workspace,#workflows-page,#settings-shell) [aria-invalid=true]{border-color:var(--accent)}
 .s-directory-list{min-height:0;overflow:auto;flex:1;scrollbar-width:thin;padding:4px 0}
-.s-card-labels{margin-top:8px;font-size:var(--text-caption);line-height:1.6;overflow-wrap:anywhere}
 .s-label-field{display:grid;gap:8px;min-width:0;font-size:var(--text-caption);color:var(--text-muted)}
 .s-label-select{min-width:0;color:var(--fg)}
 .s-label-select>summary{display:flex;align-items:center;gap:10px;min-width:0;min-height:42px;padding:8px 10px;border:var(--rule-thin) solid var(--line-faint);font-size:var(--text-body);cursor:pointer;list-style:none}
@@ -53,13 +52,31 @@
 .s-directory-row[data-drop=true]{outline:var(--rule-thin) solid var(--accent);outline-offset:-1px}
 .s-browser{display:flex;flex-direction:column;min-width:0;min-height:0;padding:24px 0 18px}
 .s-browser-head{flex-shrink:0;display:grid;gap:12px;padding-bottom:16px;border-bottom:var(--rule-thin) solid var(--line-faint)}
-.s-journal-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(200px,100%),1fr));gap:16px;align-content:start;overflow:auto;min-height:0;padding:16px 5px 16px;scrollbar-width:thin;flex:1}
 #s-library-page{position:relative}
-.s-journal-card{background:var(--panel);border:var(--rule-thin) solid var(--line-faint);position:relative;padding:14px;min-width:0;cursor:pointer}
-.s-card-art{aspect-ratio:1;position:relative;overflow:hidden;display:flex;justify-content:center;align-items:center;background:var(--well);margin-bottom:10px}
+.s-journal-grid{display:flex;flex:1;flex-direction:column;min-width:0;min-height:0}
+.s-grid-toolbar{display:flex;flex:none;gap:.75rem;align-items:center;justify-content:flex-end;position:relative;padding:9px min(var(--grid-inset),20%)}
+#s-journals .s-grid-toolbar label{letter-spacing:.08em;font-weight:600;white-space:nowrap}
+#s-journals .s-grid-toolbar select{width:auto;max-width:100%;height:auto;padding:4px 6px;font-size:var(--text-small)}
+.s-grid-focus-name{position:absolute;z-index:2;inset-inline:0;top:100%;margin-inline:auto;width:fit-content;max-width:100%;padding:5px 9px;background:var(--fg);color:var(--bg);font:500 var(--text-body)/1.4 var(--font-reading);overflow-wrap:anywhere;pointer-events:none}
+.s-grid-viewport{overflow:auto;scrollbar-width:thin;scrollbar-gutter:stable;overflow-anchor:none;min-height:0;flex:1;padding:8px min(var(--grid-inset),20%) 16px;scroll-padding:8px}
+.s-grid-sections{display:grid;gap:var(--grid-section-gap)}
+.s-grid-section{min-width:0}
+#configuration-workspace .s-grid-heading{display:grid;grid-template-columns:auto minmax(8px,1fr) auto;align-items:center;gap:.75rem;margin:0 0 12px;font:600 var(--text-small)/1.4 var(--font-ui);letter-spacing:.04em}
+.s-grid-heading::after{content:'';grid-column:2;grid-row:1;border-top:var(--rule-thin) solid var(--line-dim)}
+.s-grid-name{min-width:0;overflow-wrap:anywhere}
+.s-grid-count{grid-column:3;color:var(--text-muted);font:400 var(--text-small)/1.4 var(--font-mono)}
+.s-grid-covers{display:grid;grid-template-columns:repeat(var(--grid-columns,1),minmax(0,1fr));gap:var(--grid-gap);align-items:start}
+.s-journal-card{display:block;position:relative;min-width:0;padding:0;text-align:left;color:var(--fg)}
+.s-grid-frame,.s-card-art{display:block;position:relative;width:100%}
+.s-card-art{aspect-ratio:1;overflow:hidden;background:var(--well)}
 .s-card-art img{position:absolute;max-width:none;height:auto;display:block}
-.s-journal-card h3{font-size:0.8125rem!important;line-height:1.5;overflow-wrap:anywhere;margin-bottom:8px!important}
-.s-card-meta{font-size:var(--text-caption);line-height:1.6;color:var(--text-muted);overflow-wrap:anywhere}
+.s-grid-frame .s-card-art{container-type:inline-size}
+.s-grid-placeholder{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden;margin:10% 8% 0;border-top:2px solid var(--accent);padding-top:4%;color:var(--fg-soft);font:600 clamp(.625rem,9cqi,1.75rem)/1.15 var(--font-reading);overflow-wrap:anywhere}
+.s-grid-caption{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:8px;font:500 var(--text-body)/1.4 var(--font-reading)}
+.s-grid-viewport[data-captions=false] .s-grid-caption{display:none}
+.s-journal-card:is([data-drop=before],[data-drop=after])::before{content:'';position:absolute;z-index:1;top:0;bottom:0;border-left:3px solid var(--accent)}
+.s-journal-card[data-drop=before]::before{left:calc(-1 * min(var(--grid-gap) / 2,6px))}
+.s-journal-card[data-drop=after]::before{right:calc(-1 * min(var(--grid-gap) / 2,6px))}
 .s-cover-controls{display:flex;gap:12px;flex-wrap:wrap;min-width:0}
 .s-cover-status{font-size:var(--text-caption);line-height:1.7;color:var(--text-muted);overflow-wrap:anywhere}
 .s-empty{padding:28px 0;font-size:0.8125rem;color:var(--text-muted);line-height:1.9;grid-column:1/-1}
@@ -199,7 +216,7 @@
 .s-journals-head{grid-template-columns:minmax(0,1fr) max-content;gap:12px 16px;align-items:center}
 #configuration-workspace .s-journals-head>h2{grid-column:1;grid-row:1;font-size:1.375rem;font-weight:500;line-height:1.75rem}
 .s-journal-add{grid-column:2;grid-row:1;justify-self:end;display:flex;gap:8px;align-items:center}
-#s-library-page [data-journal-title]{display:block;min-width:0;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;overflow-wrap:normal}
+#s-journals-title{display:block;min-width:0;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;overflow-wrap:normal}
 /* Institution search stays compact and above the scrollable Settings pane. */
 #s-institution-popup{position:fixed;inset:auto;margin:0;box-sizing:border-box;max-width:calc(100vw - 16px);max-height:min(280px,calc(100dvh - 16px));overflow:auto;overscroll-behavior:contain;padding:0;border:var(--rule-thin) solid var(--line-faint);background:var(--panel);color:var(--fg);box-shadow:0 6px 16px color-mix(in srgb,var(--fg) 13%,transparent)}
 .s-institution-option{display:grid;gap:2px;padding:8px 10px;cursor:pointer;font-size:0.8125rem;line-height:1.4;overflow-wrap:anywhere}

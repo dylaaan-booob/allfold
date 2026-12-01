@@ -91,7 +91,7 @@ test('Reader follows a selected Paper into its current status and source, then c
  assert.equal(f.get('list-reader').hidden,true);
 });
 
-test('Reader stepper and keyboard follow the visible result after filtering',async()=>{
+test('Reader keys retain the current Paper and the stepper wraps through filtered results',async()=>{
  const papers=[entry('a','candidate'),entry('b','candidate',second),entry('c','candidate')];
  const f=await taskUI('workspace-list.js',{page:'workspace',papers,request});
  await changeSource(f,first.key);
@@ -99,6 +99,8 @@ test('Reader stepper and keyboard follow the visible result after filtering',asy
  await f.get('next-paper').emit('click');
  assert.equal(selection(f),'c');
  f.document.dispatchEvent({type:'keydown',key:'ArrowRight',target:f.get('paper-detail'),preventDefault(){},stopPropagation(){}});
+ assert.equal(selection(f),'c');
+ await f.get('next-paper').emit('click');
  assert.equal(selection(f),'a');
  await f.get('previous-paper').emit('click');
  assert.equal(selection(f),'c');

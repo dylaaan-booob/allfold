@@ -1,0 +1,112 @@
+'use strict';
+const assert=require('node:assert/strict');
+
+module.exports=async function verifyGridGeometry({js,click,ready,capture,settings}){
+  const grid='#s-journals',viewport=grid+' .s-grid-viewport',density='#s-grid-density';
+  const card=id=>grid+' [data-journal="'+id+'"]';
+  const selected="document.getElementById('s-journal-file').dataset.journalKey";
+  const groupButton='#s-journal-scope [data-sidebar-trigger=subject]',fileButton='[data-sidebar-trigger=file]';
+  const paint=()=>js('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))');
+  async function geometry(){
+    await paint();
+    return js(`(()=>{
+      const view=document.querySelector('${viewport}'),sections=[...view.querySelectorAll('section[data-grid-group]')];
+      const cards=[...view.querySelectorAll('[data-journal]')],covers=cards.map(c=>c.querySelector('.s-card-art').getBoundingClientRect());
+      const captions=cards.map(c=>Boolean(c.querySelector('[data-journal-title]').getClientRects().length));
+      const columns=sections.map(s=>getComputedStyle(s.querySelector('[data-journal]').parentElement).gridTemplateColumns.split(' ').length);
+      return {width:view.clientWidth,height:view.clientHeight,columns,side:covers[0].width,captions,
+        uniform:covers.every(c=>Math.abs(c.width-covers[0].width)<1 && Math.abs(c.height-c.width)<1),
+        headings:sections.map(s=>[s.querySelector('.s-grid-name').textContent,Number(s.querySelector('.s-grid-count').textContent)]),
+        groups:sections.map(s=>[...s.querySelectorAll('[data-journal]')].map(c=>c.dataset.journal)),
+        names:cards.map(c=>[c.title,c.getAttribute('aria-label')])};
+    })()`);
+  }
+  async function setDensity(value){
+    await js(`(()=>{const input=document.querySelector('${density}');input.value='${value}';
+      input.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+    await ready(`allfoldAppearance.current.gridDensity===${value}`);
+  }
+  async function expectKey(key,id){
+    await js(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:${JSON.stringify(key)},bubbles:true,cancelable:true}))`);
+    await ready(`document.activeElement.dataset.journal==='${id}' && ${selected}==='${id}'`);
+  }
+  const visible=()=>js(`(()=>{
+    const bounds=document.querySelector('${viewport}').getBoundingClientRect();
+    const selected=document.querySelector('#s-journals [data-current=true] .s-card-art').getBoundingClientRect();
+    return selected.top>=bounds.top-1 && selected.bottom<=bounds.bottom+1;
+  })()`);
+  const {groups,journals}=settings.values.library;
+  const expected=[...groups,null].map(group=>journals.filter(j=>(j.group || null)===group)).filter(section=>section.length);
+  await ready(`document.querySelector('${viewport} [data-journal]') && document.querySelector('${viewport}').dataset.columns`);
+  assert.deepEqual(await js(`Array.from(document.querySelector('${density}').options,o=>Number(o.value))`),[12,24,48,80]);
+  assert.equal(await js(`document.querySelector('${density}').value`),'24');
+  const standard=await geometry();
+  assert.deepEqual(standard.headings,expected.map(section=>[section[0].group || 'Ungrouped',section.length]));
+  assert.deepEqual(standard.groups,expected.map(section=>section.map(j=>j.issn)));
+  assert.deepEqual(standard.names,expected.flat().map(j=>[j.name,j.name]));
+  const first=expected[0][0].issn,last=expected.at(-1).at(-1).issn;
+  await click(card(first));
+  await js(`window.gridFixtureCard=document.querySelector('${card(first)}')`);
+  const sides=[];
+  for(const value of [12,24,48,80]){
+    await setDensity(value);
+    const layout=await geometry();
+    sides.push(layout.side);
+    assert.ok(layout.uniform && new Set(layout.columns).size===1,'All sections use the same square cover size and track count');
+    assert.ok(layout.side>=55.9 && new Set(layout.captions).size===1);
+    if(value!==48)assert.equal(layout.captions[0],value!==80);
+    assert.ok(await js(`document.querySelector('${card(first)}')===gridFixtureCard && ${selected}==='${first}'`),
+      'Density change replaced the selected Journal');
+  }
+  assert.ok(sides.every((side,i)=>!i || side<sides[i-1]),'Increasing density should reduce cover size in this desktop viewport');
+  await setDensity(24);
+  await capture('ui06-grid-standard');
+  const columns=standard.columns[0];
+  const group=expected.findIndex((items,i)=>i<expected.length-1 && items.length%columns);
+  assert.ok(group>=0,'The fixture needs an incomplete final row and a following Group');
+  const finalRow=expected[group],from=finalRow.at(-1).issn;
+  const target=expected[group+1][Math.min((finalRow.length-1)%columns,expected[group+1].length-1)].issn;
+  await js(`document.querySelector('${card(from)}').focus()`);
+  await expectKey('ArrowDown',target);await expectKey('ArrowUp',from);
+  await expectKey('Home',first);
+  await expectKey('ArrowRight',expected[0][1].issn);await expectKey('ArrowLeft',first);
+  // Find the first column of the physical row nearest one viewport below the current row.
+  const pageTarget=await js(`(()=>{
+    const view=document.querySelector('${viewport}'),rows=new Map();
+    for(const card of view.querySelectorAll('[data-journal]')){
+      const top=card.getBoundingClientRect().top;
+      if(!rows.has(top))rows.set(top,card.dataset.journal);
+    }
+    const [start]=rows.keys(),goal=start+view.clientHeight;
+    return [...rows].sort(([a],[b])=>Math.abs(a-goal)-Math.abs(b-goal))[0][1];
+  })()`);
+  assert.notEqual(pageTarget,first);
+  await expectKey('PageDown',pageTarget);
+  await js("document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'PageUp',bubbles:true,cancelable:true}))");
+  assert.ok(await js(`${selected}!==${JSON.stringify(pageTarget)} && document.activeElement.dataset.journal===${selected}`));
+  await expectKey('End',last);
+  assert.ok(await visible(),'End should reveal the last cover');
+  // Move the viewport away while in GRID. Switching layouts must reveal the retained Journal.
+  await js(`document.querySelector('${viewport}').scrollTop=0`);
+  assert.equal(await visible(),false);
+  await click('#s-journal-layout [data-layout=array]');await click('#s-journal-layout [data-layout=grid]');
+  await paint();assert.equal(await js(selected),last);assert.ok(await visible());
+
+  await click(fileButton);
+  const docked=await geometry();
+  await click(groupButton);await click(fileButton);
+  const folded=await geometry();
+  assert.ok(docked.width<standard.width && standard.width<folded.width);
+  assert.ok(docked.columns[0]<folded.columns[0],'Docked Sidebars should change the actual GRID allocation');
+  await click('#s-developer-mode');
+  await js("visualDebug.update({'workbench.sidebarMode':'overlay'})");
+  await click(groupButton);await click(fileButton);
+  const overlay=await geometry();
+  assert.equal(overlay.width,folded.width);assert.deepEqual(overlay.columns,folded.columns);
+  assert.ok(Math.abs(overlay.side-folded.side)<1);
+  assert.equal(await js(selected),last);
+  await js("visualDebug.inherit('workbench.sidebarMode')");await click('#s-developer-mode');
+  await click(fileButton);
+  assert.equal((await geometry()).width,standard.width);
+  await js('delete window.gridFixtureCard');
+};
