@@ -228,7 +228,10 @@ absent total means unknown. File proofs, roots, signed URLs and exceptions stay
 private. The same response supplies exactly one five-byte `%PDF-` type observation,
 independent of HTTP MIME. The prefix is replayed into the original backpressured
 pipeline without losing bytes or issuing GET/HEAD again. HTML carrying PDF MIME
-cannot become a body. No Content-Length equality, minimum size, EOF/structure/text/
+cannot become a body. An ordinary Session GET rejects a single HTTP 206 whose valid
+`Content-Range` proves a strict subrange of a known representation. A range
+covering the whole representation remains eligible. This check uses the response
+headers and applies only to the unassembled Session stream. No Content-Length equality, minimum size, EOF/structure/text/
 identity/hash/version validation is added. Non-PDF responses are read up to
 the bridge's message capacity. If a read ends early, complete usable fields
 remain available and the observation is marked partial.

@@ -1,6 +1,7 @@
 """Read-only production projections of the single SQLite Paper database."""
 from __future__ import annotations
 
+from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import Enum
@@ -87,6 +88,22 @@ class WorkspaceSnapshot:
     initialized: bool = False
 
 
+class JournalIndex:
+    """ISSN/eISSN positions in this read's accepted Journal order."""
+
+    def __init__(self, journals: Sequence[JournalConfig]):
+        self.journals = journals
+        self._positions = defaultdict(list)
+        for position, journal in enumerate(journals):
+            for identifier in journal.identifiers:
+                self._positions[identifier].append(position)
+
+    def matches(self, paper):
+        positions = {position for identifier in paper.journal_issns
+                     for position in self._positions.get(identifier, ())}
+        return tuple(self.journals[position] for position in sorted(positions))
+
+
 def journals_for_paper(paper, journals: Sequence[JournalConfig]):
     """Only saved ISSNs establish Journal ownership; cleared records are unassigned."""
     identities = set(paper.journal_issns)
@@ -99,7 +116,11 @@ def journal_for_paper(paper, journals):
 
 
 def paper_service_assignment(paper, journals):
-    choices = {journal.access_service_id for journal in journals_for_paper(paper, journals)}
+    return service_for_journals(journals_for_paper(paper, journals))
+
+
+def service_for_journals(matches):
+    choices = {journal.access_service_id for journal in matches}
     if len(choices) == 1 and None not in choices:
         return next(iter(choices)), 'assigned'
     return None, 'ambiguous' if len(choices) > 1 else 'unassigned'

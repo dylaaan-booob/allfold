@@ -227,3 +227,102 @@ def test_record_isolation_does_not_continue_after_authority_revocation(revocatio
         else:
             assert discover().status == 'cancelled'
     assert calls == ['/works', '/works/W2']
+
+
+@pytest.mark.parametrize('singleton', ['unavailable', 'wrong_work', 'still_flagged', 'missing_authors',
+                                       'shorter_than_count', 'unnamed_author', 'malformed_name', 'same_unknown_total',
+                                       'contradictory_count', 'malformed_count'])
+def test_incomplete_authors_leave_other_fields_usable_without_full_cache(singleton):
+    listing = work(1, is_authors_truncated=True, authors_count=2, abstract_inverted_index={'Verified': [0]})
+    details = work(1, authorships=[{'author': {'display_name': 'Correct A'}},
+                                   {'author': {'display_name': 'Correct B'}}])
+    if singleton == 'wrong_work':
+        details = work(2)
+    elif singleton == 'still_flagged':
+        details['is_authors_truncated'] = True
+    elif singleton == 'missing_authors':
+        del details['authorships']
+    elif singleton == 'shorter_than_count':
+        details['authorships'].pop()
+    elif singleton == 'unnamed_author':
+        details['authorships'][1] = {}
+
+    elif singleton == 'contradictory_count':
+        details['authors_count'] = 1
+    elif singleton == 'malformed_count':
+        details['authors_count'] = '?'
+    elif singleton == 'malformed_name':
+        details['authorships'][0]['author']['display_name'] = 7
+    elif singleton == 'same_unknown_total':
+        listing.pop('authors_count')
+        details['authorships'] = listing['authorships']
+
+    def response(request):
+        if request.url.path == '/works/W1':
+            return httpx.Response(404 if singleton == 'unavailable' else 200, json=details)
+        return httpx.Response(200, json={'meta': {'count': 1}, 'results': [listing]})
+
+    with DiscoveryClient('openalex', interval=0, transport=httpx.MockTransport(response)) as client:
+        discovered = client.discover(A, parse_keyword_expression('causal'), '2026-10-01', '2026-10-31')
+        exact = client.lookup_many('doi', ['10.5555/1'])
+        repeated = client.lookup_many('doi', ['10.5555/1'])
+        for result in (discovered, exact, repeated):
+            assert result.status == 'partial'
+            row, = result.records
+            assert row.title == 'Native title 1' and row.abstract == 'Verified'
+            assert row.external_ids.doi == '10.5555/1' and not row.authors
+            assert any('author' in problem for problem in result.limitations)
+        assert not isinstance(client.cached_lookup('doi', '10.5555/1'), tuple)
+        assert not isinstance(client.cached_lookup('openalex', 'W1'), tuple)
+
+
+def test_later_timeout_keeps_verified_pages_and_denies_exact_negative_cache():
+    def respond(request):
+        second = request.url.params.get('cursor') == 'second'
+        return httpx.Response(200, json={'meta': {'count': 2, 'timed_out': second, 'next_cursor': 'second'},
+                                        'results': [work(2 if second else 1)]})
+
+    with DiscoveryClient('openalex', api_key='test', interval=0, transport=httpx.MockTransport(respond)) as client:
+        result = client.lookup_many('openalex', ['W1', 'W2', 'W3'])
+        assert result.status == 'partial'
+        assert [r.title for r in result.records] == ['Native title 1', 'Native title 2']
+        assert isinstance(client.cached_lookup('openalex', 'W3'), Exception)
+
+
+@pytest.mark.parametrize('contradiction', ['overcount', 'duplicate'])
+def test_contradictory_page_never_reaches_early_consumers_or_cache(contradiction):
+    pages = []
+
+    def respond(request):
+        second = request.url.params.get('cursor') == 'second'
+        results = [work(1)] if not second else [work(2), work(3 if contradiction == 'overcount' else 1)]
+        return httpx.Response(200, json={'meta': {'count': 2 if contradiction == 'overcount' else 3,
+                                                  'next_cursor': 'second'}, 'results': results})
+
+    with DiscoveryClient('openalex', api_key='test', interval=0, transport=httpx.MockTransport(respond)) as client:
+        result, = client.discover_many((A,), parse_keyword_expression('causal'), '2026-10-01', '2026-10-31',
+                                       records_callback=pages.append)
+        assert result.status == 'partial'
+        assert [r.title for r in result.records] == ['Native title 1']
+        assert [[r.title for r in page] for page in pages] == [['Native title 1']]
+        assert client.cached_lookup('openalex', 'W2') is None
+
+
+def test_later_truncation_signal_supersedes_an_earlier_unflagged_list_cache():
+    calls = []
+
+    def respond(request):
+        calls.append(request.url.path)
+        if request.url.path == '/works/W1':
+            return httpx.Response(404)
+        return httpx.Response(200, json={'meta': {'count': 1}, 'results': [
+            work(1, is_authors_truncated=len(calls) > 1)]})
+
+    with DiscoveryClient('openalex', interval=0, transport=httpx.MockTransport(respond)) as client:
+        assert client.lookup_many('doi', ['10.5555/1']).status == 'complete'
+        discovered = client.discover(A, parse_keyword_expression('causal'), '2026-10-01', '2026-10-31')
+        assert discovered.status == 'partial' and not discovered.records[0].authors
+        for namespace, identity in [('openalex', 'W1'), ('doi', '10.5555/1')]:
+            repeated = client.lookup_many(namespace, [identity])
+            assert repeated.status == 'partial'
+            assert repeated.records[0].title == 'Native title 1' and not repeated.records[0].authors

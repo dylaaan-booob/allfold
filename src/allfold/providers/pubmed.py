@@ -29,6 +29,22 @@ def has_entrez_error(payload, *, queried_issns=()):
     return any(errors.values())
 
 
+def has_keyword_warning(data, expression):
+    """Match the named warning to a compiled Title/Abstract operand."""
+    warnings = data.get('warninglist') or {}
+    if not isinstance(warnings, dict):
+        return False
+    terms = {term.strip('"').casefold() for term in re.findall(
+        r'("[^"]+"|[\w*]+)\[Title/Abstract\]', expression)}
+    for key in ('quotedphrasesnotfound', 'phrasesignored'):
+        for phrase in warnings.get(key) or ():
+            if isinstance(phrase, str):
+                text = re.sub(r'\[(?:title/abstract|tiab)\]$', '', phrase.strip(), flags=re.I)
+                if ' '.join(text.strip('"').split()).casefold() in terms:
+                    return True
+    return False
+
+
 def esearch_identifiers(payload):
     """Require the entire PubMed ESearch UID set before using it as identity evidence."""
     data = payload.get('esearchresult')
@@ -47,6 +63,20 @@ def esearch_identifiers(payload):
 
 def _text(node):
     return ' '.join(''.join(node.itertext()).split()) if node is not None else ''
+
+
+def _article_text(node):
+    def content(element):
+        parts = [element.text or '']
+        for child in element:
+            value = content(child)
+            if child.tag in ('sup', 'sub'):
+                marker = '^' if child.tag == 'sup' else '_'
+                value = f'{marker}({value.strip()})' if value.strip() else ''
+            parts.extend((value, child.tail or ''))
+        return ''.join(parts)
+
+    return ' '.join(content(node).split()) if node is not None else ''
 
 
 def _date(node):
@@ -134,7 +164,7 @@ def fetch_records(xml):
                 authors.append(Author(name=name))
         abstract = []
         for part in article.findall('./Abstract/AbstractText'):
-            text, label = _text(part), part.get('Label')
+            text, label = _article_text(part), part.get('Label')
             if text:
                 abstract.append(f'{label}: {text}' if label else text)
         refs = tuple(ref for relation in citation.findall('./CommentsCorrectionsList/CommentsCorrections')
@@ -142,7 +172,7 @@ def fetch_records(xml):
         issns = tuple(dict.fromkeys(value.upper() for value in (article.findtext('./Journal/ISSN'), citation.findtext('./MedlineJournalInfo/ISSNLinking')) if value and re.fullmatch(r'\d{4}-\d{3}[\dXx]', value)))
         records.append(ProviderWorkEvidence(provenance=MetadataSource(provider='pubmed', record_id=pmid,
             retrieved_at=datetime.now(timezone.utc), url=f'https://pubmed.ncbi.nlm.nih.gov/{pmid}/'),
-            title=_text(article.find('ArticleTitle')) or None, journal=article.findtext('./Journal/Title'),
+            title=_article_text(article.find('ArticleTitle')) or None, journal=article.findtext('./Journal/Title'),
             journal_issns=issns, publication_type=publication_type, publication_date=publication,
             abstract='\n'.join(abstract) or None, authors=tuple(authors), external_ids=ExternalIds(**ids), dates=tuple(dates), related_ids=refs,
             volume=article.findtext('./Journal/JournalIssue/Volume'), issue=article.findtext('./Journal/JournalIssue/Issue'),

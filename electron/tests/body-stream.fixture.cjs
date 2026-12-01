@@ -132,6 +132,11 @@ process.once('uncaughtException',failFixture);
     if(req.url==='/fake-pdf'){res.writeHead(200,{'content-type':'application/pdf'});res.end('<html><title>Login required</title><form><input type="password"></form></html>');return;}
     if(req.url==='/unknown'){res.writeHead(200,{'content-type':'application/octet-stream'});res.end('unknown');return;}
     if(req.url==='/encoded'){const data=gzipSync(payload);res.writeHead(200,{'content-type':'application/pdf','content-encoding':'gzip','content-length':data.length});res.end(data);return;}
+    if(req.url==='/range-part' || req.url==='/range-full') {
+      const size=req.url==='/range-part'?1024:payload.length;
+      res.writeHead(206,{'content-type':'application/pdf','content-range':`bytes 0-${size-1}/${payload.length}`});
+      res.end(payload.subarray(0,size));return;
+    }
     if(req.url==='/bad-encoding'){res.writeHead(200,{'content-type':'application/pdf','content-encoding':'gzip'});res.end('not a gzip stream');return;}
     const streamed=req.url==='/slow-writer'?Buffer.alloc(16*1024*1024,71):payload;
     if(req.url==='/slow-writer')streamed.write('%PDF-');
@@ -307,7 +312,7 @@ process.once('uncaughtException',failFixture);
   const code=await new Promise(resolve=>python.once('exit',resolve));
   try {
     if(dispatchError)throw dispatchError;
-    assert.equal(code,0,stderr);assert.equal(complete,true,stderr);assert.equal(cases.length,37);assert.equal(slowWitness,true);
+    assert.equal(code,0,stderr);assert.equal(complete,true,stderr);assert.equal(cases.length,39);assert.equal(slowWitness,true);
     assert.equal(solves.length,2);
     assert.equal(browser.tabs.has(solves[0]),false,'challenge page is destroyed before the managed retry settles');
     const protectedRequests=requests.filter(r=>r.url.startsWith('/protected.pdf?Signature='));

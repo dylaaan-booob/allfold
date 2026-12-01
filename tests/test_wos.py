@@ -326,3 +326,21 @@ def test_wos_maintenance_requires_a_confirmed_page_loan_terminal(tmp_path, clean
                 host.drain_change(change)
     finally:
         host.finish_change(change)
+
+
+@pytest.mark.parametrize('include_match', [False, True])
+def test_unattributed_export_limits_coverage_and_preserves_matched_papers(tmp_path, include_match):
+    from library_helpers import read_papers
+
+    path = wos_run_config(tmp_path)
+    rows = [record(doi='10.5555/unresolved', ut='WOS:2', SN=[], SO='Biometrics')]
+    if include_match:
+        rows.append(record(doi='10.5555/eligible', ut='WOS:1'))
+    run = run_exported_records(path, rows)
+    assert run.facts.details['discovery_status'] == ('partial' if include_match else 'failed')
+    assert run.facts.statistics['unmatched_journal_records'] == 1
+    assert any('journal' in issue.message for issue in run.facts.issues)
+    papers = read_papers(tmp_path / 'workspace')
+    assert len(papers) == int(include_match)
+    if include_match:
+        assert ('doi', '10.5555/eligible') in {(i.namespace, i.value) for i in papers[0].identities}
