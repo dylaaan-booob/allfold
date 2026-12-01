@@ -25,10 +25,13 @@ const settings={config_path:'/fixture/monitor.yaml',csrf_token:'fixture',issues:
   library:{journals:[...journals,emptyJournalRow],groups:Array.from({length:20},(_,i)=>'Group '+i),
     custom_labels:['Label 0','Label 1','Label 2','Only this Journal'],access_services:[{id:'svc_fixture',name:'Synthetic Service',access_method:'manual',access_url:''}]},
 }};
+const journalMetadata={
+  [emptyJournal.key]:{publisher:'Synthetic Publisher',sources:[{source:'Fixture Registry',status:'Current',title:emptyJournal.name}]},
+};
 function librarySnapshot() {
   const {library,library_revision_exists,library_revision_digest}=settings.values;
   return {library,library_revision_exists,library_revision_digest,csrf_token:'fixture',covers,issues:[],
-    journal_metadata:{[emptyJournal.key]:{publisher:'Synthetic Publisher',sources:[{source:'Fixture Registry',status:'Current',title:emptyJournal.name}]}}};
+    journal_metadata:journalMetadata};
 }
 const conferenceDates=[
   {kind:'source-date',year:2026,month:10,provider:'openalex',record_id:'W123',publication_type:'conference'},
@@ -1657,6 +1660,17 @@ app.whenReady().then(async()=>{
     assert.equal(await js("document.getElementById('s-journal-file').querySelector('h2').textContent"),emptyJournal.name);
     assert.match(await js("document.getElementById('s-journal-publication').textContent"),/Synthetic Publisher.*Fixture Registry/);
     assert.equal(await js("window.uiWorkspace.ready()"),false,'The Library fixture already had a Paper snapshot');
+    const localMiss=journals[0].issn;
+    await chooseGridJournal(localMiss);
+    assert.ok(await js("document.getElementById('s-journal-publication').parentElement.hidden"));
+    await click(arraySelector);
+    await navigate('settings');await navigate('library');
+    assert.equal(await js(librarySelection),localMiss);
+    journalMetadata[localMiss]={publisher:'Updated local publisher',sources:[]};
+    businessSocket.change('library');
+    await ready("document.getElementById('s-journal-publication').textContent.includes('Updated local publisher')");
+    await chooseGridJournal(emptyJournal.key);
+    assert.ok(!apiRequests.includes('/api/ui/library/journals/search'),'Browsing or refreshing Library triggered Journal Search');
     await navigate('workspace');
     await js("window.dispatchEvent(new Event('focus'))");
     await ready("window.uiWorkspace?.ready() && !document.getElementById('list-candidates').disabled");

@@ -61,6 +61,9 @@ authentication pages close after the task settles. The Browser can retain a
 bounded set of Service targets. Prepare establishes a usable product page.
 Subscription decisions are reported by the resource when used. See
 [Browser page ownership](docs/browser-pages.md).
+
+Library reads its saved Journals and covers locally. Journal File shows publisher and indexing details when the local Registry has a reliable match. A missing match leaves those fields empty. Explicit Journal Search, identity verification and Research Scope import can query OpenAlex.
+
 Choose bundled CARSI products in Library. **Discover GOKB** looks up a Journal
 on demand and preselects a unique reliable match for the ordinary Service save.
 See [Research Scope and Services](docs/research-scope.md).

@@ -1,11 +1,59 @@
 """Library and Workspace have independent accepted read projections."""
+from functools import partial
+
+import httpx
+import pytest
 from fastapi.testclient import TestClient
 
-from allfold.config import JournalConfig
+from allfold.config import AccessService, JournalConfig
+from allfold.providers import openalex
 from allfold.web.app import create_app
 from electron_test_helpers import OfflineBridge
-from settings_api_helpers import seed_library
+from settings_api_helpers import REGISTRY_FIXTURE, registry, seed_library
 from test_web_app import write_valid_config
+
+
+def test_library_reads_preserve_followed_journals_and_only_explicit_search_uses_openalex(tmp_path, monkeypatch):
+    config, _ = write_valid_config(tmp_path)
+    service = AccessService.create('Fixture Service', 'https://example.org', access_method='manual')
+    missing = JournalConfig(name='My Journal', eissn='1234-5679', group='Reading',
+                            labels=('Follow',), access_service_id=service.id)
+    local = JournalConfig(name='Biometrics', issn='0006-341X')
+    seed_library(config, missing, local, groups=('Reading',), custom_labels=('Follow',), access_services=(service,))
+    requests = []
+
+    def transport(request):
+        requests.append(request.url.path)
+        return httpx.Response(200, json=dict(type='journal', display_name='Remote Journal',
+                              issn_l=missing.key, issn=[missing.key], host_organization_name='Remote Publisher'))
+
+    monkeypatch.setattr(openalex, 'OpenAlexClient',
+                        partial(openalex.OpenAlexClient, transport=httpx.MockTransport(transport)))
+    app = create_app(config, electron_bridge=OfflineBridge())
+    with TestClient(app, base_url='http://localhost') as client:
+        saved = client.get('/api/ui/settings?accepted=true').json()['values']
+        for _ in range(2):
+            response = client.get('/api/ui/library')
+            assert response.status_code == 200
+            library = response.json()
+            assert requests == []
+            assert library['library'] == saved['library']
+            assert library['library_revision_digest'] == saved['library_revision_digest']
+            assert library['journal_metadata'][missing.key] == dict(publisher=None, sources=[])
+            assert library['journal_metadata'][local.key]['publisher'] == 'Wiley'
+            assert library['issues'] == []
+
+        def search(key):
+            response = client.get('/api/ui/library/journals/search', params={'q': key})
+            assert response.status_code == 200
+            return response.json()['candidates'][0]
+
+        assert search(local.key)['origin'] == 'registry'
+        assert requests == []
+        assert search(missing.key)['publisher'] == 'Remote Publisher'
+        assert requests == [f'/sources/issn:{missing.key}']
+        assert client.get('/api/ui/library').json()['journal_metadata'][missing.key] == dict(publisher=None, sources=[])
+        assert len(requests) == 1
 
 
 def test_accepted_library_is_available_without_readable_papers(tmp_path):
@@ -26,6 +74,63 @@ def test_accepted_library_is_available_without_readable_papers(tmp_path):
         assert library['journal_metadata']['0006-341X']['publisher'] == 'Wiley'
         assert library['covers']['0006-341X']['state'] == 'Generated'
         assert client.get('/api/ui/workspace').status_code == 409
+
+
+@pytest.mark.parametrize(('bad_title', 'bad_publisher'), [(None, 'Example'), ('Damaged', b'\xff')])
+def test_registry_record_error_is_local_to_its_journal(tmp_path, bad_title, bad_publisher):
+    config, _ = write_valid_config(tmp_path)
+    journals = (JournalConfig(name='First', issn='0006-341X'),
+                JournalConfig(name='Middle', issn='1234-5679'),
+                JournalConfig(name='Last', eissn='1932-6157'))
+    seed_library(config, *journals)
+    registry(tmp_path, [
+        ('First', '0006-341X', None, 'Wiley', 'SCIE', None),
+        (bad_title, '1234-5679', None, bad_publisher, 'SCIE', None),
+        ('Last', '1932-6157', None, 'IMS', 'Scopus', 'Active'),
+    ])
+
+    with TestClient(create_app(config, electron_bridge=OfflineBridge()), base_url='http://localhost') as client:
+        saved = client.get('/api/ui/settings?accepted=true').json()['values']['library']
+        response = client.get('/api/ui/library')
+        assert response.status_code == 200
+        snapshot = response.json()
+        assert snapshot['library'] == saved
+        assert set(snapshot['covers']) == {journal.key for journal in journals}
+        assert {key: item['publisher'] for key, item in snapshot['journal_metadata'].items()} == {
+            '0006-341X': 'Wiley', '1932-6157': 'IMS'}
+        issue, = snapshot['issues']
+        assert issue['field'] == 'journal_registry' and journals[1].key in issue['message']
+
+
+def test_unavailable_registry_reports_one_issue_and_preserves_the_library(tmp_path):
+    config, _ = write_valid_config(tmp_path)
+    journals = (JournalConfig(name='First', issn='0006-341X'), JournalConfig(name='Last', issn='0090-5364'))
+    seed_library(config, *journals)
+    with TestClient(create_app(config, electron_bridge=OfflineBridge()), base_url='http://localhost') as client:
+        snapshot = client.get('/api/ui/library').json()
+        (config.parent / REGISTRY_FIXTURE).unlink()
+        response = client.get('/api/ui/library')
+        assert response.status_code == 200
+        unavailable = response.json()
+        assert unavailable['library'] == snapshot['library'] and unavailable['covers'] == snapshot['covers']
+        assert unavailable['journal_metadata'] == {}
+        issue, = unavailable['issues']
+        assert issue['field'] == 'journal_registry' and 'unavailable' in issue['message']
+
+
+def test_conflicting_registry_component_cannot_supply_a_publication_profile(tmp_path):
+    config, _ = write_valid_config(tmp_path)
+    journal = JournalConfig(name='Selected pair', issn='0006-341X', eissn='1541-0420')
+    seed_library(config, journal)
+    registry(tmp_path, [
+        ('Other pair', '0006-341X', '0090-5364', 'Other publisher', 'Scopus', None),
+        ('Selected pair', '0006-341X', '1541-0420', 'Selected publisher', 'SCIE', None),
+    ])
+    with TestClient(create_app(config, electron_bridge=OfflineBridge()), base_url='http://localhost') as client:
+        snapshot = client.get('/api/ui/library').json()
+        assert snapshot['library']['journals'][0]['name'] == journal.name
+        assert snapshot['journal_metadata'][journal.key] == dict(publisher=None, sources=[])
+        assert snapshot['issues'] == []
 
 
 def test_workspace_exposes_only_minimal_followed_sources_even_with_no_papers(tmp_path):
@@ -70,7 +175,6 @@ def test_library_and_paper_updates_and_refollow_keep_saved_paper_facts(tmp_path)
     from allfold.persistence.paper_models import PaperMetadata
     from allfold.persistence.paper_repository import PaperRepository
     from library_helpers import read_paper, seed_body, seed_paper
-    from settings_api_helpers import registry
     from test_cover_authority import image_data
     from test_settings_autosave import patch_body
 

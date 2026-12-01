@@ -71,21 +71,9 @@ def verify_journal(registry_path: Path, journal: JournalConfig, *, client=None) 
     return journal
 
 
-def journal_metadata(registry_path: Path, journals) -> dict[str, dict]:
-    metadata = {}
-    for journal in journals:
-        rows = local_candidates(registry_path, journal.key)
-        if not rows:
-            from allfold.providers.openalex import OpenAlexError
-            try:
-                rows = search_journals(registry_path, journal.key)
-            except OpenAlexError as error:
-                raise ConfigurationError(f"Journal {journal.key}: metadata unavailable: {error}",
-                                         field="journal_registry") from error
-        selected = next((r for r in rows if (r["issn"], r["eissn"]) == (journal.issn, journal.eissn)), None)
-        if selected is None:
-            compatible = [row for row in rows if set(journal.identifiers).issubset({row['issn'], row['eissn']})]
-            if len(compatible) == 1:
-                selected = compatible[0]
-        metadata[journal.key] = selected or dict(publisher=None, sources=[])
-    return metadata
+def local_journal_metadata(registry_path: Path, journal: JournalConfig) -> dict:
+    rows = local_candidates(registry_path, journal.key)
+    identifiers = set(journal.identifiers)
+    matches = [row for row in rows if not row['identity_conflict']
+               and identifiers.issubset({row['issn'], row['eissn']})]
+    return matches[0] if len(matches) == 1 else dict(publisher=None, sources=[])

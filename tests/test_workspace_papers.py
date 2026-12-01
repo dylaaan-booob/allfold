@@ -237,7 +237,7 @@ def test_batch_paper_read_is_bounded_and_distinguishes_hidden_and_missing(tmp_pa
         raise AssertionError('Batch loaded full Journal resources')
 
     monkeypatch.setattr(PaperRepository, '_read', observe)
-    monkeypatch.setattr('allfold.web.settings_api.journal_metadata', unexpected_journal_read)
+    monkeypatch.setattr('allfold.web.settings_api.local_journal_metadata', unexpected_journal_read)
     params = [('workspace_id', str(paper.workspace_id))]
     ids = [('paper_id', str(key)) for key in (hidden.id, missing, paper.id)]
     with TestClient(app, base_url='http://localhost') as client:

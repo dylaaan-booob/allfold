@@ -108,6 +108,63 @@ def test_cover_http_resources_share_the_accepted_asset_root(tmp_path):
         assert cover_details(other_assets, journal.key)['sha256'] != cover_details(path, journal.key)['sha256']
 
 
+@pytest.mark.parametrize('image_fault', ['missing', 'damaged', 'symlink', 'hardlink'])
+def test_library_reads_one_manifest_and_checks_each_cover(tmp_path, image_fault):
+    import os
+    from unittest.mock import patch
+
+    from fastapi.testclient import TestClient
+    from allfold.application.journal_covers import save_crop
+    from allfold.config import JournalConfig
+    from allfold.web.app import create_app
+    from electron_test_helpers import OfflineBridge
+    from safety_config_helpers import monitor
+    from settings_api_helpers import registry, seed_library
+
+    config = monitor(tmp_path)
+    registry(tmp_path)
+    saved = JournalConfig(name='Biometrics', issn='0006-341X')
+    broken = JournalConfig(name='Annals', issn='0090-5364')
+    absent = JournalConfig(name='Applied Statistics', issn='1932-6157')
+    seed_library(config, saved, broken, absent)
+    assets = tmp_path / 'journal-assets'
+    for journal in (saved, broken):
+        upload_cover(assets, journal.key, image_data(), config_path=config)
+    crop = {'x': 1, 'y': 2, 'size': 4}
+    original = save_crop(assets, saved.key, cover_details(assets, saved.key)['revision'], crop,
+                         config_path=config)
+    image, = (assets / 'covers').glob(f'{broken.key}-*')
+    if image_fault == 'missing':
+        image.unlink()
+    elif image_fault == 'damaged':
+        image.write_bytes(b'changed')
+    elif image_fault == 'symlink':
+        target = image.rename(tmp_path / 'external.jpg')
+        image.symlink_to(target)
+    else:
+        os.link(image, tmp_path / 'second-link.jpg')
+
+    with TestClient(create_app(config, electron_bridge=OfflineBridge()), base_url='http://localhost') as client:
+        def snapshot():
+            with patch('os.open', wraps=os.open) as opened:
+                response = client.get('/api/ui/library')
+            assert response.status_code == 200
+            assert sum(call.args[0] == 'manifest.json' for call in opened.call_args_list) == 1
+            return response.json()['covers']
+
+        covers = snapshot()
+        assert covers == {
+            saved.key: original,
+            broken.key: {'state': 'Generated', 'message': 'Saved image is missing or damaged.', 'has_record': True},
+            absent.key: {'state': 'Generated', 'message': '', 'has_record': False},
+        }
+        upload_cover(assets, saved.key, image_data('blue'), config_path=config)
+        updated = snapshot()[saved.key]
+        assert updated == client.get(f'/api/ui/library/covers/{saved.key}/detail').json()['cover']
+        assert updated['state'] == 'Uploaded' and updated['crop'] is None
+        assert updated['sha256'] != original['sha256'] and updated['revision'] != original['revision']
+
+
 def test_crop_requires_the_current_cover_record_and_asset_directory(tmp_path):
     from fastapi.testclient import TestClient
     from allfold.web.app import create_app

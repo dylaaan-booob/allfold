@@ -8,9 +8,9 @@ from fastapi import Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 
-from allfold.application.journal_covers import cover_details
+from allfold.application.journal_covers import cover_details, cover_details_for_journals
 from allfold.application.settings import accepted_settings, load_settings, SettingsIssueSource, SettingsIssue
-from allfold.application.journal_lookup import journal_metadata, search_journals
+from allfold.application.journal_lookup import local_journal_metadata, search_journals
 from allfold.providers.openalex import OpenAlexError
 from allfold.config import ConfigurationError, WORKFLOW_CONCURRENCY_FIELDS
 from allfold.persistence.paper_repository import PaperStorageError
@@ -50,14 +50,17 @@ def library_state(disk, csrf_token):
     values = settings_form_from_draft(disk.draft)
     journals = disk.draft.journals
     issues = list(disk.issues)
-    try:
-        metadata = journal_metadata(disk.journal_registry, journals)
-    except ConfigurationError as error:
-        metadata = {}
-        issues.append(SettingsIssue(SettingsIssueSource.LIBRARY, str(error), field="journal_registry"))
+    metadata = {}
+    for journal in journals:
+        try:
+            metadata[journal.key] = local_journal_metadata(disk.journal_registry, journal)
+        except ConfigurationError as error:
+            issue = SettingsIssue(SettingsIssueSource.LIBRARY, str(error), field="journal_registry")
+            if issue not in issues:
+                issues.append(issue)
     return dict(library=values.library, library_revision_exists=values.library_revision_exists,
                 library_revision_digest=values.library_revision_digest, journal_metadata=metadata,
-                covers={journal.key: cover_details(disk.cover_assets_dir, journal.key) for journal in journals},
+                covers=cover_details_for_journals(disk.cover_assets_dir, [journal.key for journal in journals]),
                 issues=issues, csrf_token=csrf_token)
 
 
