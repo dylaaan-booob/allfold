@@ -1772,7 +1772,7 @@ def test_current_article_role_qualifies_meta_site_links_and_successive_html():
     body = f"""
         <head><meta name="citation_doi" content="10.5555/accepted">
         <meta name="fulltext_pdf_url" content="{url}#page=2"></head><article data-doi="10.5555/accepted">
-        <a href="{url}" aria-label="Supporting information">PDF</a>
+        <a href="HTTPS://CDN.example.org:443/item?sig=abc#role" aria-label="Supporting information">PDF</a>
         <a class="article-pdfLink" href="{url}">Article PDF</a>
         <nav><a href="{url}2">Supplementary PDF</a></nav>
         <a class="article-pdfLink" href="{url}2">Article PDF</a>
@@ -1811,8 +1811,8 @@ def test_dispatch_uses_the_publisher_route_doi_only(template):
 def test_an_explicit_article_role_applies_to_later_sources_even_without_a_matching_body_link():
     from allfold.pdf_rules import PdfCandidate
     paper = target('repository.example.org')
-    file = 'https://repository.example.org/opaque?sig=original'
-    urls = ['https://pubs.acs.org/article', file, file + '2']
+    file = 'https://REPOSITORY.example.org:443/opaque?sig=original'
+    urls = ['https://pubs.acs.org/article', 'https://repository.example.org/opaque?sig=original', file + '2']
     entries = tuple(PdfCandidate(paper, 'P2', 'GENERIC', 'generic', u) for u in urls)
     seen = []
     def download(c):
@@ -1823,3 +1823,53 @@ def test_an_explicit_article_role_applies_to_later_sources_even_without_a_matchi
         return CandidateResult.pdf(transfer_complete=True)
     result = PdfDiscovery(paper, candidates=entries).run(download)
     assert (seen, result.status) == ([urls[0], urls[2]], 'transferred')
+
+
+@pytest.mark.parametrize('key,value,eligible', [
+    ('dc.identifier', 'doi:10.1234/other', False),
+    ('dcterms.identifier', '10.1234/other', False),
+    ('bepress_citation_doi', 'https://doi.org/10.1234/other', False),
+    ('dc.identifier', 'doi:10.5555/accepted', True),
+    ('dc.identifier', 'PMID:123456', True),
+    ('dc.type', 'Supplementary material for journal article', False),
+    ('citation_type', 'Whole issue', False),
+    ('dc.type', 'Appendix', False),
+    ('citation_type', 'Journal Article', True),
+])
+def test_verified_html_uses_main_record_identity_and_type_before_continuation(key, value, eligible):
+    from allfold.pdf_rules import PdfCandidate
+    from allfold.pdf_responses import parse_current_response
+    paper = target('pubs.acs.org', direct_identities=(('doi', '10.5555/accepted'),))
+    entry = PdfCandidate(paper, 'P3', 'GENERIC', 'generic', 'https://pubs.acs.org/article', article_verified=True)
+    body = f"""<head><meta name="citation_doi" content="{paper.doi}">
+        <meta name="citation_type" content="journal article"><meta property="{key}" content="{value}">
+        <meta name="citation_pdf_url" content="/body"></head>
+        <article><meta property="dc.identifier" content="doi:10.1234/reference"></article>"""
+    excluded = set()
+    links = parse_current_response(entry, CurrentResponse(entry.url, 'text/html', body.encode()), exclude_urls=excluded.update)
+    assert [item.url for item in links] == (['https://pubs.acs.org/body'] if eligible else [])
+    assert excluded == (set() if eligible else {entry.url})
+
+
+def test_current_html_role_uses_visible_label_and_explicit_accessibility_attributes():
+    from allfold.pdf_rules import PdfCandidate
+    from allfold.pdf_responses import parse_current_response
+    entry = PdfCandidate(target(), 'P2', 'GENERIC', 'generic', 'https://pubs.acs.org/article', article_verified=True)
+    body = b"""<head><meta name="citation_pdf_url" content="/main"><meta name="citation_pdf_url" content="/supp"></head>
+        <article><a href="/main"><span hidden>Supporting Information</span></a>
+        <a href="/supp">Supporting Information<span aria-hidden="true"> open in new tab</span></a>
+        <a class="article-pdfLink" href="/body">Article PDF<span style="display:none">Supplement</span></a>
+        <a href="/aria" aria-label="Supporting Information">Read</a>
+        <a href="/title" title="Supplementary Material">Read</a></article>"""
+    excluded = set()
+    links = parse_current_response(entry, CurrentResponse(entry.url, 'text/html', body), exclude_urls=excluded.update)
+    assert [item.url for item in links] == ['https://pubs.acs.org/main', 'https://pubs.acs.org/body']
+    assert excluded == {'https://pubs.acs.org/' + path for path in ('supp', 'aria', 'title')}
+
+def test_resource_role_preserves_distinct_host_and_signed_query_spellings():
+    from allfold.pdf_rules import body_resource_key
+    signed = 'https://faß.example/body?sig=A%2Fb&n=1'
+    assert body_resource_key(signed) == body_resource_key('HTTPS://XN--FA-HIA.example:443/body?sig=A%2Fb&n=1#page=1')
+    for other in (signed.replace('faß', 'fass'), signed.replace('%2F', '%2f'),
+                  signed.replace('sig=A%2Fb&n=1', 'n=1&sig=A%2Fb')):
+        assert body_resource_key(signed) != body_resource_key(other)

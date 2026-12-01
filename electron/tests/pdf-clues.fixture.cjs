@@ -268,6 +268,20 @@ const {BrowserRuntime}=require('../src/browser/browser-runtime.cjs');
       '<meta name="citation_pdf_url" content="/opaque"><meta name="fulltext_pdf_url" content="/opaque#1">');
     assert.deepEqual(localRoles.pdf_clues.candidates.map(item=>item.url),[signedCandidate]);
     assert.deepEqual(localRoles.pdf_clues.excluded_urls,['http://pubs.acs.org:'+port+'/opaque']);
+    const visibleRoles=await forHost('pubs.acs.org',
+      '<a href="HTTPS://CDN.example.org:443/main"><span hidden>Supporting Information</span></a>'
+      +'<a href="HTTPS://CDN.example.org:443/supp#role">Supporting Information<span aria-hidden="true"> open in new tab</span></a>'
+      +'<a class="article-pdfLink" href="/body">Article PDF<span style="display:none">Supplement</span></a>',
+      '<meta name="citation_pdf_url" content="https://cdn.example.org/main"><meta name="citation_pdf_url" content="https://cdn.example.org/supp">');
+    assert.deepEqual(visibleRoles.pdf_clues.candidates.map(item=>item.url),['https://cdn.example.org/main','http://pubs.acs.org:'+port+'/body']);
+    assert.deepEqual(visibleRoles.pdf_clues.excluded_urls,['https://cdn.example.org/supp']);
+    for(const type of ['Supplementary material for journal article','Appendix','Whole issue']) {
+      const issue=await forHost('pubs.acs.org','<a class="article-pdfLink" href="/body">Article PDF</a>',
+        '<meta name="citation_type" content="Journal Article"><meta property="dc.type" content="'+type+'">'
+        +'<meta name="citation_pdf_url" content="/body">');
+      assert.deepEqual(issue.pdf_clues.candidates,[],type);
+      assert.deepEqual(issue.pdf_clues.excluded_urls,['http://pubs.acs.org:'+port+'/article'],type);
+    }
     page=article('<meta name="citation_doi" content="10.5555/accepted"><meta name="citation_pdf_url" content="https://epubs.siam.org/doi/pdf/10.5555%2Fforeign">',
       '<a class="article-pdfLink" data-doi="10.5555/accepted" href="https://epubs.siam.org/doi/pdf/10.5555%2Faccepted">Article PDF</a>');
     const aliased=await invoke('extract_paper_pdf_clues',{identity:{confirmed_article_url:'http://pubs.acs.org:'+port+'/article',

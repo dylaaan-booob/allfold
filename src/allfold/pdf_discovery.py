@@ -17,7 +17,7 @@ from urllib.parse import parse_qs, urldefrag, urlsplit
 from allfold.pdf_facts import PdfDiscoveryFacts, crossref_pdf_refresh_required, discovery_target_matches
 from allfold.pdf_catalog import API_CATALOG, RULE_CATALOG
 from allfold.pdf_rules import (ARTICLE_TYPES, ATYPON_HOSTS, PdfCandidate, PdfRuleInputs, PdfTarget, KnownPdfUrl,
-    content_platform, iter_p1_candidates, iter_p2_candidates, linkinghub_article_origin, needs_p2_query)
+    body_resource_key, content_platform, iter_p1_candidates, iter_p2_candidates, linkinghub_article_origin, needs_p2_query)
 from allfold.providers.provider_http import Cancelled, ProviderBudgetExceeded
 from allfold.providers.openalex import OpenAlexNotFoundError, OpenAlexRequestError
 from allfold.url_safety import normalize_public_http_url
@@ -322,7 +322,7 @@ class PdfDiscovery:
 
     def _exclude_urls(self, urls):
         if urls:
-            self._excluded_urls |= urls
+            self._excluded_urls = self._excluded_urls.union(body_resource_key(url) for url in urls)
 
     def _document_needed(self):
         saved = next((f for f in self.facts if f.source == 'document'), None)
@@ -383,7 +383,7 @@ class PdfDiscovery:
         return candidate.rule_id, parsed.scheme, parsed.netloc, parsed.path
 
     def _available_direct(self, candidate):
-        return (not self._reader_entry(candidate) and urldefrag(candidate.url)[0] not in self._excluded_urls
+        return (not self._reader_entry(candidate) and body_resource_key(candidate.url) not in self._excluded_urls
             and _eligible(candidate)
             and self._entry_key(candidate) not in self._seen)
 
@@ -478,7 +478,7 @@ class PdfDiscovery:
         # Stable body URLs already have authority to be tried. A qualified
         # Reader refreshes its own entry inside the chain, not the article.
         failed_p4 = any(not c.reader_kind and (self._entry_key(c) in self._seen
-            or urldefrag(c.url)[0] in self._excluded_urls or not _eligible(c)) for c in saved_p4)
+            or body_resource_key(c.url) in self._excluded_urls or not _eligible(c)) for c in saved_p4)
         current = self._document() if self._document_needed() or failed_p4 else ()
         current_entries = (*sorted((c for c in current if c.stage == 'P3'),
             key=lambda c: 0 if c.field == 'citation_pdf_url' else 1),
@@ -635,7 +635,7 @@ class PdfDiscovery:
                 responses.add(observation)
                 following = parse_current_response(candidate, response, exclude_urls=self._exclude_urls,
                     report=lambda code: self._note(original.stage, original.rule_id, code))
-                if urldefrag(response.url)[0] in self._excluded_urls:
+                if body_resource_key(response.url) in self._excluded_urls:
                     self._note(original.stage, original.rule_id, 'no-pdf-entry')
                     self._failed = True
                     continue

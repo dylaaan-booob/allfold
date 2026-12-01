@@ -111,8 +111,10 @@ P5, still bound to the original Paper.
 
 A visible label or explicit supplementary-material section in the current article
 can disqualify that exact resource across Meta, site links, subsequent responses,
-Reader handoffs and the final transfer URL. URL comparison preserves the query
-and ignores the fragment. New Document snapshots filter the candidates while
+Reader handoffs and the final transfer URL. Matching ignores fragments and normalizes
+the scheme, host and default port while preserving path and query spelling. Hidden
+label text does not qualify a link. A conflicting DOI or an explicit non-body
+record type in the page head also disqualifies a verified continuation. New Document snapshots filter the candidates while
 the page still supplies their roles. Old snapshots retain whatever evidence
 their saved URLs carry. Explicit publisher PDF routes compare the resource's
 own DOI with all direct DOI identities of the Paper. Opaque repository and signed

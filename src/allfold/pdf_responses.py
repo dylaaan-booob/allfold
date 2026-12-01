@@ -3,11 +3,11 @@ from dataclasses import replace
 from html.parser import HTMLParser
 import json
 import re
-from urllib.parse import parse_qs, unquote, urldefrag, urljoin, urlsplit
+from urllib.parse import parse_qs, unquote, urljoin, urlsplit
 
 from allfold.http_access import html_access
 from allfold.identifiers import valid_doi
-from allfold.pdf_rules import ATYPON_HOSTS
+from allfold.pdf_rules import ATYPON_HOSTS, body_resource_key
 from allfold.url_safety import normalize_public_http_url
 
 
@@ -107,13 +107,16 @@ class _ResponseHTML(HTMLParser):
                 break
 
     def handle_data(self, data):
-        if not any(node['tag'] in {'script','style','template','noscript','head','title'} or _hidden_markup(node) for node in self.stack):
+        visible = not any(node['tag'] in {'script','style','template','noscript','head','title'}
+                          or _hidden_markup(node) for node in self.stack)
+        if visible:
             self.has_cpe |= bool(re.search(r'\bCPE00001\b', data, re.I))
             self.has_denial |= 'there was a problem providing the content you requested' in data.lower()
             if data.strip() and not any(node['tag']=='iframe' for node in self.stack):
                 self.shell_text = True
         for node in self.stack:
-            if node['tag'] in {'a', 'iframe'} or node['tag'] == 'script' and node['attrs'].get('type') == 'application/json':
+            if ((node['tag'] in {'a', 'form'} and visible) or node['tag'] == 'iframe'
+                    or node['tag'] == 'script' and node['attrs'].get('type') == 'application/json'):
                 node['text'].append(data)
 
 
@@ -256,9 +259,9 @@ def _article_roles(nodes, base, dois):
         if container or any(_NEGATIVE_ROLE.fullmatch(label.strip()) for label in labels):
             try:
                 if href := node['attrs'].get('href'):
-                    resource = normalize_public_http_url(urldefrag(urljoin(base, href))[0])
+                    resource = normalize_public_http_url(urljoin(base, href))
                     if resource:
-                        excluded.add(resource)
+                        excluded.add(body_resource_key(resource))
             except ValueError:
                 continue
     return excluded
@@ -347,25 +350,25 @@ def parse_current_response(candidate, response, *, report=lambda code: None, exc
         report('partial-response')
     nodes = parser.nodes
     # A main-record conflict overrides even an already qualified Reader route.
-    dois = {valid_doi(node['attrs'].get('content', '').strip() or None) for node in nodes
-        if node['tag'] == 'meta' and (node['attrs'].get('name') or node['attrs'].get('property', '')).lower()
-        in {'citation_doi', 'prism.doi', 'dc.identifier.doi'} and any(p['tag'] == 'head' for p in _ancestors(node['parent']))}
-    dois.discard(None)
+    head_meta = [((node['attrs'].get('name') or node['attrs'].get('property', '')).lower(),
+                  node['attrs'].get('content', '')) for node in nodes
+        if node['tag'] == 'meta' and any(p['tag'] == 'head' for p in _ancestors(node['parent']))]
+    doi_fields = {'citation_doi', 'bepress_citation_doi', 'prism.doi', 'dc.identifier', 'dc.identifier.doi',
+                  'dcterms.identifier'}
+    dois = {doi for key, value in head_meta if key in doi_fields and (doi := valid_doi(value.strip() or None))}
     direct = candidate.target.direct_dois
-    if direct and dois - direct:
-        exclude_urls({urldefrag(response.url)[0]})
-        return ()
-    if any(node['tag'] == 'meta' and any(p['tag'] == 'head' for p in _ancestors(node['parent']))
-           and (node['attrs'].get('name') or node['attrs'].get('property', '')).lower() in {'citation_type', 'dc.type'}
-           and _NEGATIVE_ROLE.fullmatch(node['attrs'].get('content', '').strip()) for node in nodes):
-        exclude_urls({urldefrag(response.url)[0]})
+    negative_type = any(_NEGATIVE_ROLE.fullmatch(value.strip()) or re.search(
+        r'\b(?:supplement(?:s|al|ary)?|supporting (?:information|materials?|data))\b', value, re.I)
+        for key, value in head_meta if key in {'citation_type', 'dc.type'})
+    if (direct and dois - direct) or negative_type:
+        exclude_urls({body_resource_key(response.url)})
         return ()
     kind = _reader_kind(candidate, response.url)
     # An observed article relationship can carry through later HTML.
     actual_doi = re.search(r'/doi/(?:abs/|full/|pdf/|epdf/|pdfplus/)?(10\.[0-9]{4,9}/.+)$', unquote(actual.path))
     article = candidate.target.article_url
     established = (candidate.article_verified
-        or bool(article and urldefrag(article)[0] == urldefrag(response.url)[0])
+        or bool(article and body_resource_key(article) == body_resource_key(response.url))
         or bool(actual_doi and valid_doi(actual_doi[1]) in direct))
     if not (kind or direct and dois or established):
         return ()
@@ -414,10 +417,9 @@ def parse_current_response(candidate, response, *, report=lambda code: None, exc
             add(next(iter(parse_qs(actual.query).get('gotourl', ())), None))
         return tuple(values)
     for name in ('citation_pdf_url', 'fulltext_pdf_url'):
-        for node in nodes:
-            if (node['tag'] == 'meta' and any(p['tag'] == 'head' for p in _ancestors(node['parent']))
-                    and (node['attrs'].get('name') or node['attrs'].get('property', '')).lower() == name):
-                add(node['attrs'].get('content'))
+        for key, value in head_meta:
+            if key == name:
+                add(value)
     host = actual.hostname or ''
     silverchair = host in {'pubs.acs.org', 'pubs.aip.org', 'jamanetwork.com',
         'pubs.geoscienceworld.org', 'academic.oup.com'} or any(host == root or host.endswith('.' + root)

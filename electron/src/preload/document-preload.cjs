@@ -13,9 +13,9 @@ function pdfDocumentEvidence(document,location,doiCasefold,paperDoi,aliases,rout
   };
   const decode=value=>{try{return decodeURIComponent(value);}catch{return value;}};
   const keys=new Set(['citation_doi','bepress_citation_doi','prism.doi','dc.identifier','dc.identifier.doi','dcterms.identifier']);
-  const pageDois=new Set([...document.head?.querySelectorAll('meta[content]') || []]
-    .filter(node=>keys.has((node.getAttribute('name') || node.getAttribute('property') || '').toLowerCase()))
-    .map(node=>normalize(node.getAttribute('content'))).filter(Boolean));
+  const headMeta=[...document.head?.querySelectorAll('meta[content]') || []].map(node=>[
+    (node.getAttribute('name') || node.getAttribute('property') || '').toLowerCase(),node.getAttribute('content').trim()]);
+  const pageDois=new Set(headMeta.filter(([key])=>keys.has(key)).map(([,value])=>normalize(value)).filter(Boolean));
   const dois=new Set([paperDoi,...aliases].map(normalize).filter(Boolean));
   const pageConflict=dois.size>0 && [...pageDois].some(doi=>!dois.has(doi));
   if(!dois.size) {
@@ -29,18 +29,31 @@ function pdfDocumentEvidence(document,location,doiCasefold,paperDoi,aliases,rout
     }
     return true;
   };
+  const hidden=node=>node.matches('script,style,template,noscript,[hidden],[aria-hidden="true" i]')
+    || /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse))\b/i.test(node.getAttribute('style') || '');
   const peripheral=(node,allowNavigation=false,roleEvidence=false)=>{
     for(let owner=node;owner;owner=owner.parentElement) {
-      if(owner.matches('footer,aside,[role="doc-bibliography"],[role="doc-endnotes"],[data-related],[hidden],[aria-hidden="true"]')
+      if(hidden(owner) || owner.matches('footer,aside,[role="doc-bibliography"],[role="doc-endnotes"],[data-related]')
         || (!allowNavigation && owner.matches('nav'))
         || /references|related|recommend/i.test(owner.id+' '+owner.className+' '+(owner.getAttribute('title') || ''))
-        || (!roleEvidence && /supplement/i.test(owner.id+' '+owner.className+' '+(owner.getAttribute('title') || '')))
-        || /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse))\b/i.test(owner.getAttribute('style') || ''))return true;
+        || (!roleEvidence && /supplement/i.test(owner.id+' '+owner.className+' '+(owner.getAttribute('title') || ''))))return true;
     }
     return false;
   };
-  const labels=node=>[node.textContent,node.getAttribute('title') || '',node.getAttribute('aria-label') || ''];
+  const visibleText=node=>{
+    const walker=document.createTreeWalker(node,NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT,{
+      acceptNode:child=>child.nodeType===Node.TEXT_NODE?NodeFilter.FILTER_ACCEPT:
+        hidden(child)?NodeFilter.FILTER_REJECT:NodeFilter.FILTER_SKIP,
+    });
+    const parts=[];
+    while(walker.nextNode())parts.push(walker.currentNode.data);
+    return parts.join('');
+  };
+  const labels=node=>[visibleText(node),node.getAttribute('title') || '',node.getAttribute('aria-label') || ''];
   const negative=/^(?:download\s+)?(?:supplement(?:s|ary|al)?(?:\s+(?:information|materials?|files?|data))?|supporting (?:information|materials?|data)|appendix|entire issue|whole issue|issue pdf|other article)(?:\s+[0-9]+)?(?:\s+\(?pdf\)?)?$/i;
+  const types=headMeta.filter(([key])=>key==='citation_type' || key==='dc.type').map(([,value])=>value);
+  const negativeType=types.some(value=>negative.test(value)
+    || /\b(?:supplement(?:s|al|ary)?|supporting (?:information|materials?|data))\b/i.test(value));
   const roles=new Set(),articles=[...document.querySelectorAll('article')].filter(node=>owns(node)&&!peripheral(node));
   for(const node of document.querySelectorAll('main a[href],article a[href]')) {
     if(!owns(node) || peripheral(node,false,true) || articles.length>1 && !node.closest('[data-doi]'))continue;
@@ -75,7 +88,7 @@ function pdfDocumentEvidence(document,location,doiCasefold,paperDoi,aliases,rout
   const bodyEntry=(node,attribute='href',allowNavigation=false)=>!peripheral(node,allowNavigation) && owns(node)
     && !labels(node).some(label=>/supplement|supporting (?:information|pdf)|appendix|whole issue|entire issue|issue pdf|other article/i.test(label))
     && (attribute===null || acceptURL(node.getAttribute(attribute)));
-  return {roles,acceptURL,bodyEntry,peripheral,pageConflict,hasDoi:dois.size>0};
+  return {roles,acceptURL,bodyEntry,visibleText,peripheral,pageConflict,negativeType,types,hasDoi:dois.size>0};
 }
 const operations={
   binding() {return {type:document.contentType};},
@@ -605,12 +618,10 @@ const operations={
       ['oup','R020',/^academic\.oup\.com$/],['atypon','R039',/^(?:onlinelibrary\.wiley\.com|journals\.sagepub\.com|www\.tandfonline\.com|www\.annualreviews\.org|pubs\.aiaa\.org|www\.liebertpub\.com|www\.worldscientific\.com)$/],
     ];
     const [platform,rule_id]=entries.find(item=>item[2].test(host)) || ['generic','GENERIC'];
-    const {roles,acceptURL,bodyEntry,peripheral:excluded,pageConflict,hasDoi}=
+    const {roles,acceptURL,bodyEntry,visibleText,peripheral:excluded,pageConflict,negativeType,types,hasDoi}=
       pdfDocumentEvidence(document,location,doiCasefold,paperDoi,aliases,routes);
-    const type=[...document.head?.querySelectorAll('meta[content]') || []].filter(node=>/^(?:citation_type|dc.type)$/i.test(node.getAttribute('name') || node.getAttribute('property') || '')).map(node=>node.getAttribute('content').toLowerCase()).join(' ');
-    const supplementary=/supplement|supporting (?:information|materials?|data)/i.test(type);
-    if(supplementary || pageConflict)roles.add(landing_url.split('#')[0]);
-    const unsupported=/book|chapter/i.test(type) || supplementary || /\/(?:chapter|chapter-abstract|books|book)\//i.test(path);
+    const type=types.join(' ');
+    const unsupported=negativeType || /book|chapter/i.test(type) || /\/(?:chapter|chapter-abstract|books|book)\//i.test(path);
     const content_type=unsupported?'unknown':/conference|proceeding/i.test(type)?'conference-paper':/journal|article/i.test(type)?'journal-article':'unknown';
     const url=value=>{if(typeof value!=='string'||!value.trim())return null;
       try{if(/[\s\x00-\x1f\x7f\\]/.test(value))return null;const out=new URL(value,document.baseURI),hostname=out.hostname.toLowerCase().replace(/\.$/,'');
@@ -629,7 +640,7 @@ const operations={
     }};
     let status='complete';
     try {
-      if(pageConflict || supplementary && readerKind)
+      if(pageConflict || negativeType && readerKind)
         throw Error('pdf_parse_failed');
       if(!readerKind && !unsupported) {
         for(const name of ['citation_pdf_url','fulltext_pdf_url'])for(const meta of document.head?.querySelectorAll('meta[content]') || [])
@@ -640,7 +651,7 @@ const operations={
         if(platform==='degruyter')explicit('a.downloadPdf[href]');
         if(platform==='emerald'){explicit('a.intent_pdf_link[href]');if(/\/full\/pdf$/.test(path))add(landing_url);}
         if(platform==='optica')explicit('a#link-pdf[href]');
-        if(platform==='elife')for(const node of document.querySelectorAll('.article-download-list a[href]'))if(bodyEntry(node) && /\bpdf\b/i.test(node.textContent+' '+node.getAttribute('title')))add(node.getAttribute('href'));
+        if(platform==='elife')for(const node of document.querySelectorAll('.article-download-list a[href]'))if(bodyEntry(node) && /\bpdf\b/i.test(visibleText(node)+' '+node.getAttribute('title')))add(node.getAttribute('href'));
         if(platform==='microbiology')explicit('.download-pdf form.ft-download-content__form--pdf[action]','action',{action:'refresh_form'},true);
         if(['atypon','siam'].includes(platform))for(const node of document.querySelectorAll('a[href]')){const target=url(node.getAttribute('href'));if(target && new URL(target).hostname===host && /\/doi\/(?:pdf|epdf|pdfplus)\//.test(new URL(target).pathname) && hasDoi && bodyEntry(node))add(target);}
         if(['acs','oup'].includes(platform)) {
@@ -687,7 +698,7 @@ const operations={
         }
         // Generic entrances need the current article region and a single decidable main PDF.
         const generic=[];
-        for(const node of main?.querySelectorAll('a[href]') || []) {if(!bodyEntry(node))continue;const text=(node.textContent+' '+(node.getAttribute('title') || '')).replace(/\s+/g,' ').trim();
+        for(const node of main?.querySelectorAll('a[href]') || []) {if(!bodyEntry(node))continue;const text=(visibleText(node)+' '+(node.getAttribute('title') || '')).replace(/\s+/g,' ').trim();
           if((/^(?:download\s+)?(?:full[ -]?text\s+|article\s+)?pdf(?:\s+download)?$/i.test(text)||node.getAttribute('type')==='application/pdf') && url(node.getAttribute('href')))generic.push(node.getAttribute('href'));}
         const unique=[...new Set(generic.map(url))];if(unique.length===1)add(unique[0],'P4',{rule_id:'GENERIC'});
       }
@@ -719,7 +730,7 @@ const operations={
       if(knownState===false)throw Error('pdf_parse_failed');
     }catch(error){status=candidates.length||identifiers.length?'partial':'failed';diagnostics.add(error.message==='pdf_budget_exceeded'?'pdf_budget_exceeded':'pdf_parse_failed');}
     if(status==='failed' && (candidates.length || identifiers.length))status='partial';
-    const excluded_urls=[...(pageConflict?[landing_url.split('#')[0]]:roles)].filter(value=>url(value) && keep(value));
+    const excluded_urls=[...(pageConflict || negativeType?[landing_url.split('#')[0]]:roles)].filter(value=>url(value) && keep(value));
     return {status,landing_url,observed_at:new Date().toISOString(),platform,content_type,identifiers,candidates,
       ...(excluded_urls.length?{excluded_urls}:{}),diagnostics:[...diagnostics]};
   },
@@ -812,7 +823,7 @@ function bodyAction(candidate,doi,doiCasefold,aliases,routes,dispatchPlan=null) 
     return {target_name:name,target:special==='_blank'?'popup':!name||['_self','_parent','_top'].includes(special)?'self':'frame'};
   };
   const evidence=pdfDocumentEvidence(document,location,doiCasefold,doi,aliases,routes);
-  if(evidence.pageConflict)throw Error('body_action_unavailable');
+  if(evidence.pageConflict || evidence.negativeType)throw Error('body_action_unavailable');
   if(candidate.action!=='refresh_form' || candidate.platform!=='microbiology' || candidate.rule_id!=='R059'
     || !/(^|\.)microbiologyresearch\.org$/.test(location.hostname))throw Error('unsupported_body_action');
   const forms=[...document.querySelectorAll('.download-pdf form.ft-download-content__form--pdf[action]')]

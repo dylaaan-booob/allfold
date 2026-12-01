@@ -12,7 +12,9 @@ import re
 from importlib.resources import files
 from dataclasses import dataclass, field as dataclass_field
 from typing import Iterator, Literal
-from urllib.parse import parse_qs, quote, unquote, urldefrag, urlsplit, urlunsplit
+from urllib.parse import parse_qs, quote, unquote, urlsplit, urlunsplit
+
+import httpx
 
 from allfold.identifiers import normalize_external_id, valid_doi
 from allfold.pdf_catalog import API_CATALOG, RULE_CATALOG
@@ -70,6 +72,25 @@ class PdfTarget:
         return valid_doi(self.doi)
 
 
+def body_resource_key(url: str) -> str:
+    """Compare validated HTTP resources while leaving path, query and request spelling intact."""
+    base = url.partition('#')[0]
+    parsed = urlsplit(base)
+    host = parsed.hostname
+    if not host.isascii():
+        try:
+            host = httpx.URL(scheme=parsed.scheme, host=host).raw_host.decode('ascii')
+        except httpx.InvalidURL:
+            pass  # An unmappable host supplies only its observed spelling.
+    if ':' in host:
+        host = '[' + host + ']'
+    port = parsed.port
+    if port is not None and port != (443 if parsed.scheme == 'https' else 80):
+        host += f':{port}'
+    query = '?' + parsed.query if '?' in base else ''
+    return f'{parsed.scheme}://{host}{parsed.path or "/"}{query}'
+
+
 @dataclass(frozen=True)
 class PdfCandidate:
     target: PdfTarget
@@ -90,11 +111,11 @@ class PdfCandidate:
     referer_observed: bool = dataclass_field(default=False, repr=False, compare=False)
     article_verified: bool = dataclass_field(default=False, repr=False, compare=False)
 
-    # Resource roles on this article/Reader chain. Queries distinguish signed resources.
+    # Canonical resource keys learned on this article/Reader chain. Requests use url unchanged.
     excluded_urls: frozenset[str] = dataclass_field(default=frozenset(), repr=False, compare=False)
 
     def accepts_url(self, url: str) -> bool:
-        return urldefrag(url)[0] not in self.excluded_urls and body_url_eligible(self.target, url)
+        return (not self.excluded_urls or body_resource_key(url) not in self.excluded_urls) and body_url_eligible(self.target, url)
 
     def __post_init__(self) -> None:
         if not isinstance(self.target, PdfTarget) or self.stage not in {'P1', 'P2', 'P3', 'P4', 'P5'}:

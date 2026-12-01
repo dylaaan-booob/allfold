@@ -191,8 +191,9 @@ async function executeBodyNative(browser,data,{signal,progress=()=>{}}={}) {
     let doc=await browser.openPaperPage(data,data.identity,{role:'article',signal:stop,deadline:data.deadline_ms});
     const tab=browser.tabs.get(doc.pageId);
     let pdf=await browser.readDocument(tab,'pdf',{signal:stop,deadline:data.deadline_ms,identity:data.identity,args:{readerKind:null}});
-    const excluded=new Set([...(data.excluded_urls || []),...(pdf.clues.excluded_urls || [])]);
-    const eligible=url=>!excluded.has(url.split('#')[0]);
+    const resourceKey=value=>{const url=new URL(value);url.hash='';return url.href;};
+    const excluded=new Set([...(data.excluded_urls || []),...(pdf.clues.excluded_urls || [])].map(resourceKey));
+    const eligible=url=>!excluded.has(resourceKey(url));
     const forms=pdf.clues.candidates.filter(item=>item.rule_id==='R059' && item.action==='refresh_form' && eligible(item.url));
     // A stored form is a locator. Only this Paper's qualified current form
     // can replace it, with its original method and live controls.

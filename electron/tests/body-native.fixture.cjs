@@ -300,11 +300,12 @@ app.whenReady().then(async()=>{
         }
       });
       const prepare=browser.bodyActions.prepare.bind(browser.bodyActions);
-      if(['form-role-changed','form-replaced','form-missing','get-replaced','ambiguous-form','ambiguous-get'].includes(kind))browser.bodyActions.prepare=async(...args)=>{
+      if(['form-role-changed','form-type-changed','form-replaced','form-missing','get-replaced','ambiguous-form','ambiguous-get'].includes(kind))browser.bodyActions.prepare=async(...args)=>{
         const result=await prepare(...args),tab=browser.tabs.get(args[0].pageId);
         const mutation=kind.startsWith('ambiguous-')
           ?'const form=document.querySelector("form");const other=form.cloneNode(true);other.elements.once.value="different body";form.parentNode.appendChild(other)'
           :kind==='form-role-changed'?'const role=document.createElement("a");role.href=document.querySelector("form").action;role.textContent="Supplementary material";document.querySelector("article").appendChild(role)'
+          :kind==='form-type-changed'?'const meta=document.createElement("meta");meta.name="dc.type";meta.content="Supplementary material for journal article";document.head.appendChild(meta)'
           :kind==='form-missing'?'document.querySelector("form").remove()'
           :'const form=document.querySelector("form");form.replaceWith(form.cloneNode(true));document.querySelector("form").appendChild(document.querySelector("button").cloneNode(true));document.querySelector(".download-pdf").appendChild(document.querySelector("form").cloneNode(true))';
         await tab.view.webContents.executeJavaScript(mutation+(kind==='get-replaced'?';for(const form of document.querySelectorAll("form"))form.elements.once.value="current controls"':'')+';history.pushState({},"",location.pathname+location.search+"#redrawn")');
@@ -319,7 +320,7 @@ app.whenReady().then(async()=>{
         const leaf=path.join(data.workspace_root,data.output.temporary);assert.deepEqual(fs.readFileSync(leaf),payload);assert.deepEqual(identity(leaf),observed);
         if(kind==='popup-reservation')assert.equal(reservations.get(leaf)?.observed,true);
         if(kind==='completed-late-signals')assert.equal(events.findLast(event=>event.request_id===id&&event.event==='task_finished').outcome,'native_complete');
-      } else if(['form-role-changed','form-role-refresh','form-missing','ambiguous-form','ambiguous-get'].includes(kind)) {
+      } else if(['form-role-changed','form-type-changed','form-role-refresh','form-missing','ambiguous-form','ambiguous-get'].includes(kind)) {
         assert.equal(result.diagnostic_code,'entry-unavailable');assert.equal(result.output_file,undefined);
         assert.equal(requests.filter(request=>request.url.includes('case='+kind)&&(/\/once\?/.test(request.url)||/\/pdfft/.test(request.url))).length,0);
       } else if(kind==='named-popup-collision') {

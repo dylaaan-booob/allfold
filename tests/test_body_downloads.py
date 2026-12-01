@@ -1454,6 +1454,9 @@ def test_recognized_login_recovers_only_with_the_original_service_authority(tmp_
     ('https://journals.plos.org/plosone/article/file?id=10.5555/body.s001&type=supplementary', False),
     ('https://file.example.org/a?sig=supplement', True),
     ('https://file.example.org/a?sig=role#p2', False),
+    ('HTTPS://FILE.example.org:443/a?sig=role#reader', False),
+    ('https://file.example.org:444/a?sig=role', True),
+    ('http://file.example.org/a?sig=role', True),
     ('https://epubs.siam.org/doi/pdf/10.5555%2Faccepted', True),
 ])
 def test_settled_final_resource_must_qualify_before_publication(tmp_path, final_url, accept):
