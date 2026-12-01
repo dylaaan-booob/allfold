@@ -109,6 +109,17 @@ It retains the current Document's observed content URL and identifiers. After
 its current P3/P4 clues, these may qualify previously unavailable templates before
 P5, still bound to the original Paper.
 
+A visible label or explicit supplementary-material section in the current article
+can disqualify that exact resource across Meta, site links, subsequent responses,
+Reader handoffs and the final transfer URL. URL comparison preserves the query
+and ignores the fragment. New Document snapshots filter the candidates while
+the page still supplies their roles. Old snapshots retain whatever evidence
+their saved URLs carry. Explicit publisher PDF routes compare the resource's
+own DOI with all direct DOI identities of the Paper. Opaque repository and signed
+URLs, accepted manuscripts and names containing “supplement” remain eligible
+without independent negative evidence. A disqualified completed transfer is
+cleaned before the next candidate can publish.
+
 For a journal article with a DOI and one assigned EBSCO Service, ordinary
 Download starts with the EBSCO DOI search. A saved Journal ISSN
 assignment remains usable when the publication type is missing. A source-local failure
@@ -365,7 +376,14 @@ New bodies use `Documents/<paper UUID>.pdf`. Streams are staged on the same file
 at `Documents/.downloads/<paper UUID>.<attempt>.part`. Existing legal
 `Documents/...` body paths remain usable without migration or renaming.
 `ManagedBodyFiles` pins no-follow directory descriptors and, for streams,
-exclusively creates the regular inode. Native output uses the observed inode
+exclusively creates the regular inode. Workspace ancestor pins last for the attempt.
+After a failed candidate's writer or item settles and its owned staging output
+is cleaned, its directory pins close before the next physical request. The winning
+candidate keeps its pins through publication. Cancellation while the Future is
+pending keeps the worker, browser owner and staging output occupied. A cancelled
+Future or an explicit `resource_closed: false` leaves the original reservation
+and output proof held for unconfirmed cleanup and prevents another candidate
+from using that path. Native output uses the observed inode
 described above. Private output facts record Workspace/Documents/staging and
 disposal directory identities plus that actual inode; a planned filename alone
 grants no authority. Main verifies live directories and its opened descriptor

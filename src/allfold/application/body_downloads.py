@@ -93,11 +93,18 @@ def _consume_access(reservation, repository, files, candidate, progress, *, reco
     from allfold.application.collection_runtime import PaperAccessBusy, PaperAccessRevoked
     try:
         with reservation.registry.access_operation(reservation, candidate.access) as operation:
-            value = _consume(operation, repository, files, candidate, progress, recover_service=recover_service)
-            operation.transfer_complete = value[0].pdf_type and value[0].transfer_complete
-            if not operation.transfer_complete and value[0].kind != 'local_failure':
+            result, output, final_url = _consume(operation, repository, files, candidate, progress, recover_service=recover_service)
+            if (output is not None and result.pdf_type and result.transfer_complete
+                    and not candidate.accepts_url(final_url)):
+                files.cleanup(output)
+                repository.record_download_output(reservation.download_token, None)
+                reservation.output = None
+                result, output, final_url = CandidateResult.failed(), None, ''
+            elif result.response is not None and not candidate.accepts_url(result.response.url):
+                result = CandidateResult.failed()
+            operation.transfer_complete = result.pdf_type and result.transfer_complete
+            if not operation.transfer_complete and result.kind != 'local_failure':
                 reservation.registry._guard(operation)
-            return value
     except (PaperAccessBusy, PaperAccessRevoked) as error:
         # Recheck only the parent: user cancel/expiry/stale Paper must still end
         # the whole attempt. Service loss ends just this already settled access.
@@ -107,8 +114,15 @@ def _consume_access(reservation, repository, files, candidate, progress, *, reco
             repository.record_download_output(reservation.download_token, None)
             reservation.output = None
         if isinstance(error, PaperAccessBusy):
-            return CandidateResult('skipped', diagnostic='condition-unavailable'), None, ''
-        return CandidateResult.failed('service-invalidated'), None, ''
+            result = CandidateResult('skipped', diagnostic='condition-unavailable')
+        else:
+            result = CandidateResult.failed('service-invalidated')
+        output, final_url = None, ''
+    # The access operation has settled. Successful output stays pinned through
+    # publication. Exceptions keep the existing attempt-level cleanup path.
+    if output is None:
+        files.release_candidate_directories()
+    return result, output, final_url
 
 
 def _resume_body_access(reservation, repository, files, candidate, progress, *, fallback):

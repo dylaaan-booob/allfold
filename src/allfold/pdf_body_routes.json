@@ -1,0 +1,39 @@
+[
+  {
+    "path": "/doi/(?:pdf|pdfdirect|pdfplus|epdf)/(.+)",
+    "hosts": [
+      "ahajournals.org",
+      "arc.aiaa.org",
+      "ascopubs.org",
+      "dl.acm.org",
+      "epubs.siam.org",
+      "journals.healio.com",
+      "journals.sagepub.com",
+      "journals.uchicago.edu",
+      "microbiologyresearch.org",
+      "onlinelibrary.wiley.com",
+      "pubs.acs.org",
+      "pubs.aiaa.org",
+      "pubs.rsna.org",
+      "www.ahajournals.org",
+      "www.ajronline.org",
+      "www.annualreviews.org",
+      "www.liebertpub.com",
+      "www.microbiologyresearch.org",
+      "www.nejm.org",
+      "www.pnas.org",
+      "www.science.org",
+      "www.tandfonline.com",
+      "www.worldscientific.com"
+    ]
+  },
+  {"path": "/[a-z][a-z0-9-]*/pdf/(.+)", "hosts": ["journals.aps.org"]},
+  {"path": "/article/(.+)/pdf", "hosts": ["iopscience.iop.org"]},
+  {"path": "/articles/(.+)/pdf", "hosts": ["www.frontiersin.org"]},
+  {"path": "/content/pdf/(.+)\\.pdf", "hosts": ["link.springer.com"]},
+  {"hosts": ["projecteuclid.org"], "path": "/journalArticle/Download", "query": "urlId"},
+  {"hosts": ["www.spiedigitallibrary.org"], "path": "/(?:journalArticle|Proceedings)/Download", "query": "urlId"},
+  {"hosts": ["api.elsevier.com"], "path": "/content/article/doi/(.+)"},
+  {"hosts": ["api.wiley.com"], "path": "/onlinelibrary/tdm/v1/articles/(.+)"},
+  {"hosts": ["harvest.aps.org"], "path": "/v2/journals/articles/(.+)"}
+]

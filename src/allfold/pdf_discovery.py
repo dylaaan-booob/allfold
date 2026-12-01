@@ -113,10 +113,9 @@ class PdfSourceReadError(RuntimeError):
 
 def _eligible(candidate):
     item = RULE_CATALOG.get(candidate.rule_id) or API_CATALOG.get(candidate.rule_id)
-    parsed = urlsplit(candidate.url)
     return not (item and item.status in {'historical', 'extension', 'non-pdf', 'reference'}
         or candidate.rule_id not in {'GENERIC', 'OPENALEX'} and item is None
-        or parsed.hostname == 'journals.plos.org' and 'manuscript' in parse_qs(parsed.query).get('type', ()))
+        or not candidate.accepts_url(candidate.url))
 
 
 def openalex_pdf_urls(raw, doi):
@@ -183,6 +182,7 @@ class PdfDiscovery:
         self._route = self._facts_route(self._route)
         self._retries = max_retries
         self._seen, self._diagnostics = set(), []
+        self._excluded_urls = frozenset()
         self._failed, self._fallback, self._used = False, False, False
         self._document_attempted = False
         self._publisher_access_blocked = False
@@ -320,6 +320,10 @@ class PdfDiscovery:
     def _platform(self):
         return content_platform(self.target) or self.target.platform or 'unknown'
 
+    def _exclude_urls(self, urls):
+        if urls:
+            self._excluded_urls |= urls
+
     def _document_needed(self):
         saved = next((f for f in self.facts if f.source == 'document'), None)
         if saved is None or saved.status != 'complete':
@@ -341,6 +345,7 @@ class PdfDiscovery:
             return ()
         if result is None:
             return ()
+        self._exclude_urls(getattr(result, 'excluded_urls', ()))
         if result.facts.status == 'failed':
             for reason in result.facts.diagnostics:
                 self._note('P3', 'DOCUMENT', reason)
@@ -378,7 +383,8 @@ class PdfDiscovery:
         return candidate.rule_id, parsed.scheme, parsed.netloc, parsed.path
 
     def _available_direct(self, candidate):
-        return (not self._reader_entry(candidate) and _eligible(candidate)
+        return (not self._reader_entry(candidate) and urldefrag(candidate.url)[0] not in self._excluded_urls
+            and _eligible(candidate)
             and self._entry_key(candidate) not in self._seen)
 
     def _entry_request(self, candidate):
@@ -457,7 +463,7 @@ class PdfDiscovery:
                 candidates = tuple(c for c in self._rules('P2') if self._entry_key(c) not in self._seen)
                 # A newly applicable template is an attempt, not a complete
                 # input answer that suppresses an already configured API.
-                sufficient_inputs = bool(candidates)
+                sufficient_inputs = any(_eligible(c) for c in candidates)
                 if self._route != previous_route:
                     # A newly resolved content Host may have a DOI template
                     # whose inputs were unavailable earlier. Continue this P2
@@ -471,7 +477,8 @@ class PdfDiscovery:
                     break
         # Stable body URLs already have authority to be tried. A qualified
         # Reader refreshes its own entry inside the chain, not the article.
-        failed_p4 = any(not c.reader_kind and self._entry_key(c) in self._seen for c in saved_p4)
+        failed_p4 = any(not c.reader_kind and (self._entry_key(c) in self._seen
+            or urldefrag(c.url)[0] in self._excluded_urls or not _eligible(c)) for c in saved_p4)
         current = self._document() if self._document_needed() or failed_p4 else ()
         current_entries = (*sorted((c for c in current if c.stage == 'P3'),
             key=lambda c: 0 if c.field == 'citation_pdf_url' else 1),
@@ -549,6 +556,8 @@ class PdfDiscovery:
                 if not pending:
                     break
             candidate, evidence, lineage = pending.pop()
+            if self._excluded_urls:
+                candidate = replace(candidate, excluded_urls=candidate.excluded_urls | self._excluded_urls)
             self._current_candidate = candidate
             self.check()
             if candidate.target != self.target:
@@ -599,6 +608,8 @@ class PdfDiscovery:
             ebsco_direct = candidate.rule_id == 'R073' and candidate.field == 'ebsco_download_link'
             if result.diagnostic == 'service-invalidated':
                 may_use_viewer = False
+            if result.response is not None and not candidate.accepts_url(result.response.url):
+                result = CandidateResult.failed()
             if result.kind == 'response' and result.response is not None:
                 response = result.response
                 publisher_blocked = False
@@ -622,8 +633,12 @@ class PdfDiscovery:
                     result = response = None
                     continue
                 responses.add(observation)
-                following = parse_current_response(candidate, response,
+                following = parse_current_response(candidate, response, exclude_urls=self._exclude_urls,
                     report=lambda code: self._note(original.stage, original.rule_id, code))
+                if urldefrag(response.url)[0] in self._excluded_urls:
+                    self._note(original.stage, original.rule_id, 'no-pdf-entry')
+                    self._failed = True
+                    continue
                 reader = reader_context(candidate, response.url)
                 article_backlink = False
                 if reader and reader['platform'] == 'sciencedirect' and following:
@@ -648,6 +663,7 @@ class PdfDiscovery:
                         self._note(original.stage, original.rule_id, error.diagnostic)
                         parsed = None
                     if parsed is not None:
+                        self._exclude_urls(getattr(parsed, 'excluded_urls', ()))
                         fresh_reader = True
                         following = tuple(replace(candidate, url=c.url, reader_kind=c.reader_kind,
                             referer=c.referer, action=c.action, credential=None, accept=None,
@@ -669,6 +685,7 @@ class PdfDiscovery:
                             self._failed = True
                             parsed = self._call(self.io.oce_reader, candidate, response)
                             if parsed is not None:
+                                self._exclude_urls(getattr(parsed, 'excluded_urls', ()))
                                 following = tuple(replace(candidate, url=c.url, platform='oce', reader_kind=c.reader_kind,
                                     referer=c.referer, action=c.action, credential=None, accept=None, recover_access=False,
                                     access=getattr(c, 'access', candidate.access))

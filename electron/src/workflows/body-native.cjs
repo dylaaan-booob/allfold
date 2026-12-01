@@ -191,13 +191,13 @@ async function executeBodyNative(browser,data,{signal,progress=()=>{}}={}) {
     let doc=await browser.openPaperPage(data,data.identity,{role:'article',signal:stop,deadline:data.deadline_ms});
     const tab=browser.tabs.get(doc.pageId);
     let pdf=await browser.readDocument(tab,'pdf',{signal:stop,deadline:data.deadline_ms,identity:data.identity,args:{readerKind:null}});
-    let candidate=pdf.clues.candidates.find(item=>item.url===requested.url&&item.action===requested.action&&item.rule_id===requested.rule_id);
-    if(!candidate&&requested.action==='refresh_form') {
-      // A stored action is a refresh locator. This Paper snapshot supplies
-      // the current candidate; dispatch locates its native form and controls.
-      const forms=pdf.clues.candidates.filter(item=>item.rule_id==='R059'&&item.action==='refresh_form');
-      if(forms.length===1)candidate=forms[0];
-    }
+    const excluded=new Set([...(data.excluded_urls || []),...(pdf.clues.excluded_urls || [])]);
+    const eligible=url=>!excluded.has(url.split('#')[0]);
+    const forms=pdf.clues.candidates.filter(item=>item.rule_id==='R059' && item.action==='refresh_form' && eligible(item.url));
+    // A stored form is a locator. Only this Paper's qualified current form
+    // can replace it, with its original method and live controls.
+    let candidate=forms.find(item=>item.url===requested.url);
+    if(!candidate && forms.length===1)candidate=forms[0];
     if(!candidate)return {outcome:'failed',kind:'failed',diagnostic_code:'entry-unavailable'};
     candidate={...candidate,platform:requested.platform};
     await waitFor(()=>target(candidate.url,browser.bodyTargetResolver),stop,data.deadline_ms);
@@ -209,13 +209,17 @@ async function executeBodyNative(browser,data,{signal,progress=()=>{}}={}) {
     operation=new OriginalNavigation(browser,doc,candidate,{output,signal:stop,deadline:data.deadline_ms,verify,progress});
     prepared=await browser.bodyActions.prepare(doc,{url:candidate.url,action:candidate.action,platform:candidate.platform,rule_id:candidate.rule_id},
       {signal:stop,deadline:data.deadline_ms});
+    if(!eligible(prepared.plan.request_url))throw failure('body_action_unavailable');
     operation.method=prepared.plan.method;operation.requestURL=prepared.plan.request_url;
     operation.targetName=prepared.plan.target==='frame'?prepared.plan.target_name:null;
     operation.targetFrame=prepared.targetFrame;
     if(prepared.targetFrame)operation.addFrame(operation.sources.get(doc.pageId),prepared.targetFrame);
     if(prepared.plan.target==='popup'||prepared.plan.target==='frame'&&!prepared.targetFrame)
       await browser.reserveChildPage({signal:stop,deadline:data.deadline_ms});
-    await prepared.dispatch(plan=>{operation.requestURL=plan.request_url;operation.dispatch();},error=>operation.fail(error));
+    await prepared.dispatch(plan=>{
+      if(!eligible(plan.request_url))throw failure('body_action_unavailable');
+      operation.requestURL=plan.request_url;operation.dispatch();
+    },error=>operation.fail(error));
     primary=await waitFor(()=>operation.received,stop,data.deadline_ms);
     const terminal=await primary.terminal; // actual done is never raced with timeout/cancellation
     clearTimeout(timer);
@@ -233,6 +237,8 @@ async function executeBodyNative(browser,data,{signal,progress=()=>{}}={}) {
     const observed=output.capture({sniff:true});
     if(!operation.observed){operation.observed=observed.file;try{progress({native_output_file:observed.file});}catch(_){}}
     try{progress({received_bytes:observed.size,total_bytes:primary.item.getTotalBytes()>0?primary.item.getTotalBytes():null});}catch(_){}
+    if(!eligible(primary.response.url))
+      return {outcome:'failed',kind:'failed',diagnostic_code:'entry-unavailable',output_file:observed.file,resource_closed:true};
     if(!observed.pdf)return {outcome:'failed',kind:'failed',diagnostic_code:operation.accessBlocked?'access-blocked':'non-pdf',output_file:observed.file,resource_closed:true};
     return {outcome:'native_complete',kind:'pdf',pdf_type:true,transfer_complete:true,output_file:observed.file,
       size_bytes:observed.size,final_url:primary.response.url,resource_closed:true};

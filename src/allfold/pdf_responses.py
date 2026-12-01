@@ -215,8 +215,7 @@ def _safe_next(candidate, base, value, **extra):
     try:
         url = urljoin(base, value)
         normalize_public_http_url(url)
-        parsed = urlsplit(url)
-        if parsed.hostname == 'journals.plos.org' and 'manuscript' in parse_qs(parsed.query).get('type', ()):
+        if not candidate.accepts_url(url):
             return None
         return replace(candidate, **({'url': url, 'reader_kind': None, 'credential': None, 'accept': None,
             'recover_access': False} | extra))
@@ -224,29 +223,52 @@ def _safe_next(candidate, base, value, **extra):
         return None
 
 
-def _excluded(node):
+_NEGATIVE_ROLE = re.compile(
+    r'^(?:download\s+)?(?:supplement(?:s|al|ary)?(?:\s+(?:information|materials?|files?|data))?'
+    r'|supporting (?:information|materials?|data)|appendix|entire issue|whole issue|issue pdf|other article)'
+    r'(?:\s+[0-9]+)?(?:\s+\(?pdf\)?)?$', re.I)
+
+
+def _excluded(node, *, role_evidence=False):
+    peripheral = r'references|related|recommend' if role_evidence else r'references|related|recommend|supplement'
     return any(p['tag'] in {'nav', 'footer', 'aside'} or p['attrs'].get('role') in {'doc-bibliography', 'doc-endnotes'}
-        or 'hidden' in p['attrs'] or p['attrs'].get('aria-hidden') == 'true'
-        or _hidden_markup(p)
-        or re.search(r'references|related|recommend|supplement', ' '.join(p['attrs'].get(key, '') or ''
-            for key in ('id', 'class', 'title')), re.I)
+        or 'data-related' in p['attrs'] or _hidden_markup(p)
+        or re.search(peripheral, ' '.join(p['attrs'].get(key, '') for key in ('id', 'class', 'title')), re.I)
         for p in _ancestors(node))
 
 
-def _body_entry(node, base, doi, attribute='href'):
-    attrs = node['attrs']
-    label = _node_text(node) + ' ' + attrs.get('title', '') + ' ' + attrs.get(attribute, '')
-    if _excluded(node) or re.search(r'supplement|supporting|appendix|whole issue|entire issue|issue pdf|other article', label, re.I):
-        return False
-    for owner in _ancestors(node):
-        if 'data-doi' in owner['attrs'] and valid_doi(owner['attrs']['data-doi']) != doi:
-            return False
-    try:
-        linked = urlsplit(urljoin(base, attrs.get(attribute, '')))
-    except ValueError:
-        return False
-    matched = re.fullmatch(r'/doi/(?:pdf|epdf|pdfplus)/(10\.[0-9]{4,9}/.+)', unquote(linked.path))
-    return not matched or valid_doi(matched[1]) == doi
+def _own_scope(node, dois):
+    return all(valid_doi(p['attrs']['data-doi'].strip() or None) in dois for p in _ancestors(node) if 'data-doi' in p['attrs'])
+
+
+def _article_roles(nodes, base, dois):
+    excluded = set()
+    articles = [n for n in nodes if n['tag'] == 'article' and not _excluded(n) and _own_scope(n, dois)]
+    for node in nodes:
+        if node['tag'] != 'a' or _excluded(node, role_evidence=True) or not _own_scope(node, dois):
+            continue
+        scope = next((p for p in _ancestors(node) if p['tag'] in {'main', 'article'}), None)
+        if scope is None or len(articles) > 1 and not any('data-doi' in p['attrs'] for p in _ancestors(node)):
+            continue
+        labels = (_node_text(node), node['attrs'].get('aria-label', ''), node['attrs'].get('title', ''))
+        container = any(re.fullmatch(r'supplementary-materials?|supporting-information', token, re.I)
+            for p in _ancestors(node) for key in ('class', 'id') for token in p['attrs'].get(key, '').split())
+        if container or any(_NEGATIVE_ROLE.fullmatch(label.strip()) for label in labels):
+            try:
+                if href := node['attrs'].get('href'):
+                    resource = normalize_public_http_url(urldefrag(urljoin(base, href))[0])
+                    if resource:
+                        excluded.add(resource)
+            except ValueError:
+                continue
+    return excluded
+
+
+def _body_entry(node, dois):
+    labels = (_node_text(node), node['attrs'].get('title', ''), node['attrs'].get('aria-label', ''))
+    return (not _excluded(node) and _own_scope(node, dois)
+        and not any(re.search(r'supplement|supporting (?:information|materials?|data|pdf)|appendix|whole issue|entire issue|issue pdf|other article',
+                              label, re.I) for label in labels))
 
 
 def oxford_citation(url):
@@ -257,7 +279,9 @@ def oxford_citation(url):
             next(iter(query.get('resourceId', ())), '')) is not None)
 
 
-def parse_current_response(candidate, response, *, report=lambda code: None):
+def parse_current_response(candidate, response, *, report=lambda code: None, exclude_urls=lambda urls: None):
+    if not candidate.accepts_url(response.url):
+        return ()
     if response.partial:
         report('partial-response')
     if response.status in {301, 302, 303, 307, 308} and response.redirect_url:
@@ -283,7 +307,7 @@ def parse_current_response(candidate, response, *, report=lambda code: None):
             and actual.path.startswith('/content/article/') and text.lstrip().startswith('{')):
         try:
             data = json_sample(response.body, partial=response.partial, report=report).get('full-text-retrieval-response', {}).get('coredata', {})
-            if valid_doi(data.get('prism:doi')) != candidate.target.identity_doi or not candidate.target.identity_doi:
+            if valid_doi(data.get('prism:doi')) not in candidate.target.direct_dois:
                 return ()
             entries = data.get('link')
             if not isinstance(entries, list):
@@ -323,14 +347,32 @@ def parse_current_response(candidate, response, *, report=lambda code: None):
         report('partial-response')
     nodes = parser.nodes
     # A main-record conflict overrides even an already qualified Reader route.
-    dois = {valid_doi(node['attrs'].get('content')) for node in nodes
+    dois = {valid_doi(node['attrs'].get('content', '').strip() or None) for node in nodes
         if node['tag'] == 'meta' and (node['attrs'].get('name') or node['attrs'].get('property', '')).lower()
         in {'citation_doi', 'prism.doi', 'dc.identifier.doi'} and any(p['tag'] == 'head' for p in _ancestors(node['parent']))}
     dois.discard(None)
-    wanted = candidate.target.identity_doi
-    if wanted and dois and dois != {wanted}:
+    direct = candidate.target.direct_dois
+    if direct and dois - direct:
+        exclude_urls({urldefrag(response.url)[0]})
+        return ()
+    if any(node['tag'] == 'meta' and any(p['tag'] == 'head' for p in _ancestors(node['parent']))
+           and (node['attrs'].get('name') or node['attrs'].get('property', '')).lower() in {'citation_type', 'dc.type'}
+           and _NEGATIVE_ROLE.fullmatch(node['attrs'].get('content', '').strip()) for node in nodes):
+        exclude_urls({urldefrag(response.url)[0]})
         return ()
     kind = _reader_kind(candidate, response.url)
+    # An observed article relationship can carry through later HTML.
+    actual_doi = re.search(r'/doi/(?:abs/|full/|pdf/|epdf/|pdfplus/)?(10\.[0-9]{4,9}/.+)$', unquote(actual.path))
+    article = candidate.target.article_url
+    established = (candidate.article_verified
+        or bool(article and urldefrag(article)[0] == urldefrag(response.url)[0])
+        or bool(actual_doi and valid_doi(actual_doi[1]) in direct))
+    if not (kind or direct and dois or established):
+        return ()
+    excluded = _article_roles(nodes, response.url, direct)
+    if excluded:
+        exclude_urls(excluded)
+        candidate = replace(candidate, excluded_urls=candidate.excluded_urls | excluded)
     values = []
     def add(value, **extra):
         item = _safe_next(candidate, response.url, value, article_verified=True, **extra)
@@ -340,6 +382,8 @@ def parse_current_response(candidate, response, *, report=lambda code: None):
         frames = [node for node in nodes if node['tag'] == 'frame']
         for node in nodes:
             tag, attrs = node['tag'], node['attrs']
+            if not _body_entry(node, direct):
+                continue
             if tag == 'meta' and attrs.get('http-equiv', '').lower() == 'refresh' and kind in {'sciencedirect', 'ieee'}:
                 match = re.fullmatch(r'\s*\d+(?:\.\d+)?\s*;\s*url\s*=\s*[\'"]?([^\'"]+)[\'"]?\s*', attrs.get('content', ''), re.I)
                 if match:
@@ -369,14 +413,6 @@ def parse_current_response(candidate, response, *, report=lambda code: None):
         if kind == 'optica':
             add(next(iter(parse_qs(actual.query).get('gotourl', ())), None))
         return tuple(values)
-    # An observed article relationship can carry through later HTML.
-    actual_doi = re.search(r'/doi/(?:abs/|full/|pdf/|epdf/|pdfplus/)?(10\.[0-9]{4,9}/.+)$', unquote(actual.path))
-    article = candidate.target.article_url
-    established = (candidate.article_verified
-        or bool(article and urldefrag(article)[0] == urldefrag(response.url)[0])
-        or bool(actual_doi and valid_doi(actual_doi[1]) == wanted and wanted))
-    if not (wanted and dois or established):
-        return ()
     for name in ('citation_pdf_url', 'fulltext_pdf_url'):
         for node in nodes:
             if (node['tag'] == 'meta' and any(p['tag'] == 'head' for p in _ancestors(node['parent']))
@@ -390,8 +426,7 @@ def parse_current_response(candidate, response, *, report=lambda code: None):
     for node in nodes:
         tag, attrs = node['tag'], node['attrs']
         label = _node_text(node) + ' ' + attrs.get('title', '') + ' ' + attrs.get('href', '')
-        if not _body_entry(node, response.url, candidate.target.identity_doi,
-                'data-article-url' if host == 'jamanetwork.com' and attrs.get('id') == 'pdf-link' else 'action' if tag == 'form' else 'href'):
+        if not _body_entry(node, direct):
             continue
         classes = attrs.get('class', '').split()
         if tag == 'a':
@@ -410,7 +445,7 @@ def parse_current_response(candidate, response, *, report=lambda code: None):
             if atypon and isinstance(attrs.get('href'), str):
                 linked = urlsplit(urljoin(response.url, attrs['href']))
                 matched = re.fullmatch(r'/doi/(?:pdf|epdf|pdfplus)/(10\.[0-9]{4,9}/.+)', linked.path)
-                if matched and linked.hostname == host and valid_doi(matched[1]) == candidate.target.identity_doi:
+                if matched and linked.hostname == host and direct:
                     add(attrs['href'])
         if (tag == 'form' and (host == 'microbiologyresearch.org' or host.endswith('.microbiologyresearch.org'))
                 and 'ft-download-content__form--pdf' in classes
@@ -420,15 +455,13 @@ def parse_current_response(candidate, response, *, report=lambda code: None):
     # supplement links are excluded before deciding ambiguity.
     generic = {}
     for node in nodes:
-        if node['tag'] != 'a' or not _body_entry(node, response.url, wanted):
+        if node['tag'] != 'a' or not _body_entry(node, direct):
             continue
         scopes = tuple(p for p in _ancestors(node['parent']) if p['tag'] in {'article', 'main'})
         if not scopes:
             continue
         attrs = node['attrs']
         label = (_node_text(node) + ' ' + attrs.get('title', '')).strip()
-        if re.search(r'supplement|supporting|appendix|whole issue|entire issue|other article', label + ' ' + attrs.get('href', ''), re.I):
-            continue
         if (response.partial or parser.partial) and not node['closed'] and attrs.get('type') != 'application/pdf':
             continue
         if re.fullmatch(r'(?:download\s+)?(?:(?:full[ -]?text|article)\s+)?pdf(?:\s+download)?', label, re.I) or attrs.get('type') == 'application/pdf':

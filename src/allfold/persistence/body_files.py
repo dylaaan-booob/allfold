@@ -49,17 +49,19 @@ class ManagedBodyFiles:
             raise ValueError('Canonical Workspace and positive attempt required')
         self.expected_workspace = expected_workspace
         self._stack = ExitStack()
+        self._candidate_directories = ExitStack()
         self.cleanup_errors = []
 
     def __enter__(self):
         try:
             # Pin every component from /, never resolve through a symlink.
-            descriptor = self._directory('/', None)
+            descriptor = self._directory(self._stack, '/', None)
             for component in self.workspace.parts[1:]:
-                descriptor = self._directory(component, descriptor)
+                descriptor = self._directory(self._stack, component, descriptor)
             self.root = descriptor
             if self.expected_workspace is not None and identity(os.fstat(self.root)) != self.expected_workspace:
                 raise UnsafePaperDatabase('Captured Workspace directory changed')
+            self._stack.callback(self.release_candidate_directories)
             return self
         except BaseException:
             self._stack.close()
@@ -68,20 +70,25 @@ class ManagedBodyFiles:
     def __exit__(self, *_):
         self._stack.close()
 
-    def _directory(self, name, parent, *, create=False):
+    def release_candidate_directories(self):
+        """Release only the settled candidate's pins, keeping the Workspace pinned."""
+        self._candidate_directories.close()
+
+    @staticmethod
+    def _directory(owner, name, parent, *, create=False):
         if create:
             try:
                 os.mkdir(name, mode=0o700, dir_fd=parent)
             except FileExistsError:
                 pass
         descriptor = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
-        self._stack.callback(os.close, descriptor)
+        owner.callback(os.close, descriptor)
         return descriptor
 
     def _directories(self, proof=None):
-        documents = self._directory('Documents', self.root, create=proof is None)
-        staging = self._directory('.downloads', documents, create=proof is None)
-        disposal = self._directory('.cleanup', staging, create=proof is None)
+        documents = self._directory(self._candidate_directories, 'Documents', self.root, create=proof is None)
+        staging = self._directory(self._candidate_directories, '.downloads', documents, create=proof is None)
+        disposal = self._directory(self._candidate_directories, '.cleanup', staging, create=proof is None)
         private = os.fstat(disposal)
         if private.st_uid != os.getuid() or stat.S_IMODE(private.st_mode) != 0o700:
             raise UnsafePaperDatabase('Disposal directory must remain private')
@@ -130,7 +137,7 @@ class ManagedBodyFiles:
     def _native(self, staging, proof):
         temporary, _ = self._validate_names(proof)
         name = temporary.split('/')[0]
-        descriptor = self._directory(name, staging)
+        descriptor = self._directory(self._candidate_directories, name, staging)
         info = os.fstat(descriptor)
         live = os.stat(name, dir_fd=staging, follow_symlinks=False)
         if (identity(info) != proof.native_directory or identity(live) != proof.native_directory
@@ -198,7 +205,7 @@ class ManagedBodyFiles:
             raise FileExistsError('Managed body target already exists')
         name = f'{self.paper_id}.{self.attempt}.{uuid4().hex}.native'
         os.mkdir(name, mode=0o700, dir_fd=staging)
-        descriptor = self._directory(name, staging)
+        descriptor = self._directory(self._candidate_directories, name, staging)
         proof = OutputOwnership(temporary=f'Documents/.downloads/{name}/body.part', target=f'Documents/{target}',
             workspace=identity(os.fstat(self.root)), documents=identity(os.fstat(documents)),
             staging=identity(os.fstat(staging)), disposal=identity(os.fstat(disposal)),

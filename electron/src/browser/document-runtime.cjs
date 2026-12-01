@@ -7,6 +7,7 @@ const {BrowserFailure}=require('./browser-errors.cjs');
 const {waitFor}=require('./browser-task.cjs');
 const {boundedPdfClues,publicClueURL}=require('./pdf-clues.cjs');
 const {validDOI,articleURL}=require('./article-identity.cjs');
+const routes=require('../../../src/allfold/pdf_body_routes.json');
 const doiCasefold=Object.freeze(require('./doi-casefold.json'));
 // Project each reply through its fixed DTO; never forward arbitrary page-owned properties.
 function boundedResult(action,value) {
@@ -103,7 +104,7 @@ class DocumentRuntime {
     contents.on('did-start-navigation',changed);contents.on('did-navigate-in-page',changed);contents.on('did-frame-navigate',changed);contents.once('destroyed',closed);contents.once('render-process-gone',closed);
     try {
       const result=await waitFor(()=>{frame.send('document:operation',{id,action,args,
-        ...(snapshot?{doiCasefold,targetDoi:validDOI(doc.identity?.doi)}:{expectedDocumentId:doc.documentId,expectedURL:doc.url})});return response;},
+        ...(snapshot?{doiCasefold,routes,aliases:doc.identity?.doi_aliases || [],targetDoi:validDOI(doc.identity?.doi)}:{expectedDocumentId:doc.documentId,expectedURL:doc.url})});return response;},
         options.signal,options.deadline ?? Date.now()+15000,'navigation','document_operation');
       if(!snapshot&&!this.browser.documentCurrent(doc))throw new BrowserFailure('navigation','document_changed');
       return result;
