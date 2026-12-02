@@ -111,35 +111,70 @@ class BrowserRuntime {
   createTab(options = {}, opener = null) {
     if (!this.identity || this.destroying || this.resetting) throw Error('Browser identity is not ready');
     if(options.webContents && this.tabs.has(options.webContents.id))throw new BrowserFailure('navigation','navigation_active');
-    const execution=options.user===true?null:opener?.taskOwner || this.operation;
-    if(execution && !this.operations.has(execution))throw new BrowserFailure('navigation','canceled');
-    const bucket=this.pageBucket(execution);
-    const ticket=options.pageTicket || this.reservedTicket(execution) || this.pageBudget.tryAcquire(execution,bucket,1,!execution);
+    const owner=options.user===true?null:opener?.taskOwner || this.operation;
+    if(owner && !this.operations.has(owner))throw new BrowserFailure('navigation','canceled');
+    const bucket=this.pageBucket(owner);
+    const ticket=options.pageTicket || this.reservedTicket(owner) || this.pageBudget.tryAcquire(owner,bucket,1,!owner);
     if(!ticket)throw new BrowserFailure('navigation','page_capacity');
     const resource=ticket.take();
-    let view;
-    try {view = new WebContentsView({...(options.webContents ? {webContents:options.webContents} : {}),
-      webPreferences:{...options.webPreferences, session:this.partition, sandbox:true,
-      contextIsolation:true, nodeIntegration:false, nodeIntegrationInSubFrames:true, webSecurity:true}});}
-    catch(error){
-      if(options.webContents && !options.webContents.isDestroyed())this.retireFailedCreation(options.webContents,resource,execution);
+    let contents=options.webContents,observed;
+    try {
+      const view=new WebContentsView({...(contents ? {webContents:contents} : {}),
+        webPreferences:{...options.webPreferences,session:this.partition,sandbox:true,
+          contextIsolation:true,nodeIntegration:false,nodeIntegrationInSubFrames:true,webSecurity:true}});
+      contents=view.webContents;
+      const inheriting=opener && owner && this.ownsPage(owner,opener.id);
+      const tab={id:contents.id,view,resource,resourceOwner:owner || {kind:'user'},status:null,error:null,opener,managed:options.managed===true,
+        pageAttempt:inheriting?opener.pageAttempt:options.pageAttempt,documentGeneration:0,documentIds:new Map(),
+        taskOwner:owner || null,taskSignal:inheriting?opener.taskSignal:owner?.signal || null,popupFrameName:options.popupFrameName,
+        authContext:inheriting?opener.authContext:undefined,loadOwner:inheriting?opener.loadOwner:null,
+        loadAllowed:inheriting?opener.loadAllowed:false};
+      this.observeTabDestruction(tab);
+      observed=tab;
+      this.initializeTab(tab,options,inheriting);
+      return tab;
+    } catch(error) {
+      if(observed)this.trackFailedCreation(this.closePage(observed),owner);
+      else if(contents)this.retireFailedCreation(contents,resource,owner);
       else resource.release();
       throw error;
     }
-    const contents = view.webContents;
+  }
+  observeTabDestruction(tab) {
+    const contents=tab.view.webContents,resource=tab.resource;
+    contents.once('destroyed', () => {
+      this.cleanupStep(()=>this.reportPage('info','page_closed',tab,{reason:this.destroying?'app_exit':tab.closeReason}),tab.taskOwner);
+      tab.association=null;tab.associationOwner=null;
+      this.cleanupStep(()=>tab.downloadScope?.dispose(),tab.taskOwner);
+      this.tabs.delete(tab.id);
+      this.cleanupStep(()=>this.pageBudget.releaseUnused(tab),tab.taskOwner);
+      const access=tab.resourceOwner?.kind==='access'?tab.resourceOwner:null;
+      if(access){access.valid=false;if(this.accessContexts.get(access.key)===access)this.accessContexts.delete(access.key);
+        this.cleanupStep(()=>this.events.emit('access-pages-closed',[tab.id]),tab.taskOwner);}
+      const cleanup=Promise.all([this.sessionEvents.waitForDownloads(contents),tab.challenge?.close()]).then(()=>resource.release());
+      tab.destroyedCleanup=cleanup;
+      this.closedPages.add(cleanup);
+      cleanup.then(()=>this.closedPages.delete(cleanup),()=>{});
+      if(this.paperPages.get(tab.paperKey)===tab)this.paperPages.delete(tab.paperKey);
+      if (tab.taskOwner?.taskTab === tab)tab.taskOwner.taskTab=null;
+      for(const page of this.tabs.values()) {
+        if(page.opener===tab)page.opener=null;
+        if(page.association?.source_page_id===tab.id)
+          page.association=Object.freeze({...page.association,source_page_id:null});
+      }
+      if (this.destroying) return;
+      if (this.selected === tab) {
+        this.cleanupStep(()=>this.select([...this.tabs.values()].filter(page=>!page.pageAttempt?.retired).at(-1)),tab.taskOwner);
+      }
+      this.cleanupStep(()=>this.publish(),tab.taskOwner);
+    });
+  }
+  initializeTab(tab,options,inheriting) {
+    const {view,opener,taskOwner:owner}=tab,contents=view.webContents;
     view.setVisible(false);
     this.presentation.initializeView(view);
     // The Session already owns the synchronous identity preload and HTTPS headers.
     contents.setUserAgent(this.partition.getUserAgent());
-    const owner=execution;
-    const inheriting=opener && owner && this.ownsPage(owner,opener.id);
-    const tab = {id:contents.id, view, resource,resourceOwner:execution || {kind:'user'},status:null, error:null, opener,managed:options.managed===true,
-      pageAttempt:inheriting?opener.pageAttempt:options.pageAttempt,documentGeneration:0,documentIds:new Map(),
-      taskOwner:owner || null,taskSignal:inheriting?opener.taskSignal:owner?.signal || null,popupFrameName:options.popupFrameName,
-      authContext:inheriting?opener.authContext:undefined,loadOwner:inheriting?opener.loadOwner:null,
-      loadAllowed:inheriting?opener.loadAllowed:false};
-    this.tabs.set(tab.id, tab);
-    if(owner)this.trackTaskDownloads(tab,owner);
     contents.setWindowOpenHandler(({url,frameName}) => {
       if(this.resetting || tab.pageAttempt?.retired || contents.isDestroyed() || tab.closing)return {action:'deny'};
       if(tab.bodyAction && !tab.bodyAction.acceptPopup(url,frameName))return {action:'deny'};
@@ -151,11 +186,14 @@ class BrowserRuntime {
       const reserved=popupOwner?this.reservedTicket(popupOwner):null;
       const popupTicket=popupOwner?reserved?.split():this.pageBudget.tryAcquire(null,'user',1,true);
       if(!popupTicket){if(popupOwner)popupOwner.resourceFailure=new BrowserFailure('navigation','page_capacity');return {action:'deny'};}
+      popupTicket.opener=tab;
       return {action:'allow',outlivesOpener:!!popupOwner, overrideBrowserWindowOptions:{webPreferences:{session:this.partition,
         sandbox:true, contextIsolation:true, nodeIntegration:false, nodeIntegrationInSubFrames:true}},
         createWindow:options => {
-          if(popupOwner && !this.ownsPage(popupOwner,tab.id) || tab.closing || contents.isDestroyed())throw new BrowserFailure('navigation','canceled');
-          return this.createTab({...options,present:false,user:!popupOwner,pageTicket:popupTicket,popupFrameName:frameName},tab).view.webContents;
+          try {
+            if(popupOwner && !this.ownsPage(popupOwner,tab.id) || tab.closing || contents.isDestroyed())throw new BrowserFailure('navigation','canceled');
+            return this.createTab({...options,present:false,user:!popupOwner,pageTicket:popupTicket,popupFrameName:frameName},tab).view.webContents;
+          } finally {if(popupTicket.remaining)popupTicket.release();}
         }};
     });
     const guard = (event, url) => {
@@ -233,38 +271,15 @@ class BrowserRuntime {
     contents.on('did-stop-loading',publishLoading);
     for (const name of ['page-title-updated', 'did-navigate-in-page'])
       contents.on(name, () => this.publish());
-    contents.on('destroyed', () => {
-      this.cleanupStep(()=>this.reportPage('info','page_closed',tab,{reason:this.destroying?'app_exit':tab.closeReason}),tab.taskOwner);
-      tab.association=null;tab.associationOwner=null;
-      this.cleanupStep(()=>tab.downloadScope?.dispose(),tab.taskOwner);
-      this.tabs.delete(tab.id);
-      const access=tab.resourceOwner?.kind==='access'?tab.resourceOwner:null;
-      if(access){access.valid=false;if(this.accessContexts.get(access.key)===access)this.accessContexts.delete(access.key);
-        this.cleanupStep(()=>this.events.emit('access-pages-closed',[tab.id]),tab.taskOwner);}
-      const cleanup=Promise.all([this.sessionEvents.waitForDownloads(contents),tab.challenge?.close()]).then(()=>resource.release());
-      tab.destroyedCleanup=cleanup;
-      this.closedPages.add(cleanup);
-      cleanup.then(()=>this.closedPages.delete(cleanup),()=>{});
-      if(this.paperPages.get(tab.paperKey)===tab)this.paperPages.delete(tab.paperKey);
-      if (tab.taskOwner?.taskTab === tab)tab.taskOwner.taskTab=null;
-      for(const page of this.tabs.values()) {
-        if(page.opener===tab)page.opener=null;
-        if(page.association?.source_page_id===tab.id)
-          page.association=Object.freeze({...page.association,source_page_id:null});
-      }
-      if (this.destroying) return;
-      if (this.selected === tab) {
-        this.cleanupStep(()=>this.select([...this.tabs.values()].filter(page=>!page.pageAttempt?.retired).at(-1)),tab.taskOwner);
-      }
-      this.cleanupStep(()=>this.publish(),tab.taskOwner);
-    });
+    this.tabs.set(tab.id,tab);
+    if(owner)this.trackTaskDownloads(tab,owner);
     if(opener?.association) {
       tab.association=Object.freeze({...opener.association,role:'popup',source_page_id:opener.id});
       tab.associationOwner=inheriting?owner:null;
     }
     this.reportPage('info','page_created',tab);
     if(opener?.association)this.reportPage('info','page_associated',tab);
-    if(options.present!==false)this.select(tab);
+    if(options.present!==false)this.select(tab,{focus:options.focus===true});
     else this.publish();
     tab.challenge=this.runInOperation(null,()=>new PageChallenge({tab,owner,probe:signal=>this.accessState(tab,{signal,independent:true}),
       solve:options=>this.solveCloudflare?.(tab,options),changed:()=>{
@@ -274,7 +289,6 @@ class BrowserRuntime {
       report:()=>this.reportPage('warn','cloudflare_solver_failed',tab,{code:'solver_failed'})}));
     this.events.emit('tab-created',null,tab);
     opener?.bodyAction?.addPopup(tab);
-    return tab;
   }
   beginAuthentication(tab,signal,entry,{preparing=false}={}) {
     const owner=this.claimPage(tab,signal);
@@ -493,7 +507,7 @@ class BrowserRuntime {
   async openURL(value) {
     const url=browserURL(value);
     await this.ready;
-    const tab=this.createTab({present:false,user:true});this.select(tab,{focus:true});
+    const tab=this.createTab({user:true,focus:true});
     this.presentation.show();
     await this.waitForCooldown(url,{pageId:tab.id});
     if(this.tabs.get(tab.id)!==tab)throw new BrowserFailure('navigation','page_closed');
@@ -511,7 +525,7 @@ class BrowserRuntime {
       || (command.action==='select' && command.id===undefined)
       || (command.action==='navigate' && (typeof command.url!=='string' || command.url.length>8192))
       || (command.url!==undefined && command.action!=='navigate')) throw Error('Invalid Browser command');
-    if(this.resetting && command.action!=='state')throw new BrowserFailure('navigation','canceled');
+    if((this.destroying || this.resetting) && command.action!=='state')throw new BrowserFailure('navigation','canceled');
     const tab = command.id == null ? this.selected : this.tabs.get(command.id);
     if (command.id != null && !tab && !['state','new'].includes(command.action)) throw Error('Unknown tab');
     if(tab?.managed && ['close','navigate','back','forward'].includes(command.action))
@@ -520,7 +534,7 @@ class BrowserRuntime {
       throw Error('The active task page cannot be refreshed');
     switch (command.action) {
       case 'state': break;
-      case 'new': this.select(this.createTab({present:false,user:true}),{focus:true});break;
+      case 'new': this.createTab({user:true,focus:true});break;
       case 'select': if (!this.tabs.has(command.id)) throw Error('Unknown tab');this.select(tab,{focus:true});break;
       case 'close':
         if (this.pageBusy(tab)) throw Error('The active task page cannot be closed');
@@ -1306,11 +1320,14 @@ class BrowserRuntime {
       }
       resource.release();
     })();
+    this.trackFailedCreation(cleanup,owner);
+  }
+  trackFailedCreation(cleanup,owner) {
     this.failedCreations.add(cleanup);owner && (owner.creationCleanup ??= new Set()).add(cleanup);
     cleanup.then(()=>{this.failedCreations.delete(cleanup);owner?.creationCleanup?.delete(cleanup);},()=>{});
   }
   stopChallenges() {for(const tab of this.tabs.values())void tab.challenge?.close();}
-  stopAdmission() {this.destroying=true;this.pageBudget.stop();this.stopChallenges();}
+  stopAdmission() {if(this.destroying)return;this.destroying=true;this.pageBudget.stop();this.stopChallenges();}
   close() {
     if(this.closing)return this.closing;
     this.stopAdmission();

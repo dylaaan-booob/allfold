@@ -30,4 +30,3 @@ institution:
 workflow:
   managed_page_service_limit: 4
   managed_page_global_limit: 16
-  pdf_concurrency: 2

@@ -227,7 +227,8 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
 
     @app.middleware("http")
     async def electron_shutdown_guard(request: Request, call_next):
-        if (electron_bridge.closing or app.state.stopping) and request.method != "GET":
+        if request.method != "GET" and (app.state.stopping or (electron_bridge.closing
+                and not electron_bridge.disconnected_and_drained)):
             return JSONResponse({"message": "Application is shutting down"}, status_code=409)
         return await call_next(request)
 
@@ -270,12 +271,8 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
     electron_bridge.access_pages_closed = app.state.login.invalidate_pages
     def page_limits():
         from allfold.config import WorkflowConfig
-        try:
-            workflow = load_config(resolved_config_path).workflow
-        except (ConfigurationError, ValueError, OSError):
-            workflow = WorkflowConfig()
-        return {'global_limit': workflow.managed_page_global_limit,
-                'service_limit': workflow.managed_page_service_limit}
+        accepted = app.state.workspace_tasks.accepted
+        return (accepted.config.workflow if accepted is not None else WorkflowConfig()).page_limits()
     electron_bridge.page_limits = page_limits
     app.state.reset_confirmation = None
     app.state.reset_lock = threading.Lock()

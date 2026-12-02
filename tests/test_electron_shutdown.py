@@ -327,3 +327,34 @@ def test_wos_page_loan_survives_a_disconnected_query_until_native_drain(tmp_path
         state = client.get('/api/ui/run').json()
         assert state['current_result']['status'] == 'cancelled'
         assert state['snapshot']['resources_released'] and app.state.browser_task_lock.owner is None
+
+
+def test_bridge_loss_allows_saving_a_retained_draft_after_native_settlement(tmp_path):
+    from allfold.application.browser_runtime import ElectronDisconnected
+    from allfold.web.electron_bridge import ElectronBridge
+    from test_settings_autosave import patch_body
+
+    config, *_ = current_library(tmp_path)
+    bridge = ElectronBridge('fixture', 'localhost')
+    app = create_app(config, electron_bridge=bridge, diagnostics_root=tmp_path/'logs')
+    lost = threading.Event()
+    bridge.solver_drained = lost.set
+    with TestClient(app, base_url='http://localhost') as client:
+        draft = patch_body(client.get('/api/ui/settings').json(), name='Retained draft')
+        with client.websocket_connect('ws://localhost/api/electron/ws') as socket:
+            socket.send_json({'token': 'fixture'})
+            assert socket.receive_json()['type'] == 'ready'
+            pending = bridge.execute('prepare_service', {'workflow_id': 'lost', 'task_id': 'active'})
+            assert socket.receive_json()['action'] == 'prepare_service'
+            socket.close()
+            assert lost.wait(2)
+        assert not pending.done()
+        assert client.post('/api/ui/settings/autosave', json=draft).status_code == 409
+        bridge.native_drained()
+        with pytest.raises(ElectronDisconnected):
+            pending.result(2)
+        assert not app.state.stopping
+        saved = client.post('/api/ui/settings/autosave', json=draft).json()
+        assert saved['saved'] and client.get('/api/ui/settings').json()['values']['name'] == 'Retained draft'
+        with pytest.raises(ElectronDisconnected):
+            bridge.execute('prepare_service', {'workflow_id': 'late', 'task_id': 'new'}).result(2)

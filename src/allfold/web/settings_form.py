@@ -79,7 +79,6 @@ class SettingsFormValues:
     institution_issues: tuple[SettingsIssue, ...] = ()
     managed_page_service_limit: str = "4"
     managed_page_global_limit: str = "16"
-    pdf_concurrency: str = "2"
     provider_aliases: dict[str, str] = field(default_factory=dict)
     provider_order: tuple[str, ...] = DEFAULT_PROVIDER_ORDER
     enabled_providers: tuple[str, ...] = ENABLED_PROVIDERS

@@ -93,6 +93,10 @@ class ElectronBridge:
         """The current socket still carries cleanup during orderly shutdown."""
         return self._socket is not None
 
+    @property
+    def disconnected_and_drained(self) -> bool:
+        return self._socket is None and self._native_drained.is_set()
+
     def _mark_closing(self):
         was_connected = self.connected
         self.closing = True
@@ -241,7 +245,7 @@ class ElectronBridge:
                         observe(self.diagnostics, "event", "bridge_disconnected", {
                             **pending.context, "code": "bridge_disconnected", "outcome": "uncertain"})
                     if pending.progress:
-                        pending.progress({"message": "Electron disconnected; waiting for application shutdown, no replay"})
+                        pending.progress({"message": "Electron disconnected; waiting for native resource release, no replay"})
                 if any(not pending.result.done() and pending.action not in _CONTROL_ACTIONS
                        for pending in self._pending.values()):
                     observe(self.diagnostics, "native_status", {"available": False, "incomplete": True})
@@ -328,7 +332,7 @@ class ElectronBridge:
             self._challenges.pop(challenge.challenge_id, None)
 
     def native_drained(self):
-        """Main's fallback shutdown confirms that no issued native write is still active."""
+        """Main's disconnected drain confirms that no issued native write is still active."""
         def confirm():
             self._mark_closing()
             self._native_drained.set()
@@ -338,7 +342,7 @@ class ElectronBridge:
             self._loop.call_soon_threadsafe(confirm)
 
     def finish_disconnected(self):
-        """Process teardown calls this after Main has waited for native saves."""
+        """Release pending results once the native owner confirms settlement."""
         if self._socket is None:
             self._native_drained.set()
             for pending in self._pending.values():
@@ -443,11 +447,13 @@ class ElectronBridge:
     def cancel_task(self, workflow_id: str, task_id: str) -> Future[bool] | None:
         return self._schedule_cancel(workflow_id, task_id)
 
-    def refresh_page_limits(self) -> Future[None] | None:
+    def refresh_page_limits(self, limits: dict[str, int]) -> Future[None] | None:
         async def refresh():
-            socket = self._socket
-            if socket is not None and not self.closing and self.page_limits:
-                await self._send(socket, {'type': 'page_limits', 'page_limits': self.page_limits()})
+            async with self._send_lock:
+                # Settlement runs outside the settings lock. Recheck the accepted
+                # pair at the ordered write so an older effect cannot undo a newer one.
+                if self.connected and self.page_limits() == limits:
+                    await self._socket.send_json({'type': 'page_limits', 'page_limits': limits})
         if self._loop is not None:
             return asyncio.run_coroutine_threadsafe(refresh(), self._loop)
         return None

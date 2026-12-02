@@ -175,7 +175,7 @@ def test_run_snapshot_keeps_captured_inputs_after_unrelated_edits(configuration,
                 text = text.replace('keyword_expression: causal', 'keyword_expression: ( causal )')
             else:
                 text += {'comment': '\n# a new comment\n', 'logging': '\nlog_level: DEBUG\n',
-                    'workflow': '\nworkflow:\n  managed_page_global_limit: 8\n  pdf_concurrency: 4\n',
+                    'workflow': '\nworkflow:\n  managed_page_global_limit: 8\n',
                     'display': '\nprovider_aliases:\n  pubmed: Display alias\nname: Renamed monitor\n'}[edit]
             configuration.write_text(text)
         with commit_run_workspace(snapshot) as lock:

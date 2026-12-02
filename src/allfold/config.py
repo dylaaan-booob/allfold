@@ -232,23 +232,24 @@ class InstitutionConfig(BaseModel):
 
 WORKFLOW_CONCURRENCY_FIELDS = (
     "managed_page_service_limit", "managed_page_global_limit",
-    "pdf_concurrency",
 )
 
 
 class WorkflowConfig(BaseModel):
-    """Managed Browser page capacities and body download concurrency."""
+    """Managed Browser page capacities."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
     managed_page_service_limit: int = Field(default=4, strict=True, ge=3, le=16)
     managed_page_global_limit: int = Field(default=16, strict=True, ge=4, le=64)
-    pdf_concurrency: int = Field(default=2, strict=True, ge=1, le=8)
+
+    def page_limits(self) -> dict[str, int]:
+        return {"global_limit": self.managed_page_global_limit, "service_limit": self.managed_page_service_limit}
 
     @model_validator(mode="before")
     @classmethod
-    def discard_retired_prepare_limit(cls, value):
-        if isinstance(value, dict) and "prepare_service_concurrency" in value:
-            return {key: item for key, item in value.items() if key != "prepare_service_concurrency"}
+    def discard_retired_limits(cls, value):
+        if isinstance(value, dict):
+            return {key: item for key, item in value.items() if key not in ("prepare_service_concurrency", "pdf_concurrency")}
         return value
 
 class _Settings(BaseModel):

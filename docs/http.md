@@ -336,7 +336,11 @@ starts the saved Discovery selection and requires CSRF. The optional
 Missing identity is a validation error; a stale/nonrunning identity returns 409
 with `accepted: false`. The coordinator compares and sets cancellation under one
 lock and forwards the captured same ID to WoS after releasing it. Shutdown has its
-own internal drain and does not use an identity-free public cancellation action.
+own internal drain. An accepted receipt can precede Run settlement. A candidate
+already inside the checked Workspace commit boundary may finish its atomic
+Paper admission and hand off its Collection. Each subsequent candidate checks
+cancellation again before entering. Registered Collections continue under their
+own authority after the parent Run ends.
 Login and Covers continue to require their captured workflow/request identities.
 
 Ordinary settings autosave preserves revision checks and retained drafts during
@@ -357,8 +361,9 @@ existing disconnect drain.
 
 Settings projection/autosave uses `managed_page_global_limit` (16, 4–64) and
 `managed_page_service_limit` (4, 3–16), for the shared physical page ledger.
-Successful saves publish one effective pair through authenticated `page_limits`;
-ordinary workflow payloads cannot alter it. Invalid drafts and stale revisions
+Configuration acceptance publishes its effective pair through authenticated
+`page_limits`. The Bridge sends the current accepted values on connection and
+skips superseded updates. Invalid drafts and stale revisions
 preserve the existing saved values and draft/conflict behavior.
 
 Authenticated native `invalidate_access` takes a scope and affected Service UUIDs
