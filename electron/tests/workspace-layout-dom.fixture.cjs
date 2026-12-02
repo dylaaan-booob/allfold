@@ -26,7 +26,8 @@ const settings={config_path:'/fixture/monitor.yaml',csrf_token:'fixture',issues:
     custom_labels:['Label 0','Label 1','Label 2','Only this Journal'],access_services:[{id:'svc_fixture',name:'Synthetic Service',access_method:'manual',access_url:''}]},
 }};
 const journalMetadata={
-  [emptyJournal.key]:{publisher:'Synthetic Publisher',sources:[{source:'Fixture Registry',status:'Current',title:emptyJournal.name}]},
+  [emptyJournal.key]:{name:'Current Registry Journal',publisher:'Synthetic Publisher',
+    aliases:[{role:'alias',name:'研究期刊'}],identity_source:{provider:'OpenAlex',source_id:'S300',snapshot:'2026-10-14'}},
 };
 function librarySnapshot() {
   const {library,library_revision_exists,library_revision_digest}=settings.values;
@@ -97,6 +98,13 @@ const carsiResources=[
   {production:'Matched Catalog Product',url:'https://matched.example/'},
 ];
 let gokbUnavailable=false,holdGokbResponse,holdServiceAutosave,holdImportPreview,holdImportConfirm;
+const importPreviews=[],importConfirmations=[];
+const importMarkdown=['## Journals','| Journal | ISSN | eISSN |','| --- | --- | --- |',
+  '| Synthetic Journal | | |','| Online Journal | | 0090-5364 |','| Dual Journal | 0003-1305 | 1537-2731 |'].join('\n');
+const scopeCandidates=[
+  {source_id:'S101',name:'Synthetic Journal',identifiers:['0006-341X']},
+  {source_id:'S102',name:'Synthetic Journal',identifiers:['0006-341X','1541-0420']},
+];
 const collectionRetries=[],fieldWrites=[],bodyActions=[],paperQueries=[];
 let holdFieldResponse,holdFieldRead,holdPaperBatchResponse,localRefreshFailure=false,retryAccessAvailable=false,failCoverDetailOnce=false,holdCoverDetail;
 const artworkRequests=[];
@@ -274,21 +282,35 @@ const server=http.createServer((req,res)=>{
   }
   if(route==='/api/ui/library/import/preview'){
     const stamp=businessSocket.stamp(),release=holdImportPreview;holdImportPreview=null;
-    req.resume();
-    const send=()=>{
-      res.writeHead(200,{'Content-Type':'application/json','X-Allfold-State-Context':stamp});
-      res.end(JSON.stringify({import_filename:'fixture.md',import_payload:'fixture',import_proof:'fixture',
-        import_plan:{changes:[],rows:[],services:[]}}));
-    };
-    if(release)release(send);else send();
+    void new Response(req,{headers:req.headers}).formData().then(async form=>{
+      const file=form.get('markdown_file'),choices=JSON.parse(form.get('import_choices'));
+      importPreviews.push({file:await file.text(),choices,query:form.get('query_gokb')});
+      const sourceRows=[
+        {journal:'Synthetic Journal',candidates:scopeCandidates},
+        {journal:'Online Journal',eissn:'0090-5364',candidates:[{source_id:'S103',name:'Online Journal',identifiers:['0162-1459','0090-5364']}]},
+        {journal:'Dual Journal',issn:'0003-1305',eissn:'1537-2731',candidates:[{source_id:'S104',name:'Dual Journal',identifiers:['1537-2731','0003-1305']}]},
+      ];
+      const rows=sourceRows.map(({candidates,...row},index)=>({index,supplied:{...row,...choices[index]},candidates,
+        status:choices[index]?.candidate?'add':'unresolved',service_status:'unresolved',messages:[]}));
+      const body={import_filename:file.name,import_payload:'plan-'+importPreviews.length,import_proof:'proof-'+importPreviews.length,
+        import_plan:{changes:[],rows,services:[],proposed:{access_services:[]}}};
+      const send=()=>{
+        res.writeHead(200,{'Content-Type':'application/json','X-Allfold-State-Context':stamp});
+        res.end(JSON.stringify(body));
+      };
+      if(release)release(send);else send();
+    });
     return;
   }
   if(route==='/api/ui/library/import/confirm' && holdImportConfirm){
     const stamp=businessSocket.stamp(),release=holdImportConfirm;holdImportConfirm=null;
-    req.resume();
-    release(()=>{
-      res.writeHead(200,{'Content-Type':'application/json','X-Allfold-State-Context':stamp});
-      res.end(JSON.stringify({...settings,saved:true,message:'Fixture import saved'}));
+    void new Response(req,{headers:req.headers}).formData().then(form=>{
+      importConfirmations.push({filename:form.get('markdown_import_filename'),payload:form.get('markdown_import_payload'),
+        proof:form.get('markdown_import_proof'),confirmed:form.get('confirm_full_import')});
+      release(()=>{
+        res.writeHead(200,{'Content-Type':'application/json','X-Allfold-State-Context':stamp});
+        res.end(JSON.stringify({...settings,saved:true,message:'Fixture import saved'}));
+      });
     });
     return;
   }
@@ -298,8 +320,11 @@ const server=http.createServer((req,res)=>{
   }
   if(route==='/api/ui/library/journals/search'){
     res.writeHead(200,{'Content-Type':'application/json'});
-    res.end(JSON.stringify({candidates:[{name:'New Synthetic Journal',issn:'2222-2222',eissn:null,
-      publisher:'Synthetic Publisher',sources:['Fixture Registry'],origin:'registry'}]}));return;
+    res.end(JSON.stringify({candidates:[
+      {source_id:'S201',name:'New Synthetic Journal',identifiers:[],follow_options:[]},
+      {source_id:'S202',name:'Current Synthetic Journal',identifiers:['1552-681X','0003-1305'],
+        follow_options:['1552-681X','0003-1305'].map(identifier=>({name:'New Synthetic Journal',identifier}))},
+    ]}));return;
   }
   const journalService=route.match(/^\/api\/ui\/library\/journals\/([^/]+)\/(resolve|service)$/);
   if(journalService){
@@ -864,7 +889,7 @@ async function verifyLibraryManagement() {
   await click(gridSelector);
   await chooseCategory('subject','all');
 
-  const key='2222-2222',record={key,papers:[]},item=paper('unfollow','downloaded');
+  const key='0003-1305',record={key,papers:[]},item=paper('unfollow','downloaded');
   item.journal='New Synthetic Journal';item.conference=null;item.journal_issns=[key];
   workspace.downloaded.papers.push({paper:item,journal:record});workspace.revision++;
   businessSocket.change({domain:'paper',resource:item.id});
@@ -874,7 +899,11 @@ async function verifyLibraryManagement() {
     await js("document.getElementById('s-add-query').value='New Synthetic Journal'");
     await js("Array.from(document.querySelectorAll('#s-dialog-actions button')).find(button=>button.textContent==='Search').click()");
     await ready("document.querySelector('#s-add-results input[type=radio]')");
-    await click('#s-add-results input[type=radio]');
+    assert.equal(await js("document.querySelectorAll('#s-add-results input:disabled').length"),1);
+    await check(()=>{
+      const result=[...document.querySelectorAll('#s-add-results label')].find(label=>label.innerText.includes('0003-1305') && !label.querySelector('input').disabled);
+      result.querySelector('input').click();
+    });
     const pending=new Promise(resolve=>{holdServiceAutosave=resolve;});
     await click('#s-dialog-actions .s-primary');
     const release=await pending;
@@ -884,6 +913,9 @@ async function verifyLibraryManagement() {
       assert.ok(await js('addedJournalServiceButton?.disabled'),'Service choice was enabled before save');
     }finally{release();}
     await ready(`${librarySelection}==='${key}' && window.allfoldAutosave.status==='Saved'`);
+    const saved=settings.values.library.journals.find(row=>row.issn===key);
+    assert.equal(saved.name,'New Synthetic Journal');
+    assert.ok(!saved.eissn,'Follow assigned the other untyped ISSN to eISSN');
     assert.ok(await js(`${serviceButton}===addedJournalServiceButton && !addedJournalServiceButton.disabled`),
       'Following a Journal did not enable Service choice in the existing Journal File');
     await ready(`workspaceReader.entry('paper-unfollow')?.sourceKey==='${key}'`);
@@ -1458,7 +1490,7 @@ async function verifyLibraryContext() {
     await click('#s-files');await click('[data-file-action=import]');
     await js(`(()=>{
       const transfer=new DataTransfer();
-      transfer.items.add(new File(['- Synthetic Journal'], 'fixture.md', {type:'text/markdown'}));
+      transfer.items.add(new File([${JSON.stringify(importMarkdown)}], 'fixture.md', {type:'text/markdown'}));
       document.getElementById('s-import-file').files=transfer.files;
     })()`);
   }
@@ -1475,9 +1507,54 @@ async function verifyLibraryContext() {
   await selectImportFile();
   await click('#s-dialog-actions .s-primary');
   await ready("!document.getElementById('s-file-preview').hidden && !document.getElementById('s-dialog').open");
+  assert.deepEqual(importPreviews.at(-1),{file:importMarkdown,choices:{},query:'no'});
+  const choices=await check(()=>{
+    const rows=document.querySelectorAll('#s-preview-columns fieldset');
+    const edit=(row,selector,value)=>{
+      const control=row.querySelector(selector);
+      control.value=value;
+      control.dispatchEvent(new Event('input',{bubbles:true}));
+    };
+    function selectCandidate(row,id,issn) {
+      const select=row.querySelector('select');
+      const option=[...select.options].find(option=>option.textContent.includes(id) && option.textContent.includes(issn));
+      if(!option || option.disabled)throw Error('Missing selectable candidate '+id+' / '+issn);
+      edit(row,'select',option.value);
+    }
+    selectCandidate(rows[0],'S102','1541-0420');
+    selectCandidate(rows[1],'S103','0090-5364');
+    selectCandidate(rows[2],'S104','0003-1305 / 1537-2731');
+    edit(rows[0],'[data-import-method]','manual');
+    edit(rows[0],'[data-import-service]','Manual fixture');
+    edit(rows[0],'[data-import-url]','https://library.example/journals');
+    edit(rows[1],'[data-import-method]','carsi');
+    edit(rows[1],'[data-import-service]','Matched Catalog Product');
+    document.getElementById('s-preview-query').click();
+    return [...rows].map(row=>row.querySelector('select').value);
+  });
+  assert.ok(await js("document.querySelector('#s-preview-actions .s-primary').disabled"),'Changed scope allowed Confirm before Update Preview');
+  const expectedChoices={
+    0:{skip:false,journal:'Synthetic Journal',issn:'',eissn:'',candidate:{source_id:'S102',identifier:'1541-0420'},
+      'access method':'manual',service:'Manual fixture','access url':'https://library.example/journals',unresolved:false},
+    1:{skip:false,journal:'Online Journal',issn:'',eissn:'0090-5364',candidate:{source_id:'S103',identifier:'0090-5364'},
+      'access method':'carsi',service:'Matched Catalog Product','access url':'',unresolved:false},
+    2:{skip:false,journal:'Dual Journal',issn:'0003-1305',eissn:'1537-2731',candidate:{source_id:'S104',identifier:'0003-1305'}},
+  };
+  for(let i=0;i<2;i++){
+    await check(()=>{
+      const button=[...document.querySelectorAll('#s-preview-actions button')].find(item=>item.textContent==='Update Preview');
+      window.previousPreviewButton=button;
+      button.click();
+    });
+    await ready("!window.previousPreviewButton.isConnected && !document.querySelector('#s-preview-actions .s-primary').disabled");
+    assert.deepEqual(importPreviews.at(-1),{file:importMarkdown,choices:expectedChoices,query:'yes'});
+    assert.deepEqual(await js("[...document.querySelectorAll('#s-preview-columns fieldset')].map(row=>row.querySelector('select').value)"),choices);
+  }
   const confirmationPending=new Promise(resolve=>{holdImportConfirm=resolve;});
   await click('#s-preview-actions .s-primary');
   const releaseConfirmation=await confirmationPending;
+  assert.deepEqual(importConfirmations.at(-1),{filename:'fixture.md',payload:'plan-'+importPreviews.length,
+    proof:'proof-'+importPreviews.length,confirmed:'yes'});
   businessSocket.disconnect();
   try{
     await ready("!businessState.connected()");
@@ -1658,7 +1735,7 @@ app.whenReady().then(async()=>{
     const cardCount=await js("document.querySelectorAll('#s-journals [data-journal]').length");
     assert.equal(cardCount,journals.length+1,'Library omitted the followed Journal with zero Papers');
     assert.equal(await js("document.getElementById('s-journal-file').querySelector('h2').textContent"),emptyJournal.name);
-    assert.match(await js("document.getElementById('s-journal-publication').textContent"),/Synthetic Publisher.*Fixture Registry/);
+    assert.match(await js("document.getElementById('s-journal-publication').textContent"),/Synthetic Publisher.*OpenAlex.*S300.*2026-10-14/);
     assert.equal(await js("window.uiWorkspace.ready()"),false,'The Library fixture already had a Paper snapshot');
     const localMiss=journals[0].issn;
     await chooseGridJournal(localMiss);
@@ -1666,10 +1743,14 @@ app.whenReady().then(async()=>{
     await click(arraySelector);
     await navigate('settings');await navigate('library');
     assert.equal(await js(librarySelection),localMiss);
-    journalMetadata[localMiss]={publisher:'Updated local publisher',sources:[]};
+    journalMetadata[localMiss]={publisher:'Updated local publisher',aliases:[]};
     businessSocket.change('library');
     await ready("document.getElementById('s-journal-publication').textContent.includes('Updated local publisher')");
-    await chooseGridJournal(emptyJournal.key);
+    await click('#search-open');
+    await js("Object.assign(document.getElementById('s-search'),{value:'研究期刊'}).dispatchEvent(new Event('input'))");
+    assert.deepEqual(await js("[...document.querySelectorAll('#workspace-search-results strong')].map(node=>node.textContent)"),[emptyJournal.name]);
+    await click('#workspace-search-option-0');
+    await ready(`${librarySelection}==='${emptyJournal.key}'`);
     assert.ok(!apiRequests.includes('/api/ui/library/journals/search'),'Browsing or refreshing Library triggered Journal Search');
     await navigate('workspace');
     await js("window.dispatchEvent(new Event('focus'))");
@@ -2700,8 +2781,7 @@ app.whenReady().then(async()=>{
       if(rendered!==status)throw Error('Run terminal status changed: '+status+' / '+rendered);
     }
     run.current_result={...integratedSummary,outcome:'COMPLETED_WITH_ERRORS',finished_at:'2026-11-29T12:00:00Z',
-      journals:[{key:'0006-341X',name:'Synthetic WoS Journal',status:'hint',records:2,
-        identifiers:[{issn:'0006-341X',status:'local_not_listed',records:null}]}],
+      journals:[{key:'0006-341X',name:'Synthetic WoS Journal',status:'observed',records:2,identifiers:[]}],
       statistics:{...integratedSummary.statistics,returned_records:2,eligible_records:1,unmatched_journal_records:1},
       details:{...integratedSummary.details,query_finished:false,search_total:3,
         provider_runs:[{provider:'wos',source:'Synthetic WoS Journal',status:'partial',candidates:3,
@@ -2714,7 +2794,7 @@ app.whenReady().then(async()=>{
       const records=document.getElementById('s-run-records');
       const root=records.querySelector('[data-run-record=current]');
       root.querySelector('.s-run-provider-details').open=true;
-      root.querySelector('.s-run-journals details').open=true;
+      root.querySelector('[data-result-detail=normal-journals]').open=true;
       const text=root.innerText;
       for(const expected of ['Journal Coverage','Synthetic WoS Journal','Export batches','Export 1–3','导出记录数与预期不一致','Publication date hints','出版日期与出版年份不一致','最近结果未保存','Unmatched Journal records','wos','openalex','pubmed'])if(!text.includes(expected))throw Error('Missing unified WoS result: '+expected);
       if(records.querySelectorAll('.s-run-record').length!==2)throw Error('The unsaved Run must appear beside its separate saved predecessor');

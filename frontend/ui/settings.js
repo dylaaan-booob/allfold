@@ -623,9 +623,11 @@ document.addEventListener('pointerdown',event=>{if(!event.target.closest('.s-fil
 
 workspaceSearch.register('library',{
   label:'Journal',get:id=>draft && journal(id),
-  items:()=>draft?.library.journals.map(j=>({
-    id:j.id,name:j.name,detail:identifiers(j).join(' / '),keywords:(journalMetadata[j.id]?.sources || []).map(source=>source.title).join(' '),
-  })) || [],
+  items:()=>draft?.library.journals.map(j=>{
+    const metadata=journalMetadata[j.id];
+    return {id:j.id,name:j.name,detail:identifiers(j).join(' / '),
+      keywords:[metadata?.name,...(metadata?.aliases || []).map(alias=>alias.name)].filter(Boolean).join(' ')};
+  }) || [],
   select:item=>{
     if(!draft || !journal(item.id) || !window.workspaceNavigation.go('library',{instant:true}))return false;
     if(!matchesEntity(journal(item.id))){
@@ -979,11 +981,12 @@ function undoJournalEdit() {
 $('s-undo').addEventListener('click',undoJournalEdit);
 function renderPublicationInfo(j) {
   const metadata=j && journalMetadata[j.id];
-  const entries=(metadata?.sources || []).map(source=>[source.source,source.status,source.title===j.name?'':source.title].filter(Boolean).join(' · '));
+  const source=metadata?.identity_source;
+  const attribution=source && [source.provider,source.source_id,source.snapshot].filter(Boolean).join(' · ');
   const node=$('s-journal-publication');
-  node.parentElement.hidden=!metadata?.publisher && !entries.length;
+  node.parentElement.hidden=!metadata?.publisher && !attribution;
   node.innerHTML=(metadata?.publisher?`<div><dt>Publisher</dt><dd>${esc(metadata.publisher)}</dd></div>`:'')+
-    (entries.length?`<div><dt>Registry sources</dt><dd>${memberList(entries)}</dd></div>`:'');
+    (attribution?`<div><dt>Identity source</dt><dd>${esc(attribution)}</dd></div>`:'');
 }
 function renderEntityEditor() {
   const scope=ui.scope,entity=selectedEntity(scope),editor=$('s-entity-detail');
@@ -1325,22 +1328,32 @@ $('s-add-journal').addEventListener('click',()=>{
       try {
         const data=await allfoldUI.request(libraryPath+'/journals/search?q='+encodeURIComponent(query),undefined,{businessSnapshot:true});
         if(!current())return false;
-        candidates=data.candidates;
-        results.innerHTML=candidates.map((c,i)=>`<label class="s-lookup-candidate"><input type="radio" name="journal-candidate" value="${i}"><span><strong>${esc(c.name)}</strong><small>ISSN ${esc(c.issn || '—')} · eISSN ${esc(c.eissn || '—')}</small></span></label>`).join('');
-        if(!candidates.length)status.textContent='未找到具有有效标识的期刊。';
+        candidates=data.candidates.flatMap(source=>{
+          if(!source.follow_options.length){
+            const reason=source.identifiers.length?'当前刊名和号码无法可靠保存。请尝试完整刊名或别名。':'无有效 ISSN，无法关注。';
+            return [{name:source.name,detail:[source.source_id,...source.identifiers,reason,
+              ...(source.aliases || []).map(alias=>alias.name)].join(' · ')}];
+          }
+          return source.follow_options.map(({name,identifier})=>({
+            name,issn:identifier,detail:[identifier,source.source_id,name===source.name?null:source.name,source.publisher,
+              source.identifiers.length>1?'仅关注所选 ISSN':null].filter(Boolean).join(' · '),
+          }));
+        });
+        results.innerHTML=candidates.map((c,i)=>`<label class="s-lookup-candidate"><input type="radio" name="journal-candidate" value="${i}" ${c.issn?'':'disabled'}><span><strong>${esc(c.name)}</strong><small>${esc(c.detail)}</small></span></label>`).join('');
+        if(!candidates.length)status.textContent='未找到匹配的期刊。';
       }catch(error){if(current())status.textContent=error.message;}
       return false;
     }},
     {label:'Add to Draft',primary:true,run:()=>{
       if(context!==window.businessState.currentContext()){$('s-add-error').textContent='配置状态已更新，请重新打开 Add Journal。';return false;}
-      const chosen=$('s-add-results').querySelector('input:checked');
+      const chosen=$('s-add-results').querySelector('input:checked:enabled');
       if(!chosen){$('s-add-error').textContent='请选择一条候选记录。';return false;}
       const c=candidates[Number(chosen.value)];
-      if(library().journals.some(j=>identifiers(j).some(i=>[c.issn,c.eissn].includes(i)))){
+      if(library().journals.some(j=>identifiers(j).includes(c.issn))){
         $('s-add-error').textContent='候选标识与已有 Journal 重叠；请检查身份冲突，不会自动合并。';return false;
       }
-      const id=c.issn || c.eissn;
-      const added={id,name:c.name,issn:c.issn,eissn:c.eissn,serviceId:ui.scope==='access'?(selectedEntity()?.id || null):null,groupId:ui.scope==='subject'?(selectedEntity()?.id || null):null,labels:ui.scope==='custom' && selectedEntity()?[selectedEntity().name]:[]};
+      const id=c.issn;
+      const added={id,name:c.name,issn:id,eissn:null,serviceId:ui.scope==='access'?(selectedEntity()?.id || null):null,groupId:ui.scope==='subject'?(selectedEntity()?.id || null):null,labels:ui.scope==='custom' && selectedEntity()?[selectedEntity().name]:[]};
       library().journals.push(added);
       ui.journal=id;changed({immediate:true});renderLibrary();libraryLayoutHost.open('right','file');message('Journal 已加入 Draft。');
     }}
