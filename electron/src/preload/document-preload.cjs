@@ -49,15 +49,16 @@ function pdfDocumentEvidence(document,location,doiCasefold,paperDoi,aliases,rout
     while(walker.nextNode())parts.push(walker.currentNode.data);
     return parts.join('');
   };
-  const labels=node=>[visibleText(node),node.getAttribute('title') || '',node.getAttribute('aria-label') || ''];
+  const roleText=value=>value.trim().replace(/\s+/g,' ');
+  const labels=node=>[visibleText(node),node.getAttribute('title') || '',node.getAttribute('aria-label') || ''].map(roleText);
   const negative=/^(?:download\s+)?(?:supplement(?:s|ary|al)?(?:\s+(?:information|materials?|files?|data))?|supporting (?:information|materials?|data)|appendix|entire issue|whole issue|issue pdf|other article)(?:\s+[0-9]+)?(?:\s+\(?pdf\)?)?$/i;
-  const types=headMeta.filter(([key])=>key==='citation_type' || key==='dc.type').map(([,value])=>value);
+  const types=headMeta.filter(([key])=>key==='citation_type' || key==='dc.type').map(([,value])=>roleText(value));
   const negativeType=types.some(value=>negative.test(value)
     || /\b(?:supplement(?:s|al|ary)?|supporting (?:information|materials?|data))\b/i.test(value));
   const roles=new Set(),articles=[...document.querySelectorAll('article')].filter(node=>owns(node)&&!peripheral(node));
   for(const node of document.querySelectorAll('main a[href],article a[href]')) {
     if(!owns(node) || peripheral(node,false,true) || articles.length>1 && !node.closest('[data-doi]'))continue;
-    if(!labels(node).some(label=>negative.test(label.trim())) && !node.closest('.supplementary-material,.supplementary-materials,#supplementary-material,#supplementary-materials,.supporting-information,#supporting-information'))continue;
+    if(!labels(node).some(label=>negative.test(label)) && !node.closest('.supplementary-material,.supplementary-materials,#supplementary-material,#supplementary-materials,.supporting-information,#supporting-information'))continue;
     try {const resolved=new URL(node.getAttribute('href'),document.baseURI);resolved.hash='';roles.add(resolved.href);}catch {}
   }
   const acceptURL=value=>{
@@ -86,7 +87,7 @@ function pdfDocumentEvidence(document,location,doiCasefold,paperDoi,aliases,rout
     return [...dois].some(doi=>owners.has(normalize(decode(doi)) || doi));
   };
   const bodyEntry=(node,attribute='href',allowNavigation=false)=>!peripheral(node,allowNavigation) && owns(node)
-    && !labels(node).some(label=>/supplement|supporting (?:information|pdf)|appendix|whole issue|entire issue|issue pdf|other article/i.test(label))
+    && !labels(node).some(label=>/supplement|supporting (?:information|materials?|data|pdf)|appendix|whole issue|entire issue|issue pdf|other article/i.test(label))
     && (attribute===null || acceptURL(node.getAttribute(attribute)));
   return {roles,acceptURL,bodyEntry,visibleText,peripheral,pageConflict,negativeType,types,hasDoi:dois.size>0};
 }

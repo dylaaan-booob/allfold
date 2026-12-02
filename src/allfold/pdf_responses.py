@@ -244,6 +244,11 @@ def _own_scope(node, dois):
     return all(valid_doi(p['attrs']['data-doi'].strip() or None) in dois for p in _ancestors(node) if 'data-doi' in p['attrs'])
 
 
+def _role_labels(node):
+    labels = (_node_text(node), node['attrs'].get('title', ''), node['attrs'].get('aria-label', ''))
+    return (' '.join(label.split()) for label in labels)
+
+
 def _article_roles(nodes, base, dois):
     excluded = set()
     articles = [n for n in nodes if n['tag'] == 'article' and not _excluded(n) and _own_scope(n, dois)]
@@ -253,10 +258,9 @@ def _article_roles(nodes, base, dois):
         scope = next((p for p in _ancestors(node) if p['tag'] in {'main', 'article'}), None)
         if scope is None or len(articles) > 1 and not any('data-doi' in p['attrs'] for p in _ancestors(node)):
             continue
-        labels = (_node_text(node), node['attrs'].get('aria-label', ''), node['attrs'].get('title', ''))
         container = any(re.fullmatch(r'supplementary-materials?|supporting-information', token, re.I)
             for p in _ancestors(node) for key in ('class', 'id') for token in p['attrs'].get(key, '').split())
-        if container or any(_NEGATIVE_ROLE.fullmatch(label.strip()) for label in labels):
+        if container or any(_NEGATIVE_ROLE.fullmatch(label) for label in _role_labels(node)):
             try:
                 if href := node['attrs'].get('href'):
                     resource = normalize_public_http_url(urljoin(base, href))
@@ -268,10 +272,9 @@ def _article_roles(nodes, base, dois):
 
 
 def _body_entry(node, dois):
-    labels = (_node_text(node), node['attrs'].get('title', ''), node['attrs'].get('aria-label', ''))
     return (not _excluded(node) and _own_scope(node, dois)
         and not any(re.search(r'supplement|supporting (?:information|materials?|data|pdf)|appendix|whole issue|entire issue|issue pdf|other article',
-                              label, re.I) for label in labels))
+                              label, re.I) for label in _role_labels(node)))
 
 
 def oxford_citation(url):
@@ -357,9 +360,10 @@ def parse_current_response(candidate, response, *, report=lambda code: None, exc
                   'dcterms.identifier'}
     dois = {doi for key, value in head_meta if key in doi_fields and (doi := valid_doi(value.strip() or None))}
     direct = candidate.target.direct_dois
-    negative_type = any(_NEGATIVE_ROLE.fullmatch(value.strip()) or re.search(
+    types = (' '.join(value.split()) for key, value in head_meta if key in {'citation_type', 'dc.type'})
+    negative_type = any(_NEGATIVE_ROLE.fullmatch(value) or re.search(
         r'\b(?:supplement(?:s|al|ary)?|supporting (?:information|materials?|data))\b', value, re.I)
-        for key, value in head_meta if key in {'citation_type', 'dc.type'})
+        for value in types)
     if (direct and dois - direct) or negative_type:
         exclude_urls({body_resource_key(response.url)})
         return ()

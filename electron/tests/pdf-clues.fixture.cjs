@@ -270,7 +270,7 @@ const {BrowserRuntime}=require('../src/browser/browser-runtime.cjs');
     assert.deepEqual(localRoles.pdf_clues.excluded_urls,['http://pubs.acs.org:'+port+'/opaque']);
     const visibleRoles=await forHost('pubs.acs.org',
       '<a href="HTTPS://CDN.example.org:443/main"><span hidden>Supporting Information</span></a>'
-      +'<a href="HTTPS://CDN.example.org:443/supp#role">Supporting Information<span aria-hidden="true"> open in new tab</span></a>'
+      +'<a class="article-pdfLink" href="HTTPS://CDN.example.org:443/supp#role">Supporting\n   Information<span aria-hidden="true"> open in new tab</span></a>'
       +'<a class="article-pdfLink" href="/body">Article PDF<span style="display:none">Supplement</span></a>',
       '<meta name="citation_pdf_url" content="https://cdn.example.org/main"><meta name="citation_pdf_url" content="https://cdn.example.org/supp">');
     assert.deepEqual(visibleRoles.pdf_clues.candidates.map(item=>item.url),['https://cdn.example.org/main','http://pubs.acs.org:'+port+'/body']);

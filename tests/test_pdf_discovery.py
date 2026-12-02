@@ -1857,9 +1857,10 @@ def test_current_html_role_uses_visible_label_and_explicit_accessibility_attribu
     entry = PdfCandidate(target(), 'P2', 'GENERIC', 'generic', 'https://pubs.acs.org/article', article_verified=True)
     body = b"""<head><meta name="citation_pdf_url" content="/main"><meta name="citation_pdf_url" content="/supp"></head>
         <article><a href="/main"><span hidden>Supporting Information</span></a>
-        <a href="/supp">Supporting Information<span aria-hidden="true"> open in new tab</span></a>
+        <a class="article-pdfLink" href="/supp">Supporting
+          Information<span aria-hidden="true"> open in new tab</span></a>
         <a class="article-pdfLink" href="/body">Article PDF<span style="display:none">Supplement</span></a>
-        <a href="/aria" aria-label="Supporting Information">Read</a>
+        <a href="/aria" aria-label="Supporting   Information">Read</a>
         <a href="/title" title="Supplementary Material">Read</a></article>"""
     excluded = set()
     links = parse_current_response(entry, CurrentResponse(entry.url, 'text/html', body), exclude_urls=excluded.update)
