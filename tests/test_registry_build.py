@@ -14,10 +14,17 @@ spec.loader.exec_module(builder)
 
 def test_shipped_registry_matches_frozen_release():
     release = json.loads(builder.RELEASE.read_text())
-    assert builder.digest(builder.DEFAULT_OUTPUT) == release['artifact']['sha256']
+    artifact = release['artifact']
+    assert (builder.DEFAULT_OUTPUT.stat().st_size, builder.digest(builder.DEFAULT_OUTPUT)) == (artifact['bytes'], artifact['sha256'])
+    for name, expected in release['inputs'].items():
+        directory = builder.RELEASE.parent if name == 'LICENSE-OpenAlex.txt' else builder.SOURCES
+        assert builder.digest(directory / name) == expected, name
     with closing(sqlite3.connect(builder.DEFAULT_OUTPUT.as_uri() + '?mode=ro', uri=True)) as db:
         builder.verify(db, release)
-        assert dict(db.execute("SELECT key,value FROM metadata"))['projection_sha256'] == release['inputs']['journals.jsonl.gz']
+        metadata = dict(db.execute("SELECT key,value FROM metadata"))
+        assert metadata['projection_sha256'] == release['inputs']['journals.jsonl.gz']
+        assert metadata['snapshot_date'] == release['release']
+        assert metadata['unicode_version'] == release['build']['unicode']
 
 
 def test_failed_build_keeps_prior_database_and_cleans_candidate(tmp_path):

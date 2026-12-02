@@ -21,5 +21,13 @@
     "filename": "journal-registry.sqlite",
     "bytes": 43892736,
     "sha256": "77870312f63a196b32daa290c43c6f7352ca255e247fadb51f460b101c46d55d"
+  },
+  "build": {
+    "builder": "tools/build_journal_registry.py",
+    "python": "3.12.14",
+    "sqlite": "3.53.1",
+    "unicode": "15.0.0",
+    "layout": "compact",
+    "page_size": 4096
   }
 }
