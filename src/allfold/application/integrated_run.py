@@ -11,8 +11,9 @@ from allfold.config import ConfigurationError, resolve_runtime_date, validate_ru
 from allfold.integrations.openalex_credentials import read_credential
 from allfold.progress import ProgressEvent, ProgressStage, ActivityUpdate, ActivityKind
 from allfold.application.provider_lookup import formal_records
+from allfold.application.run_evidence import EvidenceIndex, VerifiedIndex
 from allfold.application.necessary_metadata import confirm_formal_dois
-from allfold.identifiers import evidence_identifiers, related_identifiers, strong_identifiers
+from allfold.identifiers import evidence_identifiers, normalize_external_id, strong_identifiers
 from allfold.models import ExternalIds
 from allfold.persistence.paper_repository import InvalidPaperState
 from allfold.providers.integrated import (
@@ -171,7 +172,7 @@ class _RunProvider:
 
 
 class _WorkQueue:
-    """Operation-local bounded batches; the producer callback never performs I/O."""
+    """Operation-local bounded batches; only the worker requests Work."""
     def __init__(self, client, cancel, guard, progress_callback, eligible_records=lambda rows: rows, eligible_dois=lambda values: values):
         self.client, self.cancel, self.guard, self.progress = client, cancel, guard, progress_callback
         self.eligible_records, self.eligible_dois = eligible_records, eligible_dois
@@ -242,7 +243,7 @@ def _pubmed_identity_targets(prepared, ordinary_roots):
     return targets
 
 
-def _bind_pubmed_identities(prepared, doi_targets, matches, groups, saved_index):
+def _bind_pubmed_identities(prepared, doi_targets, matches, groups, saved_dois_by_identity):
     enriched, resolutions = dict(prepared), {}
     owners = {}
     for index, group in enumerate(groups):
@@ -261,8 +262,7 @@ def _bind_pubmed_identities(prepared, doi_targets, matches, groups, saved_index)
         if match and not isinstance(match, Exception):
             record, = match
             identities = evidence_identifiers(record)
-            saved_dois = {value for identity in identities if (saved := saved_index.by_identifier.get(identity))
-                for namespace, value in ((item.namespace, item.value) for item in saved.identities) if namespace == 'doi'}
+            saved_dois = {value for identity in identities for value in saved_dois_by_identity.get(identity, ())}
             preprint_pmid = any(ref.provider in {'pubmed', 'pmid'} and ref.relation == 'preprint'
                 and ref.record_id == record.external_ids.pmid for source in prepared[index] for ref in source.related_ids)
             if any(owners[identity] != {index} for identity in identities):
@@ -285,12 +285,9 @@ def run_integrated(config_path, *, loaded_config=None, workspace_snapshot=None, 
     from allfold.application.run_commit import capture_run_workspace, commit_run_workspace
     from allfold.application.monitor import RunResult, RunOutcome, MonitorIssue, MonitorIssueSeverity, MonitorIssueComponent
     from allfold.application.run_state import RunFacts, RunIssueFact, LastRunSnapshot, RecordedRunOutcome, INTEGRATED_RUN_SCHEMA_VERSION, LastRunSnapshotWriteError, write_last_run_snapshot
-    from allfold.application.provider_lookup import (
-        LookupSettlement, bind_records, provider_client,
-    )
+    from allfold.application.provider_lookup import LookupSettlement, provider_client
     from allfold.canonicalize import canonicalize_records, consolidate_evidence, completion_metadata
     from allfold.persistence.paper_repository import PaperRepository, DirectIdentity, IdentityConflict, PaperStorageError
-    from allfold.persistence.run_paper_records import RunIdentityIndex
     from allfold.persistence.safe_write import ContentChangedError
     cancel = cancel_event or Event()
     lookup_factory = lookup_factory or provider_client
@@ -350,10 +347,10 @@ def run_integrated(config_path, *, loaded_config=None, workspace_snapshot=None, 
                 guard()
                 with commit_run_workspace(snapshot, cancel_event=cancel):
                     with PaperRepository.open(config.output_dir, expected_workspace_id=snapshot.workspace_id) as repository:
-                        keys = {key for record in records for key in evidence_identifiers(record)}
-                        index = RunIdentityIndex.read(repository, keys)
-                        return tuple(record for record in records if index.target(
-                            evidence_identifiers(record), snapshot.initial_papers))
+                        record_keys = tuple(evidence_identifiers(record) for record in records)
+                        index = repository.run_identity_index(set().union(*record_keys))
+                        return tuple(record for record, keys in zip(records, record_keys)
+                            if index.target(keys, snapshot.initial_papers))
             except ContentChangedError as error:
                 with guard_lock:
                     if not cancel.is_set():
@@ -365,7 +362,7 @@ def run_integrated(config_path, *, loaded_config=None, workspace_snapshot=None, 
             guard()
             with commit_run_workspace(snapshot, cancel_event=cancel):
                 with PaperRepository.open(config.output_dir, expected_workspace_id=snapshot.workspace_id) as repository:
-                    index = RunIdentityIndex.read(repository, {('doi', doi) for doi in values})
+                    index = repository.run_identity_index({('doi', doi) for doi in values})
                     return [doi for doi in values if index.target({('doi', doi)}, snapshot.initial_papers)]
         work = _WorkQueue(clients['openalex'],cancel,guard,progress_callback,eligible_records,eligible_dois)
         def native():
@@ -428,13 +425,13 @@ def run_integrated(config_path, *, loaded_config=None, workspace_snapshot=None, 
             discovery = replace(discovery,status='partial')
         # Work lookup may add direct Work identities to a discovered formal
         # DOI. Association-only anchors retain their related Work separately.
-        all_work=tuple(record for value in work.responses.values()
+        work_index = EvidenceIndex(record for value in work.responses.values()
             for record in (getattr(value, 'records', ()) if isinstance(value, Exception) else value))
         located_formal=[]
         for group in consolidate_evidence(discovery.records).clusters:
             keys={key for record in group.evidence for key in strong_identifiers(record.external_ids)}
             located_formal.extend(record.model_copy(update={'provenance':record.provenance.model_copy(update={'role':'supplement'})})
-                for record in formal_records(all_work,keys))
+                for record in work_index.formal(keys))
         consolidated = consolidate_evidence((*discovery.records,*located_formal))
         groups = consolidated.clusters
         issues=[MonitorIssue(MonitorIssueSeverity.ERROR if r.status=='failed' else MonitorIssueSeverity.WARNING,
@@ -467,15 +464,24 @@ def run_integrated(config_path, *, loaded_config=None, workspace_snapshot=None, 
                 warnings=warnings,errors=errors,outcome=outcome,facts=facts)
         if cancel.is_set():
             return result()
+        ordinary_roots = {index: {key for record in group.evidence for key in evidence_identifiers(record)}
+            for index, group in enumerate(groups)}
+        # Work may supply a formal DOI. A formal PMID already in the group rules
+        # out reverse lookup. For remaining eligible groups, capture the saved DOI
+        # aliases at the same observation as the qualification read.
+        reverse_candidates = {index for index, group in enumerate(groups)
+            if (any(namespace == 'doi' for namespace, _ in ordinary_roots[index])
+                or work_index.matching(ordinary_roots[index]))
+            and not any(record.publication_type != 'preprint'
+                and normalize_external_id('pmid', getattr(record.external_ids, 'pmid', None)) is not None
+                for record in group.evidence)}
         # The unknown-only test suppresses helper queries; it never excludes a
         # complete saved not_started Paper from first collection admission.
         try:
             with commit_run_workspace(snapshot,cancel_event=cancel):
                 with PaperRepository.open(config.output_dir, expected_workspace_id=snapshot.workspace_id) as repository:
-                    current = RunIdentityIndex.read(repository)
-                    targets = {index: group.evidence for index, group in enumerate(groups)
-                        if current.target({key for record in group.evidence for key in evidence_identifiers(record)},
-                            snapshot.initial_papers)}
+                    targets, saved_dois = repository.run_identity_targets(
+                        ordinary_roots, snapshot.initial_papers, reverse_candidates)
         except ContentChangedError:
             if cancel.is_set():
                 return result()
@@ -483,9 +489,7 @@ def run_integrated(config_path, *, loaded_config=None, workspace_snapshot=None, 
         phase_statistics['identity_targets']=len(targets)
         if progress_callback:
             progress_callback(ProgressEvent(stage=ProgressStage.RESOLVING_IDENTITIES))
-        ordinary_roots = {index: {key for record in group.evidence for key in strong_identifiers(record.external_ids)}
-            for index, group in enumerate(groups)}
-        prepared = {index: tuple(bind_records((*group.evidence, *all_work), ordinary_roots[index])[0])
+        prepared = {index: work_index.bound(ordinary_roots[index], group.evidence)
             for index, group in enumerate(groups)}
         before_requests=sum(getattr(access.client,'request_count',0) for access in clients.values())
         pubmed_access = clients['pubmed']
@@ -512,7 +516,7 @@ def run_integrated(config_path, *, loaded_config=None, workspace_snapshot=None, 
                         settlement.settle(cancel)
             except _ProviderRevoked as error:
                 matches.update(dict.fromkeys(doi_targets, error))
-        prepared, resolutions = _bind_pubmed_identities(prepared, doi_targets, matches, groups, current)
+        prepared, resolutions = _bind_pubmed_identities(prepared, doi_targets, matches, groups, saved_dois)
         for doi, outcome in resolutions.values():
             status = ('cancelled' if isinstance(outcome, Cancelled) else
                 'conflicts' if isinstance(outcome, IdentityMismatch) else
@@ -545,11 +549,19 @@ def run_integrated(config_path, *, loaded_config=None, workspace_snapshot=None, 
                 verified.append(VerifiedResponse(NecessaryRequest('openalex', 'doi', doi, 'work'), rows,
                     complete=not isinstance(value, Exception)))
                 if not isinstance(value, Exception):
+                    rows_by_work = {}
+                    work_keys = []
                     for record in rows:
-                        for namespace, identifier in strong_identifiers(record.external_ids):
-                            if namespace == 'openalex':
-                                verified.append(VerifiedResponse(NecessaryRequest('openalex', namespace, identifier, 'work'),
-                                    tuple(row for row in rows if (namespace, identifier) in strong_identifiers(row.external_ids))))
+                        for key in strong_identifiers(record.external_ids):
+                            if key[0] == 'openalex':
+                                work_keys.append(key)
+                                rows_by_work.setdefault(key, []).append(record)
+                    work_records = {key: tuple(records) for key, records in rows_by_work.items()}
+                    # One fact is emitted for every original Work occurrence.
+                    for key in work_keys:
+                        verified.append(VerifiedResponse(NecessaryRequest('openalex', *key, 'work'),
+                            work_records[key]))
+        fact_index = VerifiedIndex(verified)
         if guard_errors:
             raise guard_errors[0]
         if cancel.is_set():
@@ -588,7 +600,7 @@ def run_integrated(config_path, *, loaded_config=None, workspace_snapshot=None, 
                 with registry.paper_gate(), commit_run_workspace(snapshot,cancel_event=cancel):
                     with PaperRepository.open(config.output_dir, expected_workspace_id=snapshot.workspace_id) as repository:
                         unverified = {reported_pmids[id(record)] for record in group.evidence if id(record) in reported_pmids}
-                        current = RunIdentityIndex.read(repository, keys | unverified)
+                        current = repository.run_identity_index(keys | unverified)
                         owners = current.owners(keys)
                         if len(owners) > 1:
                             raise IdentityConflict(f'Direct identifiers belong to different Papers: {sorted(map(str, owners))}')
@@ -597,8 +609,7 @@ def run_integrated(config_path, *, loaded_config=None, workspace_snapshot=None, 
                             excluded += 1
                             continue
                         if not owners and not any(namespace == 'pmid' for namespace, _ in keys):
-                            if any((saved := current.by_identifier.get(key)) and
-                                    not any(item.namespace == 'doi' for item in saved.identities) for key in unverified):
+                            if current.has_doi_free_owner(unverified):
                                 raise IdentityConflict(f'Unconfirmed WoS PMID overlaps a saved Paper: {sorted(unverified)}')
                         canonical = canonicalize_records(formal)
                         issues.extend(MonitorIssue(MonitorIssueSeverity.ERROR,MonitorIssueComponent.CANONICALIZATION,
@@ -606,8 +617,7 @@ def run_integrated(config_path, *, loaded_config=None, workspace_snapshot=None, 
                         if len(canonical.papers) != 1:
                             continue
                         base = canonical.papers[0]
-                        bound_facts = tuple(fact for fact in verified if (fact.request.namespace, fact.request.identifier)
-                            in {key for record in records for key in related_identifiers(record)})
+                        bound_facts = fact_index.for_records(records)
                         # Retain native proof now, but defer a newly computed final
                         # value until all relation/reverse/native purposes finish.
                         folded = completion_metadata(records)
@@ -625,7 +635,7 @@ def run_integrated(config_path, *, loaded_config=None, workspace_snapshot=None, 
                         branches=branches, service_id=branches[0].service_id, source_run_id=workflow_id,
                         inputs=snapshot.inputs,
                         expected_token=initial.token if initial is not None else None,
-                        allow_rebuild=bool(initial is not None and initial.metadata is None and not initial.excluded))
+                        allow_rebuild=bool(initial is not None and not initial.has_metadata and not initial.excluded))
                 paper_id = admitted.paper_id if isinstance(admitted, TaskHandle) else admitted.id
                 if owner is None:
                     created_ids.add(paper_id)
