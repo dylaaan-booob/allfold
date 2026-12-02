@@ -6,8 +6,7 @@ const labels={
   capture_issues:'完成，Paper 保存存在问题',failed:'运行失败',cancelled:'已取消',
   complete:'检索完整',empty:'当前范围无记录',partial:'检索不完整',
   unknown:'证据不足',observed:'已发现导出记录',
-  hint:'本地来源清单提示',resolved:'已解析',not_found:'未找到',request_failed:'请求失败',
-  local_not_listed:'未列入本地 WoS 来源清单，仍参与检索',
+  resolved:'已解析',not_found:'未找到',request_failed:'请求失败',
   identity_targets:'Identity targets',identity_requests:'Identity HTTP requests',
   collection_admitted:'Collection admitted',collection_reused:'Collection reused',
   collection_registration_failed:'Registration failed',excluded_papers:'Excluded Papers',rebuilt_papers:'Rebuilt Papers',
@@ -39,9 +38,8 @@ export function resultMessages(result) {
   if(!result || result.availability!=='available')return [];
   const messages=[];
   if(['partial','failed'].includes(result.coverage_status))messages.push(`检索不完整，详情见 ${result.journals.length?'Journal Coverage 与 ':''}Provider Details。`);
-  const problems=result.journals.filter(journalProblem),hints=problems.filter(j=>j.status==='hint');
-  if(problems.length>hints.length)messages.push(`${problems.length-hints.length} 本期刊有标识或检索提示。`);
-  if(hints.length)messages.push(`${hints.length} 本期刊有本地 WoS 来源清单提示，仍参与检索。`);
+  const problems=result.journals.filter(journalProblem);
+  if(problems.length)messages.push(`${problems.length} 本期刊有标识或检索提示。`);
   const categories=new Set(result.issues.filter(i=>i.severity==='error').map(i=>i.category));
   for(const category of ['identity','paper_write','capture'])if(categories.has(category))messages.push(`${label(category)}存在问题，请展开诊断。`);
   if(result.statistics.unmatched_journal_records>0)messages.push(`${count(result.statistics.unmatched_journal_records)} 条导出记录无法匹配已配置 Journal。`);
