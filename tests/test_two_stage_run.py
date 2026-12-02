@@ -110,7 +110,7 @@ def test_finished_http_sources_report_outcome_while_wos_waits(tmp_path, outcome)
 
 
 def test_discovery_and_work_overlap_then_tail_drains_before_identity_handoff(tmp_path):
-    path, settings=config(tmp_path, ('wos','pubmed','openalex'))
+    path, _ = config(tmp_path)
     path.write_text(path.read_text()+'enabled_providers: [wos,pubmed,openalex]\n')
     entered={name:Event() for name in ('wos','pubmed','openalex')}
     located=Event()
@@ -136,7 +136,7 @@ def test_discovery_and_work_overlap_then_tail_drains_before_identity_handoff(tmp
         rows=(record('wos','10.5555/shared'),)
         records_callback(rows)
         return IntegratedDiscovery(rows,(DiscoveryResult('wos',SourceScope('journal','Test'),'complete',rows,candidates=1),),'complete')
-    result=run_integrated(path,loaded_config=settings,client_factory=Client,lookup_factory=EmptyLookup,wos_stage=wos)
+    result=run_integrated(path,client_factory=Client,lookup_factory=EmptyLookup,wos_stage=wos)
     assert result.facts.created_papers==2
     assert [identity for batch in batches for identity in batch]==['10.5555/shared','10.5555/tail']
     assert result.facts.statistics['integrated_deduplicated']==2

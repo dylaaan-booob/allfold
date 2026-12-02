@@ -630,11 +630,15 @@ def _format_validation_error(path: Path, error: ValidationError) -> Configuratio
     )
 
 
-def resolve_config_path(config_path: Path, value: Path | None, default_name: str) -> Path:
-    candidate = value if value is not None else Path(default_name)
-    if not candidate.is_absolute():
-        candidate = config_path.parent / candidate
-    return candidate.resolve()
+def resolve_workspace_path(config_path: Path, value: Path) -> Path:
+    """Resolve relative to the saved configuration without following Workspace links."""
+    candidate = config_path.parent / value
+    if not value.name.strip() or ".." in value.parts or "\x00" in str(value) or candidate.anchor != "/":
+        raise ConfigurationError(
+            "Workspace must name a directory without parent traversal",
+            field="output_dir", path=config_path,
+        )
+    return candidate
 
 
 def library_resource_paths(config_path: Path, journal_registry: Path | None,
@@ -731,7 +735,7 @@ def build_loaded_config(
         cover_assets_dir=covers,
         keyword_expression=definition.keyword_expression,
         keyword_ast=definition.keyword_ast,
-        output_dir=resolve_config_path(path, definition.output_dir, "workspace"),
+        output_dir=resolve_workspace_path(path, definition.output_dir),
         date_spec=definition.date_spec,
         log_level=definition.log_level,
         journals=normalized_journals,

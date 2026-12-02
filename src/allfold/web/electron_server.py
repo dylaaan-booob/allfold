@@ -7,7 +7,7 @@ import signal
 import socket
 import sys
 import uvicorn
-from allfold.config import load_config
+from allfold.config import PROJECT_ROOT, load_config
 from allfold.logging_setup import configure_logging
 from allfold.web.app import create_app
 from allfold.web.electron_bridge import ElectronBridge
@@ -33,14 +33,9 @@ async def drain_application(application):
 
 
 def main():
-    root = Path(__file__).resolve().parents[3]
     config_path = Path(sys.argv[1]).resolve()
-    # Runtime configuration and data must remain inside this project root.
-    config_path.relative_to(root)
+    config_path.relative_to(PROJECT_ROOT)
     config = load_config(config_path, read_only=True)
-    config.output_dir.resolve().relative_to(root)
-    config.journal_registry.resolve().relative_to(root)
-    config.cover_assets_dir.resolve().relative_to(root)
     listener = socket.socket()
     # Allow immediate restarts after TCP TIME_WAIT, but never SO_REUSEPORT:
     # a second live application must still fail to bind this origin.
@@ -54,7 +49,8 @@ def main():
     token = os.environ.pop("ALLFOLD_ELECTRON_TOKEN")
     bridge = ElectronBridge(token, f"127.0.0.1:{port}",
         cdp_url=os.environ.pop("ALLFOLD_ELECTRON_CDP_URL", ""))
-    application = create_app(config_path, electron_bridge=bridge, ui_authority=f"127.0.0.1:{port}")
+    application = create_app(config_path, electron_bridge=bridge, ui_authority=f"127.0.0.1:{port}",
+                             native_state_paths=tuple(Path(value) for value in sys.argv[2:]))
     from allfold.logging_setup import effective_log_level
     log_level = effective_log_level(config.log_level.value).lower()
     if log_level not in {'debug', 'info', 'warn', 'warning', 'error'}:

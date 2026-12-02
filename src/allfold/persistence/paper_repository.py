@@ -94,15 +94,19 @@ class PaperRepository:
         self.workspace_id = database.workspace_id
 
     @classmethod
-    def create(cls, workspace: Path, *, timeout: float = 2, on_paper_commit=None) -> PaperRepository:
+    def create(cls, workspace: Path, *, timeout: float = 2, on_paper_commit=None,
+               workspace_directory: int | None = None) -> PaperRepository:
         """Create only in an existing directory and only when the database is absent."""
-        return cls(PaperDatabase(workspace, create=True, timeout=timeout, on_paper_commit=on_paper_commit))
+        return cls(PaperDatabase(workspace, create=True, timeout=timeout, on_paper_commit=on_paper_commit,
+                                 workspace_directory=workspace_directory))
 
     @classmethod
     def open(cls, workspace: Path, *, expected_workspace_id: UUID | None = None,
-             expected_database_identity=None, timeout: float = 2, read_only=False, on_paper_commit=None) -> PaperRepository:
+             expected_database_identity=None, timeout: float = 2, read_only=False, on_paper_commit=None,
+             verify_schema: bool = False) -> PaperRepository:
         repository = cls(PaperDatabase(workspace, create=False, timeout=timeout, read_only=read_only,
-                                         on_paper_commit=on_paper_commit, expected_identity=expected_database_identity))
+                                         on_paper_commit=on_paper_commit, expected_identity=expected_database_identity,
+                                         verify_schema=verify_schema))
         if expected_workspace_id is not None and repository.workspace_id != expected_workspace_id:
             repository.close()
             raise StaleWriteError("Different Workspace identity")

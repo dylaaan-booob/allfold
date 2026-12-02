@@ -37,4 +37,4 @@ body{font-size:var(--text-body)}
 .s-run-record summary,.s-run-record h4,.s-run-journals>li>span{font-size:var(--text-small)}
 .s-run-outcome,.s-run-impact,.s-run-metrics,#s-run-expression{font-size:var(--text-body)}
 .s-diagnostic-name,.s-diagnostic p{font-size:var(--text-body)}
-.s-diagnostic-summary,.s-reset code{font-size:var(--text-small)}
+.s-diagnostic-summary{font-size:var(--text-small)}

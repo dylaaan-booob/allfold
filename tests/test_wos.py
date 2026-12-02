@@ -131,9 +131,13 @@ def test_coordinator_preserves_saved_service_scope_and_prepared_page_across_batc
     from allfold.application.coordinators.run_coordinator import RunCoordinator, StartOutcome
     from allfold.application.run_state import read_last_run_snapshot
     from allfold.diagnostics import DiagnosticStore
+    from allfold.persistence.paper_repository import PaperRepository
 
     path = wos_run_config(tmp_path)
     saved = BrowserServiceSnapshot.read(path)
+    workspace = tmp_path / 'workspace'
+    workspace.mkdir()
+    PaperRepository.create(workspace).close()
 
     class Login:
         def prepared_page(self, saved, service_id):
@@ -200,8 +204,8 @@ def test_coordinator_preserves_saved_service_scope_and_prepared_page_across_batc
     coordinator = RunCoordinator(path, diagnostics=store, wos_stage=stage)
     monkeypatch.setattr('allfold.application.coordinators.run_coordinator.run_integrated', run_integrated)
 
-    legacy = tmp_path / 'workspace' / '.allfold' / 'last-wos-run.json'
-    legacy.parent.mkdir(parents=True)
+    legacy = workspace / '.allfold' / 'last-wos-run.json'
+    legacy.parent.mkdir()
     original = b'{"schema_version":4,"provider":"wos","result":{"returned_records":5}}\n'
     legacy.write_bytes(original)
     assert coordinator.start().outcome is StartOutcome.STARTED

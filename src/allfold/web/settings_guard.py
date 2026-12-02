@@ -1,7 +1,10 @@
 """Accept saved configuration and settle affected owners before reopening admission."""
+from dataclasses import replace
+
 from allfold.application.browser_services import browser_scope_id
 from allfold.application.settings import SettingsSaveResult, save_settings
-from allfold.application.workspace_reset import workspace_target_identity
+from allfold.application.workspace_paths import validate_workspace_contents
+from allfold.config import ConfigurationError
 from allfold.integrations.openalex_credentials import CREDENTIAL_PROVIDERS
 from allfold.persistence.paper_repository import PaperStorageError
 from allfold.persistence.safe_write import ContentChangedError
@@ -56,18 +59,28 @@ def _begin_change(app, effects, *, invalidate_authentication=False, **scope):
         effects['invalidation'] = {'scope_id': scope_id, 'service_ids': sorted(invalidated)}
 
 
-def prepare_settings_effects(app, effects, *, draft=None, services=None):
+def prepare_settings_effects(app, effects, *, draft=None, services=None, prepared=None):
     """Classify the disk state and validated draft against accepted inputs."""
     host = app.state.workspace_tasks
     accepted = host.accepted
     creating = draft is not None and not draft.monitor_revision.exists
+    repairing_workspace = False
     if creating:
         if app.state.config_path.exists():
             return
         disk = accepted
     else:
-        disk = host.read_configuration(allow_unavailable_credentials=True)
-    if draft is not None and not creating and (
+        try:
+            disk = host.read_configuration(allow_unavailable_credentials=True, allow_unusable_workspace=draft is not None)
+        except ConfigurationError as error:
+            if (prepared is None or prepared.draft.output_dir == prepared.previous_workspace
+                    or error.field != 'output_dir'):
+                raise
+            # Use the admitted owners as the baseline. The prepared plan's
+            # exact revision checks still guard the edited YAML and Library.
+            disk = accepted
+            repairing_workspace = True
+    if draft is not None and not creating and not repairing_workspace and disk is not None and (
             draft.monitor_revision.digest != disk.browser.scope['config_revision']
             or draft.library_revision != disk.browser.revision
             or any(getattr(draft, f'{provider}_key_action') != 'keep'
@@ -76,9 +89,7 @@ def prepare_settings_effects(app, effects, *, draft=None, services=None):
         # The existing compare-and-write reports the conflict with its draft.
         return
     if accepted is not None:
-        target = disk.workspace_target if draft is None else draft.output_dir
-        if not target.is_absolute():
-            target = app.state.config_path.parent / target
+        target = disk.workspace_location if prepared is None else prepared.workspace_location
         pending = accepted.changes_to_configuration(disk)
         proposed = disk.changes_to(workspace=target,
             services=services if draft is None else draft.access_services,
@@ -90,7 +101,11 @@ def prepare_settings_effects(app, effects, *, draft=None, services=None):
             providers=pending['providers'] | proposed['providers'],
             authentication=pending['authentication'] or proposed['authentication'])
         if scope['whole']:
-            effects['workspace_target'] = (target, workspace_target_identity(target))
+            effects['workspace_target'] = (
+                prepared.validation.config if prepared else disk.config,
+                target,
+                prepared.workspace_database if prepared else disk.workspace_database,
+            )
         _begin_change(app, effects, invalidate_authentication=True, **scope)
     effects['prepared'] = True
 
@@ -101,22 +116,34 @@ def commit_settings_plan(app, effects, requested, prepared):
     with app.state.settings_write_lock:
         if settings_input_active(app):
             raise ConfigurationBusy('Affected work is still active or cleaning up')
-        prepare_settings_effects(app, effects, draft=prepared.draft)
+        prepare_settings_effects(app, effects, draft=prepared.draft, prepared=prepared)
     drain_settings_effects(app, effects)
     with app.state.settings_write_lock:
         if effects.get('change') is None and settings_input_active(app):
             raise ConfigurationBusy('Affected work is still active or cleaning up')
         try:
-            verify_settings_target(effects)
+            verify_settings_target(app, effects)
+            accepted = app.state.workspace_tasks.accepted
+            if (prepared.draft.output_dir == prepared.previous_workspace
+                    and prepared.workspace_database is None and accepted is not None
+                    and accepted.workspace_database is not None
+                    and accepted.workspace_location.path == prepared.workspace_location.path):
+                # A Run can initialize the already accepted Workspace during
+                # ordinary Save preflight. Use the exact initialization receipt.
+                prepared = replace(prepared, workspace_location=accepted.workspace_location,
+                                   workspace_database=accepted.workspace_database)
             return save_settings(app.state.config_path, requested, prepared=prepared)
         finally:
             record_settings_effects(app, effects)
 
 
-def verify_settings_target(effects):
+def verify_settings_target(app, effects):
     target = effects.get('workspace_target')
-    if target is not None and workspace_target_identity(target[0]) != target[1]:
-        raise ContentChangedError('Workspace target changed while work settled')
+    if target is not None:
+        config, expected, database = target
+        actual = app.state.workspace_tasks.inspect_workspace(config, path=expected.path)
+        if actual != expected or validate_workspace_contents(actual) != database:
+            raise ContentChangedError('Workspace target changed while work settled')
 
 
 def prepare_authentication_change(app, effects):
@@ -160,7 +187,7 @@ def _publish(app, effects, actual):
             return False
     if before is None or before.config.workflow != actual.config.workflow:
         effects['page_limits'] = actual.config.workflow.page_limits()
-    changed_workspace = before is None or before.config.output_dir != actual.config.output_dir
+    changed_workspace = before is None or scope['whole']
     effects['workspace_changed'] = changed_workspace
     host.publish_configuration(actual, defer_workspace=changed_workspace)
     return True
@@ -173,8 +200,9 @@ def record_settings_effects(app, effects):
     try:
         host = app.state.workspace_tasks
         actual = host.read_configuration(allow_unavailable_credentials=True)
-        if host.accepted is None or host.accepted.workspace_target != actual.workspace_target:
-            workspace_target_identity(actual.workspace_target)
+        if (target := effects.get('workspace_target')) is not None and (
+                actual.workspace_location != target[1] or actual.workspace_database != target[2]):
+            return
     except (ValueError, OSError, ContentChangedError):
         return
     if not _publish(app, effects, actual):
@@ -218,27 +246,22 @@ def settle_settings_effects(app, effects):
             effects.setdefault('warnings', []).append('Configuration changed while saving. Reload to reconcile the saved state.')
 
 
-def accept_task_configuration(app, *, allow_unavailable=False, require_readable_credentials=False):
+def accept_task_configuration(app, *, require_readable_credentials=False):
     """Accept a coherent external edit at Reload or standalone task admission."""
     host = app.state.workspace_tasks
     effects = {}
     try:
         with app.state.settings_write_lock:
-            try:
-                actual = host.read_configuration(allow_unavailable_credentials=not require_readable_credentials)
-            except (ValueError, OSError, ContentChangedError):
-                if allow_unavailable:
-                    return
-                raise
+            actual = host.read_configuration(allow_unavailable_credentials=not require_readable_credentials)
             before = host.accepted
             if actual == before:
                 return
             if host.changing:
                 raise ConfigurationBusy('Configuration maintenance is in progress')
             scope = before.changes_to_configuration(actual) if before is not None else {}
-            if before is None or actual.workspace_target != before.workspace_target:
+            if before is None or scope['whole']:
                 effects['workspace_target'] = (
-                    actual.workspace_target, workspace_target_identity(actual.workspace_target))
+                    actual.config, actual.workspace_location, actual.workspace_database)
             if not any(scope.values()):
                 _publish(app, effects, actual)
             else:
@@ -250,7 +273,7 @@ def accept_task_configuration(app, *, allow_unavailable=False, require_readable_
                 # admission. Never publish values outside the drained scopes.
                 if host.read_configuration(allow_unavailable_credentials=not require_readable_credentials) != actual:
                     raise ContentChangedError('Configuration changed while affected tasks settled')
-                verify_settings_target(effects)
+                verify_settings_target(app, effects)
                 _publish(app, effects, actual)
     finally:
         settle_settings_effects(app, effects)
@@ -272,7 +295,7 @@ def commit_user_state(app, *, services, preflight, write, verify_context):
             if effects.get('change') is None and settings_input_active(app):
                 raise ConfigurationBusy('Configuration maintenance is in progress')
             verify_context()
-            verify_settings_target(effects)
+            verify_settings_target(app, effects)
             try:
                 return write()
             finally:

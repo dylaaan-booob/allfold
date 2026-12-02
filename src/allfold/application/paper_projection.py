@@ -10,7 +10,7 @@ from allfold.application.paper_task_state import PaperTaskState
 from allfold.application.workspace import (
     JournalIndex, WorkspacePaper, WorkspaceSnapshot, journals_for_paper, load_workspace, service_for_journals, workspace_snapshot,
 )
-from allfold.config import ConfigurationError, load_config
+from allfold.config import ConfigurationError
 from allfold.models import EvidenceDate
 from allfold.paper_dates import date_value
 from allfold.pdf_facts import stable_discovery_url
@@ -163,21 +163,25 @@ class PaperProjection:
     def __init__(self, host):
         self._host = host
 
-    def _config(self):
-        accepted, _ = self._host.capture_paper_configuration()
-        return accepted.config if accepted is not None else load_config(self._host.config_path, read_only=True)
-
     def _capture_configuration(self):
         accepted, epoch = self._host.capture_paper_configuration()
         if accepted is None:
-            raise ConfigurationError('Workspace configuration has not been accepted')
+            raise ConfigurationError(self._host.configuration_error or 'Workspace configuration has not been accepted')
+        if accepted.workspace_issue is not None:
+            raise UnsafePaperDatabase(accepted.workspace_issue)
         return accepted, epoch
+
+    def _open(self, accepted, workspace_id=None):
+        if accepted.workspace_database is None:
+            raise PaperDatabaseMissing('Paper database is missing; creation must be explicit')
+        return PaperRepository.open(accepted.config.output_dir, expected_workspace_id=workspace_id,
+            expected_database_identity=accepted.workspace_database, read_only=True)
 
     def workspace(self):
         accepted, epoch = self._capture_configuration()
-        config, saved = accepted.config, accepted.browser
+        saved = accepted.browser
         try:
-            with PaperRepository.open(config.output_dir, read_only=True) as repository:
+            with self._open(accepted) as repository:
                 read = self._host.read_papers(accepted, epoch, repository)
                 workspace = workspace_snapshot(read.papers, workspace_id=repository.workspace_id,
                                                revision=read.revision)
@@ -194,7 +198,7 @@ class PaperProjection:
 
     def single(self, paper_id, workspace_id, *, fields=False):
         accepted, epoch = self._capture_configuration()
-        with PaperRepository.open(accepted.config.output_dir, expected_workspace_id=workspace_id, read_only=True) as repository:
+        with self._open(accepted, workspace_id) as repository:
             read = self._host.read_papers(accepted, epoch, repository, paper_id=paper_id)
         paper, = read.papers
         payload = self._project((WorkspacePaper(paper),), read, accepted.browser)[paper_id]
@@ -206,7 +210,7 @@ class PaperProjection:
     def batch(self, workspace_id, paper_ids):
         accepted, epoch = self._capture_configuration()
         try:
-            repository = PaperRepository.open(accepted.config.output_dir, expected_workspace_id=workspace_id, read_only=True)
+            repository = self._open(accepted, workspace_id)
         except StaleWriteError as error:
             raise UnsafePaperDatabase('Different Workspace identity') from error
         with repository:
@@ -217,14 +221,17 @@ class PaperProjection:
 
     def fields(self, paper_id, workspace_id):
         accepted, epoch = self._capture_configuration()
-        with PaperRepository.open(accepted.config.output_dir, expected_workspace_id=workspace_id, read_only=True) as repository:
+        with self._open(accepted, workspace_id) as repository:
             read = self._host.read_papers(accepted, epoch, repository, paper_id=paper_id)
         paper, = read.papers
         return fields_payload(paper, read.revision)
 
     def health(self):
         try:
-            workspace = load_workspace(self._config().output_dir)
+            accepted, _ = self._capture_configuration()
+            workspace = (WorkspaceSnapshot(()) if accepted.workspace_database is None
+                         else load_workspace(accepted.config.output_dir,
+                            expected_database_identity=accepted.workspace_database))
         except (ConfigurationError, PaperStorageError, OSError) as error:
             return dict(health_workspace=None, health_config_error=str(error))
         return dict(health_workspace=dict(initialized=workspace.initialized, issues=workspace.issues),

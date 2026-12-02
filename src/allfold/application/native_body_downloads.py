@@ -48,7 +48,7 @@ def transfer_native(reservation, repository, files, candidate, progress=None):
         raise TimeoutError('Body parent deadline expired')
     paper = repository.get(reservation.paper_id)
     payload = reservation.authority.native_access().payload() | dict(
-        workspace_identity=browser_workspace_identity(registry.workspace, registry._identity[0]),
+        workspace_identity=browser_workspace_identity(registry._identity[0]),
         workspace_root=str(registry.workspace), paper_id=str(reservation.paper_id),
         identity=_paper_identity(paper, candidate.target.article_url),
         output=pending.model_dump(mode='json'), attempt=reservation.download_token.attempt,

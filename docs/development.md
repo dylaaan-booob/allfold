@@ -36,7 +36,7 @@ npm --prefix electron start
 npm --prefix electron start -- --config "$PWD/my-config.yaml"
 ```
 
-The local origin is `http://127.0.0.1:18767`. If the port is occupied, close the other instance. The configuration, Journal Registry, cover assets and Workspace must stay under the project root.
+The local origin is `http://127.0.0.1:18767`. If the port is occupied, close the other instance. Keep configuration, Journal Registry and cover assets under the source project root. The default Workspace is `workspace` relative to the YAML. Settings can also select a dedicated external directory by absolute path. Use a disposable saved Workspace when testing the whole-directory Reset under Settings → Developer. Logs and Browser Session Reset still have independent Settings → Data entries.
 
 Pass an absolute `--config` path. The example expands `$PWD` from the project root before npm runs the Electron package script from `electron/`; a relative configuration argument would otherwise resolve under that directory.
 

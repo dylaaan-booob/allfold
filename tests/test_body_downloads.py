@@ -209,13 +209,21 @@ class ControlledNative:
             output_file=output['file'],final_url=data['url']))
 
 
-def application_host(tmp_path, *, metadata=None, publish_paper_changes=None, additional_identities=()):
+def application_host(tmp_path, *, metadata=None, publish_paper_changes=None, additional_identities=(), dedicated=False):
+    from allfold.application.run_commit import capture_run_workspace
     from safety_config_helpers import current_library
     from allfold.application.workspace_tasks import WorkspaceTaskHost
     from allfold.pdf_rules import PdfCandidate,PdfTarget
     config,*_=current_library(tmp_path)
-    workspace=tmp_path/'workspace';workspace.mkdir()
-    with PaperRepository.create(workspace) as repo:
+    workspace = tmp_path / 'workspace'
+    if dedicated:
+        with capture_run_workspace(config):
+            pass
+        repository = PaperRepository.open(workspace)
+    else:
+        workspace.mkdir()
+        repository = PaperRepository.create(workspace)
+    with repository as repo:
         paper=seed_uncollected_paper(repo, workspace, direct_ids=ExternalIds(doi='10.5555/body'),
             metadata=metadata or PaperMetadata(title='Same title'), additional_identities=additional_identities)
     bridge=ControlledNative();host=WorkspaceTaskHost(config,bridge=bridge,publish_paper_changes=publish_paper_changes)
@@ -882,11 +890,13 @@ def test_download_reader_retains_original_identity_and_waits_for_native_settleme
     from concurrent.futures import ThreadPoolExecutor
     from allfold.application.body_downloads import submit_body_download
     from allfold.application.browser_runtime import BrowserTaskLock
+    from allfold.application.run_commit import capture_run_workspace
+    from allfold.application.workspace_reset import execute_reset, preview_reset
     from allfold.persistence.paper_database import UnsafePaperDatabase
     from allfold.persistence.paper_models import DirectIdentity
 
     host, workspace, paper, bridge, candidate = application_host(tmp_path,
-        additional_identities=(DirectIdentity('doi', '10.1111/alias'),))
+        additional_identities=(DirectIdentity('doi', '10.1111/alias'),), dedicated=operation == 'reset')
     host.browser_lock = BrowserTaskLock()
     article = 'https://ieeexplore.ieee.org/document/12345'
     reader = 'https://ieeexplore.ieee.org/stamp/stamp.jsp?arnumber=12345'
@@ -956,17 +966,21 @@ def test_download_reader_retains_original_identity_and_waits_for_native_settleme
             saved = repository.get(paper.id)
             assert saved.metadata == paper.metadata and saved.collection == paper.collection and saved.body is None
         if change is not None:
-            replacement = workspace if operation == 'reset' else tmp_path / 'other-workspace'
             if operation == 'reset':
-                workspace.rename(tmp_path / 'reset-workspace')
+                assert execute_reset(host.config_path, preview_reset(host.config_path)).success
+                host.workspace_removed()
+                host.finish_change(change)
+                with capture_run_workspace(host.config_path, inputs=host.capture_inputs()) as snapshot:
+                    new_workspace_id = snapshot.workspace_id
             else:
                 text = host.config_path.read_text()
                 host.config_path.write_text(text.replace('output_dir: workspace', 'output_dir: other-workspace'))
-            replacement.mkdir()
-            with PaperRepository.create(replacement) as repository:
-                new_workspace_id = repository.workspace_id
-            host.publish_configuration(host.read_configuration())
-            host.finish_change(change)
+                replacement = tmp_path / 'other-workspace'
+                replacement.mkdir()
+                with PaperRepository.create(replacement) as repository:
+                    new_workspace_id = repository.workspace_id
+                host.publish_configuration(host.read_configuration())
+                host.finish_change(change)
             assert host.current().workspace_id == new_workspace_id != task.registry.workspace_id
             with pytest.raises(StaleWriteError, match='Workspace'):
                 submit_body_download(host, paper, candidates=(candidate,))

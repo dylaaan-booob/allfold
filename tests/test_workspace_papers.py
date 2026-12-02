@@ -299,11 +299,15 @@ def test_batch_rejects_an_observed_database_replaced_with_the_same_uuid(tmp_path
     from test_web_app import write_valid_config
 
     config, workspace = write_valid_config(tmp_path)
-    app = create_app(config, electron_bridge=OfflineBridge(), diagnostics_root=tmp_path / 'logs')
     workspace.mkdir()
     with PaperRepository.create(workspace) as repository:
         paper = seed_paper(repository, direct_ids=ExternalIds(pmid='49'),
             metadata=PaperMetadata(title='Observed'))
+    app = create_app(config, electron_bridge=OfflineBridge(), diagnostics_root=tmp_path / 'logs')
+    host = app.state.workspace_tasks
+    change = host.begin_change(whole=True)
+    host.drain_change(change)
+    host.finish_change(change)
     with TestClient(app, base_url='http://localhost') as client:
         assert app.state.workspace_tasks.peek() is None
         params = {'workspace_id': str(paper.workspace_id), 'paper_id': str(paper.id)}

@@ -11,7 +11,7 @@ import sqlite3
 import stat
 
 from allfold.config import (
-    AccessService, ConfigurationError, JournalConfig, LibraryState,
+    AccessService, ConfigurationError, JournalConfig, LibraryState, PROJECT_ROOT,
     validate_access_mapping, validate_entity_mapping,
     validate_journal_configs, validate_exchange_journals,
 )
@@ -42,8 +42,7 @@ class UserStateError(ConfigurationError):
 def application_data_dir(config_path: Path) -> Path:
     """Shared app data root, with an isolated fallback for external test configs."""
     config_path = config_path.resolve()
-    project_root = Path(__file__).resolve().parents[3]
-    root = project_root if config_path.is_relative_to(project_root) else config_path.parent
+    root = PROJECT_ROOT if config_path.is_relative_to(PROJECT_ROOT) else config_path.parent
     return root / ".allfold"
 
 

@@ -136,13 +136,18 @@ def test_library_open_failure_releases_run_admission_and_valid_retry_works(tmp_p
     path = configured(tmp_path)
     workspace = tmp_path / 'workspace'
     workspace.mkdir()
-    (workspace / 'papers.sqlite').write_bytes(b'corrupt isolated database')
+    database = workspace / 'papers.sqlite'
+    corrupt_contents = b'corrupt isolated database'
+    database.write_bytes(corrupt_contents)
     slot = threading.Lock()
     coordinator = RunCoordinator(path, run_slot=slot)
     assert coordinator.start().outcome is StartOutcome.START_FAILED
     assert not slot.locked()
-    assert coordinator.snapshot().unexpected_error.category == 'PaperDatabaseCorrupt'
-    (workspace / 'papers.sqlite').rename(workspace / 'corrupt.fixture')
+    error = coordinator.snapshot().unexpected_error
+    assert error.category == 'ConfigurationError' and 'valid SQLite database' in error.message
+    assert database.read_bytes() == corrupt_contents
+    assert not (workspace / '.allfold-operation.lock').exists()
+    database.rename(workspace / 'corrupt.fixture')
     with PaperRepository.create(workspace):
         pass
     def isolated_run(config_path, **kwargs):

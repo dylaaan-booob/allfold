@@ -121,26 +121,18 @@ Submit API key replacement or clearing explicitly from the selected Provider in 
 
 Ordinary settings autosave during Run. Use **收起** to return from fullscreen to the inline Run controls and edit the next Run's inputs. The current Run and its background collection keep their captured inputs. Pending maintenance, failure and revision conflicts retain the draft. Accepted Service access, Provider key or institution authentication changes revoke and drain the affected work. Reload or the next independently started task can accept changes made outside the app. Sensitive credential changes and destructive operations keep separate explicit submission and confirmation. Discovery and page workflows contact the selected external providers and sites.
 
-Configuration and Workspace paths must stay inside the project directory. A fresh configuration starts with an empty Library. The optional `journal_registry` setting selects the Registry file, and `cover_assets_dir` selects the local cover directory. Include `.allfold/` in local backups. **Export User Data** transfers Research Scope between configurations and excludes credentials and Papers. Unfollowing a Journal preserves the Paper metadata and body. Its Papers appear under **Unassigned** until a followed Journal matches uniquely by ISSN/eISSN.
+The default Workspace remains `workspace` beside the configuration YAML. In Settings, enter a configuration-relative path or an absolute path outside the project, then choose **Review Workspace change**. Use a new or empty dedicated directory, or an existing directory with a supported Allfold Paper library. The first Run initializes a new Workspace. Switching preserves the original directory and its contents. Configuration YAML, Library, Journal Registry, covers, credentials, Browser Session and diagnostics keep their existing locations.
+
+A fresh configuration starts with an empty Library. The optional `journal_registry` setting selects the Registry file, and `cover_assets_dir` selects the local cover directory. Include `.allfold/` in local backups. **Export User Data** transfers Research Scope between configurations and excludes credentials and Papers. Unfollowing a Journal preserves the Paper metadata and body. Its Papers appear under **Unassigned** until a followed Journal matches uniquely by ISSN/eISSN.
 
 The shared Browser Session stores cookies, site data and HTTP cache in Electron's
 profile across restarts. **Browser Session Reset** in Settings ends Browser work,
 closes its pages and clears that data. API-only Runs can continue. Papers, completed downloads, settings and
 saved credentials are managed separately. [Shared Browser Session](docs/browser-session.md)
 
-Settings Reset selects one scope without requiring a typed word. **Workspace**
-permanently deletes the confirmed Workspace, including its latest Run snapshots;
-independent history and diagnostics survive and earlier history is marked as
-pre-reset, including when the confirmed Workspace has moved out of its original
-path but deletion then fails. A partial deletion remains a reported failure.
-**Logs** clears only the current configuration's managed history and
-diagnostics. Both preserve configuration, Journals/Services, covers,
-browser authentication and already downloaded diagnostic packages. Workspace
-Reset includes the Paper database, all permanent exclusions, Documents and Run
-snapshots; it is a whole-Workspace destructive operation with preview/confirmation,
-path-replacement checks and task draining. It is separate from Trash actions.
-Logs Reset never deletes the Paper database, configuration or Session. Neither Reset nor
-Setup overwrites existing YAML. Research Scope Markdown exchange remains
+Enable **Developer Mode** in Settings → Developer to preview and confirm **Workspace Reset** on the current Workspace. Reset permanently deletes the displayed directory and every file inside it, including files you added later. Project Workspaces and external Workspaces that Allfold marked during first initialization can be reset even if their Paper database is corrupt or incompatible. An existing unmarked external Paper library can be used normally. Manage such a directory directly after quitting Allfold if you need to remove it.
+
+**Logs Reset** remains in Settings → Data and clears the current configuration's managed history and diagnostics. Workspace Reset preserves that history and marks prior records as preceding the reset. Configuration, Library, covers, credentials and Browser Session have independent lifecycles. Research Scope Markdown exchange remains
 available and separate from retired per-Paper Markdown. Preserve independent
 backups before upgrading a pre-release version. See [Paper storage](docs/paper-library.md)
 and [research scope exchange](docs/research-scope.md).

@@ -37,7 +37,7 @@ class PdfDiscoveryContext:
         if remaining <= 0:
             raise TimeoutError('PDF discovery parent deadline expired')
         return self.reservation.authority.native_access().payload() | dict(
-            workspace_identity=browser_workspace_identity(self.registry.workspace, self.registry._identity[0]),
+        workspace_identity=browser_workspace_identity(self.registry._identity[0]),
             paper_id=str(self.reservation.paper_id), deadline_ms=int((time.time() + remaining) * 1000))
 
     def execute_native(self, action, data, *, progress=None):

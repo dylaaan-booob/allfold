@@ -11,12 +11,13 @@ from uuid import uuid4
 
 import yaml
 
-from allfold.config import DEFAULT_COVER_ASSETS_DIR, library_resource_paths, parse_monitor_definition
-from allfold.persistence.user_state import application_data_dir
+from allfold.application.workspace_paths import inspect_workspace_location, resolve_workspace_path
+from allfold.config import library_resource_paths, parse_monitor_definition
 from allfold.persistence.safe_write import (
     CompareReadError, ContentChangedError,
-    _open_directory_nofollow, workspace_path_lock,
+    WorkspaceAncestor, _open_directory_nofollow, workspace_path_lock,
 )
+from allfold.persistence.workspace_marker import workspace_marker_identity
 
 
 class ResetRefused(RuntimeError):
@@ -28,6 +29,8 @@ class ResetPlan:
     workspace: Path
     configuration: bytes
     workspace_identity: tuple[int, int] | None
+    ancestor: WorkspaceAncestor
+    marker_identity: tuple[int, int] | None = None
 
 
 @dataclass(frozen=True)
@@ -35,37 +38,6 @@ class ResetResult:
     success: bool
     message: str
     workspace_invalidated: bool = False
-
-
-_PROTECTED_PROJECT_DIRECTORIES = (
-    'src', 'tests', 'electron', 'frontend', 'docs', 'tools', '.github', '.git',
-    '.allfold', 'resources', 'examples', 'journal-lists', 'journal-assets', '.work', '.venv', 'node_modules',
-)
-
-
-def _safe_location(config_path: Path, workspace: Path, *, registry: Path | None = None, covers: Path | None = None) -> None:
-    repository = Path(__file__).resolve().parents[3]
-    # macOS commonly treats case variants as the same directory.
-    folded_workspace = Path(str(workspace).casefold())
-    protected_directories = (application_data_dir(config_path),
-                             *(repository / name for name in _PROTECTED_PROJECT_DIRECTORIES))
-    protected_directories += (config_path.parent / DEFAULT_COVER_ASSETS_DIR,)
-    if covers is not None:
-        protected_directories += (covers, covers.resolve())
-    forbidden = (Path('/'), Path.home().resolve(), repository, config_path.parent,
-                 Path('/tmp').resolve(), Path('/var'), Path('/usr'), Path('/etc'),
-                 Path('/Users'), Path('/Library'), Path('/System'), Path('/Applications'), Path('/Volumes'),
-                 *protected_directories, *((registry, registry.resolve()) if registry is not None else ()))
-    folded_forbidden = tuple(Path(str(root).casefold()) for root in forbidden)
-    folded_protected = tuple(Path(str(root).casefold()) for root in protected_directories)
-    if (not workspace.is_absolute() or '..' in workspace.parts or os.path.ismount(workspace)
-            or any(folded_workspace.is_relative_to(root) for root in folded_protected)
-            or (workspace / '.git').exists()
-            or any(folded_workspace == root or folded_workspace in root.parents for root in folded_forbidden)
-            or any(part.casefold() in {'.git', 'zotero', '.zotero', 'chrome', 'chromium',
-                                      'profiles', 'application support', 'user data'}
-                   for part in workspace.parts)):
-        raise ResetRefused('Workspace target is a dangerous location')
 
 
 def workspace_target_identity(workspace: Path) -> tuple[int, int] | None:
@@ -80,35 +52,47 @@ def workspace_target_identity(workspace: Path) -> tuple[int, int] | None:
         os.close(descriptor)
 
 
-def preview_reset(config_path: Path) -> ResetPlan:
-    """Bind confirmation to configuration and a directory, without inspecting files."""
+def preview_reset(config_path: Path, *, protected_paths: tuple[Path, ...] = ()) -> ResetPlan:
+    """Bind confirmation to the configured directory and its Reset authorization."""
     config_path = config_path.resolve()
     try:
         raw = config_path.read_bytes()
         definition = parse_monitor_definition(config_path, yaml.safe_load(raw))
-        workspace = definition.output_dir
-        if not workspace.is_absolute():
-            workspace = config_path.parent / workspace
+        workspace = resolve_workspace_path(config_path, definition.output_dir)
         registry, covers = library_resource_paths(config_path, definition.journal_registry, definition.cover_assets_dir)
-        _safe_location(config_path, workspace, registry=registry, covers=covers)
-        identity = workspace_target_identity(workspace)  # Reject ancestor/target symlinks before normalization.
+        location = inspect_workspace_location(config_path, workspace, registry=registry, covers=covers,
+                                              protected_paths=protected_paths)
+        marker_identity = None
+        if location.external and location.identity is not None:
+            directory = _open_directory_nofollow(location.path)
+            try:
+                info = os.fstat(directory)
+                if (info.st_dev, info.st_ino) != location.identity:
+                    raise ResetRefused('Workspace directory changed')
+                marker_identity = workspace_marker_identity(directory)
+                if marker_identity is None:
+                    raise ResetRefused('External Workspace has no valid dedicated Workspace marker. '
+                                       'Switch Workspace or manage the directory after quitting Allfold.')
+            finally:
+                os.close(directory)
         if config_path.read_bytes() != raw:
             raise ContentChangedError('Configuration changed during Reset preview')
-        return ResetPlan(workspace, raw, identity)
+        return ResetPlan(location.path, raw, location.identity, location.ancestor, marker_identity)
     except (OSError, ValueError, RuntimeError, yaml.YAMLError) as error:
         raise ResetRefused(str(error)) from error
 
 
-def execute_reset(config_path: Path, expected: ResetPlan) -> ResetResult:
+def execute_reset(config_path: Path, expected: ResetPlan, *, protected_paths: tuple[Path, ...] = ()) -> ResetResult:
     """Delete the entire tree once; failures never imply restoration or safe retry."""
     custody = None
     workspace_invalidated = False
     try:
         if not shutil.rmtree.avoids_symlink_attacks:
             raise ResetRefused('Safe directory-relative deletion is unavailable')
-        _safe_location(config_path.resolve(), expected.workspace)
-        with workspace_path_lock(expected.workspace):
-            if preview_reset(config_path) != expected:
+        if preview_reset(config_path, protected_paths=protected_paths) != expected:
+            raise ResetRefused('Workspace or configuration changed; reload Settings to confirm')
+        with workspace_path_lock(expected.workspace, namespace_change=True) as ownership:
+            if preview_reset(config_path, protected_paths=protected_paths) != expected:
                 raise ResetRefused('Workspace or configuration changed; reload Settings to confirm')
             if expected.workspace_identity is None:
                 return ResetResult(True, 'Workspace is already absent. A later explicit Run can recreate it.')
@@ -131,6 +115,15 @@ def execute_reset(config_path: Path, expected: ResetPlan) -> ResetResult:
                             or (captured.st_dev, captured.st_ino) != expected.workspace_identity):
                         raise ResetRefused(f'Workspace root changed; captured object was not deleted at {custody / "workspace"}')
                     workspace_invalidated = True
+                    if expected.marker_identity is not None:
+                        directory = os.open('workspace', os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=private)
+                        try:
+                            if (not os.path.samestat(captured, os.fstat(directory))
+                                    or workspace_marker_identity(directory) != expected.marker_identity):
+                                raise ResetRefused('External Workspace marker changed; captured directory was not deleted')
+                        finally:
+                            os.close(directory)
+                    ownership.verify()
                     # CPython's descriptor-based traversal does not follow links
                     # within the confirmed root. Its public name is never deleted.
                     shutil.rmtree('workspace', dir_fd=private)

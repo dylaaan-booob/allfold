@@ -84,14 +84,9 @@ settle. Cancellation, stale authority, unfinished writers and actual file/SQLite
 failure retain their task boundaries. Shared cooldowns never dispatch early and
 use the real parent's remaining deadline; waiting holds no SQLite write lock.
 
-Workspace switching stops admission and drains owned work before rebinding.
-Workspace Reset is explicit preview/confirm deletion of the verified Workspace,
-including library, exclusions, Documents and snapshots. Custom Workspace paths
-inside the project are supported; project/runtime trees, UserState, Registry,
-covers, configuration/Journal inputs and their ancestors remain protected.
-Directory identity and symlink checks apply before deletion. Logs Reset removes
-only owned history/diagnostics, preserving library, configuration, Session and
-credentials. Neither operation silently resets corrupt data.
+Workspace paths are relative to their saved YAML or absolute. Startup, Settings, Reload and independent task admission check the original path without following Workspace symlinks. The target must be absent, empty or contain a verified Paper library before normal binding or recovery. Configuration, source, Library, Registry, covers, credentials, native profiles and diagnostic trees are protected from overlap. Switching stops admission and drains owned work before rebinding. The prior directory is preserved. External locks cover the requested name and the opened directory's physical identity. Managed creation and detachment also hold a namespace guard through the transition. Directory and database identities fence binding and writes.
+
+Workspace Reset is a Developer Mode tool for the saved, accepted directory. Its preview identifies the target and confirmation permanently deletes the entire tree after task and file settlement, including user-added files. Eligible project directories can be reset with broken Paper data. An external directory requires the physical identity-bound marker written only during explicit initialization of an empty or newly created directory. The marker is independent of database health and is rechecked under the external lock. An unmarked external Paper library can be used without being eligible for Reset. After successful Reset a subsequent Run can initialize it again. Logs Reset and Browser Session Reset have separate targets and admission rules.
 
 The Browser Session stores site data in a stable Electron profile directory.
 Its explicit Reset cancels and drains Browser work before clearing native site

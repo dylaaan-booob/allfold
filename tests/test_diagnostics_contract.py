@@ -48,13 +48,15 @@ def test_non_ascii_csrf_is_rejected_without_running_export_or_reset(tmp_path):
 def test_non_ascii_reset_confirmation_preserves_both_stores(tmp_path, scope):
     from electron_test_helpers import OfflineBridge
     from fastapi.testclient import TestClient
+    from allfold.application.run_commit import capture_run_workspace
     from allfold.web.app import create_app
 
     config = tmp_path / 'synthetic.yaml'
     config.write_text('name: Synthetic\nkeyword_expression: synthetic\n'
                       'output_dir: workspace\nfrom_month: 2026-01\nto_month: 2026-01\nlog_level: INFO\n')
     workspace = tmp_path / 'workspace'
-    workspace.mkdir()
+    with capture_run_workspace(config):
+        pass
     paper = workspace / 'synthetic.md'
     paper.write_text('protected synthetic Paper')
     application = create_app(config, electron_bridge=OfflineBridge(), diagnostics_root=tmp_path / 'logs')

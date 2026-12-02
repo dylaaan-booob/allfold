@@ -8,6 +8,14 @@ the first Run explicitly initializes one. Corruption, unsafe paths, unsupported
 schemas and database failures are errors, never an empty or recreated library.
 No Paper Markdown migration, dual write, mixed read or backend switch exists.
 
+The accepted Workspace path can be relative to its saved YAML or absolute.
+Internal and external Workspace directories use the same Paper layout.
+Qualification checks the supported schema before binding and recovery. For a
+WAL-mode file the preflight checks the checkpointed schema without creating
+sidecars. If SQLite reports an active rollback journal, preflight checks the
+Paper library identity without modifying the database or journal. Binding
+validates the committed schema after SQLite recovery and before Paper writes.
+
 ## Files, connections and schema
 
 `PaperRepository.create(workspace)` exclusively creates `workspace/papers.sqlite`

@@ -243,9 +243,10 @@ created or migrated. Existing files are preserved. An uninitialized Workspace
 returns an explicit empty view; the first Run initializes SQLite. Paper libraries use schema v5 with the supported v4/v3 forward changes described
 in [Paper library](paper-library.md); retired and unknown formats remain refused.
 Corrupt and unknown libraries report errors and are never cleared automatically.
-Workspace Reset is an explicit whole-directory deletion, including SQLite,
-exclusions and Documents; Logs Reset keeps all of them. Configuration, UserState,
-resources, covers and credentials remain separate. Research Scope Markdown
+Developer Mode exposes Workspace Reset for the current eligible directory,
+including damaged Paper libraries. It permanently deletes the entire directory.
+Logs Reset, configuration, UserState, resources, covers and credentials have
+separate data boundaries. Research Scope Markdown
 exchange continues to work.
 
 Run settles discovery and necessary direct identities before atomic base/queued

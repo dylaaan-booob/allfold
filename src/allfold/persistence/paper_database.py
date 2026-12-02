@@ -167,7 +167,7 @@ class PaperDatabase:
     """One thread-confined connection. Concurrent workers open separate repositories."""
 
     def __init__(self, workspace: Path, *, create: bool, timeout: float, read_only=False, on_paper_commit=None,
-                 expected_identity=None):
+                 expected_identity=None, workspace_directory: int | None = None, verify_schema: bool = False):
         if not 0 <= timeout <= 5:
             raise ValueError("SQLite timeout must be between zero and five seconds")
         workspace = Path(workspace).absolute()
@@ -183,11 +183,21 @@ class PaperDatabase:
             if create:
                 if any(self.path.with_name(self.path.name + suffix).exists() for suffix in ("-journal", "-wal", "-shm")):
                     raise PaperDatabaseExists("Creation refuses existing SQLite sidecars")
+                workspace_info = os.fstat(workspace_directory) if workspace_directory is not None else workspace.stat()
+                if not os.path.samestat(workspace_info, workspace.stat()):
+                    raise UnsafePaperDatabase("Workspace changed before creating the Paper database")
+                target = self.path.name if workspace_directory is not None else self.path
                 try:
-                    descriptor = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+                    descriptor = os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600,
+                                         dir_fd=workspace_directory)
                 except FileExistsError as error:
                     raise PaperDatabaseExists("Paper database already exists; open it explicitly") from error
-                os.close(descriptor)
+                try:
+                    created = os.fstat(descriptor)
+                    expected_identity = ((workspace_info.st_dev, workspace_info.st_ino),
+                                         (created.st_dev, created.st_ino))
+                finally:
+                    os.close(descriptor)
             elif not self.path.exists():
                 raise PaperDatabaseMissing("Paper database is missing; creation must be explicit")
             _validate_paths(workspace)  # Before SQLite can recover or touch any sidecar.
@@ -195,13 +205,18 @@ class PaperDatabase:
             if expected_identity is not None and self._file_identity != expected_identity:
                 raise UnsafePaperDatabase("Workspace or database was replaced before opening")
             mode = "ro" if read_only else "rw"
-            self.connection = sqlite3.connect(self.path.as_uri() + f"?mode={mode}", uri=True,
-                                              timeout=timeout, isolation_level=None)
-            self.connection.row_factory = sqlite3.Row
-            self.connection.execute("PRAGMA foreign_keys = ON")
-            self.connection.execute("PRAGMA synchronous = FULL")
+            uri = self.path.as_uri() + f"?mode={mode}"
+            qualifying = read_only and verify_schema
+            immutable = qualifying and self._uses_wal()
+            if immutable:
+                # An ordinary read-only WAL connection can create or write
+                # sidecars even if this database is rejected. Qualify only the
+                # checkpointed schema here. The live schema is checked again
+                # before business recovery or migration.
+                uri += "&immutable=1"
             self.schema_version = SCHEMA_VERSION
             if create:
+                self._connect(uri, timeout)
                 with self.transaction(write=True) as connection:
                     for statement in SCHEMA:
                         connection.execute(statement)
@@ -211,12 +226,23 @@ class PaperDatabase:
                     connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
                     self.workspace_id = self._validate_schema(connection)
             else:
-                with self.transaction() as connection:
-                    version = self._schema_version(connection)
-                    self.workspace_id = self._workspace_identity(connection)
-                    if read_only and version != SCHEMA_VERSION:
-                        self._validate_legacy_schema(connection, version)
-                        self.schema_version = version
+                try:
+                    version = self._connect_existing(uri, timeout, verify_schema=verify_schema)
+                except (sqlite3.Error, PaperStorageError) as error:
+                    original = error if isinstance(error, sqlite3.Error) else error.__cause__
+                    if (not qualifying or immutable
+                            or getattr(original, "sqlite_errorcode", None) != sqlite3.SQLITE_READONLY_ROLLBACK):
+                        raise
+                    # A hot rollback journal can leave uncommitted schema pages
+                    # in the main file. Check its Allfold identity and supported
+                    # version without recovery. The authorized writable open
+                    # verifies the committed schema after SQLite rolls back.
+                    self.close()
+                    _validate_paths(workspace)
+                    if self._identity() != self._file_identity:
+                        raise UnsafePaperDatabase("Workspace or database was replaced before checking its schema")
+                    version = self._connect_existing(uri + "&immutable=1", timeout, verify_schema=False,
+                                                     rollback_pending=True)
                 if not read_only and version in {3, 4}:
                     # Revalidate the supported old format after obtaining the
                     # short migration write transaction, never upgrade on a read.
@@ -228,8 +254,38 @@ class PaperDatabase:
                 raise _sqlite_error(error) from error
             raise
 
+    def _connect(self, uri, timeout):
+        self.connection = sqlite3.connect(uri, uri=True, timeout=timeout, isolation_level=None)
+        self.connection.row_factory = sqlite3.Row
+        self.connection.execute("PRAGMA foreign_keys = ON")
+        self.connection.execute("PRAGMA synchronous = FULL")
+
+    def _connect_existing(self, uri, timeout, *, verify_schema, rollback_pending=False):
+        self._connect(uri, timeout)
+        with self.transaction() as connection:
+            version = self._schema_version(connection)
+            self.workspace_id = self._workspace_identity(connection)
+            if self._read_only and version != SCHEMA_VERSION:
+                if not rollback_pending:
+                    self._validate_legacy_schema(connection, version)
+                self.schema_version = version
+            elif verify_schema and version == SCHEMA_VERSION:
+                self._verify_schema_definitions(connection)
+        return version
+
     def _identity(self):
         return tuple((info.st_dev, info.st_ino) for info in (self.workspace.stat(), self.path.stat()))
+
+    def _uses_wal(self):
+        descriptor = os.open(self.path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        try:
+            info = os.fstat(descriptor)
+            if (info.st_dev, info.st_ino) != self._file_identity[1]:
+                raise UnsafePaperDatabase("Paper database changed before checking its format")
+            header = os.read(descriptor, 20)
+            return header.startswith(b"SQLite format 3\0") and 2 in header[18:20]
+        finally:
+            os.close(descriptor)
 
     @property
     def identity(self):
@@ -253,6 +309,11 @@ class PaperDatabase:
             raise PaperDatabaseCorrupt("Invalid Paper database schema or Workspace identity") from error
 
     @staticmethod
+    def _verify_schema_definitions(connection):
+        if _schema_definitions(connection) != _expected_schema(SCHEMA):
+            raise PaperDatabaseCorrupt("Paper database schema does not match its recorded version")
+
+    @staticmethod
     def _validate_legacy_schema(connection, version):
         if _schema_definitions(connection) != _expected_schema(V3_SCHEMA if version == 3 else V4_SCHEMA):
             raise PaperDatabaseCorrupt("Paper database schema does not match its recorded version")
@@ -268,8 +329,7 @@ class PaperDatabase:
             for statement in (*(DOWNLOAD_SCHEMA if version == 3 else ()), *BODY_SOURCE_SCHEMA):
                 connection.execute(statement)
             connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
-        if _schema_definitions(connection) != _expected_schema(SCHEMA):
-            raise PaperDatabaseCorrupt("Paper database schema does not match its recorded version")
+        self._verify_schema_definitions(connection)
         if connection.execute("PRAGMA quick_check").fetchall()[0][0] != "ok":
             raise PaperDatabaseCorrupt("Paper database integrity check failed")
         if connection.execute("PRAGMA foreign_key_check").fetchone() is not None:

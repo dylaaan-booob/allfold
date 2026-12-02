@@ -24,13 +24,16 @@ test('authenticated bridge ready installs saved detail level before manual brows
 });
 test('unexpected Python startup exit persists its safe event before HTTP readiness',async()=>{
   const child=new EventEmitter();child.stdout=new EventEmitter();child.stderr=new EventEmitter();child.exitCode=null;
-  const logs=[],context=vm.createContext({path,ROOT:'/isolated',fs:{existsSync:()=>true},spawn:()=>child,
+  const logs=[],processArgs=[],context=vm.createContext({path,ROOT:'/isolated',fs:{existsSync:()=>true},
+    spawn:(_python,args)=>{processArgs.push(...args);return child;},
     process:{env:{},stderr:{write(){}}},setTimeout,clearTimeout,
     token:'fixture',exiting:false,base:undefined,stopOperations(){},readyToExit:false,dispatchCloudflare:{drained(){}},
     dialog:{showErrorBox(){throw Error('existing startup error UI must remain deferred');}},
     app:{quit(){throw Error('existing startup quit remains deferred');}},log:(level,event,details)=>logs.push({level,event,...details})});
   vm.runInContext(source.slice(source.indexOf('async function startPython('),source.indexOf('async function connect(')),context);
-  const starting=context.startPython('/isolated/config.yaml','');child.emit('exit',1,null);
+  const protectedPaths=['/isolated/个人资料','/isolated/browser state','/isolated/logs','/elsewhere/diagnostics'];
+  const starting=context.startPython('/isolated/config.yaml','',protectedPaths);child.emit('exit',1,null);
   await assert.rejects(starting,/Python exited during startup/);
+  assert.deepEqual(processArgs,['-u','-m','allfold.web.electron_server','/isolated/config.yaml',...protectedPaths]);
   assert.deepEqual(logs,[{level:'error',event:'python_exited',exit_code:1}]);assert.equal(context.readyToExit,true);
 });

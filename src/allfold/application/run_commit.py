@@ -4,22 +4,24 @@ from __future__ import annotations
 import os
 import time
 from contextlib import ExitStack, contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from threading import Event
 from uuid import UUID
 
 from allfold.persistence.paper_repository import InvalidPaperState, PaperRepository, PaperDatabaseMissing
-from allfold.persistence.paper_database import DATABASE_NAME
+from allfold.persistence.paper_database import DATABASE_NAME, PaperStorageError
 from allfold.persistence.run_qualification import RunQualification
 
 from allfold.config import LoadedConfig, load_config
 from allfold.application.browser_services import BrowserServiceSnapshot
+from allfold.application.workspace_paths import inspect_workspace_location, validate_workspace_contents
 from allfold.integrations.openalex_credentials import read_credential
 from allfold.persistence.safe_write import (
     ContentChangedError, TextWriteCommittedError, WorkspaceBusyError, WorkspaceOperationLock,
     workspace_operation_lock,
 )
+from allfold.persistence.workspace_marker import mark_empty_workspace, verify_initializer_files
 
 
 @dataclass
@@ -79,31 +81,64 @@ def capture_run_workspace(
     credentials = {}
     if inputs is None:
         config = loaded_config or load_config(path)
+        location = inspect_workspace_location(path, config.output_dir, registry=config.journal_registry,
+                                              covers=config.cover_assets_dir)
         wos_access = BrowserServiceSnapshot.read(path, config=config) if 'wos' in config.enabled_providers else None
         credentials = {provider: read_credential(path, provider=provider)[0] for provider in ('pubmed', 'openalex')}
     else:
         inputs.verify()
         config = inputs.config
+        location = inputs.workspace_location
         wos_access = inputs.browser if 'wos' in config.enabled_providers else None
-    with workspace_operation_lock(config.output_dir, create=create) as lock:
-        initialized = False
-        try:
-            repository = PaperRepository.open(config.output_dir)
-        except PaperDatabaseMissing:
-            if not create:
+    database_identity = None
+
+    def prepare(directory: int) -> bool:
+        nonlocal database_identity
+        info = os.fstat(directory)
+        database_identity = validate_workspace_contents(replace(location, identity=(info.st_dev, info.st_ino)))
+        if inputs is not None and database_identity != inputs.workspace_database:
+            raise ContentChangedError('Paper database changed after accepting the Workspace')
+        if database_identity is None and not create:
+            raise PaperDatabaseMissing('Paper database is missing; creation must be explicit')
+        return database_identity is None
+
+    require_absent = create and location.identity is None
+    with workspace_operation_lock(location.path, create=create, expected_identity=location.identity,
+                                  require_absent=require_absent,
+                                  expected_ancestor=location.ancestor if require_absent else None,
+                                  prepare_directory=prepare) as lock:
+        initialized = database_identity is None
+        if initialized:
+            if location.external:
+                mark_empty_workspace(lock)
+            else:
+                verify_initializer_files(lock)
+            try:
+                repository = PaperRepository.create(location.path, workspace_directory=lock.directory)
+            except (PaperStorageError, OSError, ValueError) as error:
+                if inputs is not None:
+                    lock.verify()
+                    inputs.paper_initialization_failed(lock.identity, error)
                 raise
-            repository = PaperRepository.create(config.output_dir)
-            initialized = True
+        else:
+            repository = PaperRepository.open(location.path, expected_database_identity=database_identity, verify_schema=True)
         with repository:
             if initialized and inputs is not None:
                 inputs.papers_initialized(repository.database_identity)
             initial_papers = repository.run_qualifications()
             workspace_id = repository.workspace_id
+            expected_database = repository.database_identity[1]
         workspace_fd = os.dup(lock.directory)
+        database_fd = None
         try:
             database_fd = os.open(DATABASE_NAME, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=lock.directory)
             info = os.fstat(database_fd)
+            if (info.st_dev, info.st_ino) != expected_database:
+                raise ContentChangedError('Paper database changed during Run initialization')
+            lock.verify()
         except BaseException:
+            if database_fd is not None:
+                os.close(database_fd)
             os.close(workspace_fd)
             raise
         return RunWorkspaceSnapshot(path, config, wos_access, lock.identity,
@@ -125,7 +160,8 @@ def _verify_snapshot(snapshot: RunWorkspaceSnapshot, lock: WorkspaceOperationLoc
             raise ContentChangedError("Run Paper database was replaced")
     finally:
         os.close(descriptor)
-    with PaperRepository.open(snapshot.config.output_dir, expected_workspace_id=snapshot.workspace_id):
+    with PaperRepository.open(snapshot.config.output_dir, expected_workspace_id=snapshot.workspace_id,
+                              expected_database_identity=(snapshot.workspace_identity, snapshot.database_identity)):
         pass
 
 

@@ -274,9 +274,9 @@ async function executeOperation(message,current) {
     step:diagnostic.step,code:diagnostic.code || data.reason,net_error:diagnostic.net_error,net_code:diagnostic.net_code,status:diagnostic.status,
     imperva_edet:diagnostic.imperva_edet,imperva_incident_id:diagnostic.imperva_incident_id});}catch(_){}
 }
-async function startPython(config,cdpURL) {
+async function startPython(config,cdpURL,nativeStatePaths) {
   if(!fs.existsSync(path.join(ROOT,'.venv/bin/python'))) throw Error('Run uv sync --locked --group dev in the project copy first');
-  python=spawn(path.join(ROOT,'.venv/bin/python'),['-u','-m','allfold.web.electron_server',config],{
+  python=spawn(path.join(ROOT,'.venv/bin/python'),['-u','-m','allfold.web.electron_server',config,...nativeStatePaths],{
     cwd:ROOT,stdio:['ignore','pipe','pipe'],env:{...process.env,ALLFOLD_ELECTRON_TOKEN:token,ALLFOLD_ELECTRON_CDP_URL:cdpURL},
   });
   let portUnavailable=false;
@@ -354,7 +354,8 @@ async function connect() {
 async function main() {
   const configFlag=process.argv.indexOf('--config');
   const config=path.resolve(configFlag>=0?process.argv[configFlag+1]:path.join(ROOT,'config.example.yaml'));
-  const logRoot=path.resolve(process.env.ALLFOLD_DIAGNOSTICS_ROOT || path.join(app.getPath('logs'),'diagnostics'));
+  const appLogs=app.getPath('logs'),sessionData=app.getPath('sessionData');
+  const logRoot=path.resolve(process.env.ALLFOLD_DIAGNOSTICS_ROOT || path.join(appLogs,'diagnostics'));
   // Both producers share one startup identity and the canonical configuration scope.
   process.env.ALLFOLD_DIAGNOSTICS_ROOT=logRoot;
   process.env.ALLFOLD_RUNTIME_ID=randomBytes(16).toString('hex');
@@ -363,7 +364,7 @@ async function main() {
     scopeId:createHash('sha256').update(canonicalConfig).digest('hex'),onStatusChange:publishDiagnosticStatus});
   log('info','app_started');
   let cdpURL='';
-  const filename=path.join(app.getPath('sessionData'),'DevToolsActivePort');
+  const filename=path.join(sessionData,'DevToolsActivePort');
   // Chromium writes this file asynchronously; never reuse a previous run's endpoint.
   for(let i=0;cdpPort.status===0 && i<20;i++) {
     try {
@@ -378,7 +379,8 @@ async function main() {
     await new Promise(resolve=>setTimeout(resolve,100));
   }
   if(!cdpURL)log('warn','cloudflare_solver_unavailable',{code:'cdp_unavailable'});
-  await startPython(config,cdpURL);
+  // Protect the actual native state paths before the server accepts a Workspace.
+  await startPython(config,cdpURL,[app.getPath('userData'),sessionData,appLogs,logRoot]);
   window=new BrowserWindow({width:1440,height:920,title:'Allfold',
     webPreferences:{preload:path.join(PRELOAD_DIR,'preload.cjs'),sandbox:true,
       contextIsolation:true,nodeIntegration:false,webSecurity:true}});

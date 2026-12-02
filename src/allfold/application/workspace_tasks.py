@@ -11,20 +11,20 @@ from pathlib import Path
 import stat
 import threading
 
-import yaml
-
 from allfold.application.browser_services import BrowserServiceSnapshot, service_access
 from allfold.application.collection_runtime import WorkspaceRegistry
 from allfold.application.paper_task_state import PaperAdmission, PaperRead
 from allfold.application.run_inputs import RunInputs
 from allfold.application.task_authority import TaskAuthority
 from allfold.application.task_clients import IndependentClientFactory, new_provider_pacing
-from allfold.application.workspace_reset import workspace_target_identity
+from allfold.application.workspace_paths import (
+    WorkspaceLocation, inspect_workspace_location, validate_workspace_contents,
+)
 from allfold.config import ConfigurationError, LoadedConfig, load_config, validate_runtime_config
 from allfold.integrations.openalex_credentials import CREDENTIAL_PROVIDERS, OpenAlexCredentialError, read_credential
 from allfold.persistence.paper_repository import InvalidPaperState, PaperStorageError, StaleWriteError
-from allfold.persistence.paper_database import UnsafePaperDatabase
-from allfold.persistence.safe_write import ContentChangedError, read_text_exact
+from allfold.persistence.paper_database import PaperDatabaseMissing, UnsafePaperDatabase
+from allfold.persistence.safe_write import CompareReadError, ContentChangedError, read_text_exact, workspace_path_lock
 from allfold.persistence.user_state import read_user_state
 
 
@@ -32,9 +32,11 @@ from allfold.persistence.user_state import read_user_state
 class AcceptedConfiguration:
     config: LoadedConfig
     browser: BrowserServiceSnapshot
-    workspace_target: Path
+    workspace_location: WorkspaceLocation
     credentials: tuple = field(repr=False)
     unavailable_credentials: frozenset[str] = frozenset()
+    workspace_database: tuple | None = None
+    workspace_issue: str | None = None
 
     def credential(self, provider):
         if provider in self.unavailable_credentials:
@@ -47,14 +49,16 @@ class AcceptedConfiguration:
     def changes_to(self, *, workspace, services, institution, providers=()):
         previous = {item.id: service_access(item) for item in self.browser.services}
         current = {item.id: service_access(item) for item in services}
-        return dict(whole=self.config.output_dir.absolute() != workspace.absolute(),
+        return dict(whole=not self.workspace_location.same_directory(workspace),
                     services={key for key in previous if previous[key] != current.get(key)},
                     providers=set(providers), authentication=self.config.institution != institution)
 
     def changes_to_configuration(self, after):
-        return self.changes_to(workspace=after.config.output_dir, services=after.browser.services,
+        changes = self.changes_to(workspace=after.workspace_location, services=after.browser.services,
             institution=after.config.institution, providers=(provider for provider in CREDENTIAL_PROVIDERS
                 if self._known_credential(provider)[0] != after._known_credential(provider)[0]))
+        changes['whole'] |= self.config.output_dir != after.config.output_dir
+        return changes
 
 
 @dataclass(frozen=True)
@@ -71,6 +75,14 @@ class CapturedTaskInputs:
     def browser(self):
         return self._configuration.browser
 
+    @property
+    def workspace_location(self):
+        return self._configuration.workspace_location
+
+    @property
+    def workspace_database(self):
+        return self._configuration.workspace_database
+
     def credential(self, provider):
         return self._configuration.credential(provider)
 
@@ -86,7 +98,10 @@ class CapturedTaskInputs:
             yield
 
     def papers_initialized(self, database_identity):
-        self._host._papers_initialized(self, database_identity)
+        self._host._record_workspace_initialization(self, database_identity[0], database_identity=database_identity)
+
+    def paper_initialization_failed(self, directory_identity, error):
+        self._host._record_workspace_initialization(self, directory_identity, issue=str(error))
 
 
 @dataclass(eq=False)
@@ -186,7 +201,7 @@ class _ForegroundOperation:
 class WorkspaceTaskHost:
     def __init__(self, config_path, *, browser_lock=None, bridge=None, diagnostics=None,
                  login=None, factory=None, pacing_state=None, authority_capture=None, settings_lock=None,
-                 publish_change=None, publish_paper_changes=None):
+                 publish_change=None, publish_paper_changes=None, protected_paths=()):
         self.config_path = Path(config_path).resolve()
         self.browser_lock, self.bridge, self.diagnostics, self.login = browser_lock, bridge, diagnostics, login
         self.pacing_state = pacing_state if pacing_state is not None else new_provider_pacing()
@@ -195,6 +210,7 @@ class WorkspaceTaskHost:
         self._publish_change = publish_change
         self._publish_paper_changes = publish_paper_changes
         self.settings_lock = settings_lock if settings_lock is not None else threading.RLock()
+        self.protected_paths = protected_paths
         self._lock = threading.RLock()
         self._registry = None
         self._registry_binding = None
@@ -202,6 +218,7 @@ class WorkspaceTaskHost:
         self._paper_observation = 0
         self._paper_read_identity = None
         self._accepted = None
+        self.configuration_error = None
         self._paper_configuration = None
         self._foreground = set()
         self._change = None
@@ -216,9 +233,11 @@ class WorkspaceTaskHost:
             with self.settings_lock:
                 self._initialize_configuration()
                 return self.current()
-        except (ConfigurationError, ContentChangedError, PaperStorageError, OSError, ValueError):
+        except (ConfigurationError, CompareReadError, ContentChangedError, PaperStorageError, OSError, ValueError) as error:
             # Invalid configuration or Paper database remains an ordinary visible read
             # error. Missing Paper databases are still initialized explicitly by Run.
+            if self._accepted is None:
+                self.configuration_error = str(error)
             return None
 
     def peek(self):
@@ -276,21 +295,46 @@ class WorkspaceTaskHost:
             captured.append((provider, key, revision))
         return tuple(captured), frozenset(unavailable)
 
-    def read_configuration(self, *, allow_unavailable_credentials=False):
+    def inspect_workspace(self, config, *, path=None):
+        return inspect_workspace_location(self.config_path, config.output_dir if path is None else path,
+            registry=config.journal_registry, covers=config.cover_assets_dir, protected_paths=self.protected_paths)
+
+    def read_configuration(self, *, allow_unavailable_credentials=False, allow_unusable_workspace=False):
         if not stat.S_ISREG(self.config_path.lstat().st_mode) or any(
                 parent.is_symlink() for parent in self.config_path.parents):
             raise ConfigurationError('Task configuration must be a regular file without symlinks')
         contents = read_text_exact(self.config_path)
-        config = load_config(self.config_path, contents=contents)
+        config = load_config(self.config_path, contents=contents, read_only=True)
         validate_runtime_config(config, today=date.today())
+        location = self.inspect_workspace(config)
+        workspace_issue = None
+        try:
+            database = validate_workspace_contents(location)
+        except ConfigurationError as error:
+            if not allow_unusable_workspace:
+                raise
+            database, workspace_issue = None, str(error)
+        before = self._accepted
+        if before is not None:
+            same = before.workspace_location.same_directory(location)
+            if location.path in (before.workspace_location.path, before.config.output_dir) and not same:
+                raise ConfigurationError('Saved Workspace directory was replaced', field='output_dir')
+            if same:
+                if database != before.workspace_database and before.workspace_issue is None and workspace_issue is None:
+                    raise ConfigurationError('Saved Workspace Paper database was replaced', field='output_dir')
+                # Keep established task paths for different spellings of the
+                # same physical directory.
+                if (location.path != before.config.output_dir
+                        and self.inspect_workspace(config, path=before.config.output_dir).same_directory(location)):
+                    config = replace(config, output_dir=before.config.output_dir)
         browser = BrowserServiceSnapshot.read(self.config_path, config=config, contents=contents)
         credentials, unavailable = self._read_credentials(allow_unavailable_credentials)
-        target = self.config_path.parent / Path(yaml.safe_load(contents).get('output_dir') or 'workspace')
         if (contents != read_text_exact(self.config_path)
-                or browser.revision != read_user_state(self.config_path).revision
+                or browser.revision != read_user_state(self.config_path, allow_missing=True).revision
+                or self.inspect_workspace(config, path=location.path) != location
                 or (credentials, unavailable) != self._read_credentials(allow_unavailable_credentials)):
             raise ContentChangedError('Saved configuration changed while capturing task inputs')
-        return AcceptedConfiguration(config, browser, target, credentials, unavailable)
+        return AcceptedConfiguration(config, browser, location, credentials, unavailable, database, workspace_issue)
 
     def publish_configuration(self, accepted, *, defer_workspace=False):
         # A switched path cannot become visible to Paper reads under the
@@ -298,6 +342,7 @@ class WorkspaceTaskHost:
         with self._lock:
             before = self._accepted
             self._accepted = accepted
+            self.configuration_error = None
             if not defer_workspace:
                 # A subsequent ordinary save cannot expose a pending switch.
                 if self._paper_configuration is before:
@@ -350,17 +395,29 @@ class WorkspaceTaskHost:
                 != {(journal.key, journal.name, journal.identifiers) for journal in previous_journals}):
             self._publish_change('workspace-structure')
 
-    def _papers_initialized(self, inputs, database_identity):
+    def _record_workspace_initialization(self, inputs, directory_identity, *, database_identity=None, issue=None):
         with self._lock:
             try:
                 inputs.verify()
-                accepted = self._paper_configuration
-                if (self._publish_change is not None and accepted is not None
-                        and accepted.config.output_dir == inputs.config.output_dir
-                        and database_identity == WorkspaceRegistry.path_identity(inputs.config.output_dir)):
-                    self._publish_change('workspace-structure', 'papers-initialized')
+                accepted = self._accepted
+                if (accepted is not None and accepted.config.output_dir == inputs.config.output_dir
+                        and accepted.workspace_database is None):
+                    location = self.inspect_workspace(accepted.config, path=accepted.workspace_location.path)
+                    if (location.identity != directory_identity or database_identity is not None
+                            and database_identity != WorkspaceRegistry.path_identity(inputs.config.output_dir)):
+                        return
+                    updated = replace(accepted, workspace_location=location, workspace_database=database_identity,
+                                      workspace_issue=issue)
+                    self._accepted = updated
+                    if self._paper_configuration is accepted:
+                        self._paper_configuration = updated
+                    if self._publish_change is not None:
+                        if issue is None:
+                            self._publish_change('workspace-structure', 'papers-initialized')
+                        else:
+                            self._publish_change('workspace-structure')
             except Exception:
-                # Creating the Paper database succeeded irrespective of the wake.
+                # The status notification cannot change the initialization result.
                 pass
 
     def _paper_changes(self, binding, registry, paper_ids):
@@ -374,9 +431,19 @@ class WorkspaceTaskHost:
 
     def _initialize_configuration(self):
         if self._accepted is None:
-            actual = self.read_configuration(allow_unavailable_credentials=True)
-            workspace_target_identity(actual.workspace_target)
+            actual = self.read_configuration(allow_unavailable_credentials=True, allow_unusable_workspace=True)
             self.publish_configuration(actual)
+
+    def workspace_removed(self):
+        """Record the absent directory after a verified Reset of this binding."""
+        with self._lock:
+            accepted = self._accepted
+            if accepted is not None:
+                location = self.inspect_workspace(accepted.config, path=accepted.workspace_location.path)
+                if location.identity is not None:
+                    raise ContentChangedError('Reset Workspace was replaced')
+                self._accepted = replace(accepted, workspace_location=location, workspace_database=None,
+                                         workspace_issue=None)
 
     def capture_inputs(self, *, credentials=True):
         # After bootstrap, captures require only immutable in-memory values.
@@ -395,7 +462,12 @@ class WorkspaceTaskHost:
         with self.settings_lock:
             inputs = inputs or self.capture_inputs()
             inputs.verify()
-            workspace = inputs.config.output_dir.absolute()
+            configuration = self._accepted
+            workspace = inputs.config.output_dir
+            if configuration.workspace_issue is not None:
+                raise UnsafePaperDatabase(configuration.workspace_issue)
+            if configuration.workspace_database is None:
+                raise PaperDatabaseMissing('Paper database is missing; creation must be explicit')
             with self._lock:
                 if self._closed or self._change is not None and self._change.blocks_workspace:
                     raise InvalidPaperState('Workspace task admission is closed for maintenance')
@@ -403,13 +475,18 @@ class WorkspaceTaskHost:
                 if registry is None:
                     binding = self._registry_binding = object()
                     observed = self._paper_read_identity
-                    expected = observed[1:] if observed is not None and observed[0] == self._epoch else None
+                    expected = (observed[1:] if observed is not None and observed[0] == self._epoch
+                                else (None, configuration.workspace_database))
                     try:
-                        registry = self._registry = WorkspaceRegistry(workspace, factory=self.factory,
-                            browser_lock=self.browser_lock, bridge=self.bridge, diagnostics=self.diagnostics,
-                            authority_capture=self._capture_authority, inputs_capture=self.capture_inputs,
-                            expected_database=expected,
-                            on_papers_changed=lambda source, ids: self._paper_changes(binding, source, ids))
+                        with workspace_path_lock(workspace):
+                            if not configuration.workspace_location.same_directory(
+                                    self.inspect_workspace(configuration.config)):
+                                raise UnsafePaperDatabase('Workspace directory was replaced before binding')
+                            registry = self._registry = WorkspaceRegistry(workspace, factory=self.factory,
+                                browser_lock=self.browser_lock, bridge=self.bridge, diagnostics=self.diagnostics,
+                                authority_capture=self._capture_authority, inputs_capture=self.capture_inputs,
+                                expected_database=expected,
+                                on_papers_changed=lambda source, ids: self._paper_changes(binding, source, ids))
                     except BaseException:
                         self._registry_binding = None
                         raise

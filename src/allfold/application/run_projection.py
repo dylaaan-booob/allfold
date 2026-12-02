@@ -5,7 +5,7 @@ from allfold.application.integrated_run import validate_selection
 from allfold.application.run_inputs import RunInputs
 from allfold.application.run_state import read_last_run_snapshot
 from allfold.application.run_summary import build_run_result_summary
-from allfold.config import load_config
+from allfold.config import ConfigurationError
 from allfold.keywords import parse_keyword_expression
 from allfold.providers.integrated import compile_query
 from allfold.providers.wos import compile_wos_query
@@ -34,11 +34,17 @@ def project_run(host, snapshot):
                                            finished_at=snapshot.finished_at)
 
     accepted = host.accepted
-    workspace = accepted.config.output_dir if accepted is not None else None
+    workspace = None
     inputs, message = None, None
     try:
-        config = accepted.config if accepted is not None else load_config(host.config_path, read_only=True)
-        if workspace is None:
+        if accepted is None:
+            raise ConfigurationError(host.configuration_error or 'Workspace configuration has not been accepted')
+        if accepted.workspace_issue is not None:
+            raise ConfigurationError(accepted.workspace_issue)
+        config = accepted.config
+        if accepted.workspace_location.identity is not None:
+            if not accepted.workspace_location.same_directory(host.inspect_workspace(config)):
+                raise ConfigurationError('Accepted Workspace directory was replaced')
             workspace = config.output_dir
         inputs = RunInputs.from_config(config)
         validate_selection(config)

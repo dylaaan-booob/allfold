@@ -126,13 +126,16 @@ def service_for_journals(matches):
     return None, 'ambiguous' if len(choices) > 1 else 'unassigned'
 
 
-def load_workspace(output_dir: Path) -> WorkspaceSnapshot:
+def load_workspace(output_dir: Path, *, expected_database_identity=None) -> WorkspaceSnapshot:
     """An absent Paper database is a read-only empty state; invalid databases raise."""
     try:
-        with PaperRepository.open(output_dir, read_only=True) as repository:
+        with PaperRepository.open(output_dir, read_only=True,
+                                  expected_database_identity=expected_database_identity) as repository:
             revision, records = repository.snapshot()
             return workspace_snapshot(records, workspace_id=repository.workspace_id, revision=revision)
     except PaperDatabaseMissing:
+        if expected_database_identity is not None:
+            raise
         return WorkspaceSnapshot(())
 
 

@@ -235,8 +235,13 @@ def test_run_failure_keeps_its_current_result_separate_from_saved_run(tmp_path, 
 
 def test_snapshot_failure_reports_actual_created_papers(tmp_path):
     from allfold.application.run_summary import build_run_result_summary
+    from allfold.persistence.paper_repository import PaperRepository
+
     path,_=config(tmp_path);path.write_text(path.read_text()+'enabled_providers: [pubmed]\n')
-    (tmp_path/'workspace'/'.allfold'/'last-integrated-run.json').mkdir(parents=True)
+    workspace = tmp_path / 'workspace'
+    workspace.mkdir()
+    PaperRepository.create(workspace).close()
+    (workspace / '.allfold' / 'last-integrated-run.json').mkdir(parents=True)
     result=run_integrated(path,client_factory=client_for((evidence(),)))
     assert result.facts.created_papers==1 and any(issue.stage=='snapshot_write' for issue in result.warnings)
     summary=build_run_result_summary(result)
