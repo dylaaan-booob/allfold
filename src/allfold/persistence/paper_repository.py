@@ -84,6 +84,10 @@ def _extra_identities(values):
     return tuple(sorted(identities))
 
 
+def _match_identities(direct_ids, additional_identities):
+    return tuple(sorted(set(_identities(direct_ids) + _extra_identities(additional_identities))))
+
+
 class PaperRepository:
     def __init__(self, database: PaperDatabase):
         self._database = database
@@ -298,13 +302,13 @@ class PaperRepository:
         return UUID(next(iter(owners))) if owners else None
 
     def match(self, direct_ids: ExternalIds, *, additional_identities: tuple[DirectIdentity, ...] = ()) -> PaperRecord | None:
-        identities = tuple(sorted(set(_identities(direct_ids) + _extra_identities(additional_identities))))
+        identities = _match_identities(direct_ids, additional_identities)
         with self._database.transaction() as connection:
             owner = self._match(connection, identities)
             return self._read(connection, owner) if owner else None
 
     def match_id(self, direct_ids: ExternalIds, *, additional_identities: tuple[DirectIdentity, ...] = ()) -> UUID | None:
-        identities = tuple(sorted(set(_identities(direct_ids) + _extra_identities(additional_identities))))
+        identities = _match_identities(direct_ids, additional_identities)
         with self._database.transaction() as connection:
             return self._match(connection, identities)
 
@@ -365,7 +369,7 @@ class PaperRepository:
         """Commit identity creation/matching and queued authority in one short transaction."""
         lifecycle_id = UUID(str(lifecycle_id))
         branches = self._collection_branches(branches)
-        identities = tuple(sorted(set(_identities(direct_ids) + _extra_identities(additional_identities))))
+        identities = _match_identities(direct_ids, additional_identities)
         metadata = self._new_metadata(PaperMetadata.model_validate(metadata))
         with self._database.transaction(write=True) as connection:
             if workspace_id != self.workspace_id:
@@ -531,6 +535,7 @@ class PaperRepository:
                 "SELECT paper_id FROM paper_collection WHERE lifecycle_id != ? AND status IN ('queued', 'running') ORDER BY paper_id",
                 (str(lifecycle_id),)))
             for paper_id in ids:
+                self._read(connection, paper_id)
                 connection.execute("UPDATE paper_collection SET status = 'failed', reason = 'interrupted' WHERE paper_id = ?",
                                    (str(paper_id),))
                 connection.execute("""UPDATE paper_collection_branch SET state = 'failed', reason = 'interrupted'
@@ -799,6 +804,7 @@ class PaperRepository:
             ids = tuple(UUID(row[0]) for row in connection.execute(
                 "SELECT paper_id FROM paper_download WHERE lifecycle_id != ? AND status IN ('queued','running')", (str(lifecycle_id),)))
             for paper_id in ids:
+                self._read(connection, paper_id)
                 connection.execute("UPDATE paper_download SET status='failed', reason='interrupted' WHERE paper_id=?", (str(paper_id),))
                 self._changed(connection, paper_id)
             return ids

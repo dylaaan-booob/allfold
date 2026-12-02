@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass
-from itertools import batched
+from itertools import batched, chain
 from sqlite3 import Connection, Row
 from uuid import UUID
 
@@ -38,6 +38,10 @@ class RunIdentityIndex:
     def owners(self, keys) -> set[UUID]:
         return {self.by_identifier[key].id for key in keys if key in self.by_identifier}
 
+    def has_doi_free_owner(self, keys) -> bool:
+        return any(not any(namespace == 'doi' for namespace, _ in self.identities_by_owner[owner])
+                   for owner in self.owners(keys))
+
     def target(self, keys, initial_papers: dict[UUID, RunQualification]) -> bool:
         owners = self.owners(keys)
         if not owners:
@@ -66,9 +70,17 @@ def _qualification(workspace_id: UUID, row: Row) -> RunQualification:
 
 
 def read_qualifications(connection: Connection, workspace_id: UUID) -> dict[UUID, RunQualification]:
-    rows = connection.execute(f"""SELECT {_FIELDS} FROM paper_core AS p
-        LEFT JOIN paper_metadata AS m ON m.paper_id = p.paper_id""")
-    return {item.id: item for item in (_qualification(workspace_id, row) for row in rows)}
+    # Anchor on the required revision row so even an empty library verifies it.
+    rows = connection.execute(f"""SELECT {_FIELDS} FROM library_state AS s
+        LEFT JOIN paper_core AS p ON 1
+        LEFT JOIN paper_metadata AS m ON m.paper_id = p.paper_id
+        WHERE s.singleton = 1 AND s.revision IS NOT NULL""")
+    first = rows.fetchone()
+    if first is None:
+        raise PaperDatabaseCorrupt('Library revision is missing')
+    if first['paper_id'] is None:
+        return {}
+    return {item.id: item for item in (_qualification(workspace_id, row) for row in chain((first,), rows))}
 
 
 def read_identity_index(connection: Connection, workspace_id: UUID, keys: set[_IdentityKey]) -> RunIdentityIndex:

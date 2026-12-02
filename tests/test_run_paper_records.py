@@ -2,6 +2,7 @@
 import sqlite3
 from contextlib import closing
 from datetime import datetime, timezone
+from uuid import uuid4
 
 import pytest
 
@@ -201,6 +202,50 @@ def test_run_surfaces_corrupt_metadata_when_it_needs_the_saved_paper(tmp_path):
         assert repository.revision == revision
         with pytest.raises(PaperDatabaseCorrupt, match='Invalid saved Paper'):
             repository.get(hit.id)
+
+
+@pytest.mark.parametrize('has_candidates', [False, True])
+def test_run_rejects_missing_library_state(tmp_path, has_candidates):
+    path = configured(tmp_path)
+    workspace = tmp_path / 'workspace'
+    workspace.mkdir()
+    PaperRepository.create(workspace).close()
+    with closing(sqlite3.connect(workspace / 'papers.sqlite')) as connection, connection:
+        connection.execute('DELETE FROM library_state')
+
+    rows = (evidence(),) if has_candidates else ()
+    with pytest.raises(PaperDatabaseCorrupt, match='Library revision is missing'):
+        run_integrated(path, client_factory=client_for(rows))
+    with closing(sqlite3.connect(workspace / 'papers.sqlite')) as connection:
+        assert connection.execute('SELECT count(*) FROM paper_core').fetchone() == (0,)
+
+
+@pytest.mark.parametrize('attempt_kind', ['collection', 'download'])
+def test_run_does_not_settle_stale_attempt_on_corrupt_paper(tmp_path, attempt_kind):
+    path = configured(tmp_path)
+    workspace = tmp_path / 'workspace'
+    workspace.mkdir()
+    direct_ids = evidence().external_ids
+    metadata = PaperMetadata(title='Saved article')
+    with PaperRepository.create(workspace) as repository:
+        if attempt_kind == 'collection':
+            paper = repository.admit_collection(repository.workspace_id, lifecycle_id=uuid4(),
+                branches=('fixture',), direct_ids=direct_ids, metadata=metadata).paper
+        else:
+            paper = seed_paper(repository, direct_ids=direct_ids, metadata=metadata)
+            repository.begin_download(paper.token, lifecycle_id=uuid4())
+        revision = repository.revision
+    with closing(sqlite3.connect(workspace / 'papers.sqlite')) as connection, connection:
+        connection.execute("UPDATE paper_metadata SET payload = '{}' WHERE paper_id = ?", (str(paper.id),))
+
+    with pytest.raises(PaperDatabaseCorrupt, match='Invalid saved Paper'):
+        run_integrated(path, client_factory=client_for(()))
+
+    with closing(sqlite3.connect(workspace / 'papers.sqlite')) as connection:
+        statuses = connection.execute(f'SELECT status FROM paper_{attempt_kind}').fetchall()
+        assert statuses == [('queued',)]
+    with PaperRepository.open(workspace) as repository:
+        assert repository.revision == revision
 
 
 def test_batched_identity_lookup_keeps_all_aliases_and_owners_across_chunks(tmp_path):

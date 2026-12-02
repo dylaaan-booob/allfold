@@ -26,11 +26,13 @@ Actual writes keep short rollback-safe transactions and reject replaced
 files/Workspaces.
 
 The Run startup read captures Paper qualification as of that read. It checks
-the Workspace and database identity and reads exclusion, metadata presence and
-write generations. When Run needs a matched Paper for planning or an operation,
-the full read still decodes and validates that Paper before the operation can
-write. Payload problems on unrelated Papers can surface later on a full Paper
-or Workspace read. Explicit database diagnostics still check SQLite schema,
+the Workspace and database identity and the required library revision row. It
+reads exclusion, metadata presence and write generations. When Run needs a
+matched Paper for planning or an operation, the full read still decodes and
+validates that Paper before the operation can write. Recovery also validates
+the affected Papers before settling interrupted Collection or Download attempts.
+Payload problems on unrelated Papers can surface later on a full Paper or
+Workspace read. Explicit database diagnostics still check SQLite schema,
 integrity and references independently of Paper payload decoding.
 
 Task network guards check captured in-process authorization, cancellation and

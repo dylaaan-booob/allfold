@@ -425,9 +425,8 @@ def run_integrated(config_path, *, loaded_config=None, workspace_snapshot=None, 
             discovery = replace(discovery,status='partial')
         # Work lookup may add direct Work identities to a discovered formal
         # DOI. Association-only anchors retain their related Work separately.
-        all_work=tuple(record for value in work.responses.values()
+        work_index = EvidenceIndex(record for value in work.responses.values()
             for record in (getattr(value, 'records', ()) if isinstance(value, Exception) else value))
-        work_index = EvidenceIndex(all_work)
         located_formal=[]
         for group in consolidate_evidence(discovery.records).clusters:
             keys={key for record in group.evidence for key in strong_identifiers(record.external_ids)}
@@ -471,7 +470,8 @@ def run_integrated(config_path, *, loaded_config=None, workspace_snapshot=None, 
         # out reverse lookup. For remaining eligible groups, capture the saved DOI
         # aliases at the same observation as the qualification read.
         reverse_candidates = {index for index, group in enumerate(groups)
-            if (all_work or any(namespace == 'doi' for namespace, _ in ordinary_roots[index]))
+            if (any(namespace == 'doi' for namespace, _ in ordinary_roots[index])
+                or work_index.matching(ordinary_roots[index]))
             and not any(record.publication_type != 'preprint'
                 and normalize_external_id('pmid', getattr(record.external_ids, 'pmid', None)) is not None
                 for record in group.evidence)}
@@ -609,9 +609,7 @@ def run_integrated(config_path, *, loaded_config=None, workspace_snapshot=None, 
                             excluded += 1
                             continue
                         if not owners and not any(namespace == 'pmid' for namespace, _ in keys):
-                            if any((saved := current.by_identifier.get(key)) and
-                                    not any(namespace == 'doi' for namespace, _ in current.identities_by_owner[saved.id])
-                                    for key in unverified):
+                            if current.has_doi_free_owner(unverified):
                                 raise IdentityConflict(f'Unconfirmed WoS PMID overlaps a saved Paper: {sorted(unverified)}')
                         canonical = canonicalize_records(formal)
                         issues.extend(MonitorIssue(MonitorIssueSeverity.ERROR,MonitorIssueComponent.CANONICALIZATION,
