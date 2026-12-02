@@ -35,7 +35,7 @@ test('native body actions preserve original POST/navigation and first-response f
   const profile=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'allfold-body-native-')));
   t.after(()=>fs.rmSync(profile,{recursive:true,force:true}));
   const {stdout,stderr}=await runFixture(t,require('electron'),[path.join(__dirname,'body-native.fixture.cjs'),profile,
-    'mime-octet,mime-missing,mime-wrong,mime-html,mime-xhtml,mime-fake,ambiguous-form,ambiguous-get,form-replaced,form-missing,get-replaced,microbiology-redirect,microbiology-redirect-path,microbiology-redirect-origin,microbiology-redirect-twice,microbiology-redirect-status,microbiology-redirect-self-302,microbiology-redirect-self-303,microbiology-redirect-self-307,url-doi-form,named-popup,named-popup-collision,attachment,inline,iframe,iframe-many,popup,cancel,interrupted,no-item,unrelated,completed-late-signals'],
+    'mime-octet,mime-missing,mime-wrong,mime-html,mime-xhtml,mime-fake,ambiguous-form,ambiguous-get,form-role-refresh,form-role-changed,form-type-changed,form-replaced,form-missing,get-replaced,microbiology-redirect,microbiology-redirect-path,microbiology-redirect-origin,microbiology-redirect-twice,microbiology-redirect-status,microbiology-redirect-self-302,microbiology-redirect-self-303,microbiology-redirect-self-307,url-doi-form,named-popup,named-popup-collision,attachment,inline,iframe,iframe-many,popup,cancel,interrupted,no-item,unrelated,completed-late-signals'],
     {timeout:60000,maxBuffer:1024*1024,env:{...process.env,ELECTRON_RUN_AS_NODE:''}});
   assert.match(stdout,/BODY NATIVE PASS/);assert.doesNotMatch(stderr,/Check failed/);
 });

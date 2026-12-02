@@ -245,7 +245,7 @@ const {BrowserRuntime}=require('../src/browser/browser-runtime.cjs');
     const relatedForm=await forHost('www.microbiologyresearch.org','<nav><div class="related">'+form+'</div></nav>');
     assert.deepEqual(relatedForm.pdf_clues.candidates,[],'related forms remain excluded');
     for(const [host,,body] of selectors) {
-      const excluded=body.replaceAll('/body','/Supplements.pdf').replaceAll('Download','Supplementary information PDF').replaceAll('>PDF<','>Supplementary PDF<');
+      const excluded=body.replace('<form ','<form aria-label="Supplementary Information" ').replaceAll('/body','/Supplements.pdf').replaceAll('Download','Supplementary information PDF').replaceAll('>PDF<','>Supplementary PDF<');
       assert.deepEqual((await forHost(host,excluded)).pdf_clues.candidates,[],host+' excludes supplements even with an explicit selector');
     }
     assert.deepEqual((await forHost('pubs.acs.org','<a class="article-pdfLink" href="/doi/pdf/10.5555/other">PDF</a>','<meta name="citation_doi" content="10.5555/target">')).pdf_clues.candidates,[]);
@@ -260,7 +260,50 @@ const {BrowserRuntime}=require('../src/browser/browser-runtime.cjs');
     }
     for(const host of ['www.cambridge.org','pubs.geoscienceworld.org'])assert.deepEqual((await forHost(host,'<a class="article-pdfLink" href="/chapter.pdf">PDF</a>','<meta name="citation_type" content="book chapter"><meta name="citation_pdf_url" content="https://cdn.example/chapter.pdf">','/chapter/one')).pdf_clues.candidates,[]);
     const history=await forHost('hindawi.com','','<meta name="citation_pdf_url" content="https://cdn.example/current.pdf">');assert.equal(history.pdf_clues.candidates[0].rule_id,'GENERIC','historical disabled conversions do not block independent Meta');
-    const negative=await forHost('www.nature.com','<div class="related"><a type="application/pdf" href="/related.pdf">PDF</a></div><section id="references"><a type="application/pdf" href="/ref.pdf">PDF</a></section><a type="application/pdf" href="/supplement.pdf">PDF</a><a type="application/pdf" href="/other.pdf">Other article</a>');assert.deepEqual(negative.pdf_clues.candidates,[]);
+    const negative=await forHost('www.nature.com','<div class="related"><a type="application/pdf" href="/related.pdf">PDF</a></div><section id="references"><a type="application/pdf" href="/ref.pdf">PDF</a></section><a type="application/pdf" href="/supplement.pdf">Supplementary PDF</a><a type="application/pdf" href="/other.pdf">Other article</a>');assert.deepEqual(negative.pdf_clues.candidates,[]);
+    const signedCandidate='https://cdn.example/file.pdf?signature=supplement';
+    const localRoles=await forHost('pubs.acs.org','<a href="/opaque" aria-label="Supporting information">PDF</a>'
+      +'<a class="article-pdfLink" href="/opaque#body">Download PDF</a><a class="article-pdfLink" href="'+signedCandidate+'">PDF</a>'
+      +'<nav><a href="'+signedCandidate+'">Supplementary material</a></nav>',
+      '<meta name="citation_pdf_url" content="/opaque"><meta name="fulltext_pdf_url" content="/opaque#1">');
+    assert.deepEqual(localRoles.pdf_clues.candidates.map(item=>item.url),[signedCandidate]);
+    assert.deepEqual(localRoles.pdf_clues.excluded_urls,['http://pubs.acs.org:'+port+'/opaque']);
+    const visibleRoles=await forHost('pubs.acs.org',
+      '<a href="HTTPS://CDN.example.org:443/main"><span hidden>Supporting Information</span></a>'
+      +'<a class="article-pdfLink" href="HTTPS://CDN.example.org:443/supp#role">Supporting\n   Information<span aria-hidden="true"> open in new tab</span></a>'
+      +'<a class="article-pdfLink" href="/body">Article PDF<span style="display:none">Supplement</span></a>',
+      '<meta name="citation_pdf_url" content="https://cdn.example.org/main"><meta name="citation_pdf_url" content="https://cdn.example.org/supp">');
+    assert.deepEqual(visibleRoles.pdf_clues.candidates.map(item=>item.url),['https://cdn.example.org/main','http://pubs.acs.org:'+port+'/body']);
+    assert.deepEqual(visibleRoles.pdf_clues.excluded_urls,['https://cdn.example.org/supp']);
+    for(const type of ['Supplementary material for journal article','Appendix','Whole issue']) {
+      const issue=await forHost('pubs.acs.org','<a class="article-pdfLink" href="/body">Article PDF</a>',
+        '<meta name="citation_type" content="Journal Article"><meta property="dc.type" content="'+type+'">'
+        +'<meta name="citation_pdf_url" content="/body">');
+      assert.deepEqual(issue.pdf_clues.candidates,[],type);
+      assert.deepEqual(issue.pdf_clues.excluded_urls,['http://pubs.acs.org:'+port+'/article'],type);
+    }
+    page=article('<meta name="citation_doi" content="10.5555/accepted"><meta name="citation_pdf_url" content="https://epubs.siam.org/doi/pdf/10.5555%2Fforeign">',
+      '<a class="article-pdfLink" data-doi="10.5555/accepted" href="https://epubs.siam.org/doi/pdf/10.5555%2Faccepted">Article PDF</a>');
+    const aliased=await invoke('extract_paper_pdf_clues',{identity:{confirmed_article_url:'http://pubs.acs.org:'+port+'/article',
+      doi_aliases:['10.5555/primary','10.5555/accepted']}});
+    assert.deepEqual(aliased.pdf_clues.candidates.map(item=>item.url),['https://epubs.siam.org/doi/pdf/10.5555%2Faccepted']);
+    const octetDoi='10.5555%2FAbC%FF%2B%C3%89%2F100%25';
+    const queryRoutes=[
+      ['https://projecteuclid.org/journalArticle/Download?urlId=','urlId'],
+      ['https://www.spiedigitallibrary.org/Proceedings/Download?urlId=','urlId'],
+      ['https://journals.plos.org/plosone/article/file?type=printable&id=','id'],
+    ];
+    const qualified=[],observed=[];
+    for(const [prefix,key] of queryRoutes) {
+      const signed=prefix+octetDoi+'&Signature=A%2Fb+Z',foreign=signed.replace('%FF','%FE');
+      const ambiguous=foreign+'&'+key+'=opaque';
+      observed.push(foreign,signed.replace('%FF','%EF%BF%BD'),signed.replace('%FF','%25FF'),signed,ambiguous);
+      qualified.push(signed,ambiguous);
+    }
+    page=article(observed.map(url=>'<meta name="citation_pdf_url" content="'+url.replaceAll('&','&amp;')+'">').join(''));
+    const octetClues=await invoke('extract_paper_pdf_clues',{identity:{confirmed_article_url:'http://pubs.acs.org:'+port+'/article',
+      doi_aliases:['10.5555/abc%ff+é/100%']}});
+    assert.deepEqual(octetClues.pdf_clues.candidates.map(item=>item.url),qualified);
     const acs=await forHost('pubs.acs.org','<a href="/Citation/Download?resourceId=12345&amp;resourceType=3">Cite</a>');assert.deepEqual(acs.pdf_clues.identifiers.map(item=>[item.kind,item.value]),[['resource_id','12345'],['resource_type','3']]);
     for(const host of ['pubs.acs.org','academic.oup.com']) {
       const citation='<div class="related"><a href="/Citation/Download?resourceId=99991&amp;resourceType=3">Related cite</a></div><section id="references"><a href="/Citation/Download?resourceId=99992&amp;resourceType=3">Reference cite</a></section><a href="/Citation/Download?resourceId=99993&amp;resourceType=2">Book cite</a><a href="/Citation/Download?resourceId=12345&amp;resourceType=3">Article cite</a>';

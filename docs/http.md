@@ -284,9 +284,13 @@ are rejected before reading Paper data. The read uses accepted configuration,
 the current physical database identity and one SQLite snapshot for the batch.
 The batch is read-only against the accepted Workspace and configuration.
 
-The same Paper projection appears in full, batch and command responses. Its
-`journal_key` uses the existing unique saved ISSN match. Its `revision` orders
-persistent changes for one Paper. `admission` exposes Workspace admission and
+The full read indexes the accepted Journals by ISSN/eISSN for that request.
+A Paper gets a `journal_key` when exactly one Journal matches. A pending document
+Retry can use a Service when all matching Journals share that Service.
+
+The same Paper projection appears in full, batch and command responses. The
+successful full read serializes these public JSON values directly. Each Paper’s
+`revision` orders its persistent changes. `admission` exposes Workspace admission and
 native connection for the relevant controls. The store accepts a newer projection
 for that ID when neither its Paper `revision` nor `observation` regresses.
 If their order conflicts, it queues a fresh read for that ID. Workspace `revision`

@@ -13,7 +13,7 @@ from allfold.progress import ProgressEvent, ActivityUpdate, ActivityKind
 from allfold.keywords import And, Or, Prefix, Phrase, Proximity
 from allfold.models import ProviderWorkEvidence
 from allfold.providers.provider_http import (
-    Cancelled, DiscoveryError, ProviderFailure, ProviderHTTPError, ProviderReadClient, object_json,
+    Cancelled, DiscoveryError, ProviderBudgetExceeded, ProviderFailure, ProviderHTTPError, ProviderReadClient, object_json,
 )
 
 DISCOVERY_PROVIDERS = ('pubmed', 'openalex')
@@ -85,6 +85,49 @@ def _prefix(ast):
     return _prefix(ast.left) or _prefix(ast.right) if isinstance(ast, (And, Or)) else isinstance(ast, Prefix)
 
 
+def _short_authorships(raw):
+    return (raw.get('is_authors_truncated') is True
+            or _positive(raw.get('authors_count') or 0, 'OpenAlex authors_count') > len(raw.get('authorships') or ()))
+
+
+def _check_openalex_details(listing, details):
+    authors = details.get('authorships')
+    locations = details.get('locations')
+    location_count = details.get('locations_count')
+    if ((authors is not None and not isinstance(authors, list))
+            or (locations is not None and not isinstance(locations, list))
+            or (location_count is not None and (type(location_count) is not int or location_count < 0))):
+        raise DiscoveryError('Incomplete: OpenAlex singleton has invalid authorships or locations')
+    if _short_authorships(details) or (location_count or 0) > len(locations or ()):
+        raise DiscoveryError('Incomplete: OpenAlex singleton still has shortened authorships or locations')
+    if not _short_authorships(listing):
+        return
+    listed = len(listing.get('authorships') or ())
+    if not authors or len(authors) < listed:
+        raise DiscoveryError('Incomplete: OpenAlex singleton has missing authors')
+    expected = listing.get('authors_count')
+    if expected is not None and len(authors) != _positive(expected, 'OpenAlex authors_count'):
+        raise DiscoveryError('Incomplete: OpenAlex singleton byline disagrees with list author count')
+    returned_count = details.get('authors_count')
+    if returned_count is not None and (type(returned_count) is not int or returned_count != len(authors)):
+        raise DiscoveryError('Incomplete: OpenAlex singleton author count disagrees with byline')
+    if (len(authors) == listed and details.get('is_authors_truncated') is not False
+            and returned_count != listed):
+        raise DiscoveryError('Incomplete: OpenAlex singleton repeated the truncated byline')
+    for row in authors:
+        author = row.get('author') if isinstance(row, dict) else None
+        name = author.get('display_name') if isinstance(author, dict) else None
+        if not isinstance(name, str) or not name.strip():
+            raise DiscoveryError('Incomplete: OpenAlex singleton has missing author names')
+
+
+def _openalex_full_keys(record):
+    yield 'openalex', normalize_external_id('openalex', record.external_ids.openalex), 'full'
+    for doi in (record.external_ids.doi, *record.related_dois):
+        if doi:
+            yield 'doi', doi, 'full'
+
+
 def _positive(value, name):
     try:
         number = int(value)
@@ -121,7 +164,7 @@ class DiscoveryClient:
         self.cache = {}
         self._cache_lock = RLock()
         self._lookup_lock = RLock()
-        self._openalex_full_raw = {}
+        self._openalex_details = {}
         self._openalex_full_pending = {}
 
     @property
@@ -163,7 +206,7 @@ class DiscoveryClient:
         with self._cache_lock:
             self._settling = True
             failures = {id(self._completion_responses[key]) for key in self._settlement_operations}
-            for cache in (self.cache, self._openalex_full_raw):
+            for cache in (self.cache, self._openalex_details):
                 for key in [key for key, value in cache.items() if id(value) in failures]:
                     del cache[key]
 
@@ -263,11 +306,22 @@ class DiscoveryClient:
             return tuple(DiscoveryResult(self.provider, scope, 'failed', limitations=(
                 'Provider does not support journal Discovery; rebuild configuration from config.template.yaml',)) for scope in scopes)
         records, problems = {scope: [] for scope in scopes}, []
+        scoped_problems = {scope: [] for scope in scopes}
+
+        def limit_journals(issns, message):
+            batch_issns = set(issns)
+            for scope in scopes:
+                if batch_issns.intersection(scope.issns):
+                    scoped_problems[scope].append(message)
+
         try:
             compile_query(ast, self.provider)
             if any(scope.kind != 'journal' or not scope.issns for scope in scopes):
                 raise DiscoveryError('Journal discovery requires valid ISSN/eISSN scopes')
-            batches = self._pubmed_discovery_pages(scopes, ast, from_date, to_date) if self.provider == 'pubmed' else self._openalex_discovery_pages(scopes, ast, from_date, to_date, problems)
+            if self.provider == 'pubmed':
+                batches = self._pubmed_discovery_pages(scopes, ast, from_date, to_date, limit_journals)
+            else:
+                batches = self._openalex_discovery_pages(scopes, ast, from_date, to_date, problems, limit_journals)
             seen = set()
             for page in batches:
                 verified = []
@@ -292,10 +346,15 @@ class DiscoveryClient:
         except (DiscoveryError, ValueError, KeyError, TypeError, AttributeError) as error:
             problems.append(str(error))
         cancelled = self.cancel.is_set()
-        return tuple(DiscoveryResult(self.provider, scope,
-            'cancelled' if cancelled else 'partial' if problems and records[scope] else 'failed' if problems else 'complete' if records[scope] else 'empty',
-            tuple(records[scope]), tuple(dict.fromkeys(problems)), len(records[scope]),
-            None if problems else len(records[scope])) for scope in scopes)
+        results = []
+        for scope in scopes:
+            rows = records[scope]
+            limitations = tuple(dict.fromkeys((*scoped_problems[scope], *problems)))
+            status = ('cancelled' if cancelled else 'partial' if limitations and rows else
+                      'failed' if limitations else 'complete' if rows else 'empty')
+            results.append(DiscoveryResult(self.provider, scope, status, tuple(rows), limitations,
+                                           len(rows), None if limitations else len(rows)))
+        return tuple(results)
 
     def _groups(self, values, params, *, limit=100):
         group = []
@@ -319,74 +378,88 @@ class DiscoveryClient:
             self._exact_batch_plans.setdefault(key, groups)
         return groups
 
-    def _pubmed_discovery_pages(self, scopes, ast, start, end):
-        from allfold.providers.pubmed import fetch_records, has_entrez_error
+    def _pubmed_discovery_pages(self, scopes, ast, start, end, limit_journals):
+        from allfold.providers.pubmed import fetch_records, has_entrez_error, has_keyword_warning
         expression = compile_query(ast, 'pubmed')
         def params(issns):
             return {'db':'pubmed', 'retmode':'json', 'usehistory':'y', 'retmax':9999,
                 'term': '(' + ' OR '.join(value + '[ISSN]' for value in issns) + ') AND ' + expression}
-        for issns in self._groups((issn for scope in scopes for issn in scope.issns), params):
-            pending = [(date.fromisoformat(str(start)), date.fromisoformat(str(end)))]
-            while pending:
-                self.check_cancel()
-                lower, upper = pending.pop(0)
-                query = params(issns)
-                query['term'] += f' AND ("{lower}"[Date - Publication] : "{upper}"[Date - Publication])'
-                data = self.request('/esearch.fcgi', query).get('esearchresult')
-                if not isinstance(data, dict) or has_entrez_error(data, queried_issns=issns):
-                    raise DiscoveryError('PubMed: Entrez ESearch application error or invalid result')
-                total = _positive(data.get('count'), 'ESearch count')
-                if total > 9999:
-                    if lower == upper:
-                        raise DiscoveryError('Incomplete: PubMed daily query exceeds the 9999 PMID ESearch window; narrow journal or keyword scope')
-                    middle = lower + (upper - lower) // 2
-                    pending[0:0] = [(lower, middle), (middle + timedelta(days=1), upper)]
-                    continue
-                identifiers = data.get('idlist')
-                if not isinstance(identifiers, list) or len(identifiers) != total or len(set(identifiers)) != total or any(not normalize_external_id('pmid', value) for value in identifiers):
-                    raise DiscoveryError('Incomplete: PubMed ESearch PMID set is shortened or invalid')
-                if not total:
-                    continue
-                history, key = data.get('webenv'), data.get('querykey')
-                if not history or not key:
-                    raise DiscoveryError('Incomplete: PubMed ESearch History Server identity is missing')
-                found = set()
-                for offset in range(0, total, self.page_size):
-                    text = self.request('/efetch.fcgi', {'db':'pubmed', 'retmode':'xml', 'WebEnv':history,
-                        'query_key':key, 'retstart':offset, 'retmax':min(self.page_size, total-offset)}, response_format='xml')
-                    page = fetch_records(text)
-                    ids = [record.external_ids.model_dump()['pmid'] for record in page]
-                    if any(value not in identifiers or value in found for value in ids) or len(set(ids)) != len(ids):
-                        raise IdentityMismatch('PubMed: unexpected or duplicate PMID in History EFetch')
-                    for record in page:
-                        self._remember_pubmed(record, 'fetch')
-                    found.update(ids)
-                    yield page
-                    if len(page) != min(self.page_size, total-offset):
-                        raise DiscoveryError('Incomplete: PubMed EFetch returned a shortened batch')
-                if found != set(identifiers):
-                    raise DiscoveryError('Incomplete: PubMed EFetch did not cover the full PMID set')
 
-    def _openalex_discovery_pages(self, scopes, ast, start, end, problems):
+        def window(issns, lower, upper):
+            self.check_cancel()
+            query = params(issns)
+            query['term'] += f' AND ("{lower}"[Date - Publication] : "{upper}"[Date - Publication])'
+            data = self.request('/esearch.fcgi', query).get('esearchresult')
+            if not isinstance(data, dict) or has_entrez_error(data, queried_issns=issns):
+                raise DiscoveryError('PubMed: Entrez ESearch application error or invalid result')
+            if has_keyword_warning(data, expression):
+                limit_journals(issns, 'Incomplete: PubMed phrase index did not cover a requested keyword')
+            total = _positive(data.get('count'), 'ESearch count')
+            if total > 9999:
+                if lower == upper:
+                    raise DiscoveryError('Incomplete: PubMed daily query exceeds the 9999 PMID ESearch window; narrow journal or keyword scope')
+                middle = lower + (upper - lower) // 2
+                found = yield from window(issns, lower, middle)
+                later = yield from window(issns, middle + timedelta(days=1), upper)
+                found.update(later)
+                # DP can match both online and print dates on the same PMID.
+                sample = data.get('idlist')
+                if (len(found) != total or not isinstance(sample, list)
+                        or any(pmid not in found for pmid in sample)):
+                    limit_journals(issns, 'Incomplete: PubMed date windows disagree with parent PMID set')
+                return found
+            identifiers = data.get('idlist')
+            if not isinstance(identifiers, list) or len(identifiers) != total or len(set(identifiers)) != total or any(not normalize_external_id('pmid', value) for value in identifiers):
+                raise DiscoveryError('Incomplete: PubMed ESearch PMID set is shortened or invalid')
+            if not total:
+                return set()
+            history, key = data.get('webenv'), data.get('querykey')
+            if not history or not key:
+                raise DiscoveryError('Incomplete: PubMed ESearch History Server identity is missing')
+            expected = set(identifiers)
+            found = set()
+            for offset in range(0, total, self.page_size):
+                text = self.request('/efetch.fcgi', {'db':'pubmed', 'retmode':'xml', 'WebEnv':history,
+                    'query_key':key, 'retstart':offset, 'retmax':min(self.page_size, total-offset)}, response_format='xml')
+                page = fetch_records(text)
+                ids = [record.external_ids.model_dump()['pmid'] for record in page]
+                if any(value not in expected or value in found for value in ids) or len(set(ids)) != len(ids):
+                    raise IdentityMismatch('PubMed: unexpected or duplicate PMID in History EFetch')
+                for record in page:
+                    self._remember_pubmed(record, 'fetch')
+                found.update(ids)
+                yield page
+                if len(page) != min(self.page_size, total-offset):
+                    raise DiscoveryError('Incomplete: PubMed EFetch returned a shortened batch')
+            if found != expected:
+                raise DiscoveryError('Incomplete: PubMed EFetch did not cover the full PMID set')
+            return found
+
+        for issns in self._groups((issn for scope in scopes for issn in scope.issns), params):
+            yield from window(issns, date.fromisoformat(str(start)), date.fromisoformat(str(end)))
+
+    def _openalex_discovery_pages(self, scopes, ast, start, end, problems, limit_journals):
         def params(issns):
             return {'filter':f'primary_location.source.issn:{"|".join(issns)},from_publication_date:{start},to_publication_date:{end}',
                 'search.title_abstract_keywords' + ('.exact' if _prefix(ast) else ''):compile_query(ast, 'openalex'),
                 'per_page':min(self.page_size, 100), **({'cursor':'*'} if self.api_key else {'page':1})}
         for issns in self._groups((issn for scope in scopes for issn in scope.issns), params):
-            for rows in self._openalex_pages(params(issns)):
+            for rows in self._openalex_pages(params(issns), on_timeout=lambda message: limit_journals(issns, message)):
                 page = []
                 for raw in rows:
                     self.check_cancel()
                     try:
-                        raw = self._complete_openalex(raw)
-                        record = self.normalize(raw, SourceScope('journal',''))
+                        record, limitation = self._openalex_record(raw)
                     except Cancelled:
                         raise
                     except (DiscoveryError, ValueError, KeyError, TypeError, AttributeError) as error:
                         problems.append(f'OpenAlex Work record: {error}')
                         continue
                     if record is not None:
-                        self._remember_openalex(record)
+                        if limitation:
+                            limit_journals(record.journal_issns, limitation)
+                        else:
+                            self._remember_openalex(record)
                         page.append(record)
                 yield tuple(page)
 
@@ -624,7 +697,7 @@ class DiscoveryClient:
         status = 'cancelled' if self.cancel.is_set() else 'partial' if problems and unique else 'failed' if problems else 'complete' if unique else 'empty'
         return DiscoveryResult(self.provider, SourceScope('journal',''), status, tuple(unique.values()),tuple(dict.fromkeys(problems)),len(requested))
 
-    def _openalex_pages(self, params):
+    def _openalex_pages(self, params, *, on_timeout=None):
         params = dict(params)
         seen, seen_ids, count, advertised = set(), set(), 0, None
         while True:
@@ -632,11 +705,11 @@ class DiscoveryClient:
             rows = data.get('results')
             if not isinstance(rows,list):
                 raise DiscoveryError('OpenAlex response is missing results')
-            total = _positive(data.get('meta',{}).get('count'),'count')
+            meta = data.get('meta', {})
+            total = _positive(meta.get('count'), 'count')
             if advertised is not None and total != advertised:
                 raise DiscoveryError('Incomplete: OpenAlex advertised total changed across pages')
             advertised = total
-            yield rows
             for raw in rows:
                 count += 1
                 native = normalize_external_id('openalex',raw.get('id')) if isinstance(raw, dict) else None
@@ -649,7 +722,14 @@ class DiscoveryClient:
                 seen_ids.add(native)
             if count > total:
                 raise DiscoveryError('Incomplete: OpenAlex returned more records than advertised')
-            cursor = data.get('meta',{}).get('next_cursor')
+            yield rows
+            if meta.get('timed_out') is True:
+                message = 'Incomplete: OpenAlex search timed out'
+                if on_timeout is None:
+                    raise DiscoveryError(message)
+                on_timeout(message)
+                return
+            cursor = meta.get('next_cursor')
             if count == total:
                 return
             if not self.api_key:
@@ -661,60 +741,76 @@ class DiscoveryClient:
             seen.add(cursor)
             params['cursor'] = cursor
 
-    def _complete_openalex(self, raw):
+    def _openalex_record(self, raw):
+        source = SourceScope('journal', '')
+        try:
+            return self._complete_openalex(raw, source), None
+        except (Cancelled, ProviderBudgetExceeded):
+            raise
+        except (ValueError, KeyError, TypeError, AttributeError) as error:
+            if not _short_authorships(raw) or not normalize_external_id('openalex', raw.get('id')):
+                raise
+            # The list Work still owns its title, IDs and other observed fields.
+            record = self.normalize(dict(raw, authorships=[]), source)
+            if record is not None:
+                # New truncation evidence also supersedes a previous list's
+                # unflagged byline and any DOI aliases served from that Work.
+                with self._cache_lock:
+                    previous = self.cached_lookup('openalex', record.external_ids.openalex)
+                    for row in (record, *(previous if isinstance(previous, tuple) else ())):
+                        for key in _openalex_full_keys(row):
+                            self.cache.pop(key, None)
+            return record, f'Incomplete: OpenAlex authors could not be verified: {error}'
+
+    def _complete_openalex(self, raw, source):
         native = normalize_external_id('openalex',raw.get('id'))
         if not native:
             raise IdentityMismatch('OpenAlex returned invalid Work identity')
-        shortened = raw.get('authors_count',0) > len(raw.get('authorships') or []) or raw.get('locations_count',0) > len(raw.get('locations') or [])
+        shortened = _short_authorships(raw) or (raw.get('locations_count') or 0) > len(raw.get('locations') or [])
+        pending = None
         with self._cache_lock:
-            cached = self._openalex_full_raw.get(native)
-            if isinstance(cached, dict):
-                return cached
-            if not shortened:
-                self._openalex_full_raw[native] = raw
-                return raw
-            if isinstance(cached, Exception):
-                raise cached
-            pending = self._openalex_full_pending.get(native)
-            owner = pending is None
-            if owner:
-                pending = self._openalex_full_pending[native] = Event()
-        if not owner:
+            cached = self._openalex_details.get(native)
+            if cached is None and shortened:
+                pending = self._openalex_full_pending.get(native)
+                if pending is None:
+                    self._openalex_full_pending[native] = Event()
+        if pending is not None:
             while not pending.wait(0.1):
                 self.check_cancel()
             self.check_cancel()
             with self._cache_lock:
-                cached = self._openalex_full_raw[native]
-            if isinstance(cached, Exception):
-                raise cached
-            return cached
+                cached = self._openalex_details[native]
+        if isinstance(cached, tuple):
+            details, record = cached
+            _check_openalex_details(raw, details)
+            return record
+        if not shortened:
+            return self.normalize(raw, source)
+        if isinstance(cached, Exception):
+            raise cached
         try:
             details = self.request('/works/' + native,{})
             if normalize_external_id('openalex',details.get('id')) != native:
                 raise IdentityMismatch('OpenAlex singleton returned another Work identity')
-            if details.get('authors_count',0) > len(details.get('authorships') or []) or details.get('locations_count',0) > len(details.get('locations') or []):
-                raise DiscoveryError('Incomplete: OpenAlex singleton still has shortened authorships or locations')
+            _check_openalex_details(raw, details)
+            record = self.normalize(details, source)
             with self._cache_lock:
-                self._openalex_full_raw[native] = details
-            return details
+                self._openalex_details[native] = details, record
+            return record
         except (DiscoveryError, ValueError, KeyError, TypeError, AttributeError) as error:
             with self._cache_lock:
-                self._openalex_full_raw.setdefault(native,error)
+                self._openalex_details.setdefault(native,error)
             raise
         finally:
             with self._cache_lock:
-                self._openalex_full_pending.pop(native,None)
-                pending.set()
+                self._openalex_full_pending.pop(native).set()
 
     def _remember_openalex(self, record):
         with self._cache_lock:
-            identities = [('openalex',normalize_external_id('openalex',record.external_ids.openalex))]
-            identities.extend(('doi',doi) for doi in (record.external_ids.doi,*record.related_dois) if doi)
-            for namespace,value in identities:
-                if value:
-                    key = (namespace,value,'full')
-                    previous = self.cache.get(key)
-                    self.cache[key] = tuple({item.provenance.record_id:item for item in (*(previous if isinstance(previous,tuple) else ()),record)}.values())
+            for key in _openalex_full_keys(record):
+                previous = self.cache.get(key)
+                rows = previous if isinstance(previous, tuple) else ()
+                self.cache[key] = tuple({item.provenance.record_id: item for item in (*rows, record)}.values())
 
     def _openalex_lookup_many(self, namespace, identifiers):
         if namespace not in {'doi','openalex'}:
@@ -738,8 +834,7 @@ class DiscoveryClient:
                 try:
                     for page in self._openalex_pages(params(group)):
                         for raw in page:
-                            raw = self._complete_openalex(raw)
-                            record = self.normalize(raw,SourceScope('journal',''))
+                            record, limitation = self._openalex_record(raw)
                             if record is None:
                                 continue
                             returned = ({record.external_ids.doi,*record.related_dois} if namespace == 'doi' else
@@ -748,7 +843,13 @@ class DiscoveryClient:
                             if not matches:
                                 problems.append('OpenAlex exact batch returned an unrequested Work')
                                 continue
-                            self._remember_openalex(record)
+                            if limitation:
+                                problems.append(limitation)
+                                records[record.provenance.record_id] = record
+                                bindings.extend((namespace, value, normalize_external_id('openalex', record.external_ids.openalex))
+                                                for value in matches)
+                            else:
+                                self._remember_openalex(record)
                             found.update(matches)
                     with self._cache_lock:
                         for value in set(group)-found:
@@ -756,7 +857,7 @@ class DiscoveryClient:
                 except (DiscoveryError, ValueError, KeyError, TypeError, AttributeError) as error:
                     problems.append(str(error))
                     with self._cache_lock:
-                        for value in group:
+                        for value in set(group) - found:
                             self.cache.setdefault((namespace,value,'full'),error)
                     if isinstance(error,Cancelled):
                         break

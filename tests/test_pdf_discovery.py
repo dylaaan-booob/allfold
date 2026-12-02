@@ -1742,3 +1742,155 @@ def test_auxiliary_captcha_does_not_block_readable_http_content(extra):
 def test_contextual_login_or_cloudflare_page_remains_access_limited(body):
     from allfold.pdf_responses import access_limited
     assert access_limited(CurrentResponse('https://publisher.example.org/article', 'text/html', body.encode()))
+
+
+@pytest.mark.parametrize('stage', ['P1', 'P2', 'P3', 'P4', 'P5'])
+def test_body_resource_dispatch_checks_only_publisher_self_doi_and_explicit_role(stage):
+    from allfold.pdf_rules import PdfCandidate
+    paper = target('repository.example.org', direct_identities=(('doi', '10.5555/accepted'),))
+    urls = [
+        'https://journals.plos.org/plosone/article/file?id=10.5555/body.s001&type=supplementary',
+        'https://epubs.siam.org/doi/epdf/10.5555%2Fforeign',
+        'https://journals.plos.org/plosone/article/file?id=10.5555/foreign&type=printable',
+        'https://epubs.siam.org/doi/pdf/10.5555%2Faccepted',
+        'https://repository.example.org/doi/pdf/10.5555/foreign',
+        'https://cdn.example.org/attachments/supporting-information.pdf?signature=10.5555%2Fother',
+        'https://journals.plos.org/plosone/article/file?id=10.1234/AbC&type=printable',
+    ]
+    entries = tuple(PdfCandidate(paper, stage, 'GENERIC', 'generic', url) for url in urls)
+    seen = []
+    PdfDiscovery(paper, candidates=entries).run(lambda c: seen.append(c.url) or CandidateResult.failed())
+    assert seen == urls[3:]
+
+
+def test_current_article_role_qualifies_meta_site_links_and_successive_html():
+    from allfold.pdf_rules import PdfCandidate
+    from allfold.pdf_responses import parse_current_response
+    paper = target('pubs.acs.org', direct_identities=(('doi', '10.5555/accepted'),))
+    entry = PdfCandidate(paper, 'P2', 'GENERIC', 'generic', 'https://pubs.acs.org/start', article_verified=True)
+    url = 'https://cdn.example.org/item?sig=abc'
+    body = f"""
+        <head><meta name="citation_doi" content="10.5555/accepted">
+        <meta name="fulltext_pdf_url" content="{url}#page=2"></head><article data-doi="10.5555/accepted">
+        <a href="HTTPS://CDN.example.org:443/item?sig=abc#role" aria-label="Supporting information">PDF</a>
+        <a class="article-pdfLink" href="{url}">Article PDF</a>
+        <nav><a href="{url}2">Supplementary PDF</a></nav>
+        <a class="article-pdfLink" href="{url}2">Article PDF</a>
+        <a class="article-pdfLink" href="/next">Read</a></article>"""
+    links = parse_current_response(entry, CurrentResponse(entry.url, 'text/html', body.encode()))
+    assert [item.url for item in links] == [url+'2', 'https://pubs.acs.org/next']
+    later = f'<head><meta name="citation_pdf_url" content="{url}"></head><article><a href="/body">Article PDF</a></article>'
+    follow = parse_current_response(links[1], CurrentResponse(links[1].url, 'text/html', later.encode()))
+    assert [item.url for item in follow] == ['https://pubs.acs.org/body']
+
+
+@pytest.mark.parametrize('template', [
+    'https://api.elsevier.com/content/article/doi/{}',
+    'https://api.wiley.com/onlinelibrary/tdm/v1/articles/{}',
+    'https://harvest.aps.org/v2/journals/articles/{}',
+    'https://projecteuclid.org/journalArticle/Download?urlId={}',
+    'https://www.spiedigitallibrary.org/Proceedings/Download?urlId={}',
+    'https://journals.aps.org/prx/pdf/{}',
+    'https://iopscience.iop.org/article/{}/pdf',
+    'https://www.frontiersin.org/articles/{}/pdf',
+    'https://link.springer.com/content/pdf/{}_reference.pdf',
+])
+def test_dispatch_uses_the_publisher_route_doi_only(template):
+    from allfold.pdf_rules import PdfCandidate
+    paper = target('repository.example.org', direct_identities=(('doi', '10.5555/revision'),))
+    urls = [template.format('10.5555%2Fother'), template.format('10.5555%2Frevision'),
+            'https://api.elsevier.com/content/article/pii/10.5555%2Fother',
+            'https://projecteuclid.org/journalArticle/Download?urlId=10.5555%2Fone&urlId=10.5555%2Ftwo',
+            template.format('opaque')]
+    seen = []
+    PdfDiscovery(paper, candidates=tuple(PdfCandidate(paper, 'P2', 'GENERIC', 'generic', u) for u in urls)).run(
+        lambda c: seen.append(c.url) or CandidateResult.failed())
+    assert seen == urls[1:]
+
+
+def test_an_explicit_article_role_applies_to_later_sources_even_without_a_matching_body_link():
+    from allfold.pdf_rules import PdfCandidate
+    paper = target('repository.example.org')
+    file = 'https://REPOSITORY.example.org:443/opaque?sig=original'
+    urls = ['https://pubs.acs.org/article', 'https://repository.example.org/opaque?sig=original', file + '2']
+    entries = tuple(PdfCandidate(paper, 'P2', 'GENERIC', 'generic', u) for u in urls)
+    seen = []
+    def download(c):
+        seen.append(c.url)
+        if c.url == urls[0]:
+            body = f'<head><meta name="citation_doi" content="{paper.doi}"></head><article><a href="{file}#p2">Supplementary file 1 (PDF)</a></article>'
+            return CandidateResult.current(CurrentResponse(c.url, 'text/html', body.encode()))
+        return CandidateResult.pdf(transfer_complete=True)
+    result = PdfDiscovery(paper, candidates=entries).run(download)
+    assert (seen, result.status) == ([urls[0], urls[2]], 'transferred')
+
+
+@pytest.mark.parametrize('key,value,eligible', [
+    ('dc.identifier', 'doi:10.1234/other', False),
+    ('dcterms.identifier', '10.1234/other', False),
+    ('bepress_citation_doi', 'https://doi.org/10.1234/other', False),
+    ('dc.identifier', 'doi:10.5555/accepted', True),
+    ('dc.identifier', 'PMID:123456', True),
+    ('dc.type', 'Supplementary material for journal article', False),
+    ('citation_type', 'Whole issue', False),
+    ('dc.type', 'Appendix', False),
+    ('citation_type', 'Journal Article', True),
+])
+def test_verified_html_uses_main_record_identity_and_type_before_continuation(key, value, eligible):
+    from allfold.pdf_rules import PdfCandidate
+    from allfold.pdf_responses import parse_current_response
+    paper = target('pubs.acs.org', direct_identities=(('doi', '10.5555/accepted'),))
+    entry = PdfCandidate(paper, 'P3', 'GENERIC', 'generic', 'https://pubs.acs.org/article', article_verified=True)
+    body = f"""<head><meta name="citation_doi" content="{paper.doi}">
+        <meta name="citation_type" content="journal article"><meta property="{key}" content="{value}">
+        <meta name="citation_pdf_url" content="/body"></head>
+        <article><meta property="dc.identifier" content="doi:10.1234/reference"></article>"""
+    excluded = set()
+    links = parse_current_response(entry, CurrentResponse(entry.url, 'text/html', body.encode()), exclude_urls=excluded.update)
+    assert [item.url for item in links] == (['https://pubs.acs.org/body'] if eligible else [])
+    assert excluded == (set() if eligible else {entry.url})
+
+
+def test_current_html_role_uses_visible_label_and_explicit_accessibility_attributes():
+    from allfold.pdf_rules import PdfCandidate
+    from allfold.pdf_responses import parse_current_response
+    entry = PdfCandidate(target(), 'P2', 'GENERIC', 'generic', 'https://pubs.acs.org/article', article_verified=True)
+    body = b"""<head><meta name="citation_pdf_url" content="/main"><meta name="citation_pdf_url" content="/supp"></head>
+        <article><a href="/main"><span hidden>Supporting Information</span></a>
+        <a class="article-pdfLink" href="/supp">Supporting
+          Information<span aria-hidden="true"> open in new tab</span></a>
+        <a class="article-pdfLink" href="/body">Article PDF<span style="display:none">Supplement</span></a>
+        <a href="/aria" aria-label="Supporting   Information">Read</a>
+        <a href="/title" title="Supplementary Material">Read</a></article>"""
+    excluded = set()
+    links = parse_current_response(entry, CurrentResponse(entry.url, 'text/html', body), exclude_urls=excluded.update)
+    assert [item.url for item in links] == ['https://pubs.acs.org/main', 'https://pubs.acs.org/body']
+    assert excluded == {'https://pubs.acs.org/' + path for path in ('supp', 'aria', 'title')}
+
+def test_resource_role_preserves_distinct_host_and_signed_query_spellings():
+    from allfold.pdf_rules import body_resource_key
+    signed = 'https://faß.example/body?sig=A%2Fb&n=1'
+    assert body_resource_key(signed) == body_resource_key('HTTPS://XN--FA-HIA.example:443/body?sig=A%2Fb&n=1#page=1')
+    for other in (signed.replace('faß', 'fass'), signed.replace('%2F', '%2f'),
+                  signed.replace('sig=A%2Fb&n=1', 'n=1&sig=A%2Fb')):
+        assert body_resource_key(signed) != body_resource_key(other)
+
+
+@pytest.mark.parametrize('route,field', [
+    ('https://projecteuclid.org/journalArticle/Download?urlId=', 'urlId'),
+    ('https://www.spiedigitallibrary.org/Proceedings/Download?urlId=', 'urlId'),
+    ('https://journals.plos.org/plosone/article/file?type=printable&id=', 'id'),
+])
+def test_query_doi_dispatch_compares_octets_and_preserves_signed_spelling(route, field):
+    from allfold.pdf_rules import PdfCandidate
+    paper = target(direct_identities=(('doi', '10.5555/abc%ff+é/100%'),))
+    value = '10.5555%2FAbC%FF%2B%C3%89%2F100%25'
+    signed = route + value + '&Signature=A%2Fb+Z'
+    foreign = [signed.replace('%FF', replacement) for replacement in ('%FE', '%EF%BF%BD', '%25FF')]
+    foreign.append(signed.replace('%2B', '-'))
+    ambiguous = foreign[0] + '&' + field + '=opaque'
+    opaque = 'https://cdn.example.org/file?id=' + value.replace('%FF', '%FE')
+    seen = []
+    entries = tuple(PdfCandidate(paper, 'P3', 'GENERIC', 'generic', url) for url in [*foreign, signed, ambiguous, opaque])
+    PdfDiscovery(paper, candidates=entries).run(lambda candidate: seen.append(candidate.url) or CandidateResult.failed())
+    assert seen == [signed, ambiguous, opaque]

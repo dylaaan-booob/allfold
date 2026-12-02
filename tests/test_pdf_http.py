@@ -691,7 +691,7 @@ def test_native_reader_access_flow_receives_fixed_qualification_and_retains_p5_s
     class Context:
         calls = []
         def read_paper(self):
-            return SimpleNamespace(primary_identity=DirectIdentity('doi', '10.1234/abc'))
+            return SimpleNamespace(primary_identity=DirectIdentity('doi', '10.1234/abc'), identities=(DirectIdentity('doi', '10.1234/abc'),))
         def native_payload(self):
             return {'paper_id': 'paper-1'}
         def execute_native(self, action, data):

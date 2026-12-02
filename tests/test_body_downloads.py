@@ -902,7 +902,7 @@ def test_download_reader_retains_original_identity_and_waits_for_native_settleme
         assert bridge.clues_started.wait(2)
         action, data = bridge.calls[-1]
         assert action == 'extract_paper_pdf_clues'
-        assert data['identity'] == {'doi': '10.5555/body', 'confirmed_article_url': article}
+        assert data['identity'] == {'doi': '10.5555/body', 'doi_aliases': ['10.1111/alias'], 'confirmed_article_url': article}
         assert data['paper_id'] == str(paper.id) and len(data['workspace_identity']) == 64
         assert data['workflow_id'] == task.workflow_id and data['parent_task_id'] == task.task_id
         assert data['task_id'] != task.task_id and 'wantAbstract' not in data
@@ -1447,3 +1447,137 @@ def test_recognized_login_recovers_only_with_the_original_service_authority(tmp_
             first.set_result(dict(kind='cancelled', outcome='cancelled'))
         host.shutdown()
         host.join()
+
+
+@pytest.mark.parametrize('final_url,accept', [
+    ('https://epubs.siam.org/doi/pdf/10.5555/other', False),
+    ('https://journals.plos.org/plosone/article/file?id=10.5555/body.s001&type=supplementary', False),
+    ('https://file.example.org/a?sig=supplement', True),
+    ('https://file.example.org/a?sig=role#p2', False),
+    ('HTTPS://FILE.example.org:443/a?sig=role#reader', False),
+    ('https://file.example.org:444/a?sig=role', True),
+    ('http://file.example.org/a?sig=role', True),
+    ('https://epubs.siam.org/doi/pdf/10.5555%2Faccepted', True),
+])
+def test_settled_final_resource_must_qualify_before_publication(tmp_path, final_url, accept):
+    from concurrent.futures import Future
+    from allfold.application.body_downloads import submit_body_download
+    from allfold.persistence.paper_repository import DirectIdentity
+    host, workspace, paper, bridge, entry = application_host(tmp_path,
+        additional_identities=(DirectIdentity('doi', '10.5555/accepted'),))
+    entry = replace(entry, excluded_urls=frozenset({'https://file.example.org/a?sig=role'}))
+    mirror = replace(entry, url='https://mirror.example.org/body')
+    requests = []
+    def respond(action, data, *args, **kwargs):
+        assert action == 'stream_paper_body'
+        output = data['output']
+        path = workspace / output['temporary']
+        assert path.stat().st_size == 0
+        requests.append(data['url'])
+        body = b'%PDF-first' if len(requests) == 1 else b'%PDF-mirror'
+        path.write_bytes(body)
+        future = Future()
+        future.set_result(dict(kind='pdf', outcome='stream_complete', pdf_type=True, transfer_complete=True,
+            resource_closed=True, output_file=output['file'], size_bytes=len(body),
+            final_url=final_url if len(requests) == 1 else mirror.url))
+        return future
+    bridge.execute = respond
+    try:
+        task = submit_body_download(host, paper, candidates=(entry, mirror))
+        assert task.future.result(3).status == 'completed'
+        assert requests == ([entry.url] if accept else [entry.url, mirror.url])
+        with PaperRepository.open(workspace, read_only=True) as repo:
+            saved = repo.get(paper.id)
+            assert saved.download.token == task.download_token and saved.download.output is None
+            assert saved.body.fallback_used == (not accept)
+            assert (workspace / saved.body.relative_path).read_bytes() == (b'%PDF-first' if accept else b'%PDF-mirror')
+        assert not list((workspace / 'Documents').rglob('*.part'))
+    finally:
+        host.shutdown()
+        host.join()
+
+
+@pytest.mark.parametrize('failures', [1, 8, 24])
+def test_failed_transfers_release_candidate_pins_before_next_dispatch(tmp_path, failures):
+    import os
+    from concurrent.futures import Future
+    from pathlib import Path
+    from allfold.application.body_downloads import submit_body_download
+
+    fd_directory = Path('/dev/fd')
+    if not fd_directory.is_dir():
+        pytest.skip('Directory descriptor inspection requires /dev/fd')
+    def pins(objects):
+        count = 0
+        for name in os.listdir(fd_directory):
+            try:
+                info = os.fstat(int(name))
+            except OSError:
+                continue
+            count += (info.st_dev, info.st_ino) in objects
+        return count
+
+    host, workspace, paper, bridge, entry = application_host(tmp_path)
+    counts, directories = [], set()
+    def respond(action, data, *args, **kwargs):
+        assert action == 'stream_paper_body'
+        output = data['output']
+        directories.update(tuple(output[k]) for k in ('workspace', 'documents', 'staging', 'disposal'))
+        counts.append(pins(directories))
+        future = Future()
+        if len(counts) <= failures:
+            future.set_result(dict(kind='failed', diagnostic_code='interrupted', resource_closed=True))
+        else:
+            (workspace / output['temporary']).write_bytes(b'%PDF-final')
+            future.set_result(dict(kind='pdf', outcome='stream_complete', pdf_type=True, transfer_complete=True,
+                size_bytes=10, output_file=output['file'], final_url=data['url'], resource_closed=True))
+        return future
+    bridge.execute = respond
+    try:
+        entries = tuple(replace(entry, url=entry.url + str(i)) for i in range(failures + 1))
+        result = submit_body_download(host, paper, candidates=entries).future.result(5)
+        assert result.status == 'completed' and result.paper.body.fallback_used
+        assert len(counts) == failures + 1 and counts[0] >= 4 and len(set(counts)) == 1
+        assert pins(directories) == 0
+        assert (workspace / result.paper.body.relative_path).read_bytes() == b'%PDF-final'
+    finally:
+        host.shutdown()
+        host.join()
+
+
+@pytest.mark.parametrize('terminal', ['closed', 'unconfirmed', 'future-cancelled'])
+def test_cancelled_writer_keeps_original_output_until_settlement(tmp_path, terminal):
+    from allfold.application.body_downloads import submit_body_download
+    host, workspace, paper, bridge, entry = application_host(tmp_path)
+    try:
+        task = submit_body_download(host, paper, candidates=(entry, replace(entry, url=entry.url + '/mirror')))
+        assert bridge.started.wait(2)
+        proof = task.output
+        temporary = workspace / proof.temporary
+        temporary.write_bytes(b'%PDF-unfinished')
+        task.registry.cancel_paper(paper.id, paper.workspace_id)
+        assert not task.future.done() and not task.released and len(bridge.calls) == 1
+        assert (temporary.stat().st_dev, temporary.stat().st_ino) == proof.file
+        if terminal == 'future-cancelled':
+            assert bridge.result.cancel()
+        else:
+            bridge.result.set_result(dict(kind='cancelled', outcome='cancelled', resource_closed=terminal == 'closed'))
+        task.future.result(2)
+        assert len(bridge.calls) == 1 and not (workspace / proof.target).exists()
+        with PaperRepository.open(workspace, read_only=True) as repo:
+            saved = repo.get(paper.id)
+        assert saved.body is None and saved.download.token == task.download_token
+        if terminal == 'closed':
+            assert task.released and not temporary.exists() and saved.download.output is None
+        else:
+            assert task.cleanup_failed and host.active and not task.released and saved.download.output == proof
+            assert (temporary.stat().st_dev, temporary.stat().st_ino) == proof.file
+    finally:
+        if hasattr(bridge, 'result') and not bridge.result.done():
+            bridge.result.set_result(dict(kind='cancelled', outcome='cancelled', resource_closed=True))
+        host.shutdown()
+        if terminal != 'closed' and task.cleanup_failed:
+            with pytest.raises(RuntimeError, match='could not be settled'):
+                host.join()
+        else:
+            host.join()

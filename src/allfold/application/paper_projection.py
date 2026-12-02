@@ -1,13 +1,14 @@
 """Application-owned Paper response assembled from saved facts and exact task observations."""
 
 from dataclasses import asdict, dataclass
+from functools import partial
 from uuid import UUID
 
 from allfold.application.body_downloads import body_generations, body_qualification
 from allfold.application.paper_fields import fields_payload
 from allfold.application.paper_task_state import PaperTaskState
 from allfold.application.workspace import (
-    WorkspacePaper, WorkspaceSnapshot, journal_for_paper, load_workspace, paper_service_assignment, workspace_snapshot,
+    JournalIndex, WorkspacePaper, WorkspaceSnapshot, journals_for_paper, load_workspace, service_for_journals, workspace_snapshot,
 )
 from allfold.config import ConfigurationError, load_config
 from allfold.models import EvidenceDate
@@ -71,7 +72,7 @@ def collection_payload(paper, tasks, *, unavailable_reason, manual_service_id):
                   for branch in saved.branches] if saved else [])
 
 
-def _retry_availability(paper, read, journals, service_methods):
+def _retry_availability(paper, read, matches, service_methods):
     admission = read.admission
     if not admission.workspace_open:
         return 'workspace-maintenance', None
@@ -81,7 +82,7 @@ def _retry_availability(paper, read, journals, service_methods):
                     for branch in paper.collection.branches))
     if not pending_browser:
         return None, None
-    service, _ = paper_service_assignment(paper.metadata, journals)
+    service, _ = service_for_journals(matches)
     method = service_methods.get(service)
     manual = service if method == 'manual' else None
     if not admission.browser_open:
@@ -180,7 +181,7 @@ class PaperProjection:
                 read = self._host.read_papers(accepted, epoch, repository)
                 workspace = workspace_snapshot(read.papers, workspace_id=repository.workspace_id,
                                                revision=read.revision)
-            items = self._project(workspace.papers, read, saved)
+            items = self._project(workspace.papers, read, saved, full=True)
             observation = read.observation
         except PaperDatabaseMissing as error:
             if self._host.has_observed_database(accepted, epoch):
@@ -229,13 +230,15 @@ class PaperProjection:
         return dict(health_workspace=dict(initialized=workspace.initialized, issues=workspace.issues),
                     health_config_error=None)
 
-    def _project(self, papers, read, saved):
+    def _project(self, papers, read, saved, *, full=False):
+        matches_for = JournalIndex(saved.journals).matches if full else partial(journals_for_paper, journals=saved.journals)
         empty = PaperTaskState()
         service_methods = {service.id: service.access_method for service in saved.services}
         items = {}
         for paper in papers:
-            journal = journal_for_paper(paper, saved.journals)
-            retry_reason, manual_service = _retry_availability(paper.record, read, saved.journals, service_methods)
+            matches = matches_for(paper)
+            journal = matches[0] if len(matches) == 1 else None
+            retry_reason, manual_service = _retry_availability(paper.record, read, matches, service_methods)
             items[paper.paper_id] = dict(paper_payload(paper, read.states.get(paper.paper_id, empty),
                 workspace_open=read.admission.workspace_open,
                 retry_reason=retry_reason, retry_manual_service_id=manual_service,

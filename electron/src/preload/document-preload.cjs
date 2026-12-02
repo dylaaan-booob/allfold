@@ -2,6 +2,107 @@
 // Host-initiated fixed observations only. No contextBridge API is exposed to sites.
 const {ipcRenderer,webFrame}=require('electron');
 const documentId=Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
+// A fixed function serialized into the isolated extraction and form worlds.
+// Only this Document's visible main-article roles can qualify another entry.
+function pdfDocumentEvidence(document,location,doiCasefold,paperDoi,aliases,routes) {
+  const normalize=value=>{
+    if(typeof value!=='string')return null;
+    const doi=value.trim().replace(/^(?:https?:\/\/(?:dx\.)?doi\.org\/|doi:\s*)/i,'').trim().toLowerCase()
+      .replace(/[^\x00-\x7f]/gu,char=>doiCasefold[char] || char);
+    return /^10\.\d{4,9}\/[^\s]+$/u.test(doi)?doi:null;
+  };
+  // Decode each percent-encoded UTF-8 character once. Invalid bytes get
+  // distinct internal markers, matching Python's surrogateescape comparison.
+  const decode=value=>value.replace(/%[cd][\da-f]%[89ab][\da-f]|%e[\da-f](?:%[89ab][\da-f]){2}|%f[0-4](?:%[89ab][\da-f]){3}|%[\da-f]{2}/gi,encoded=>{
+    try{return decodeURIComponent(encoded);}catch{
+      return encoded.replace(/%([\da-f]{2})/gi,(_,byte)=>String.fromCharCode(0xdc00+Number.parseInt(byte,16)));
+    }
+  });
+  const queryDoi=(search,key)=>{
+    const values=[];
+    for(const field of search.slice(1).split('&')) {
+      const [name,...parts]=field.split('=');
+      if(decode(name.replaceAll('+',' '))===key)values.push(parts.join('='));
+    }
+    return values.length===1?normalize(decode(values[0].replaceAll('+',' '))):null;
+  };
+  const keys=new Set(['citation_doi','bepress_citation_doi','prism.doi','dc.identifier','dc.identifier.doi','dcterms.identifier']);
+  const headMeta=[...document.head?.querySelectorAll('meta[content]') || []].map(node=>[
+    (node.getAttribute('name') || node.getAttribute('property') || '').toLowerCase(),node.getAttribute('content').trim()]);
+  const pageDois=new Set(headMeta.filter(([key])=>keys.has(key)).map(([,value])=>normalize(value)).filter(Boolean));
+  const dois=new Set([paperDoi,...aliases].map(normalize).filter(Boolean));
+  const pageConflict=dois.size>0 && [...pageDois].some(doi=>!dois.has(doi));
+  if(!dois.size) {
+    const path=normalize(decode(location.pathname).match(/\/doi\/(?:abs\/|full\/)?(10\.\d{4,9}\/[^\s]+)$/)?.[1]);
+    if(pageDois.size===1)dois.add([...pageDois][0]);else if(path)dois.add(path);
+  }
+  const owns=node=>{
+    for(let owner=node;owner;owner=owner.parentElement) {
+      const doi=normalize(owner.getAttribute('data-doi'));
+      if(doi && !dois.has(doi))return false;
+    }
+    return true;
+  };
+  const hidden=node=>node.matches('script,style,template,noscript,[hidden],[aria-hidden="true" i]')
+    || /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse))\b/i.test(node.getAttribute('style') || '');
+  const peripheral=(node,allowNavigation=false,roleEvidence=false)=>{
+    for(let owner=node;owner;owner=owner.parentElement) {
+      if(hidden(owner) || owner.matches('footer,aside,[role="doc-bibliography"],[role="doc-endnotes"],[data-related]')
+        || (!allowNavigation && owner.matches('nav'))
+        || /references|related|recommend/i.test(owner.id+' '+owner.className+' '+(owner.getAttribute('title') || ''))
+        || (!roleEvidence && /supplement/i.test(owner.id+' '+owner.className+' '+(owner.getAttribute('title') || ''))))return true;
+    }
+    return false;
+  };
+  const visibleText=node=>{
+    const walker=document.createTreeWalker(node,NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT,{
+      acceptNode:child=>child.nodeType===Node.TEXT_NODE?NodeFilter.FILTER_ACCEPT:
+        hidden(child)?NodeFilter.FILTER_REJECT:NodeFilter.FILTER_SKIP,
+    });
+    const parts=[];
+    while(walker.nextNode())parts.push(walker.currentNode.data);
+    return parts.join('');
+  };
+  const roleText=value=>value.trim().replace(/\s+/g,' ');
+  const labels=node=>[visibleText(node),node.getAttribute('title') || '',node.getAttribute('aria-label') || ''].map(roleText);
+  const negative=/^(?:download\s+)?(?:supplement(?:s|ary|al)?(?:\s+(?:information|materials?|files?|data))?|supporting (?:information|materials?|data)|appendix|entire issue|whole issue|issue pdf|other article)(?:\s+[0-9]+)?(?:\s+\(?pdf\)?)?$/i;
+  const types=headMeta.filter(([key])=>key==='citation_type' || key==='dc.type').map(([,value])=>roleText(value));
+  const negativeType=types.some(value=>negative.test(value)
+    || /\b(?:supplement(?:s|al|ary)?|supporting (?:information|materials?|data))\b/i.test(value));
+  const roles=new Set(),articles=[...document.querySelectorAll('article')].filter(node=>owns(node)&&!peripheral(node));
+  for(const node of document.querySelectorAll('main a[href],article a[href]')) {
+    if(!owns(node) || peripheral(node,false,true) || articles.length>1 && !node.closest('[data-doi]'))continue;
+    if(!labels(node).some(label=>negative.test(label)) && !node.closest('.supplementary-material,.supplementary-materials,#supplementary-material,#supplementary-materials,.supporting-information,#supporting-information'))continue;
+    try {const resolved=new URL(node.getAttribute('href'),document.baseURI);resolved.hash='';roles.add(resolved.href);}catch {}
+  }
+  const acceptURL=value=>{
+    if(typeof value!=='string' || !value)return false;
+    let parsed;try{parsed=new URL(value,document.baseURI);}catch{return false;}
+    parsed.hash='';if(roles.has(parsed.href))return false;
+    const f=parsed.searchParams;
+    let owner;
+    if(parsed.hostname==='journals.plos.org') {
+      if(f.getAll('type').includes('manuscript'))return false;
+      if(!/^\/[a-z]+\/article\/file$/.test(parsed.pathname) || f.getAll('type').length!==1)return true;
+      if(f.get('type')==='supplementary')return false;
+      if(f.get('type')==='printable')owner=queryDoi(parsed.search,'id');
+    } else {
+      const route=routes.find(group=>group.hosts.includes(parsed.hostname));
+      const match=route && new RegExp('^'+route.path+'$').exec(parsed.pathname);
+      if(!match)return true;
+      owner=route.query?queryDoi(parsed.search,route.query):normalize(decode(match[1])) || normalize(match[1]);
+    }
+    if(!owner)return true;
+    if(!dois.size)return pageDois.size<=1;
+    const owners=new Set([owner]);
+    if(parsed.hostname==='link.springer.com' && owner.endsWith('_reference'))owners.add(owner.slice(0,-'_reference'.length));
+    return [...dois].some(doi=>owners.has(normalize(decode(doi)) || doi));
+  };
+  const bodyEntry=(node,attribute='href',allowNavigation=false)=>!peripheral(node,allowNavigation) && owns(node)
+    && !labels(node).some(label=>/supplement|supporting (?:information|materials?|data|pdf)|appendix|whole issue|entire issue|issue pdf|other article/i.test(label))
+    && (attribute===null || acceptURL(node.getAttribute(attribute)));
+  return {roles,acceptURL,bodyEntry,visibleText,peripheral,pageConflict,negativeType,types,hasDoi:dois.size>0};
+}
 const operations={
   binding() {return {type:document.contentType};},
   ebsco(args) {
@@ -501,7 +602,7 @@ const operations={
     }
     return {metadata:{dates,abstract},diagnostics:[...diagnostics]};
   },
-  pdf(document,location,readerKind,knownState,doiCasefold,paperDoi) {
+  pdf(document,location,readerKind,knownState,doiCasefold,paperDoi,aliases,routes) {
     const diagnostics=new Set(),candidates=[],identifiers=[],seen=new Set(),landing_url=location.href;
     // Current observations travel through the 8 MiB bridge. Storage applies
     // its own smaller budget to the separately projected durable facts.
@@ -530,40 +631,20 @@ const operations={
       ['oup','R020',/^academic\.oup\.com$/],['atypon','R039',/^(?:onlinelibrary\.wiley\.com|journals\.sagepub\.com|www\.tandfonline\.com|www\.annualreviews\.org|pubs\.aiaa\.org|www\.liebertpub\.com|www\.worldscientific\.com)$/],
     ];
     const [platform,rule_id]=entries.find(item=>item[2].test(host)) || ['generic','GENERIC'];
-    // Host-owned normalization data and the original Paper DOI qualify candidates.
-    const normalizeDoi=value=>{if(typeof value!=='string')return null;const doi=value.trim().replace(/^(?:https?:\/\/(?:dx\.)?doi\.org\/|doi:\s*)/i,'').trim().toLowerCase().replace(/[^\x00-\x7f]/gu,char=>doiCasefold[char] || char);return /^10\.\d{4,9}\/[^\s]+$/u.test(doi)?doi:null;};
-    const keys=new Set(['citation_doi','bepress_citation_doi','prism.doi','dc.identifier','dc.identifier.doi','dcterms.identifier']);
-    const doiValues=new Set([...document.head?.querySelectorAll('meta[content]') || []]
-      .filter(node=>keys.has((node.getAttribute('name') || node.getAttribute('property') || '').toLowerCase()))
-      .map(node=>normalizeDoi(node.getAttribute('content'))).filter(Boolean));
-    const decode=value=>{try{return decodeURI(value);}catch{return value;}};
-    const pathDoi=normalizeDoi(decode(path).match(/\/doi\/(?:abs\/|full\/)?(10\.\d{4,9}\/[^\s]+)$/)?.[1]);
-    const targetDoi=normalizeDoi(paperDoi) || (doiValues.size===1?[...doiValues][0]:pathDoi);
-    const sameArticle=value=>{const link=url(value);if(!link)return false;const doi=normalizeDoi(decode(new URL(link).pathname).match(/\/doi\/(?:pdf|epdf|pdfplus)\/(10\.\d{4,9}\/[^\s]+)$/)?.[1]);return !doi || !!targetDoi && doi===targetDoi;};
-    const type=[...document.head?.querySelectorAll('meta[content]') || []].filter(node=>/^(?:citation_type|dc.type)$/i.test(node.getAttribute('name') || node.getAttribute('property') || '')).map(node=>node.getAttribute('content').toLowerCase()).join(' ');
-    const unsupported=/book|chapter|supplement/i.test(type) || /\/(?:chapter|chapter-abstract|books|book)\//i.test(path);
+    const {roles,acceptURL,bodyEntry,visibleText,peripheral:excluded,pageConflict,negativeType,types,hasDoi}=
+      pdfDocumentEvidence(document,location,doiCasefold,paperDoi,aliases,routes);
+    const type=types.join(' ');
+    const unsupported=negativeType || /book|chapter/i.test(type) || /\/(?:chapter|chapter-abstract|books|book)\//i.test(path);
     const content_type=unsupported?'unknown':/conference|proceeding/i.test(type)?'conference-paper':/journal|article/i.test(type)?'journal-article':'unknown';
     const url=value=>{if(typeof value!=='string'||!value.trim())return null;
       try{if(/[\s\x00-\x1f\x7f\\]/.test(value))return null;const out=new URL(value,document.baseURI),hostname=out.hostname.toLowerCase().replace(/\.$/,'');
         if(!['http:','https:'].includes(out.protocol)||out.username||out.password||!hostname.includes('.')||/(?:^|\.)(?:localhost|local|internal|invalid|test|corp|lan|home|intranet)$/.test(hostname))return null;
         if(/^\d+\.\d+\.\d+\.\d+$/.test(hostname)||hostname.includes(':'))return null;return out.href;}catch{return null;}};
-    const add=(value,stage='P4',extra={})=>{const resolved=url(value);if(!resolved||seen.has(resolved))return;
+    const add=(value,stage='P4',extra={})=>{const resolved=url(value);if(!resolved||seen.has(resolved)||!acceptURL(resolved))return;
       const candidate={stage,rule_id,url:resolved,...extra};
       if(!keep(candidate))return;
       seen.add(resolved);candidates.push(candidate);};
-    const excluded=(node,allowNavigation=false)=>{for(let owner=node;owner;owner=owner.parentElement) {
-      if(owner.matches('footer,aside,[role="doc-bibliography"],[role="doc-endnotes"],[data-related],[hidden],[aria-hidden="true"]') || !allowNavigation && owner.matches('nav')
-        || /references|related|recommend|supplement/i.test(owner.id+' '+(owner.getAttribute('class') || ''))
-        || /(?:^|;)\s*display\s*:\s*none\s*(?:!important\s*)?(?:;|$)/i.test(owner.getAttribute('style') || ''))return true;
-    }return false;};
     const main=document.querySelector('article') || document.body;
-    const bodyEntry=(node,attribute='href',allowNavigation=false)=>{
-      if(excluded(node,allowNavigation))return false;
-      const value=attribute===null?null:node.getAttribute(attribute),label=node.textContent+' '+(node.getAttribute('title') || '')+' '+(value || '');
-      const identity=normalizeDoi(node.closest('[data-doi]')?.getAttribute('data-doi'));
-      return !/supplement|supporting|appendix|whole issue|entire issue|issue pdf|other article/i.test(label)
-        && (!identity || !!targetDoi && identity===targetDoi) && (attribute===null || sameArticle(value));
-    };
     const explicit=(selector,attribute='href',extra={},allowNavigation=false)=>{for(const node of document.querySelectorAll(selector)){if(bodyEntry(node,attribute,allowNavigation))add(node.getAttribute(attribute),'P4',extra);}};
     const addId=(kind,value)=>{if(typeof value==='string' && /^[A-Za-z0-9_.:/-]{1,256}$/.test(value) && !identifiers.some(item=>item.kind===kind&&item.value===value)) {
       const identifier={kind,value,rule_id};
@@ -572,7 +653,7 @@ const operations={
     }};
     let status='complete';
     try {
-      if(!readerKind && paperDoi && [...doiValues].some(doi=>doi!==targetDoi))
+      if(pageConflict || negativeType && readerKind)
         throw Error('pdf_parse_failed');
       if(!readerKind && !unsupported) {
         for(const name of ['citation_pdf_url','fulltext_pdf_url'])for(const meta of document.head?.querySelectorAll('meta[content]') || [])
@@ -583,9 +664,9 @@ const operations={
         if(platform==='degruyter')explicit('a.downloadPdf[href]');
         if(platform==='emerald'){explicit('a.intent_pdf_link[href]');if(/\/full\/pdf$/.test(path))add(landing_url);}
         if(platform==='optica')explicit('a#link-pdf[href]');
-        if(platform==='elife')for(const node of document.querySelectorAll('.article-download-list a[href]'))if(bodyEntry(node) && /\bpdf\b/i.test(node.textContent+' '+node.getAttribute('title')))add(node.getAttribute('href'));
+        if(platform==='elife')for(const node of document.querySelectorAll('.article-download-list a[href]'))if(bodyEntry(node) && /\bpdf\b/i.test(visibleText(node)+' '+node.getAttribute('title')))add(node.getAttribute('href'));
         if(platform==='microbiology')explicit('.download-pdf form.ft-download-content__form--pdf[action]','action',{action:'refresh_form'},true);
-        if(['atypon','siam'].includes(platform))for(const node of document.querySelectorAll('a[href]')){const target=url(node.getAttribute('href'));if(target && new URL(target).hostname===host && /\/doi\/(?:pdf|epdf|pdfplus)\//.test(new URL(target).pathname) && targetDoi && bodyEntry(node))add(target);}
+        if(['atypon','siam'].includes(platform))for(const node of document.querySelectorAll('a[href]')){const target=url(node.getAttribute('href'));if(target && new URL(target).hostname===host && /\/doi\/(?:pdf|epdf|pdfplus)\//.test(new URL(target).pathname) && hasDoi && bodyEntry(node))add(target);}
         if(['acs','oup'].includes(platform)) {
           const resourceIds=new Set();
           for(const node of main?.querySelectorAll('a[href*="/Citation/Download"]') || []) {
@@ -630,7 +711,7 @@ const operations={
         }
         // Generic entrances need the current article region and a single decidable main PDF.
         const generic=[];
-        for(const node of main?.querySelectorAll('a[href]') || []) {if(!bodyEntry(node))continue;const text=(node.textContent+' '+(node.getAttribute('title') || '')).replace(/\s+/g,' ').trim();
+        for(const node of main?.querySelectorAll('a[href]') || []) {if(!bodyEntry(node))continue;const text=(visibleText(node)+' '+(node.getAttribute('title') || '')).replace(/\s+/g,' ').trim();
           if((/^(?:download\s+)?(?:full[ -]?text\s+|article\s+)?pdf(?:\s+download)?$/i.test(text)||node.getAttribute('type')==='application/pdf') && url(node.getAttribute('href')))generic.push(node.getAttribute('href'));}
         const unique=[...new Set(generic.map(url))];if(unique.length===1)add(unique[0],'P4',{rule_id:'GENERIC'});
       }
@@ -662,7 +743,9 @@ const operations={
       if(knownState===false)throw Error('pdf_parse_failed');
     }catch(error){status=candidates.length||identifiers.length?'partial':'failed';diagnostics.add(error.message==='pdf_budget_exceeded'?'pdf_budget_exceeded':'pdf_parse_failed');}
     if(status==='failed' && (candidates.length || identifiers.length))status='partial';
-    return {status,landing_url,observed_at:new Date().toISOString(),platform,content_type,identifiers,candidates,diagnostics:[...diagnostics]};
+    const excluded_urls=[...(pageConflict || negativeType?[landing_url.split('#')[0]]:roles)].filter(value=>url(value) && keep(value));
+    return {status,landing_url,observed_at:new Date().toISOString(),platform,content_type,identifiers,candidates,
+      ...(excluded_urls.length?{excluded_urls}:{}),diagnostics:[...diagnostics]};
   },
 };
 // This fixed main-world read captures HTML, URL and the two known runtime fields
@@ -683,7 +766,7 @@ function captureSnapshot() {
 // The only retained page input is local to this isolated execution. DOMParser's
 // inert Document is never attached to a browsing context; scripts/resources and
 // host APIs cannot run in it. Both rule sets see the same rendered HTML and URL.
-function readSnapshot(snapshot,extract,pdf,args,doiCasefold,paperDoi) {
+function readSnapshot(snapshot,extract,pdf,args,doiCasefold,paperDoi,aliases,routes) {
   const {url,html,knownState}=snapshot;
   const parsed=new DOMParser().parseFromString(html,'text/html');
   const base=parsed.querySelector('base[href]') || parsed.createElement('base');
@@ -694,7 +777,7 @@ function readSnapshot(snapshot,extract,pdf,args,doiCasefold,paperDoi) {
   if(extract)try {content=extract(parsed,args.wantAbstract);}
   catch {content={metadata:null,diagnostics:['metadata_extraction_failed']};}
   let clues;
-  try {clues=pdf(parsed,new URL(url),args.readerKind || null,knownState,doiCasefold,paperDoi);}
+  try {clues=pdf(parsed,new URL(url),args.readerKind || null,knownState,doiCasefold,paperDoi,aliases,routes);}
   catch {clues={status:'failed',landing_url:url,observed_at:new Date().toISOString(),platform:'generic',
     content_type:'unknown',identifiers:[],candidates:[],diagnostics:['pdf_parse_failed']};}
   const toolbar=clues.platform==='sciencedirect' && !args.readerKind
@@ -705,7 +788,7 @@ function readSnapshot(snapshot,extract,pdf,args,doiCasefold,paperDoi) {
       && !toolbar.querySelector('a[href],button'));
   return {url,...content,clues,toolbarPending};
 }
-ipcRenderer.on('document:operation',async(_event,{id,action,expectedDocumentId,expectedURL,args,doiCasefold,targetDoi})=>{
+ipcRenderer.on('document:operation',async(_event,{id,action,expectedDocumentId,expectedURL,args,doiCasefold,targetDoi,aliases,routes})=>{
   if(!['binding','access','extract','pdf','ebsco'].includes(action) || !args || typeof args!=='object' || Array.isArray(args)
     || (action==='ebsco'?!['profile','results','record'].includes(args.mode)
       :action==='extract'?Object.keys(args).length!==1 || typeof args.wantAbstract!=='boolean'
@@ -721,7 +804,7 @@ ipcRenderer.on('document:operation',async(_event,{id,action,expectedDocumentId,e
   try {
     const input=snapshot?await webFrame.executeJavaScript('('+captureSnapshot.toString()+')()'):null;
     const source=name=>'('+operations[name].toString().replace(/^\w+\(/,'function(')+')';
-    const code=snapshot?'('+readSnapshot.toString()+')('+JSON.stringify(input)+','+(action==='extract'?source('extract'):'null')+','+source('pdf')+','+JSON.stringify(args)+','+JSON.stringify(doiCasefold)+','+JSON.stringify(targetDoi)+')':source(action)+'('+JSON.stringify(args)+')';
+    const code=snapshot?'(()=>{const pdfDocumentEvidence='+pdfDocumentEvidence.toString()+';return ('+readSnapshot.toString()+')('+JSON.stringify(input)+','+(action==='extract'?source('extract'):'null')+','+source('pdf')+','+JSON.stringify(args)+','+JSON.stringify(doiCasefold)+','+JSON.stringify(targetDoi)+','+JSON.stringify(aliases)+','+JSON.stringify(routes)+')})()':source(action)+'('+JSON.stringify(args)+')';
     // Bind the separate record-link action to the same isolated search Document,
     // including across a replacement that commits at the same URL.
     const binding=action==='ebsco' && ['profile','results'].includes(args.mode)
@@ -739,7 +822,7 @@ ipcRenderer.on('document:operation',async(_event,{id,action,expectedDocumentId,e
 // Only the authenticated body workflow invokes these fixed actions. No code,
 // selector, form body or headers are accepted from a renderer or the host.
 let pendingBodyAction;
-function bodyAction(candidate,doi=null,doiCasefold={},dispatchPlan=null) {
+function bodyAction(candidate,doi,doiCasefold,aliases,routes,dispatchPlan=null) {
   const finish=(node,plan,submitter)=>{
     if(!dispatchPlan)return plan;
     // Re-locate at the actual action boundary. Compare the request being
@@ -752,27 +835,12 @@ function bodyAction(candidate,doi=null,doiCasefold={},dispatchPlan=null) {
     const name=node?.target||'',special=name.toLowerCase();
     return {target_name:name,target:special==='_blank'?'popup':!name||['_self','_parent','_top'].includes(special)?'self':'frame'};
   };
-  const excludedEntry=node=>{
-    for(let owner=node;owner;owner=owner.parentElement)if(owner.matches('footer,aside,[role="doc-bibliography"],[role="doc-endnotes"],[data-related],[hidden],[aria-hidden="true"]')
-      ||/references|related|recommend|supplement/i.test(owner.id+' '+(owner.getAttribute('class') || ''))
-      ||/(?:^|;)\s*display\s*:\s*none\s*(?:!important\s*)?(?:;|$)/i.test(owner.getAttribute('style') || ''))return true;
-    if(/supplement|supporting|appendix|whole issue|entire issue|issue pdf|other article/i.test(node.textContent+' '+(node.getAttribute('title') || '')+' '+(node.getAttribute(node.localName==='a'?'href':'action') || '')))return true;
-    const raw=node.closest('[data-doi]')?.getAttribute('data-doi');
-    const scope=typeof raw==='string'?raw.trim().replace(/^(?:https?:\/\/(?:dx\.)?doi\.org\/|doi:\s*)/i,'').trim().toLowerCase().replace(/[^\x00-\x7f]/gu,char=>doiCasefold[char] || char):'';
-    return /^10\.\d{4,9}\/[^\s]+$/u.test(scope)&&scope!==doi;
-  };
-  if(!doi) {
-    const keys=new Set(['citation_doi','bepress_citation_doi','prism.doi','dc.identifier','dc.identifier.doi','dcterms.identifier']);
-    const values=new Set([...document.head?.querySelectorAll('meta[content]') || []]
-      .filter(node=>keys.has((node.getAttribute('name') || node.getAttribute('property') || '').toLowerCase()))
-      .map(node=>node.getAttribute('content').trim().replace(/^(?:https?:\/\/(?:dx\.)?doi\.org\/|doi:\s*)/i,'').trim().toLowerCase().replace(/[^\x00-\x7f]/gu,char=>doiCasefold[char] || char))
-      .filter(value=>/^10\.\d{4,9}\/[^\s]+$/u.test(value)));
-    if(values.size===1)doi=[...values][0];
-  }
+  const evidence=pdfDocumentEvidence(document,location,doiCasefold,doi,aliases,routes);
+  if(evidence.pageConflict || evidence.negativeType)throw Error('body_action_unavailable');
   if(candidate.action!=='refresh_form' || candidate.platform!=='microbiology' || candidate.rule_id!=='R059'
     || !/(^|\.)microbiologyresearch\.org$/.test(location.hostname))throw Error('unsupported_body_action');
   const forms=[...document.querySelectorAll('.download-pdf form.ft-download-content__form--pdf[action]')]
-    .filter(node=>node.action===candidate.url && !excludedEntry(node));
+    .filter(node=>node.action===candidate.url && evidence.bodyEntry(node,'action',true));
   if(!forms.length)throw Error('body_action_unavailable');
   const actions=forms.map(node=>{
     const method=node.method.toUpperCase();
@@ -800,13 +868,17 @@ function bodyAction(candidate,doi=null,doiCasefold={},dispatchPlan=null) {
     for(const [name,value] of controls)query.append(newline(name),newline(typeof value==='string'?value:value.name));
     const next=new URL(node.action);next.search=query.toString();request_url=next.href;
   }
+  if(!evidence.acceptURL(request_url))throw Error('body_action_unavailable');
   return finish(node,{url:node.action,request_url,method,...target(node)},submitter);
 }
-ipcRenderer.on('body:prepare',async(_event,{id,candidate,doi,doiCasefold})=>{
+function bodyActionCode(args) {
+  return '(()=>{const pdfDocumentEvidence='+pdfDocumentEvidence.toString()+';return ('+bodyAction.toString()+')('+args+')})()';
+}
+ipcRenderer.on('body:prepare',async(_event,{id,candidate,doi,doiCasefold,aliases,routes})=>{
   try {
     if(!/^[a-f0-9]{48}$/.test(id))throw Error('body_action_unavailable');
-    const args=[candidate,doi,doiCasefold].map(value=>JSON.stringify(value)).join(',');
-    const code='('+bodyAction.toString()+')('+args+')';
+    const args=[candidate,doi,doiCasefold,aliases,routes].map(value=>JSON.stringify(value)).join(',');
+    const code=bodyActionCode(args);
     const plan=await webFrame.executeJavaScriptInIsolatedWorld(999,[{code}]);
     pendingBodyAction={id,args};ipcRenderer.send('body:prepared',{id,plan});
   }catch {ipcRenderer.send('body:prepared',{id,error:'body_action_unavailable'});}
@@ -816,10 +888,10 @@ ipcRenderer.on('body:dispatch',async(_event,{id})=>{
   if(!action || action.id!==id)return;
   pendingBodyAction=null;
   try {
-    const code='('+bodyAction.toString()+')('+action.args+')';
+    const code=bodyActionCode(action.args);
     const plan=await webFrame.executeJavaScriptInIsolatedWorld(999,[{code}]);
     // Main binds the current request and destination before any click/submission.
     if(ipcRenderer.sendSync('body:dispatching',{id,plan})!==true)return;
-    await webFrame.executeJavaScriptInIsolatedWorld(999,[{code:'('+bodyAction.toString()+')('+action.args+','+JSON.stringify(plan)+')'}],true);
+    await webFrame.executeJavaScriptInIsolatedWorld(999,[{code:bodyActionCode(action.args+','+JSON.stringify(plan))}],true);
   }catch {ipcRenderer.send('body:action-error',{id});}
 });

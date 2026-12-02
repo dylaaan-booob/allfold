@@ -72,6 +72,7 @@ app.whenReady().then(async()=>{
         ${['existing-iframe','existing-target-changed'].includes(kind)?'<iframe name="body" src="/frame"></iframe>':''}
         ${background?`<iframe id="background" name="background" src="/frame"></iframe><script>fetch('/child-ready?case=${kind}').then(()=>{${kind==='iframe-replaced'?`document.querySelector('iframe[name="new-body"]').remove();const replacement=document.createElement('iframe');replacement.name='new-body';replacement.src='/source-replaced?case=${kind}';document.body.appendChild(replacement)`:
           kind==='popup-source-replaced'?`location.assign('/source-replaced?case=${kind}')`:`document.getElementById('background').src='/unrelated?case=${kind}'`}})</script>`:''}
+        ${kind==='form-role-refresh'?'<a href="/once?case=form-role-refresh">Supporting Information</a>':''}
         ${kind==='inline'?'<nav aria-label="Article navigation">':''}<div class="download-pdf"><form class="ft-download-content__form--pdf" ${['inline','url-doi-form'].includes(kind)?'data-doi="https://doi.org/10.5555/STRAẞE"':''} method="${getForm?'GET':'POST'}" action="${formAction}?${getForm?'discard=old-action-query&':''}case=${kind}" ${popup?'target="_blank"':kind.startsWith('predeclared-')||kind.startsWith('named-popup')||kind.startsWith('microbiology-redirect')?'target="new-body"':['existing-iframe','existing-target-changed'].includes(kind)?'target="body"':''} ${setup}>
         ${getForm?`<input name="case" value="${kind}"><input name="once" value="fixture + &"><input name="tag" value="one"><input name="tag" value="two"><input disabled name="ignored" value="disabled"><input type="checkbox" name="ignored" value="unchecked">`:`<input name="once" value="${kind==='current-form'?'current-document':'fixture'}">`}
         <button type="submit" ${getForm?'name="download" value="PDF now"':''}>Download PDF</button></form></div>${kind==='inline'?'<div class="related"><div class="download-pdf"><form class="ft-download-content__form--pdf" method="POST" action="/once?case=inline"><input name="once" value="related"><button>Download PDF</button></form></div></div><div hidden class="download-pdf"><form class="ft-download-content__form--pdf" action="/once?case=inline"></form></div><div class="download-pdf"><form data-doi="10.5555/foreign" class="ft-download-content__form--pdf" action="/once?case=inline"></form></div><div class="download-pdf"><form class="ft-download-content__form--pdf" action="/once?case=inline"><button>Supporting PDF</button></form></div></nav>':''}</article></body></html>`);return;
@@ -252,7 +253,7 @@ app.whenReady().then(async()=>{
       const paper=randomUUID(),id=randomUUID(),output=capability(paper),article=origin+(kind==='url-doi-form'?'/doi/10.5555/STRA%C3%9FE':'/article')+'?case='+kind;
       const data={...output,workspace_identity:'a'.repeat(64),paper_id:paper,attempt:1,attempt_id:id,deadline_ms:Date.now()+(kind==='no-item'?800:10000),
         workflow_id:'body-fixture',task_id:'body-'+id,identity:{confirmed_article_url:article},
-        candidate:{url:origin+'/once?case='+kind,action:'refresh_form',
+        candidate:{url:origin+(kind==='form-role-refresh'?'/old':'/once')+'?case='+kind,action:'refresh_form',
           platform:'microbiology',rule_id:'R059'}};
       let foreign;
       if(kind==='named-popup-collision') {
@@ -299,10 +300,12 @@ app.whenReady().then(async()=>{
         }
       });
       const prepare=browser.bodyActions.prepare.bind(browser.bodyActions);
-      if(['form-replaced','form-missing','get-replaced','ambiguous-form','ambiguous-get'].includes(kind))browser.bodyActions.prepare=async(...args)=>{
+      if(['form-role-changed','form-type-changed','form-replaced','form-missing','get-replaced','ambiguous-form','ambiguous-get'].includes(kind))browser.bodyActions.prepare=async(...args)=>{
         const result=await prepare(...args),tab=browser.tabs.get(args[0].pageId);
         const mutation=kind.startsWith('ambiguous-')
           ?'const form=document.querySelector("form");const other=form.cloneNode(true);other.elements.once.value="different body";form.parentNode.appendChild(other)'
+          :kind==='form-role-changed'?'const role=document.createElement("a");role.href=document.querySelector("form").action;role.textContent="Supplementary material";document.querySelector("article").appendChild(role)'
+          :kind==='form-type-changed'?'const meta=document.createElement("meta");meta.name="dc.type";meta.content="Supplementary material for journal article";document.head.appendChild(meta)'
           :kind==='form-missing'?'document.querySelector("form").remove()'
           :'const form=document.querySelector("form");form.replaceWith(form.cloneNode(true));document.querySelector("form").appendChild(document.querySelector("button").cloneNode(true));document.querySelector(".download-pdf").appendChild(document.querySelector("form").cloneNode(true))';
         await tab.view.webContents.executeJavaScript(mutation+(kind==='get-replaced'?';for(const form of document.querySelectorAll("form"))form.elements.once.value="current controls"':'')+';history.pushState({},"",location.pathname+location.search+"#redrawn")');
@@ -317,7 +320,7 @@ app.whenReady().then(async()=>{
         const leaf=path.join(data.workspace_root,data.output.temporary);assert.deepEqual(fs.readFileSync(leaf),payload);assert.deepEqual(identity(leaf),observed);
         if(kind==='popup-reservation')assert.equal(reservations.get(leaf)?.observed,true);
         if(kind==='completed-late-signals')assert.equal(events.findLast(event=>event.request_id===id&&event.event==='task_finished').outcome,'native_complete');
-      } else if(['form-missing','ambiguous-form','ambiguous-get'].includes(kind)) {
+      } else if(['form-role-changed','form-type-changed','form-role-refresh','form-missing','ambiguous-form','ambiguous-get'].includes(kind)) {
         assert.equal(result.diagnostic_code,'entry-unavailable');assert.equal(result.output_file,undefined);
         assert.equal(requests.filter(request=>request.url.includes('case='+kind)&&(/\/once\?/.test(request.url)||/\/pdfft/.test(request.url))).length,0);
       } else if(kind==='named-popup-collision') {

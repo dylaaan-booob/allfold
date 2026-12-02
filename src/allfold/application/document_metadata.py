@@ -101,6 +101,7 @@ class DocumentPdfResult:
     reader_result: ReaderResult | None = None
     ebsco_viewer_url: str | None = field(default=None, repr=False)
     current_landing_url: str | None = field(default=None, repr=False)
+    excluded_urls: frozenset[str] = field(default=frozenset(), repr=False)
 
 
 def validate_document_pdf_clues(value, *, target_doi=None):
@@ -108,7 +109,7 @@ def validate_document_pdf_clues(value, *, target_doi=None):
     if not isinstance(value, dict) or value.get('outcome') != 'retrieved' or value.get('diagnostic') or value.get('error'):
         raise DocumentMetadataFailed('Document PDF extraction failed')
     clues = value.get('pdf_clues')
-    if not isinstance(clues, dict) or set(clues) != {'status', 'landing_url', 'observed_at',
+    if not isinstance(clues, dict) or set(clues) - {'excluded_urls'} != {'status', 'landing_url', 'observed_at',
             'platform', 'content_type', 'identifiers', 'candidates', 'diagnostics'}:
         raise DocumentMetadataFailed('Invalid Document PDF clues')
     def public_url(url):
@@ -127,6 +128,10 @@ def validate_document_pdf_clues(value, *, target_doi=None):
                 or len(set(clues['diagnostics'])) != len(clues['diagnostics'])
                 or any(code not in {'pdf_parse_failed', 'pdf_budget_exceeded', 'pdf_context_missing'} for code in clues['diagnostics'])):
             raise ValueError('Invalid bounded clues')
+        roles = clues.get('excluded_urls', [])
+        if not isinstance(roles, list) or any(not public_url(url) for url in roles):
+            raise ValueError('Invalid Document resource roles')
+        excluded_urls = frozenset(roles)
         current, persisted = [], []
         reasons = {'pdf_budget_exceeded': 'overflow', 'pdf_context_missing': 'invalid-url', 'pdf_parse_failed': 'parse-failed'}
         diagnostics = list(dict.fromkeys(reasons[code] for code in clues['diagnostics']))
@@ -197,7 +202,7 @@ def validate_document_pdf_clues(value, *, target_doi=None):
         facts = facts.model_copy(update={'status': 'partial',
             'diagnostics': tuple(dict.fromkeys((*facts.diagnostics, 'invalid-url')))})
     return DocumentPdfResult(facts, tuple(current), value.get('recovery'), value.get('diagnostics_status'),
-        reader, viewer, current_landing_url=landing)
+        reader, viewer, current_landing_url=landing, excluded_urls=excluded_urls)
 
 
 def validate_document_metadata(value, *, target_doi=None):
@@ -226,11 +231,15 @@ def _paper_identity(paper, confirmed_article_url):
     identity = {}
     if paper.primary_identity is not None and paper.primary_identity.namespace == 'doi':
         identity['doi'] = paper.primary_identity.value
+    aliases = [item.value for item in paper.identities
+               if item.namespace == 'doi' and item.value != identity.get('doi')]
+    if aliases:
+        identity['doi_aliases'] = aliases
     if confirmed_article_url is not None:
         if not isinstance(confirmed_article_url, str) or not normalize_public_http_url(confirmed_article_url):
             raise ValueError('Expected a trusted confirmed article URL')
         identity['confirmed_article_url'] = confirmed_article_url
-    if not identity:
+    if not ('doi' in identity or 'confirmed_article_url' in identity):
         raise DocumentMetadataFailed('Document extraction requires DOI or confirmed article URL')
     return identity
 

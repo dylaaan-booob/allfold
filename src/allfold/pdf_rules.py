@@ -7,10 +7,14 @@ the iterator. Host routing uses the actual content URL rather than DOI prefixes.
 
 from __future__ import annotations
 
+import json
 import re
+from importlib.resources import files
 from dataclasses import dataclass, field as dataclass_field
 from typing import Iterator, Literal
 from urllib.parse import parse_qs, quote, unquote, urlsplit, urlunsplit
+
+import httpx
 
 from allfold.identifiers import normalize_external_id, valid_doi
 from allfold.pdf_catalog import API_CATALOG, RULE_CATALOG
@@ -57,8 +61,34 @@ class PdfTarget:
                 raise ValueError('Direct Paper identities must be canonical reliable identities')
 
     @property
+    def direct_dois(self) -> frozenset[str]:
+        values = {value for kind, value in self.direct_identities if kind == 'doi'}
+        if self.identity_doi:
+            values.add(self.identity_doi)
+        return frozenset(values)
+
+    @property
     def identity_doi(self) -> str | None:
         return valid_doi(self.doi)
+
+
+def body_resource_key(url: str) -> str:
+    """Compare validated HTTP resources while leaving path, query and request spelling intact."""
+    base = url.partition('#')[0]
+    parsed = urlsplit(base)
+    host = parsed.hostname
+    if not host.isascii():
+        try:
+            host = httpx.URL(scheme=parsed.scheme, host=host).raw_host.decode('ascii')
+        except httpx.InvalidURL:
+            pass  # An unmappable host supplies only its observed spelling.
+    if ':' in host:
+        host = '[' + host + ']'
+    port = parsed.port
+    if port is not None and port != (443 if parsed.scheme == 'https' else 80):
+        host += f':{port}'
+    query = '?' + parsed.query if '?' in base else ''
+    return f'{parsed.scheme}://{host}{parsed.path or "/"}{query}'
 
 
 @dataclass(frozen=True)
@@ -80,6 +110,12 @@ class PdfCandidate:
     recover_access: bool = dataclass_field(default=False, repr=False, compare=False)
     referer_observed: bool = dataclass_field(default=False, repr=False, compare=False)
     article_verified: bool = dataclass_field(default=False, repr=False, compare=False)
+
+    # Canonical resource keys learned on this article/Reader chain. Requests use url unchanged.
+    excluded_urls: frozenset[str] = dataclass_field(default=frozenset(), repr=False, compare=False)
+
+    def accepts_url(self, url: str) -> bool:
+        return (not self.excluded_urls or body_resource_key(url) not in self.excluded_urls) and body_url_eligible(self.target, url)
 
     def __post_init__(self) -> None:
         if not isinstance(self.target, PdfTarget) or self.stage not in {'P1', 'P2', 'P3', 'P4', 'P5'}:
@@ -179,6 +215,64 @@ _P1 = {
     'rsna': ('R016', '/doi/pdf/{doi}?download=true'),
     'world_scientific': ('R017', '/doi/pdf/{doi}?download=true'),
 }
+
+
+# Shared with the detached Document and live native form selection.
+_BODY_ROUTES = {host: (re.compile(group['path']), group.get('query'))
+    for group in json.loads(files('allfold').joinpath('pdf_body_routes.json').read_text())
+    for host in group['hosts']}
+
+
+def _route_doi(value):
+    decoded = unquote(value, errors='surrogateescape')
+    # Decode one layer on each side. Keep non-UTF-8 escapes distinct and never
+    # use a decoded spelling as the request URL.
+    if re.fullmatch(r'10\.[0-9]{4,9}/[^\s]+', value, re.I) or re.fullmatch(r'10\.[0-9]{4,9}/[^\s]+', decoded, re.I):
+        return decoded.casefold()
+    return None
+
+
+def body_url_eligible(target: PdfTarget, url: str) -> bool:
+    """Reject an explicit role or a comparable foreign DOI, leaving request bytes intact."""
+    parsed = urlsplit(url)
+    host = parsed.hostname
+    query = None
+    if host == 'journals.plos.org':
+        fields = parse_qs(parsed.query, keep_blank_values=True)
+        types = fields.get('type')
+        if types and 'manuscript' in types:
+            return False
+        if not re.fullmatch(r'/[a-z]+/article/file', parsed.path):
+            return True
+        if types == ['supplementary']:
+            return False
+        if types != ['printable']:
+            return True
+        query = 'id'
+    else:
+        route = _BODY_ROUTES.get(host)
+        if not route:
+            return True
+        pattern, query = route
+        match = pattern.fullmatch(parsed.path)
+        if not match:
+            return True
+    if query:
+        # Query parsing already decoded the component once.
+        values = parse_qs(parsed.query, keep_blank_values=True, errors='surrogateescape').get(query, ())
+        if len(values) != 1 or not values[0].strip():
+            return True
+        owner = valid_doi(values[0])
+    else:
+        owner = _route_doi(match[1])
+    if not owner or not target.direct_dois:
+        return True
+    owners = {owner}
+    if host == 'link.springer.com' and owner.endswith('_reference'):
+        # A regular DOI ending in _reference and Springer's in-press filename
+        # are both meaningful interpretations of this route.
+        owners.add(owner.removesuffix('_reference'))
+    return any(_route_doi(doi) in owners for doi in target.direct_dois)
 
 
 def iter_p1_candidates(target: PdfTarget, inputs: PdfRuleInputs | None = None) -> Iterator[PdfCandidate]:
@@ -443,9 +537,8 @@ def _article_transform(target: PdfTarget, platform: str | None, inputs: PdfRuleI
         if converted:
             # Compare one decoded layer on both sides without losing distinct
             # non-UTF-8 octets. The request still keeps its original spelling.
-            if (route_doi and target.identity_doi
-                    and unquote(route_doi, errors='surrogateescape').casefold()
-                    != unquote(target.identity_doi, errors='surrogateescape').casefold()):
+            if (route_doi and target.direct_dois and all(_route_doi(route_doi) != _route_doi(doi)
+                    for doi in target.direct_dois)):
                 return None
             # Preserve query spelling/order, filename case and existing escapes.
             # Fragment is not part of a request and is not copied to candidates.

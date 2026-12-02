@@ -6,6 +6,7 @@ const {BrowserFailure}=require('./browser-errors.cjs');
 const {waitFor}=require('./browser-task.cjs');
 const {publicClueURL}=require('./pdf-clues.cjs');
 const {validDOI}=require('./article-identity.cjs');
+const routes=require('../../../src/allfold/pdf_body_routes.json');
 const doiCasefold=require('./doi-casefold.json');
 // Native request ownership survives same-frame URL and DOM changes.
 const sourceFrame=doc=>({pageId:doc.pageId,processId:doc.processId,frameToken:doc.frameToken});
@@ -69,7 +70,7 @@ class BodyActionRuntime {
       let path=new URL(doc.url).pathname;
       try {path=decodeURI(path);}catch { /* Preserve the literal path when escapes cannot be decoded. */ }
       const doi=validDOI(doc.identity?.doi) || validDOI(path.match(/\/doi\/(?:abs\/|full\/)?(10\.\d{4,9}\/[^\s]+)$/)?.[1]);
-      const plan=await this.waitForReply(entry,'body:prepare',{id,candidate,doi,doiCasefold},frame,response,signal,deadline);
+      const plan=await this.waitForReply(entry,'body:prepare',{id,candidate,doi,doiCasefold,routes,aliases:doc.identity?.doi_aliases || []},frame,response,signal,deadline);
       entry.plan=plan;
       // Resolve only the controlled action's named destination, never grant the
       // current frame inventory native output authority.

@@ -179,7 +179,7 @@ async def main():
         assert missing.status_code == 200 and missing.json()['outcome'] == 'missing', missing.text
         assert missing.json()['paper']['body_present'] is False and missing.json()['paper']['metadata_present'] is False
         print(json.dumps({'type':'fixture_local','status':'settled','retry_attempt':retry_task.download_token.attempt}), flush=True)
-        cases=[(path,origin+'/'+path,None) for path in ['redirect?Signature=A%2FB', 'encoded', 'chunked', 'html.pdf', 'unknown', 'truncated', 'cancel', 'expiry', 'cross', 'cross-private', 'cross-unsafe', 'bad-encoding', 'close-delimited', 'challenge', 'disk-write', 'disk-flush', 'slow-writer', 'cross-referer', 'completed-late-signals', 'octet', 'missing-mime', 'wrong-mime', 'split-prefix', 'fake-pdf', 'cookie-progress']]
+        cases=[(path,origin+'/'+path,None) for path in ['redirect?Signature=A%2FB', 'range-part', 'range-full', 'encoded', 'chunked', 'html.pdf', 'unknown', 'truncated', 'cancel', 'expiry', 'cross', 'cross-private', 'cross-unsafe', 'bad-encoding', 'close-delimited', 'challenge', 'disk-write', 'disk-flush', 'slow-writer', 'cross-referer', 'completed-late-signals', 'octet', 'missing-mime', 'wrong-mime', 'split-prefix', 'fake-pdf', 'cookie-progress']]
         cases.extend([
             ('protected-cdn',secure_origin+'/protected.pdf?Signature=fixture',None),
             ('protected-cdn-warm',secure_origin+'/protected.pdf?Signature=renewed',None),
@@ -254,7 +254,7 @@ async def main():
                 assert saved.download.reason == reason
             if path=='background-cloudflare':assert not saved.download.reason.startswith('access-')
             if path=='pending-challenge':assert result.status=='cancelled'
-            success = path.startswith('protected-cdn') or path in {'redirect?Signature=A%2FB','encoded','chunked','cross','close-delimited','slow-writer','cross-referer','completed-late-signals','oxford-cdn','ieee-reader','octet','missing-mime','wrong-mime','split-prefix','cookie-progress','cross-challenge','long-public-url'}
+            success = path.startswith('protected-cdn') or path in {'redirect?Signature=A%2FB','range-full','encoded','chunked','cross','close-delimited','slow-writer','cross-referer','completed-late-signals','oxford-cdn','ieee-reader','octet','missing-mime','wrong-mime','split-prefix','cookie-progress','cross-challenge','long-public-url'}
             assert (result.status == 'completed') == success, (path,result)
             assert (saved.body is not None) == success
             if success:

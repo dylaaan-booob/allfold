@@ -64,10 +64,12 @@ def test_pubmed_native_date_shards_exhaust_esearch_window_and_report_impossible_
     def response(request):
         searches.append(request.url.params['term'])
         count = '10000' if len(searches)==1 else '0'
-        return httpx.Response(200,json={'esearchresult':{'count':count,'idlist':[]}})
+        ids = [str(i) for i in range(1, 10000)] if len(searches) == 1 else []
+        return httpx.Response(200,json={'esearchresult':{'count':count,'idlist':ids}})
     with DiscoveryClient('pubmed',transport=httpx.MockTransport(response),interval=0) as client:
         result = client.discover(A,parse_keyword_expression('causal'),'2026-10-01','2026-10-02')
-    assert result.status == 'empty' and len(searches)==3
+    assert result.status == 'failed' and len(searches)==3
+    assert any('date windows' in issue for issue in result.limitations)
     assert '"2026-10-01"[Date - Publication] : "2026-10-01"' in searches[1]
     with DiscoveryClient('pubmed',transport=httpx.MockTransport(lambda _:httpx.Response(200,
         json={'esearchresult':{'count':'10000','idlist':[]}})),interval=0) as client:
@@ -351,3 +353,31 @@ def test_successful_pubmed_summary_can_follow_an_unavailable_fetch():
     assert summary.status == 'complete'
     record, = summary.records
     assert [(item.kind.value, item.day) for item in record.dates] == [('received', 6)]
+
+
+@pytest.mark.parametrize('parent_changed', [True, False])
+def test_split_window_checks_distinct_child_pmids_and_parent_sample(parent_changed):
+    left = [str(i) for i in range(1, 5002)]
+    right = [str(i) for i in range(5001, 10001)]  # PMID 5001 has both publication dates.
+    parent = [*left, *right[1:-1]]
+    if parent_changed:
+        parent[0] = '156000'
+    windows = iter(((10000, parent, ''), (len(left), left, 'left'), (len(right), right, 'right')))
+
+    def response(request):
+        if request.url.path.endswith('/esearch.fcgi'):
+            count, ids, history = next(windows)
+            return httpx.Response(200, json={'esearchresult': {
+                'count': str(count), 'idlist': ids, 'webenv': history, 'querykey': '1'}})
+        params = request.url.params
+        ids = left if params['WebEnv'] == 'left' else right
+        start, size = int(params['retstart']), int(params['retmax'])
+        rows = ''.join(f'<PubmedArticle><MedlineCitation><PMID>{pmid}</PMID><Article>'
+                       '<Journal><ISSN>0006-341X</ISSN></Journal></Article></MedlineCitation></PubmedArticle>'
+                       for pmid in ids[start:start + size])
+        return httpx.Response(200, text=f'<PubmedArticleSet>{rows}</PubmedArticleSet>')
+
+    with DiscoveryClient('pubmed', interval=0, page_size=1000, transport=httpx.MockTransport(response)) as client:
+        result = client.discover(A, parse_keyword_expression('causal'), '2026-10-01', '2026-10-02')
+    assert len(result.records) == 10000
+    assert result.status == ('partial' if parent_changed else 'complete')

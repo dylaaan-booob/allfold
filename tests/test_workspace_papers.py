@@ -623,3 +623,152 @@ def test_trash_retains_authoritative_journal_group_until_metadata_is_cleared(tmp
         cleared = client.get('/api/ui/workspace').json()['papers'][0]
         assert cleared['status'] == 'trash' and not cleared['metadata_present']
         assert cleared['journal_key'] is None and not cleared['journal_issns']
+
+
+def test_workspace_uses_current_journal_matches_for_display_and_retry(tmp_path, monkeypatch):
+    from uuid import uuid4
+    from fastapi.testclient import TestClient
+    from allfold.config import AccessService, JournalConfig
+    from allfold.web.app import create_app
+    from allfold.web.settings_guard import accept_task_configuration
+    from electron_test_helpers import OfflineBridge
+    from settings_api_helpers import seed_library
+    from test_web_app import write_valid_config
+
+    config, workspace = write_valid_config(tmp_path)
+    a = AccessService.create('First', 'https://first.example/', access_method='manual')
+    b = AccessService.create('Second', 'https://second.example/', access_method='manual')
+    first = JournalConfig(name='Stored Journal', issn='0006-341X', eissn='1541-0420', access_service_id=a.id)
+    second = JournalConfig(name='Other Journal', issn='0090-5364', access_service_id=a.id)
+    workspace.mkdir()
+    with PaperRepository.create(workspace) as repository:
+        def failed(suffix, identifiers):
+            task = repository.admit_collection(repository.workspace_id, lifecycle_id=uuid4(), branches=('document',),
+                direct_ids=ExternalIds(doi=f'10.5555/{suffix}'),
+                metadata=PaperMetadata(title=suffix, journal='Saved venue', journal_issns=identifiers))
+            repository.commit_collection_branch(task.token, 'document', sequence=1, outcome='failed')
+            return repository.finish_collection(task.token)
+        unique = failed('unique', (first.eissn, first.issn, first.eissn))
+        multiple = failed('multiple', (second.issn, first.eissn))
+        revision = repository.revision
+
+    app = create_app(config, electron_bridge=OfflineBridge(), diagnostics_root=tmp_path / 'logs')
+    originals = JournalConfig.identifiers
+    with TestClient(app, base_url='http://localhost') as client:
+        previous_observation = 0
+        for journals, key, manual in [
+            ((first,), first.key, a.id),
+            ((second, first), None, a.id),
+            ((first, second.model_copy(update={'access_service_id': b.id})), None, None),
+            ((first, second.model_copy(update={'access_service_id': None})), None, None),
+            ((), None, None),
+            ((second.model_copy(update={'access_service_id': b.id}),), second.key, b.id),
+        ]:
+            seed_library(config, *journals, access_services=(a, b))
+            accept_task_configuration(app)
+            # Reading Journal identifiers should cost one pass over the accepted Library.
+            inspected = []
+            def identifiers(journal):
+                inspected.append(journal.key)
+                return originals.fget(journal)
+            with monkeypatch.context() as patch:
+                patch.setattr(JournalConfig, 'identifiers', property(identifiers))
+                response = client.get('/api/ui/workspace')
+            assert response.status_code == 200, response.text
+            data = response.json()
+            assert data['revision'] == revision and data['observation'] > previous_observation
+            previous_observation = data['observation']
+            rows = {paper['id']: paper for paper in data['papers']}
+            assert rows[str(unique.id)]['journal_key'] == (first.key if first in journals else None)
+            item = rows[str(multiple.id)]
+            assert item['journal_key'] == key
+            assert item['collection']['retry_service_id'] == manual
+            assert item['collection']['retry_reason'] == ('service-unprepared' if manual else None)
+            assert item['journal'] == 'Saved venue' and item['journal_issns'] == [second.issn, first.eissn]
+            assert len(inspected) <= len(journals)
+    with PaperRepository.open(workspace, read_only=True) as reader:
+        assert reader.snapshot() == (revision, (unique, multiple))
+
+
+def test_full_workspace_wire_matches_generic_encoding_of_projected_papers(tmp_path, monkeypatch):
+    from dataclasses import replace
+    from datetime import datetime
+    from fastapi.encoders import jsonable_encoder
+    from fastapi.responses import JSONResponse
+    from fastapi.testclient import TestClient
+    from allfold.application.paper_task_state import DownloadExecution, PaperOccupancy, PaperTaskState
+    from allfold.models import EvidenceDate, MetadataSource
+    from allfold.persistence.paper_repository import PaperDatabaseBusy
+    from allfold.web.app import create_app
+    from electron_test_helpers import OfflineBridge
+    from test_web_app import write_valid_config
+
+    config, workspace = write_valid_config(tmp_path)
+    stamp = datetime.fromisoformat('2025-10-01T01:02:03+08:00')
+    private = 'PRIVATE-FIXTURE-MARKER'
+    workspace.mkdir()
+    with PaperRepository.create(workspace) as repository:
+        rich = seed_paper(repository, direct_ids=ExternalIds(doi='10.5555/rich', pmid='42'),
+            metadata=PaperMetadata(title='A “β” 论文', journal_issns=('0006-341X',), notes='line 1\n行二',
+                discovered_at=stamp, publication_date='2026', ordinary_dates=('2025-02-04',),
+                preprint_evidence=(EvidenceDate(kind='preprint', provider='arxiv', year=2024, month=5,
+                    url=f'http://127.0.0.1/{private}'),), sources=(MetadataSource(provider='pubmed', record_id='42',
+                    retrieved_at=stamp, url=f'https://example.org/source?X-Amz-Signature={private}'),)))
+        downloaded = seed_paper(repository, direct_ids=ExternalIds(doi='10.5555/downloaded'),
+            metadata=PaperMetadata(title='B', discovered_at=stamp))
+        downloaded = seed_body(repository, downloaded.token, f'Documents/{private}.pdf', size_bytes=23)
+        trash = seed_paper(repository, direct_ids=ExternalIds(pmid='43'),
+            metadata=PaperMetadata(title='C', discovered_at=stamp))
+        trash = repository.exclude(trash.token)
+        hidden = seed_paper(repository, direct_ids=ExternalIds(pmid='44'), metadata=PaperMetadata(title='Clear'))
+        hidden = repository.unexclude(repository.clear_metadata(repository.exclude(hidden.token).token).token)
+        ordered = (rich, downloaded, trash, hidden)
+        revision = repository.revision
+
+    app = create_app(config, electron_bridge=OfflineBridge(), diagnostics_root=tmp_path / 'logs')
+    host = app.state.workspace_tasks
+    capture = host.read_papers
+    def with_progress(*args, **kwargs):
+        return replace(capture(*args, **kwargs), states={rich.id: PaperTaskState(occupancy=PaperOccupancy(download=True),
+            download=DownloadExecution('synthetic-task', False, True, 400, 12, 23, 2),
+            source_observations=((('pdf_attempt', 1), ('source', 'P2')), (('pdf_attempt', 2), ('source', 'P4'))))})
+    monkeypatch.setattr(host, 'read_papers', with_progress)
+    converted = []
+    def observe_encoder(data):
+        converted.append(tuple(data))
+        return jsonable_encoder(data)
+    monkeypatch.setattr('allfold.web.ui.jsonable_encoder', observe_encoder)
+
+    with TestClient(app, base_url='http://localhost') as client:
+        batch = client.get('/api/papers', params=[('workspace_id', str(rich.workspace_id)),
+                           *(('paper_id', str(p.id)) for p in ordered)])
+        assert batch.status_code == 200 and len(converted) == 1
+        expected = batch.json()
+        observation = expected['observation'] + 1
+        papers = expected['papers']
+        for paper in papers:
+            paper['observation'] = observation
+        assert [p['status'] for p in papers] == ['candidate', 'downloaded', 'trash', None]
+        assert papers[0]['discovered_at'] == papers[0]['sources'][0]['retrieved_at'] == stamp.isoformat()
+        assert papers[0]['preprints'][0]['date'] == '2024-05'
+        assert papers[0]['download']['received_bytes'] == 12
+        assert papers[0]['download']['source_observations'][0]['subsequent_attempted']
+        assert papers[0]['download']['unavailable_reason'] == 'paper-busy'
+        expected_wire = JSONResponse(jsonable_encoder(dict(workspace_id=rich.workspace_id, revision=revision,
+            observation=observation, initialized=True, papers=papers, sources=[dict(key='0006-341X', name='Biometrics')],
+            csrf_token=app.state.csrf_token, counts=dict(candidates=1, downloaded=1, trash=1))),
+            headers={'Cache-Control': 'no-store'})
+        result = client.get('/api/ui/workspace')
+        assert result.status_code == expected_wire.status_code == 200
+        assert private.encode() not in result.content
+        assert result.content == expected_wire.body
+        assert dict(result.headers) == dict(expected_wire.headers) | {
+            'x-allfold-state-context': app.state.business_changes.context_stamp}
+        assert len(converted) == 1
+
+        def busy(*args, **kwargs):
+            raise PaperDatabaseBusy('fixture busy')
+        monkeypatch.setattr(host, 'read_papers', busy)
+        failed = client.get('/api/ui/workspace')
+        assert failed.status_code == 503 and failed.content == b'{"message":"fixture busy"}'
+        assert converted[-1] == ('message',)

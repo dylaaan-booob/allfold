@@ -109,6 +109,19 @@ It retains the current Document's observed content URL and identifiers. After
 its current P3/P4 clues, these may qualify previously unavailable templates before
 P5, still bound to the original Paper.
 
+A visible label or explicit supplementary-material section in the current article
+can disqualify that exact resource across Meta, site links, subsequent responses,
+Reader handoffs and the final transfer URL. Matching ignores fragments and normalizes
+the scheme, host and default port while preserving path and query spelling. Hidden
+label text does not qualify a link. A conflicting DOI or an explicit non-body
+record type in the page head also disqualifies a verified continuation. New Document snapshots filter the candidates while
+the page still supplies their roles. Old snapshots retain whatever evidence
+their saved URLs carry. Explicit publisher PDF routes compare the resource's
+own DOI with all direct DOI identities of the Paper. Opaque repository and signed
+URLs, accepted manuscripts and names containing “supplement” remain eligible
+without independent negative evidence. A disqualified completed transfer is
+cleaned before the next candidate can publish.
+
 For a journal article with a DOI and one assigned EBSCO Service, ordinary
 Download starts with the EBSCO DOI search. A saved Journal ISSN
 assignment remains usable when the publication type is missing. A source-local failure
@@ -217,7 +230,10 @@ absent total means unknown. File proofs, roots, signed URLs and exceptions stay
 private. The same response supplies exactly one five-byte `%PDF-` type observation,
 independent of HTTP MIME. The prefix is replayed into the original backpressured
 pipeline without losing bytes or issuing GET/HEAD again. HTML carrying PDF MIME
-cannot become a body. No Content-Length equality, minimum size, EOF/structure/text/
+cannot become a body. An ordinary Session GET rejects a single HTTP 206 whose valid
+`Content-Range` proves a strict subrange of a known representation. A range
+covering the whole representation remains eligible. This check uses the response
+headers and applies only to the unassembled Session stream. No Content-Length equality, minimum size, EOF/structure/text/
 identity/hash/version validation is added. Non-PDF responses are read up to
 the bridge's message capacity. If a read ends early, complete usable fields
 remain available and the observation is marked partial.
@@ -365,7 +381,14 @@ New bodies use `Documents/<paper UUID>.pdf`. Streams are staged on the same file
 at `Documents/.downloads/<paper UUID>.<attempt>.part`. Existing legal
 `Documents/...` body paths remain usable without migration or renaming.
 `ManagedBodyFiles` pins no-follow directory descriptors and, for streams,
-exclusively creates the regular inode. Native output uses the observed inode
+exclusively creates the regular inode. Workspace ancestor pins last for the attempt.
+After a failed candidate's writer or item settles and its owned staging output
+is cleaned, its directory pins close before the next physical request. The winning
+candidate keeps its pins through publication. Cancellation while the Future is
+pending keeps the worker, browser owner and staging output occupied. A cancelled
+Future or an explicit `resource_closed: false` leaves the original reservation
+and output proof held for unconfirmed cleanup and prevents another candidate
+from using that path. Native output uses the observed inode
 described above. Private output facts record Workspace/Documents/staging and
 disposal directory identities plus that actual inode; a planned filename alone
 grants no authority. Main verifies live directories and its opened descriptor

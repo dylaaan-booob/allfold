@@ -18,7 +18,8 @@ app.whenReady().then(async()=>{
   const task=run=>browser.operation?run():browser.runTask(signal,{request_id:randomUUID()},run);
   const open=async(body,doi='10.5555/target',options={})=>{
     destination='https://article.invalid/current';routes.set(destination,{body});
-    return task(()=>browser.openPaperPage({workspace_identity:'a'.repeat(64),paper_id:randomUUID()},doi,{signal,deadline:Date.now()+2000,...options}));
+    // Allow a cold renderer to open the test article. Timeout cases supply their own deadline.
+    return task(()=>browser.openPaperPage({workspace_identity:'a'.repeat(64),paper_id:randomUUID()},doi,{signal,deadline:Date.now()+8000,...options}));
   };
   try {
     await browser.ready;
