@@ -16,6 +16,13 @@ from allfold.persistence.paper_repository import PaperRecord, StaleWriteError, I
 from allfold.providers.provider_http import Cancelled, ProviderBudgetExceeded
 
 
+_BODY_API_SCOPES = {
+    'elsevier': ('api.elsevier.com', '/content/article/'),
+    'wiley_tdm': ('api.wiley.com', '/onlinelibrary/tdm/v1/articles/'),
+    'aps_harvest': ('harvest.aps.org', '/v2/journals/articles/'),
+}
+
+
 @dataclass(frozen=True)
 class _BodyRequest:
     primary: object
@@ -156,9 +163,8 @@ def _consume(reservation, repository, files, candidate, progress, *, recover_ser
         return CandidateResult('skipped', diagnostic='native-unavailable'), None, ''
     credential = None
     if candidate.credential:
-        from allfold.pdf_http import _API_SCOPES
         secret = dict((reservation.body_request.http_options or {}).get('credentials', ())).get(candidate.credential)
-        scope = _API_SCOPES.get(candidate.credential)
+        scope = _BODY_API_SCOPES.get(candidate.credential)
         url = urlsplit(candidate.url)
         if not secret or not scope:
             return CandidateResult('skipped', diagnostic='credential-unavailable'), None, ''
