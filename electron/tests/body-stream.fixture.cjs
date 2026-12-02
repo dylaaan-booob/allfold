@@ -213,7 +213,7 @@ process.once('uncaughtException',failFixture);
   let ebscoCase;
   const context=vm.createContext({browser,send,executeBodyStream:(browser,data,options)=>executeBodyStream(browser,data,{...options,observe:timing=>{
     options.observe(timing);throw Error('synthetic observation failure');
-  }}),executeLocalBody,visitManualService,shell,verifyLocalBodyAssociation,operations:new Map(),exiting:false,AbortController,WebSocket,
+  }}),executeLocalBody,visitManualService,shell,verifyLocalBodyAssociation,operations:new Map(),exiting:false,disconnectedDrain:null,AbortController,WebSocket,
     CONTROL_ACTIONS:new Set(['cas_credentials','diagnostics_reset']),RESOURCE_ACTIONS:new Set(['invalidate_access','release_workflow_pages']),
     BrowserFailure,diagnosticFor,invocationRecovery,Date,Number,Promise,
     readerDiagnosticFields:require('../src/browser/pdf-clues.cjs').readerDiagnosticFields,
