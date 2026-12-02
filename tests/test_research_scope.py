@@ -17,11 +17,9 @@ from allfold.config import LibraryState, JournalConfig, AccessService
 from settings_api_helpers import REGISTRY_FIXTURE, registry
 
 
-def test_incremental_name_scope_merges_overlapping_registry_evidence_without_writes(tmp_path):
+def test_incremental_alias_scope_preserves_verified_pair_and_saved_state(tmp_path):
     registry(tmp_path, [
-        ('Biometrics', '0006-341X', None, 'Wiley', 'Scopus', 'Active'),
-        ('Biometrics', '0006-341X', '1541-0420', 'Wiley', 'SCIE', None),
-        ('Biometrics', None, '1541-0420', 'Wiley', 'SSCI', None),
+        ('Biometrics', ('0006-341X', '1541-0420'), 'Wiley', ('Old title',)),
     ])
     config = tmp_path / 'monitor.yaml'
     config.write_text('name: test\n')
@@ -30,14 +28,15 @@ def test_incremental_name_scope_merges_overlapping_registry_evidence_without_wri
     from allfold.persistence.user_state import ContentRevision
     compare_write_user_state(config, initial, ContentRevision(False, None))
     before = load_user_state(config)
-    plan = preview_research_scope(config, tmp_path / REGISTRY_FIXTURE, '- Biometrics\n', filename='scope.md')
+    source = '| Journal | ISSN | eISSN |\n| --- | --- | --- |\n| Old title | 0006-341X | 1541-0420 |\n'
+    plan = preview_research_scope(config, tmp_path / REGISTRY_FIXTURE, source, filename='scope.md')
     assert load_user_state(config).revision == before.revision
     assert plan.rows[0].status == 'add'
     assert len(plan.rows[0].candidates) == 1
-    assert len(plan.rows[0].candidates[0]['sources']) == 3
+    assert plan.rows[0].candidates[0]['aliases'] == [dict(role='alias', name='Old title')]
     confirm_research_scope(plan)
     saved = load_user_state(config).state
-    assert saved.journals == (initial.journals[0], JournalConfig(name='Biometrics', issn='0006-341X', eissn='1541-0420'))
+    assert saved.journals == (initial.journals[0], JournalConfig(name='Old title', issn='0006-341X', eissn='1541-0420'))
     assert saved.groups == ('Existing',)
 
 
@@ -198,9 +197,9 @@ def test_http_import_confirm_binds_the_preview_without_querying_gokb_again(tmp_p
 
 def test_ambiguous_and_substring_names_require_choice_and_corrected_identifiers_are_verified(tmp_path, empty_openalex):
     registry(tmp_path, [
-        ('Annals', '0090-5364', None, 'IMS', 'Scopus', 'Active'),
-        ('Annals', '1932-6157', None, 'IMS', 'SCIE', None),
-        ('Biometrics', '0006-341X', None, 'Wiley', 'SCIE', None),
+        ('Annals', ('0090-5364',), 'IMS', ()),
+        ('Annals', ('1932-6157',), 'IMS', ()),
+        ('Biometrics', ('0006-341X',), 'Wiley', ()),
     ])
     config = tmp_path/'target.yaml'
     source = '# Research Scope\n\n- Annals\n- Biom\n- Unknown title\n'
@@ -208,7 +207,7 @@ def test_ambiguous_and_substring_names_require_choice_and_corrected_identifiers_
     assert [r.status for r in first.rows] == ['unresolved','unresolved','unresolved']
     assert not (tmp_path/'.allfold').exists()
     corrected = preview_research_scope(config, tmp_path / REGISTRY_FIXTURE, source, filename='scope.md', choices={
-        '0': {'candidate': {'issn': '0090-5364', 'eissn': None}},
+        '0': {'candidate': {'source_id': 'S1', 'identifier': '0090-5364'}},
         '1': {'journal':'Biometrics','issn':'0006-341X'},
         '2': {'journal':'Biometrics','issn':'0006-3411'},
     })
@@ -217,29 +216,27 @@ def test_ambiguous_and_substring_names_require_choice_and_corrected_identifiers_
     assert [j.key for j in load_user_state(config).state.journals] == ['0090-5364','0006-341X']
 
 
-@pytest.mark.parametrize('eissn', ['1541-0420', '0090-5364'])
-@pytest.mark.parametrize('source', [
-    '- Biometrics\n',
-    '| Journal | ISSN |\n| --- | --- |\n| Biometrics | 0006-341X |\n',
+@pytest.mark.parametrize(('chosen', 'expected'), [
+    ({'source_id': 'S1', 'identifier': '1541-0420'}, '1541-0420'),
+    ({'source_id': 'S2', 'identifier': '0090-5364'}, '0090-5364'),
+    ({'source_id': 'S1', 'identifier': '0006-341X'}, None),
+    ({'source_id': 'S1', 'identifier': '0090-5364'}, None),
 ])
-def test_ambiguous_candidates_sharing_print_issn_can_select_either_complete_pair(tmp_path, eissn, source):
-    registry(tmp_path, [
-        ('Biometrics', '0006-341X', '1541-0420', 'Wiley', 'SCIE', None),
-        ('Biometrics', '0006-341X', '0090-5364', 'Wiley', 'Scopus', 'Active'),
+def test_shared_name_and_number_require_a_distinguishable_selected_range(tmp_path, chosen, expected):
+    path = registry(tmp_path, [
+        ('Biometrics', ('0006-341X', '1541-0420'), 'Wiley', ()),
+        ('Biometrics', ('0006-341X', '0090-5364'), 'Other Publisher', ()),
     ])
-    config, path = tmp_path / 'target.yaml', tmp_path / REGISTRY_FIXTURE
-    first = preview_research_scope(config, tmp_path / REGISTRY_FIXTURE, source, filename='scope.md')
+    config = tmp_path / 'target.yaml'
+    first = preview_research_scope(config, path, '- Biometrics', filename='scope.md')
     assert first.rows[0].status == 'unresolved'
     assert len(first.rows[0].candidates) == 2
     assert not (tmp_path / '.allfold').exists()
-    chosen = preview_research_scope(config, tmp_path / REGISTRY_FIXTURE, source, filename='scope.md', choices={
-        '0': {'candidate': {'issn': '0006-341X', 'eissn': eissn}},
-    })
-    assert chosen.rows[0].status == 'add', chosen.rows[0].messages
-    expected = JournalConfig(name='Biometrics', issn='0006-341X', eissn=eissn)
-    assert chosen.rows[0].journal == expected
-    confirm_research_scope(chosen)
-    assert load_user_state(config).state.journals == (expected,)
+    plan = preview_research_scope(config, path, '- Biometrics', filename='scope.md',
+                                  choices={'0': {'candidate': chosen}})
+    assert plan.rows[0].status == ('add' if expected else 'unresolved')
+    confirm_research_scope(plan)
+    assert load_user_state(config).state.journals == ((JournalConfig(name='Biometrics', issn=expected),) if expected else ())
 
 
 def test_invalid_supplied_service_and_remote_failure_do_not_block_identified_journal(tmp_path):
@@ -450,3 +447,94 @@ def test_unknown_legacy_section_is_ignored_without_changing_input_or_scope(tmp_p
     assert confirmed.revision == saved.revision
     assert legacy.read_bytes() == original
     assert '## Conferences' not in export_research_scope(config)
+
+
+def test_local_range_conflict_never_resolves_from_a_remote_vote(tmp_path):
+    class Offline:
+        def get_source_by_issn(self, value):
+            pytest.fail(f'unexpected remote vote on {value}')
+    path = registry(tmp_path)
+    contents = ('| Journal | ISSN | eISSN |\n| --- | --- | --- |\n'
+                '| Annals | 1234-5679 | 0090-5364 |\n| Annals | 1234-5679 | |\n')
+    plan = preview_research_scope(tmp_path / 'target.yaml', path, contents, filename='scope.md', client=Offline())
+    assert [row.status for row in plan.rows] == ['unresolved', 'unresolved']
+    assert not plan.proposed.journals
+
+
+@pytest.mark.parametrize(('name', 'issn', 'eissn', 'choice', 'status', 'saved'), [
+    ('Ganhanqu Yanjiu', '', '', None, 'add', ('1001-4675', None)),
+    ('Acta Gymnica', '', '', None, 'unresolved', None),
+    ('Acta Gymnica', '', '', ('S4210190085','2336-4912'), 'add', ('2336-4912',None)),
+    ('Acta Universitatis Palackianae Olomucensis. Gymnica', '1212-1185', '1213-8312', None, 'unresolved', None),
+    ('Surgery', '', '', None, 'unresolved', None),
+    ('Surgery', '', '', ('S4210173306','0039-6060'), 'add', ('0039-6060',None)),
+    ('', '0749-2227', '', None, 'unresolved', None),
+    ('Journal of law and politics', '0749-2227', '', None, 'add', ('0749-2227',None)),
+    ('Biometrics', '', '1541-0420', None, 'add', (None,'1541-0420')),
+    ('Biometrics', '0006-341X', '1541-0420', None, 'add', ('0006-341X','1541-0420')),
+])
+def test_snapshot_identity_cases_round_trip_only_the_confirmed_scope(tmp_path, name, issn, eissn, choice, status, saved):
+    catalog = Path(__file__).resolve().parents[1] / 'resources/journal-registry.sqlite'
+    config = tmp_path / 'library.yaml'
+    text = f'| Journal | ISSN | eISSN |\n| --- | --- | --- |\n| {name} | {issn} | {eissn} |\n'
+    choices = {'0': {'candidate': dict(zip(('source_id','identifier'), choice))}} if choice else None
+    plan = preview_research_scope(config, catalog, text, filename='scope.md', choices=choices, client=object())
+    assert plan.rows[0].status == status, plan.rows[0].messages
+    assert not (tmp_path / '.allfold').exists()
+    confirm_research_scope(plan)
+    journals = load_user_state(config).state.journals
+    if saved:
+        journal, = journals
+        assert (journal.name, journal.issn, journal.eissn, journal.key) == (name, *saved, saved[0] or saved[1])
+        assert f'| {name} | {saved[0] or ""} | {saved[1] or ""} |' in export_research_scope(config)
+    else:
+        assert journals == ()
+
+
+def test_preview_counts_exact_sources_including_unnumbered_beyond_display_limit(tmp_path):
+    from allfold.application.journal_lookup import search_journals
+    name = 'Jurnal Pengabdian Kepada Masyarakat'
+    catalog = Path(__file__).resolve().parents[1] / 'resources/journal-registry.sqlite'
+    assert len(search_journals(catalog, name, client=object())) == 50
+    plan = preview_research_scope(tmp_path/'library.yaml', catalog, f'- {name}', filename='scope.md', client=object())
+    row, = plan.rows
+    assert row.status == 'unresolved' and len(row.candidates) == 109
+    mixed = registry(tmp_path, [('Shared title', (), None, ()), ('Shared title', ('0006-341X',), 'Press', ())])
+    plan = preview_research_scope(tmp_path/'library.yaml', mixed, '- Shared title', filename='scope.md', client=object())
+    assert plan.rows[0].status == 'unresolved' and len(plan.rows[0].candidates) == 2
+    assert sum(bool(c['identifiers']) for c in plan.rows[0].candidates) == 1
+
+
+def test_substring_requires_user_selection_and_preserves_the_selected_full_title(tmp_path):
+    catalog = registry(tmp_path)
+    text = '- Biom'
+    config = tmp_path / 'library.yaml'
+    first = preview_research_scope(config, catalog, text, filename='scope.md')
+    assert first.rows[0].status == 'unresolved'
+    candidate, = first.rows[0].candidates
+    plan = preview_research_scope(config, catalog, text, filename='scope.md', choices={
+        '0': {'candidate': {'source_id': candidate['source_id'], 'identifier': '0006-341X'}}})
+    assert plan.rows[0].status == 'add'
+    confirm_research_scope(plan)
+    assert load_user_state(config).state.journals == (JournalConfig(name='Biometrics', issn='0006-341X'),)
+
+
+def test_paged_live_name_result_requires_explicit_source_even_for_one_number(tmp_path):
+    from allfold.providers.openalex import OpenAlexClient
+    path = registry(tmp_path)
+    calls = []
+    def live(request):
+        calls.append(request.url.path)
+        return httpx.Response(200, json={'meta': {'count': 120}, 'results': [{
+            'id': 'https://openalex.org/S987', 'display_name': 'Single visible result', 'type': 'journal',
+            'issn': ['1234-5679'], 'host_organization': 'https://openalex.org/I7',
+            'host_organization_name': 'University repository'}]})
+    args = (tmp_path / 'library.yaml', path, '- Single visible result')
+    with OpenAlexClient(transport=httpx.MockTransport(live)) as provider:
+        first = preview_research_scope(*args, filename='scope.md', client=provider)
+        assert first.rows[0].status == 'unresolved' and first.rows[0].candidates[0]['publisher'] is None
+        plan = preview_research_scope(*args, filename='scope.md', client=provider,
+            choices={'0': {'candidate': {'source_id': 'S987', 'identifier': '1234-5679'}}})
+    assert plan.rows[0].status == 'add'
+    assert confirm_research_scope(plan).state.journals == (JournalConfig(name='Single visible result', issn='1234-5679'),)
+    assert calls == ['/sources', '/sources']

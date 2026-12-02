@@ -1,54 +1,84 @@
-"""Local Registry searches retain complete identity evidence at SQLite limits."""
-import sqlite3
+"""The shipped directory preserves Source identities independently of display limits."""
+from pathlib import Path
+
+import pytest
 
 from allfold.application.journal_lookup import search_journals
+from allfold.config import ConfigurationError
 from settings_api_helpers import registry
 
 
-def test_broad_name_search_stays_within_sqlite_parameter_limit_and_keeps_related_sources(tmp_path, monkeypatch):
-    path = registry(tmp_path, [
-        ('Journal Alpha', '0006-341X', None, 'Wiley', 'Scopus', 'Active'),
-        ('Biometrics', '0006-341X', '1541-0420', 'Wiley', 'SCIE', None),
-        ('Biometrics electronic', None, '1541-0420', 'Wiley', 'SSCI', None),
-        ('Journal Beta', '0090-5364', '1932-6157', 'IMS', 'Scopus', 'Active'),
-        ('Journal Gamma', '1234-5679', '2049-3630', 'Fixture', 'Scopus', 'Active'),
-    ])
-    connect = sqlite3.connect
-    def limited_connection(*args, **kwargs):
-        connection = connect(*args, **kwargs)
-        connection.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 8)
-        return connection
-    monkeypatch.setattr(sqlite3, 'connect', limited_connection)
-
-    found = search_journals(path, 'Journal', limit=None)
-    assert [(row['issn'], row['eissn']) for row in found] == [
-        ('0006-341X', '1541-0420'), ('0090-5364', '1932-6157'), ('1234-5679', '2049-3630'),
-    ]
-    assert [source['title'] for source in found[0]['sources']] == [
-        'Journal Alpha', 'Biometrics', 'Biometrics electronic',
-    ]
-    assert search_journals(path, 'Journal', limit=2) == found[:2]
-
-
-def test_a_pair_joining_two_components_keeps_first_source_order_and_all_evidence(tmp_path):
-    path = registry(tmp_path, [
-        ('First title', '0006-341X', None, 'Wiley', 'Scopus', 'Active'),
-        ('Second title', None, '1541-0420', 'Wiley', 'Scopus', 'Active'),
-        ('Connecting title', '0006-341X', '1541-0420', 'Wiley', 'SCIE', None),
-    ])
-    found = search_journals(path, 'title')
-    assert len(found) == 1
-    assert (found[0]['name'], found[0]['issn'], found[0]['eissn']) == ('First title', '0006-341X', '1541-0420')
-    assert [source['title'] for source in found[0]['sources']] == ['First title', 'Second title', 'Connecting title']
+def test_real_openalex_catalog_preserves_source_identity_and_verified_alias():
+    path = Path(__file__).resolve().parents[1] / 'resources/journal-registry.sqlite'
+    old, = [c for c in search_journals(path, 'Ganhanqu Yanjiu') if c['name'] == 'Arid Zone Research']
+    assert '1001-4675' in old['identifiers']
+    assert old['follow_options'] == [{'name': 'Ganhanqu Yanjiu', 'identifier': '1001-4675'}]
 
 
 def test_registry_lookup_refuses_symlinked_resource(tmp_path):
-    import pytest
-    from allfold.config import ConfigurationError
-
     original = registry(tmp_path)
     provided = tmp_path / 'registry-link.sqlite'
     provided.symlink_to(original)
     with pytest.raises(ConfigurationError, match='without symlinks'):
         search_journals(provided, 'Biometrics')
     assert original.is_file()
+
+
+def test_literal_substrings_match_aliases_and_unusable_candidates_remain_visible(tmp_path):
+    path = registry(tmp_path, [
+        ('A_10%年報', ('0006-341X',), 'Press', ('Title #１',)),
+        ('A3100年報', (), None, ('Title #2',)),
+        ('Unsafe | Main', ('0090-5364',), None, ('Old safe name',)),
+    ])
+    assert [row['source_id'] for row in search_journals(path, '_10%')] == ['S1']
+    rows = search_journals(path, '年報')
+    assert {row['source_id'] for row in rows} == {'S1', 'S2'}
+    assert next(row for row in rows if row['source_id'] == 'S2')['follow_options'] == []
+    assert search_journals(path, 'title  #1')[0]['follow_options'] == [
+        {'name': 'title  #1', 'identifier': '0006-341X'}]
+    bad, = search_journals(path, '0090-5364')
+    assert bad['name'] == 'Unsafe | Main' and not bad['follow_options']
+    assert search_journals(path, 'Old safe name')[0]['follow_options'] == [
+        {'name': 'Old safe name', 'identifier': '0090-5364'}]
+
+
+def test_hidden_same_number_and_name_prevents_irreproducible_follow(tmp_path):
+    from allfold.application.journal_lookup import verify_journal
+    from allfold.config import JournalConfig
+
+    shared = '0006-341X'
+    names = ['Duplicate', *(f'Journal {i}' for i in range(49)), 'Duplicate']
+    path = registry(tmp_path, [(name, (shared,), None, ()) for name in names])
+    results = search_journals(path, shared)
+    assert len(results) == 50 and results[0]['source_id'] == 'S1'
+    assert not results[0]['follow_options']
+    with pytest.raises(ConfigurationError, match='ambiguous'):
+        verify_journal(path, JournalConfig(name='Duplicate', issn=shared))
+    assert verify_journal(path, JournalConfig(name='Journal 1', issn=shared)).key == shared
+
+
+def test_custom_retired_and_corrupt_directories_fail_without_a_remote_query(tmp_path):
+    import sqlite3
+
+    class Offline:
+        def search_sources(self, query):
+            pytest.fail(f'unexpected OpenAlex request {query}')
+    path = tmp_path / 'custom.sqlite'
+    with sqlite3.connect(path) as connection:
+        connection.execute('CREATE TABLE journals(title,issn,eissn,publisher,source,status)')
+    original = path.read_bytes()
+    with pytest.raises(ConfigurationError, match='Unsupported Journal Registry format.*Remove the journal_registry'):
+        search_journals(path, 'Biometrics', client=Offline())
+    assert original == path.read_bytes()
+    path.write_bytes(b'broken SQLite')
+    with pytest.raises(ConfigurationError, match='unavailable'):
+        search_journals(path, 'Biometrics', client=Offline())
+
+
+def test_incomplete_registry_schema_is_an_error_even_for_an_absent_title(tmp_path):
+    import sqlite3
+    path = registry(tmp_path)
+    with sqlite3.connect(path) as db:
+        db.execute('DROP TABLE aliases')
+    with pytest.raises(ConfigurationError, match='Unsupported Journal Registry format'):
+        search_journals(path, 'No local match', client=object())

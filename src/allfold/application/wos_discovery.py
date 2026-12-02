@@ -12,12 +12,10 @@ from allfold.application.browser_runtime import BrowserGateway, ElectronDisconne
 from allfold.application.carsi_entry import service_entry
 from allfold.application.integrated_run import IntegratedDiscovery
 from allfold.application.run_commit import RunWorkspaceSnapshot
-from allfold.application.run_state import RunIdentifierFact, RunJournalFact
+from allfold.application.run_state import RunJournalFact
 from allfold.browser_diagnostics import format_browser_diagnostic, normalize_browser_diagnostic
-from allfold.config import ConfigurationError
 from allfold.date_range import resolve_date_range
 from allfold.identifiers import strong_identifiers
-from allfold.persistence.journal_registry import local_candidates
 from allfold.persistence.paper_repository import InvalidPaperState
 from allfold.persistence.safe_write import ContentChangedError
 from allfold.progress import ActivityKind, ActivityUpdate, ProgressEvent
@@ -86,7 +84,6 @@ class WoSDiscoveryStage:
         compiled = compile_wos_query(config.keyword_ast)
         dates = resolve_date_range(config.date_spec)
         query = combined_query(compiled, config.journals, dates.from_date, dates.to_date)
-        not_listed, warnings = self._journal_hints(config)
         prepared = self.login.prepared_authority(saved, service.id)
         if service.access_method == 'manual' and prepared is None:
             raise ValueError('Open the Manual Web of Science Service with Visit')
@@ -111,7 +108,7 @@ class WoSDiscoveryStage:
                         service_entry=entry, cancelled=cancel_event, revoked=threading.Event(),
                         access_scope=access_scope, pending=None, cleanup_failed=False, progress_callback=progress_callback,
                         evidence=[], records=WoSRecords(), query=query, search_total=None, query_finished=False,
-                        seen_uts=set(), batches=[], not_listed=not_listed, warnings=warnings,
+                        seen_uts=set(), batches=[],
                         issues=[], date_warnings=[], journal_counts={}, raw_records=0,
                         unmatched_journal_records=0, matched_journal_records=0, eligible_records=0, no_doi=0,
                         identifiers={identifier: journal for journal in config.journals for identifier in journal.identifiers},
@@ -189,25 +186,6 @@ class WoSDiscoveryStage:
         if task['revoked'].is_set():
             raise InvalidPaperState('WoS access authority was revoked')
         self.browser_lock.require(task['owner'])
-
-    @staticmethod
-    def _journal_hints(config):
-        not_listed, warnings = {}, []
-        try:
-            for journal in config.journals:
-                candidates = local_candidates(config.journal_registry, journal.key)
-                sources = {source['source'] for candidate in candidates
-                           if (candidate['issn'], candidate['eissn']) == (journal.issn, journal.eissn)
-                           for source in candidate['sources']}
-                if not sources & {'SCIE', 'SSCI', 'ESCI', 'AHCI'}:
-                    not_listed[journal.key] = journal.name
-            if not_listed:
-                warnings.append('未列入当前本地 WoS 来源清单（非实时收录核查，仍参与检索）：' +
-                                '、'.join(not_listed.values()))
-        except ConfigurationError as error:
-            not_listed = {}
-            warnings.append(f'无法核对本地 WoS 来源清单；仍使用保存的标识检索：{error}')
-        return not_listed, warnings
 
     def _consume_export(self, task, batch, filename, root):
         issues = []
@@ -434,18 +412,13 @@ class WoSDiscoveryStage:
         status = ('cancelled' if task['cancelled'].is_set() else 'partial' if problems and records else
                   'failed' if problems else 'complete' if records else 'empty')
         config = task['snapshot'].config
-        not_listed = task['not_listed']
         counts = task['journal_counts']
         results = tuple(DiscoveryResult('wos', SourceScope('journal', journal.name, journal.key, journal.identifiers),
             status, tuple(record for record in records if journal.key in record.monitor_journal_issns),
-            tuple(dict.fromkeys((*problems, *task['warnings']))), counts.get(journal.key, 0), task['search_total'])
+            tuple(dict.fromkeys(problems)), counts.get(journal.key, 0), task['search_total'])
             for journal in config.journals)
         journals = tuple(RunJournalFact(key=journal.key, name=journal.name,
-            status='hint' if journal.key in not_listed else 'observed',
-            records=counts.get(journal.key),
-            identifiers=tuple(RunIdentifierFact(issn=issn, status='local_not_listed')
-                for issn in journal.identifiers) if journal.key in not_listed else ())
-            for journal in config.journals if journal.key in not_listed or counts.get(journal.key))
+            status='observed', identifiers=(), records=counts[journal.key]) for journal in config.journals if counts.get(journal.key))
         statistics = dict(returned_records=task['raw_records'], conflicts=len(conflicts),
             **{key: task[key] for key in ('matched_journal_records', 'unmatched_journal_records',
                                          'eligible_records', 'no_doi')})

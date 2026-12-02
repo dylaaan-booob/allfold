@@ -553,6 +553,11 @@ def validate_exchange_journals(journals: Sequence[JournalConfig]) -> None:
                 )
 
 
+def saveable_journal_name(name: str) -> bool:
+    """Allow a Registry title only if the saved Journal and Scope can preserve it verbatim."""
+    return bool(name) and name == name.strip() and _markdown_cell_safe(name)
+
+
 def _markdown_cell_safe(value: str) -> bool:
     return (
         "|" not in value
