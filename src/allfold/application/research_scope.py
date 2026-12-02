@@ -14,7 +14,10 @@ from allfold.application.journal_lookup import identity_candidates, matches_iden
 from allfold.persistence.journal_registry import follow_name, local_candidates, title_matches
 from allfold.persistence.safe_write import ContentChangedError
 from allfold.application.journal_resolver import JournalResolution, resolve_journal
-from allfold.config import ConfigurationError, JournalConfig, AccessService, LibraryState, normalize_journal_issn, saveable_journal_name
+from allfold.config import (
+    AccessService, ConfigurationError, JournalConfig, LibraryState, normalize_journal_issn,
+    saveable_journal_name, validate_exchange_journals,
+)
 from allfold.persistence.user_state import ContentRevision
 from allfold.persistence.user_state import (
     read_user_state, compare_write_user_state, validate_user_state,
@@ -289,7 +292,9 @@ def preview_research_scope(config_path: Path, registry_path: Path, contents: str
         except (ValueError, ConfigurationError, OpenAlexError) as error:
             messages.append(str(error))
         reports.append(ScopeRow(index, row, tuple(candidates), journal, status, service_status, tuple(messages), resolution))
-    proposed = validate_user_state(LibraryState(tuple(journals), tuple(groups), tuple(labels), tuple(services)))
+    # _identity checked new names; an unrelated import preserves older Library rows.
+    proposed = validate_user_state(LibraryState(tuple(journals), tuple(groups), tuple(labels), tuple(services)),
+                                   allow_legacy_names=True)
     changes.extend(f'Add Group: {name}' for name in groups if name not in snapshot.state.groups)
     changes.extend(f'Add Label: {name}' for name in labels if name not in snapshot.state.custom_labels)
     previous_ids = {service.id for service in snapshot.state.access_services}
@@ -310,6 +315,7 @@ def confirm_research_scope(preview: ResearchScopePreview, *, before_write=None):
 
 def export_research_scope(config_path: Path) -> str:
     state = read_user_state(config_path).state
+    validate_exchange_journals(state.journals)
     services = {service.id: service.name for service in state.access_services}
     output = '# Allfold Research Scope\n\n## Journals\n\n| Journal | ISSN | eISSN | Group | Label | Service |\n| --- | --- | --- | --- | --- | --- |\n'
     output += ''.join(f'| {j.name} | {j.issn or ""} | {j.eissn or ""} | {j.group or ""} | {"; ".join(j.labels)} | {services.get(j.access_service_id, "")} |\n' for j in state.journals)

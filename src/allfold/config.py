@@ -530,7 +530,7 @@ def parse_research_scope_journals(path: Path) -> tuple[JournalConfig, ...]:
     return parse_research_scope_journal_text(_read_text(path), path=path)
 
 
-def validate_exchange_journals(journals: Sequence[JournalConfig]) -> None:
+def validate_exchange_journals(journals: Sequence[JournalConfig], *, allow_legacy_names: bool = False) -> None:
     """Validate Journal fields used in the Research Scope exchange format."""
 
     for journal in journals:
@@ -541,10 +541,10 @@ def validate_exchange_journals(journals: Sequence[JournalConfig]) -> None:
         for field, value in (("name", journal.name), ("group", journal.group)):
             if value is None:
                 continue
-            unsafe = not _markdown_cell_safe(value)
-            if field == "group" and value.splitlines() != [value]:
-                unsafe = True
-            if unsafe:
+            # Earlier Library rows allowed Unicode line separators in Journal names.
+            safe = (_markdown_cell_safe(value) if field == "name" and allow_legacy_names
+                    else _single_line_markdown_cell(value))
+            if not safe:
                 raise ConfigurationError(
                     (
                         f"journal {field} {value!r} cannot be represented in the "
@@ -556,7 +556,11 @@ def validate_exchange_journals(journals: Sequence[JournalConfig]) -> None:
 
 def saveable_journal_name(name: str) -> bool:
     """Allow a Registry title only if the saved Journal and Scope can preserve it verbatim."""
-    return bool(name) and name == name.strip() and _markdown_cell_safe(name)
+    return bool(name) and name == name.strip() and _single_line_markdown_cell(name)
+
+
+def _single_line_markdown_cell(value: str) -> bool:
+    return _markdown_cell_safe(value) and value.splitlines() == [value]
 
 
 def _markdown_cell_safe(value: str) -> bool:

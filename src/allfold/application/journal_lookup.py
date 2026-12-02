@@ -4,7 +4,7 @@ from pathlib import Path
 import os
 import re
 
-from allfold.config import ConfigurationError, JournalConfig, normalize_journal_issn
+from allfold.config import ConfigurationError, JournalConfig, normalize_journal_issn, validate_exchange_journals
 from allfold.persistence.journal_registry import follow_name, follow_options, local_candidates, title_matches
 
 
@@ -94,6 +94,7 @@ def reliable_range(candidate, identifiers, *, explicit=False):
 
 
 def verify_journal(registry_path: Path, journal: JournalConfig, *, client=None) -> JournalConfig:
+    validate_exchange_journals((journal,))
     candidates = identity_candidates(registry_path, journal.name, journal.identifiers, client=client)
     matches = [c for c in candidates if matches_identity(c, journal.name, journal.identifiers)]
     if len(matches) != 1 or not reliable_range(matches[0], journal.identifiers, explicit=True):

@@ -23,6 +23,38 @@ def test_exchange_file_is_never_read_as_saved_library(tmp_path):
     assert saved.database_path == tmp_path / ".allfold" / "user-data.sqlite"
 
 
+def test_saved_multiline_journal_remains_readable_and_can_be_corrected(tmp_path):
+    import json
+    import sqlite3
+    from contextlib import closing
+    from allfold.application.research_scope import export_research_scope
+    from allfold.application.settings import load_settings, save_settings, SettingsSaveOutcome
+    from allfold.config import ConfigurationError, load_config
+
+    config, _, journal, _ = current_library(tmp_path)
+    snapshot = load_user_state(config)
+    unsafe = journal.model_copy(update={'name': 'Former\u2028title'})
+    with pytest.raises(ConfigurationError, match='Markdown'):
+        compare_write_user_state(config, replace(snapshot.state, journals=(unsafe,)), snapshot.revision)
+    # Reopen a row written by the earlier version without rewriting its saved name.
+    with closing(sqlite3.connect(snapshot.database_path)) as db, db:
+        payload, = db.execute('SELECT payload FROM user_scopes WHERE config_path=?', (str(config),)).fetchone()
+        data = json.loads(payload)
+        data['journals'][0]['name'] = unsafe.name
+        db.execute('UPDATE user_scopes SET payload=? WHERE config_path=?', (json.dumps(data), str(config)))
+    legacy = load_user_state(config)
+    assert load_config(config).journals == legacy.state.journals == (unsafe,)
+    with pytest.raises(ConfigurationError, match='Markdown'):
+        export_research_scope(config)
+    assert load_user_state(config) == legacy
+    opened = load_settings(config).draft
+    assert save_settings(config, replace(opened, groups=('Statistics', 'New'))).outcome is SettingsSaveOutcome.SAVED
+    preserved = load_user_state(config)
+    assert preserved.state.journals == (unsafe,)
+    compare_write_user_state(config, replace(preserved.state, journals=(journal,)), preserved.revision)
+    assert journal.name in export_research_scope(config)
+
+
 def test_scopes_are_independent_and_stale_write_cannot_replay(tmp_path):
     config, legacy, journal, service = current_library(tmp_path)
     other = tmp_path / "machine-learning.yaml"

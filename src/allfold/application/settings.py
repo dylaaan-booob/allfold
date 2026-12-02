@@ -546,7 +546,8 @@ def validate_settings(
                 raise ConfigurationError("API Key has an invalid format", field=f"{provider}_api_key")
         validate_access_mapping(draft.journals, draft.access_services)
         config = build_loaded_config(config_path, definition, draft.journals)
-        validate_exchange_journals(config.journals)
+        # New or renamed Journals receive the strict exchange check in verify_journal.
+        validate_exchange_journals(config.journals, allow_legacy_names=True)
         validate_entity_mapping(draft.journals, draft.groups, draft.custom_labels)
         resolved = validate_runtime_config(config, today=date.today())
     except ConfigurationError as error:

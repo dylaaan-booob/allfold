@@ -15,6 +15,35 @@ def test_real_openalex_catalog_preserves_source_identity_and_verified_alias():
     assert old['follow_options'] == [{'name': 'Ganhanqu Yanjiu', 'identifier': '1001-4675'}]
 
 
+@pytest.mark.parametrize('separator', ['\u2028', '\u2029'])
+def test_catalog_line_separators_are_visible_but_require_a_single_line_saved_name(tmp_path, separator):
+    from allfold.application.journal_lookup import verify_journal
+    from allfold.application.research_scope import confirm_research_scope, export_research_scope, preview_research_scope
+    from allfold.config import JournalConfig
+
+    catalog_name = 'Annals' + separator + 'of Statistics'
+    identifier = '0090-5364'
+    path = registry(tmp_path, [(catalog_name, (identifier,), None, ('Single Line',))])
+    by_id, = search_journals(path, identifier)
+    assert by_id['name'] == catalog_name
+    assert by_id['follow_options'] == []
+    entered = 'Single' + separator + 'Line'
+    exact, = search_journals(path, entered)
+    assert exact['follow_options'] == []
+    with pytest.raises(ConfigurationError, match='Markdown'):
+        verify_journal(path, JournalConfig(name=entered, issn=identifier))
+    source, target = tmp_path / 'source.yaml', tmp_path / 'target.yaml'
+    with_id = f'| Journal | ISSN |\n| --- | --- |\n| | {identifier} |\n'
+    plan = preview_research_scope(source, path, with_id, filename='scope.md')
+    assert plan.rows[0].status == 'unresolved'
+    assert plan.rows[0].candidates[0]['name'] == catalog_name
+    fixed = preview_research_scope(source, path, with_id, filename='scope.md', choices={'0': {'journal': 'Single Line'}})
+    saved = confirm_research_scope(fixed)
+    reopened = preview_research_scope(target, path, export_research_scope(source), filename='scope.md')
+    assert reopened.rows[0].status == 'add'
+    assert reopened.rows[0].journal == saved.state.journals[0] == JournalConfig(name='Single Line', issn=identifier)
+
+
 def test_registry_lookup_refuses_symlinked_resource(tmp_path):
     original = registry(tmp_path)
     provided = tmp_path / 'registry-link.sqlite'
