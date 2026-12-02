@@ -55,7 +55,7 @@ exact workflow/task loan across Query and Export. Its final
 cancellation or input loss. Shutdown stops admission and drains Run and its
 native stage, Login, Covers and the Workspace host before closing shared resources.
 
-The application uses the local Journal Registry for Library snapshots. Explicit Journal Search, identity verification and Research Scope import can fall back to OpenAlex. WoS export parsing continues to reuse safe file-reading helpers.
+The application uses the local Journal Registry for Library snapshots. Explicit identity lookup can use online OpenAlex after a successful local miss. WoS export parsing continues to reuse safe file-reading helpers.
 
 Paper native requests release their temporary pages/items before Main sends the
 terminal DTO. Their Python owners await that actual terminal and do not send a
@@ -302,7 +302,7 @@ the directory. A unique reliable result proposes a Service through the ordinary
 choice path. The import Confirm writes its already verified plan.
 
 The bundled CARSI catalog and Journal Registry are independent static data.
-The Registry retains its source-specific evidence and existing read-only lookup.
+The read-only Registry retains OpenAlex Sources, raw titles, aliases, ISSN-L and all valid ISSN relationships. Saved Journal keys and the two configured identifier columns own the Provider query scope.
 Within the project, configurations in subdirectories use the same application
 data directory. Their canonical paths identify separate user scopes. The Paper
 library belongs to its Workspace. Browser handles and scheduler queues are
