@@ -37,6 +37,9 @@ from allfold.config import (
     validate_runtime_config,
 )
 from allfold.application.journal_lookup import verify_journal
+from allfold.application.workspace_paths import (
+    WorkspaceLocation, inspect_workspace_location, resolve_workspace_path, validate_workspace_contents,
+)
 from allfold.providers.openalex import OpenAlexClient, OpenAlexError
 from allfold.date_range import (
     DateRangeError,
@@ -48,7 +51,7 @@ from allfold.persistence.safe_write import (
     ContentChangedError,
     create_text_exclusive,
     read_text_exact,
-    workspace_operation_lock,
+    workspace_lock_key,
     workspace_path_lock,
     replace_regular_text_if_unchanged as replace_text_if_unchanged,
 )
@@ -211,6 +214,9 @@ class SettingsSavePlan:
     draft: MonitorDraft
     validation: SettingsValidationResult
     previous_workspace: Path
+    workspace_location: WorkspaceLocation
+    workspace_database: tuple | None
+    protected_paths: tuple[Path, ...]
     monitor_snapshot: _FileSnapshot = field(repr=False)
     monitor_target: str | None = field(repr=False)
     library_target: LibraryState | None
@@ -520,6 +526,8 @@ def _draft_monitor_mapping(
 def validate_settings(
     config_path: Path,
     draft: MonitorDraft,
+    *,
+    protected_paths=(),
 ) -> SettingsValidationResult:
     """Validate an unsaved draft using the runtime deterministic rule boundary."""
 
@@ -546,6 +554,7 @@ def validate_settings(
                 raise ConfigurationError("API Key has an invalid format", field=f"{provider}_api_key")
         validate_access_mapping(draft.journals, draft.access_services)
         config = build_loaded_config(config_path, definition, draft.journals)
+        _workspace_selection(config_path, config, protected_paths)
         # New or renamed Journals receive the strict exchange check in verify_journal.
         validate_exchange_journals(config.journals, allow_legacy_names=True)
         validate_entity_mapping(draft.journals, draft.groups, draft.custom_labels)
@@ -696,23 +705,31 @@ def save_settings(
     elif prepared.config_path != config_path or prepared.requested != draft:
         raise ValueError("Prepared Settings must match the submitted draft and configuration path")
     draft = prepared.draft
+    new = prepared.workspace_location.path
+    paths = {workspace_lock_key(new): new}
+    try:
+        old = resolve_workspace_path(config_path, prepared.previous_workspace)
+        paths.setdefault(workspace_lock_key(old), old)
+    except ConfigurationError:
+        # A repair may leave invalid configuration text behind. It can never
+        # authorize an operation against that old path.
+        pass
 
-    def workspace_path(value):
-        return Path(os.path.abspath(value if value.is_absolute() else config_path.parent / value))
+    def verify_workspace():
+        try:
+            actual = _workspace_selection(config_path, prepared.validation.config, prepared.protected_paths)
+        except ConfigurationError as error:
+            raise ContentChangedError(str(error)) from error
+        if actual != (prepared.workspace_location, prepared.workspace_database):
+            raise ContentChangedError('Workspace directory or Paper database changed during Save')
 
-    old, new = workspace_path(prepared.previous_workspace), workspace_path(draft.output_dir)
     try:
         with ExitStack() as stack:
-            locks = []
-            for path in sorted({old, new}):
-                if path.exists() or path.is_symlink():
-                    locks.append(stack.enter_context(workspace_operation_lock(path)))
-                else:
-                    # Reset owns absent targets too; existence cannot bypass exclusion.
-                    stack.enter_context(workspace_path_lock(path))
+            for key in sorted(paths):
+                stack.enter_context(workspace_path_lock(paths[key]))
             if conflict := _credential_conflict(config_path, draft, prepared.validation):
                 return conflict
-            result = _commit_settings(prepared, operation_locks=tuple(locks))
+            result = _commit_settings(prepared, verify_workspace=verify_workspace)
             if result.outcome is not SettingsSaveOutcome.SAVED:
                 return result
             written = {}
@@ -722,8 +739,7 @@ def save_settings(
                 target_key = secret.get_secret_value() if action == "replace" and secret else None
                 revision = getattr(draft, f"{provider}_key_revision")
                 try:
-                    for lock in locks:
-                        lock.verify()
+                    verify_workspace()
                     write_credential(config_path, provider=provider, action=action, key=target_key, revision=revision)
                 except (OpenAlexCredentialError, ContentChangedError, CompareReadError, OSError) as error:
                     committed = False
@@ -777,12 +793,13 @@ def prepare_settings_save(
     config_path: Path,
     draft: MonitorDraft,
     *, client: OpenAlexClient | None = None, deletion_approval: SettingsDeletionApproval | None = None,
+    protected_paths=(),
 ) -> SettingsSavePlan | SettingsSaveResult:
     """Resolve the exact write targets without Settings or Workspace locks."""
 
     config_path = config_path.absolute()
     requested = draft
-    validation = validate_settings(config_path, draft)
+    validation = validate_settings(config_path, draft, protected_paths=protected_paths)
     if validation.outcome is SettingsValidationOutcome.INVALID:
         state = load_settings(config_path)
         return _result_from_state(
@@ -880,12 +897,13 @@ def prepare_settings_save(
     try:
         if not library_unchanged:
             draft = _resolve_settings_targets(draft, stored_state, client)
-            validation = validate_settings(config_path, draft)
+            validation = validate_settings(config_path, draft, protected_paths=protected_paths)
         if validation.outcome is SettingsValidationOutcome.INVALID:
             raise ConfigurationError("; ".join(i.message for i in validation.issues))
         if validation.config is not None:
             draft = replace(draft, institution=validation.config.institution,
                             workflow=validation.config.workflow)
+        location, database = _workspace_selection(config_path, validation.config, protected_paths)
     except (ConfigurationError, OpenAlexError, ValueError) as error:
         return _result_from_state(
             outcome=SettingsSaveOutcome.INVALID_DRAFT, validation=validation,
@@ -920,6 +938,9 @@ def prepare_settings_save(
         draft=draft,
         validation=validation,
         previous_workspace=stored_state.draft.output_dir,
+        workspace_location=location,
+        workspace_database=database,
+        protected_paths=tuple(protected_paths),
         monitor_snapshot=monitor_snapshot,
         monitor_target=_render_monitor_yaml(draft, storage_fields=storage_fields) if monitor_changed else None,
         library_target=LibraryState(draft.journals, draft.groups, draft.custom_labels, draft.access_services)
@@ -927,7 +948,13 @@ def prepare_settings_save(
     )
 
 
-def _commit_settings(plan: SettingsSavePlan, *, operation_locks: tuple) -> SettingsSaveResult:
+def _workspace_selection(config_path, config, protected_paths):
+    location = inspect_workspace_location(config_path, config.output_dir, registry=config.journal_registry,
+                                          covers=config.cover_assets_dir, protected_paths=protected_paths)
+    return location, validate_workspace_contents(location)
+
+
+def _commit_settings(plan: SettingsSavePlan, *, verify_workspace) -> SettingsSaveResult:
     config_path, draft, validation = plan.config_path, plan.draft, plan.validation
     monitor_snapshot, monitor_target = plan.monitor_snapshot, plan.monitor_target
     library_changed, monitor_changed = plan.library_target is not None, monitor_target is not None
@@ -941,8 +968,7 @@ def _commit_settings(plan: SettingsSavePlan, *, operation_locks: tuple) -> Setti
         )
 
     try:
-        for lock in operation_locks:
-            lock.verify()
+        verify_workspace()
         # State-only Save still checks the monitor revision at the actual write boundary.
         if library_changed and _read_snapshot(
             config_path, source=SettingsIssueSource.MONITOR_CONFIG,
@@ -987,8 +1013,7 @@ def _commit_settings(plan: SettingsSavePlan, *, operation_locks: tuple) -> Setti
         )
 
     try:
-        for lock in operation_locks:
-            lock.verify()
+        verify_workspace()
         if not library_changed and _read_library(config_path)[1] != draft.library_revision:
             raise ContentChangedError("Library changed before monitor configuration write")
         if monitor_changed:

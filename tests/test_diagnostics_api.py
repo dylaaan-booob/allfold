@@ -4,6 +4,7 @@ import zipfile
 
 from fastapi.testclient import TestClient
 from electron_test_helpers import OfflineBridge
+from allfold.application.run_commit import capture_run_workspace
 from allfold.web.app import create_app
 
 
@@ -43,11 +44,12 @@ def test_history_export_and_logs_reset_require_csrf_one_use_and_leave_workspace(
 
 def test_workspace_reset_needs_no_word_and_keeps_pre_reset_history(tmp_path):
     config = configuration(tmp_path)
+    with capture_run_workspace(config):
+        pass
     app = create_app(config, electron_bridge=OfflineBridge(), diagnostics_root=tmp_path / 'logs')
     app.state.diagnostics.begin('run', 'old_run')
     app.state.diagnostics.finish('old_run', 'completed')
     workspace = tmp_path / 'workspace'
-    workspace.mkdir()
     (workspace / 'snapshot.json').write_text('old result')
     with TestClient(app, base_url='http://localhost') as client:
         preview = client.get('/api/ui/settings/reset-preview?scope=workspace').json()
@@ -64,11 +66,12 @@ def test_partial_workspace_reset_marks_old_history_after_the_target_moves(tmp_pa
     import allfold.application.workspace_reset as reset
 
     config = configuration(tmp_path)
+    with capture_run_workspace(config):
+        pass
     app = create_app(config, electron_bridge=OfflineBridge(), diagnostics_root=tmp_path / 'logs')
     app.state.diagnostics.begin('run', 'old_run')
     app.state.diagnostics.finish('old_run', 'completed')
     workspace = tmp_path / 'workspace'
-    workspace.mkdir()
     (workspace / 'snapshot.json').write_text('old result')
     unrelated = tmp_path / 'unrelated.txt'
     unrelated.write_text('preserved')
@@ -150,7 +153,8 @@ def test_workspace_confirmation_survives_wait_and_remains_single_use(tmp_path, m
     monkeypatch.setattr(web, 'time', SimpleNamespace(monotonic=lambda: clock[0]), raising=False)
     config = configuration(tmp_path)
     workspace = tmp_path / 'workspace'
-    workspace.mkdir()
+    with capture_run_workspace(config):
+        pass
     (workspace / 'data').write_text('preserved')
     app = create_app(config, electron_bridge=OfflineBridge(), diagnostics_root=tmp_path / 'logs')
     with TestClient(app, base_url='http://localhost') as client:

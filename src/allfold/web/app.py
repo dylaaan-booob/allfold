@@ -168,7 +168,7 @@ def _settings_result_context(
 
 
 def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostics_root: Path | None = None,
-               ui_authority: str = "127.0.0.1:18767") -> FastAPI:
+               ui_authority: str = "127.0.0.1:18767", native_state_paths: tuple[Path, ...] = ()) -> FastAPI:
     """Create the local Web adapter without requiring valid configuration."""
 
     if electron_bridge is None:
@@ -207,6 +207,7 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
         diagnostic_level = 'info'
     app.state.diagnostics = DiagnosticStore(resolved_config_path, root=diagnostics_root, level=diagnostic_level,
                                             on_change=lambda: changes.publish('history'))
+    protected_paths = (*native_state_paths, app.state.diagnostics.root)
     from allfold.application.browser_runtime import BrowserTaskLock
     app.state.settings_write_lock = threading.RLock()
     app.state.browser_task_lock = BrowserTaskLock(admission_lock=app.state.settings_write_lock)
@@ -246,7 +247,7 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
         browser_lock=app.state.browser_task_lock, bridge=electron_bridge,
         diagnostics=app.state.diagnostics, login=app.state.login, pacing_state=pacing,
         settings_lock=app.state.settings_write_lock, publish_change=changes.publish,
-        publish_paper_changes=changes.publish_resources)
+        publish_paper_changes=changes.publish_resources, protected_paths=protected_paths)
     app.state.login.workspace_tasks = app.state.workspace_tasks
     app.state.journal_cover_search.workspace_tasks = app.state.workspace_tasks
     app.state.workspace_tasks.initialize()
@@ -395,17 +396,25 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
     from allfold.web.diagnostics_api import install_diagnostics_api
     logs_reset_preview = install_diagnostics_api(app, run_slot=run_slot)
 
+    def current_reset_plan():
+        plan = preview_reset(resolved_config_path, protected_paths=protected_paths)
+        accepted = app.state.workspace_tasks.accepted
+        if (accepted is None or accepted.workspace_location.identity != plan.workspace_identity
+                or (plan.workspace_identity is None and accepted.workspace_location.path != plan.workspace)):
+            raise ResetRefused('Saved Workspace has changed or is unavailable. Reload Settings before Reset.')
+        return plan
+
     def reset_preview_context(scope: str = 'workspace') -> dict[str, object]:
         if scope == 'logs':
             return logs_reset_preview()
-        with app.state.reset_lock:
+        with admission_lock, app.state.reset_lock:
             if scope != 'workspace':
                 app.state.reset_confirmation = None
                 return {'reset_plan': None, 'reset_token': None, 'reset_error': 'Unknown Reset scope.'}
             # Each display supersedes its predecessor; POST cannot choose a path.
             app.state.reset_confirmation = None
             try:
-                plan = preview_reset(resolved_config_path)
+                plan = current_reset_plan()
                 token = secrets.token_urlsafe(32)
                 app.state.reset_confirmation = (token, plan, 'workspace', None)
                 return {"reset_plan": plan, "reset_token": token, "reset_error": None}
@@ -437,37 +446,29 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
                 if app.state.workspace_tasks.changing:
                     raise ResetRefused('Workspace maintenance is already in progress.')
                 # Verify the exact preview before revoking any background work.
-                if preview_reset(resolved_config_path) != saved[1]:
-                    raise ResetRefused('Workspace or configuration changed; reload Settings to confirm.')
-            accept_task_configuration(app, allow_unavailable=True)
-            with admission_lock, app.state.reset_lock:
-                if preview_reset(resolved_config_path) != saved[1]:
+                if current_reset_plan() != saved[1]:
                     raise ResetRefused('Workspace or configuration changed; reload Settings to confirm.')
                 change = app.state.workspace_tasks.begin_change(whole=True)
             # API-only/queued/write/cleanup work closes its captured resources and
             # SQLite connections before the existing filesystem safety operation.
             app.state.workspace_tasks.drain_change(change)
             with admission_lock, app.state.reset_lock:
-                if preview_reset(resolved_config_path) != saved[1]:
+                if current_reset_plan() != saved[1]:
                     raise ResetRefused('Workspace or configuration changed while work settled.')
-                result = execute_reset(resolved_config_path, saved[1])
+                result = execute_reset(resolved_config_path, saved[1], protected_paths=protected_paths)
                 message, status = result.message, 200 if result.success else 409
                 if result.success or result.workspace_invalidated:
                     app.state.diagnostics.workspace_reset()
+                    app.state.workspace_tasks.workspace_removed()
         except (ResetRefused, PaperStorageError, ValueError, RuntimeError, OSError) as error:
-            message = str(error)
+            message, status = str(error), 409
         finally:
             if change is not None:
                 with admission_lock:
                     invalidated = result is not None and (result.success or result.workspace_invalidated)
                     app.state.workspace_tasks.finish_change(change, notify=not invalidated)
-                    try:
-                        accepted = app.state.workspace_tasks.accepted
-                        if change.drained and accepted is not None and accepted.config.output_dir == saved[1].workspace.resolve():
-                            app.state.workspace_tasks.initialize()
-                    finally:
-                        if invalidated:
-                            stamp = workspace_context_changed()
+                    if invalidated:
+                        stamp = workspace_context_changed()
         return JSONResponse(jsonable_encoder({
             'reset_plan': None, 'reset_token': None, 'reset_error': message,
             'reset_success': status == 200, 'reset_result': result,
@@ -771,7 +772,8 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
         )
         # Confirmation binds the exact draft, deletion targets and saved revisions.
         if (plan.required and not approved and not disk.issues and settings_revisions_current(disk.draft, draft)
-                and validate_settings(config_path, draft).outcome is SettingsValidationOutcome.VALID):
+                and validate_settings(config_path, draft, protected_paths=app.state.workspace_tasks.protected_paths
+                                      ).outcome is SettingsValidationOutcome.VALID):
             return settings_response(request,
                 _settings_result_context(
                     csrf_token=csrf_token,
@@ -785,13 +787,16 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
             tuple(service.id for service in plan.services),
         ) if approved else None
         try:
-            prepared = prepare_settings_save(config_path, draft, deletion_approval=approval)
+            prepared = prepare_settings_save(config_path, draft, deletion_approval=approval,
+                                             protected_paths=app.state.workspace_tasks.protected_paths)
             try:
                 result = commit_settings_plan(app, effects, draft, prepared)
             finally:
                 settle_settings_effects(app, effects)
         except ConfigurationBusy as error:
             return JSONResponse({"saved": False, "outcome": "TASK_ACTIVE", "message": str(error)})
+        except (ValueError, OSError, ContentChangedError) as error:
+            return JSONResponse({"saved": False, "outcome": "WRITE_FAILED", "message": str(error)})
         if result.outcome is SettingsSaveOutcome.SAVED:
             response = settings_response(request,
                 _settings_result_context(

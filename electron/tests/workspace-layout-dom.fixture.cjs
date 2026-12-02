@@ -6,6 +6,7 @@ const {attachBusinessSocket}=require('./business-socket.fixture.cjs');
 const gridOnly=process.argv.includes('--grid');
 const introFrames=process.argv.includes('--intro-frames');
 const introFailure=process.argv.includes('--intro-failure');
+const resetOnly=process.argv.includes('--settings-reset');
 const normalMotion=introFrames || introFailure || process.argv.includes('--inspection-replay'),styleOnly=process.argv.includes('--style');
 const temp=fs.mkdtempSync(path.join(os.tmpdir(),'allfold-layout-dom-'));
 app.setPath('userData',temp);
@@ -63,7 +64,7 @@ const paper=(i,status='candidate')=>({
 });
 const records=journals.map((j,i)=>({key:j.issn,papers:[paper(i*2),paper(i*2+1)]}));
 records.push(emptyJournal);
-const extractedPapers=process.argv[2] && !normalMotion && !styleOnly && !gridOnly?JSON.parse(fs.readFileSync(process.argv[2],'utf8')).papers:[];
+const extractedPapers=process.argv[2] && !normalMotion && !styleOnly && !gridOnly && !resetOnly?JSON.parse(fs.readFileSync(process.argv[2],'utf8')).papers:[];
 if(extractedPapers.length)records.at(-2).papers=extractedPapers.map(paper=>({...paper,workspace_id:'fixture-library'}));
 const workspace={workspace_id:'fixture-library',revision:0,
   trash:{papers:[]},downloaded:{papers:[{paper:paper(100,'downloaded'),journal:records[0]},{paper:paper(101,'downloaded'),journal:records[1]}]}};
@@ -93,6 +94,8 @@ let loginState={active:false,phase:'idle',resources_released:true,cancel_request
 const mimes={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.woff2':'font/woff2','.ttf':'font/ttf','.otf':'font/otf','.png':'image/png','.jpg':'image/jpeg','.webp':'image/webp','.mp4':'video/mp4'};
 let initialWorkspaceFailures=2,rejectAutosave=false,holdWorkspaceResponse,holdPaperActionResponse,resolveInitialCAS,credentialState={ok:false,error:'cas_store_unreadable',configured:false,username:'',revision:'d'.repeat(64)};
 const credentialWrites=[],apiRequests=[],apiMutations=[],rendererErrors=[];
+const resetPreviews=[],resetConfirmations=[];
+let holdResetPreview;
 const carsiResources=[
   {production:'First Catalog Product',url:'https://first.example/'},
   {production:'Matched Catalog Product',url:'https://matched.example/'},
@@ -116,6 +119,25 @@ const server=http.createServer((req,res)=>{
     if(!['GET','HEAD'].includes(req.method))apiMutations.push(route);
   }
   if(route==='/api/business/bootstrap'){businessSocket.bootstrap(res);return;}
+  if(resetOnly && route==='/api/ui/settings/reset-preview'){
+    const scope=url.searchParams.get('scope'),token=scope+'-'+(resetPreviews.length+1);
+    resetPreviews.push({scope,token});
+    const plan=scope==='logs'?{history_records:3}:{workspace:settings.saved_workspace};
+    const send=()=>{res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify({reset_plan:plan,reset_token:token}));};
+    const release=holdResetPreview;holdResetPreview=null;
+    if(release)release(send);else send();
+    return;
+  }
+  if(resetOnly && (route==='/settings/workspace-reset' || route==='/settings/logs-reset')){
+    new Response(req,{headers:req.headers}).formData().then(form=>{
+      resetConfirmations.push({route,csrf:form.get('csrf_token'),token:form.get('reset_token'),target:form.get('output_dir')});
+      res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify({reset_success:true,reset_error:'Reset complete.'}));
+    }).catch(error=>{res.writeHead(400);res.end(error.message);});
+    return;
+  }
+  if(resetOnly && route==='/api/browser/session/reset'){
+    res.writeHead(200,{'Content-Type':'application/json'});res.end('{}');return;
+  }
   if(req.method==='POST' && route.startsWith('/api/ui/library/') && req.headers['x-allfold-state-context']!==businessSocket.stamp()){
     res.writeHead(409,{'Content-Type':'application/json','X-Allfold-State-Context':businessSocket.stamp()});
     res.end(JSON.stringify({message:'Library context changed'}));return;
@@ -1625,6 +1647,70 @@ async function verifyJournalCoverCrop() {
   await click('#s-dialog-actions button:first-child');
 }
 
+async function verifySettingsReset() {
+  const workspace='[data-reset-scope="workspace"]',logs='[data-reset-scope="logs"]';
+  const dialogOpen="document.getElementById('s-dialog').open";
+  const mode='#s-developer-mode',confirm='#s-dialog-actions button:last-child';
+  const visible=selector=>`document.querySelector(${JSON.stringify(selector)})?.checkVisibility() === true`;
+  const readyToConfirm=selector=>`document.querySelector(${JSON.stringify(selector+' [data-reset-confirm]')})?.disabled === false`;
+  await navigate('settings');
+  await click('[data-settings-open="developer"]');
+  assert.equal(await js(visible(workspace)),false,'Ordinary mode showed a Workspace deletion control');
+  assert.deepEqual(resetPreviews,[]);
+
+  await click('[data-settings-open="data"]');
+  assert.equal(await js(visible(logs)),true,'Logs Reset is available in ordinary mode');
+  await click(logs+' summary');
+  await ready(readyToConfirm(logs));
+  await click(logs+' [data-reset-confirm]');
+  assert.match(await js("document.getElementById('s-dialog-title').textContent"),/Logs/);
+  await click(confirm);
+  await ready(`!${dialogOpen}`);
+  assert.deepEqual(resetConfirmations,[{route:'/settings/logs-reset',csrf:'fixture',token:'logs-1',target:null}]);
+  await click('#s-browser-session-reset');
+  assert.match(await js("document.getElementById('s-dialog-title').textContent"),/Browser Session/);
+  await click(confirm);
+  await ready(`!${dialogOpen}`);
+  assert.ok(apiMutations.includes('/api/browser/session/reset'));
+
+  await click('[data-settings-open="application"]');
+  await js(`(()=>{const input=document.querySelector('[data-monitor="workspace"]');
+    input.value='/fixture/未保存 草稿';input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+  assert.equal(await js("document.getElementById('s-workspace-apply').disabled"),false);
+  await click('[data-settings-open="developer"]');
+  await click(mode);
+  assert.equal(await js(visible(workspace)),true);
+  const pending=new Promise(resolve=>{holdResetPreview=resolve;});
+  await click(workspace+' summary');
+  const release=await pending;
+  await click(mode);
+  release();
+  await click(mode);
+  assert.equal(await js(`document.querySelector('${workspace}').open`),false,'Developer Mode retained an open Workspace preview');
+  assert.equal(await js(readyToConfirm(workspace)),false);
+
+  await click(workspace+' summary');
+  await ready(readyToConfirm(workspace));
+  await click(workspace+' [data-reset-confirm]');
+  const warning=await js("document.getElementById('s-dialog-body').textContent");
+  assert.ok(warning.includes(settings.saved_workspace),'Confirmation omitted the actual Workspace path');
+  assert.match(warning,/全部文件.*永久删除|永久删除.*全部文件/);
+  assert.match(warning,/后来/);
+  await js(`(window.oldResetConfirmation=document.querySelector('${confirm}'),document.querySelector('${mode}').click())`);
+  assert.equal(await js(dialogOpen),false,'Leaving Developer Mode kept a destructive confirmation open');
+  await click(mode);
+  await click(workspace+' summary');
+  await ready(readyToConfirm(workspace));
+  await click(workspace+' [data-reset-confirm]');
+  await js("window.oldResetConfirmation.click()");
+  assert.equal(resetConfirmations.length,1);
+  const current=resetPreviews.at(-1).token;
+  await click(confirm);
+  await ready(`!${dialogOpen}`);
+  assert.equal(resetConfirmations.length,2);
+  assert.deepEqual(resetConfirmations.at(-1),{route:'/settings/workspace-reset',csrf:'fixture',token:current,target:null});
+}
+
 app.whenReady().then(async()=>{
   try {
     await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -1635,6 +1721,14 @@ app.whenReady().then(async()=>{
     win=new BrowserWindow({width:1200,height:800,show:false,webPreferences:{sandbox:true,contextIsolation:true,backgroundThrottling:false,partition:'layout-test',preload:path.join(__dirname,'workspace-layout-preload.fixture.cjs')}});
     win.webContents.on('console-message',event=>{if(event.level==='error'){rendererErrors.push(event.message);console.error('RENDERER',event.message,event.lineNumber,event.sourceId);}});
     const url=`http://127.0.0.1:${server.address().port}/`;
+    if(resetOnly){
+      initialWorkspaceFailures=0;firstCAS=false;
+      settings.saved_workspace='/fixture/外部 论文';
+      await win.loadURL(url);await ready('window.uiWorkspace?.ready()');
+      await verifySettingsReset();
+      assert.deepEqual(rendererErrors,[]);
+      console.log('SETTINGS RESET DOM PASS');return;
+    }
     if(introFailure){
       initialWorkspaceFailures=0;firstCAS=false;
       const held=new Promise(resolve=>{holdWorkspaceResponse=resolve;});

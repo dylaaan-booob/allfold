@@ -355,10 +355,8 @@ def test_projection_of_a_later_external_library_never_binds_or_normalizes_it(tmp
         snapshot = client.get('/api/ui/workspace')
         assert snapshot.status_code == 200
         assert app.state.workspace_tasks.peek() is None
-        items = {item['title']: item for item in snapshot.json()['papers']}
-        assert items['Failed']['collection']['retry_available']
-        assert items['Queued']['collection']['status'] == 'queued'
-        assert not items['Queued']['collection']['active']
+        assert not snapshot.json()['initialized']
+        assert snapshot.json()['papers'] == []
         with PaperRepository.open(workspace) as repository:
             assert repository.snapshot() == before
             assert repository.get(queued.paper.id).collection_status == 'queued'
@@ -428,6 +426,9 @@ def test_retry_never_forces_not_started_excluded_or_identity_only_metadata(tmp_p
 
 
 def test_captured_retry_after_workspace_reset_cannot_rebind_to_a_recreated_library(tmp_path, monkeypatch):
+    from allfold.application import workspace_paths
+    from allfold.application.run_commit import capture_run_workspace
+    monkeypatch.setattr(workspace_paths, 'PROJECT_ROOT', tmp_path)
     config, workspace, paper = create_paper(tmp_path)
     def failed(_):
         raise RuntimeError('Controlled branch failure')
@@ -447,8 +448,8 @@ def test_captured_retry_after_workspace_reset_cannot_rebind_to_a_recreated_libra
         reset = client.post('/settings/workspace-reset', data=dict(csrf_token=snapshot['csrf_token'], reset_token=preview['reset_token']))
         assert reset.status_code == 200, reset.text
         assert not workspace.exists()
-        workspace.mkdir()
-        with PaperRepository.create(workspace) as repository:
+        with (capture_run_workspace(config, inputs=app.state.workspace_tasks.capture_inputs()),
+              PaperRepository.open(workspace) as repository):
             replacement_id = repository.workspace_id
             replacement = repository.snapshot()
         response = client.post(f'/api/papers/{paper.id}/collection/retry', json=request)

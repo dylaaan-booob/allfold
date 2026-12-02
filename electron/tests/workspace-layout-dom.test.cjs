@@ -37,3 +37,7 @@ test('a failed Intro module leaves the Workspace loading status and navigation u
   const {stdout}=await run(t,require('electron'),[path.join(__dirname,'workspace-layout-dom.fixture.cjs'),'--intro-failure']);
   assert.match(stdout,/INTRO FAILURE RECOVERY PASS/);
 });
+test('Workspace Reset requires Developer Mode while Logs and Browser Session remain available',async t=>{
+  const {stdout}=await run(t,require('electron'),[path.join(__dirname,'workspace-layout-dom.fixture.cjs'),'--settings-reset']);
+  assert.match(stdout,/SETTINGS RESET DOM PASS/);
+});

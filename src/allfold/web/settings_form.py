@@ -360,7 +360,7 @@ def settings_draft_from_form(
             groups=values.library.groups,
             custom_labels=values.library.custom_labels,
             date_spec=date_spec,
-            output_dir=Path(values.output_dir.strip()),
+            output_dir=Path(values.output_dir),
             log_level=values.log_level,
             monitor_revision=monitor_revision,
             library_revision=library_revision,

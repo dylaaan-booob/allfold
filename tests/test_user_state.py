@@ -134,11 +134,13 @@ def test_identity_conflicts_and_unsafe_paths_preserve_authoritative_state(tmp_pa
 
 
 def test_reset_preserves_database_and_refuses_data_directory(tmp_path):
+    from allfold.application.run_commit import capture_run_workspace
     from allfold.application.workspace_reset import execute_reset, preview_reset, ResetRefused
     config, legacy, journal, service = current_library(tmp_path)
     snapshot = load_user_state(config)
     workspace = tmp_path / "workspace"
-    workspace.mkdir()
+    with capture_run_workspace(config):
+        pass
     (workspace / "paper.md").write_text("isolated paper")
     assert execute_reset(config, preview_reset(config)).success
     assert load_user_state(config).state == snapshot.state

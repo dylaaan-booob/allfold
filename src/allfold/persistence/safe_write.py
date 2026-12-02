@@ -11,7 +11,12 @@ from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from unicodedata import normalize
 from uuid import uuid4
+
+
+_WORKSPACE_LOCK_BASE = Path('/tmp')
+WorkspaceAncestor = tuple[tuple[int, int], tuple[str, ...]]
 
 
 class ContentChangedError(RuntimeError):
@@ -53,12 +58,28 @@ def _open_directory_nofollow(path: Path, *, create: bool = False) -> int:
         raise
 
 
+def workspace_lock_key(path: Path) -> str:
+    """Group potentially equivalent spellings for exclusion, even while absent."""
+    absolute = path.absolute()
+    if '..' in absolute.parts:
+        raise ValueError('Workspace path cannot contain parent traversal')
+    # Case-sensitive volumes may have distinct directories sharing a lock. The
+    # key is only for exclusion; the opened object's identity still owns data.
+    spelling = '/' + '/'.join(absolute.parts[1:])
+    return normalize('NFD', normalize('NFD', spelling).casefold())
+
+
+def workspace_lock_root() -> Path:
+    return _WORKSPACE_LOCK_BASE.resolve() / f'allfold-locks-{os.getuid()}'
+
+
 @contextmanager
 def workspace_path_lock(path: Path):
     """Keep cooperative ownership outside the tree that Reset can remove."""
     import fcntl
 
-    root = Path('/tmp').resolve() / f'allfold-locks-{os.getuid()}'
+    name = hashlib.sha256(os.fsencode(workspace_lock_key(path))).hexdigest() + '.lock'
+    root = workspace_lock_root()
     try:
         root.mkdir(mode=0o700)
     except FileExistsError:
@@ -69,8 +90,6 @@ def workspace_path_lock(path: Path):
         info = os.fstat(directory)
         if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
             raise CompareReadError('Workspace lock directory is not private')
-        # This hash names a lock for the absolute path; it is not a file inventory.
-        name = hashlib.sha256(os.fsencode(os.path.abspath(path))).hexdigest() + '.lock'
         flags = os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK
         try:
             descriptor = os.open(name, flags | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=directory)
@@ -130,21 +149,65 @@ class WorkspaceOperationLock:
 @contextmanager
 def workspace_operation_lock(path: Path, *, create: bool = False,
                              expected_identity: tuple[int, int] | None = None,
-                             expected_lock_identity: tuple[int, int] | None = None):
+                             expected_lock_identity: tuple[int, int] | None = None,
+                             require_absent: bool = False,
+                             expected_ancestor: WorkspaceAncestor | None = None,
+                             prepare_directory: Callable[[int], None] | None = None):
     """Own the stable external lock, then bind the current Workspace for writes."""
+    if require_absent and (not create or expected_identity is not None):
+        raise ValueError('An absent Workspace must be explicitly created')
+    if expected_ancestor is not None and not require_absent:
+        raise ValueError('An expected ancestor applies only when creating an absent Workspace')
     with workspace_path_lock(path) as ownership:
-        with _workspace_directory_lock(path, create=create, expected_identity=expected_identity,
-                                       expected_lock_identity=expected_lock_identity) as lock:
+        with _workspace_directory_lock(path, create=create and expected_identity is None,
+                                       expected_identity=expected_identity,
+                                       expected_lock_identity=expected_lock_identity,
+                                       require_absent=require_absent, expected_ancestor=expected_ancestor,
+                                       prepare_directory=prepare_directory) as lock:
             bound = WorkspaceOperationLock(lock.path, lock.directory, lock.identity,
                                            lock.lock_identity, ownership)
             bound.verify()
             yield bound
 
 
+def _create_workspace_directory(path: Path, expected_ancestor: WorkspaceAncestor | None) -> int:
+    if expected_ancestor is None:
+        names = (path.name,)
+        directory = _open_directory_nofollow(path.parent, create=True)
+    else:
+        identity, names = expected_ancestor
+        if not names or len(names) >= len(path.parts) or path.parts[-len(names):] != names:
+            raise ValueError('Workspace path does not match the expected missing names')
+        directory = _open_directory_nofollow(path.parents[len(names) - 1])
+    try:
+        if expected_ancestor is not None:
+            opened = os.fstat(directory)
+            if (opened.st_dev, opened.st_ino) != identity:
+                raise ContentChangedError('Workspace parent directory changed after selection')
+        for name in names:
+            try:
+                os.mkdir(name, dir_fd=directory)
+            except FileExistsError as error:
+                raise ContentChangedError('Workspace directory appeared after selection') from error
+            created = os.stat(name, dir_fd=directory, follow_symlinks=False)
+            child = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=directory)
+            os.close(directory)
+            directory = child
+            if not os.path.samestat(created, os.fstat(directory)):
+                raise ContentChangedError('New Workspace directory changed')
+        return directory
+    except BaseException:
+        os.close(directory)
+        raise
+
+
 @contextmanager
 def _workspace_directory_lock(path: Path, *, create: bool = False,
                               expected_identity: tuple[int, int] | None = None,
-                              expected_lock_identity: tuple[int, int] | None = None):
+                              expected_lock_identity: tuple[int, int] | None = None,
+                              require_absent: bool = False,
+                              expected_ancestor: WorkspaceAncestor | None = None,
+                              prepare_directory: Callable[[int], None] | None = None):
     """Retain the existing internal identity fence for Paper/import operations.
 
     Explicit Reset may delete this marker under the external path lock. Ordinary
@@ -157,12 +220,19 @@ def _workspace_directory_lock(path: Path, *, create: bool = False,
     directory: int | None = None
     descriptor: int | None = None
     try:
-        # Walk before lexical normalization: a symlink followed by '..' must
-        # not disappear from the safety check or identify a different lock root.
-        directory = _open_directory_nofollow(absolute, create=create)
+        directory = (_create_workspace_directory(absolute, expected_ancestor) if require_absent
+                     else _open_directory_nofollow(absolute, create=create))
         parent = os.fstat(directory)
         if expected_identity is not None and (parent.st_dev, parent.st_ino) != expected_identity:
             raise ContentChangedError("Original Workspace directory changed")
+        if prepare_directory is not None:
+            current = _open_directory_nofollow(absolute)
+            try:
+                if not os.path.samestat(parent, os.fstat(current)):
+                    raise ContentChangedError('Workspace directory changed before initialization')
+                prepare_directory(directory)
+            finally:
+                os.close(current)
         flags = os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK
         # Exclusive creation avoids macOS concurrent O_CREAT/O_NOFOLLOW opens
         # returning ENOENT for an inode that the other process just created.

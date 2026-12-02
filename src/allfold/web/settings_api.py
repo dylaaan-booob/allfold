@@ -12,8 +12,9 @@ from allfold.application.journal_covers import cover_details, cover_details_for_
 from allfold.application.settings import accepted_settings, load_settings, SettingsIssueSource, SettingsIssue
 from allfold.application.journal_lookup import local_journal_metadata, search_journals
 from allfold.providers.openalex import OpenAlexError
-from allfold.config import ConfigurationError, WORKFLOW_CONCURRENCY_FIELDS
+from allfold.config import ConfigurationError, WORKFLOW_CONCURRENCY_FIELDS, resolve_workspace_path
 from allfold.persistence.paper_repository import PaperStorageError
+from allfold.persistence.safe_write import ContentChangedError
 from allfold.web.settings_form import settings_form_from_draft
 from allfold.web.business_state import require_library_context
 from allfold.web.settings_guard import (
@@ -40,10 +41,15 @@ def saved_cover_path(app, journal_key: str) -> Path:
 
 def settings_state(config_path: Path, csrf_token: str, *, disk=None):
     disk = disk or load_settings(config_path)
+    workspace = None
+    if not any(issue.source == SettingsIssueSource.MONITOR_CONFIG for issue in disk.issues):
+        try:
+            workspace = resolve_workspace_path(disk.config_path, disk.draft.output_dir)
+        except ConfigurationError:
+            pass  # The draft retains the original text for repair.
     return dict(values=settings_form_from_draft(disk.draft), issues=disk.issues,
                 csrf_token=csrf_token, config_path=disk.config_path,
-                saved_workspace=None if any(i.source == SettingsIssueSource.MONITOR_CONFIG for i in disk.issues)
-                else (disk.config_path.parent / disk.draft.output_dir).absolute())
+                saved_workspace=workspace)
 
 
 def library_state(disk, csrf_token):
@@ -291,13 +297,16 @@ def install_autosave_api(app, config_path, csrf_token):
         if plan_settings_deletions(disk.draft, draft).required:
             return refusal('INVALID_DRAFT', 'Review and confirm the deletion in Settings.')
         try:
-            prepared = prepare_settings_save(config_path, draft)
+            prepared = prepare_settings_save(config_path, draft,
+                                             protected_paths=app.state.workspace_tasks.protected_paths)
             try:
                 result = commit_settings_plan(app, effects, draft, prepared)
             finally:
                 settle_settings_effects(app, effects)
         except ConfigurationBusy as error:
             return refusal('TASK_ACTIVE', str(error))
+        except (ValueError, OSError, ContentChangedError) as error:
+            return refusal('WRITE_FAILED', str(error))
         state = settings_state(config_path, csrf_token, disk=result.state)
         state['logging'] = logging_state(app)
         message = ('Saved' if result.outcome is SettingsSaveOutcome.SAVED

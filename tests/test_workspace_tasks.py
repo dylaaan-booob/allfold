@@ -8,7 +8,7 @@ from allfold.application.collection_runtime import BranchSpec
 from allfold.application.workspace_tasks import WorkspaceTaskHost
 from allfold.models import ExternalIds
 from allfold.persistence.paper_models import MetadataDelta, PaperMetadata
-from allfold.persistence.paper_repository import InvalidPaperState, PaperRepository
+from allfold.persistence.paper_repository import InvalidPaperState, PaperRepository, PaperDatabaseMissing
 from body_reservation_helpers import end_body, reserve_body
 from library_helpers import seed_uncollected_paper
 from safety_config_helpers import current_library
@@ -37,8 +37,13 @@ def test_host_binds_existing_lifetime_once_and_never_creates_missing_library(tmp
                 branches=('date',), direct_ids=ExternalIds(doi='10.5555/interrupted'),
                 metadata=PaperMetadata(title='Interrupted'))
         assert host.peek() is None
+        with pytest.raises(PaperDatabaseMissing):
+            host.current()
         with PaperRepository.open(workspace) as repository:
             assert repository.get(queued.paper.id).collection_status == 'queued'
+        host.shutdown()
+        host.join()
+        host = WorkspaceTaskHost(config)
         first = host.current()
         assert first is host.current()
         with PaperRepository.open(workspace) as repository:
@@ -477,6 +482,8 @@ def test_workspace_reset_waits_for_foreground_run_and_background_cleanup(tmp_pat
     from allfold.web.app import create_app
     from allfold.application.coordinators import run_coordinator
     from electron_test_helpers import OfflineBridge
+    # Project-contained fixtures use the source Workspace Reset rules.
+    monkeypatch.setattr('allfold.application.workspace_paths.PROJECT_ROOT', tmp_path)
     config, workspace, paper = library(tmp_path)
     entered, cleaning, release = threading.Event(), threading.Event(), threading.Event()
     run_entered, run_cleaning, run_release = threading.Event(), threading.Event(), threading.Event()
@@ -699,16 +706,12 @@ def test_workspace_get_does_not_initialize_or_interrupt_a_late_appearing_library
             metadata=PaperMetadata(title='Late library'))
     with TestClient(app, base_url='http://localhost') as client:
         for _ in range(2):
-            state = client.get('/api/ui/workspace').json()
-            item = state['papers'][0]
-            assert item['collection']['status'] == 'queued'
+            assert client.get('/api/ui/workspace').json()['papers'] == []
             assert app.state.workspace_tasks.peek() is None
-        app.state.workspace_tasks.current()
-        state = client.get('/api/ui/workspace').json()
-        item = state['papers'][0]
-        assert item['collection']['status'] == 'failed'
+        with pytest.raises(PaperDatabaseMissing):
+            app.state.workspace_tasks.current()
         with PaperRepository.open(workspace) as repository:
-            assert repository.get(queued.paper.id).collection.reason == 'interrupted'
+            assert repository.get(queued.paper.id).collection_status == 'queued'
 
 
 def test_service_change_cancels_only_matching_branch_and_does_not_renew_queued_epoch(tmp_path):

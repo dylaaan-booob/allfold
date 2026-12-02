@@ -90,10 +90,6 @@
 .s-system details[open]>summary::after{content:'−'}
 .s-diagnostic{padding:16px 0 0;display:flex;justify-content:space-between;align-items:start;gap:20px}
 .s-diagnostic p{font-size:0.8125rem;color:var(--text-muted);line-height:1.7}
-.s-system .s-reset{margin-top:24px;border-top:var(--rule-thin) solid var(--fg)}
-.s-reset code{grid-column:1;font-size:var(--text-caption);font-weight:400;line-height:1.6;overflow-wrap:anywhere;color:var(--text-muted)}
-.s-reset-confirm{display:grid;gap:16px;margin-top:16px}
-.s-reset-confirm .s-actions{justify-content:flex-start}
 .s-file-preview{position:absolute;inset:0;background:var(--bg);min-width:0;min-height:0;flex:1;display:flex;flex-direction:column;padding:20px var(--workspace-gutter)}
 .s-preview-head{display:flex;align-items:center;justify-content:space-between;gap:20px;flex-wrap:wrap;padding-bottom:16px;border-bottom:var(--rule-heavy) solid var(--fg)}
 .s-preview-head h2{font-size:1.3125rem!important}
@@ -190,9 +186,6 @@
 #s-settings .s-system .s-diagnostic-summary{font-size:var(--text-small)}
 #s-settings .s-system .s-diagnostic{gap:12px}
 #s-settings .s-system .s-diagnostic p{font-size:var(--text-body);overflow-wrap:anywhere}
-#s-settings .s-system .s-reset{margin-top:24px;border-top:var(--rule-thin) solid var(--fg);border-bottom:0}
-#s-settings .s-reset code{font-size:var(--text-small);overflow-wrap:anywhere}
-#s-settings .s-reset-confirm .s-actions{flex-wrap:wrap}
 
 .s-directory-order{display:flex;gap:4px;align-items:center}
 #configuration-workspace .s-directory-order .s-button{height:24px;min-height:24px;padding:0 7px;line-height:1.375rem}
@@ -230,9 +223,10 @@
 #s-settings .s-settings-main>section{display:grid;gap:20px}
 #s-settings .s-settings-main>.s-domain-save-status{max-width:680px;margin:18px auto 0}
 #s-settings #s-system{padding:0}
-#s-settings .s-reset{max-width:100%;margin-top:0}
-#s-settings .s-reset-confirm{display:grid;gap:16px;padding-top:16px}
-#s-settings .s-reset-confirm>label{max-width:240px}
+#s-settings .s-reset{border-top:var(--rule-thin) solid var(--line-faint);padding-top:16px}
+#s-settings .s-reset>summary{cursor:pointer;font-weight:500;width:fit-content}
+#s-settings .s-reset-confirm{display:grid;gap:16px;padding-top:16px;overflow-wrap:anywhere}
+#s-settings .s-reset-confirm .s-actions{justify-content:flex-start;flex-wrap:wrap}
 #s-settings .s-setting-group{grid-template-columns:minmax(0,1fr)}
 #s-workspace-apply{justify-self:start}
 .s-domain-save-status{font-size:var(--text-caption);line-height:1.6}

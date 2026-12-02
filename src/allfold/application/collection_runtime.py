@@ -342,7 +342,7 @@ class BranchContext:
         if remaining <= 0:
             raise TimeoutError('Collection parent deadline expired')
         return access.payload() | dict(
-            workspace_identity=browser_workspace_identity(self._registry.workspace, self._registry._identity[0]),
+            workspace_identity=browser_workspace_identity(self._registry._identity[0]),
             paper_id=str(self.token.paper_id), deadline_ms=int((time.time() + remaining) * 1000))
 
     def emit(self, delta, *, sequence, direct_ids=None):
@@ -431,7 +431,7 @@ class WorkspaceRegistry:
         self._local_operations = {}
         self._settled_condition = threading.Condition(self._gate)
         workspace_id, database_identity = expected_database or (None, None)
-        with PaperRepository.open(self.workspace, expected_workspace_id=workspace_id,
+        with PaperRepository.open(self.workspace, expected_workspace_id=workspace_id, verify_schema=True,
                                   expected_database_identity=database_identity, on_paper_commit=self._paper_committed) as repository:
             self.workspace_id = repository.workspace_id
             self._identity = repository.database_identity

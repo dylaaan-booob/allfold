@@ -2,7 +2,7 @@
    Native CSS/DOM controls; the existing Canvas owns case artwork only. */
 .masthead{position:relative;z-index:10}
 .header-utilities{grid-area:actions;display:flex;align-items:center;justify-self:end;gap:18px;min-width:0}
-:is(#configuration-workspace,#workflows-page) :where(.s-journals-head>h2,.s-reset h2,
+:is(#configuration-workspace,#workflows-page) :where(.s-journals-head>h2,
   .s-lookup-candidate strong,
   .s-help,.s-field-error,.s-message,.s-empty,.s-cover-status,.s-diagnostic p,
   .s-diagnostic-summary,.s-preview-summary,#s-dialog-title,#s-dialog-body p,

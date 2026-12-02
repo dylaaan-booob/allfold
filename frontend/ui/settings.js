@@ -129,22 +129,29 @@ markup.innerHTML=`<header class="s-header">
 <p id="s-export-diagnostics-status" class="s-help" role="status"></p>
 </div>
 </details>
-      <div class="s-reset">
-<div>
-<span class="s-eyebrow">RESET / SEPARATE ACTION</span>
-<h2>Reset</h2>
-<code id="s-reset-path">
-</code>
-</div>
+<details class="s-reset" name="settings-reset" data-reset-scope="logs">
+<summary>Logs Reset</summary>
 <div class="s-reset-confirm">
-<label>范围<select id="s-reset-scope"><option value="workspace">Workspace</option><option value="logs">Logs</option></select></label>
 <div class="s-actions">
+<button type="button" class="s-button" data-reset-cancel>Cancel</button>
+<button type="button" class="s-button s-primary" data-reset-confirm disabled>Review Logs Reset</button>
+</div>
+<p class="s-help" role="status"></p>
+</div>
+</details>
+<details class="s-reset" name="settings-reset" data-reset-scope="workspace" hidden>
+<summary>Workspace Reset</summary>
+<div class="s-reset-confirm">
+<div class="s-actions">
+<button type="button" class="s-button" data-reset-cancel>Cancel</button>
+<button type="button" class="s-button s-primary" data-reset-confirm disabled>Review Workspace Reset</button>
+</div>
+<p class="s-help" role="status"></p>
+</div>
+</details>
+<div id="s-browser-session-controls">
 <button id="s-browser-session-reset" type="button" class="s-button">Browser Session Reset</button>
-<button id="s-reset-cancel" class="s-button">Cancel</button>
-<button id="s-reset-workspace" class="s-button s-primary" disabled>CONFIRM RESET ↗</button>
-</div>
-<p id="s-reset-result" class="s-help" role="status">尚未执行 Reset。</p>
-</div>
+<p id="s-browser-session-result" class="s-help" role="status" hidden></p>
 </div>
     </section>
 </div>
@@ -309,12 +316,6 @@ for(const button of root.querySelectorAll('[data-diagnostic]')){
  const summary=button.closest('details').querySelector('summary'),name=document.createElement('span'),status=document.createElement('span');
  name.className='s-diagnostic-name';name.textContent=summary.textContent;status.id=`s-${button.dataset.diagnostic}-summary`;status.className='s-diagnostic-summary';status.textContent='Not checked';summary.replaceChildren(name,status);
 }
-const reset=document.querySelector('.s-reset'),resetDisclosure=document.createElement('details'),resetSummary=document.createElement('summary');
-resetDisclosure.id='s-reset-section';resetDisclosure.className='s-reset';
-resetSummary.append(Object.assign(document.createElement('span'),{className:'s-diagnostic-name',textContent:'Reset'}),$('s-reset-path'));
-resetDisclosure.append(resetSummary,reset.querySelector('.s-reset-confirm'));reset.replaceWith(resetDisclosure);
-
-
 // Reparent the existing controls; one controller and one saved source own them.
 const icon=(path)=>`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>`;
 function rail(label,buttons,tool=false) {
@@ -343,7 +344,10 @@ const pageLimitsGroup=concurrencyGroup(pageLimitFields,'Browser pages');pageLimi
 const developerGroup=document.createElement('fieldset');developerGroup.className='s-setting-group';developerGroup.dataset.settingsSection='developer';developerGroup.innerHTML='<legend>Developer</legend>';
 for(const [id,group] of [['s-disable-fullscreen',applicationGroup],['s-developer-mode',developerGroup]]){const label=$(id).closest('label'),help=label.nextElementSibling;group.append(label);if(help?.matches('.s-help'))group.append(help);}
 const dataGroup=document.createElement('section');dataGroup.dataset.settingsSection='data';dataGroup.innerHTML='<h2>Data</h2>';
-const files=$('s-files').closest('.s-files');dataGroup.append(files,$('s-reset-section') || settingsPage.querySelector('.s-reset'));
+const workspaceReset=settingsPage.querySelector('[data-reset-scope="workspace"]');
+const files=$('s-files').closest('.s-files');
+dataGroup.append(files,settingsPage.querySelector('[data-reset-scope="logs"]'),$('s-browser-session-controls'));
+developerGroup.append(workspaceReset);
 settingsPage.querySelector('.s-settings-main').append(dataGroup,developerGroup);
 for(const node of settingsPage.querySelectorAll('[data-settings-section]'))node.hidden=node.dataset.settingsSection!=='application';
 const settingsMain=settingsPage.querySelector('.s-settings-main');settingsMain.classList.add('workspace-content');settingsMain.tabIndex=-1;
@@ -414,7 +418,6 @@ function updateDirty() {
   for(const button of document.querySelectorAll('#s-cas-save,[data-secret-provider]'))button.disabled=maintenance || operationPending;
   $('s-undo').hidden=window.workspaceNavigation.current()!=='library';
   $('s-undo').disabled=loading || operationPending || reconcileRequired || Boolean(preview) || !assignmentUndo;
-  $('s-reset-path').textContent=$('s-reset-scope').value==='logs'?'当前配置的 Logs':serverState?.saved_workspace || 'Unavailable';
   const logging=serverState?.logging;
   $('s-log-help').textContent=`${logging?`当前采集级别：${logging.effective_level.toUpperCase()}${logging.environment_override?'（ALLFOLD_LOG_LEVEL 控制）':''}。`:''}级别修改后重启应用生效；运行记录与关键结果始终保留。`;
   window.workspaceNavigation.refresh();window.dispatchEvent(new Event('settings-draft-changed'));
@@ -490,7 +493,7 @@ dialog.addEventListener('close',()=>{
   if(!shell.hidden && (document.activeElement===document.body || dialog.contains(document.activeElement)))target.focus({preventScroll:true});
   window.workspaceNavigation.refresh();
 });
-function confirm(title,text,run,label='Confirm') {showDialog(title,`<p>${esc(text)}</p>`,[cancel,{label,primary:true,run}]);}
+function confirm(title,text,run,label='Confirm') {showDialog(title,`<p>${esc(text)}</p>`,[cancel,{label,primary:true,run}]);return dialogVersion;}
 function memberList(items) {return `<ul>${items.map(name=>`<li>${esc(name)}</li>`).join('')}</ul>`;}
 function closeMenu() {
   if($('s-file-menu').matches(':popover-open'))$('s-file-menu').hidePopover();
@@ -1721,7 +1724,7 @@ function initializeAutosave(data,{restore=false}={}) {
         return {...result,...ordinaryData(result),response:result};
       },
       onSaved:(result,values)=>{
-        const data=result.response;serverState=data;saved=project(data);draft.revisions=copy(saved.revisions);
+        const data=result.response;setServerState(data);saved=project(data);draft.revisions=copy(saved.revisions);
         applyOrdinaryValues(values);syncLibraryResources();
         renderCoverControls();
         reconcileRequired=false;updateDirty();renderRun();
@@ -1750,7 +1753,7 @@ async function applyExplicit(source,approval={}, {skipFlush=false}={}) {
   }
   if(!data.saved){showIssues(data);if(['PARTIAL_SAVE','REVISION_CONFLICT'].includes(data.save?.outcome))reconcileRequired=true;return false;}
   if(data.staleState){showIssues(data);return true;}
-  serverState=data;saved=project(data);draft=copy(saved);
+  setServerState(data);saved=project(data);draft=copy(saved);
   for(const key of ['workspace','pubmedKey','pubmedKeyAction','openalexKey','openalexKeyAction'])
     if(!same(retained[key],source.monitor[key]) || same(source.monitor[key],previous[key]))draft.monitor[key]=retained[key];
   initializeAutosave(data);syncLibraryResources();syncMonitor();renderLibrary();updateDirty();showIssues(data);return true;
@@ -1805,7 +1808,7 @@ $('s-autosave-reconcile').addEventListener('click',async()=>{
     const actualData=ordinaryData(actual);
     const lines=Object.entries(ordinaryValues()).filter(([field,value])=>!same(value,actualData.values[field])).map(([field])=>field);
     showDialog('Review saved configuration',`<p>磁盘已重新读取。保留草稿与磁盘不同的字段：</p>${memberList(lines)}<p>重新应用会以当前磁盘版本再次验证；Reload 将丢弃草稿。</p>`,[cancel,{label:'Reload / discard draft',run:reloadSettings},{label:'Reapply retained draft',primary:true,run:async()=>{
-      serverState=actual;saved=project(actual);draft.revisions=copy(saved.revisions);reconcileRequired=false;autosave.rebase(actualData);return await autosave.flush();
+      setServerState(actual);saved=project(actual);draft.revisions=copy(saved.revisions);reconcileRequired=false;autosave.rebase(actualData);return await autosave.flush();
     }}]);
   }catch(error){message(error.message,'error');}
 });
@@ -1814,10 +1817,8 @@ window.addEventListener('beforeunload',event=>{if(dirty() || autosave?.busy){eve
 
 function adoptState(data) {
   closeLabelPicker();
-  const resetChanged=serverState && serverState.values.monitor_revision_digest!==data.values.monitor_revision_digest;
-  const firstLoad=!serverState;clearAssignmentUndo();serverState=data;allfoldUI.csrf_token=data.csrf_token;saved=project(data);draft=copy(saved);revision++;
+  const firstLoad=!serverState;clearAssignmentUndo();setServerState(data);allfoldUI.csrf_token=data.csrf_token;saved=project(data);draft=copy(saved);revision++;
   loading=false;reconcileRequired=false;initializeAutosave(data,{restore:firstLoad});syncLibraryResources();syncMonitor();renderLibrary();setOperationPending(operationPending);
-  if(resetChanged){clearReset();if($('s-reset-section').open)void refreshResetPreview();}
 }
 function resumeSettingsObservation() {
   if(!deferredSettings || settingsObservationQueued || operationPending || autosave?.busy)return;
@@ -1848,19 +1849,17 @@ function observeSettings(data,{error}={}) {
   }
   const next=project(data);
   if(same(saved,next)) {
-    serverState=data;updateDirty();return;
+    setServerState(data);updateDirty();return;
   }
   if(!autosave.observe(ordinaryData(data),{protect:autosave.dirty || explicitDirty() || !!preview || !!cropEditor || reconcileRequired})) {
     reconcileRequired=true;updateDirty();return;
   }
-  const resetChanged=saved.revisions.monitor_revision_digest!==next.revisions.monitor_revision_digest;
   const libraryChanged=!same(saved.library,next.library);
   const previewExpression=saved.monitor.expression!==next.monitor.expression;
-  serverState=data;saved=next;draft=copy(saved);revision++;
+  setServerState(data);saved=next;draft=copy(saved);revision++;
   syncMonitor({previewExpression});
   syncLibraryResources();
   if(libraryChanged){clearAssignmentUndo();renderLibrary();}
-  if(resetChanged){clearReset();if($('s-reset-section').open)void refreshResetPreview();}
   updateDirty();
 }
 function refreshCredentialAvailability() {
@@ -1993,46 +1992,71 @@ $('s-browser-session-reset').addEventListener('click',()=>{
   confirm('Browser Session Reset','结束正在执行的 Browser 操作，关闭页面并清除 Cookie、站点数据和缓存。',async()=>{
     try {
       await allfoldUI.request('/api/browser/session/reset',{confirmation:'reset'});
-      $('s-reset-result').textContent='Browser Session 已重置。';
+      const result=$('s-browser-session-result');result.textContent='Browser Session 已重置。';result.hidden=false;
       return true;
     }catch(error){allfoldUI.notice(error.message);return false;}
   });
 });
-let resetPlan=null,resetVersion=0;
-async function refreshResetPreview() {
-  const version=++resetVersion,scope=$('s-reset-scope').value;
-  resetPlan=null;$('s-reset-workspace').disabled=true;$('s-reset-result').textContent='正在确认目标…';
-  try {
-    const data=await allfoldUI.request('/api/ui/settings/reset-preview?scope='+scope);
-    if(version!==resetVersion || scope!==$('s-reset-scope').value)return;
-    resetPlan={...data,scope};$('s-reset-result').textContent=data.reset_error || resetImpact(scope,data.reset_plan);
-    $('s-reset-path').textContent=scope==='logs'?'当前配置的 Logs':data.reset_plan?.workspace || 'Unavailable';
-  }catch(error){if(version===resetVersion){resetPlan=null;$('s-reset-result').textContent=error.message;}}
-  if(version===resetVersion)$('s-reset-workspace').disabled=!resetPlan?.reset_token;
+let resetPreviewQueue=Promise.resolve();
+function resetControl(section) {
+  const scope=section.dataset.resetScope,workspace=scope==='workspace';
+  const review=section.querySelector('[data-reset-confirm]'),status=section.querySelector('[role="status"]');
+  let plan=null,version=0,confirmationVersion=0;
+  const available=()=>section.open && (!workspace || window.visualDebug.enabled);
+  function clear() {
+    version++;plan=null;review.disabled=true;
+    if(confirmationVersion===dialogVersion && dialog.open)dialog.close();
+    confirmationVersion=0;
+  }
+  function refresh() {
+    clear();
+    if(!available())return;
+    const requestedVersion=version;
+    const current=()=>requestedVersion===version && available();
+    status.textContent='正在确认目标…';
+    // Both scopes share the server's latest confirmation slot. Keep requests ordered.
+    resetPreviewQueue=resetPreviewQueue.then(async()=>{
+      if(!current())return;
+      try {
+        const data=await allfoldUI.request('/api/ui/settings/reset-preview?scope='+scope);
+        if(!current())return;
+        plan=data;status.textContent=data.reset_error || resetImpact(scope,data.reset_plan);
+        review.disabled=!data.reset_token;
+      }catch(error){if(current())status.textContent=error.message;}
+    });
+  }
+  section.addEventListener('toggle',refresh);
+  section.querySelector('[data-reset-cancel]').addEventListener('click',()=>{clear();section.open=false;});
+  review.addEventListener('click',()=>{
+    if(!available() || !plan?.reset_token)return;
+    const selected=plan;
+    const opened=confirm(`Confirm ${workspace?'Workspace':'Logs'} Reset`,resetImpact(scope,selected.reset_plan),async()=>{
+      if(!available() || plan!==selected || !dialog.open || opened!==dialogVersion)return false;
+      try {
+        const result=await formRequest(`/settings/${scope}-reset`,{reset_token:selected.reset_token},{draft:false});
+        if(plan===selected)status.textContent=resetReport(result);
+        if(workspace && result.reset_success)await refreshDiagnostic('health');
+      }catch(error){
+        if(plan===selected)status.textContent=error.state?resetReport(error.state):error.message;
+        if(workspace && error.state?.reset_result?.workspace_invalidated)await refreshDiagnostic('health');
+      }finally{if(plan===selected)clear();}
+    },workspace?'永久删除 Workspace':'清除 Logs');
+    confirmationVersion=opened;
+  });
+  return {section,refresh,clear};
 }
-$('s-reset-section').addEventListener('toggle',()=>{if($('s-reset-section').open)void refreshResetPreview();});
-$('s-reset-scope').addEventListener('change',()=>{clearReset();void refreshResetPreview();});
-function clearReset() {resetVersion++;$('s-reset-workspace').disabled=true;resetPlan=null;}
-$('s-reset-cancel').addEventListener('click',()=>{clearReset();$('s-reset-section').open=false;});
+const resetControls=Array.from(settingsPage.querySelectorAll('[data-reset-scope]'),resetControl);
+const developerReset=resetControls.find(control=>control.section===workspaceReset);
+function setServerState(data) {
+  const resetChanged=serverState && serverState.values.monitor_revision_digest!==data.values.monitor_revision_digest;
+  serverState=data;
+  if(resetChanged)for(const control of resetControls)control.refresh();
+}
 function resetReport(data) {
   const producers=data?.reset_result;
   const values=[producers?.native,producers?.python].filter(Boolean);
   return [data?.reset_error,values.length?`日志文件：已删除 ${values.reduce((n,p)=>n+(p.deleted || 0),0)}；未删除 ${values.reduce((n,p)=>n+(p.failed || 0),0)}。`:''].filter(Boolean).join(' ');
 }
-$('s-reset-workspace').addEventListener('click',()=>{
-  if(!resetPlan?.reset_token)return;
-  const current=resetPlan,scope=current.scope;
-  confirm(`Confirm ${scope==='logs'?'Logs':'Workspace'} Reset`,resetImpact(scope,current.reset_plan),async()=>{
-    try {
-      const result=await formRequest(`/settings/${scope}-reset`,{reset_token:current.reset_token},{draft:false});
-      $('s-reset-result').textContent=resetReport(result);
-      if(scope==='workspace' && result.reset_success)await refreshDiagnostic('health');
-    }catch(error){
-      $('s-reset-result').textContent=error.state?resetReport(error.state):error.message;
-      if(scope==='workspace' && error.state?.reset_result?.workspace_invalidated)await refreshDiagnostic('health');
-    }finally{clearReset();}
-  },scope==='logs'?'清除 Logs':'永久删除 Workspace');
-});
 $('s-export-diagnostics').addEventListener('click',async()=>{
   const button=$('s-export-diagnostics');button.disabled=true;
   $('s-export-diagnostics-status').textContent='正在生成本地诊断包…';
@@ -2047,7 +2071,13 @@ async function loadSettings() {
   }catch(error){message(error.message,'error');}
 }
 const developerModeToggle=$('s-developer-mode');
-developerModeToggle.checked=window.visualDebug.enabled;
+function syncDeveloperReset() {
+  workspaceReset.hidden=!window.visualDebug.enabled;
+  developerModeToggle.checked=!workspaceReset.hidden;
+  if(workspaceReset.hidden){developerReset.clear();workspaceReset.open=false;}
+}
+syncDeveloperReset();
+window.addEventListener('developer-mode-change',syncDeveloperReset);
 developerModeToggle.addEventListener('change',()=>{
   const enabled=developerModeToggle.checked;
   window.visualDebug.setEnabled(enabled);

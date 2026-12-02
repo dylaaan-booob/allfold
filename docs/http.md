@@ -410,8 +410,9 @@ The Retry button uses saved eligibility and conflicting occupancy. The command
 checks current access and the pending branch plan.
 
 The application matches live observations to the accepted Workspace, physical
-library and original attempt. Reading a later-appearing library leaves its
-records intact and creates no registry. Exclusion persists
+library and original attempt. Reports use the accepted physical library, and a
+database that appears later at an uninitialized path remains outside that
+binding. Exclusion persists
 before precise cancellation; Restore cannot revive old work.
 Workspace switching and confirmed Workspace Reset stop and drain the old
 lifecycle before save/deletion, then bind only the actually saved path. Invalid

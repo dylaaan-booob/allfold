@@ -190,8 +190,9 @@ to share it, and Reset never deletes previously downloaded packages.
 
 ## Reset boundaries
 
-Settings Reset selects **Workspace** or **Logs**, then previews and confirms that
-one scope. Neither action requires typing `RESET`. Confirmations do not expire
+**Logs Reset** is in Settings → Data. Enable Developer Mode in Settings →
+Developer to reach **Workspace Reset** for the current Workspace. Each action
+has its own preview and confirmation. Confirmations do not expire
 with elapsed time. CSRF validation, one-use confirmation, current
 configuration/target identity checks, path safety and active-work exclusion
 remain enforced. A changed scope, target, configuration or managed log content,
@@ -199,7 +200,10 @@ a replacement preview, a consumed confirmation, or an application restart
 requires a new preview. Waiting alone does not invalidate it. A partial deletion
 is reported as partial and does not authorize a business retry.
 
-- **Workspace** retains its existing deletion boundary, including SQLite, all exclusion identities, Documents and latest Run snapshots. Independent logs survive. Earlier history is marked as historical
+- **Workspace** permanently deletes the entire confirmed directory. Eligible
+  external directories have an initialization marker tied to their physical
+  identity. The Paper database may be corrupt or incompatible. Independent logs
+  survive. Earlier history is marked as historical
   after a successful Reset or after the confirmed directory is verified as moved
   into deletion custody, even if later deletion fails. Such a partial Reset still
   reports failure and requires a fresh preview for any subsequent Reset.

@@ -7,7 +7,7 @@ const path=require('node:path');
 const {executeLocalBody}=require('../src/workflows/local-body.cjs');
 
 function fixture(t){
-  const root=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'allfold-local-body-')));
+  const root=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'allfold-local-body 外部 Workspace ')));
   t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
   fs.mkdirSync(path.join(root,'Documents/nested'),{recursive:true});
   const file=path.join(root,'Documents/nested/retained.pdf');fs.writeFileSync(file,'normal transfer bytes');

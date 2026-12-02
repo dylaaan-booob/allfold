@@ -185,7 +185,7 @@ def _consume(reservation, repository, files, candidate, progress, *, recover_ser
     registry._ensure_browser_owner(reservation)
     remaining = reservation.deadline - time.monotonic()
     payload = reservation.authority.native_access().payload() | dict(
-        workspace_identity=browser_workspace_identity(registry.workspace, registry._identity[0]),
+        workspace_identity=browser_workspace_identity(registry._identity[0]),
         workspace_root=str(registry.workspace), paper_id=str(reservation.paper_id),
         output=output.model_dump(mode='json'), attempt=reservation.download_token.attempt,
         attempt_id=f'{reservation.lifecycle_id}:{reservation.download_token.attempt}',
