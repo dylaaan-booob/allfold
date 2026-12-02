@@ -7,7 +7,7 @@ import os
 import stat
 from uuid import uuid4
 
-from allfold.persistence.safe_write import ContentChangedError
+from allfold.persistence.safe_write import ContentChangedError, WorkspaceOperationLock
 
 
 _MARKER = '.allfold-workspace'
@@ -46,21 +46,35 @@ def workspace_marker_identity(directory: int) -> tuple[int, int] | None:
         os.close(descriptor)
 
 
-def mark_empty_workspace(directory: int) -> tuple[int, int]:
-    """Publish a single-link proof before creating any internal lock or database."""
-    if os.listdir(directory):
-        raise ContentChangedError('Workspace must be an empty dedicated directory or contain a valid Allfold Paper library.')
+def verify_initializer_files(lock: WorkspaceOperationLock, *created: tuple[int, int]) -> None:
+    """Allow only files this initialization created, including its internal lock."""
+    lock.verify()
+    expected = {lock.lock_identity, *created}
+    for name in os.listdir(lock.directory):
+        info = os.stat(name, dir_fd=lock.directory, follow_symlinks=False)
+        identity = info.st_dev, info.st_ino
+        if identity not in expected:
+            raise ContentChangedError('Workspace contents changed during initialization')
+        expected.remove(identity)
+    if expected:
+        raise ContentChangedError('Workspace contents changed during initialization')
+
+
+def mark_empty_workspace(lock: WorkspaceOperationLock) -> None:
+    """Publish a single-link proof before creating the database."""
+    verify_initializer_files(lock)
+    directory = lock.directory
     temporary = f'{_MARKER}-{uuid4().hex}.tmp'
     descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600,
                          dir_fd=directory)
     with os.fdopen(descriptor, 'wb') as handle:
         marker = os.fstat(handle.fileno())
+        identity = marker.st_dev, marker.st_ino
         try:
             handle.write(_marker_contents(os.fstat(directory), marker))
             handle.flush()
             os.fsync(handle.fileno())
-            if os.listdir(directory) != [temporary]:
-                raise ContentChangedError('Workspace contents changed during initialization')
+            verify_initializer_files(lock, identity)
             current = os.stat(temporary, dir_fd=directory, follow_symlinks=False)
             if not os.path.samestat(marker, current):
                 raise ContentChangedError('Workspace marker changed during initialization')
@@ -74,7 +88,13 @@ def mark_empty_workspace(directory: int) -> tuple[int, int]:
                     os.unlink(temporary, dir_fd=directory)
             except FileNotFoundError:
                 pass
-    identity = marker.st_dev, marker.st_ino
-    if workspace_marker_identity(directory) != identity:
-        raise ContentChangedError('Workspace marker could not be verified')
-    return identity
+        try:
+            verify_initializer_files(lock, identity)
+            if workspace_marker_identity(directory) != identity:
+                raise ContentChangedError('Workspace marker could not be verified')
+        except (ContentChangedError, OSError):
+            # Keep the original descriptor so a concurrent rename cannot redirect
+            # revocation onto a replacement file. An empty marker grants no rights.
+            os.ftruncate(handle.fileno(), 0)
+            os.fsync(handle.fileno())
+            raise

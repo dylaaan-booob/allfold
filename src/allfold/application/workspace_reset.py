@@ -15,7 +15,7 @@ from allfold.application.workspace_paths import inspect_workspace_location, reso
 from allfold.config import library_resource_paths, parse_monitor_definition
 from allfold.persistence.safe_write import (
     CompareReadError, ContentChangedError,
-    _open_directory_nofollow, workspace_path_lock,
+    WorkspaceAncestor, _open_directory_nofollow, workspace_path_lock,
 )
 from allfold.persistence.workspace_marker import workspace_marker_identity
 
@@ -29,6 +29,7 @@ class ResetPlan:
     workspace: Path
     configuration: bytes
     workspace_identity: tuple[int, int] | None
+    ancestor: WorkspaceAncestor
     marker_identity: tuple[int, int] | None = None
 
 
@@ -76,7 +77,7 @@ def preview_reset(config_path: Path, *, protected_paths: tuple[Path, ...] = ()) 
                 os.close(directory)
         if config_path.read_bytes() != raw:
             raise ContentChangedError('Configuration changed during Reset preview')
-        return ResetPlan(location.path, raw, location.identity, marker_identity)
+        return ResetPlan(location.path, raw, location.identity, location.ancestor, marker_identity)
     except (OSError, ValueError, RuntimeError, yaml.YAMLError) as error:
         raise ResetRefused(str(error)) from error
 
@@ -90,7 +91,7 @@ def execute_reset(config_path: Path, expected: ResetPlan, *, protected_paths: tu
             raise ResetRefused('Safe directory-relative deletion is unavailable')
         if preview_reset(config_path, protected_paths=protected_paths) != expected:
             raise ResetRefused('Workspace or configuration changed; reload Settings to confirm')
-        with workspace_path_lock(expected.workspace):
+        with workspace_path_lock(expected.workspace, namespace_change=True) as ownership:
             if preview_reset(config_path, protected_paths=protected_paths) != expected:
                 raise ResetRefused('Workspace or configuration changed; reload Settings to confirm')
             if expected.workspace_identity is None:
@@ -122,6 +123,7 @@ def execute_reset(config_path: Path, expected: ResetPlan, *, protected_paths: tu
                                 raise ResetRefused('External Workspace marker changed; captured directory was not deleted')
                         finally:
                             os.close(directory)
+                    ownership.verify()
                     # CPython's descriptor-based traversal does not follow links
                     # within the confirmed root. Its public name is never deleted.
                     shutil.rmtree('workspace', dir_fd=private)

@@ -21,7 +21,7 @@ from allfold.persistence.safe_write import (
     ContentChangedError, TextWriteCommittedError, WorkspaceBusyError, WorkspaceOperationLock,
     workspace_operation_lock,
 )
-from allfold.persistence.workspace_marker import mark_empty_workspace, workspace_marker_identity
+from allfold.persistence.workspace_marker import mark_empty_workspace, verify_initializer_files
 
 
 @dataclass
@@ -91,19 +91,16 @@ def capture_run_workspace(
         location = inputs.workspace_location
         wos_access = inputs.browser if 'wos' in config.enabled_providers else None
     database_identity = None
-    marker_identity = None
 
-    def prepare(directory: int) -> None:
-        nonlocal database_identity, marker_identity
+    def prepare(directory: int) -> bool:
+        nonlocal database_identity
         info = os.fstat(directory)
         database_identity = validate_workspace_contents(replace(location, identity=(info.st_dev, info.st_ino)))
         if inputs is not None and database_identity != inputs.workspace_database:
             raise ContentChangedError('Paper database changed after accepting the Workspace')
-        if database_identity is None:
-            if not create:
-                raise PaperDatabaseMissing('Paper database is missing; creation must be explicit')
-            if location.external:
-                marker_identity = mark_empty_workspace(directory)
+        if database_identity is None and not create:
+            raise PaperDatabaseMissing('Paper database is missing; creation must be explicit')
+        return database_identity is None
 
     require_absent = create and location.identity is None
     with workspace_operation_lock(location.path, create=create, expected_identity=location.identity,
@@ -112,7 +109,10 @@ def capture_run_workspace(
                                   prepare_directory=prepare) as lock:
         initialized = database_identity is None
         if initialized:
-            _verify_initialization_contents(lock, marker_identity)
+            if location.external:
+                mark_empty_workspace(lock)
+            else:
+                verify_initializer_files(lock)
             repository = PaperRepository.create(location.path, workspace_directory=lock.directory)
         else:
             repository = PaperRepository.open(location.path, expected_database_identity=database_identity, verify_schema=True)
@@ -138,23 +138,6 @@ def capture_run_workspace(
         return RunWorkspaceSnapshot(path, config, wos_access, lock.identity,
             (info.st_dev, info.st_ino), workspace_id, initial_papers,
             lock.lock_identity, workspace_fd, database_fd, inputs, credentials)
-
-
-def _verify_initialization_contents(lock: WorkspaceOperationLock, marker_identity: tuple[int, int] | None) -> None:
-    lock.verify()
-    expected = {lock.lock_identity}
-    if marker_identity is not None:
-        if workspace_marker_identity(lock.directory) != marker_identity:
-            raise ContentChangedError('Workspace marker changed during initialization')
-        expected.add(marker_identity)
-    for name in os.listdir(lock.directory):
-        info = os.stat(name, dir_fd=lock.directory, follow_symlinks=False)
-        identity = info.st_dev, info.st_ino
-        if identity not in expected:
-            raise ContentChangedError('Workspace contents changed during initialization')
-        expected.remove(identity)
-    if expected:
-        raise ContentChangedError('Workspace contents changed during initialization')
 
 
 def _verify_snapshot(snapshot: RunWorkspaceSnapshot, lock: WorkspaceOperationLock) -> None:

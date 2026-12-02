@@ -206,19 +206,17 @@ class PaperDatabase:
                 raise UnsafePaperDatabase("Workspace or database was replaced before opening")
             mode = "ro" if read_only else "rw"
             uri = self.path.as_uri() + f"?mode={mode}"
-            if read_only and verify_schema and self._uses_wal():
+            qualifying = read_only and verify_schema
+            immutable = qualifying and self._uses_wal()
+            if immutable:
                 # An ordinary read-only WAL connection can create or write
                 # sidecars even if this database is rejected. Qualify only the
                 # checkpointed schema here. The live schema is checked again
                 # before business recovery or migration.
                 uri += "&immutable=1"
-            self.connection = sqlite3.connect(uri, uri=True,
-                                              timeout=timeout, isolation_level=None)
-            self.connection.row_factory = sqlite3.Row
-            self.connection.execute("PRAGMA foreign_keys = ON")
-            self.connection.execute("PRAGMA synchronous = FULL")
             self.schema_version = SCHEMA_VERSION
             if create:
+                self._connect(uri, timeout)
                 with self.transaction(write=True) as connection:
                     for statement in SCHEMA:
                         connection.execute(statement)
@@ -228,14 +226,21 @@ class PaperDatabase:
                     connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
                     self.workspace_id = self._validate_schema(connection)
             else:
-                with self.transaction() as connection:
-                    version = self._schema_version(connection)
-                    self.workspace_id = self._workspace_identity(connection)
-                    if read_only and version != SCHEMA_VERSION:
-                        self._validate_legacy_schema(connection, version)
-                        self.schema_version = version
-                    elif verify_schema and version == SCHEMA_VERSION:
-                        self._verify_schema_definitions(connection)
+                try:
+                    version = self._connect_existing(uri, timeout, verify_schema=verify_schema)
+                except (sqlite3.Error, PaperStorageError) as error:
+                    original = error if isinstance(error, sqlite3.Error) else error.__cause__
+                    if (not qualifying or immutable
+                            or getattr(original, "sqlite_errorcode", None) != sqlite3.SQLITE_READONLY_ROLLBACK):
+                        raise
+                    # Qualify a supported schema without rolling back the
+                    # interrupted transaction. The authorized writable open
+                    # will recover and verify the live database.
+                    self.close()
+                    _validate_paths(workspace)
+                    if self._identity() != self._file_identity:
+                        raise UnsafePaperDatabase("Workspace or database was replaced before checking its schema")
+                    version = self._connect_existing(uri + "&immutable=1", timeout, verify_schema=True)
                 if not read_only and version in {3, 4}:
                     # Revalidate the supported old format after obtaining the
                     # short migration write transaction, never upgrade on a read.
@@ -246,6 +251,24 @@ class PaperDatabase:
             if isinstance(error, sqlite3.Error):
                 raise _sqlite_error(error) from error
             raise
+
+    def _connect(self, uri, timeout):
+        self.connection = sqlite3.connect(uri, uri=True, timeout=timeout, isolation_level=None)
+        self.connection.row_factory = sqlite3.Row
+        self.connection.execute("PRAGMA foreign_keys = ON")
+        self.connection.execute("PRAGMA synchronous = FULL")
+
+    def _connect_existing(self, uri, timeout, *, verify_schema):
+        self._connect(uri, timeout)
+        with self.transaction() as connection:
+            version = self._schema_version(connection)
+            self.workspace_id = self._workspace_identity(connection)
+            if self._read_only and version != SCHEMA_VERSION:
+                self._validate_legacy_schema(connection, version)
+                self.schema_version = version
+            elif verify_schema and version == SCHEMA_VERSION:
+                self._verify_schema_definitions(connection)
+        return version
 
     def _identity(self):
         return tuple((info.st_dev, info.st_ino) for info in (self.workspace.stat(), self.path.stat()))

@@ -398,9 +398,11 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
 
     def current_reset_plan():
         plan = preview_reset(resolved_config_path, protected_paths=protected_paths)
-        accepted = app.state.workspace_tasks.accepted
+        host = app.state.workspace_tasks
+        accepted = host.accepted
         if (accepted is None or accepted.workspace_location.identity != plan.workspace_identity
-                or (plan.workspace_identity is None and accepted.workspace_location.path != plan.workspace)):
+                or not accepted.workspace_location.same_directory(host.inspect_workspace(accepted.config))
+                or (plan.workspace_identity is None and accepted.workspace_location.ancestor != plan.ancestor)):
             raise ResetRefused('Saved Workspace has changed or is unavailable. Reload Settings before Reset.')
         return plan
 

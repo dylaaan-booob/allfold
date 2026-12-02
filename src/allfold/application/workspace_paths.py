@@ -56,6 +56,14 @@ def _protected_overlap(workspace: Path, path: Path) -> bool:
     return False
 
 
+def _path_identity(path: Path):
+    try:
+        info = path.stat()
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    return info.st_dev, info.st_ino
+
+
 def inspect_workspace_location(
     config_path: Path, workspace: Path, *, registry: Path, covers: Path, protected_paths=(),
 ) -> WorkspaceLocation:
@@ -109,11 +117,14 @@ def inspect_workspace_location(
                     raise ValueError('Workspace cannot be a Git working tree.')
         finally:
             os.close(directory)
-        # A case-sensitive volume can have distinct paths whose names fold to
-        # the same text. Use the physical project root to classify its descendants.
-        external = not any(os.path.samestat(parent.stat(), PROJECT_ROOT.stat())
-                           for parent in (ancestor, *ancestor.parents)
-                           if _fold(parent) == _fold(PROJECT_ROOT))
+        if _path_identity(ancestor) != identity:
+            raise ValueError('Workspace directory changed while checking its location')
+        ancestors = {_path_identity(parent) for parent in (ancestor, *ancestor.parents)} - {None}
+        if (any(_path_identity(root) in ancestors for root in protected)
+                or not missing and any(identity == _path_identity(parent)
+                    for root in (*protected, *forbidden_roots) for parent in (root, *root.resolve().parents))):
+            raise ValueError('Workspace target is a dangerous location. Choose a dedicated directory.')
+        external = _path_identity(PROJECT_ROOT) not in ancestors
         return WorkspaceLocation(workspace, None if missing else identity, external,
                                  (identity, tuple(missing)))
     except (OSError, ValueError, RuntimeError) as error:

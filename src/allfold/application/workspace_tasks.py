@@ -17,12 +17,14 @@ from allfold.application.paper_task_state import PaperAdmission, PaperRead
 from allfold.application.run_inputs import RunInputs
 from allfold.application.task_authority import TaskAuthority
 from allfold.application.task_clients import IndependentClientFactory, new_provider_pacing
-from allfold.application.workspace_paths import WorkspaceLocation, inspect_workspace_location, validate_workspace_contents
+from allfold.application.workspace_paths import (
+    WorkspaceLocation, inspect_workspace_location, validate_workspace_contents,
+)
 from allfold.config import ConfigurationError, LoadedConfig, load_config, validate_runtime_config
 from allfold.integrations.openalex_credentials import CREDENTIAL_PROVIDERS, OpenAlexCredentialError, read_credential
 from allfold.persistence.paper_repository import InvalidPaperState, PaperStorageError, StaleWriteError
 from allfold.persistence.paper_database import PaperDatabaseMissing, UnsafePaperDatabase
-from allfold.persistence.safe_write import ContentChangedError, read_text_exact, workspace_path_lock
+from allfold.persistence.safe_write import CompareReadError, ContentChangedError, read_text_exact, workspace_path_lock
 from allfold.persistence.user_state import read_user_state
 
 
@@ -228,7 +230,7 @@ class WorkspaceTaskHost:
             with self.settings_lock:
                 self._initialize_configuration()
                 return self.current()
-        except (ConfigurationError, ContentChangedError, PaperStorageError, OSError, ValueError) as error:
+        except (ConfigurationError, CompareReadError, ContentChangedError, PaperStorageError, OSError, ValueError) as error:
             # Invalid configuration or Paper database remains an ordinary visible read
             # error. Missing Paper databases are still initialized explicitly by Run.
             if self._accepted is None:
@@ -313,10 +315,10 @@ class WorkspaceTaskHost:
         if before is not None:
             same = before.workspace_location.same_directory(location)
             if location.path in (before.workspace_location.path, before.config.output_dir) and not same:
-                raise ContentChangedError('Saved Workspace directory was replaced')
+                raise ConfigurationError('Saved Workspace directory was replaced', field='output_dir')
             if same:
                 if database != before.workspace_database and before.workspace_issue is None and workspace_issue is None:
-                    raise ContentChangedError('Saved Workspace Paper database was replaced')
+                    raise ConfigurationError('Saved Workspace Paper database was replaced', field='output_dir')
                 # Keep established task paths for different spellings of the
                 # same physical directory.
                 if (location.path != before.config.output_dir

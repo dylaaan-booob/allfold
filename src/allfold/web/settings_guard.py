@@ -4,6 +4,7 @@ from dataclasses import replace
 from allfold.application.browser_services import browser_scope_id
 from allfold.application.settings import SettingsSaveResult, save_settings
 from allfold.application.workspace_paths import validate_workspace_contents
+from allfold.config import ConfigurationError
 from allfold.integrations.openalex_credentials import CREDENTIAL_PROVIDERS
 from allfold.persistence.paper_repository import PaperStorageError
 from allfold.persistence.safe_write import ContentChangedError
@@ -63,6 +64,7 @@ def prepare_settings_effects(app, effects, *, draft=None, services=None, prepare
     host = app.state.workspace_tasks
     accepted = host.accepted
     creating = draft is not None and not draft.monitor_revision.exists
+    repairing_workspace = False
     if creating:
         if app.state.config_path.exists():
             return
@@ -70,11 +72,15 @@ def prepare_settings_effects(app, effects, *, draft=None, services=None, prepare
     else:
         try:
             disk = host.read_configuration(allow_unavailable_credentials=True, allow_unusable_workspace=draft is not None)
-        except (ValueError, OSError, ContentChangedError):
-            if draft is None or accepted is not None:
+        except ConfigurationError as error:
+            if (prepared is None or prepared.draft.output_dir == prepared.previous_workspace
+                    or error.field != 'output_dir'):
                 raise
-            disk = None  # A valid explicit Save can repair an unaccepted path.
-    if draft is not None and not creating and disk is not None and (
+            # Use the admitted owners as the baseline. The prepared plan's
+            # exact revision checks still guard the edited YAML and Library.
+            disk = accepted
+            repairing_workspace = True
+    if draft is not None and not creating and not repairing_workspace and disk is not None and (
             draft.monitor_revision.digest != disk.browser.scope['config_revision']
             or draft.library_revision != disk.browser.revision
             or any(getattr(draft, f'{provider}_key_action') != 'keep'
@@ -240,18 +246,13 @@ def settle_settings_effects(app, effects):
             effects.setdefault('warnings', []).append('Configuration changed while saving. Reload to reconcile the saved state.')
 
 
-def accept_task_configuration(app, *, allow_unavailable=False, require_readable_credentials=False):
+def accept_task_configuration(app, *, require_readable_credentials=False):
     """Accept a coherent external edit at Reload or standalone task admission."""
     host = app.state.workspace_tasks
     effects = {}
     try:
         with app.state.settings_write_lock:
-            try:
-                actual = host.read_configuration(allow_unavailable_credentials=not require_readable_credentials)
-            except (ValueError, OSError, ContentChangedError):
-                if allow_unavailable:
-                    return
-                raise
+            actual = host.read_configuration(allow_unavailable_credentials=not require_readable_credentials)
             before = host.accepted
             if actual == before:
                 return

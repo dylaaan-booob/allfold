@@ -27,8 +27,13 @@ def _config(tmp_path):
 
 
 def _open(config, **kwargs):
-    app = create_app(config, electron_bridge=OfflineBridge(), **kwargs)
+    app = create_app(config, electron_bridge=OfflineBridge(), diagnostics_root=config.parent / 'diagnostics', **kwargs)
     return app, TestClient(app, base_url='http://localhost')
+
+
+@pytest.fixture(autouse=True)
+def _isolate_locks(tmp_path, monkeypatch):
+    monkeypatch.setattr('allfold.persistence.safe_write._WORKSPACE_LOCK_BASE', tmp_path)
 
 
 def _save(client, value):
@@ -135,3 +140,56 @@ def test_unsafe_path_refused_at_save_reload_task_and_startup(tmp_path, kind):
         assert client.get('/api/ui/workspace').status_code == 409
     after = {p.name: p.read_bytes() for p in target.iterdir() if p.is_file()} if target.is_dir() else {}
     assert before == after
+
+
+def test_explicit_save_repairs_an_external_file_edit_without_adopting_it(tmp_path):
+    config = _config(tmp_path)
+    file = tmp_path / 'ordinary file'
+    file.write_bytes(b'Keep me')
+    app, client = _open(config)
+    with client:
+        raw = yaml.safe_load(config.read_text())
+        raw['output_dir'] = str(file)
+        config.write_text(yaml.safe_dump(raw))
+        new = tmp_path / 'New dedicated Workspace'
+        assert _save(client, new).json()['saved']
+        assert app.state.workspace_tasks.accepted.config.output_dir == new
+        assert not new.exists()
+        assert file.read_bytes() == b'Keep me'
+
+
+def test_reset_cannot_refresh_a_missing_workspace_under_a_replaced_parent(tmp_path):
+    config = _config(tmp_path)
+    parent = tmp_path / 'parent'
+    parent.mkdir()
+    raw = yaml.safe_load(config.read_text())
+    workspace = parent / 'missing'
+    raw['output_dir'] = str(workspace)
+    config.write_text(yaml.safe_dump(raw))
+    app, client = _open(config)
+    with client:
+        before = app.state.workspace_tasks.accepted
+        preview = client.get('/api/ui/settings/reset-preview').json()
+        assert preview['reset_token']
+        parent.rename(parent.with_name('retired'))
+        parent.mkdir()
+        response = client.post('/settings/workspace-reset', data={
+            'csrf_token': app.state.csrf_token, 'reset_token': preview['reset_token']})
+        assert response.status_code == 409
+        assert app.state.workspace_tasks.accepted is before
+        assert not workspace.exists()
+
+
+def test_protected_native_directory_rejects_os_equivalent_spelling(tmp_path):
+    config = _config(tmp_path)
+    native = tmp_path / 'native-\u1c89'
+    native.mkdir()
+    alias = tmp_path / 'native-\u1c8a'
+    if not alias.exists() or not alias.samefile(native):
+        pytest.skip('Filesystem does not alias these Unicode spellings')
+    app, client = _open(config, native_state_paths=(native,))
+    with client:
+        for target in (alias, alias / 'missing'):
+            assert not _save(client, target).json()['saved']
+        assert app.state.workspace_tasks.accepted.config.output_dir == config.parent / 'workspace'
+        assert not list(native.iterdir())

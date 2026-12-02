@@ -5,7 +5,6 @@ from __future__ import annotations
 import errno
 import hashlib
 import os
-from contextlib import ExitStack
 from dataclasses import dataclass, replace, field
 from datetime import date
 from enum import Enum
@@ -51,8 +50,7 @@ from allfold.persistence.safe_write import (
     ContentChangedError,
     create_text_exclusive,
     read_text_exact,
-    workspace_lock_key,
-    workspace_path_lock,
+    workspace_path_locks,
     replace_regular_text_if_unchanged as replace_text_if_unchanged,
 )
 from allfold.search import SearchBackendError, SearchExpressionError
@@ -706,16 +704,20 @@ def save_settings(
         raise ValueError("Prepared Settings must match the submitted draft and configuration path")
     draft = prepared.draft
     new = prepared.workspace_location.path
-    paths = {workspace_lock_key(new): new}
+    paths = [new]
     try:
         old = resolve_workspace_path(config_path, prepared.previous_workspace)
-        paths.setdefault(workspace_lock_key(old), old)
+        config = prepared.validation.config
+        inspect_workspace_location(config_path, old, registry=config.journal_registry, covers=config.cover_assets_dir,
+                                   protected_paths=prepared.protected_paths)
+        paths.append(old)
     except ConfigurationError:
         # A repair may leave invalid configuration text behind. It can never
         # authorize an operation against that old path.
         pass
 
     def verify_workspace():
+        ownership.verify()
         try:
             actual = _workspace_selection(config_path, prepared.validation.config, prepared.protected_paths)
         except ConfigurationError as error:
@@ -724,9 +726,7 @@ def save_settings(
             raise ContentChangedError('Workspace directory or Paper database changed during Save')
 
     try:
-        with ExitStack() as stack:
-            for key in sorted(paths):
-                stack.enter_context(workspace_path_lock(paths[key]))
+        with workspace_path_locks(paths) as ownership:
             if conflict := _credential_conflict(config_path, draft, prepared.validation):
                 return conflict
             result = _commit_settings(prepared, verify_workspace=verify_workspace)

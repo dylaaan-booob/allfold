@@ -7,6 +7,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+from contextlib import closing
 from datetime import date, datetime, timezone
 from pathlib import Path
 from uuid import UUID
@@ -23,8 +24,17 @@ from allfold.config import load_config
 from allfold.models import ExternalIds
 from allfold.persistence.paper_repository import PaperRepository
 from allfold.persistence.paper_models import PaperMetadata
+from allfold.persistence.safe_write import ContentChangedError
 from allfold.web.app import create_app
 from library_helpers import seed_paper
+
+
+@pytest.fixture(autouse=True)
+def isolate_workspace_locks(tmp_path, monkeypatch):
+    path = tmp_path / 'lock-fixture'
+    path.mkdir()
+    monkeypatch.setattr('allfold.persistence.safe_write._WORKSPACE_LOCK_BASE', path)
+    return path
 
 
 def external_configuration(tmp_path):
@@ -54,6 +64,48 @@ def test_existing_external_paper_library_can_run_but_cannot_be_reset(tmp_path):
     with pytest.raises(ResetRefused, match='dedicated Workspace marker'):
         preview_reset(config)
     assert sentinel.read_text() == 'keep'
+
+
+def test_interrupted_paper_write_qualifies_without_recovery_until_run(tmp_path):
+    config, workspace = external_configuration(tmp_path)
+    workspace.mkdir()
+    with PaperRepository.create(workspace) as repository:
+        expected_workspace_id = repository.workspace_id
+        paper = seed_paper(repository, direct_ids=ExternalIds(doi='10.5555/interrupted'),
+                           metadata=PaperMetadata(title='Saved title'))
+    database = workspace / 'papers.sqlite'
+    saved_database = database.read_bytes()
+    script = """
+import os
+import sqlite3
+import sys
+
+connection = sqlite3.connect(sys.argv[1])
+connection.execute('PRAGMA cache_size = 4')
+connection.execute('PRAGMA cache_spill = ON')
+connection.execute('BEGIN IMMEDIATE')
+connection.execute('UPDATE paper_metadata SET payload = json_set(payload, "$.notes", ?)', ('x' * 80000,))
+os._exit(0)
+"""
+    subprocess.run([sys.executable, '-c', script, str(database)], check=True)
+    journal = workspace / 'papers.sqlite-journal'
+    dirty_database, hot_journal = database.read_bytes(), journal.read_bytes()
+    assert dirty_database != saved_database
+    with closing(sqlite3.connect(f'{database.as_uri()}?mode=ro', uri=True)) as raw:
+        with pytest.raises(sqlite3.OperationalError) as raised:
+            raw.execute('SELECT * FROM library_info').fetchone()
+        assert raised.value.sqlite_errorcode == sqlite3.SQLITE_READONLY_ROLLBACK
+
+    with PaperRepository.open(workspace, read_only=True, verify_schema=True) as repository:
+        assert repository.workspace_id == expected_workspace_id
+    assert database.read_bytes() == dirty_database
+    assert journal.read_bytes() == hot_journal
+
+    with capture_run_workspace(config) as snapshot:
+        assert snapshot.workspace_id == expected_workspace_id
+    assert not journal.exists()
+    with PaperRepository.open(workspace) as repository:
+        assert repository.get(paper.id).metadata == paper.metadata
 
 
 @pytest.mark.parametrize('exists', [False, True])
@@ -123,6 +175,63 @@ def test_operation_lock_spelling_does_not_prove_an_external_workspace_is_empty(t
     assert [entry.name for entry in workspace.iterdir()] == ['.allfold-operation.lock']
     with pytest.raises(ResetRefused, match='dedicated Workspace marker'):
         preview_reset(config)
+
+
+def test_file_arriving_during_marker_publication_preserves_data_and_refuses_reset(tmp_path, monkeypatch):
+    from allfold.persistence import workspace_marker
+
+    config, workspace = external_configuration(tmp_path)
+    workspace.mkdir()
+    original_link = workspace_marker.os.link
+    personal_file = workspace / 'personal.txt'
+
+    def add_file_and_link(*args, **kwargs):
+        personal_file.write_text('preserve me')
+        return original_link(*args, **kwargs)
+
+    monkeypatch.setattr(workspace_marker.os, 'link', add_file_and_link)
+    with pytest.raises(ContentChangedError, match='Workspace contents changed'):
+        capture_run_workspace(config)
+    assert personal_file.read_text() == 'preserve me'
+    assert not (workspace / 'papers.sqlite').exists()
+    with pytest.raises(ResetRefused, match='dedicated Workspace marker'):
+        preview_reset(config)
+
+
+def test_prepared_workspace_refuses_an_internal_lock_it_did_not_create(tmp_path, monkeypatch):
+    from allfold.persistence import safe_write
+
+    config, workspace = external_configuration(tmp_path)
+    workspace.mkdir()
+    original_open = safe_write.os.open
+    lock_name = '.allfold-operation.lock'
+    personal_file = workspace / lock_name
+
+    def place_file_before_lock(name, flags, *args, **kwargs):
+        if name == lock_name and flags & os.O_CREAT:
+            personal_fd = original_open(personal_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            os.close(personal_fd)
+        return original_open(name, flags, *args, **kwargs)
+
+    monkeypatch.setattr(safe_write.os, 'open', place_file_before_lock)
+    with pytest.raises(ContentChangedError, match='Workspace contents changed'):
+        capture_run_workspace(config)
+    assert [entry.name for entry in workspace.iterdir()] == [lock_name]
+    with pytest.raises(ResetRefused, match='dedicated Workspace marker'):
+        preview_reset(config)
+
+
+def test_exclusive_initialization_remains_resettable_if_database_creation_fails(tmp_path, monkeypatch):
+    config, workspace = external_configuration(tmp_path)
+
+    def failed_creation(*args, **kwargs):
+        raise OSError('Synthetic database creation failure')
+
+    monkeypatch.setattr(PaperRepository, 'create', failed_creation)
+    with pytest.raises(OSError, match='database creation failure'):
+        capture_run_workspace(config)
+    assert not (workspace / 'papers.sqlite').exists()
+    assert preview_reset(config).workspace == workspace
 
 
 @pytest.mark.parametrize('fault', ['corrupt', 'unsupported', 'uninitialized'])
@@ -335,7 +444,7 @@ def test_partial_delete_error_is_failure_without_retry(dedicated, monkeypatch):
 def test_unsafe_external_lock_reports_failure_without_deletion(dedicated, monkeypatch):
     from allfold.persistence.safe_write import CompareReadError
     config, workspace = dedicated
-    def refuse(_path):
+    def refuse(_path, *, namespace_change=False):
         raise CompareReadError('Workspace path lock is not a safe empty regular file')
     monkeypatch.setattr(reset, 'workspace_path_lock', refuse)
     result = execute_reset(config, preview_reset(config))
@@ -388,7 +497,7 @@ def test_reset_receipt_and_subscription_retire_the_actual_workspace(dedicated, m
             assert not workspace.exists()
 
 
-def test_external_lock_remains_exclusive_after_workspace_is_deleted(dedicated):
+def test_external_lock_remains_exclusive_after_workspace_is_deleted(dedicated, isolate_workspace_locks):
     from allfold.application.integrated_run import run_integrated
     from allfold.application.settings import load_settings, save_settings, SettingsSaveOutcome
     from allfold.persistence.safe_write import ContentChangedError
@@ -397,6 +506,8 @@ def test_external_lock_remains_exclusive_after_workspace_is_deleted(dedicated):
     program = """from pathlib import Path
 import sys
 import allfold.application.workspace_reset as reset
+from allfold.persistence import safe_write
+safe_write._WORKSPACE_LOCK_BASE = Path(sys.argv[2])
 config=Path(sys.argv[1]); plan=reset.preview_reset(config)
 original=reset.shutil.rmtree
 def hold(*args, **kwargs):
@@ -407,7 +518,7 @@ hold.avoids_symlink_attacks=True
 reset.shutil.rmtree=hold
 print(reset.execute_reset(config,plan).success, flush=True)
 """
-    child = subprocess.Popen([sys.executable, '-c', program, str(config)],
+    child = subprocess.Popen([sys.executable, '-c', program, str(config), str(isolate_workspace_locks)],
                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     try:
         assert child.stdout.readline().strip() == 'TREE_DELETED_LOCK_HELD'
@@ -423,11 +534,12 @@ print(reset.execute_reset(config,plan).success, flush=True)
 
 
 @pytest.mark.parametrize('owner', ['commit'])
-def test_other_process_commit_blocks_reset(dedicated, owner):
+def test_other_process_commit_blocks_reset(dedicated, owner, isolate_workspace_locks):
     config, workspace = dedicated
     program = """from pathlib import Path
 import sys
-from allfold.persistence.safe_write import workspace_operation_lock
+from allfold.persistence import safe_write
+safe_write._WORKSPACE_LOCK_BASE = Path(sys.argv[4])
 config=Path(sys.argv[1]); workspace=Path(sys.argv[2])
 if sys.argv[3]=='commit':
  from allfold.application.run_commit import capture_run_workspace, commit_run_workspace
@@ -435,7 +547,7 @@ if sys.argv[3]=='commit':
   with commit_run_workspace(snapshot):
    print('OWNED',flush=True);sys.stdin.readline()
 """
-    child=subprocess.Popen([sys.executable,'-c',program,str(config),str(workspace),owner],
+    child=subprocess.Popen([sys.executable,'-c',program,str(config),str(workspace),owner,str(isolate_workspace_locks)],
                            stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
     try:
         assert child.stdout.readline().strip()=='OWNED'
