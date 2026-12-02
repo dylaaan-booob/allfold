@@ -12,6 +12,7 @@ import tempfile
 import unicodedata
 
 from allfold.config import normalize_journal_issn
+from allfold.persistence.journal_registry import normalized_title
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -61,7 +62,7 @@ def load(db, projection, metadata):
             aliases.append(("abbreviation", row["abbreviation"]))
         db.executemany("INSERT INTO aliases VALUES(?,?,?)", ((ident, role, name) for role, name in aliases))
         names = [row["title"], *(name for _, name in aliases)]
-        keys = {" ".join(unicodedata.normalize("NFKC", name).casefold().split()) for name in names if name}
+        keys = {normalized_title(name) for name in names if name}
         db.executemany("INSERT INTO name_keys VALUES(?,?)", ((key, ident) for key in sorted(keys)))
 
 
