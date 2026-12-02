@@ -6,6 +6,8 @@ const labels={
   capture_issues:'完成，Paper 保存存在问题',failed:'运行失败',cancelled:'已取消',
   complete:'检索完整',empty:'当前范围无记录',partial:'检索不完整',
   unknown:'证据不足',observed:'已发现导出记录',
+  // Retained v6 Last Run records may carry these historical WoS statuses.
+  hint:'本地 WoS 来源清单提示',local_not_listed:'未列入本地 WoS 来源清单，仍参与检索',
   resolved:'已解析',not_found:'未找到',request_failed:'请求失败',
   identity_targets:'Identity targets',identity_requests:'Identity HTTP requests',
   collection_admitted:'Collection admitted',collection_reused:'Collection reused',

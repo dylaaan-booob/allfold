@@ -104,11 +104,25 @@ test('history filters by execution Service and exposes stable Paper identities a
 
 test('unified Run history presents selected sources and native batch hints',async()=>{
   const {renderHistoryRecord}=await import('../../frontend/ui/history-view.js');
-  const html=renderHistoryRecord({kind:'run',provider:'integrated',task_id:'run-unified',outcome:'partial',
+  const record={kind:'run',provider:'integrated',task_id:'run-unified',outcome:'partial',
     details:{result_status:'incomplete',run_sources:[{provider:'wos',status:'partial',candidates:3,created:1,existing:2,problems:1}],
-      wos_checks:{batches:2,completed_batches:1,journal_hints:1,date_hints:0,unmatched_records:1}}});
+      wos_checks:{batches:2,completed_batches:1,date_hints:0,unmatched_records:1}}};
+  const html=renderHistoryRecord(record);
   assert.match(html,/3 candidates/);assert.match(html,/1 new \/ 2 existing/);assert.match(html,/WoS Export 1\/2/);
-  assert.match(html,/1 期刊清单提示/);
+  assert.match(html,/0 日期提示 · 1 未匹配记录/);
+  assert.doesNotMatch(html,/期刊清单提示/);
+  record.details.wos_checks.journal_hints=1;
+  assert.match(renderHistoryRecord(record),/1 期刊清单提示/);
+});
+
+test('retained Last Run translates retired WoS coverage statuses',async()=>{
+  const {renderRunResult}=await import('../../frontend/ui/run-results.js');
+  const html=renderRunResult({availability:'available',status:'completed',coverage_status:'complete',
+    statistics:{},details:{},issues:[],journals:[{key:'0006-341X',name:'Biometrics',status:'hint',records:null,
+      identifiers:[{issn:'0006-341X',status:'local_not_listed',records:null}]}]});
+  assert.match(html,/本地 WoS 来源清单提示|本地来源清单提示/);
+  assert.match(html,/未列入本地 WoS 来源清单，仍参与检索/);
+  assert.doesNotMatch(html,/local_not_listed|>hint</);
 });
 
 test('Run results and History report foreground identity and registration without background totals',async()=>{

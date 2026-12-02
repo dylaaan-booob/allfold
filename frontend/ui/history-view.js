@@ -56,7 +56,8 @@ export function renderHistoryRecord(record) {
   const serviceCounts=(details.service_statistics || []).map(service=>`<p>${esc(service.service_id || service.service_assignment)} · ${Object.entries(service).filter(([key,value])=>metrics[key] && Number.isInteger(value)).map(([key,value])=>`${esc(metrics[key])} ${value}`).join(' · ')}</p>`).join('');
   const sourceRows=(details.run_sources || []).map(source=>`<li>${esc(providerNames[source.provider] || source.provider)} · ${esc(resultLabel(source.status))} · ${esc(source.candidates ?? '—')} candidates · ${esc(source.created ?? '—')} new / ${esc(source.existing ?? '—')} existing${source.problems?` · ${esc(source.problems)} 来源提示`:''}</li>`).join('');
   const checks=details.wos_checks || {};
-  const wosChecks=Number.isInteger(checks.batches)?`<p>WoS Export ${esc(checks.completed_batches ?? 0)}/${esc(checks.batches)} 批次 · ${esc(checks.journal_hints ?? 0)} 期刊清单提示 · ${esc(checks.date_hints ?? 0)} 日期提示 · ${esc(checks.unmatched_records ?? 0)} 未匹配记录</p>`:'';
+  const savedHints=Number.isInteger(checks.journal_hints)?` · ${esc(checks.journal_hints)} 期刊清单提示`:'';
+  const wosChecks=Number.isInteger(checks.batches)?`<p>WoS Export ${esc(checks.completed_batches ?? 0)}/${esc(checks.batches)} 批次${savedHints} · ${esc(checks.date_hints ?? 0)} 日期提示 · ${esc(checks.unmatched_records ?? 0)} 未匹配记录</p>`:'';
   return `<article class="history-record" data-history-task="${esc(record.task_id)}">
     <div class="history-record-title"><h3>${esc(title)}</h3><strong>${esc(status)}</strong></div>
     <p class="s-help">${esc(time(record.started_at))} → ${esc(time(record.ended_at))}${record.before_workspace_reset?' · Workspace 重置前的历史任务':''}</p>

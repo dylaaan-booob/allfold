@@ -67,7 +67,7 @@ def _counts(value):
     return {k: v for k, v in value.items() if k in STATISTICS and type(v) is int and 0 <= v <= 1_000_000_000}
 
 
-def _details(value):
+def _details(value, *, stored_run=False):
     if not isinstance(value, dict):
         return {}
     result = {}
@@ -105,7 +105,10 @@ def _details(value):
         result['run_sources'] = sources
     checks = value.get('wos_checks')
     if isinstance(checks, dict):
-        result['wos_checks'] = {key:checks[key] for key in ('batches','completed_batches','journal_hints','date_hints','unmatched_records')
+        fields = ('batches','completed_batches','date_hints','unmatched_records')
+        if stored_run:
+            fields += ('journal_hints',)
+        result['wos_checks'] = {key:checks[key] for key in fields
             if type(checks.get(key)) is int and 0 <= checks[key] <= 1_000_000_000}
     items = value.get('results')
     if isinstance(items, list):
@@ -375,7 +378,7 @@ class DiagnosticStore:
         if _time(value.get('recovered_at')):
             result['recovered_at'] = value['recovered_at']
         result['statistics'] = _counts(value.get('statistics'))
-        result['details'] = _details(value.get('details'))
+        result['details'] = _details(value.get('details'), stored_run=result['kind'] == 'run')
         diagnostic = normalize_browser_diagnostic(value.get('diagnostic'))
         if diagnostic:
             result['diagnostic'] = diagnostic

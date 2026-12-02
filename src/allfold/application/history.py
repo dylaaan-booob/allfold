@@ -46,7 +46,6 @@ def finish_run(store, task_id, result, *, diagnostic=None, recovery=None):
     if 'batches' in summary['details']:
         batches=summary['details']['batches']
         checks=dict(batches=len(batches), completed_batches=sum(batch.get('complete') is True for batch in batches),
-            journal_hints=sum(journal.get('status')=='hint' for journal in summary['journals']),
             date_hints=len(summary['details'].get('date_warnings') or []),
             unmatched_records=stats.get('unmatched_journal_records',0))
     observe(store, 'finish', task_id, outcome,

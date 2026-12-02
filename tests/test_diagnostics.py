@@ -51,6 +51,26 @@ def test_pubmed_run_sources_survive_restart_and_export_without_credentials(tmp_p
     assert 'PRIVATE_QUERY' not in ''.join(exported.values())
 
 
+def test_retired_wos_journal_hint_counts_only_survive_in_stored_history(tmp_path):
+    config, root = tmp_path / 'config.yaml', tmp_path / 'logs'
+    store = DiagnosticStore(config, root=root)
+    checks = {'batches': 2, 'completed_batches': 1}
+    assert store.begin('run', 'previous', provider='wos')
+    assert store.finish('previous', 'partial', details={'wos_checks': checks})
+    history = root / 'scopes' / store.scope_id / 'python' / 'history.json'
+    saved = json.loads(history.read_text())
+    saved['records'][0]['details']['wos_checks']['journal_hints'] = 1
+    history.write_text(json.dumps(saved))
+    restarted = DiagnosticStore(config, root=root)
+    old_checks = checks | {'journal_hints': 1}
+    assert restarted.begin('run', 'current', provider='wos', details={'wos_checks': old_checks})
+    assert restarted.finish('current', 'partial', details={'wos_checks': old_checks})
+    records = {row['task_id']: row for row in restarted.history()['records']}
+    assert records['previous']['details']['wos_checks'] == old_checks
+    assert records['current']['details']['wos_checks'] == checks
+    assert json.loads(bundle(restarted, 'previous')['summary.json'])['records'] == [records['previous']]
+
+
 def test_history_survives_restart_and_never_promotes_an_unfinished_prepare(tmp_path):
     config = tmp_path / 'monitor.yaml'
     config.write_text('keyword_expression: synthetic\n')
