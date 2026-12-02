@@ -45,22 +45,15 @@ def test_doi_registration_at_elsevier_linking_hub_qualifies_sciencedirect_entry(
     b'<script type="application/ld+json">' + b'x' * 140000 + b'</script>'],
     ids=['response-prefix','nodes','depth','attribute','script'])
 def test_complete_html_finds_pdf_after_unrelated_markup_and_text(tail):
-    seen=[]
-    def handle(request):
-        seen.append(str(request.url))
-        if len(seen)==1:
-            return httpx.Response(200, headers={'content-type':'text/html'}, content=(
-                b'<head><meta name="citation_doi" content="10.1234/AbC">' + tail
-                + b'<meta name="citation_pdf_url" content="https://cdn.example.org/body.pdf"></head>'))
-        return httpx.Response(200,headers={'content-type':'application/pdf'})
-    from allfold.pdf_rules import KnownPdfUrl
-    paper=target('publisher.example.org')
-    inputs=PdfRuleInputs(paper,known_pdf_urls=(KnownPdfUrl('https://publisher.example.org/article','API02','link'),))
-    with client(handle) as http:
-        result=PdfDiscovery(paper,inputs=inputs).run(lambda c:http.consume(c,transfer=lambda *_:CandidateResult.pdf(transfer_complete=True)))
-    assert result.status=='transferred' and result.fallback_used is False
-    assert seen==['https://publisher.example.org/article','https://cdn.example.org/body.pdf']
-    assert all(reason != 'partial-response' for _, _, reason in result.diagnostics)
+    from allfold.pdf_responses import parse_current_response
+    paper = target('publisher.example.org')
+    candidate = PdfCandidate(paper, 'P2', 'API02', 'generic', 'https://publisher.example.org/article')
+    body = (b'<head><meta name="citation_doi" content="10.1234/AbC">' + tail
+            + b'<meta name="citation_pdf_url" content="https://cdn.example.org/body.pdf"></head>')
+    reasons = []
+    parsed = parse_current_response(candidate, CurrentResponse(candidate.url, 'text/html', body), report=reasons.append)
+    assert [item.url for item in parsed] == ['https://cdn.example.org/body.pdf']
+    assert 'partial-response' not in reasons
 
 
 def test_api_record_lists_match_target_after_old_count_limits():
@@ -162,105 +155,44 @@ def test_unsafe_candidate_scope_cannot_erase_observed_conflicting_doi():
 
 @pytest.mark.parametrize('mime',['text/plain','application/x-bibtex'])
 def test_oxford_citation_text_is_parsed_before_actual_pdf_transfer(mime):
-    seen=[]
-    def handle(request):
-        seen.append(str(request.url))
-        if len(seen)==1:return httpx.Response(200,headers={'content-type':mime},text='%'+('x'*300000)+'\n@article{x, eprint={https://cdn.example.org/body.pdf}}')
-        return httpx.Response(200,headers={'content-type':'application/octet-stream'},content=b'%PDF-fixture')
-    paper=target('academic.oup.com')
-    candidate=PdfCandidate(paper,'P2','R020','oup','https://academic.oup.com/Citation/Download?resourceId=123&resourceType=3&citationFormat=2')
-    with client(handle) as http:
-        result=PdfDiscovery(paper,candidates=(candidate,)).run(lambda c:http.consume(c,
-            transfer=lambda response,_:CandidateResult.pdf(transfer_complete=response.read().startswith(b'%PDF-'))))
-    assert result.status=='transferred' and result.pdf_source=='P2' and not result.fallback_used
-    assert seen==[candidate.url,'https://cdn.example.org/body.pdf']
+    from allfold.pdf_responses import parse_current_response
+    candidate = PdfCandidate(target('academic.oup.com'), 'P2', 'R020', 'oup',
+        'https://academic.oup.com/Citation/Download?resourceId=123&resourceType=3&citationFormat=2')
+    body = b'%' + b'x'*300000 + b'\n@article{x, eprint={https://cdn.example.org/body.pdf}}'
+    parsed = parse_current_response(candidate, CurrentResponse(candidate.url, mime, body))
+    assert [item.url for item in parsed] == ['https://cdn.example.org/body.pdf']
 
 
-@pytest.mark.parametrize('mime',['application/pdf','application/octet-stream','','text/plain'])
-def test_read_only_possible_pdf_does_not_consume_body_for_type_identification(mime):
-    class Stream(httpx.SyncByteStream):
-        def __iter__(self):pytest.fail('Only the real transfer may consume possible PDF bytes')
-    with client(lambda _:httpx.Response(200,headers={'content-type':mime},stream=Stream())) as http:
-        result=PdfDiscovery(target('onlinelibrary.wiley.com')).run(http.consume)
-        assert result.status=='pending' and result.pdf_source is None
-
-
-def test_actual_http_redirect_final_url_is_relative_base_and_no_probe():
-    seen = []
-    def handle(request):
-        seen.append(str(request.url))
-        if len(seen) == 1:
-            return httpx.Response(302, headers={'Location': 'https://cdn.example.org/Dir/Article'})
-        if len(seen) == 2:
-            return httpx.Response(200, headers={'Content-Type': 'text/html'}, content=b'''
-                <head><meta name="citation_doi" content="10.1234/AbC">
-                <meta name="citation_pdf_url" content="Body.PDF?sig=AbC&amp;pid=Keep"></head>''')
-        return httpx.Response(200, headers={'Content-Type': 'application/pdf'}, content=b'controlled-transfer')
-    paper = target('unrelated.example.org')
-    from allfold.pdf_rules import KnownPdfUrl
-    inputs = PdfRuleInputs(paper, known_pdf_urls=(KnownPdfUrl('https://publisher.example.org/download', 'API02', 'link'),))
-    with client(handle) as http:
-        result = PdfDiscovery(paper, inputs=inputs).run(lambda candidate: http.consume(candidate,
-            transfer=lambda response, _: CandidateResult.pdf(transfer_complete=response.read() == b'controlled-transfer')))
-    assert seen == ['https://publisher.example.org/download', 'https://cdn.example.org/Dir/Article',
+def test_redirected_article_uses_current_response_url_for_relative_pdf():
+    from allfold.pdf_responses import parse_current_response
+    candidate = PdfCandidate(target('publisher.example.org'), 'P2', 'API02', 'generic',
+                             'https://publisher.example.org/download')
+    current = CurrentResponse('https://cdn.example.org/Dir/Article', 'text/html',
+        b'<head><meta name="citation_doi" content="10.1234/AbC">'
+        b'<meta name="citation_pdf_url" content="Body.PDF?sig=AbC&amp;pid=Keep"></head>')
+    assert [item.url for item in parse_current_response(candidate, current)] == [
         'https://cdn.example.org/Dir/Body.PDF?sig=AbC&pid=Keep']
-    assert (result.status, result.pdf_source, result.fallback_used) == ('transferred', 'P2', False)
-
-
-def test_pdf_header_alone_never_reads_body_or_claims_transfer():
-    class Stream(httpx.SyncByteStream):
-        closed = False
-        def __iter__(self):
-            raise AssertionError('No discovery PDF body reader')
-        def close(self):
-            self.closed = True
-    stream = Stream()
-    paper = target('onlinelibrary.wiley.com')
-    with client(lambda _: httpx.Response(200, headers={'Content-Type': 'application/pdf'}, stream=stream)) as http:
-        result = PdfDiscovery(paper).run(http.consume)
-        assert result.status == 'pending'
-        assert result.pdf_source is None
-    assert stream.closed
 
 
 @pytest.mark.parametrize('failure', [httpx.ReadError, httpx.RemoteProtocolError, httpx.DecodingError])
-def test_current_response_stream_failure_closes_source_and_allows_next_candidate(failure):
-    from allfold.pdf_rules import KnownPdfUrl
+def test_json_reader_keeps_received_fields_and_closes_partial_stream(failure):
     class Broken(httpx.SyncByteStream):
         closed = False
         def __iter__(self):
-            yield b'<head>'
-            raise failure('Controlled current-response read failure')
+            yield b'{"title":"Recovered","unused":"unfinished'
+            raise failure('Controlled response failure')
         def close(self):
             self.closed = True
-    stream, seen = Broken(), []
-    paper = target('pubs.acs.org')
-    inputs = PdfRuleInputs(paper, known_pdf_urls=(KnownPdfUrl('https://pubs.acs.org/broken', 'API02', 'link'),
-        KnownPdfUrl('https://cdn.example.org/Body.PDF', 'API02', 'link')))
-    def handle(request):
-        seen.append(str(request.url))
-        return (httpx.Response(200, headers={'Content-Type': 'text/html'}, stream=stream) if len(seen) == 1
-            else httpx.Response(200, headers={'Content-Type': 'application/pdf'}))
-    with client(handle) as http:
-        result = PdfDiscovery(paper, inputs=inputs).run(lambda c: http.consume(c,
-            transfer=lambda *_: CandidateResult.pdf(transfer_complete=True)))
-    assert stream.closed and seen == ['https://pubs.acs.org/broken', 'https://cdn.example.org/Body.PDF']
-    assert (result.status, result.pdf_source, result.fallback_used) == ('transferred', 'P2', True)
-    assert ('P2', 'API02', 'partial-response') in result.diagnostics
 
-
-def test_transfer_consumer_read_error_remains_terminal_instead_of_source_fallback():
-    paper = target('onlinelibrary.wiley.com')
-    def local_consumer(*_):
-        raise httpx.ReadError('Consumer-owned failure must not be reclassified')
-    with client(lambda _: httpx.Response(200, headers={'Content-Type': 'application/pdf'})) as http:
-        with pytest.raises(httpx.ReadError, match='Consumer-owned'):
-            PdfDiscovery(paper).run(lambda c: http.consume(c, transfer=local_consumer))
+    stream = Broken()
+    with client(lambda _: httpx.Response(200, stream=stream)) as http:
+        result = http.json('https://api.crossref.org/works/10.1234/test')
+    assert result['title'] == 'Recovered' and result.partial
+    assert stream.closed
 
 
 @pytest.mark.parametrize('stop', ['cancelled', 'expired', 'stale'])
 def test_current_response_read_failure_cannot_hide_terminal_task_state(stop):
-    from allfold.pdf_rules import KnownPdfUrl
     from allfold.providers.provider_http import Cancelled, ProviderBudgetExceeded
     from allfold.persistence.paper_repository import StaleWriteError
     cancel, clock, revoked, seen = Event(), [0.0], [False], []
@@ -280,17 +212,14 @@ def test_current_response_read_failure_cannot_hide_terminal_task_state(stop):
             raise httpx.ReadError('Read failed after task state changed')
         def close(self):
             self.closed = True
-    stream, paper = Broken(), target('pubs.acs.org')
-    inputs = PdfRuleInputs(paper, known_pdf_urls=(KnownPdfUrl('https://pubs.acs.org/broken', 'API02', 'link'),
-        KnownPdfUrl('https://cdn.example.org/MustNotStart.PDF', 'API02', 'link')))
+    stream = Broken()
     def handle(request):
         seen.append(str(request.url))
         return httpx.Response(200, headers={'Content-Type': 'text/html'}, stream=stream)
     with PdfHttpClient(guard=guard, cancel_event=cancel, deadline=10, monotonic=lambda: clock[0],
             resolver=lambda *_: ('8.8.8.8',), transport=httpx.MockTransport(handle)) as http:
         with pytest.raises({'cancelled': Cancelled, 'expired': ProviderBudgetExceeded, 'stale': StaleWriteError}[stop]):
-            PdfDiscovery(paper, inputs=inputs, guard=guard, cancel_event=cancel, deadline=10,
-                monotonic=lambda: clock[0]).run(http.consume)
+            http.json('https://pubs.acs.org/broken')
     assert stream.closed and seen == ['https://pubs.acs.org/broken']
 
 
@@ -314,34 +243,15 @@ def test_current_response_stops_reading_remaining_chunks_after_cancel():
             self.closed = True
 
     stream = OngoingResponse()
-    paper = target('pubs.acs.org')
-    candidate = PdfCandidate(paper, 'P2', 'API02', 'acs', 'https://pubs.acs.org/current')
     transport = httpx.MockTransport(lambda _: httpx.Response(200, headers={'Content-Type': 'text/html'}, stream=stream))
     with PdfHttpClient(guard=lambda: None, cancel_event=cancel, deadline=time.monotonic() + 20,
             resolver=lambda *_: ('8.8.8.8',), transport=transport) as http:
         with pytest.raises(Cancelled):
-            http.consume(candidate)
+            http.json('https://api.crossref.org/works/10.1234/test')
     assert stream.closed and not stream.read_after_cancel
 
 
-def test_every_redirect_boundary_checks_dns_and_scopes_secrets_but_keeps_referer():
-    seen = []
-    def handle(request):
-        seen.append((str(request.url), dict(request.headers)))
-        if len(seen) == 1:
-            return httpx.Response(303, headers={'Location': 'https://cdn.example.org/Body.PDF?Signature=Keep',
-                'Set-Cookie': 'private=cookie; Domain=cdn.example.org'})
-        return httpx.Response(200, headers={'Content-Type': 'application/pdf'})
-    paper = target('onlinelibrary.wiley.com')
-    candidate = PdfCandidate(paper, 'P2', 'API07', 'wiley',
-        'https://api.wiley.com/onlinelibrary/tdm/v1/articles/10.1234%2FAbC',
-        referer='https://onlinelibrary.wiley.com/Article', credential='wiley_tdm', accept='application/pdf')
-    with client(handle, credentials=(('wiley_tdm', 'fixture-secret'),)) as http:
-        http.consume(candidate)
-    assert seen[0][1]['wiley-tdm-client-token'] == 'fixture-secret'
-    assert 'wiley-tdm-client-token' not in seen[1][1]
-    assert 'cookie' not in seen[1][1] and 'authorization' not in seen[1][1]
-    assert seen[1][1]['referer'] == candidate.referer
+def test_metadata_redirect_checks_dns_before_dispatch():
     dispatched = []
     def blocked(request):
         dispatched.append(str(request.url))
@@ -349,9 +259,19 @@ def test_every_redirect_boundary_checks_dns_and_scopes_secrets_but_keeps_referer
     with PdfHttpClient(guard=lambda: None, cancel_event=Event(), deadline=time.monotonic() + 20,
             resolver=lambda host, _: ('10.1.2.3',) if host.startswith('internal') else ('8.8.8.8',),
             transport=httpx.MockTransport(blocked)) as http:
-        outcome = http.consume(replace(candidate, credential=None))
-    assert outcome.kind == 'failed'
-    assert len(dispatched) == 1
+        with pytest.raises(UnsafePdfTarget):
+            http.json('https://api.crossref.org/works/10.1234/test')
+    assert dispatched == ['https://api.crossref.org/works/10.1234/test']
+
+
+def body_outcomes(seen, failures=()):
+    """Controlled body owner, independent of the real metadata HTTP client."""
+    def attempt(candidate):
+        seen.append(candidate.url)
+        if httpx.URL(candidate.url).host in failures:
+            return CandidateResult.failed('not-found')
+        return CandidateResult.pdf(transfer_complete=True)
+    return attempt
 
 
 def test_missing_pii_queries_handle_only_and_keeps_original_target_binding():
@@ -379,17 +299,15 @@ def test_missing_id_query_routes_to_new_host_template_in_its_original_phase(prio
     seen, consumed = [], []
     def handle(request):
         seen.append(str(request.url))
-        if request.url.host == 'api.elsevier.com':
-            return httpx.Response(403)
         if request.url.host == 'doi.org':
             return httpx.Response(200, json={'values': [{'type': 'URL', 'data': {
                 'value': 'https://onlinelibrary.wiley.com/doi/10.1234/AbC'}}]})
-        assert request.url.host == 'onlinelibrary.wiley.com'
-        return httpx.Response(200, headers={'Content-Type': 'application/pdf'})
+        pytest.fail(f'Unexpected metadata request {request.url}')
     with client(handle, credentials=(('elsevier', 'fixture-key'),) if prior_optional_failure else ()) as http:
+        attempt = body_outcomes(seen, {'api.elsevier.com'})
         def consume(candidate):
             consumed.append(candidate)
-            return http.consume(candidate, transfer=lambda *_: CandidateResult.pdf(transfer_complete=True))
+            return attempt(candidate)
         result = PdfDiscovery(paper, inputs=inputs, io=PdfDiscoveryIO(http)).run(consume)
     assert [httpx.URL(url).host for url in seen] == ((['api.elsevier.com'] if prior_optional_failure else [])
         + ['doi.org', 'onlinelibrary.wiley.com'])
@@ -405,16 +323,13 @@ def test_new_host_template_failure_still_reaches_its_configured_metadata_api():
         if request.url.host == 'doi.org':
             return httpx.Response(200, json={'values': [{'type': 'URL', 'data': {
                 'value': 'https://link.springer.com/article/10.1234/AbC'}}]})
-        if request.url.host == 'link.springer.com':
-            return httpx.Response(404)
         if request.url.host == 'api.springernature.com':
             assert request.url.params['api_key'] == 'fixture-key'
             return httpx.Response(200, json={'records': [{'doi': paper.doi, 'url': [
                 {'format': 'pdf', 'value': 'https://cdn.example.org/Body.PDF'}]}]})
-        return httpx.Response(200, headers={'Content-Type': 'application/pdf'})
+        pytest.fail(f'Unexpected metadata request {request.url}')
     with client(handle, credentials=(('springer_metadata', 'fixture-key'),)) as http:
-        result = PdfDiscovery(paper, io=PdfDiscoveryIO(http)).run(lambda c: http.consume(c,
-            transfer=lambda *_: CandidateResult.pdf(transfer_complete=True)))
+        result = PdfDiscovery(paper, io=PdfDiscoveryIO(http)).run(body_outcomes(seen, {"link.springer.com"}))
     assert [httpx.URL(url).host for url in seen] == ['doi.org', 'link.springer.com', 'api.springernature.com', 'cdn.example.org']
     assert (result.status, result.pdf_source, result.fallback_used) == ('transferred', 'P2', True)
 
@@ -460,10 +375,8 @@ def test_explicit_actual_article_route_outranks_an_older_document_landing():
         candidates=(PdfCandidateFact(stage='P3', rule_id='GENERIC', field='citation_pdf_url',
             url='https://cdn.example.org/Body.PDF'),))
     seen = []
-    with client(lambda request: seen.append(str(request.url)) or httpx.Response(200,
-            headers={'Content-Type': 'application/pdf'})) as http:
-        result = PdfDiscovery(paper, facts=(cached,), io=PdfDiscoveryIO(http)).run(lambda c: http.consume(c,
-            transfer=lambda *_: CandidateResult.pdf(transfer_complete=True)))
+    with client(lambda request: pytest.fail(f'Unexpected metadata request {request.url}')) as http:
+        result = PdfDiscovery(paper, facts=(cached,), io=PdfDiscoveryIO(http)).run(body_outcomes(seen))
     assert seen == ['https://cdn.example.org/Body.PDF']
     assert (result.pdf_source, result.fallback_used) == ('P3', False)
 
@@ -475,15 +388,12 @@ def test_failed_optional_existing_source_does_not_block_still_missing_web_identi
         conditions=frozenset({'elsevier_pdf_access'}))
     def handle(request):
         seen.append(str(request.url))
-        if request.url.host == 'api.elsevier.com':
-            return httpx.Response(403)
         if request.url.host == 'doi.org':
             return httpx.Response(200, json={'values': [{'type': 'URL', 'data': {
                 'value': 'https://www.sciencedirect.com/science/article/pii/S1234567812345678'}}]})
-        return httpx.Response(200, headers={'Content-Type': 'application/pdf'})
+        pytest.fail(f'Unexpected metadata request {request.url}')
     with client(handle, credentials=(('elsevier', 'fixture-key'),)) as http:
-        result = PdfDiscovery(paper, inputs=inputs, io=PdfDiscoveryIO(http)).run(lambda c: http.consume(c,
-            transfer=lambda *_: CandidateResult.pdf(transfer_complete=True)))
+        result = PdfDiscovery(paper, inputs=inputs, io=PdfDiscoveryIO(http)).run(body_outcomes(seen, {"api.elsevier.com"}))
     assert [httpx.URL(url).host for url in seen] == ['api.elsevier.com', 'doi.org', 'www.sciencedirect.com']
     assert (result.status, result.pdf_source, result.fallback_used) == ('transferred', 'P2', True)
 
@@ -517,20 +427,19 @@ def test_known_crossref_refresh_locator_is_used_only_after_reaching_p2(template_
     seen = []
     def handle(request):
         seen.append(str(request.url))
-        if request.url.host == 'onlinelibrary.wiley.com':
-            return httpx.Response(200, headers={'Content-Type': 'application/pdf'}) if template_succeeds else httpx.Response(404)
         if request.url.host == 'api.crossref.org':
             return httpx.Response(200, json={'message': {'DOI': paper.doi,
                 'link': [{'URL': signed, 'content-type': 'application/pdf'}]}})
-        assert str(request.url) == signed
-        return httpx.Response(200, headers={'Content-Type': 'application/pdf'})
+        pytest.fail(f'Unexpected metadata request {request.url}')
     with client(handle) as http:
-        result = PdfDiscovery(paper, facts=old.discovery_facts, io=PdfDiscoveryIO(http)).run(lambda c: http.consume(c,
-            transfer=lambda *_: CandidateResult.pdf(transfer_complete=True)))
+        failures = () if template_succeeds else {"onlinelibrary.wiley.com"}
+        result = PdfDiscovery(paper, facts=old.discovery_facts, io=PdfDiscoveryIO(http)).run(body_outcomes(seen, failures))
     assert [httpx.URL(url).host for url in seen] == (['onlinelibrary.wiley.com'] if template_succeeds
         else ['onlinelibrary.wiley.com', 'api.crossref.org', 'cdn.example.org'])
     assert (result.status, result.pdf_source, result.fallback_used) == ('transferred',
         'P1' if template_succeeds else 'P2', not template_succeeds)
+    if not template_succeeds:
+        assert seen[-1] == signed
     assert old.discovery_facts[0].candidates[0].url is None
 
 
@@ -539,12 +448,9 @@ def test_complete_empty_crossref_capability_does_not_trigger_refresh_after_templ
     from allfold.pdf_facts import crossref_discovery_facts
     paper, seen = target('onlinelibrary.wiley.com'), []
     facts = crossref_discovery_facts({'DOI': paper.doi, 'link': []}, datetime.now(timezone.utc))
-    def handle(request):
-        seen.append(str(request.url))
-        assert request.url.host == 'onlinelibrary.wiley.com'
-        return httpx.Response(404)
-    with client(handle) as http:
-        result = PdfDiscovery(paper, facts=(facts,), io=PdfDiscoveryIO(http)).run(http.consume)
+    with client(lambda request: pytest.fail(f'Unexpected metadata request {request.url}')) as http:
+        result = PdfDiscovery(paper, facts=(facts,), io=PdfDiscoveryIO(http)).run(
+            body_outcomes(seen, {'onlinelibrary.wiley.com'}))
     assert result.status == 'exhausted' and result.pdf_source is None and not result.fallback_used
     assert len(seen) == 1
 
@@ -564,10 +470,9 @@ def test_unknown_content_type_skips_p2_refresh_and_uses_qualified_p3():
         if request.url.host == 'api.crossref.org':
             return httpx.Response(200, json={'message': {'DOI': paper.doi, 'link': [{
                 'URL': 'https://cdn.example.org/Unused.PDF?Signature=New', 'content-type': 'application/pdf'}]}})
-        return httpx.Response(200, headers={'Content-Type': 'application/pdf'})
+        pytest.fail(f'Unexpected metadata request {request.url}')
     with client(handle) as http:
-        result = PdfDiscovery(paper, facts=(crossref, article), io=PdfDiscoveryIO(http)).run(lambda c: http.consume(c,
-            transfer=lambda *_: CandidateResult.pdf(transfer_complete=True)))
+        result = PdfDiscovery(paper, facts=(crossref, article), io=PdfDiscoveryIO(http)).run(body_outcomes(seen))
     assert seen == ['https://cdn.example.org/Body.PDF']
     assert (result.status, result.pdf_source, result.fallback_used) == ('transferred', 'P3', False)
 
@@ -583,17 +488,14 @@ def test_crossref_refresh_queries_handle_only_when_the_sciencedirect_identifier_
     seen = []
     def handle(request):
         seen.append(str(request.url))
-        if request.url.host == 'www.sciencedirect.com':
-            return httpx.Response(404)
         if request.url.host == 'doi.org':
             return httpx.Response(200, json={'values': []})
         if request.url.host == 'api.crossref.org':
             return httpx.Response(200, json={'message': {'DOI': paper.doi, 'link': [{
                 'URL': 'https://cdn.example.org/Current.PDF?Signature=Keep', 'content-type': 'application/pdf'}]}})
-        return httpx.Response(200, headers={'Content-Type': 'application/pdf'})
+        pytest.fail(f'Unexpected metadata request {request.url}')
     with client(handle) as http:
-        result = PdfDiscovery(paper, facts=(facts,), io=PdfDiscoveryIO(http)).run(lambda c: http.consume(c,
-            transfer=lambda *_: CandidateResult.pdf(transfer_complete=True)))
+        result = PdfDiscovery(paper, facts=(facts,), io=PdfDiscoveryIO(http)).run(body_outcomes(seen, {"www.sciencedirect.com"}))
     assert [httpx.URL(url).host for url in seen] == ((['www.sciencedirect.com'] * 2 if known_pii else ['doi.org'])
         + ['api.crossref.org', 'cdn.example.org'])
     assert (result.status, result.pdf_source, result.fallback_used) == ('transferred', 'P2', known_pii)
@@ -628,37 +530,17 @@ def test_optional_ieee_fixture_is_exact_and_known_number_needs_no_query(doi_endp
     assert result.pdf_source == 'P2'
 
 
-@pytest.mark.parametrize('status,code', [(401, 'authorization'), (403, 'authorization'), (402, 'quota'), (404, 'not-found')])
-def test_http_errors_remain_observable(status, code):
-    paper = target('onlinelibrary.wiley.com')
-    with client(lambda _: httpx.Response(status)) as http:
-        result = PdfDiscovery(paper).run(http.consume)
-    assert result.status == 'exhausted'
-    assert result.diagnostics == (('P1', 'R002', code),)
-
-
-def test_elsevier_current_json_uses_only_exact_work_scidir_pdf_and_scoped_api_header():
-    seen = []
-    def handle(request):
-        seen.append((str(request.url), dict(request.headers)))
-        if request.url.host == 'www.sciencedirect.com':
-            return httpx.Response(404)
-        if request.url.host == 'api.elsevier.com':
-            return httpx.Response(200, json={'full-text-retrieval-response': {'coredata': {
-                'prism:doi': '10.1234/AbC', 'link': [{'@rel': 'scidir', '@href': 'https://www.sciencedirect.com/article'},
-                    {'@rel': 'scidir-pdf', '@href': 'https://cdn.example.org/Body.PDF?Signature=Keep'}]}}})
-        return httpx.Response(200, headers={'Content-Type': 'application/pdf'})
-    paper = target()
-    inputs = PdfRuleInputs(paper, identifiers=(('pii', 'S014067362400123X'),), credentials=frozenset({'elsevier'}),
-        conditions=frozenset({'elsevier_pdf_access'}))
-    with client(handle, credentials=(('elsevier', 'fixture-secret'),)) as http:
-        result = PdfDiscovery(paper, inputs=inputs).run(lambda c: http.consume(c,
-            transfer=lambda *_: CandidateResult.pdf(transfer_complete=True)))
-    assert [httpx.URL(url).host for url, _ in seen] == ['www.sciencedirect.com', 'www.sciencedirect.com', 'api.elsevier.com', 'cdn.example.org']
-    assert seen[2][1]['x-els-apikey'] == 'fixture-secret'
-    assert 'x-els-apikey' not in seen[3][1]
-    assert seen[3][0] == 'https://cdn.example.org/Body.PDF?Signature=Keep'
-    assert (result.pdf_source, result.fallback_used) == ('P2', True)
+def test_elsevier_current_json_uses_only_exact_work_scidir_pdf():
+    import json
+    from allfold.pdf_responses import parse_current_response
+    candidate = PdfCandidate(target(), 'P2', 'API06', 'sciencedirect',
+                             'https://api.elsevier.com/content/article/doi/10.1234/AbC')
+    value = {'full-text-retrieval-response': {'coredata': {
+        'prism:doi': '10.1234/AbC', 'link': [
+            {'@rel': 'scidir', '@href': 'https://www.sciencedirect.com/article'},
+            {'@rel': 'scidir-pdf', '@href': 'https://cdn.example.org/Body.PDF?Signature=Keep'}]}}}
+    parsed = parse_current_response(candidate, CurrentResponse(candidate.url, 'application/json', json.dumps(value).encode()))
+    assert [item.url for item in parsed] == ['https://cdn.example.org/Body.PDF?Signature=Keep']
 
 
 def test_optional_springer_metadata_accepts_exact_pdf_field_after_template_failure():
@@ -726,31 +608,13 @@ def test_native_reader_access_flow_receives_fixed_qualification_and_retains_p5_s
     assert (result.pdf_source, result.fallback_used) == ('P5', False)
 
 
-def test_current_form_action_stays_pending_and_is_never_mechanical_get():
-    paper = target('www.microbiologyresearch.org')
-    candidate = PdfCandidate(paper, 'P4', 'R059', 'microbiology', 'https://www.microbiologyresearch.org/action', action='refresh_form')
-    with client(lambda _: pytest.fail('A form action is not a GET')) as http:
-        outcome = http.consume(candidate)
-    assert outcome.kind == 'pending' and not outcome.transfer_complete
-
-
-def test_supported_current_silverchair_response_uses_explicit_selector_without_reopening_article():
-    from allfold.pdf_rules import KnownPdfUrl
-    paper = target('pubs.acs.org')
-    inputs = PdfRuleInputs(paper, known_pdf_urls=(KnownPdfUrl('https://pubs.acs.org/current', 'API02', 'link'),))
-    seen = []
-    def handle(request):
-        seen.append(str(request.url))
-        if len(seen) == 1:
-            return httpx.Response(200, headers={'Content-Type': 'text/html'}, content=b'''
-                <head><meta name="citation_doi" content="10.1234/AbC"></head>
-                <a class="article-pdfLink" href="/journal/article-pdf/Body.PDF?Signature=Keep">Full text</a>''')
-        return httpx.Response(200, headers={'Content-Type': 'application/pdf'})
-    with client(handle) as http:
-        result = PdfDiscovery(paper, inputs=inputs, io=PdfDiscoveryIO(http)).run(lambda c: http.consume(c,
-            transfer=lambda *_: CandidateResult.pdf(transfer_complete=True)))
-    assert seen == ['https://pubs.acs.org/current', 'https://pubs.acs.org/journal/article-pdf/Body.PDF?Signature=Keep']
-    assert (result.pdf_source, result.fallback_used) == ('P2', False)
+def test_supported_current_silverchair_response_uses_explicit_selector():
+    from allfold.pdf_responses import parse_current_response
+    candidate = PdfCandidate(target('pubs.acs.org'), 'P2', 'API02', 'acs', 'https://pubs.acs.org/current')
+    body = (b'<head><meta name="citation_doi" content="10.1234/AbC"></head>'
+            b'<a class="article-pdfLink" href="/journal/article-pdf/Body.PDF?Signature=Keep">Full text</a>')
+    parsed = parse_current_response(candidate, CurrentResponse(candidate.url, 'text/html', body))
+    assert [item.url for item in parsed] == ['https://pubs.acs.org/journal/article-pdf/Body.PDF?Signature=Keep']
 
 
 @pytest.mark.parametrize('link', [

@@ -10,16 +10,15 @@ from __future__ import annotations
 from dataclasses import replace
 import ipaddress
 import socket
-from urllib.parse import parse_qs, quote, urlencode, urlsplit
+from urllib.parse import quote, urlencode
 
 import httpx
 
 from allfold.identifiers import valid_doi
-from allfold.pdf_discovery import CandidateResult, CurrentResponse, P2Resolution, PdfSourceReadError
+from allfold.pdf_discovery import CurrentResponse, P2Resolution, PdfSourceReadError
 from allfold.pdf_facts import crossref_pdf_refresh_required
 from allfold.pdf_rules import KnownPdfUrl, PdfRuleInputs, content_platform, needs_p2_query
-from allfold.providers.provider_http import (ProviderReadClient, ProviderFailure,
-    ProviderHTTPError, Cancelled, ProviderBudgetExceeded)
+from allfold.providers.provider_http import ProviderReadClient, ProviderFailure, ProviderHTTPError
 from allfold.url_safety import normalize_public_http_url
 
 
@@ -54,11 +53,6 @@ def check_public_request(request, *, resolver=public_dns_addresses):
 
 _SECRET_HEADERS = ('cookie', 'authorization', 'proxy-authorization', 'x-els-apikey',
     'x-els-insttoken', 'x-api-key', 'wiley-tdm-client-token')
-_API_SCOPES = {
-    'elsevier': ('api.elsevier.com', '/content/article/', 'X-ELS-APIKey'),
-    'wiley_tdm': ('api.wiley.com', '/onlinelibrary/tdm/v1/articles/', 'Wiley-TDM-Client-Token'),
-    'aps_harvest': ('harvest.aps.org', '/v2/journals/articles/', 'X-API-Key'),
-}
 
 
 class _FiniteReader(ProviderReadClient):
@@ -74,12 +68,8 @@ class _FiniteReader(ProviderReadClient):
 
 
 class PdfHttpClient:
-    """One synchronous task's client; response lifetime encloses its consumer.
+    """Own the finite JSON/API reads for one discovery task."""
 
-    transfer receives the CURRENT streaming HTTPX response for a PDF. It is the
-    later transfer layer's responsibility to report its normal terminal. Without
-    that capability a PDF is pending, never falsely reported as downloaded.
-    """
     def __init__(self, *, guard, cancel_event, deadline, pacing_state=None,
                  credentials=(), resolver=public_dns_addresses, **http_options):
         self._resolver = resolver
@@ -106,12 +96,10 @@ class PdfHttpClient:
         for name in _SECRET_HEADERS:
             request.headers.pop(name, None)
         if self._credential:
-            name, expected_host, prefix, header, value = self._credential
-            if (request.url.scheme == 'https' and request.url.host == expected_host
-                    and (request.url.port or 443) == 443 and request.url.path.startswith(prefix)):
-                if header:
-                    request.headers[header] = value
-            elif value and value in str(request.url):
+            expected_host, prefix, value = self._credential
+            in_scope = (request.url.scheme == 'https' and request.url.host == expected_host
+                        and (request.url.port or 443) == 443 and request.url.path.startswith(prefix))
+            if not in_scope and value and value in str(request.url):
                 raise UnsafePdfTarget('API credential cannot follow an unrelated redirect')
 
     def openalex_request_guard(self, request):
@@ -150,8 +138,7 @@ class PdfHttpClient:
             for chunk in response.iter_bytes():
                 body.extend(chunk)
         except (httpx.TransportError, httpx.DecodingError):
-            # Only this owned metadata/HTML read is a source failure. Exceptions
-            # from the downstream PDF consumer remain outside this boundary.
+            # A partial metadata object can still supply complete fields.
             if not body:
                 raise ProviderFailure('PDF current response could not be read', kind='protocol', code='response-read-failed') from None
             partial = True
@@ -159,39 +146,6 @@ class PdfHttpClient:
         return CurrentResponse(str(response.request.url), response.headers.get('content-type', ''),
             bytes(body), response.status_code, partial=partial,
             access='challenge' if response.headers.get('cf-mitigated', '').strip().lower()=='challenge' else None)
-
-    def consume(self, candidate, *, transfer=None):
-        if candidate.action:
-            # The fixed current action is reviewable, but WF07 neither submits
-            # the form nor turns it into an unrelated mechanical GET.
-            return CandidateResult('pending')
-        headers = {}
-        if candidate.referer:
-            headers['Referer'] = candidate.referer
-        if candidate.accept:
-            headers['Accept'] = candidate.accept
-        credential = None
-        if candidate.credential:
-            if candidate.credential not in self.capabilities or candidate.credential not in _API_SCOPES:
-                return CandidateResult.failed('credential-unavailable')
-            host, prefix, header = _API_SCOPES[candidate.credential]
-            url = urlsplit(candidate.url)
-            if url.scheme != 'https' or url.hostname != host or not url.path.startswith(prefix):
-                return CandidateResult.failed('credential-scope')
-            credential = (candidate.credential, host, prefix, header, self._credentials[candidate.credential])
-        def decode(response):
-            from allfold.pdf_responses import oxford_citation
-            content = response.headers.get('content-type', '').partition(';')[0].strip().lower()
-            if content == 'application/pdf' or (not oxford_citation(str(response.request.url))
-                    and content not in {'text/html', 'application/xhtml+xml', 'application/json'} and not content.endswith('+json')):
-                # Metadata discovery must not consume a possible PDF to sniff it.
-                # Only the actual transfer owner can identify and save its bytes.
-                return transfer(response, candidate) if transfer is not None else CandidateResult('pending')
-            return CandidateResult.current(self.current_response(response))
-        try:
-            return self._read(candidate.url, decode, headers=headers, credential=credential)
-        except (ProviderFailure, UnsafePdfTarget) as error:
-            return CandidateResult.failed(_failure_code(error))
 
     def json(self, url, *, credential=None):
         def decode(response):
@@ -327,7 +281,7 @@ class PdfDiscoveryIO:
                 rule = 'API04' if 'ieee_doi_metadata' in inputs.conditions else 'API03'
                 url = ('https://ieeexploreapi.ieee.org/api/v1/articles/doi/' + quote(doi, safe='') + '?' + urlencode({'apikey': key})
                     if rule == 'API04' else 'https://ieeexploreapi.ieee.org/api/v1/search/articles?' + urlencode({'doi': doi, 'apikey': key}))
-                raw = self.http.json(url, credential=('ieee', 'ieeexploreapi.ieee.org', '/api/v1/', None, key))
+                raw = self.http.json(url, credential=('ieeexploreapi.ieee.org', '/api/v1/', key))
                 yield P2Resolution(ieee_metadata_inputs(raw, target, inputs, rule=rule), route.article_url, diagnostic='partial-response' if getattr(raw, 'partial', False) else None)
             except (ProviderFailure, UnsafePdfTarget) as error:
                 yield P2Resolution(inputs, diagnostic=_failure_code(error))
@@ -335,7 +289,7 @@ class PdfDiscoveryIO:
             try:
                 key = self.http._credentials['springer_metadata']
                 raw = self.http.json('https://api.springernature.com/meta/v2/json?' + urlencode(
-                    {'q': 'doi:' + doi, 'api_key': key}), credential=('springer_metadata', 'api.springernature.com', '/meta/v2/', None, key))
+                    {'q': 'doi:' + doi, 'api_key': key}), credential=('api.springernature.com', '/meta/v2/', key))
                 yield P2Resolution(springer_metadata_inputs(raw, target, inputs), route.article_url, diagnostic='partial-response' if getattr(raw, 'partial', False) else None)
             except (ProviderFailure, UnsafePdfTarget) as error:
                 yield P2Resolution(inputs, diagnostic=_failure_code(error))

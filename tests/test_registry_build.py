@@ -1,62 +1,61 @@
-"""Check the shipped journal data and rebuild from isolated source files."""
-
-import csv
+"""Verify the shipped open directory and preserve the previous file on failure."""
 import importlib.util
-import sqlite3
+import json
 from contextlib import closing
 from pathlib import Path
+import sqlite3
 
 import pytest
-from openpyxl import Workbook
 
-spec = importlib.util.spec_from_file_location('registry_build', Path(__file__).resolve().parents[1] / 'tools/build_journal_registry.py')
+spec = importlib.util.spec_from_file_location("registry_build", Path(__file__).resolve().parents[1] / "tools/build_journal_registry.py")
 builder = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(builder)
 
 
-def test_shipped_registry_contains_indexed_journal_identities():
-    path = builder.DATA_DIR / 'journal-registry.sqlite'
-    with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)) as db:
-        assert db.execute('PRAGMA integrity_check').fetchall() == [('ok',)]
-        assert not db.execute("SELECT 1 FROM journals WHERE issn IS NULL AND eissn IS NULL LIMIT 1").fetchone()
-        assert {source for source, in db.execute('SELECT DISTINCT source FROM journals')} == {
-            'Scopus', *(source for source, _ in builder.WOS_FILES),
-        }
-        leading_columns = {column for column, in db.execute("""
-            SELECT col.name FROM pragma_index_list('journals') AS idx
-            JOIN pragma_index_info(idx.name) AS col ON col.seqno = 0
-        """)}
-        assert {'issn', 'eissn'} <= leading_columns
+def test_shipped_registry_matches_frozen_release():
+    release = json.loads(builder.RELEASE.read_text())
+    assert builder.digest(builder.DEFAULT_OUTPUT) == release['artifact']['sha256']
+    with closing(sqlite3.connect(builder.DEFAULT_OUTPUT.as_uri() + '?mode=ro', uri=True)) as db:
+        builder.verify(db, release)
+        assert dict(db.execute("SELECT key,value FROM metadata"))['projection_sha256'] == release['inputs']['journals.jsonl.gz']
 
 
-def test_offline_build_keeps_approved_sources_and_reads_required_scopus_columns(tmp_path):
-    for source, filename in builder.WOS_FILES:
-        with (tmp_path / filename).open('w', newline='', encoding='utf-8') as handle:
-            writer = csv.writer(handle)
-            writer.writerow(['Journal title', 'ISSN', 'eISSN', 'Publisher name'])
-            writer.writerow([source + ' Journal', '0006341x', '1541-0420', 'Publisher'])
-            writer.writerow(['Missing identity', '', '', 'Publisher'])
-    workbook = Workbook()
-    workbook.active.append(['About this workbook'])
-    sheet = workbook.create_sheet('Current sources')
-    sheet.append(['Publisher', 'Unrelated field', 'EISSN', 'Source Title', 'ISSN', 'Active or Inactive', 'Source Type'])
-    sheet.append(['Publisher', None, '1541-0420', 'Scopus Journal', '0006341x', 'Active', 'Journal'])
-    sheet.append(['Publisher', None, None, 'Book', '0006341x', 'Active', 'Book'])
-    path = tmp_path / 'reviewed-sources.xlsx'
-    workbook.save(path)
+def test_failed_build_keeps_prior_database_and_cleans_candidate(tmp_path):
+    destination = tmp_path / 'old.sqlite'
+    destination.write_bytes(b'previous valid release')
+    bad = tmp_path / 'sources'
+    bad.mkdir()
+    (bad / 'journals.jsonl.gz').write_bytes(b'truncated')
+    with pytest.raises(ValueError, match='journals.jsonl.gz'):
+        builder.build(bad, destination)
+    assert destination.read_bytes() == b'previous valid release'
+    assert set(tmp_path.iterdir()) == {destination, bad}
 
-    builder.build_registry(path, data_dir=tmp_path)
-    with closing(sqlite3.connect(tmp_path / 'journal-registry.sqlite')) as db:
-        assert sorted(db.execute('SELECT * FROM journals')) == sorted([
-            ('Scopus Journal', '0006-341X', '1541-0420', 'Publisher', 'Scopus', 'Active'),
-            *((source + ' Journal', '0006-341X', '1541-0420', 'Publisher', source, None)
-              for source, _ in builder.WOS_FILES),
-        ])
 
-    workbook.copy_worksheet(sheet).title = 'Another edition'
-    workbook.save(path)
-    with pytest.raises(ValueError, match='choose --scopus-sheet'):
-        list(builder.scopus_records(path))
-    assert list(builder.scopus_records(path, 'Current sources')) == [
-        ('Scopus Journal', '0006-341X', '1541-0420', 'Publisher', 'Scopus', 'Active'),
-    ]
+def test_malformed_verified_projection_cannot_replace_existing_file(tmp_path, monkeypatch):
+    import gzip
+    import shutil
+
+    release = json.loads(builder.RELEASE.read_text())
+    sources = tmp_path / 'sources'
+    sources.mkdir()
+    for name in ('sources-manifest.json', 'partition-sha256.json'):
+        shutil.copyfile(builder.SOURCES / name, sources / name)
+    shutil.copyfile(builder.RELEASE.parent / 'LICENSE-OpenAlex.txt', tmp_path / 'LICENSE-OpenAlex.txt')
+    with gzip.open(builder.SOURCES / 'journals.jsonl.gz', 'rb') as fixed:
+        record = fixed.readline()
+    projection = sources / 'journals.jsonl.gz'
+    projection.write_bytes(gzip.compress(record + record))
+    release['inputs'][projection.name] = builder.digest(projection)
+    manifest = tmp_path / 'release.json'
+    manifest.write_text(json.dumps(release))
+    monkeypatch.setattr(builder, 'RELEASE', manifest)
+    destination = tmp_path / 'old.sqlite'
+    with closing(sqlite3.connect(destination)) as previous:
+        previous.execute('CREATE TABLE prior_edition(id INTEGER PRIMARY KEY)')
+    old = destination.read_bytes()
+    entries = set(tmp_path.iterdir())
+    with pytest.raises(sqlite3.IntegrityError):
+        builder.build(sources, destination)
+    assert destination.read_bytes() == old
+    assert set(tmp_path.iterdir()) == entries

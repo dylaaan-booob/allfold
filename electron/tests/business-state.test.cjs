@@ -84,6 +84,22 @@ test('one authenticated boundary shares Run reads, coalesces changes, and keeps 
   assert.equal(fixture.timers.size,0);
 });
 
+test('consecutive handshakes back off to the cap and authenticated readiness resets the delay',async()=>{
+  const {sockets,onlyTimer,lifecycle}=page();
+  for(const delay of [250,500,1000,2000,4000,8000,8000]){
+    await flush();
+    const socket=sockets.at(-1);
+    socket.dispatchEvent(new Event('open'));
+    socket.close();
+    assert.equal(onlyTimer(),delay);
+  }
+  await flush();
+  sockets.at(-1).ready();
+  sockets.at(-1).close();
+  assert.equal(onlyTimer(),250);
+  lifecycle('pagehide',false);
+});
+
 test('hidden history, late reads, context receipts, and reconnect catch up without commands',async()=>{
   const fixture=page(),{state,requests,sockets,next}=fixture;
   let visible=false;

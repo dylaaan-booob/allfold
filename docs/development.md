@@ -116,18 +116,38 @@ SQLite before committing it. `--output` directs a trial build to another file.
 
 ### Journal Registry
 
-Keep the four Master Journal List CSV exports under `resources/` and pass
-the existing Scopus sources workbook to the offline builder:
+The bundled Registry is built offline from the frozen CC0 OpenAlex Sources
+projection. Its [release manifest](../resources/journal-registry-release.json)
+pins the snapshot date, four input digests, logical row counts and shipped file.
+The 2026-10-14 release was built with CPython 3.12.14, SQLite 3.53.1 and
+Unicode 15.0.0. Use this command in a clean checkout to reproduce it:
 
 ```sh
-uv run --locked python tools/build_journal_registry.py /path/to/scopus-sources.xlsx
+uv run --locked python tools/build_journal_registry.py --output /tmp/journal-registry.sqlite
 ```
 
-The builder finds the worksheet with the required Scopus columns. If more than
-one worksheet qualifies, select one with `--scopus-sheet 'Worksheet name'`.
-`--data-dir` selects an alternate directory for the four WoS CSVs and the
-generated `journal-registry.sqlite`. The shipped Registry stays independent of
-the CARSI catalog.
+The builder verifies the projection, partition checksums, upstream manifest and
+license. It checks every identifier, foreign keys, integrity and table counts
+in a separate database, then verifies the pinned artifact digest before replacing
+the destination. A different SQLite or Unicode build can produce different bytes.
+
+The [projector](../tools/openalex-sources/project.py) accepts a local mirror of
+the manifest's original S3 keys and an empty output directory. It checks each
+partition's SHA-256 and record count and emits the sorted journal projection.
+The checked-in projection permits offline rebuilding after upstream rotates the
+snapshot. Only journal Sources are included. A Publisher-typed host can supply
+the publisher name. Original aliases, ISSN-L and all valid ISSNs retain their
+relationships to the reversible Source ID. Exact name keys use Unicode NFKC,
+case folding and whitespace folding.
+
+For a new edition, review the frozen open inputs, update their digests and expected
+row counts, then use `--candidate NEW_PATH` to create a file for comparison.
+Compare Sources, identifiers and names against the previous edition, independently
+rebuild, then pin the reviewed artifact size and digest. Replace the complete
+file with Allfold closed. Retain the preceding file for rollback. To return from
+an unsupported custom Registry, remove `journal_registry` from the YAML or point
+it at the bundled file, and reopen the configuration. Library and Workspace
+records live in separate databases.
 
 ## Checks
 
