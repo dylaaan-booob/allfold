@@ -287,6 +287,23 @@ const {BrowserRuntime}=require('../src/browser/browser-runtime.cjs');
     const aliased=await invoke('extract_paper_pdf_clues',{identity:{confirmed_article_url:'http://pubs.acs.org:'+port+'/article',
       doi_aliases:['10.5555/primary','10.5555/accepted']}});
     assert.deepEqual(aliased.pdf_clues.candidates.map(item=>item.url),['https://epubs.siam.org/doi/pdf/10.5555%2Faccepted']);
+    const octetDoi='10.5555%2FAbC%FF%2B%C3%89%2F100%25';
+    const queryRoutes=[
+      ['https://projecteuclid.org/journalArticle/Download?urlId=','urlId'],
+      ['https://www.spiedigitallibrary.org/Proceedings/Download?urlId=','urlId'],
+      ['https://journals.plos.org/plosone/article/file?type=printable&id=','id'],
+    ];
+    const qualified=[],observed=[];
+    for(const [prefix,key] of queryRoutes) {
+      const signed=prefix+octetDoi+'&Signature=A%2Fb+Z',foreign=signed.replace('%FF','%FE');
+      const ambiguous=foreign+'&'+key+'=opaque';
+      observed.push(foreign,signed.replace('%FF','%EF%BF%BD'),signed.replace('%FF','%25FF'),signed,ambiguous);
+      qualified.push(signed,ambiguous);
+    }
+    page=article(observed.map(url=>'<meta name="citation_pdf_url" content="'+url.replaceAll('&','&amp;')+'">').join(''));
+    const octetClues=await invoke('extract_paper_pdf_clues',{identity:{confirmed_article_url:'http://pubs.acs.org:'+port+'/article',
+      doi_aliases:['10.5555/abc%ff+é/100%']}});
+    assert.deepEqual(octetClues.pdf_clues.candidates.map(item=>item.url),qualified);
     const acs=await forHost('pubs.acs.org','<a href="/Citation/Download?resourceId=12345&amp;resourceType=3">Cite</a>');assert.deepEqual(acs.pdf_clues.identifiers.map(item=>[item.kind,item.value]),[['resource_id','12345'],['resource_type','3']]);
     for(const host of ['pubs.acs.org','academic.oup.com']) {
       const citation='<div class="related"><a href="/Citation/Download?resourceId=99991&amp;resourceType=3">Related cite</a></div><section id="references"><a href="/Citation/Download?resourceId=99992&amp;resourceType=3">Reference cite</a></section><a href="/Citation/Download?resourceId=99993&amp;resourceType=2">Book cite</a><a href="/Citation/Download?resourceId=12345&amp;resourceType=3">Article cite</a>';

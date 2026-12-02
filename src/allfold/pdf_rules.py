@@ -259,7 +259,7 @@ def body_url_eligible(target: PdfTarget, url: str) -> bool:
             return True
     if query:
         # Query parsing already decoded the component once.
-        values = parse_qs(parsed.query, keep_blank_values=True).get(query, ())
+        values = parse_qs(parsed.query, keep_blank_values=True, errors='surrogateescape').get(query, ())
         if len(values) != 1 or not values[0].strip():
             return True
         owner = valid_doi(values[0])

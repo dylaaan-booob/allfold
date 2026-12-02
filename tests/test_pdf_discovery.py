@@ -1874,3 +1874,23 @@ def test_resource_role_preserves_distinct_host_and_signed_query_spellings():
     for other in (signed.replace('faß', 'fass'), signed.replace('%2F', '%2f'),
                   signed.replace('sig=A%2Fb&n=1', 'n=1&sig=A%2Fb')):
         assert body_resource_key(signed) != body_resource_key(other)
+
+
+@pytest.mark.parametrize('route,field', [
+    ('https://projecteuclid.org/journalArticle/Download?urlId=', 'urlId'),
+    ('https://www.spiedigitallibrary.org/Proceedings/Download?urlId=', 'urlId'),
+    ('https://journals.plos.org/plosone/article/file?type=printable&id=', 'id'),
+])
+def test_query_doi_dispatch_compares_octets_and_preserves_signed_spelling(route, field):
+    from allfold.pdf_rules import PdfCandidate
+    paper = target(direct_identities=(('doi', '10.5555/abc%ff+é/100%'),))
+    value = '10.5555%2FAbC%FF%2B%C3%89%2F100%25'
+    signed = route + value + '&Signature=A%2Fb+Z'
+    foreign = [signed.replace('%FF', replacement) for replacement in ('%FE', '%EF%BF%BD', '%25FF')]
+    foreign.append(signed.replace('%2B', '-'))
+    ambiguous = foreign[0] + '&' + field + '=opaque'
+    opaque = 'https://cdn.example.org/file?id=' + value.replace('%FF', '%FE')
+    seen = []
+    entries = tuple(PdfCandidate(paper, 'P3', 'GENERIC', 'generic', url) for url in [*foreign, signed, ambiguous, opaque])
+    PdfDiscovery(paper, candidates=entries).run(lambda candidate: seen.append(candidate.url) or CandidateResult.failed())
+    assert seen == [signed, ambiguous, opaque]

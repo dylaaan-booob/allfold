@@ -11,7 +11,21 @@ function pdfDocumentEvidence(document,location,doiCasefold,paperDoi,aliases,rout
       .replace(/[^\x00-\x7f]/gu,char=>doiCasefold[char] || char);
     return /^10\.\d{4,9}\/[^\s]+$/u.test(doi)?doi:null;
   };
-  const decode=value=>{try{return decodeURIComponent(value);}catch{return value;}};
+  // Decode each percent-encoded UTF-8 character once. Invalid bytes get
+  // distinct internal markers, matching Python's surrogateescape comparison.
+  const decode=value=>value.replace(/%[cd][\da-f]%[89ab][\da-f]|%e[\da-f](?:%[89ab][\da-f]){2}|%f[0-4](?:%[89ab][\da-f]){3}|%[\da-f]{2}/gi,encoded=>{
+    try{return decodeURIComponent(encoded);}catch{
+      return encoded.replace(/%([\da-f]{2})/gi,(_,byte)=>String.fromCharCode(0xdc00+Number.parseInt(byte,16)));
+    }
+  });
+  const queryDoi=(search,key)=>{
+    const values=[];
+    for(const field of search.slice(1).split('&')) {
+      const [name,...parts]=field.split('=');
+      if(decode(name.replaceAll('+',' '))===key)values.push(parts.join('='));
+    }
+    return values.length===1?normalize(decode(values[0].replaceAll('+',' '))):null;
+  };
   const keys=new Set(['citation_doi','bepress_citation_doi','prism.doi','dc.identifier','dc.identifier.doi','dcterms.identifier']);
   const headMeta=[...document.head?.querySelectorAll('meta[content]') || []].map(node=>[
     (node.getAttribute('name') || node.getAttribute('property') || '').toLowerCase(),node.getAttribute('content').trim()]);
@@ -71,14 +85,12 @@ function pdfDocumentEvidence(document,location,doiCasefold,paperDoi,aliases,rout
       if(f.getAll('type').includes('manuscript'))return false;
       if(!/^\/[a-z]+\/article\/file$/.test(parsed.pathname) || f.getAll('type').length!==1)return true;
       if(f.get('type')==='supplementary')return false;
-      if(f.get('type')==='printable' && f.getAll('id').length===1)owner=normalize(f.get('id'));
+      if(f.get('type')==='printable')owner=queryDoi(parsed.search,'id');
     } else {
       const route=routes.find(group=>group.hosts.includes(parsed.hostname));
       const match=route && new RegExp('^'+route.path+'$').exec(parsed.pathname);
       if(!match)return true;
-      if(route.query) {
-        if(f.getAll(route.query).length===1)owner=normalize(f.get(route.query));
-      } else owner=normalize(decode(match[1])) || normalize(match[1]);
+      owner=route.query?queryDoi(parsed.search,route.query):normalize(decode(match[1])) || normalize(match[1]);
     }
     if(!owner)return true;
     if(!dois.size)return pageDois.size<=1;
