@@ -19,6 +19,9 @@ from allfold.persistence.paper_models import (
     BodyReference, CollectionAdmission, CollectionBranch, CollectionRecord, CollectionToken,
     DownloadToken, DownloadRecord, OutputOwnership, CreationResult, DirectIdentity, MetadataDelta, PaperMetadata, PaperRecord, PreprintResult, RetryToken, WriteToken,
 )
+from allfold.persistence.run_qualification import (
+    RunIdentityIndex, RunQualification, read_identity_index, read_qualifications, read_saved_dois,
+)
 from allfold.pdf_facts import discovery_target_matches, merge_discovery_facts
 
 
@@ -241,6 +244,32 @@ class PaperRepository:
     def list_papers(self) -> tuple[PaperRecord, ...]:
         return self.snapshot()[1]
 
+    def run_qualifications(self) -> dict[UUID, RunQualification]:
+        with self._database.transaction() as connection:
+            return read_qualifications(connection, self.workspace_id)
+
+    def run_identity_index(self, keys) -> RunIdentityIndex:
+        if not keys:
+            return RunIdentityIndex({}, {})
+        expansions = {strong_identifiers({namespace: value}) for namespace, value in set(keys)}
+        if not all(expansions):
+            raise ValueError('At least one reliable direct Paper identity is required')
+        with self._database.transaction() as connection:
+            index = read_identity_index(connection, self.workspace_id, set().union(*expansions))
+        # As in a point match, a single arXiv DOI can imply two conflicting keys.
+        for expansion in expansions:
+            if len(expansion) > 1 and len(owners := index.owners(expansion)) > 1:
+                raise IdentityConflict(f"Direct identities belong to different Papers: {', '.join(sorted(map(str, owners)))}")
+        return index
+
+    def run_identity_targets(self, roots, initial_papers, reverse_candidates):
+        """Take qualifier and potential reverse-lookup DOI views at the same time."""
+        with self._database.transaction() as connection:
+            index = read_identity_index(connection, self.workspace_id, set().union(*roots.values()))
+            targets = tuple(number for number, keys in roots.items() if index.target(keys, initial_papers))
+            saved_dois = read_saved_dois(connection) if reverse_candidates.intersection(targets) else {}
+        return targets, saved_dois
+
     def _changed(self, connection, paper_id):
         connection.execute("UPDATE library_state SET revision = revision + 1 WHERE singleton = 1")
         connection.execute("UPDATE paper_projection SET revision = revision + 1 WHERE paper_id = ?", (str(paper_id),))
@@ -273,6 +302,11 @@ class PaperRepository:
         with self._database.transaction() as connection:
             owner = self._match(connection, identities)
             return self._read(connection, owner) if owner else None
+
+    def match_id(self, direct_ids: ExternalIds, *, additional_identities: tuple[DirectIdentity, ...] = ()) -> UUID | None:
+        identities = tuple(sorted(set(_identities(direct_ids) + _extra_identities(additional_identities))))
+        with self._database.transaction() as connection:
+            return self._match(connection, identities)
 
     def _add_identities(self, connection, paper_id, identities):
         owner = self._match(connection, identities)

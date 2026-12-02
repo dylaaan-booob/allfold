@@ -1,39 +1,11 @@
 """Convert current Run evidence into the single Paper database contract."""
 from __future__ import annotations
 
-from dataclasses import dataclass
-
-from allfold.models import EvidenceDateKind, ExternalIds, ProviderRecordRef
+from allfold.models import EvidenceDateKind, ProviderRecordRef
 from allfold.paper_dates import date_value, known_preprint_families, preprint_query_refs
-from allfold.persistence.paper_models import PaperMetadata, PaperRecord, PreprintResult
+from allfold.persistence.paper_models import PaperMetadata, PreprintResult
 from allfold.identifiers import strong_identifiers
 from allfold.pdf_facts import discovery_facts_from_records
-
-
-@dataclass(frozen=True)
-class RunIdentityIndex:
-    by_identifier: dict[tuple[str, str], PaperRecord]
-
-    @classmethod
-    def read(cls, repository, keys=None):
-        papers = repository.list_papers() if keys is None else (
-            repository.match(ExternalIds(**{namespace: value})) for namespace, value in keys)
-        return cls({(identity.namespace, identity.value): paper
-            for paper in papers if paper is not None for identity in paper.identities})
-
-    def owners(self, keys):
-        return {self.by_identifier[key].id for key in keys if key in self.by_identifier}
-
-    def target(self, keys, initial_papers):
-        owners = self.owners(keys)
-        if len(owners) > 1:
-            return False
-        if not owners:
-            return True
-        paper = next(self.by_identifier[key] for key in keys if key in self.by_identifier)
-        initial = initial_papers.get(paper.id)
-        return (not paper.excluded and paper.metadata is None and initial is not None
-            and initial.token == paper.token and not initial.excluded and initial.metadata is None)
 
 
 def metadata_from_run(paper, *, records=(), first_public_complete=True):

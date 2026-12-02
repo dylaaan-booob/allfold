@@ -9,8 +9,9 @@ from pathlib import Path
 from threading import Event
 from uuid import UUID
 
-from allfold.persistence.paper_repository import InvalidPaperState, PaperRecord, PaperRepository, PaperDatabaseMissing
+from allfold.persistence.paper_repository import InvalidPaperState, PaperRepository, PaperDatabaseMissing
 from allfold.persistence.paper_database import DATABASE_NAME
+from allfold.persistence.run_qualification import RunQualification
 
 from allfold.config import LoadedConfig, load_config
 from allfold.application.browser_services import BrowserServiceSnapshot
@@ -29,7 +30,7 @@ class RunWorkspaceSnapshot:
     workspace_identity: tuple[int, int]
     database_identity: tuple[int, int]
     workspace_id: UUID
-    initial_papers: dict[UUID, PaperRecord]
+    initial_papers: dict[UUID, RunQualification]
     lock_identity: tuple[int, int]
     _workspace_fd: int
     _database_fd: int
@@ -96,7 +97,7 @@ def capture_run_workspace(
         with repository:
             if initialized and inputs is not None:
                 inputs.papers_initialized(repository.database_identity)
-            initial_papers = {paper.id: paper for paper in repository.list_papers()}
+            initial_papers = repository.run_qualifications()
             workspace_id = repository.workspace_id
         workspace_fd = os.dup(lock.directory)
         try:

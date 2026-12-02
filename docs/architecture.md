@@ -339,13 +339,19 @@ including Rejected. Necessary batched PubMed article-ID lookup confirms missing
 direct formal PMIDs before first creation. Original responses retain qualifying
 formal bibliography, dates, abstracts and source facts. Ordinary missing fields
 never schedule a generic Completion request. Retained client/lookup/batch/binding
-helpers live in `application/provider_lookup.py`.
+helpers share operation-local evidence indexes. The indexes retain input positions
+so each expansion follows the original record order and repeated observations
+still reach the Collection plan.
 Native publication-date filters determine its range; subsequent evidence never
 rejudges inclusion. Run and its derived Collection plans use captured business
 input, including Journal ISSN scope/Service allocation and request contact.
 The selected WoS Service remains captured through the native stage. Network
-work checks in-process authorization, cancellation and deadline. Workspace/database
-identity and the complete identity index remain checked before atomic creates.
+work checks in-process authorization, cancellation and deadline. Run captures
+saved UUIDs, exclusion, metadata presence and write tokens at startup. Discovery,
+Work queue and admission checks independently look up the current candidate keys
+and the saved aliases of matched Papers. Before a possible PubMed DOI lookup,
+Run captures the narrow saved identity view needed to check newly returned IDs
+at the original observation point. The read transaction ends before the request.
 Existing full matches preserve their metadata and acquire any new verified direct
 aliases. Excluded matches stop avoidable follow-up
 work; a cleared unexcluded placeholder can be rebuilt only from a real Run hit,

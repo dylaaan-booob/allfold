@@ -787,17 +787,12 @@ class WorkspaceRegistry:
             if inputs is not None:
                 inputs.verify()
             with self._repository() as repository:
-                paper = repository.match(direct_ids, additional_identities=additional_identities)
-                if paper is not None:
-                    self.settle_ended(paper.id)
-                    paper = repository.get(paper.id)
-                if paper and self._local_blocks_collection(paper.id):
-                    return paper
-                reservation = self._reservations.get(paper.id) if paper else None
-                if reservation is not None:
-                    # A reliable match that is busy stays that same Paper. No
-                    # collection intent may mutate the active body's authority.
-                    return paper
+                owner = repository.match_id(direct_ids, additional_identities=additional_identities)
+                if owner is not None:
+                    self.settle_ended(owner)
+                    if self._local_blocks_collection(owner) or owner in self._reservations:
+                        # Busy Papers retain their current resource authority.
+                        return repository.get(owner)
                 admission = repository.admit_collection(self.workspace_id, lifecycle_id=self.lifecycle_id,
                     branches=tuple(branch.name for branch in plan), direct_ids=direct_ids, metadata=metadata,
                     additional_identities=additional_identities, expected_token=expected_token,

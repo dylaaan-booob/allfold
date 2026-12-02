@@ -1,9 +1,15 @@
 """Production Run identity classification and SQLite writes, without Paper Markdown."""
-from dataclasses import replace
+import sqlite3
+from contextlib import closing
 from datetime import datetime, timezone
 
+import pytest
+
 from allfold.models import ExternalIds
-from allfold.persistence.paper_repository import PaperMetadata, PaperRepository
+from allfold.persistence.paper_repository import (
+    DirectIdentity, IdentityConflict, PaperDatabaseCorrupt, PaperMetadata, PaperRepository,
+)
+from allfold.persistence.safe_write import workspace_operation_lock
 from integrated_run_helpers import EmptyLookup, run_integrated
 from library_helpers import seed_paper, seed_uncollected_paper
 from test_integrated_run import config, evidence, client_for
@@ -146,25 +152,132 @@ def test_library_open_failure_releases_run_admission_and_valid_retry_works(tmp_p
     assert not slot.locked() and coordinator.snapshot().unexpected_error is None
 
 
-def test_run_batch_uses_indexed_identity_reads_instead_of_rescanning_each_target(tmp_path, monkeypatch):
+@pytest.mark.parametrize('repeat', [False, True])
+def test_run_does_not_materialize_unrelated_saved_papers(tmp_path, monkeypatch, repeat):
     path = configured(tmp_path)
     workspace = tmp_path / 'workspace'
     workspace.mkdir()
     with PaperRepository.create(workspace) as repository:
-        seed_paper(repository, direct_ids=ExternalIds(doi='10.5555/existing'),
-            metadata=PaperMetadata(title='Untouched library article'))
-    full_reads = []
-    original = PaperRepository.list_papers
-    def read_all(repository):
-        full_reads.append(True)
-        return original(repository)
-    monkeypatch.setattr(PaperRepository, 'list_papers', read_all)
-    rows = tuple(evidence(doi=f'10.5555/incoming-{index}', pmid=str(100 + index)) for index in range(8))
+        for n in range(8):
+            seed_paper(repository, direct_ids=ExternalIds(doi=f'10.5555/unrelated-{n}'),
+                metadata=PaperMetadata(title='Untouched library article'))
+        hit = seed_paper(repository, direct_ids=evidence().external_ids,
+            metadata=PaperMetadata(title='Saved article'))
+    decoded = set()
+    decode = PaperRepository._decode
+
+    def track(repository, paper_id, *args, **kwargs):
+        decoded.add(paper_id)
+        return decode(repository, paper_id, *args, **kwargs)
+
+    monkeypatch.setattr(PaperRepository, '_decode', track)
+    rows = (evidence(), evidence()) if repeat else ()
     result = run_integrated(path, client_factory=client_for(rows))
-    assert result.facts.created_papers == 8 and not result.errors
-    # Initial authority capture and batch classification may read the library;
-    # individual request guards and final captures must use indexed matching.
-    assert len(full_reads) <= 2
+    assert result.facts.created_papers == 0 and result.facts.existing_papers == int(repeat)
+    assert not result.errors
+    assert decoded == ({hit.id} if repeat else set())
+
+
+def test_run_surfaces_corrupt_metadata_when_it_needs_the_saved_paper(tmp_path):
+    path = configured(tmp_path)
+    workspace = tmp_path / 'workspace'
+    workspace.mkdir()
+    with PaperRepository.create(workspace) as repository:
+        hit = seed_paper(repository, direct_ids=evidence().external_ids,
+            metadata=PaperMetadata(title='Saved article'))
+        revision = repository.revision
+    with closing(sqlite3.connect(workspace / 'papers.sqlite')) as connection, connection:
+        # Valid JSON and structure, with the required bibliography title absent.
+        connection.execute("UPDATE paper_metadata SET payload = '{}' WHERE paper_id = ?", (str(hit.id),))
+
+    empty = run_integrated(path, client_factory=client_for(()))
+    assert not empty.errors
+    result = run_integrated(path, client_factory=client_for((evidence(),)))
+    assert result.facts.existing_papers == result.facts.created_papers == 0
+    error, = result.errors
+    assert error.message == 'Invalid saved Paper'
+    with PaperRepository.open(workspace) as repository:
+        repository.validate()
+        assert repository.revision == revision
+        with pytest.raises(PaperDatabaseCorrupt, match='Invalid saved Paper'):
+            repository.get(hit.id)
+
+
+def test_batched_identity_lookup_keeps_all_aliases_and_owners_across_chunks(tmp_path):
+    with PaperRepository.create(tmp_path) as repository:
+        first = seed_paper(repository, direct_ids=ExternalIds(doi='10.5555/aaa', pmid='417'),
+            metadata=PaperMetadata(title='First saved paper'),
+            additional_identities=(DirectIdentity('doi', '10.5555/historical-name'),))
+        second = seed_paper(repository, direct_ids=ExternalIds(pmid='418'),
+            metadata=PaperMetadata(title='Second saved paper'))
+        other = seed_paper(repository, direct_ids=ExternalIds(pmid='419'),
+            metadata=PaperMetadata(title='Unrelated paper'))
+        keys = [('doi', f'10.5555/filler-{n}') for n in range(500)]
+        keys += [('doi', 'https://doi.org/10.5555/AAA'), ('doi', '10.5555/aaa'),
+            ('pmid', '417'), ('pmid', '418')]
+        index = repository.run_identity_index(keys)
+        assert index.owners({('doi', '10.5555/aaa'), ('pmid', '417')}) == {first.id}
+        assert index.owners({('doi', '10.5555/historical-name'), ('pmid', '418')}) == {first.id, second.id}
+        assert index.identities_by_owner[first.id] == {
+            (item.namespace, item.value) for item in first.identities}
+        assert index.by_identifier['doi', '10.5555/aaa'].token == first.token
+        assert other.id not in index.identities_by_owner
+
+
+def test_identity_lookup_checks_multiple_owners_implied_by_one_arxiv_doi(tmp_path):
+    with PaperRepository.create(tmp_path) as repository:
+        doi = '10.48550/arxiv.2501.01234'
+        seed_paper(repository, direct_ids=ExternalIds(doi='10.5555/first'),
+            additional_identities=(DirectIdentity('doi', doi),),
+            metadata=PaperMetadata(title='Saved DOI alias'))
+        seed_paper(repository, direct_ids=ExternalIds(arxiv='2501.01234'),
+            metadata=PaperMetadata(title='Saved arXiv identity'))
+        with pytest.raises(IdentityConflict, match='different Papers'):
+            repository.run_identity_index({('doi', doi)})
+
+
+@pytest.mark.parametrize('namespace, identifier', [('pmid', '417'), ('pmcid', 'PMC417')])
+@pytest.mark.parametrize('owner_appears_during_lookup', [False, True])
+def test_pubmed_reverse_lookup_checks_new_keys_at_original_observation(
+        tmp_path, namespace, identifier, owner_appears_during_lookup):
+    config_path = configured(tmp_path)
+    workspace = tmp_path / 'workspace'
+    workspace.mkdir()
+    incoming_doi, saved_doi = '10.5555/incoming', '10.5555/saved'
+    metadata = PaperMetadata(title='Independent saved Paper')
+    discovery = evidence().model_copy(update={'external_ids': ExternalIds(doi=incoming_doi)})
+    returned = discovery.model_copy(update={
+        'external_ids': ExternalIds(doi=incoming_doi, **({'pmid': '417'} | {namespace: identifier})),
+    })
+    saved_ids = ExternalIds(doi=saved_doi, **{namespace: identifier})
+    saved = []
+    with PaperRepository.create(workspace) as repository:
+        if not owner_appears_during_lookup:
+            saved.append(seed_paper(repository, direct_ids=saved_ids, metadata=metadata))
+    calls = []
+
+    class Client(client_for((discovery,))):
+        def resolve_pubmed_dois(self, ids):
+            calls.append(ids)
+            if owner_appears_during_lookup:
+                with workspace_operation_lock(workspace), PaperRepository.open(workspace, timeout=.1) as repository:
+                    saved.append(seed_paper(repository, direct_ids=saved_ids, metadata=metadata))
+                    saved.append(seed_paper(repository, direct_ids=ExternalIds(doi=incoming_doi), metadata=metadata))
+            return {incoming_doi: (returned,)}
+
+    result = run_integrated(config_path, client_factory=Client)
+    assert calls == [(incoming_doi,)]
+    with PaperRepository.open(workspace) as repository:
+        assert all(repository.get(original.id) == original for original in saved)
+        if owner_appears_during_lookup:
+            assert result.facts.statistics['pmid_resolution_matched'] == 1
+            assert result.facts.created_papers == result.facts.existing_papers == 0
+            assert any('different Papers' in item.message for item in result.errors)
+        else:
+            assert result.facts.statistics['pmid_resolution_conflicts'] == 1
+            assert result.facts.created_papers == 1
+            paper = repository.match(ExternalIds(doi=incoming_doi))
+            assert paper.identities == (DirectIdentity('doi', incoming_doi),)
 
 
 def test_saved_not_started_paper_is_admitted_only_when_actually_hit(tmp_path):
