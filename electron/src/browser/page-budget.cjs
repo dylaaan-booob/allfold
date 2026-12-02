@@ -69,7 +69,11 @@ class PageBudget {
       }catch(error){entry.finish(error);}
     }
   }
-  releaseUnused(owner) {for(const ticket of [...this.reservations])if(ticket.owner===owner)ticket.release();}
+  releaseUnused(owner) {
+    for(const ticket of [...this.reservations]) {
+      if(ticket.owner===owner || owner && ticket.opener===owner)ticket.release();
+    }
+  }
   update(limits) {
     const next=pageLimits(limits);
     if(next.global_limit===this.limits.global_limit && next.service_limit===this.limits.service_limit)return this.limits;

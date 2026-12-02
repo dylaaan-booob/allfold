@@ -230,8 +230,11 @@ def test_access_close_events_and_shared_limits_use_the_authenticated_bridge():
         assert socket.receive_json()['page_limits'] == {'global_limit': 16, 'service_limit': 4}
         socket.send_json({'type': 'access_pages_closed', 'page_ids': [17, 29]})
         bridge.page_limits = lambda: {'global_limit': 8, 'service_limit': 3}
-        bridge.refresh_page_limits().result(2)
+        bridge.refresh_page_limits({'global_limit': 8, 'service_limit': 3}).result(2)
         assert socket.receive_json() == {'type': 'page_limits', 'page_limits': {'global_limit': 8, 'service_limit': 3}}
+        # An earlier acceptance may reach settlement after the latest notification.
+        # The next frame must be the requested operation, never the obsolete pair.
+        bridge.refresh_page_limits({'global_limit': 16, 'service_limit': 4}).result(2)
         request = bridge.execute('invalidate_access', {'scope_id': 'a' * 64,
             'service_ids': ['svc_' + 'b' * 32]})
         sent = socket.receive_json()

@@ -136,11 +136,11 @@ that Service's target.
 | `managed_page_global_limit` | 16 | 4–64 | All managed task and access-context pages together |
 | `managed_page_service_limit` | 4 | 3–16 | Managed pages in one trusted Service/public bucket |
 
-The authenticated bridge sends one initial limit pair with `ready`. Successful
-Settings saves publish an explicit `page_limits` pair to Main's existing ledger
-only when either managed page limit actually changes;
-business requests cannot create or raise their own limits. The visible Browser
-pages controls use these names and ranges. Inactive PDF controls remain hidden.
+The authenticated Bridge sends the accepted limit pair with `ready`. When
+acceptance changes either limit, the same configuration supplies the
+`page_limits` notification. The Bridge checks the current accepted pair under
+its send lock and drops superseded notifications. External YAML edits first
+pass through the existing acceptance boundary.
 Ordinary drafts, validation failures and Compare-and-Write conflicts retain their
 existing behavior.
 
@@ -181,7 +181,12 @@ CAPTCHA compatibility. Registry, background collection and body files/UI have se
 fixtures; these page tests alone do not establish those results.
 
 Normal shutdown stops admission, drains current native operations/items and closes
-owned pages before disposing the common Session entry. It does not replay work,
+owned pages before disposing the common Session entry. On Bridge loss this same native
+cleanup starts immediately. Main acknowledges actual release to the Python
+child after task, page, solver and download settlement. The child continues
+serving the local interface when the user chooses to keep editing. Approved
+exit then stops the child. For a page that fails during setup, the creation
+owner retains the physical claim through WebContents destruction and cleanup. It does not replay work,
 resume downloads or release a solver slot before its worker actually exits.
 
 PDF discovery reuses these same physical quotas, prepared access pins and exact cleanup for

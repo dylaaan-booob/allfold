@@ -2,6 +2,7 @@
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from queue import Queue
+import pytest
 from fastapi.testclient import TestClient
 
 from allfold.application.coordinators.run_coordinator import RunCoordinator
@@ -55,6 +56,7 @@ def test_old_cancel_cannot_cancel_replacement_run_or_retarget_wos(tmp_path, monk
         with ThreadPoolExecutor(max_workers=1) as pool:
             cancelled = pool.submit(coordinator.cancel, first)
             assert forwarded.wait(2)
+            assert signals[0].is_set()
             assert coordinator.cancel(first)
             release.set()
             coordinator.join()
@@ -196,3 +198,87 @@ def test_run_releases_its_slot_before_a_delayed_history_observer(tmp_path, monke
         host.shutdown()
         host.join()
     assert observed.wait(2)
+
+
+@pytest.mark.parametrize('during_admission', [False, True])
+def test_cancel_receipt_and_atomic_candidate_handoff(tmp_path, monkeypatch, during_admission):
+    from functools import partial
+    from allfold.application.collection_planner import ProductionCollectionService
+    from allfold.application.collection_runtime import BranchSpec, WorkspaceRegistry
+    from allfold.application.integrated_run import run_integrated
+    from allfold.application.task_clients import IndependentClientFactory
+    from integrated_run_helpers import EmptyLookup
+    from library_helpers import read_papers
+    from test_integrated_run import config, client_for, evidence
+
+    path, _ = config(tmp_path)
+    path.write_text(path.read_text() + 'enabled_providers: [pubmed]\n')
+    entered, resume = threading.Event(), threading.Event()
+    branch_started, finish_branch = threading.Event(), threading.Event()
+
+    def pause():
+        entered.set()
+        assert resume.wait(5)
+
+    def discover():
+        if not during_admission:
+            pause()
+        return (evidence(doi=None, pmid='42'), evidence(doi=None, pmid='43'))
+
+    def branch(context):
+        branch_started.set()
+        assert finish_branch.wait(5)
+        context.guard()
+
+    class PausingPlanner(ProductionCollectionService):
+        def plan(self, **kwargs):
+            super().plan(**kwargs)
+            if during_admission:
+                pause()
+            return (BranchSpec('offline', branch, service_id=None),)
+
+    registered = []
+    register = WorkspaceRegistry.register
+    def record_registration(self, handle):
+        registered.append(register(self, handle))
+        return handle
+
+    monkeypatch.setattr(WorkspaceRegistry, 'register', record_registration)
+    monkeypatch.setattr('allfold.application.coordinators.run_coordinator.run_integrated',
+        partial(run_integrated, client_factory=client_for(discover), lookup_factory=EmptyLookup))
+    app = create_app(path, electron_bridge=OfflineBridge(), diagnostics_root=tmp_path/'logs')
+    host = app.state.workspace_tasks
+    host.factory = IndependentClientFactory(path, client_factory=EmptyLookup)
+    run = app.state.run_coordinator
+    run.collection_service = PausingPlanner(host)
+    with TestClient(app, base_url='http://localhost') as client:
+        csrf = {'csrf_token': app.state.csrf_token}
+        started = client.post('/api/ui/run', json=csrf).json()
+        assert started['start_outcome'] == 'STARTED'
+        try:
+            assert entered.wait(4)
+            canceled = client.post('/api/ui/run/cancel', json={**csrf, 'task_id': started['snapshot']['task_id']})
+            assert canceled.status_code == 200
+            receipt = canceled.json()
+            assert receipt['accepted'] and receipt['snapshot']['cancel_requested']
+            assert not receipt['snapshot']['resources_released']
+            assert not read_papers(tmp_path/'workspace')
+            resume.set()
+            run.join()
+            result = run.snapshot()
+            assert result.resources_released and result.result.outcome.value == 'CANCELLED'
+            assert result.result.facts.created_papers == len(registered) == int(during_admission)
+            if during_admission:
+                assert branch_started.wait(3)
+                handle, = registered
+                assert not handle.future.done()
+                finish_branch.set()
+                assert handle.future.result(3).collection_status == 'completed'
+            papers = read_papers(tmp_path/'workspace')
+            assert len(papers) == int(during_admission)
+            if during_admission:
+                assert papers[0].identities[0].value == '42'
+        finally:
+            resume.set()
+            finish_branch.set()
+            run.join()

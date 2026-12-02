@@ -69,10 +69,9 @@ def main():
         server.should_exit = True
 
     def native_drained(_signal, _frame):
-        # This signal comes from Main after the fallback native drain. Resolve
-        # disconnected Futures before Uvicorn waits for blocked HTTP handlers.
+        # Main confirms actual resource release independently of the draft
+        # dialog. An approved disconnected exit then uses Uvicorn's SIGTERM.
         bridge.native_drained()
-        server.should_exit = True
 
     signal.signal(signal.SIGUSR1, native_drained)
     bridge.shutdown = drain

@@ -685,3 +685,38 @@ def test_reload_rejects_service_and_key_from_different_reads(tmp_path, monkeypat
         assert client.post('/settings/reload', data=confirm).json()['saved']
         new = host.capture_inputs()
         assert new.browser.services == (replacement,) and new.credential('openalex') == 'fixture-new-key'
+
+
+def test_config_temp_fsync_failure_preserves_yaml_and_accepted_state(tmp_path, monkeypatch):
+    import errno
+    import os
+
+    config, *_ = current_library(tmp_path)
+    before = config.read_bytes()
+    app = create_app(config, electron_bridge=OfflineBridge(), diagnostics_root=tmp_path/'logs')
+    def temp_files():
+        return tuple(config.parent.glob(f'.{config.name}.*.tmp'))
+    failed = []
+    real_fsync = os.fsync
+
+    def fail_config_sync(fd):
+        descriptor = os.fstat(fd)
+        for candidate in temp_files():
+            if os.path.samestat(descriptor, candidate.stat()):
+                failed.append(candidate)
+                raise OSError(errno.ENOSPC, 'config temp fsync')
+        return real_fsync(fd)
+
+    with TestClient(app, base_url='http://localhost') as client:
+        original = client.get('/api/ui/settings').json()
+        with monkeypatch.context() as fault:
+            fault.setattr(os, 'fsync', fail_config_sync)
+            response = client.post('/api/ui/settings/autosave', json=patch_body(original, name='Unsaved name'))
+        assert response.status_code == 200 and len(failed) == 1
+        receipt = response.json()
+        assert receipt['outcome'] == 'WRITE_FAILED' and receipt['saved'] is False
+        assert receipt['save']['monitor_written'] is False
+        assert config.read_bytes() == before and not temp_files()
+        saved = client.get('/api/ui/settings').json()['values']
+        assert saved['monitor_revision_digest'] == original['values']['monitor_revision_digest']
+        assert saved['name'] == app.state.workspace_tasks.accepted.config.name == original['values']['name']

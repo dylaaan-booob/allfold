@@ -63,11 +63,15 @@ function stopOperations() {
 function waitForOperations() {
   return Promise.allSettled([...operations.values()].map(current=>current.settlement));
 }
-let pythonShutdownReady=false,disconnectedDrain;
+let pythonShutdownReady=false,disconnectedDrain,disconnectedExit;
 function drainDisconnectedPython() {
   // Socket loss may happen after an orderly quit has already sent shutdown.
   // A completed request may have left a workflow's results page on loan.
-  disconnectedDrain ??= waitForOperations().then(async()=>{
+  if(disconnectedDrain)return disconnectedDrain;
+  browser?.stopAdmission();
+  dispatchCloudflare.stop();
+  stopOperations();
+  disconnectedDrain=waitForOperations().then(async()=>{
     try {await browser?.close();}
     catch(error) {
       log('error','native_drain_failed',{code:errorCode(error)});
@@ -75,10 +79,17 @@ function drainDisconnectedPython() {
       return false;
     }
     if(python && python.exitCode===null && python.signalCode===null)python.kill('SIGUSR1');
-    else {readyToExit=true;app.quit();}
     return true;
   });
   return disconnectedDrain;
+}
+function exitDisconnectedPython() {
+  disconnectedExit ??= drainDisconnectedPython().then(released=>{
+    if(!released)return;
+    if(python && python.exitCode===null && python.signalCode===null)python.kill('SIGTERM');
+    else {readyToExit=true;app.quit();}
+  });
+  return disconnectedExit;
 }
 const {createCloudflareSolver}=require('./browser/cloudflare-dispatch.cjs');
 const dispatchCloudflare=createCloudflareSolver({getBrowser:()=>browser,send,isBridgeReady:()=>bridgeReady});
@@ -126,7 +137,7 @@ async function execute(message) {
     send({type:'result',id:message.id,action:message.action,data:{diagnostic:{stage:'navigation',code:'unsupported_operation'}}});return;
   }
   const control=CONTROL_ACTIONS.has(message.action);
-  if(exiting && !RESOURCE_ACTIONS.has(message.action)) {
+  if(disconnectedDrain || exiting && !RESOURCE_ACTIONS.has(message.action)) {
     // A request sent just before Python sees shutdown still needs a terminal response.
     const error=new BrowserFailure('navigation','canceled');
     const data=control?{ok:false,error:'canceled'}:{diagnostic:error.diagnostic};
@@ -330,13 +341,13 @@ async function connect() {
     });
     socket.addEventListener('close',()=>{
       bridgeReady=false;
-      browser?.stopChallenges();dispatchCloudflare.stop();
-      stopOperations();
-      if(!exiting) {
-        log('error','bridge_disconnected');
-        dialog.showErrorBox('Allfold','Electron connection lost. 当前操作已停止，请重新启动应用。');
-        app.quit();
-      } else if(!pythonShutdownReady)drainDisconnectedPython();
+      if(pythonShutdownReady)return;
+      if(exiting){void exitDisconnectedPython();return;}
+      if(disconnectedDrain)return;
+      void drainDisconnectedPython();
+      log('error','bridge_disconnected');
+      dialog.showErrorBox('Allfold','Electron connection lost. 原生操作正在结算，请保存草稿后重启应用。');
+      app.quit();
     });
   });
 }
@@ -434,13 +445,13 @@ app.on('before-quit',event=>{
   event.preventDefault();
   if(exiting)return;
   exiting=true;
-  browser?.stopAdmission();
-  stopOperations();
   log('info','app_exiting');
   if(bridgeReady) {
+    browser?.stopAdmission();
+    stopOperations();
     // Sent immediately: Python stops the next dispatch while this request settles.
     try {send({type:'shutdown'});}
-    catch (_) {drainDisconnectedPython();}
-  } else drainDisconnectedPython();
+    catch (_) {void exitDisconnectedPython();}
+  } else void exitDisconnectedPython();
 });
 app.on('window-all-closed',()=>app.quit());

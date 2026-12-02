@@ -158,9 +158,8 @@ def _publish(app, effects, actual):
                 and scope['services'] <= change.services and scope['providers'] <= change.providers
                 and (not scope['authentication'] or change.authentication)):
             return False
-        limits = ('managed_page_global_limit', 'managed_page_service_limit')
-        effects['page_limits'] = any(getattr(before.config.workflow, field) != getattr(actual.config.workflow, field)
-            for field in limits)
+    if before is None or before.config.workflow != actual.config.workflow:
+        effects['page_limits'] = actual.config.workflow.page_limits()
     changed_workspace = before is None or before.config.output_dir != actual.config.output_dir
     effects['workspace_changed'] = changed_workspace
     host.publish_configuration(actual, defer_workspace=changed_workspace)
@@ -187,7 +186,7 @@ def settle_settings_effects(app, effects):
     try:
         if effects.get('page_limits'):
             refresh = getattr(app.state.electron_bridge, 'refresh_page_limits', None)
-            if refresh and (pending := refresh()) is not None:
+            if refresh and (pending := refresh(effects['page_limits'])) is not None:
                 pending.result()
     except (ValueError, OSError, RuntimeError):
         effects.setdefault('warnings', []).append('Browser page limits could not be refreshed.')

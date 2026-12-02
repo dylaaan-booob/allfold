@@ -3,6 +3,7 @@ from concurrent.futures import Future
 import threading
 
 class OfflineBridge:
+    disconnected_and_drained = False
     connected = False
     closing = False
     @property
