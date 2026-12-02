@@ -193,3 +193,30 @@ def test_protected_native_directory_rejects_os_equivalent_spelling(tmp_path):
             assert not _save(client, target).json()['saved']
         assert app.state.workspace_tasks.accepted.config.output_dir == config.parent / 'workspace'
         assert not list(native.iterdir())
+
+
+def test_failed_first_run_can_reset_its_new_external_directory_in_the_same_session(tmp_path, monkeypatch):
+    config = _config(tmp_path)
+    workspace = tmp_path / 'Workspace with a failed initialization'
+    app, client = _open(config)
+
+    def fail(*_args, **_kwargs):
+        raise OSError('fixture database creation failed')
+
+    with client:
+        assert _save(client, workspace).json()['saved']
+        csrf = app.state.csrf_token
+        with monkeypatch.context() as fault:
+            fault.setattr(PaperRepository, 'create', fail)
+            response = client.post('/api/ui/run', json={'csrf_token': csrf})
+            assert response.status_code == 409
+        assert workspace.is_dir()
+        assert not (workspace / 'papers.sqlite').exists()
+        preview = client.get('/api/ui/settings/reset-preview').json()
+        assert preview['reset_token'], preview
+        response = client.post('/settings/workspace-reset', data={
+            'csrf_token': csrf, 'reset_token': preview['reset_token']})
+        assert response.json()['reset_success'], response.text
+        assert not workspace.exists()
+        with capture_run_workspace(config, inputs=app.state.workspace_tasks.capture_inputs()):
+            assert (workspace / 'papers.sqlite').is_file()

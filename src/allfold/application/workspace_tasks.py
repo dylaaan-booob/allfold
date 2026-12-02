@@ -98,7 +98,10 @@ class CapturedTaskInputs:
             yield
 
     def papers_initialized(self, database_identity):
-        self._host._papers_initialized(self, database_identity)
+        self._host._record_workspace_initialization(self, database_identity[0], database_identity=database_identity)
+
+    def paper_initialization_failed(self, directory_identity, error):
+        self._host._record_workspace_initialization(self, directory_identity, issue=str(error))
 
 
 @dataclass(eq=False)
@@ -392,24 +395,29 @@ class WorkspaceTaskHost:
                 != {(journal.key, journal.name, journal.identifiers) for journal in previous_journals}):
             self._publish_change('workspace-structure')
 
-    def _papers_initialized(self, inputs, database_identity):
+    def _record_workspace_initialization(self, inputs, directory_identity, *, database_identity=None, issue=None):
         with self._lock:
             try:
                 inputs.verify()
                 accepted = self._accepted
                 if (accepted is not None and accepted.config.output_dir == inputs.config.output_dir
-                        and database_identity == WorkspaceRegistry.path_identity(inputs.config.output_dir)):
+                        and accepted.workspace_database is None):
                     location = self.inspect_workspace(accepted.config, path=accepted.workspace_location.path)
-                    if location.identity != database_identity[0]:
-                        raise ContentChangedError('Initialized Workspace identity changed')
-                    updated = replace(accepted, workspace_location=location, workspace_database=database_identity)
+                    if (location.identity != directory_identity or database_identity is not None
+                            and database_identity != WorkspaceRegistry.path_identity(inputs.config.output_dir)):
+                        return
+                    updated = replace(accepted, workspace_location=location, workspace_database=database_identity,
+                                      workspace_issue=issue)
                     self._accepted = updated
                     if self._paper_configuration is accepted:
                         self._paper_configuration = updated
                     if self._publish_change is not None:
-                        self._publish_change('workspace-structure', 'papers-initialized')
+                        if issue is None:
+                            self._publish_change('workspace-structure', 'papers-initialized')
+                        else:
+                            self._publish_change('workspace-structure')
             except Exception:
-                # Creating the Paper database succeeded irrespective of the wake.
+                # The status notification cannot change the initialization result.
                 pass
 
     def _paper_changes(self, binding, registry, paper_ids):

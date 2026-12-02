@@ -233,14 +233,16 @@ class PaperDatabase:
                     if (not qualifying or immutable
                             or getattr(original, "sqlite_errorcode", None) != sqlite3.SQLITE_READONLY_ROLLBACK):
                         raise
-                    # Qualify a supported schema without rolling back the
-                    # interrupted transaction. The authorized writable open
-                    # will recover and verify the live database.
+                    # A hot rollback journal can leave uncommitted schema pages
+                    # in the main file. Check its Allfold identity and supported
+                    # version without recovery. The authorized writable open
+                    # verifies the committed schema after SQLite rolls back.
                     self.close()
                     _validate_paths(workspace)
                     if self._identity() != self._file_identity:
                         raise UnsafePaperDatabase("Workspace or database was replaced before checking its schema")
-                    version = self._connect_existing(uri + "&immutable=1", timeout, verify_schema=True)
+                    version = self._connect_existing(uri + "&immutable=1", timeout, verify_schema=False,
+                                                     rollback_pending=True)
                 if not read_only and version in {3, 4}:
                     # Revalidate the supported old format after obtaining the
                     # short migration write transaction, never upgrade on a read.
@@ -258,13 +260,14 @@ class PaperDatabase:
         self.connection.execute("PRAGMA foreign_keys = ON")
         self.connection.execute("PRAGMA synchronous = FULL")
 
-    def _connect_existing(self, uri, timeout, *, verify_schema):
+    def _connect_existing(self, uri, timeout, *, verify_schema, rollback_pending=False):
         self._connect(uri, timeout)
         with self.transaction() as connection:
             version = self._schema_version(connection)
             self.workspace_id = self._workspace_identity(connection)
             if self._read_only and version != SCHEMA_VERSION:
-                self._validate_legacy_schema(connection, version)
+                if not rollback_pending:
+                    self._validate_legacy_schema(connection, version)
                 self.schema_version = version
             elif verify_schema and version == SCHEMA_VERSION:
                 self._verify_schema_definitions(connection)

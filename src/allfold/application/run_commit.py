@@ -10,7 +10,7 @@ from threading import Event
 from uuid import UUID
 
 from allfold.persistence.paper_repository import InvalidPaperState, PaperRepository, PaperDatabaseMissing
-from allfold.persistence.paper_database import DATABASE_NAME
+from allfold.persistence.paper_database import DATABASE_NAME, PaperStorageError
 from allfold.persistence.run_qualification import RunQualification
 
 from allfold.config import LoadedConfig, load_config
@@ -113,7 +113,13 @@ def capture_run_workspace(
                 mark_empty_workspace(lock)
             else:
                 verify_initializer_files(lock)
-            repository = PaperRepository.create(location.path, workspace_directory=lock.directory)
+            try:
+                repository = PaperRepository.create(location.path, workspace_directory=lock.directory)
+            except (PaperStorageError, OSError, ValueError) as error:
+                if inputs is not None:
+                    lock.verify()
+                    inputs.paper_initialization_failed(lock.identity, error)
+                raise
         else:
             repository = PaperRepository.open(location.path, expected_database_identity=database_identity, verify_schema=True)
         with repository:

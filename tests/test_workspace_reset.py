@@ -108,6 +108,68 @@ os._exit(0)
         assert repository.get(paper.id).metadata == paper.metadata
 
 
+def test_interrupted_paper_schema_upgrade_recovers_before_run_writes(tmp_path):
+    config, workspace = external_configuration(tmp_path)
+    workspace.mkdir()
+    with PaperRepository.create(workspace) as repository:
+        workspace_id = repository.workspace_id
+        paper = seed_paper(repository, direct_ids=ExternalIds(doi='10.5555/schema-recovery'),
+                           metadata=PaperMetadata(title='Survives schema recovery'))
+    database = workspace / 'papers.sqlite'
+    with closing(sqlite3.connect(database)) as connection, connection:
+        connection.execute('DROP TABLE paper_body_source')
+        connection.execute('DROP TABLE paper_download')
+        connection.execute('PRAGMA user_version = 3')
+        # Make dirty schema pages spill into the main file before the crash.
+        connection.execute('PRAGMA default_cache_size = 1')
+    committed_database = database.read_bytes()
+    script = """
+import os
+import sqlite3
+import sys
+from pathlib import Path
+
+from allfold.persistence.paper_repository import PaperRepository
+
+original_connect = sqlite3.connect
+
+def stop_before_migration_version(sql):
+    if sql == 'PRAGMA user_version = 5':
+        os._exit(71)
+
+def connect(*args, **kwargs):
+    connection = original_connect(*args, **kwargs)
+    connection.set_trace_callback(stop_before_migration_version)
+    return connection
+
+sqlite3.connect = connect
+with PaperRepository.open(Path(sys.argv[1])):
+    pass
+"""
+    result = subprocess.run([sys.executable, '-c', script, str(workspace)])
+    assert result.returncode == 71
+    journal = workspace / 'papers.sqlite-journal'
+    dirty_database, hot_journal = database.read_bytes(), journal.read_bytes()
+    assert dirty_database != committed_database
+    with closing(sqlite3.connect(f'{database.as_uri()}?mode=ro', uri=True)) as raw:
+        with pytest.raises(sqlite3.OperationalError) as raised:
+            raw.execute('SELECT * FROM library_info').fetchone()
+        assert raised.value.sqlite_errorcode == sqlite3.SQLITE_READONLY_ROLLBACK
+
+    with PaperRepository.open(workspace, read_only=True, verify_schema=True) as qualified:
+        assert qualified.workspace_id == workspace_id
+    assert database.read_bytes() == dirty_database
+    assert journal.read_bytes() == hot_journal
+
+    with capture_run_workspace(config) as snapshot:
+        assert snapshot.workspace_id == workspace_id
+    assert not journal.exists()
+    with closing(sqlite3.connect(database)) as connection:
+        assert connection.execute('PRAGMA user_version').fetchone() == (5,)
+    with PaperRepository.open(workspace, read_only=True, verify_schema=True) as repository:
+        assert repository.get(paper.id).metadata == paper.metadata
+
+
 @pytest.mark.parametrize('exists', [False, True])
 def test_explicit_run_makes_external_workspace_resettable(tmp_path, exists):
     config, workspace = external_configuration(tmp_path)
