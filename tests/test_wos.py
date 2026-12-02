@@ -237,7 +237,7 @@ def test_coordinator_preserves_saved_service_scope_and_prepared_page_across_batc
     facts = latest.snapshot.facts
     assert facts.statistics['returned_records'] == 2
     assert len(facts.details['batches']) == 2 and facts.details['query_finished']
-    assert facts.journals
+    assert [(j.status, j.identifiers) for j in facts.journals] == [('observed', ())]
     assert history['details']['wos_checks']['completed_batches'] == 2
     assert history['details']['run_sources'][0]['provider'] == 'wos'
 

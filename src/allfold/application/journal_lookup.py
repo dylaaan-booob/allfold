@@ -1,79 +1,156 @@
-"""Journal lookup and verification, using local Registry results before OpenAlex."""
+"""Journal search, scope verification and local Library profiles."""
 from contextlib import nullcontext
 from pathlib import Path
 import os
-import unicodedata
+import re
 
-from allfold.config import ConfigurationError, JournalConfig, normalize_journal_issn
-from allfold.persistence.journal_registry import local_candidates
+from allfold.config import ConfigurationError, JournalConfig, normalize_journal_issn, validate_exchange_journals
+from allfold.persistence.journal_registry import follow_name, follow_options, local_candidates, title_matches
+from allfold.providers.openalex import OpenAlexRequestError, SOURCE_ISSN_BATCH_LIMIT
 
 
-def normalized_title(value):
-    return " ".join(unicodedata.normalize("NFKC", value).casefold().split())
+def _valid_issn(value):
+    try:
+        return normalize_journal_issn(value) if isinstance(value, str) else None
+    except ValueError:
+        return None
+
+
+def _live_candidate(payload):
+    source = re.fullmatch(r'(?:https://openalex\.org/)?(S\d+)', str(payload.get('id')))
+    title = payload.get('display_name')
+    if not source or payload.get('type') != 'journal' or not isinstance(title, str) or not title.strip():
+        return None
+    numbers = payload.get('issn') or []
+    alternate_titles = payload.get('alternate_titles') or []
+    if (not isinstance(numbers, list) or not isinstance(alternate_titles, list)
+            or any(not isinstance(alias, str) for alias in alternate_titles)):
+        return None
+    linking = _valid_issn(payload.get('issn_l'))
+    identifiers = list(dict.fromkeys(value for raw in [*numbers, linking]
+                                     if (value := _valid_issn(raw))))
+    publisher = payload.get('host_organization_name') if re.fullmatch(
+        r'(?:https://openalex\.org/)?P\d+', str(payload.get('host_organization'))) else None
+    aliases = [dict(role='alias', name=name) for name in alternate_titles if name]
+    abbreviation = payload.get('abbreviated_title')
+    if isinstance(abbreviation, str) and abbreviation:
+        aliases.append(dict(role='abbreviation', name=abbreviation))
+    source_id = source[1]
+    return dict(source_id=source_id, name=title, aliases=aliases, identifiers=identifiers, issn_l=linking,
+                publisher=publisher, origin='openalex_live',
+                identity_source=dict(provider='OpenAlex', source_id=source_id, snapshot=None))
+
+
+def _provider(client):
+    from allfold.providers.openalex import OpenAlexClient
+    return nullcontext(client) if client is not None else OpenAlexClient(api_key=os.environ.get("OPENALEX_API_KEY"))
+
+
+def _source_results(page):
+    results = page.get('results')
+    if not isinstance(results, list) or any(not isinstance(item, dict) for item in results):
+        raise OpenAlexRequestError('Invalid OpenAlex Source results')
+    return results
+
+
+def _live_name_candidates(name, provider):
+    return [row for item in _source_results(provider.search_sources(name)) if (row := _live_candidate(item))]
+
+
+def _live_issn_candidates(identifiers, provider):
+    page = provider.search_sources_by_issns(identifiers)
+    results = _source_results(page)
+    meta = page.get('meta')
+    count = meta.get('count') if isinstance(meta, dict) else None
+    if type(count) is not int or len(results) != min(count, 100):
+        raise OpenAlexRequestError('Invalid OpenAlex Source count for exact ISSN lookup')
+    rows = []
+    seen = set()
+    requested = set(identifiers)
+    for item in results:
+        row = _live_candidate(item)
+        if not row or row['source_id'] in seen or requested.isdisjoint(row['identifiers']):
+            raise OpenAlexRequestError('Invalid OpenAlex Source in exact ISSN lookup')
+        rows.append(row)
+        seen.add(row['source_id'])
+    return rows, count == len(results)
 
 
 def search_journals(registry_path: Path, query: str, *, client=None, limit: int | None = 50) -> list[dict]:
     query = query.strip()
     if not query:
         return []
-    local = local_candidates(registry_path, query)
+    local = local_candidates(registry_path, query, limit=limit, for_follow=True)
     if local:
-        return local[:limit] if limit is not None else local
-    from allfold.providers.openalex import OpenAlexClient, OpenAlexNotFoundError
-    try:
-        identifier = normalize_journal_issn(query)
-    except ValueError:
-        identifier = None
-    with (nullcontext(client) if client is not None else
-          OpenAlexClient(api_key=os.environ.get("OPENALEX_API_KEY"))) as provider:
-        try:
-            payloads = ([provider.get_source_by_issn(identifier)] if identifier else
-                        provider.search_sources(query).get("results", []))
-        except OpenAlexNotFoundError:
-            return []
-    results = []
-    for payload in payloads:
-        if payload.get("type") != "journal" or not payload.get("display_name"):
-            continue
-        identifiers = []
-        for value in payload.get("issn") or []:
-            try:
-                identifiers.append(normalize_journal_issn(value))
-            except (ValueError, AttributeError):
-                continue
-        try:
-            selected = normalize_journal_issn(identifier or payload.get("issn_l") or "")
-        except ValueError:
-            selected = identifiers[0] if len(identifiers) == 1 else None
-        if selected not in identifiers:
-            continue
-        # OpenAlex does not classify print/electronic media. Keep one generic ISSN.
-        results.append(dict(name=payload["display_name"], issn=selected, eissn=None,
-                            publisher=payload.get("host_organization_name"), sources=[], origin="openalex", identifiers=identifiers))
-    return results
+        return local
+    identifier = _valid_issn(query)
+    with _provider(client) as provider:
+        if identifier:
+            checked = [identifier]
+            peers, complete = _live_issn_candidates(checked, provider)
+            rows = peers[:limit]
+        else:
+            rows = _live_name_candidates(query, provider)[:limit]
+            numbers = dict.fromkeys(issn for row in rows if follow_name(row, query) for issn in row['identifiers'])
+            checked = [issn for issn in list(numbers)[:SOURCE_ISSN_BATCH_LIMIT] if not local_candidates(registry_path, issn)]
+            peers, complete = _live_issn_candidates(checked, provider) if checked else ([], True)
+    for row in rows:
+        name = follow_name(row, query)
+        unique = [issn for issn in row['identifiers'] if complete and name and issn in checked
+                  and uniquely_identifies(row, name, (issn,), rows) and uniquely_identifies(row, name, (issn,), peers)]
+        row['follow_options'] = follow_options(name, unique)
+    return rows
+
+
+def identity_candidates(registry_path, name, identifiers, *, client):
+    """Resolve an explicit Journal identity before considering a live fallback."""
+    for identifier in identifiers:
+        local = local_candidates(registry_path, identifier)
+        if local:
+            return local
+    if name:
+        local = local_candidates(registry_path, name, prefer_exact=True)
+        if identifiers:
+            local = [c for c in local if title_matches(c, name)]
+        if local:
+            return local
+    with _provider(client) as provider:
+        identifier = identifiers[0] if identifiers else _valid_issn(name)
+        if not identifier:
+            return _live_name_candidates(name, provider)
+        candidates, complete = _live_issn_candidates([identifier], provider)
+    if not complete:
+        raise OpenAlexRequestError('Too many OpenAlex Sources share this ISSN to verify the Journal')
+    return candidates
+
+
+def matches_identity(candidate, name, identifiers):
+    return bool(identifiers) and set(identifiers).issubset(candidate['identifiers']) and title_matches(candidate, name)
+
+
+def uniquely_identifies(candidate, name, identifiers, peers):
+    matches = [peer['source_id'] for peer in peers if matches_identity(peer, name, identifiers)]
+    return matches == [candidate['source_id']]
+
+
+def reliable_range(candidate, identifiers, *, explicit=False):
+    # A Source that aggregates three or more ISSNs may span several historical titles.
+    return len(candidate['identifiers']) <= 2 or (explicit and len(set(identifiers)) == 1)
 
 
 def verify_journal(registry_path: Path, journal: JournalConfig, *, client=None) -> JournalConfig:
-    candidates = search_journals(registry_path, journal.key, client=client)
-    matches = [c for c in candidates if set(journal.identifiers).issubset(c.get("identifiers") or {c["issn"], c["eissn"]})]
-    if len(matches) != 1:
-        raise ConfigurationError(f"Journal {journal.key}: select a matching ISSN/eISSN candidate",
+    validate_exchange_journals((journal,))
+    candidates = identity_candidates(registry_path, journal.name, journal.identifiers, client=client)
+    matches = [c for c in candidates if matches_identity(c, journal.name, journal.identifiers)]
+    if len(matches) != 1 or not reliable_range(matches[0], journal.identifiers, explicit=True):
+        raise ConfigurationError(f"Journal {journal.key}: name differs or ISSN/eISSN range is ambiguous or unsupported",
                                  field="journals")
-    candidate = matches[0]
-    titles = [candidate["name"], *(s["title"] for s in candidate["sources"])]
-    def normalize_title(value):
-        return " ".join(unicodedata.normalize("NFKC", value).casefold().split())
-    if normalize_title(journal.name) not in {normalize_title(title) for title in titles}:
-        raise ConfigurationError(f"Journal {journal.key}: name differs from source titles for selected ISSN/eISSN candidate",
-                                 field="journals")
-    # Source titles may differ. Preserve a verified title rather than silently
-    # renaming a selected/imported Journal to another source's preferred title.
     return journal
 
 
 def local_journal_metadata(registry_path: Path, journal: JournalConfig) -> dict:
     rows = local_candidates(registry_path, journal.key)
-    identifiers = set(journal.identifiers)
-    matches = [row for row in rows if not row['identity_conflict']
-               and identifiers.issubset({row['issn'], row['eissn']})]
-    return matches[0] if len(matches) == 1 else dict(publisher=None, sources=[])
+    matches = [row for row in rows if matches_identity(row, journal.name, journal.identifiers)]
+    if len(matches) == 1 and reliable_range(matches[0], journal.identifiers):
+        return {field: matches[0][field] for field in ('name', 'aliases', 'publisher', 'identity_source')}
+    return dict(publisher=None, aliases=[], identity_source=None)

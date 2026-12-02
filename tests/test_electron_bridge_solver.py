@@ -20,6 +20,20 @@ def solve_message(page, target):
     return {'type': 'solve_cloudflare', 'page_id': page, 'challenge_id': target, 'target_id': target}
 
 
+def test_main_handshake_reaches_registered_application_route(tmp_path):
+    from allfold.web.app import create_app
+    from safety_config_helpers import current_library
+
+    config, *_ = current_library(tmp_path)
+    authority = '127.0.0.1:18767'
+    app = create_app(config, electron_bridge=ElectronBridge('fixture', authority))
+    with TestClient(app, base_url=f'http://{authority}') as client:
+        with client.websocket_connect(f'ws://{authority}/api/electron/ws') as socket:
+            socket.send_json({'type': 'hello', 'token': 'fixture'})
+            assert socket.receive_json()['type'] == 'ready'
+            assert client.get('/api/electron/health').json()['connected']
+
+
 def test_parallel_requests_receive_results_and_cancel_only_their_owner():
     bridge = ElectronBridge('secret', 'testserver')
     progress = [[], []]
@@ -216,8 +230,11 @@ def test_access_close_events_and_shared_limits_use_the_authenticated_bridge():
         assert socket.receive_json()['page_limits'] == {'global_limit': 16, 'service_limit': 4}
         socket.send_json({'type': 'access_pages_closed', 'page_ids': [17, 29]})
         bridge.page_limits = lambda: {'global_limit': 8, 'service_limit': 3}
-        bridge.refresh_page_limits().result(2)
+        bridge.refresh_page_limits({'global_limit': 8, 'service_limit': 3}).result(2)
         assert socket.receive_json() == {'type': 'page_limits', 'page_limits': {'global_limit': 8, 'service_limit': 3}}
+        # An earlier acceptance may reach settlement after the latest notification.
+        # The next frame must be the requested operation, never the obsolete pair.
+        bridge.refresh_page_limits({'global_limit': 16, 'service_limit': 4}).result(2)
         request = bridge.execute('invalidate_access', {'scope_id': 'a' * 64,
             'service_ids': ['svc_' + 'b' * 32]})
         sent = socket.receive_json()

@@ -13,6 +13,7 @@ from allfold.providers.provider_http import (Cancelled, DiscoveryError, Provider
     ProviderHTTPError, ProviderReadClient, object_json)
 
 OPENALEX_BASE_URL = "https://api.openalex.org"
+SOURCE_ISSN_BATCH_LIMIT = 100
 SOURCE_FIELDS = (
     "id,display_name,issn_l,issn,type,alternate_titles,abbreviated_title,"
     "host_organization,host_organization_name,homepage_url"
@@ -103,6 +104,14 @@ class OpenAlexClient:
     def search_sources(self, query: str) -> dict[str, Any]:
         return self._request_json("/sources", {
             "search": query, "filter": "type:journal", "select": SOURCE_FIELDS, "per_page": "50",
+        })
+
+    def search_sources_by_issns(self, identifiers: list[str]) -> dict[str, Any]:
+        """Fetch one bounded page of all Journal Sources sharing any supplied ISSN."""
+        if not 1 <= len(identifiers) <= SOURCE_ISSN_BATCH_LIMIT:
+            raise ValueError("Expected between 1 and 100 ISSNs")
+        return self._request_json("/sources", {
+            "filter": f"type:journal,issn:{'|'.join(identifiers)}", "select": SOURCE_FIELDS, "per_page": "100",
         })
 
     def _request_json(

@@ -163,7 +163,7 @@ test('shutdown revokes native operations and drains their real settlement before
  quitHandler({preventDefault(){}});
  assert.equal(f.context.operations.get('current').controller.signal.aborted,true);assert.equal(quitCalls,0);
  await f.run('late');assert.equal(f.messages.find(item=>item.id==='late').data.diagnostic.code,'canceled');
- settled.resolve({outcome:'Opened'});await pending;await f.context.drainDisconnectedPython();
+ settled.resolve({outcome:'Opened'});await pending;await f.context.exitDisconnectedPython();
  assert.equal(f.context.operations.size,0);assert.equal(quitCalls,1);
 });
 
@@ -179,6 +179,49 @@ test('disconnect confirms native drain only after closing pages retained between
   releasePage.resolve();
   await drain;
   assert.deepEqual(signals,['SIGUSR1']);
+});
+
+test('a disconnected Bridge settles once while the operator keeps editing, then exits on approval',async()=>{
+  const {EventEmitter}=require('node:events');
+  const f=fixture(),running=deferred(),settle=deferred(),closing=deferred(),release=deferred();
+  const signals=[],alerts=[];
+  let approved=false,quitHandler,confirmations=0,stops=0,closes=0;
+  class Socket extends EventEmitter {
+    constructor(){super();Socket.active=this;}
+    addEventListener(...args){this.on(...args);}
+  }
+  Object.assign(f.context,{WebSocket:Socket,base:'http://127.0.0.1:18767',token:'fixture',
+    readyToExit:false,exitApproved:false,exitCheck:null,window:{isDestroyed:()=>false,
+      webContents:{executeJavaScript:async()=>true}},
+    python:{exitCode:null,signalCode:null,kill:signal=>signals.push(signal)},
+    dialog:{showErrorBox:(_title,message)=>alerts.push(message),showMessageBox:async()=>{
+      confirmations++;return {response:approved?1:0};}},
+    confirmConfigurationExit:require('../src/shared/configuration-exit.cjs').confirmConfigurationExit,
+    app:{on(_name,handler){quitHandler=handler;},quit(){quitHandler({preventDefault(){}});}}});
+  Object.assign(f.context.browser,{stopChallenges(){},stopAdmission(){stops++;},
+    async close(){closes++;closing.resolve();await release.promise;this.closed=true;}});
+  vm.runInContext(source.slice(source.indexOf("app.on('before-quit',event=>{"),source.indexOf("app.on('window-all-closed'")),f.context);
+  vm.runInContext(source.slice(source.indexOf('async function connect('),source.indexOf('async function main(')),f.context);
+  const connected=f.context.connect();
+  Socket.active.emit('message',{data:JSON.stringify({type:'ready',log_level:'info'})});await connected;
+  f.context.prepareService=async()=>{running.resolve();return settle.promise;};
+  const operation=f.run();await running.promise;
+  Socket.active.emit('close');Socket.active.emit('close');
+  await new Promise(setImmediate);
+  assert.equal(confirmations,1);assert.equal(alerts.length,1);
+  assert.equal(f.context.exiting,false);assert.equal(stops,1);
+  assert.equal(f.context.operations.get('current').controller.signal.aborted,true);
+  assert.equal(closes,0);assert.deepEqual(signals,[]);
+  await f.run('late');
+  assert.equal(f.messages.at(-1).data.diagnostic.code,'canceled');
+  settle.resolve({outcome:'Opened'});await operation;await closing.promise;
+  assert.deepEqual(signals,[]);
+  release.resolve();await f.context.drainDisconnectedPython();
+  assert.deepEqual(signals,['SIGUSR1']);
+  assert.equal(f.context.readyToExit,false);assert.equal(f.context.exiting,false);
+  approved=true;f.context.app.quit();await new Promise(setImmediate);
+  assert.equal(confirmations,2);assert.equal(closes,1);assert.equal(stops,1);
+  assert.deepEqual(signals,['SIGUSR1','SIGTERM']);
 });
 
 test('disconnect reports unconfirmed browser close without acknowledging native drain',async()=>{

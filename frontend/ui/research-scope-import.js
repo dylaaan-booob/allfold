@@ -19,17 +19,32 @@ export function readImportChoices(container) {
   return choices;
 }
 
+function candidateOptions(candidate,supplied,selected) {
+  const normalize=value=>(value || '').trim().toUpperCase().replaceAll('-','');
+  const given=[...new Set([supplied.issn,supplied.eissn].filter(Boolean).map(normalize))];
+  const ids=candidate.identifiers;
+  const matching=given.every(id=>ids.some(value=>normalize(value)===id));
+  // Existing columns travel as supplied, so one choice binds the entire pair.
+  const choices=given.length && matching?ids.filter(id=>normalize(id)===given[0]):ids;
+  const title=[candidate.name,candidate.source_id,candidate.publisher].filter(Boolean).join(' · ');
+  if(!matching || !choices.length || (given.length>1 && ids.length>2)){
+    return `<option disabled>${esc(title)} · ${ids.length?'无法核验所给号码':'无有效 ISSN'}</option>`;
+  }
+  return choices.map(identifier=>{
+    const identity={source_id:candidate.source_id,identifier};
+    const chosen=selected?.source_id===identity.source_id && selected.identifier===identifier;
+    const range=given.length>1?[supplied.issn,supplied.eissn].join(' / '):identifier;
+    return `<option value="${esc(JSON.stringify(identity))}" ${chosen?'selected':''}>${esc(title)} · ${esc(range)}</option>`;
+  }).join('');
+}
+
 export function renderImportRows(p,choices={}) {
   return p.rows.map(row=>{
     const input=(field,label)=>`<label>${label}<input data-import-field="${field}" value="${esc(row.supplied[field] || '')}"></label>`;
     const current=p.proposed.access_services.find(s=>s.id===row.journal?.access_service_id);
     const choice=choices[row.index] || {};
     const method=choice.unresolved?'unresolved':choice['access method'] || 'keep';
-    const candidates=row.candidates.map(c=>{
-      const pair={issn:c.issn,eissn:c.eissn};
-      const selected=choice.candidate?.issn===c.issn && choice.candidate?.eissn===c.eissn;
-      return `<option value="${esc(JSON.stringify(pair))}" ${selected?'selected':''}>${esc(c.name)} · ${esc([c.issn,c.eissn].filter(Boolean).join(' / '))}</option>`;
-    }).join('');
+    const candidates=row.candidates.map(c=>candidateOptions(c,row.supplied,choice.candidate)).join('');
     const methods=[['keep','Keep supplied Service / Resolver result'],['carsi','Official CARSI production'],
       ['manual','Manual Service'],['unresolved','Unresolved']].map(([value,label])=>
         `<option value="${value}" ${method===value?'selected':''}>${label}</option>`).join('');

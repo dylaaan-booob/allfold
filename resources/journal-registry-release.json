@@ -1,0 +1,33 @@
+{
+  "dataset_id": "openalex-journal-identity",
+  "release": "2026-10-14",
+  "rows": {
+    "journals": 217114,
+    "identifiers": 255550,
+    "publishers": 10027,
+    "aliases": 100345,
+    "name_keys": 310770
+  },
+  "license": "CC0-1.0",
+  "license_url": "https://openalex.s3.amazonaws.com/LICENSE.txt",
+  "manifest_url": "https://openalex.s3.amazonaws.com/data/jsonl/sources/manifest.json",
+  "inputs": {
+    "journals.jsonl.gz": "165ae815c81d608af6b05fd1ca952643281e578bc8ad0e9528d40e34557ae799",
+    "sources-manifest.json": "473e621c18693bb34cecdbe57bd14c42e56b1efcf85509100acbcb48075a7e83",
+    "partition-sha256.json": "90045e615f5053dc51a3d9d7a51380bf3062298b998c39d7452adb4ed785a27c",
+    "LICENSE-OpenAlex.txt": "6d489af6292662d9e36d34ce49423784984a5f6e41d7b58f49b01264df59fa03"
+  },
+  "artifact": {
+    "filename": "journal-registry.sqlite",
+    "bytes": 43892736,
+    "sha256": "77870312f63a196b32daa290c43c6f7352ca255e247fadb51f460b101c46d55d"
+  },
+  "build": {
+    "builder": "tools/build_journal_registry.py",
+    "python": "3.12.14",
+    "sqlite": "3.53.1",
+    "unicode": "15.0.0",
+    "layout": "compact",
+    "page_size": 4096
+  }
+}

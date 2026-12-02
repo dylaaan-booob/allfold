@@ -230,7 +230,7 @@ app.whenReady().then(async()=>{
     if(message.type==='progress')progresses.get(message.id)?.(message.data);
     if(message.type==='result')messages.get(message.id)?.(message.data);
   };
-  const context=vm.createContext({browser,send,executeBodyNative,executeBodyStream,visitManualService,operations:new Map(),exiting:false,AbortController,WebSocket,
+  const context=vm.createContext({browser,send,executeBodyNative,executeBodyStream,visitManualService,operations:new Map(),exiting:false,disconnectedDrain:null,AbortController,WebSocket,
     CONTROL_ACTIONS:new Set(['cas_credentials','diagnostics_reset']),RESOURCE_ACTIONS:new Set(['invalidate_access','release_workflow_pages']),
     BrowserFailure,diagnosticFor,invocationRecovery,Date,Number,Promise,
     readerDiagnosticFields:require('../src/browser/pdf-clues.cjs').readerDiagnosticFields,

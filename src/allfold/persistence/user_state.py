@@ -58,16 +58,15 @@ def _safe_path(path: Path) -> None:
         raise UserStateError("User state must be a regular file", path=path)
 
 
-def validate_user_state(state: LibraryState) -> LibraryState:
+def validate_user_state(state: LibraryState, *, allow_legacy_names: bool = False) -> LibraryState:
     journals = validate_journal_configs(state.journals)
-    validate_exchange_journals(journals)
+    validate_exchange_journals(journals, allow_legacy_names=allow_legacy_names)
     validate_access_mapping(journals, state.access_services)
     validate_entity_mapping(journals, state.groups, state.custom_labels)
     return LibraryState(journals, tuple(state.groups), tuple(state.custom_labels), tuple(state.access_services))
 
 
 def _encode(state: LibraryState) -> str:
-    state = validate_user_state(state)
     return json.dumps(dict(journals=[j.model_dump(mode="json") for j in state.journals],
                            groups=state.groups, custom_labels=state.custom_labels,
                            access_services=[s.model_dump(mode="json") for s in state.access_services]),
@@ -82,7 +81,8 @@ def _decode(payload: str) -> LibraryState:
         raise ValueError("Invalid user state collections")
     return validate_user_state(LibraryState(
         tuple(JournalConfig.model_validate(j) for j in raw["journals"]), tuple(raw["groups"]),
-        tuple(raw["custom_labels"]), tuple(AccessService.model_validate(s) for s in raw["access_services"])))
+        tuple(raw["custom_labels"]), tuple(AccessService.model_validate(s) for s in raw["access_services"])),
+        allow_legacy_names=True)
 
 
 def _connect(path: Path, *, create: bool = False, read_only: bool = False):
@@ -156,6 +156,7 @@ def compare_write_user_state(config_path: Path, state: LibraryState,
     """Commit validated state only while this config's original revision still matches."""
     config_path = config_path.resolve()
     path = user_state_path(config_path)
+    state = validate_user_state(state, allow_legacy_names=expected_revision.exists)
     payload = _encode(state)
     try:
         create = not expected_revision.exists and not path.exists()
@@ -170,10 +171,14 @@ def compare_write_user_state(config_path: Path, state: LibraryState,
                         raise ContentChangedError("User state changed after it was opened")
                     connection.execute("INSERT INTO user_scopes (config_path, revision, payload) VALUES (?, 1, ?)",
                                        (str(config_path), payload))
-                elif _snapshot(config_path, row).revision != expected_revision:
-                    raise ContentChangedError("User state changed after it was opened")
-                elif payload != row[1]:
-                    connection.execute("UPDATE user_scopes SET revision = revision + 1, payload = ? WHERE config_path = ?", (payload, str(config_path)))
+                else:
+                    previous = _snapshot(config_path, row)
+                    if previous.revision != expected_revision:
+                        raise ContentChangedError("User state changed after it was opened")
+                    if payload != row[1]:
+                        preserved = {(j.name, j.issn, j.eissn) for j in previous.state.journals}
+                        validate_exchange_journals([j for j in state.journals if (j.name, j.issn, j.eissn) not in preserved])
+                        connection.execute("UPDATE user_scopes SET revision = revision + 1, payload = ? WHERE config_path = ?", (payload, str(config_path)))
                 result = _snapshot(config_path, _row(connection, config_path))
                 connection.commit()
                 return result

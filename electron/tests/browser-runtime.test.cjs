@@ -42,7 +42,7 @@ function fixture(t) {
     replaceFrame(){this.mainFrame={url:this.url,processId:100,frameToken:String(++frameSequence),routingId:frameSequence,
       isDestroyed:()=>!!this.destroyed,detached:false,
       executeJavaScript:async code=>this.runAuth?this.runAuth(code):{step:'none',waiting:false}};frames.set(this.mainFrame.frameToken,this.mainFrame);}
-    setWindowOpenHandler(fn){this.popup=fn;}
+    setWindowOpenHandler(fn){failAt('setWindowOpenHandler',this);this.popup=fn;}
     setUserAgent(ua){this.ua=ua;}
     getURL(){return this.url;}
     getZoomFactor(){return this.zoomFactor ?? 1;}
@@ -74,7 +74,19 @@ function fixture(t) {
     hide(){this.visible=false;}
     destroy(){this.destroyed=true;}
   }
-  class View {constructor(options){if(failCreation){failCreation=false;throw Error('fixture creation failed');}this.options=options;this.webContents=options.webContents || new Contents();}setBounds(bounds){this.bounds=bounds;}setVisible(value){this.visible=value;}}
+  let failedContents;
+  function failAt(stage,contents) {
+    if(failCreation===stage) {
+      failCreation=false;
+      if(contents){failedContents=contents;contents.deferClose=true;}
+      throw Error('fixture creation failed');
+    }
+  }
+  class View {
+    constructor(options){failAt('constructor');this.options=options;this.webContents=options.webContents || new Contents();}
+    setBounds(bounds){failAt('setBounds',this.webContents);this.bounds=bounds;}
+    setVisible(value){failAt('setVisible',this.webContents);this.visible=value;}
+  }
   const electron={app:{getName:()=> 'allfold-desktop',getPath:()=>profile},
     webFrameMain:{fromFrameToken:(_process,token)=>frames.get(token) || null},
     BrowserWindow:Window,WebContentsView:View,Menu:{buildFromTemplate:items=>({popup(){menus.push(items);}})},
@@ -92,7 +104,7 @@ function fixture(t) {
     }}:name==='../shared/logging.cjs'?{...require('../src/shared/logging.cjs'),
       log:(level,event,details)=>logs.push({level,event,...details})}:hostRequire(name)});
   vm.runInContext(fs.readFileSync(path.join(__dirname,'../src/browser/browser-runtime.cjs'),'utf8'),context);
-  return {...context.module.exports,partition,handlers,logs,menus,host:new Window(),failNextCreation(){failCreation=true;},nativeContents:()=>new Contents()};
+  return {...context.module.exports,partition,handlers,logs,menus,host:new Window(),failNextCreation(stage='constructor'){failCreation=stage;},failedContents:()=>failedContents,nativeContents:()=>new Contents()};
 }
 test('a first background page never selects, presents or focuses the Browser',async t=>{
   const {BrowserRuntime,host}=fixture(t),browser=new BrowserRuntime({hostWindow:host});
@@ -1775,6 +1787,35 @@ test('creation failure returns its reservation and Session shutdown waits actual
   assert.equal(browser.sessionEvents.closed,true);assert.equal(browser.closed,true);assert.equal(browser.tabs.size,0);
 });
 
+for(const user of [true,false])for(const stage of ['setVisible','setBounds','setWindowOpenHandler','tab-created']) {
+  test(`failed ${user?'user':'task'} page at ${stage} holds its claim through physical destruction`,async t=>{
+    const {BrowserRuntime,host,failNextCreation,failedContents}=fixture(t);
+    const browser=new BrowserRuntime({hostWindow:host});
+    await browser.ready;
+    let lateContents;
+    if(stage==='tab-created')browser.events.once('tab-created',(_event,tab)=>{
+      lateContents=tab.view.webContents;lateContents.deferClose=true;throw Error('fixture creation failed');
+    });
+    else failNextCreation(stage);
+    const signal=new AbortController().signal;
+    const creation=user?Promise.resolve().then(()=>browser.createTab({user:true})):
+      browser.runTask(signal,{request_id:'failed-page'},()=>browser.newTaskPage({signal}));
+    const failed=assert.rejects(creation,/fixture creation failed/);
+    await new Promise(setImmediate);
+    const contents=lateContents || failedContents();
+    const closing=browser.close();
+    try {
+      assert.equal(contents.closeRequested,true);
+      assert.equal(browser.closed,undefined);
+      assert.equal(browser.pageBudget.usage('unused',user).total,1);
+      if(!user)assert.equal(browser.operations.size,1);
+    } finally {contents.destroy();await failed;await closing;}
+    assert.equal(browser.closed,true);
+    assert.equal(browser.tabs.size,0);
+    assert.equal(browser.pageBudget.usage('unused',user).total,0);
+  });
+}
+
 test('minimum global capacity evicts an idle completed target so the next queued Prepare tree can finish',{timeout:3000},async t=>{
   const {BrowserRuntime}=fixture(t),browser=new BrowserRuntime({pageLimits:{global_limit:4,service_limit:4}});t.after(()=>browser.close());await browser.ready;
   const signal=new AbortController().signal,saved={service_scope:serviceScope};let old;
@@ -1968,4 +2009,34 @@ test('a failed single-use OAuth redirect is never refreshed or reopened',async t
     await browser.navigate('https://publisher.example/entry',{tab,signal});
   }),/load_failed/);
   assert.deepEqual(starts,['https://publisher.example/entry']);
+});
+
+test('a popup reservation expires with its opener before native creation',async t=>{
+  const {BrowserRuntime}=fixture(t),browser=new BrowserRuntime();
+  t.after(()=>browser.close());await browser.ready;
+  const opener=browser.createTab({user:true,present:false}),contents=opener.view.webContents;
+  const allowed=contents.popup({url:'about:blank'});
+  assert.equal(allowed.action,'allow');
+  assert.equal(browser.pageBudget.usage('user',true).total,2);
+  await browser.closePage(opener);
+  assert.equal(browser.pageBudget.usage('user',true).total,0);
+  assert.throws(()=>allowed.createWindow({}),/canceled/);
+});
+
+test('New page command releases the failed foreground view when mounting throws',async t=>{
+  const {BrowserRuntime,host}=fixture(t),browser=new BrowserRuntime({hostWindow:host});
+  t.after(()=>browser.close());await browser.ready;
+  browser.setPresentation({sequence:1,visible:true,suspended:false,bounds:{x:0,y:0,width:800,height:600}});
+  let failed;
+  host.contentView.addChildView=view=>{
+    failed=view.webContents;failed.deferClose=true;throw Error('fixture mount failed');
+  };
+  await assert.rejects(browser.command({action:'new'}),/fixture mount failed/);
+  await new Promise(setImmediate);
+  try {
+    assert.equal(failed.closeRequested,true);
+    assert.equal(browser.pageBudget.usage('user',true).total,1);
+  } finally {failed.destroy();await browser.close();}
+  assert.equal(browser.tabs.size,0);
+  assert.equal(browser.pageBudget.usage('user',true).total,0);
 });

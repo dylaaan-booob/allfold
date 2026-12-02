@@ -1,0 +1,961 @@
+{
+  "date": "2026-10-14",
+  "format": "jsonl",
+  "entity": "sources",
+  "record_count": 268629,
+  "content_length": 364324898,
+  "files": [
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-02-09/part_0000.gz",
+      "meta": {
+        "content_length": 498021,
+        "record_count": 8223
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-02-10/part_0000.gz",
+      "meta": {
+        "content_length": 19094,
+        "record_count": 279
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-02-14/part_0000.gz",
+      "meta": {
+        "content_length": 565,
+        "record_count": 2
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-02-18/part_0000.gz",
+      "meta": {
+        "content_length": 490,
+        "record_count": 1
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-02-26/part_0000.gz",
+      "meta": {
+        "content_length": 124055,
+        "record_count": 1504
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-02-28/part_0000.gz",
+      "meta": {
+        "content_length": 669,
+        "record_count": 3
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-03-02/part_0000.gz",
+      "meta": {
+        "content_length": 4249,
+        "record_count": 29
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-03-08/part_0000.gz",
+      "meta": {
+        "content_length": 491,
+        "record_count": 1
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-03-11/part_0000.gz",
+      "meta": {
+        "content_length": 1443,
+        "record_count": 9
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-03-12/part_0000.gz",
+      "meta": {
+        "content_length": 727,
+        "record_count": 2
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-03-14/part_0000.gz",
+      "meta": {
+        "content_length": 529,
+        "record_count": 1
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-03-15/part_0000.gz",
+      "meta": {
+        "content_length": 796,
+        "record_count": 4
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-03-17/part_0000.gz",
+      "meta": {
+        "content_length": 879,
+        "record_count": 5
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-03-18/part_0000.gz",
+      "meta": {
+        "content_length": 815,
+        "record_count": 4
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-03-21/part_0000.gz",
+      "meta": {
+        "content_length": 4929,
+        "record_count": 57
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-03-22/part_0000.gz",
+      "meta": {
+        "content_length": 496,
+        "record_count": 1
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-03-28/part_0000.gz",
+      "meta": {
+        "content_length": 729,
+        "record_count": 3
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-03-29/part_0000.gz",
+      "meta": {
+        "content_length": 543,
+        "record_count": 1
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-04-03/part_0000.gz",
+      "meta": {
+        "content_length": 647,
+        "record_count": 3
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-04-04/part_0000.gz",
+      "meta": {
+        "content_length": 3580,
+        "record_count": 24
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-04-05/part_0000.gz",
+      "meta": {
+        "content_length": 2423,
+        "record_count": 22
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-04-11/part_0000.gz",
+      "meta": {
+        "content_length": 814,
+        "record_count": 5
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-04-18/part_0000.gz",
+      "meta": {
+        "content_length": 591,
+        "record_count": 2
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-04-21/part_0000.gz",
+      "meta": {
+        "content_length": 547,
+        "record_count": 1
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-04-22/part_0000.gz",
+      "meta": {
+        "content_length": 692,
+        "record_count": 2
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-04-23/part_0000.gz",
+      "meta": {
+        "content_length": 531,
+        "record_count": 1
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-05-01/part_0000.gz",
+      "meta": {
+        "content_length": 503,
+        "record_count": 1
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-05-02/part_0000.gz",
+      "meta": {
+        "content_length": 645,
+        "record_count": 3
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-05-05/part_0000.gz",
+      "meta": {
+        "content_length": 488,
+        "record_count": 1
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-05-07/part_0000.gz",
+      "meta": {
+        "content_length": 530,
+        "record_count": 1
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-05-09/part_0000.gz",
+      "meta": {
+        "content_length": 495,
+        "record_count": 1
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-05-12/part_0000.gz",
+      "meta": {
+        "content_length": 540,
+        "record_count": 1
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-05-13/part_0000.gz",
+      "meta": {
+        "content_length": 518,
+        "record_count": 1
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-05-15/part_0000.gz",
+      "meta": {
+        "content_length": 551,
+        "record_count": 1
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-05-17/part_0000.gz",
+      "meta": {
+        "content_length": 497,
+        "record_count": 1
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-05-31/part_0000.gz",
+      "meta": {
+        "content_length": 648,
+        "record_count": 3
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-06-03/part_0000.gz",
+      "meta": {
+        "content_length": 640,
+        "record_count": 2
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-06-04/part_0000.gz",
+      "meta": {
+        "content_length": 647,
+        "record_count": 2
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-06-06/part_0000.gz",
+      "meta": {
+        "content_length": 730,
+        "record_count": 2
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-06-07/part_0000.gz",
+      "meta": {
+        "content_length": 491,
+        "record_count": 1
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-06-11/part_0000.gz",
+      "meta": {
+        "content_length": 584,
+        "record_count": 1
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-06-12/part_0000.gz",
+      "meta": {
+        "content_length": 857,
+        "record_count": 4
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-06-14/part_0000.gz",
+      "meta": {
+        "content_length": 611,
+        "record_count": 2
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-06-15/part_0000.gz",
+      "meta": {
+        "content_length": 836,
+        "record_count": 1
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-06-20/part_0000.gz",
+      "meta": {
+        "content_length": 1264,
+        "record_count": 9
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-06-21/part_0000.gz",
+      "meta": {
+        "content_length": 531,
+        "record_count": 1
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-06-22/part_0000.gz",
+      "meta": {
+        "content_length": 715,
+        "record_count": 2
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-06-23/part_0000.gz",
+      "meta": {
+        "content_length": 525,
+        "record_count": 1
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-06-24/part_0000.gz",
+      "meta": {
+        "content_length": 804,
+        "record_count": 1
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-06-25/part_0000.gz",
+      "meta": {
+        "content_length": 534,
+        "record_count": 1
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-06-26/part_0000.gz",
+      "meta": {
+        "content_length": 690,
+        "record_count": 2
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-06-30/part_0000.gz",
+      "meta": {
+        "content_length": 1027,
+        "record_count": 7
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-07-02/part_0000.gz",
+      "meta": {
+        "content_length": 1329,
+        "record_count": 10
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-07-03/part_0000.gz",
+      "meta": {
+        "content_length": 495,
+        "record_count": 1
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-07-05/part_0000.gz",
+      "meta": {
+        "content_length": 502,
+        "record_count": 1
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-07-06/part_0000.gz",
+      "meta": {
+        "content_length": 488,
+        "record_count": 1
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-07-07/part_0000.gz",
+      "meta": {
+        "content_length": 11117,
+        "record_count": 170
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-07-08/part_0000.gz",
+      "meta": {
+        "content_length": 1073,
+        "record_count": 10
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-07-09/part_0000.gz",
+      "meta": {
+        "content_length": 574,
+        "record_count": 1
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-07-10/part_0000.gz",
+      "meta": {
+        "content_length": 530,
+        "record_count": 1
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-07-11/part_0000.gz",
+      "meta": {
+        "content_length": 514,
+        "record_count": 1
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-07-12/part_0000.gz",
+      "meta": {
+        "content_length": 8414,
+        "record_count": 57
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-07-14/part_0000.gz",
+      "meta": {
+        "content_length": 787,
+        "record_count": 4
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-07-17/part_0000.gz",
+      "meta": {
+        "content_length": 554,
+        "record_count": 1
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-07-18/part_0000.gz",
+      "meta": {
+        "content_length": 634,
+        "record_count": 2
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-07-20/part_0000.gz",
+      "meta": {
+        "content_length": 612,
+        "record_count": 1
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-07-21/part_0000.gz",
+      "meta": {
+        "content_length": 692,
+        "record_count": 4
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-07-23/part_0000.gz",
+      "meta": {
+        "content_length": 1565,
+        "record_count": 10
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-07-24/part_0000.gz",
+      "meta": {
+        "content_length": 983,
+        "record_count": 3
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-07-26/part_0000.gz",
+      "meta": {
+        "content_length": 1891,
+        "record_count": 18
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-07-27/part_0000.gz",
+      "meta": {
+        "content_length": 10582,
+        "record_count": 116
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-07-29/part_0000.gz",
+      "meta": {
+        "content_length": 914,
+        "record_count": 3
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-07-31/part_0000.gz",
+      "meta": {
+        "content_length": 675,
+        "record_count": 3
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-08-03/part_0000.gz",
+      "meta": {
+        "content_length": 829,
+        "record_count": 5
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-08-04/part_0000.gz",
+      "meta": {
+        "content_length": 1067,
+        "record_count": 4
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-08-05/part_0000.gz",
+      "meta": {
+        "content_length": 505,
+        "record_count": 1
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-08-06/part_0000.gz",
+      "meta": {
+        "content_length": 824,
+        "record_count": 3
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-08-08/part_0000.gz",
+      "meta": {
+        "content_length": 81421,
+        "record_count": 1095
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-08-09/part_0000.gz",
+      "meta": {
+        "content_length": 523,
+        "record_count": 1
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-08-10/part_0000.gz",
+      "meta": {
+        "content_length": 644,
+        "record_count": 2
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-08-11/part_0000.gz",
+      "meta": {
+        "content_length": 4314,
+        "record_count": 47
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-08-12/part_0000.gz",
+      "meta": {
+        "content_length": 572,
+        "record_count": 1
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-08-13/part_0000.gz",
+      "meta": {
+        "content_length": 18432,
+        "record_count": 215
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-08-14/part_0000.gz",
+      "meta": {
+        "content_length": 863,
+        "record_count": 4
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-08-15/part_0000.gz",
+      "meta": {
+        "content_length": 5520,
+        "record_count": 50
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-08-17/part_0000.gz",
+      "meta": {
+        "content_length": 1415,
+        "record_count": 9
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-08-18/part_0000.gz",
+      "meta": {
+        "content_length": 2227,
+        "record_count": 15
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-08-19/part_0000.gz",
+      "meta": {
+        "content_length": 4593,
+        "record_count": 60
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-08-20/part_0000.gz",
+      "meta": {
+        "content_length": 2765,
+        "record_count": 26
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-08-21/part_0000.gz",
+      "meta": {
+        "content_length": 2222,
+        "record_count": 9
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-08-22/part_0000.gz",
+      "meta": {
+        "content_length": 725,
+        "record_count": 3
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-08-25/part_0000.gz",
+      "meta": {
+        "content_length": 505,
+        "record_count": 1
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-08-27/part_0000.gz",
+      "meta": {
+        "content_length": 562,
+        "record_count": 1
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-08-28/part_0000.gz",
+      "meta": {
+        "content_length": 1708,
+        "record_count": 14
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-08-29/part_0000.gz",
+      "meta": {
+        "content_length": 4660,
+        "record_count": 58
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-08-30/part_0000.gz",
+      "meta": {
+        "content_length": 746,
+        "record_count": 2
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-08-31/part_0000.gz",
+      "meta": {
+        "content_length": 1865,
+        "record_count": 11
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-09-01/part_0000.gz",
+      "meta": {
+        "content_length": 1226,
+        "record_count": 6
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-09-02/part_0000.gz",
+      "meta": {
+        "content_length": 2737,
+        "record_count": 31
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-09-03/part_0000.gz",
+      "meta": {
+        "content_length": 2584,
+        "record_count": 28
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-09-04/part_0000.gz",
+      "meta": {
+        "content_length": 528,
+        "record_count": 1
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-09-05/part_0000.gz",
+      "meta": {
+        "content_length": 4178,
+        "record_count": 45
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-09-06/part_0000.gz",
+      "meta": {
+        "content_length": 1322,
+        "record_count": 5
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-09-07/part_0000.gz",
+      "meta": {
+        "content_length": 667,
+        "record_count": 2
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-09-08/part_0000.gz",
+      "meta": {
+        "content_length": 1501,
+        "record_count": 15
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-09-09/part_0000.gz",
+      "meta": {
+        "content_length": 1517,
+        "record_count": 13
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-09-10/part_0000.gz",
+      "meta": {
+        "content_length": 728,
+        "record_count": 2
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-09-11/part_0000.gz",
+      "meta": {
+        "content_length": 695,
+        "record_count": 2
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-09-12/part_0000.gz",
+      "meta": {
+        "content_length": 6312,
+        "record_count": 80
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-09-15/part_0000.gz",
+      "meta": {
+        "content_length": 1024,
+        "record_count": 3
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-09-17/part_0000.gz",
+      "meta": {
+        "content_length": 54077,
+        "record_count": 702
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-09-18/part_0000.gz",
+      "meta": {
+        "content_length": 615,
+        "record_count": 2
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-09-19/part_0000.gz",
+      "meta": {
+        "content_length": 19344,
+        "record_count": 231
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-09-20/part_0000.gz",
+      "meta": {
+        "content_length": 654,
+        "record_count": 2
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-09-21/part_0000.gz",
+      "meta": {
+        "content_length": 610,
+        "record_count": 3
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-09-22/part_0000.gz",
+      "meta": {
+        "content_length": 2622,
+        "record_count": 25
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-09-23/part_0000.gz",
+      "meta": {
+        "content_length": 687,
+        "record_count": 2
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-09-25/part_0000.gz",
+      "meta": {
+        "content_length": 12248,
+        "record_count": 153
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-09-26/part_0000.gz",
+      "meta": {
+        "content_length": 847,
+        "record_count": 4
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-09-27/part_0000.gz",
+      "meta": {
+        "content_length": 512,
+        "record_count": 1
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-09-28/part_0000.gz",
+      "meta": {
+        "content_length": 7752,
+        "record_count": 91
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-09-29/part_0000.gz",
+      "meta": {
+        "content_length": 1259,
+        "record_count": 9
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-09-30/part_0000.gz",
+      "meta": {
+        "content_length": 9399,
+        "record_count": 96
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-10-01/part_0000.gz",
+      "meta": {
+        "content_length": 1192,
+        "record_count": 8
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-10-02/part_0000.gz",
+      "meta": {
+        "content_length": 791,
+        "record_count": 3
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-10-04/part_0000.gz",
+      "meta": {
+        "content_length": 7772,
+        "record_count": 92
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-10-05/part_0000.gz",
+      "meta": {
+        "content_length": 124014531,
+        "record_count": 104189
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-10-06/part_0000.gz",
+      "meta": {
+        "content_length": 15281211,
+        "record_count": 11979
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-10-07/part_0000.gz",
+      "meta": {
+        "content_length": 7229660,
+        "record_count": 5316
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-10-08/part_0000.gz",
+      "meta": {
+        "content_length": 12969589,
+        "record_count": 8699
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-10-09/part_0000.gz",
+      "meta": {
+        "content_length": 13359047,
+        "record_count": 9594
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-10-10/part_0000.gz",
+      "meta": {
+        "content_length": 5286341,
+        "record_count": 3621
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-10-11/part_0000.gz",
+      "meta": {
+        "content_length": 2930330,
+        "record_count": 1984
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-10-12/part_0000.gz",
+      "meta": {
+        "content_length": 99710033,
+        "record_count": 62924
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-10-13/part_0000.gz",
+      "meta": {
+        "content_length": 82523437,
+        "record_count": 46357
+      }
+    },
+    {
+      "url": "s3://openalex/data/jsonl/sources/updated_date=2026-10-14/part_0000.gz",
+      "meta": {
+        "content_length": 4641,
+        "record_count": 12
+      }
+    }
+  ]
+}

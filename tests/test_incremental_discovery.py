@@ -166,7 +166,7 @@ def test_unified_history_retains_sanitized_source_and_native_hints(tmp_path):
     finish_run(store, 'run-history', result)
     item, = store.history()['records']
     assert item['details']['run_sources'][0] == {'provider':'wos','status':'partial','candidates':2,'created':0,'existing':2,'problems':1}
-    assert item['details']['wos_checks'] == {'batches':2,'completed_batches':1,'journal_hints':0,'date_hints':1,'unmatched_records':1}
+    assert item['details']['wos_checks'] == {'batches':2,'completed_batches':1,'date_hints':1,'unmatched_records':1}
     assert 'PRIVATE_' not in str(item)
 
 
