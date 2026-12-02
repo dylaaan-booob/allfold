@@ -23,9 +23,11 @@ def test_library_reads_preserve_followed_journals_and_only_explicit_search_uses_
     requests = []
 
     def transport(request):
-        requests.append(request.url.path)
-        return httpx.Response(200, json=dict(id='https://openalex.org/S888', type='journal', host_organization='https://openalex.org/P7', display_name='Remote Journal',
-                              issn_l=missing.key, issn=[missing.key], host_organization_name='Remote Publisher'))
+        requests.append((request.url.path, request.url.params['filter']))
+        source = dict(id='https://openalex.org/S888', type='journal', host_organization='https://openalex.org/P7',
+                      display_name='Remote Journal', issn_l=missing.key, issn=[missing.key],
+                      host_organization_name='Remote Publisher')
+        return httpx.Response(200, json={'meta': {'count': 1}, 'results': [source]})
 
     monkeypatch.setattr(openalex, 'OpenAlexClient',
                         partial(openalex.OpenAlexClient, transport=httpx.MockTransport(transport)))
@@ -51,9 +53,33 @@ def test_library_reads_preserve_followed_journals_and_only_explicit_search_uses_
         assert search(local.key)['origin'] == 'registry'
         assert requests == []
         assert search(missing.key)['publisher'] == 'Remote Publisher'
-        assert requests == [f'/sources/issn:{missing.key}']
+        assert requests == [('/sources', f'type:journal,issn:{missing.key}')]
         assert client.get('/api/ui/library').json()['journal_metadata'][missing.key] == dict(publisher=None, aliases=[], identity_source=None)
         assert len(requests) == 1
+
+
+@pytest.mark.parametrize(('reply', 'expected_status'), [
+    ({'meta': {'count': 0}, 'results': []}, 200),
+    ({'meta': {'count': 2}, 'results': []}, 409),
+    ({'results': []}, 409),
+    (None, 409),
+])
+def test_live_issn_search_distinguishes_empty_results_from_lookup_errors(tmp_path, monkeypatch, reply, expected_status):
+    config, _ = write_valid_config(tmp_path)
+    def transport(request):
+        assert request.url.path == '/sources'
+        assert request.url.params['filter'] == 'type:journal,issn:1234-5679'
+        return httpx.Response(200, json=reply) if reply is not None else httpx.Response(404)
+
+    monkeypatch.setattr(openalex, 'OpenAlexClient',
+                        partial(openalex.OpenAlexClient, transport=httpx.MockTransport(transport)))
+    with TestClient(create_app(config, electron_bridge=OfflineBridge()), base_url='http://localhost') as client:
+        response = client.get('/api/ui/library/journals/search', params={'q': '1234-5679'})
+        assert response.status_code == expected_status
+        if expected_status == 200:
+            assert response.json() == {'candidates': []}
+        else:
+            assert response.json()['message']
 
 
 def test_accepted_library_is_available_without_readable_papers(tmp_path):

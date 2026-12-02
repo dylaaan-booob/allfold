@@ -8,7 +8,7 @@ import pytest
 @pytest.fixture
 def empty_openalex():
     from allfold.providers.openalex import OpenAlexClient
-    with OpenAlexClient(transport=httpx.MockTransport(lambda request: httpx.Response(200, json={"results":[]}))) as provider:
+    with OpenAlexClient(transport=httpx.MockTransport(lambda request: httpx.Response(200, json={'meta': {'count': 0}, 'results': []}))) as provider:
         yield provider
 
 from allfold.application.research_scope import preview_research_scope, confirm_research_scope, export_research_scope
@@ -426,7 +426,10 @@ def test_openalex_fallback_verifies_both_identifiers_without_guessing_media(tmp_
     from allfold.providers.openalex import OpenAlexClient
     registry(tmp_path)
     def handle(request):
-        return httpx.Response(200, json={'id':'https://openalex.org/S1','type':'journal','display_name':'Remote Journal','issn':['1234-5679','2345-6787'],'issn_l':'1234-5679'})
+        assert request.url.params['filter'] == 'type:journal,issn:1234-5679'
+        source = {'id': 'https://openalex.org/S1', 'type': 'journal', 'display_name': 'Remote Journal',
+                  'issn': ['1234-5679', '2345-6787'], 'issn_l': '1234-5679'}
+        return httpx.Response(200, json={'meta': {'count': 1}, 'results': [source]})
     with OpenAlexClient(transport=httpx.MockTransport(handle)) as provider:
         plan=preview_research_scope(tmp_path/'new.yaml',tmp_path / REGISTRY_FIXTURE,'| Name | ISSN | eISSN |\n| --- | --- | --- |\n| Remote Journal | 1234-5679 | 2345-6787 |\n',filename='scope.md',client=provider)
     assert plan.rows[0].status == 'add'
@@ -451,7 +454,7 @@ def test_unknown_legacy_section_is_ignored_without_changing_input_or_scope(tmp_p
 
 def test_local_range_conflict_never_resolves_from_a_remote_vote(tmp_path):
     class Offline:
-        def get_source_by_issn(self, value):
+        def search_sources_by_issns(self, value):
             pytest.fail(f'unexpected remote vote on {value}')
     path = registry(tmp_path)
     contents = ('| Journal | ISSN | eISSN |\n| --- | --- | --- |\n'
@@ -519,22 +522,81 @@ def test_substring_requires_user_selection_and_preserves_the_selected_full_title
     assert load_user_state(config).state.journals == (JournalConfig(name='Biometrics', issn='0006-341X'),)
 
 
-def test_paged_live_name_result_requires_explicit_source_even_for_one_number(tmp_path):
+def test_live_name_choice_and_follow_require_distinguishable_saved_identifiers(tmp_path):
+    from allfold.application.journal_lookup import search_journals, verify_journal
+    from allfold.config import ConfigurationError
     from allfold.providers.openalex import OpenAlexClient
+
     path = registry(tmp_path)
+    name = 'Single visible result'
+    shared, precise = '1234-5679', '0378-5955'
+    visible = {'id': 'https://openalex.org/S987', 'display_name': name, 'type': 'journal',
+               'issn': [shared, precise], 'host_organization': 'https://openalex.org/I7',
+               'host_organization_name': 'University repository'}
+    hidden = {**visible, 'id': 'https://openalex.org/S988', 'display_name': 'Another title',
+              'alternate_titles': [name], 'issn': [shared]}
     calls = []
+
     def live(request):
-        calls.append(request.url.path)
-        return httpx.Response(200, json={'meta': {'count': 120}, 'results': [{
-            'id': 'https://openalex.org/S987', 'display_name': 'Single visible result', 'type': 'journal',
-            'issn': ['1234-5679'], 'host_organization': 'https://openalex.org/I7',
-            'host_organization_name': 'University repository'}]})
-    args = (tmp_path / 'library.yaml', path, '- Single visible result')
+        params = request.url.params
+        if 'search' in params:
+            calls.append(('name', params['search']))
+            return httpx.Response(200, json={'meta': {'count': 120}, 'results': [visible]})
+        assert request.url.path == '/sources'
+        assert params['filter'].startswith('type:journal,issn:')
+        numbers = params['filter'].removeprefix('type:journal,issn:').split('|')
+        calls.append(('issn', tuple(numbers)))
+        results = [source for source in (visible, hidden) if set(numbers).intersection(source['issn'])]
+        return httpx.Response(200, json={'meta': {'count': len(results)}, 'results': results})
+
+    args = (tmp_path / 'library.yaml', path, f'- {name}')
+    def select(number):
+        return {'0': {'candidate': {'source_id': 'S987', 'identifier': number}}}
+
     with OpenAlexClient(transport=httpx.MockTransport(live)) as provider:
         first = preview_research_scope(*args, filename='scope.md', client=provider)
         assert first.rows[0].status == 'unresolved' and first.rows[0].candidates[0]['publisher'] is None
-        plan = preview_research_scope(*args, filename='scope.md', client=provider,
-            choices={'0': {'candidate': {'source_id': 'S987', 'identifier': '1234-5679'}}})
-    assert plan.rows[0].status == 'add'
-    assert confirm_research_scope(plan).state.journals == (JournalConfig(name='Single visible result', issn='1234-5679'),)
-    assert calls == ['/sources', '/sources']
+        assert calls == [('name', name)]
+
+        ambiguous = preview_research_scope(*args, filename='scope.md', choices=select(shared), client=provider)
+        assert ambiguous.rows[0].status == 'unresolved'
+        plan = preview_research_scope(*args, filename='scope.md', choices=select(precise), client=provider)
+        assert plan.rows[0].status == 'add'
+        assert confirm_research_scope(plan).state.journals == (JournalConfig(name=name, issn=precise),)
+
+        calls.clear()
+        result, = search_journals(path, name, client=provider)
+        assert result['follow_options'] == [{'name': name, 'identifier': precise}]
+        assert calls == [('name', name), ('issn', (shared, precise))]
+        with pytest.raises(ConfigurationError, match='ambiguous'):
+            verify_journal(path, JournalConfig(name=name, issn=shared), client=provider)
+        assert verify_journal(path, JournalConfig(name=name, issn=precise), client=provider).key == precise
+        assert verify_journal(path, JournalConfig(name=name, issn=shared, eissn=precise), client=provider).eissn == precise
+
+
+def test_incomplete_live_issn_evidence_never_verifies_a_visible_source(tmp_path):
+    from allfold.application.journal_lookup import search_journals
+    from allfold.providers.openalex import OpenAlexClient
+
+    catalog = registry(tmp_path)
+    label, number = 'One visible Source', '1234-5679'
+    source = {'id': 'S1000', 'display_name': label, 'type': 'journal', 'issn': [number]}
+    def live(request):
+        if 'search' in request.url.params:
+            return httpx.Response(200, json={'meta': {'count': 120}, 'results': [source]})
+        assert request.url.params['filter'] == f'type:journal,issn:{number}'
+        assert request.url.params['per_page'] == '100' and 'page' not in request.url.params
+        results = [source] + [{**source, 'id': f'S{i}', 'display_name': f'Other {i}'} for i in range(1, 100)]
+        return httpx.Response(200, json={'meta': {'count': 101}, 'results': results})
+
+    args = (tmp_path / 'scope.yaml', catalog, f'- {label}')
+    with OpenAlexClient(transport=httpx.MockTransport(live)) as provider:
+        first = preview_research_scope(*args, filename='scope.md', client=provider)
+        assert first.rows[0].status == 'unresolved'
+        assert first.rows[0].candidates[0]['identifiers'] == [number]
+        assert search_journals(catalog, label, client=provider)[0]['follow_options'] == []
+        assert search_journals(catalog, number, client=provider)[0]['follow_options'] == []
+        selected = preview_research_scope(*args, filename='scope.md', client=provider,
+            choices={'0': {'candidate': {'source_id': 'S1000', 'identifier': number}}})
+        assert selected.rows[0].status == 'unresolved' and not selected.proposed.journals
+        assert 'Too many' in selected.rows[0].messages[0]

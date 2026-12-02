@@ -10,8 +10,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from allfold.application.carsi_catalog import validate_carsi_service
-from allfold.application.journal_lookup import identity_candidates, matches_identity, reliable_range
-from allfold.persistence.journal_registry import follow_name, local_candidates, title_matches
+from allfold.application.journal_lookup import identity_candidates, matches_identity, reliable_range, uniquely_identifies
+from allfold.persistence.journal_registry import follow_name, title_matches
 from allfold.persistence.safe_write import ContentChangedError
 from allfold.application.journal_resolver import JournalResolution, resolve_journal
 from allfold.config import (
@@ -143,14 +143,12 @@ def _identity(registry_path, row, *, client, choice):
     if not matches_identity(candidate, label, saved_ids) or not reliable_range(candidate, saved_ids, explicit=choice is not None):
         return candidates, None
     # A Source ID is ephemeral. Reject a selection that its saved title and IDs cannot distinguish.
-    peers = candidates if identifiers and candidate['origin'] == 'registry' else local_candidates(registry_path, issn or eissn)
-    if peers:
-        matches = [c['source_id'] for c in peers if matches_identity(c, label, saved_ids)]
-        if matches != [candidate['source_id']]:
-            return candidates, None
-    elif any(c['source_id'] != candidate['source_id'] and matches_identity(c, label, saved_ids)
-             for c in candidates):
+    if not uniquely_identifies(candidate, label, saved_ids, candidates):
         return candidates, None
+    if not identifiers:
+        peers = identity_candidates(registry_path, label, saved_ids, client=client)
+        if not uniquely_identifies(candidate, label, saved_ids, peers):
+            return candidates, None
     return candidates, JournalConfig(name=label, issn=issn, eissn=eissn)
 
 
