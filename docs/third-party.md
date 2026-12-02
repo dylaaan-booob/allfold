@@ -16,6 +16,12 @@ Dependencies and assets retain their individual terms.
   notices, full UAParser corresponding source and MPL license remain under
   [third-party](../electron/third-party/useragent-switcher/SOURCE.md); the host
   AGPL COPYING remains included.
+- Journal Registry metadata comes from the 2026-10-14 public OpenAlex Sources
+  snapshot. The upstream snapshot README identifies the data as CC0. The pinned
+  journal projection and its compact SQLite derivative retain the release
+  manifest and upstream license. [Snapshot README](https://openalex.s3.amazonaws.com/README.txt)
+  · [CC0 legal text](../resources/LICENSE-OpenAlex.txt)
+  · [Input and artifact digests](../resources/journal-registry-release.json).
 - Python/npm locks: `uv.lock`, `electron/package-lock.json`, `tools/package-lock.json`.
 - Pydoll 3.0.0: the Python adapter uses public APIs; retain its MIT notice from
   Electron NOTICE. No additional Chromium is supplied by that integration.

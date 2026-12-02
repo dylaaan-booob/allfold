@@ -343,7 +343,9 @@ def test_arxiv_next_group_rechecks_operation_ownership_before_network():
             if calls:
                 raise ContentChangedError('Configuration changed')
         client.request_guard=guard
-        results=client.lookup_many('arxiv',[f'2201.{index:05}' for index in range(201)])
+        ids = [f'2201.{index:05}' for index in range(201)]
+        results = client.lookup_many('arxiv', ids)
+    assert results.keys() == set(ids)
     assert len(calls)==1
     assert all(isinstance(value,ContentChangedError) for value in results.values())
 

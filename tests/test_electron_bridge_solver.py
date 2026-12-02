@@ -20,6 +20,20 @@ def solve_message(page, target):
     return {'type': 'solve_cloudflare', 'page_id': page, 'challenge_id': target, 'target_id': target}
 
 
+def test_main_handshake_reaches_registered_application_route(tmp_path):
+    from allfold.web.app import create_app
+    from safety_config_helpers import current_library
+
+    config, *_ = current_library(tmp_path)
+    authority = '127.0.0.1:18767'
+    app = create_app(config, electron_bridge=ElectronBridge('fixture', authority))
+    with TestClient(app, base_url=f'http://{authority}') as client:
+        with client.websocket_connect(f'ws://{authority}/api/electron/ws') as socket:
+            socket.send_json({'type': 'hello', 'token': 'fixture'})
+            assert socket.receive_json()['type'] == 'ready'
+            assert client.get('/api/electron/health').json()['connected']
+
+
 def test_parallel_requests_receive_results_and_cancel_only_their_owner():
     bridge = ElectronBridge('secret', 'testserver')
     progress = [[], []]

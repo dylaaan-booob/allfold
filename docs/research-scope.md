@@ -4,7 +4,9 @@ Each configuration keeps its own Library of followed Journals, order, Groups, La
 
 ## Identify and import Journals
 
-Choose **Import Research Scope**, select a UTF-8 Markdown file, review its Preview, then explicitly confirm the rows to add. Names are looked up in the local Registry first, with OpenAlex as a fallback. ISSN/eISSN values are checksum-validated and take precedence over names. Source records that share identifiers can contribute evidence to the same candidate. If identity remains ambiguous, choose a candidate; a row without a valid identifier stays in Preview rather than becoming a saved Journal.
+Choose **Import Research Scope**, select a UTF-8 Markdown file, review its Preview, then explicitly confirm the rows to add. Preview compares the supplied name and checksum-valid identifiers with the full set of matching Sources. A verified alias and its original identifier columns, including an eISSN alone, can be preserved in the saved Journal. When several unknown-role numbers belong to a Source, choose a single generic ISSN. Shared names and numbers can require an explicit choice. Sources without an identifier remain visible for disambiguation. Names that cannot be represented in a Scope cell require a verified, representable name.
+
+Directory errors and unresolved local candidates remain visible. A successful local miss permits the explicit online lookup. PubMed, OpenAlex and WoS use only the saved ISSN/eISSN. Selecting one number can omit works indexed under another. OpenAlex can group historical and current journals in a Source and return works from both periods.
 
 Existing Journals are skipped by default, including their Group, Labels and default Service. New registry entries and Journals retain their source order after existing entries. Preview identifies duplicates, identity conflicts, verified Services, Services requiring attention, GOKB outcomes and Unresolved rows. Resolve unsaved Settings before confirmation; stale revisions require a fresh Preview.
 
