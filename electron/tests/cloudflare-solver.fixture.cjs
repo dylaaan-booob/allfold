@@ -78,8 +78,14 @@ app.whenReady().then(async()=>{
       '<input id="box" type="checkbox" style="position:absolute;left:-10000px"><label for="box" style="display:block;width:180px;height:60px">Verify</label>',
       '<style>label::before{content:"";position:absolute;inset:0;background:#ddd}</style><label style="display:block;position:relative;width:180px;height:60px"><input type="checkbox" style="opacity:0">Verify</label>',
     ]) {
-      await controlFrame.executeJavaScript('document.body.innerHTML='+JSON.stringify(body));
-      const result=await runSolver(tabs[1],2);
+      // These detached Views need layout but do not receive animation frames.
+      const laidOut=await controlFrame.executeJavaScript(`(()=>{
+        document.body.innerHTML=${JSON.stringify(body)};
+        const label=document.querySelector('label'),box=label.getBoundingClientRect();
+        return label.control===document.querySelector('input') && box.width===180 && box.height===60;
+      })()`);
+      assert.equal(laidOut,true,'fixture label must have its expected layout and control');
+      const result=await runSolver(tabs[1]);
       assert.ok(result,'an offscreen input or label pseudo-element must not veto its actionable associated label');
       assert.deepEqual(JSON.parse(result),{outcome:'clicked',reason:'checkbox_clicked'});
       assert.equal(await controlFrame.executeJavaScript('document.querySelector("input").checked'),true);
