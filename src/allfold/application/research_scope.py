@@ -10,9 +10,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from allfold.application.carsi_catalog import validate_carsi_service
-from allfold.application.journal_lookup import search_journals, normalized_title
+from allfold.application.journal_lookup import identity_candidates, matches_identity, reliable_range
+from allfold.persistence.journal_registry import follow_name, local_candidates, title_matches
+from allfold.persistence.safe_write import ContentChangedError
 from allfold.application.journal_resolver import JournalResolution, resolve_journal
-from allfold.config import ConfigurationError, JournalConfig, AccessService, LibraryState, normalize_journal_issn
+from allfold.config import ConfigurationError, JournalConfig, AccessService, LibraryState, normalize_journal_issn, saveable_journal_name
 from allfold.persistence.user_state import ContentRevision
 from allfold.persistence.user_state import (
     read_user_state, compare_write_user_state, validate_user_state,
@@ -37,6 +39,8 @@ class ScopeRow:
 @dataclass(frozen=True)
 class ResearchScopePreview:
     config_path: Path
+    registry_path: Path
+    registry_version: tuple
     revision: ContentRevision
     proposed: LibraryState
     rows: tuple[ScopeRow, ...]
@@ -85,20 +89,66 @@ def _parse(contents):
     return sections
 
 
-def _identity(registry_path, row, *, client):
+def _registry_version(path):
+    # A supported directory update replaces the complete file between application sessions.
+    try:
+        status = path.stat()
+    except FileNotFoundError:
+        return ()
+    return (status.st_dev, status.st_ino, status.st_size, status.st_mtime_ns)
+
+
+def _identity(registry_path, row, *, client, choice):
     name = row.get('journal', '').strip()
-    identifiers = [normalize_journal_issn(row[key]) for key in ('issn', 'eissn') if row.get(key)]
-    query = identifiers[0] if identifiers else name
-    if not query:
+    issn, eissn = (normalize_journal_issn(row[k]) if row.get(k) else None for k in ('issn', 'eissn'))
+    identifiers = tuple(value for value in (issn, eissn) if value)
+    if not identifiers and not name:
         raise ValueError('Provide a Journal name or ISSN/eISSN')
-    candidates = search_journals(registry_path, query, client=client, limit=None)
-    if identifiers:
-        candidates = [candidate for candidate in candidates if set(identifiers).issubset(
-            candidate.get('identifiers') or {candidate['issn'], candidate['eissn']})]
-    exact = [candidate for candidate in candidates if not name or normalized_title(name) in {
-        normalized_title(candidate['name']), *(normalized_title(s['title']) for s in candidate['sources'])}]
-    selected = exact[0] if len(exact) == 1 and not exact[0].get('identity_conflict') else None
-    return candidates, selected
+    candidates = identity_candidates(registry_path, name, identifiers, client=client)
+    if choice is None:
+        exact = [c for c in candidates if (not name or title_matches(c, name))
+                 and set(identifiers).issubset(c['identifiers'])]
+        # A ranked page from the live name API cannot establish that a name is unique.
+        if len(exact) != 1 or (not identifiers and exact[0]['origin'] == 'openalex_live'):
+            return candidates, None
+        candidate, = exact
+        if not identifiers:
+            if len(candidate['identifiers']) != 1:
+                return candidates, None
+            issn, = candidate['identifiers']
+    else:
+        if (not isinstance(choice, dict) or set(choice) != {'source_id', 'identifier'}
+                or not isinstance(choice['identifier'], str)):
+            raise ValueError('Select the Source and an explicit ISSN')
+        selected_id = normalize_journal_issn(choice['identifier'])
+        chosen = [c for c in candidates if c['source_id'] == choice['source_id']]
+        if (len(chosen) != 1 or selected_id not in chosen[0]['identifiers']
+                or (identifiers and selected_id not in identifiers)):
+            return candidates, None
+        candidate, = chosen
+        if not identifiers:
+            issn = selected_id
+    label = name or candidate['name']
+    if choice is not None and not identifiers:
+        # A click on a substring suggestion confirms the displayed Source title.
+        label = follow_name(candidate, name)
+        if not label:
+            return candidates, None
+    if not saveable_journal_name(label):
+        return candidates, None
+    saved_ids = tuple(value for value in (issn, eissn) if value)
+    if not matches_identity(candidate, label, saved_ids) or not reliable_range(candidate, saved_ids, explicit=choice is not None):
+        return candidates, None
+    # A Source ID is ephemeral. Reject a selection that its saved title and IDs cannot distinguish.
+    peers = candidates if identifiers and candidate['origin'] == 'registry' else local_candidates(registry_path, issn or eissn)
+    if peers:
+        matches = [c['source_id'] for c in peers if matches_identity(c, label, saved_ids)]
+        if matches != [candidate['source_id']]:
+            return candidates, None
+    elif any(c['source_id'] != candidate['source_id'] and matches_identity(c, label, saved_ids)
+             for c in candidates):
+        return candidates, None
+    return candidates, JournalConfig(name=label, issn=issn, eissn=eissn)
 
 
 def _service(source, existing):
@@ -133,6 +183,7 @@ def preview_research_scope(config_path: Path, registry_path: Path, contents: str
     if not contents.strip() or len(contents.encode('utf-8')) > MAX_MARKDOWN_BYTES or '\x00' in contents:
         raise ConfigurationError('Markdown is empty, contains NUL, or exceeds 1 MiB')
     choices = choices or {}
+    version = _registry_version(registry_path)
     snapshot = read_user_state(config_path, allow_missing=True)
     parsed = _parse(contents)
     if not any(parsed.values()):
@@ -175,30 +226,16 @@ def preview_research_scope(config_path: Path, registry_path: Path, contents: str
             supplied_ids = {normalize_journal_issn(row[field]) for field in ('issn', 'eissn') if row.get(field)}
             overlaps = [old for old in journals if supplied_ids & set(old.identifiers)]
             if overlaps:
-                status = 'conflict' if len(overlaps) > 1 else 'skip'
-                journal = overlaps[0] if len(overlaps) == 1 else None
-                message = ('Identifiers overlap multiple saved Journals; correct the identity' if len(overlaps) > 1
+                status = 'skip' if len(overlaps) == 1 and supplied_ids <= set(overlaps[0].identifiers) else 'conflict'
+                journal = overlaps[0] if status == 'skip' else None
+                message = ('Supplied identifiers conflict with saved Journal scopes; correct the identity' if status == 'conflict'
                            else 'Existing identity; name, Group, Labels and Service preserved' if overlaps
                            else 'Skipped by user')
                 reports.append(ScopeRow(index, row, (), journal, status, 'preserved' if overlaps else 'unresolved', (message,)))
                 continue
-            candidates, selected = _identity(registry_path, row, client=client)
-            if choice.get('candidate') is not None:
-                identity = choice['candidate']
-                if not isinstance(identity, dict) or set(identity) != {'issn', 'eissn'}:
-                    raise ValueError('Selected identity must include the ISSN/eISSN pair')
-                matching = [item for item in candidates if (item['issn'], item['eissn']) ==
-                            (identity['issn'], identity['eissn'])]
-                if len(matching) != 1:
-                    raise ValueError('Selected identity is no longer a candidate')
-                selected = matching[0]
+            candidates, selected = _identity(registry_path, row, client=client, choice=choice.get('candidate'))
             if selected:
-                titles = {normalized_title(selected['name']), *(normalized_title(s['title']) for s in selected['sources'])}
-                name = row.get('journal', '')
-                preserve_supplied_identity = choice.get('candidate') is None and bool(row.get('issn') or row.get('eissn'))
-                journal = JournalConfig(name=name if normalized_title(name) in titles else selected['name'],
-                                        issn=(row.get('issn') or None) if preserve_supplied_identity else selected['issn'],
-                                        eissn=(row.get('eissn') or None) if preserve_supplied_identity else selected['eissn'])
+                journal = selected
                 overlaps = [old for old in journals if set(journal.identifiers) & set(old.identifiers)]
                 if overlaps:
                     status = 'conflict' if len(overlaps) > 1 else 'skip'
@@ -258,12 +295,16 @@ def preview_research_scope(config_path: Path, registry_path: Path, contents: str
     previous_ids = {service.id for service in snapshot.state.access_services}
     changes.extend(f'Add Service: {service.name} ({service.access_method}); {service.access_url or "(no URL)"}'
                    for service in services if service.id not in previous_ids)
-    return ResearchScopePreview(config_path.resolve(), snapshot.revision, proposed, tuple(reports), tuple(service_reports), tuple(changes))
+    if _registry_version(registry_path) != version:
+        raise ContentChangedError('Journal Registry changed during Preview; Preview again')
+    return ResearchScopePreview(config_path.resolve(), registry_path.absolute(), version, snapshot.revision, proposed, tuple(reports), tuple(service_reports), tuple(changes))
 
 
 def confirm_research_scope(preview: ResearchScopePreview, *, before_write=None):
     if before_write:
         before_write()
+    if _registry_version(preview.registry_path) != preview.registry_version:
+        raise ContentChangedError('Journal Registry changed after Preview; Preview again')
     return compare_write_user_state(preview.config_path, preview.proposed, preview.revision)
 
 

@@ -1,7 +1,9 @@
 """Isolated Registry data and Settings FormData from the UI JSON projection."""
 
 from contextlib import closing
+from pathlib import Path
 import sqlite3
+import unicodedata
 
 from allfold.config import LibraryState, WORKFLOW_CONCURRENCY_FIELDS
 from allfold.persistence.user_state import compare_write_user_state, read_user_state
@@ -19,16 +21,30 @@ def seed_library(config, *journals, groups=(), custom_labels=(), access_services
 def registry(root, rows=None):
     path = root / REGISTRY_FIXTURE
     path.parent.mkdir(exist_ok=True)
-    with closing(sqlite3.connect(path)) as connection:
-        connection.execute("CREATE TABLE IF NOT EXISTS journals (title TEXT, issn TEXT, eissn TEXT, publisher TEXT, source TEXT, status TEXT)")
-        with connection:
-            connection.execute("DELETE FROM journals")
-            connection.executemany("INSERT INTO journals VALUES (?, ?, ?, ?, ?, ?)", rows or [
-                ("Biometrics", "0006-341X", None, "Wiley", "SCIE", None),
-                ("Annals", "0090-5364", None, "IMS", "SCIE", None),
-                ("Annals of Applied Statistics", "1932-6157", None, "IMS", "SCIE", None),
-                ("Canonical Source", "1541-0420", None, "Wiley", "Scopus", "Active"),
-            ])
+    if rows is None:
+        rows = [
+            ('Biometrics', ('0006-341X',), 'Wiley', ()),
+            ('Annals', ('0090-5364',), 'IMS', ()),
+            ('Annals of Applied Statistics', ('1932-6157',), 'IMS', ()),
+            ('Canonical Source', ('1541-0420',), 'Wiley', ()),
+        ]
+    path.unlink(missing_ok=True)
+    schema = Path(__file__).resolve().parents[1] / 'src/allfold/persistence/open_registry_schema.sql'
+    with closing(sqlite3.connect(path)) as connection, connection:
+        connection.executescript(schema.read_text())
+        connection.executemany('INSERT INTO metadata VALUES (?,?)', [
+            ('format', 'allfold-openalex-journals-v1'), ('snapshot_date', '2026-10-14'), ('license', 'CC0-1.0')])
+        for key, (title, identifiers, publisher, aliases) in enumerate(rows, start=1):
+            if publisher is not None:
+                connection.execute('INSERT INTO publishers VALUES (?,?)', (key, publisher))
+            connection.execute('INSERT INTO journals VALUES (?,?,?,?)',
+                               (key, title, identifiers[0] if identifiers else None, key if publisher is not None else None))
+            connection.executemany('INSERT INTO identifiers VALUES (?,?)', [(v, key) for v in identifiers])
+            connection.executemany("INSERT INTO aliases VALUES (?,'alias',?)", [(key, v) for v in aliases])
+            for value in (title, *aliases):
+                if isinstance(value, str):
+                    norm = ' '.join(unicodedata.normalize('NFKC', value).casefold().split())
+                    connection.execute('INSERT OR IGNORE INTO name_keys VALUES (?,?)', (norm, key))
     return path
 
 

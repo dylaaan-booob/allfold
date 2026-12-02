@@ -24,7 +24,7 @@ def test_library_reads_preserve_followed_journals_and_only_explicit_search_uses_
 
     def transport(request):
         requests.append(request.url.path)
-        return httpx.Response(200, json=dict(type='journal', display_name='Remote Journal',
+        return httpx.Response(200, json=dict(id='https://openalex.org/S888', type='journal', host_organization='https://openalex.org/P7', display_name='Remote Journal',
                               issn_l=missing.key, issn=[missing.key], host_organization_name='Remote Publisher'))
 
     monkeypatch.setattr(openalex, 'OpenAlexClient',
@@ -39,7 +39,7 @@ def test_library_reads_preserve_followed_journals_and_only_explicit_search_uses_
             assert requests == []
             assert library['library'] == saved['library']
             assert library['library_revision_digest'] == saved['library_revision_digest']
-            assert library['journal_metadata'][missing.key] == dict(publisher=None, sources=[])
+            assert library['journal_metadata'][missing.key] == dict(publisher=None, aliases=[], identity_source=None)
             assert library['journal_metadata'][local.key]['publisher'] == 'Wiley'
             assert library['issues'] == []
 
@@ -52,7 +52,7 @@ def test_library_reads_preserve_followed_journals_and_only_explicit_search_uses_
         assert requests == []
         assert search(missing.key)['publisher'] == 'Remote Publisher'
         assert requests == [f'/sources/issn:{missing.key}']
-        assert client.get('/api/ui/library').json()['journal_metadata'][missing.key] == dict(publisher=None, sources=[])
+        assert client.get('/api/ui/library').json()['journal_metadata'][missing.key] == dict(publisher=None, aliases=[], identity_source=None)
         assert len(requests) == 1
 
 
@@ -84,9 +84,9 @@ def test_registry_record_error_is_local_to_its_journal(tmp_path, bad_title, bad_
                 JournalConfig(name='Last', eissn='1932-6157'))
     seed_library(config, *journals)
     registry(tmp_path, [
-        ('First', '0006-341X', None, 'Wiley', 'SCIE', None),
-        (bad_title, '1234-5679', None, bad_publisher, 'SCIE', None),
-        ('Last', '1932-6157', None, 'IMS', 'Scopus', 'Active'),
+        ('First', ('0006-341X',), 'Wiley', ()),
+        (bad_title, ('1234-5679',), bad_publisher, ()),
+        ('Last', ('1932-6157',), 'IMS', ()),
     ])
 
     with TestClient(create_app(config, electron_bridge=OfflineBridge()), base_url='http://localhost') as client:
@@ -123,13 +123,13 @@ def test_conflicting_registry_component_cannot_supply_a_publication_profile(tmp_
     journal = JournalConfig(name='Selected pair', issn='0006-341X', eissn='1541-0420')
     seed_library(config, journal)
     registry(tmp_path, [
-        ('Other pair', '0006-341X', '0090-5364', 'Other publisher', 'Scopus', None),
-        ('Selected pair', '0006-341X', '1541-0420', 'Selected publisher', 'SCIE', None),
+        ('Other title', ('0006-341X', '1541-0420'), 'Other publisher', ('Selected pair',)),
+        ('Selected pair', ('0006-341X', '1541-0420'), 'Selected publisher', ()),
     ])
     with TestClient(create_app(config, electron_bridge=OfflineBridge()), base_url='http://localhost') as client:
         snapshot = client.get('/api/ui/library').json()
         assert snapshot['library']['journals'][0]['name'] == journal.name
-        assert snapshot['journal_metadata'][journal.key] == dict(publisher=None, sources=[])
+        assert snapshot['journal_metadata'][journal.key] == dict(publisher=None, aliases=[], identity_source=None)
         assert snapshot['issues'] == []
 
 
@@ -179,7 +179,7 @@ def test_library_and_paper_updates_and_refollow_keep_saved_paper_facts(tmp_path)
     from test_settings_autosave import patch_body
 
     config, workspace = write_valid_config(tmp_path)
-    registry(tmp_path, [('Biometrics', '0006-341X', '1541-0420', 'Wiley', 'SCIE', None)])
+    registry(tmp_path, [('Biometrics', ('0006-341X', '1541-0420'), 'Wiley', ())])
     journal = JournalConfig(name='Biometrics', issn='0006-341X', eissn='1541-0420')
     seed_library(config, journal)
     body = workspace / 'Documents/kept.pdf'
