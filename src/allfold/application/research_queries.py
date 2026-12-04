@@ -141,7 +141,9 @@ class KeywordSearch(BaseModel):
             if not self.from_date or not self.to_date or self.expression is not None:
                 raise ValueError('bioRxiv and medRxiv require both date endpoints and accept no expression')
         elif not self.expression:
-            if self.provider in {'pubmed', 'wos'} or not (terms or self.from_date or self.to_date or self.category):
+            openalex_scope = self.provider == 'openalex' and (self.effective_scope == 'preprint' or self.issns is not None)
+            if (self.provider in {'pubmed', 'wos'}
+                    or not (terms or self.from_date or self.to_date or self.category or openalex_scope)):
                 raise ValueError('Supply a native expression or supported term, date or Category filter')
         return self
 
@@ -329,7 +331,8 @@ def provider_query_guide(saved) -> dict:
                                 'records than the caller requested. Split queries have no guaranteed global order.'),
         'exact_acquisition': 'Supply identifiers from one supported namespace. Followed ISSNs and keyword limit are inapplicable.',
         'relation_acquisition': ('Supply one native identifier as the seed. Citation and Related queries return a search_id. '
-                                 'Read relation_facts for temporary unresolved identities and raw reference lines. '
+                                 'Read relation_facts for up to 100 unresolved identities and raw reference lines '
+                                 'per recent Search in this application session. '
                                  'OpenCitations Index responses contain relationship identifiers only.'),
         'wos_services': [{'id': service.id, 'name': service.name, 'access_method': service.access_method}
                          for service in saved.services if service.name == 'Web of Science'] if saved else [],

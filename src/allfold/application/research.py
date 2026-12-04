@@ -27,7 +27,7 @@ from allfold.persistence.paper_models import ResearchContext, SearchCandidate
 from allfold.persistence.paper_repository import PaperStorageError, StaleWriteError
 from allfold.persistence.safe_write import ContentChangedError
 from allfold.progress import ActivityKind
-from allfold.providers.provider_http import Cancelled, DiscoveryError, ProviderBudgetExceeded, ProviderFailure, ProviderHTTPError
+from allfold.providers.provider_http import Cancelled, ProviderBudgetExceeded, ProviderFailure, ProviderHTTPError
 from allfold.providers.wos import direct_search_ids
 
 
@@ -224,7 +224,7 @@ class ResearchService:
             if scope == 'search':
                 return {'search': history}
             if scope == 'relation_facts':
-                retained = self._relation_facts.get((repository.repository_id, search))
+                retained = self._relation_facts.get((repository.database_identity, repository.repository_id, search))
                 items, truncated = retained if retained is not None else ((), False)
                 return {'search': history, 'available': retained is not None, 'truncated': truncated,
                         **_page(items[query.offset:query.offset + query.limit + 1], query)}
@@ -361,6 +361,12 @@ class ResearchService:
             inputs.verify(**plan.scope)
 
         result = {'repository_id': target.repository_id, 'query': plan.facts}
+        if isinstance(query, ConceptSearch):
+            result['items'] = []
+        else:
+            result['matched_count'] = None
+            if query.result == 'group_by':
+                result['groups'] = []
         try:
             guard()
             if empty_scope:
@@ -382,7 +388,7 @@ class ResearchService:
         except ProviderFailure as error:
             reason = 'access_unavailable' if error.kind == 'access' else 'upstream_failure'
             return result | {'reason': reason, 'detail': str(error)}
-        except (DiscoveryError, ValueError):
+        except ValueError:
             return result | {'reason': 'upstream_failure', 'detail': 'Provider returned an unreadable or incomplete response'}
         finally:
             registration.release()
@@ -434,9 +440,9 @@ class ResearchService:
 
     def _save_relations(self, job, count, unresolved, truncated):
         target = job.target
-        key = (target.repository_id, job.search_id)
         with self.host.research_repository(job.inputs, expected_repository_id=target.repository_id) as repository:
             self._guard(job)
+            key = (repository.database_identity, repository.repository_id, job.search_id)
             if count:
                 repository.save_search_batch(target.workspace_id, job.search_id, (), retrieved_count=0, relation_count=count)
             previous, previous_truncated = self._relation_facts.get(key, ((), False))
