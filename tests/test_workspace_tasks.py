@@ -336,7 +336,9 @@ def test_repository_path_change_drains_old_connections_before_save_and_rebinds_a
                 assert load_config(config).output_dir == workspace
                 assert app.state.settings_write_lock.acquire(timeout=1)
                 app.state.settings_write_lock.release()
-                assert client.post('/api/ui/run', json={'csrf_token': app.state.csrf_token}).status_code == 409
+                denied = client.post('/api/research/workspaces', json={
+                    'csrf_token': app.state.csrf_token, 'repository_id': str(paper.repository_id), 'name': 'Blocked'})
+                assert denied.status_code == 409, denied.text
                 if late_revision:
                     config.write_text(config.read_text() + '\n# external edit in the drain window\n')
                 release.set()
