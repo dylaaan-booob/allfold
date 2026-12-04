@@ -610,7 +610,7 @@ def submit_body_download(host, paper, *, candidates=None, service_id=None, calle
     inputs = inputs if inputs is not None else host.capture_inputs()
     registry = host.current(inputs=inputs)
     if registry.repository_id != paper.repository_id:
-        raise StaleWriteError('Download belongs to another Workspace')
+        raise StaleWriteError('Download belongs to another Repository')
     # Local content and accepted work win before target validation, access or gate.
     with registry.paper_gate():
         with registry._repository() as repository:

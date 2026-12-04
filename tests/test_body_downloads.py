@@ -2,8 +2,7 @@
 from uuid import uuid4
 from dataclasses import replace
 import pytest
-from library_application_helpers import download_qualification
-from library_helpers import admit_test_paper, seed_body, seed_paper, seed_uncollected_paper
+from library_helpers import admit_test_paper, seed_body, seed_paper, seed_uncollected_paper, submit_test_collection
 from allfold.models import ExternalIds
 from allfold.persistence.paper_repository import InvalidPaperState, PaperRepository, PaperMetadata, StaleWriteError
 from allfold.persistence.body_files import ManagedBodyFiles
@@ -327,6 +326,7 @@ def test_public_download_tries_prepared_ebsco_before_other_sources(
         service = BodyDownloadService(host, http_options={'resolver': lambda *_: ('8.8.8.8',),
             'transport': httpx.MockTransport(lambda _: httpx.Response(404))})
         from allfold.application.paper_projection import PaperProjection
+        from library_application_helpers import download_qualification
         qualification = download_qualification(PaperProjection(host).single(paper.id, paper.repository_id)['paper']['download'])
         task = service.start(paper.id, paper.repository_id, qualification=qualification)
         result = task.future.result(3)
