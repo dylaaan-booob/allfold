@@ -22,12 +22,15 @@ def test_openalex_later_distinct_locations_remain_eligible(cached):
     urls=['https://repository.example.org/'+str(n)+'.pdf' for n in range(20)]
     raw={'doi':paper.doi,'best_oa_location':{'pdf_url':urls[0]},'locations':[
         {'pdf_url':url} for url in [urls[0],*urls]]}
+    raw['best_oa_location']['version'] = 'publishedVersion'
+    raw['locations'][-1]['version'] = 'acceptedVersion'
     class IO:
         def openalex(self,doi):return raw
     seen=[]
     result=PdfDiscovery(paper,io=IO(),facts=(openalex_discovery_facts(raw,datetime.now(timezone.utc)),) if cached else ()).run(
         lambda c:seen.append(c.url) or (CandidateResult.pdf(transfer_complete=True) if c.url==urls[-1] else CandidateResult.failed()))
     assert result.status=='transferred' and result.pdf_source=='P5' and result.fallback_used
+    assert result.candidate.source_version == 'acceptedVersion'
     assert seen==urls
 
 

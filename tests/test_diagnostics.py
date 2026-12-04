@@ -50,6 +50,24 @@ def test_history_survives_restart_and_never_promotes_an_unfinished_prepare(tmp_p
     assert json.loads(exported['summary.json'])['records'][0]['outcome'] == 'interrupted'
 
 
+def test_retired_run_in_mixed_history_stays_on_disk_only(tmp_path):
+    config, root = tmp_path / 'config.yaml', tmp_path / 'logs'
+    previous = DiagnosticStore(config, root=root, runtime_id='previous')
+    assert previous.begin('login', 'unfinished_login')
+    path = root / 'scopes' / previous.scope_id / 'python' / 'history.json'
+    saved = json.loads(path.read_text())
+    retired = dict(kind='run', task_id='old_run', private='opaque fixture history')
+    saved['records'].append(retired)
+    path.write_text(json.dumps(saved))
+
+    current = DiagnosticStore(config, root=root, runtime_id='current')
+    assert current.history()['records'][0]['outcome'] == 'interrupted'
+    assert current.begin('covers', 'new_cover')
+    assert retired in json.loads(path.read_text())['records']
+    assert {record['task_id'] for record in current.history()['records']} == {'unfinished_login', 'new_cover'}
+    assert 'opaque fixture history' not in ''.join(bundle(current).values())
+
+
 def test_saved_preprint_history_remains_readable_and_exportable_after_restart(tmp_path):
     config, root = tmp_path / 'config.yaml', tmp_path / 'logs'
     previous = DiagnosticStore(config, root=root, runtime_id='previous')

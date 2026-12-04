@@ -68,7 +68,7 @@ def test_crossref_response_facts_emit_through_necessary_branch_without_relation_
             rows = [{'DOI': '10.5555/formal', 'type': 'journal-article',
                 'alternative-id': ['S1234567890123456'],
                 'resource': {'primary': {'URL': 'https://publisher.example/pii/S1234567890123456'}},
-                'link': [{'URL': 'https://publisher.example/Target.PDF', 'content-type': 'application/pdf'},
+                'link': [{'URL': 'https://publisher.example/Target.PDF', 'content-type': 'application/pdf', 'content-version': 'vor'},
                     {'URL': 'https://publisher.example/Target.xml', 'content-type': 'application/vnd.jats+xml'},
                     {'URL': 'https://publisher.example/Target.json', 'content-type': 'application/json'}],
                 'relation': {'has-preprint': [{'id-type': 'doi', 'id': '10.5555/preprint'}]}}]
@@ -89,6 +89,7 @@ def test_crossref_response_facts_emit_through_necessary_branch_without_relation_
             ('json', 'https://publisher.example/Target.json')]
         assert [(item.kind, item.value) for item in facts.identifiers] == [('alternative-id', 'S1234567890123456')]
         assert [item.url for item in facts.candidates] == ['https://publisher.example/Target.PDF']
+        assert facts.candidates[0].source_version == 'vor'
         assert 'Related.PDF' not in facts.model_dump_json()
         assert len(requests) == 3
 

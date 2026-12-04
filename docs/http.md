@@ -259,8 +259,8 @@ Library collection and Journal Registry changes publish `library`. Cover search
 publishes `library-cover-search`. An updated cover publishes the affected key in
 `library-cover-image`. Changing the accepted cover assets directory invalidates
 `library-cover-image` without a key so the renderer refreshes all covers through
-the Library snapshot. A change to accepted source identities or names invalidates
-`workspace-structure`. Paper changes publish Workspace resources independently.
+the Library snapshot. Access changes that can affect a Paper publish
+`paper-availability`. Research Workspace changes publish `research-workspace`.
 
 ## Workspace Paper reads
 
@@ -283,11 +283,12 @@ revisions order durable changes. The host observation orders task changes that
 share a durable revision. Successful command receipts remain meaningful even
 if a subsequent projection cannot be read.
 
-Workspace mutations require the UI token and business context.
+Workspace mutations require the UI token and the `X-Allfold-State-Context`
+obtained from the current Repository snapshot, including first creation.
 `POST /api/research/workspaces` creates a Workspace and can initialize an absent
 Repository. `POST /api/research/workspaces/{workspace_id}/{action}` targets an
-existing Workspace for Rename, Delete or Restore. Restore recovers the original
-memberships. The renderer owns the current selection.
+existing Workspace for Rename, Delete or Restore. Restore retains its
+memberships subject to its saved exclusions. The renderer owns the current selection.
 
 ## Local task cancellation and configuration writes
 
@@ -310,10 +311,9 @@ preserve the existing saved values and draft/conflict behavior.
 Authenticated native `invalidate_access` takes a scope and affected Service UUIDs
 after their uses drain. `release_workflow_pages` takes the exact workflow/task
 identity. `POST /api/browser/session/reset` requires CSRF and explicit confirmation
-for the fixed business Session. For a current Run that selected WoS, it cancels
-the captured task and waits for its native stage and parent to settle. It
+for the fixed business Session. It cancels and drains work bound to the Session,
 reserves Browser admission through cleanup and returns after the site-data APIs
-finish. Active API-only Runs can continue. [Browser pages](browser-pages.md)
+finish. [Browser pages](browser-pages.md)
 
 ## Shared Paper operations
 

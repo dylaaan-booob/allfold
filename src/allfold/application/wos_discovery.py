@@ -11,7 +11,6 @@ from pathlib import Path
 from allfold.application.browser_runtime import BrowserGateway, ElectronDisconnected
 from allfold.application.carsi_entry import service_entry
 from allfold.browser_diagnostics import format_browser_diagnostic, normalize_browser_diagnostic
-from allfold.canonicalize import canonicalize_records
 from allfold.identifiers import strong_identifiers
 from allfold.models import ProviderWorkEvidence
 from allfold.persistence.paper_repository import InvalidPaperState
@@ -55,7 +54,7 @@ class WoSBrowserQuery:
         service = next((candidate for candidate in saved.services if candidate.id == service_id), None)
         if service is None or service.name != 'Web of Science':
             raise ValueError('Choose a saved Web of Science Service')
-        access_scope = dict(service_ids=(service.id,), browser=True,
+        access_scope = dict(service_ids=(service.id,), browser=True, workspace=False,
                             authentication=service.access_method == 'carsi')
         owner = registration = task = None
         settled = threading.Event()
@@ -167,13 +166,13 @@ class WoSBrowserQuery:
                     for reason in warning['reasons']:
                         if reason not in {'EA_fallback', 'year_only'}:
                             issues.append(f'record_{position}_date:{reason}')
-                canonical = canonicalize_records([evidence])
-                for paper in canonical.papers:
-                    task['records'].add(paper)
+                task['records'].add(evidence)
             except (ValueError, TypeError):
                 issues.append(f'record_{position}_unusable')
                 continue
             task['evidence'].append(evidence)
+            if evidence.title is None:
+                task['issues'].append(f'record_{position}_missing_title')
         return issues
 
     def _electron_call(self, task, action, data):
@@ -323,8 +322,8 @@ class WoSBrowserQuery:
     @staticmethod
     def _eligible_records(task, records):
         union = task['records']
-        conflicted = {identity for key in union.conflicts
-                      for identity in strong_identifiers(union.papers[key].external_ids)}
+        conflicted = {identity for record in records if union.identity_key(record) in union.conflicts
+                      for identity in strong_identifiers(record.external_ids)}
         return tuple(record for record in records
                      if not conflicted.intersection(strong_identifiers(record.external_ids)))
 

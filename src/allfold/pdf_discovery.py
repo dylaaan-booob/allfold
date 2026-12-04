@@ -14,7 +14,7 @@ import time
 from threading import Event
 from urllib.parse import parse_qs, urldefrag, urlsplit
 
-from allfold.pdf_facts import PdfDiscoveryFacts, crossref_pdf_refresh_required, discovery_target_matches
+from allfold.pdf_facts import PdfDiscoveryFacts, crossref_pdf_refresh_required, discovery_target_matches, reported_pdf_version
 from allfold.pdf_catalog import API_CATALOG, RULE_CATALOG
 from allfold.pdf_rules import (ARTICLE_TYPES, ATYPON_HOSTS, PdfCandidate, PdfRuleInputs, PdfTarget, KnownPdfUrl,
     body_resource_key, content_platform, iter_p1_candidates, iter_p2_candidates, linkinghub_article_origin, needs_p2_query)
@@ -118,7 +118,7 @@ def _eligible(candidate):
         or not candidate.accepts_url(candidate.url))
 
 
-def openalex_pdf_urls(raw, doi):
+def openalex_pdf_locations(raw, doi):
     """Exact-DOI, best-first, deduplicated candidates on current data.
 
     Do not pass current signed URLs through the durable-fact projection: that
@@ -131,7 +131,7 @@ def openalex_pdf_urls(raw, doi):
     except (ValueError, AttributeError):
         return ()
     rows = [raw.get('best_oa_location'), *(raw.get('locations') if isinstance(raw.get('locations'), list) else [])]
-    found = []
+    found = {}
     for row in rows:
         value = row.get('pdf_url') if isinstance(row, dict) else None
         if not isinstance(value, str):
@@ -142,11 +142,10 @@ def openalex_pdf_urls(raw, doi):
             if not url or host == 'openalex.org' or host.endswith('.openalex.org'):
                 continue
             url = urldefrag(url)[0]
-            if url not in found:
-                found.append(url)
+            found.setdefault(url, reported_pdf_version(row.get('version')))
         except ValueError:
             continue
-    return tuple(found)
+    return tuple(found.items())
 
 
 class PdfDiscovery:
@@ -256,7 +255,8 @@ class PdfDiscovery:
                 # Saved article clues retain P3/P4; form actions are never GETs.
                 if item.stage == 'P2' and item.url and not item.action:
                     try:
-                        candidate = KnownPdfUrl(item.url, item.rule_id, item.field or 'pdf', item.referer, item.reader_kind)
+                        candidate = KnownPdfUrl(item.url, item.rule_id, item.field or 'pdf', item.referer,
+                                                item.reader_kind, source_version=item.source_version)
                         if candidate not in known:
                             known.append(candidate)
                     except ValueError:
@@ -507,7 +507,8 @@ class PdfDiscovery:
                     refreshed = True
                     yield self._ordered_entries(self._openalex_candidates())
                 if item.url:
-                    stable.append(PdfCandidate(self.target, 'P5', 'OPENALEX', 'openalex', item.url, field=item.field))
+                    stable.append(PdfCandidate(self.target, 'P5', 'OPENALEX', 'openalex', item.url,
+                                               field=item.field, source_version=item.source_version))
             yield self._ordered_entries(stable)
             if refreshed or cached.status == 'complete':
                 return
@@ -529,8 +530,8 @@ class PdfDiscovery:
         except OpenAlexRequestError as error:
             self._note('P5', 'OPENALEX', error.kind.value)
             return
-        for url in openalex_pdf_urls(raw, self.target.identity_doi):
-            yield PdfCandidate(self.target, 'P5', 'OPENALEX', 'openalex', url)
+        for url, version in openalex_pdf_locations(raw, self.target.identity_doi):
+            yield PdfCandidate(self.target, 'P5', 'OPENALEX', 'openalex', url, source_version=version)
 
     def _chain(self, original, consume, *, viewer_fallback):
         from allfold.pdf_responses import parse_current_response, reader_context, access_limited
@@ -699,6 +700,9 @@ class PdfDiscovery:
                 self._note(original.stage, original.rule_id, result.diagnostic or 'no-pdf-entry')
                 self._failed = True
             else:
+                if candidate.source_version is not None:
+                    # A different link discovered from a Reader or response needs its own version evidence.
+                    following = tuple(replace(item, source_version=None) for item in following)
                 eligible = tuple(item for item in following
                     if _request_key(item) != key or fresh_reader
                     or result.response is not None and result.response.context_changed)

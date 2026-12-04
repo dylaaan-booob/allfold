@@ -59,11 +59,15 @@ __all__ = [
 _CORE = "SELECT paper_id, metadata_generation, operation_generation, body_generation FROM paper_core"
 _IDENTITIES = "SELECT paper_id, namespace, normalized_value FROM paper_identities"
 _METADATA = "SELECT paper_id, payload, abstract_generation FROM paper_metadata"
-_BODY = "SELECT * FROM paper_body"
+_BODY = "SELECT * FROM paper_material WHERE kind = 'body'"
 _PROJECTION = "SELECT paper_id, primary_namespace, primary_value, revision FROM paper_projection"
 _COLLECTION = "SELECT * FROM paper_collection"
 _BRANCHES = "SELECT * FROM paper_collection_branch"
 _DOWNLOAD = "SELECT * FROM paper_download"
+_MEMBER_IS_EXCLUDED = """EXISTS (
+    SELECT 1 FROM paper_identities AS identity
+    JOIN workspace_exclusion_identity AS exclusion USING (namespace, normalized_value)
+    WHERE identity.paper_id = member.paper_id AND exclusion.workspace_id = member.workspace_id)"""
 
 
 def _identities(direct_ids: ExternalIds) -> tuple[DirectIdentity, ...]:
@@ -145,7 +149,8 @@ class PaperRepository:
         identities = connection.execute(_IDENTITIES + " WHERE paper_id = ? ORDER BY namespace, normalized_value", key)
         collection = one(_COLLECTION)
         branches = connection.execute(_BRANCHES + " WHERE paper_id = ? ORDER BY name", key) if collection else ()
-        return self._decode(paper_id, row, identities=identities, metadata=one(_METADATA), body=one(_BODY),
+        body = connection.execute(_BODY + " AND paper_id = ?", key).fetchone()
+        return self._decode(paper_id, row, identities=identities, metadata=one(_METADATA), body=body,
             projection=one(_PROJECTION), collection=collection, branches=branches, download=one(_DOWNLOAD))
 
     def _read_all(self, connection):
@@ -348,6 +353,9 @@ class PaperRepository:
             deleted_at = datetime.now(timezone.utc) if delete else None
             connection.execute("UPDATE research_workspace SET deleted_at = ? WHERE workspace_id = ?",
                                (deleted_at.isoformat() if deleted_at else None, str(workspace_id)))
+            if not delete:
+                connection.execute(f"""DELETE FROM workspace_membership AS member
+                    WHERE member.workspace_id = ? AND {_MEMBER_IS_EXCLUDED}""", (str(workspace_id),))
             self._workspace_changed(connection, workspace_id)
             return ResearchWorkspace(workspace_id, state.name, deleted_at)
 
@@ -499,8 +507,16 @@ class PaperRepository:
         owner = self._match(connection, identities)
         if owner is not None and owner != paper_id:
             raise IdentityConflict("A direct identity already belongs to another Paper")
-        connection.executemany("INSERT OR IGNORE INTO paper_identities VALUES (?, ?, ?)",
-                               [(identity.namespace, identity.value, str(paper_id)) for identity in identities])
+        inserted = connection.executemany("INSERT OR IGNORE INTO paper_identities VALUES (?, ?, ?)",
+            [(identity.namespace, identity.value, str(paper_id)) for identity in identities]).rowcount
+        if inserted:
+            # New aliases can identify the target of a previously independent exclusion.
+            affected = connection.execute(f"""DELETE FROM workspace_membership AS member
+                WHERE member.paper_id = ? AND {_MEMBER_IS_EXCLUDED}
+                AND member.workspace_id IN (SELECT workspace_id FROM research_workspace WHERE deleted_at IS NULL)
+                RETURNING workspace_id""", (str(paper_id),)).fetchall()
+            for workspace in affected:
+                self._workspace_changed(connection, UUID(workspace[0]))
 
     def _create_paper(self, connection, direct_ids, identities, metadata):
         self._require_discovery_targets(metadata.discovery_facts, identities)
@@ -759,7 +775,8 @@ class PaperRepository:
             paper = self._read(connection, token.paper_id)
             if paper.body_generation != token.body_generation or paper.body != body or paper.body is None:
                 raise StaleWriteError("Original body association changed")
-            connection.execute("UPDATE paper_body SET available = 0 WHERE paper_id = ?", (str(paper.id),))
+            connection.execute("UPDATE paper_material SET available = 0 WHERE material_id = ?",
+                               (str(paper.material.material_id),))
             connection.execute("UPDATE paper_core SET body_generation = body_generation + 1 WHERE paper_id = ?",
                                (str(paper.id),))
             self._changed(connection, paper.id)
@@ -875,11 +892,11 @@ class PaperRepository:
                 pdf_source=pdf_source, fallback_used=fallback_used)
             if (pdf_source is None) != (fallback_used is None):
                 raise ValueError('Successful provenance is either finite and complete or unknown')
-            connection.execute("""INSERT INTO paper_body
-                (paper_id, material_id, relative_path, source_url, source_version, size_bytes,
+            connection.execute("""INSERT INTO paper_material
+                (paper_id, material_id, kind, relative_path, source_url, source_version, size_bytes,
                  acquired_at, available, pdf_source, fallback_used)
-                VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
-                ON CONFLICT(paper_id) DO UPDATE SET material_id = excluded.material_id,
+                VALUES (?, ?, 'body', ?, ?, ?, ?, ?, 1, ?, ?)
+                ON CONFLICT(paper_id) WHERE kind = 'body' DO UPDATE SET material_id = excluded.material_id,
                 relative_path = excluded.relative_path, source_url = excluded.source_url,
                 source_version = excluded.source_version, size_bytes = excluded.size_bytes,
                 acquired_at = excluded.acquired_at, available = 1, pdf_source = excluded.pdf_source,

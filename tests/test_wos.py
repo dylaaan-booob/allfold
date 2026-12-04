@@ -134,10 +134,11 @@ def test_wos_returns_native_evidence_and_preserves_captured_access_until_release
     assert not (tmp_path / 'workspace' / 'papers.sqlite').exists()
 
 
-def test_wos_quarantines_conflicting_ut_across_batches(tmp_path):
+@pytest.mark.parametrize('title', ['Other title', ''])
+def test_wos_quarantines_conflicting_ut_across_batches(tmp_path, title):
     config = wos_config(tmp_path)
     bridge = ExportBridge([record(doi='10.5555/first', ut='WOS:1'),
-                           record(doi='10.5555/other', ut='WOS:1')])
+                           record(doi='10.5555/other', ut='WOS:1', TI=title)])
     lock = BrowserTaskLock()
     host = WorkspaceTaskHost(config, bridge=bridge, browser_lock=lock)
     query = WoSBrowserQuery(PreparedWoS(), bridge=bridge, browser_lock=lock, workspace_tasks=host)
@@ -146,6 +147,32 @@ def test_wos_quarantines_conflicting_ut_across_batches(tmp_path):
     assert result.records == ()
     assert any('conflicting incoming WoS records' in warning for warning in result.limitations)
     assert lock.owner is None
+
+
+def test_wos_reports_missing_bibliography_in_a_qualified_record(tmp_path):
+    config = wos_config(tmp_path)
+    bridge, lock = ExportBridge([record(TI=[])]), BrowserTaskLock()
+    host = WorkspaceTaskHost(config, bridge=bridge, browser_lock=lock)
+    query = WoSBrowserQuery(PreparedWoS(), bridge=bridge, browser_lock=lock, workspace_tasks=host)
+    result = query.execute(**wos_arguments(host))
+    assert result.status == 'partial'
+    assert result.records[0].external_ids.doi == '10.1234/example'
+    assert 'record_1_missing_title' in result.limitations
+
+
+def test_wos_application_owner_survives_repository_maintenance(tmp_path):
+    config = wos_config(tmp_path)
+    bridge, lock = ExportBridge([record()]), BrowserTaskLock()
+    host = WorkspaceTaskHost(config, bridge=bridge, browser_lock=lock)
+    changes = []
+    bridge.after_query = lambda: changes.append(host.begin_change(whole=True))
+    query = WoSBrowserQuery(PreparedWoS(), bridge=bridge, browser_lock=lock, workspace_tasks=host)
+    try:
+        result = query.execute(**wos_arguments(host))
+        assert result.status == 'complete' and result.records[0].external_ids.doi == '10.1234/example'
+        assert [action for action, _ in bridge.calls] == ['wos_query', 'wos_export', 'release_workflow_pages']
+    finally:
+        host.finish_change(changes[0])
 
 
 @pytest.mark.parametrize('cleanup', [{'released': False}, {'ok': False}])

@@ -410,12 +410,12 @@ class BranchContext:
 class WorkspaceRegistry:
     def __init__(self, workspace, *, factory, browser_lock=None, bridge=None,
                  diagnostics=None, admission_lock=None, authority_capture=None, inputs_capture=None,
-                 limit=4, group_limit=2, on_papers_changed=None, expected_database=None):
+                 limit=4, group_limit=2, on_resources_changed=None, expected_database=None):
         self.workspace = Path(workspace).absolute()
         self.factory, self.browser_lock, self.bridge = factory, browser_lock, bridge
         self.diagnostics = diagnostics
         self._body_observations = _PaperObservations()
-        self._on_papers_changed = on_papers_changed
+        self._on_resources_changed = on_resources_changed
         self._gate = admission_lock if admission_lock is not None else threading.RLock()
         self._authority_capture = authority_capture
         self._inputs_capture = inputs_capture
@@ -466,19 +466,20 @@ class WorkspaceRegistry:
 
     def _paper_committed(self, commit):
         if commit.repository_id == self.repository_id and commit.database_identity == self._identity:
-            self._papers_changed(commit.paper_ids)
+            self._resources_changed('paper', commit.paper_ids)
+            self._resources_changed('research-workspace', commit.workspace_ids)
 
-    def _papers_changed(self, paper_ids):
-        if self._on_papers_changed is not None:
+    def _resources_changed(self, domain, ids):
+        if ids and self._on_resources_changed is not None:
             try:
-                self._on_papers_changed(self, paper_ids)
+                self._on_resources_changed(self, domain, ids)
             except Exception:
                 # An invalidation is a hint. It cannot obstruct a task's
                 # release or change the result of committed work.
                 pass
 
     def paper_changed(self, paper_id):
-        self._papers_changed((paper_id,))
+        self._resources_changed('paper', (paper_id,))
 
     def paper_gate(self):
         return self._gate
@@ -589,7 +590,7 @@ class WorkspaceRegistry:
             if self._reservations.get(reservation.paper_id) is reservation:
                 evicted = self._body_observations.append(reservation.download_token, tuple(values.items()))
                 ids = (reservation.paper_id,) if evicted is None else (reservation.paper_id, evicted.paper_id)
-                self._papers_changed(ids)
+                self._resources_changed('paper', ids)
 
     def settle_ended(self, paper_id):
         """Finish only a known ended original attempt, at explicit admission."""
@@ -1022,7 +1023,7 @@ class WorkspaceRegistry:
             evicted = self._faults.append(token, {'paper_id': str(token.paper_id),
                 'attempt': getattr(token, 'attempt', None), 'phase': phase, 'reason': type(error).__name__})
             ids = (token.paper_id,) if evicted is None else (token.paper_id, evicted.paper_id)
-            self._papers_changed(ids)
+            self._resources_changed('paper', ids)
 
     def _observe(self, handle, status, event):
         details = dict(kind='collection', stage='collection', workflow_id=handle.workflow_id,

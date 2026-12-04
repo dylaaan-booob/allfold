@@ -85,6 +85,8 @@ class PdfCandidateFact(_Fact):
     referer: str | None = None
     field: Token | None = None
     refresh: PdfRefreshLocator | None = None
+    source_version: Annotated[str, StringConstraints(min_length=1, max_length=64,
+        pattern=r'^[A-Za-z0-9][A-Za-z0-9 ._-]*$')] | None = None
 
     _urls = field_validator('url', 'referer')(_stable_url)
 
@@ -93,6 +95,16 @@ class PdfCandidateFact(_Fact):
         if self.url is None and self.action is None and self.refresh is None:
             raise ValueError('A PDF candidate requires a URL, fixed action or refresh locator')
         return self
+
+
+def reported_pdf_version(value):
+    """Keep an explicit version label from the same provider PDF link."""
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    if value.casefold() == 'unknown' or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}', value):
+        return None
+    return value
 
 
 def persistent_pdf_candidate(*, refresh_kind: RefreshKind, landing_url=None, **values):
@@ -328,7 +340,8 @@ def openalex_discovery_facts(raw, observed_at):
                 continue
             seen.add(value)
             candidates.append(persistent_pdf_candidate(stage='P5', rule_id='OPENALEX', url=value,
-                    field=field + '.pdf_url', refresh_kind='openalex-work', landing_url=landing))
+                    field=field + '.pdf_url', refresh_kind='openalex-work', landing_url=landing,
+                    source_version=reported_pdf_version(location.get('version'))))
         except ValueError:
             diagnostics.append('invalid-url')
     if not complete:
@@ -391,7 +404,7 @@ def crossref_discovery_facts(raw, observed_at):
                 raise ValueError('Missing Crossref link URL')
             if kind == 'pdf':
                 candidate = persistent_pdf_candidate(stage='P2', rule_id='API02', url=normalized,
-                    field='link', refresh_kind='crossref-work')
+                    field='link', refresh_kind='crossref-work', source_version=reported_pdf_version(entry.get('content-version')))
                 if candidate not in candidates:
                     candidates.append(candidate)
             if stable_discovery_url(normalized):

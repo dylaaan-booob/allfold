@@ -90,15 +90,20 @@ def test_registry_and_research_mutations_publish_distinct_committed_hints(tmp_pa
             assert repository.get(paper.id) == edited
             repository.remove_exclusion(topic.id, exclusion.id)
         assert changes == [hint, ('research-workspace', (str(topic.id),)), ('research-workspace', (str(topic.id),))]
-        changes.clear()
+        with host.research_repository(expected_repository_id=paper.repository_id) as repository:
+            repository.admit_paper(topic.id, direct_ids=ExternalIds(doi='10.5555/host'), metadata=edited.metadata)
+            repository.exclude(topic.id, direct_ids=ExternalIds(pmid='999'))
+        membership_hint = ('research-workspace', (str(topic.id),))
 
         def collect(context):
             changes.clear()
-            context.emit(MetadataDelta(abstract='Saved by worker'), sequence=1)
-            assert changes == [hint]
+            context.emit(MetadataDelta(), sequence=1, direct_ids=ExternalIds(doi='10.5555/host', pmid='999'))
+            assert changes == [hint, membership_hint]
         task = registry.submit(token=edited.token, branches=(BranchSpec('date', collect),))
         assert task.future.result(3).collection_status == 'completed'
-        assert changes and set(changes) == {hint}
+        assert set(changes) == {hint, membership_hint}
+        with host.research_repository(read_only=True) as repository:
+            assert repository.workspace_snapshot(topic.id)[2] == ()
         assert not registry.busy(paper.id)
     finally:
         host.shutdown(); host.join()
@@ -336,7 +341,8 @@ def test_repository_path_change_drains_old_connections_before_save_and_rebinds_a
                 assert load_config(config).output_dir == workspace
                 assert app.state.settings_write_lock.acquire(timeout=1)
                 app.state.settings_write_lock.release()
-                denied = client.post('/api/research/workspaces', json={
+                denied = client.post('/api/research/workspaces',
+                    headers={'X-Allfold-State-Context': app.state.business_changes.context_stamp}, json={
                     'csrf_token': app.state.csrf_token, 'repository_id': str(paper.repository_id), 'name': 'Blocked'})
                 assert denied.status_code == 409, denied.text
                 if late_revision:

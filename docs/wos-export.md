@@ -86,12 +86,12 @@ export. Reopening the main export dialog reset its preset and range, so each
 batch must reestablish them. A two-record Plain Text export contained two
 closed records and a terminal `EF`, with the selected fields and automatically
 included identifiers/date tags. The original export remains private; tests
-use synthetic controls and records. This DOM observation does not by itself
-prove every later WoS session or product Run succeeds.
+use synthetic controls and records. The observation documents that export session.
 
 Verified batches supply structured result evidence to the caller. Count,
 path and duplicate-UT checks protect the batch before result handling.
-Conflicting roots are quarantined. The query adapter returns evidence and
+Conflicting roots are quarantined even if some records lack a title. Missing
+titles are reported as incomplete bibliography. The query adapter returns evidence and
 performs no Repository admission.
 
 WF04 keeps the prepared target in the same physical page ledger as other tasks.

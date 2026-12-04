@@ -6,6 +6,7 @@ import pytest
 from allfold.canonicalize import canonicalize_records, completion_metadata, consolidate_evidence
 from allfold.models import ExternalIds, MetadataSource, ProviderWorkEvidence
 from allfold.providers.supplemental import SupplementalClient
+from allfold.source_identity import PreprintPlatform
 
 
 @pytest.mark.parametrize('provider', ('biorxiv', 'medrxiv'))
@@ -44,6 +45,8 @@ def test_native_details_path_preserves_multi_slash_identity(provider):
     assert calls == [expected]
     assert record.external_ids.doi == doi
     assert record.provenance.url == 'https://api.biorxiv.org' + expected.decode()
+    paper, = canonicalize_records([record]).papers
+    assert paper.source_identity == PreprintPlatform(platform=provider)
 
 
 @pytest.mark.parametrize('provider', ('biorxiv', 'medrxiv'))
@@ -84,6 +87,7 @@ def test_publication_lookup_accepts_current_native_preprint_doi_field(provider, 
     paper = completion_metadata(records)
     assert paper.doi == formal
     assert paper.metadata.first_public_at == '2022-01-02'
+    assert paper.source_identity is None
 
 
 def test_crossref_uses_exact_doi_and_only_explicit_same_work_relations_and_dates():

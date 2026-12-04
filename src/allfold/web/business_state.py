@@ -274,7 +274,8 @@ def install_business_state(app: FastAPI, changes: BusinessChanges, *, authority:
             stamp = changes.context_stamp
             expected = request.headers.get(CONTEXT_HEADER) if guarded else None
             message = "Library context changed" if library_request else "Repository context changed"
-            if expected is not None and expected != stamp:
+            must_supply_context = research_path and request.method == "POST"
+            if (must_supply_context or expected is not None) and expected != stamp:
                 return _context_conflict(message, stamp)
             if paper_path or research_path:
                 request.state.paper_context = stamp

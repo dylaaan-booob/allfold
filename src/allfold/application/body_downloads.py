@@ -45,7 +45,8 @@ class BodyResult:
     candidate_result: CandidateResult | None = None
 
 
-def complete_attempt(reservation, repository, files, output, *, source_url=None, pdf_source=None, fallback_used=None):
+def complete_attempt(reservation, repository, files, output, *, source_url=None, pdf_source=None, fallback_used=None,
+                     source_version=None):
     """Publish the closed transport and associate its exact original attempt.
 
     The caller must already have awaited the actual transport/writer terminal.
@@ -65,7 +66,8 @@ def complete_attempt(reservation, repository, files, output, *, source_url=None,
         if registry._identity != registry._path_identity():
             raise StaleWriteError('Workspace path or database was replaced')
         return repository.complete_download(reservation.download_token, size_bytes=size_bytes, source_url=source_url,
-            pdf_source=pdf_source, fallback_used=fallback_used, direct_identities=reservation.body_request.direct)
+            pdf_source=pdf_source, fallback_used=fallback_used, source_version=source_version,
+            direct_identities=reservation.body_request.direct)
 
 
 def _source_projection(url):
@@ -504,7 +506,7 @@ def _run(reservation, request, progress):
                     if discovery.status == 'transferred':
                         saved = complete_attempt(reservation, repository, files, transferred['output'],
                             source_url=_source_projection(transferred['final_url']), pdf_source=discovery.pdf_source,
-                            fallback_used=discovery.fallback_used)
+                            fallback_used=discovery.fallback_used, source_version=discovery.candidate.source_version)
                         result = BodyResult('completed', saved, CandidateResult.pdf(transfer_complete=True))
                         _record_source(reservation, discovery.pdf_source, discovery.candidate.rule_id, 'transferred',
                             coordinator.source_attempt,

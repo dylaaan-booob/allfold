@@ -6,6 +6,7 @@ from allfold.models import ExternalIds
 from allfold.persistence.paper_models import PaperMetadata
 from allfold.persistence.paper_repository import PaperRepository
 from allfold.web.app import create_app
+from allfold.web.business_state import CONTEXT_HEADER
 from electron_test_helpers import OfflineBridge
 from test_web_app import write_valid_config
 
@@ -15,7 +16,9 @@ def test_workspace_lifecycle_projects_membership_separately_from_shared_papers(t
     app = create_app(config, electron_bridge=OfflineBridge())
     with TestClient(app, base_url="http://localhost") as client:
         base = "/api/research/workspaces"
-        empty = client.get(base).json()
+        catalog = client.get(base)
+        client.headers[CONTEXT_HEADER] = catalog.headers[CONTEXT_HEADER]
+        empty = catalog.json()
         assert empty == {"repository_id": None, "revision": 0, "workspaces": []}
         assert not path.exists()
         unbound = {"csrf_token": app.state.csrf_token, "repository_id": None}

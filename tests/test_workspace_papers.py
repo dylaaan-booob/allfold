@@ -328,6 +328,9 @@ def test_queued_workspace_rename_cannot_retarget_a_repository_copy(tmp_path, mon
         assert pending.result(5).status_code == 409
         changed = reading.result(5)
         assert changed.status_code == 409 and changed.headers['X-Allfold-State-Context'] == next_stamp
+        omitted = client.post(f'/api/research/workspaces/{topic.id}/rename',
+            json=dict(repository_id=str(paper.repository_id), name='Unqualified name', csrf_token=app.state.csrf_token))
+        assert omitted.status_code == 409 and omitted.headers['X-Allfold-State-Context'] == next_stamp
     for library in (workspace, replacement):
         with PaperRepository.open(library, read_only=True) as repository:
             assert repository.list_workspaces() == (topic,)

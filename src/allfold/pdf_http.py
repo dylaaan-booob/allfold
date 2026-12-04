@@ -16,7 +16,7 @@ import httpx
 
 from allfold.identifiers import valid_doi
 from allfold.pdf_discovery import CurrentResponse, P2Resolution, PdfSourceReadError
-from allfold.pdf_facts import crossref_pdf_refresh_required
+from allfold.pdf_facts import crossref_pdf_refresh_required, reported_pdf_version
 from allfold.pdf_rules import KnownPdfUrl, PdfRuleInputs, content_platform, needs_p2_query
 from allfold.providers.provider_http import ProviderReadClient, ProviderFailure, ProviderHTTPError
 from allfold.url_safety import normalize_public_http_url
@@ -175,9 +175,9 @@ class PdfHttpClient:
         self.close()
 
 
-def _qualified_known(inputs, url, rule, field):
+def _qualified_known(inputs, url, rule, field, *, source_version=None):
     try:
-        known = KnownPdfUrl(url, rule, field)
+        known = KnownPdfUrl(url, rule, field, source_version=source_version)
         return replace(inputs, known_pdf_urls=tuple(dict.fromkeys((*inputs.known_pdf_urls, known))))
     except ValueError:
         return inputs
@@ -264,7 +264,8 @@ class PdfDiscoveryIO:
                         if (isinstance(entry, dict) and isinstance(entry.get('content-type'), str)
                                 and entry['content-type'].partition(';')[0].lower() == 'application/pdf'
                                 and isinstance(entry.get('URL'), str)):
-                            inputs = _qualified_known(inputs, entry['URL'], 'API02', 'link')
+                            inputs = _qualified_known(inputs, entry['URL'], 'API02', 'link',
+                                source_version=reported_pdf_version(entry.get('content-version')))
                     primary = row.get('resource', {}).get('primary', {}) if isinstance(row.get('resource'), dict) else {}
                     url = primary.get('URL') if isinstance(primary, dict) else None
                     if url and _public_url(url):

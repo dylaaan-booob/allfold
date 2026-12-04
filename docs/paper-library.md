@@ -22,7 +22,9 @@ belong to many Workspaces. Removing a membership leaves the shared record and
 files. Exclusions store reliable identities and can also store a title. They
 can exist independently of any Paper. Excluding removes the target membership
 when present and leaves other memberships and shared content intact. Removing
-the exclusion leaves admission to a subsequent explicit operation.
+the exclusion leaves admission to a subsequent explicit operation. When a new
+alias identifies an already excluded Paper, that Workspace's exclusion applies
+in the identity transaction. For a Deleted Workspace it applies on Restore.
 
 Research Topic, Concepts & Vocabulary, Staging and Search History are
 Workspace-owned. Staging has a separate record ID and can refer to an existing
@@ -37,8 +39,10 @@ A Paper owns objective bibliography, dates and evidence, indexed terms and
 keywords, scholarly relationships and research materials. Direct IDs alone
 establish reliable identity. See [Paper identity](paper-identity.md).
 
-The acquired body has its own material identity, managed relative path, known
-origin facts and optional source-reported version. Confirmed missing originals
+Shared material rows are keyed by original identity and owned by a Paper. The
+current body has a managed relative path, known origin facts and an optional
+version reported for its selected PDF link. Supplement originals have independent
+identities. Confirmed missing bodies
 advance the body generation and mark current unavailability. The last material
 identity and acquisition facts are durable. Metadata updates stop after the
 first successful body association, including after an original is confirmed

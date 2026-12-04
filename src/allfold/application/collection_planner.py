@@ -20,7 +20,11 @@ class ProductionCollectionService:
             identities = set(identities) | {(item.namespace, item.value) for item in paper.identities}
         if metadata is None:
             raise InvalidPaperState('Collection requires complete Paper metadata')
-        config = config if config is not None else self.host.capture_inputs().config
+        if config is None:
+            inputs = self.host.capture_inputs()
+            config = inputs.config
+            if browser is None:
+                browser = inputs.browser
         records, facts = tuple(records), tuple(facts)
         if paper is not None and not records:
             from allfold.application.necessary_metadata import paper_evidence_records

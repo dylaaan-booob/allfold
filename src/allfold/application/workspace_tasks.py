@@ -409,14 +409,14 @@ class WorkspaceTaskHost:
                 # The status notification cannot change the initialization result.
                 pass
 
-    def _paper_changes(self, binding, registry, paper_ids):
+    def _registry_changes(self, binding, registry, domain, ids):
         with self._lock:
             if self._registry_binding is not binding or self._closed or self._publish_paper_changes is None:
                 return
             if self._paper_configuration is None or self._paper_configuration.config.output_dir.absolute() != registry.workspace:
                 return
             if registry.database_is_current():
-                self._publish_paper_changes('paper', map(str, paper_ids))
+                self._publish_paper_changes(domain, map(str, ids))
 
     def _initialize_configuration(self):
         if self._accepted is None:
@@ -464,7 +464,7 @@ class WorkspaceTaskHost:
                                 browser_lock=self.browser_lock, bridge=self.bridge, diagnostics=self.diagnostics,
                                 authority_capture=self._capture_authority, inputs_capture=self.capture_inputs,
                                 expected_database=expected,
-                                on_papers_changed=lambda source, ids: self._paper_changes(binding, source, ids))
+                                on_resources_changed=lambda source, domain, ids: self._registry_changes(binding, source, domain, ids))
                     except BaseException:
                         self._registry_binding = None
                         raise

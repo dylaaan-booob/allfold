@@ -46,7 +46,7 @@ Select a Journal in ARRAY or GRID to inspect the same File. A shelf can position
 
 In Workspace, the Reader scrolls the title, authors, Journal or Conference, ordinary dates, independent Preprint date and abstract together. The column is centered, capped at 720 CSS pixels and leaves 24 CSS pixels of horizontal padding on each side of the Reader. In Developer Mode the Inspector can adjust the cap and padding. A missing abstract reads **Unknown**. Current body availability and Download status remain visible in Info.
 
-Open **Info** to read the publication date, indexed terms, identifiers, source records and Preprint evidence. The **Paper Action Bar** stays below the scrolling evidence. It provides the position in the filtered Index, Previous and Next, Paper and PDF actions, collection and download feedback, and eligible Retry and Cancel controls. Selection and progress updates keep the Reader mounted. Closing Info gives its space back to the Reader in Docked mode. Reopen it from the same rail.
+Open **Info** to read the publication date, indexed terms, identifiers, source records and Preprint evidence. The **Paper Action Bar** stays below the scrolling evidence. It provides the position in the filtered Index, Previous and Next, PDF actions and Download status with cancellation for an active Download. Selection and progress updates keep the Reader mounted. Closing Info gives its space back to the Reader in Docked mode. Reopen it from the same rail.
 
 ## Appearance
 

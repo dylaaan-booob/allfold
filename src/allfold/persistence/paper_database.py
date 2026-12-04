@@ -68,9 +68,10 @@ PAPER_SCHEMA = (
         paper_id TEXT PRIMARY KEY NOT NULL REFERENCES paper_core(paper_id) ON DELETE RESTRICT,
         payload TEXT NOT NULL CHECK (json_valid(payload)),
         abstract_generation INTEGER NOT NULL DEFAULT 1 CHECK (abstract_generation > 0))""",
-    """CREATE TABLE paper_body (
-        paper_id TEXT PRIMARY KEY NOT NULL REFERENCES paper_core(paper_id) ON DELETE RESTRICT,
-        material_id TEXT NOT NULL UNIQUE,
+    """CREATE TABLE paper_material (
+        material_id TEXT PRIMARY KEY NOT NULL,
+        paper_id TEXT NOT NULL REFERENCES paper_core(paper_id) ON DELETE RESTRICT,
+        kind TEXT NOT NULL CHECK (kind IN ('body', 'supplement')),
         relative_path TEXT NOT NULL UNIQUE, source_url TEXT, source_version TEXT,
         size_bytes INTEGER CHECK (size_bytes IS NULL OR size_bytes >= 0),
         acquired_at TEXT NOT NULL,
@@ -78,6 +79,7 @@ PAPER_SCHEMA = (
         pdf_source TEXT CHECK (pdf_source IN ('P1', 'P2', 'P3', 'P4', 'P5')),
         fallback_used INTEGER CHECK (fallback_used IN (0, 1)),
         CHECK ((pdf_source IS NULL) = (fallback_used IS NULL)))""",
+    "CREATE UNIQUE INDEX current_body_by_paper ON paper_material(paper_id) WHERE kind = 'body'",
 )
 
 
@@ -168,7 +170,11 @@ def _schema_definitions(connection):
 
 
 def _expected_schema(statements):
-    return {statement.split()[2]: " ".join(statement.split()) for statement in statements}
+    definitions = {}
+    for statement in statements:
+        words = statement.split()
+        definitions[words[3] if words[1] == 'UNIQUE' else words[2]] = ' '.join(words)
+    return definitions
 
 
 def _validate_paths(workspace: Path) -> Path:

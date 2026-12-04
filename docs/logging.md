@@ -104,7 +104,7 @@ parent task relations and local-body `attachment` stage remain valid.
 | `workflow_id`, `task_id`, `parent_task_id` | Explicit business grouping and parent/child identity |
 | `request_id` | One native invocation, separate from its business task |
 | `service_id`, `paper_id` | Reviewed saved identities, without names, DOI or content |
-| `workspace_id`, `attempt`, `collection_status` | Captured Workspace UUID, bounded current attempt and collection state |
+| `repository_id`, `attempt`, `collection_status` | Captured Repository UUID, bounded current attempt and collection state |
 | `page_id`, `source_page_id`, `role`, `generation` | Descriptive page association and navigation generation |
 | `stage`, `step`, `code`, `status`, `net_error` | Reviewed operation stage, stable failure code and bounded network evidence |
 | `imperva_edet`, `imperva_incident_id` | Optional numeric code and support reference from a recognized Imperva response. The event's UTC time records when Allfold reported restricted access or began waiting for verification. |

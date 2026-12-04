@@ -381,7 +381,10 @@ class DiagnosticStore:
                         self._integrity[key] = max(self._integrity[key], item)
             for raw in value['records'][-self.max_history:]:
                 if isinstance(raw, dict) and raw.get('kind') == 'run':
-                    continue  # Retired Monitor observations have no task history projection.
+                    # Retain existing mixed history through normal rotation. The public
+                    # sanitizer and task APIs accept no retired Run records.
+                    self._records.append(raw)
+                    continue
                 record = self._record(raw)
                 if record is None:
                     self._integrity['invalid_records'] += 1
@@ -418,7 +421,7 @@ class DiagnosticStore:
         with self._lock:
             if not _enum(kind, KINDS) or not _identifier(task_id) or not _identifier(workflow_id or task_id):
                 return False
-            if any(r['task_id'] == task_id for r in self._records):
+            if any(r['kind'] in KINDS and r.get('task_id') == task_id for r in self._records):
                 return False
             record = dict(kind=kind, task_id=task_id, workflow_id=workflow_id or task_id,
                 runtime_id=self.runtime_id, started_at=_now(), outcome='running',
@@ -437,7 +440,7 @@ class DiagnosticStore:
 
     def finish(self, task_id, outcome, *, statistics=None, diagnostic=None, details=None):
         with self._lock:
-            record = next((r for r in self._records if r['task_id'] == task_id), None)
+            record = next((r for r in self._records if r['kind'] in KINDS and r.get('task_id') == task_id), None)
             if record is None or record['outcome'] != 'running' or not _enum(outcome, OUTCOMES):
                 return False
             record.update(outcome=outcome, ended_at=_now(), statistics=_counts(statistics), details={**record['details'], **_details(details)})

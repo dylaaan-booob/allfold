@@ -335,7 +335,7 @@ def test_full_snapshot_scans_each_relation_once_and_matches_point_reads(tmp_path
         reader._database.connection.set_trace_callback(statements.append)
         assert reader.snapshot() == (revision, (excluded, active, rich))
         selects = [sql.lower().split(' from ')[1].split()[0] for sql in statements if sql.startswith('SELECT')]
-        tables = {'repository_state', 'paper_core', 'paper_metadata', 'paper_body', 'paper_projection',
+        tables = {'repository_state', 'paper_core', 'paper_metadata', 'paper_material', 'paper_projection',
                   'paper_identities', 'paper_collection', 'paper_collection_branch'}
         tables.add('paper_download')
         assert set(selects) == tables and len(selects) == len(tables)
@@ -363,7 +363,7 @@ def test_malformed_current_metadata_columns_fail_at_the_storage_boundary(tmp_pat
     ("UPDATE paper_metadata SET payload = '{}'", 'Invalid saved Paper'),
     ("UPDATE paper_download SET lifecycle_id = 'invalid'", 'Invalid saved Paper'),
     ("UPDATE paper_download SET output = '{}'", 'Invalid saved Paper'),
-    ("UPDATE paper_body SET relative_path = '../outside.pdf'", 'Invalid saved Paper'),
+    ("UPDATE paper_material SET relative_path = '../outside.pdf'", 'Invalid saved Paper'),
 ])
 def test_malformed_records_fail_identically_in_full_point_and_bounded_reads(tmp_path, damage, message):
     from library_helpers import seed_body

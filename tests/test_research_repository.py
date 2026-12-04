@@ -99,6 +99,34 @@ def test_excluding_by_one_direct_id_blocks_formal_admission_by_alias(tmp_path):
         assert repository.workspace_snapshot(second.id)[2] == (shared.id,)
 
 
+@pytest.mark.parametrize('deleted', [False, True])
+def test_new_alias_honors_existing_exclusion_in_its_workspace(tmp_path, deleted):
+    changes = []
+    with PaperRepository.create(tmp_path, on_paper_commit=changes.append) as repository:
+        first = repository.create_workspace('First')
+        second = repository.create_workspace('Second')
+        doi = ExternalIds(doi='10.1234/example')
+        metadata = PaperMetadata(title='Example')
+        paper = repository.admit_paper(first.id, direct_ids=doi, metadata=metadata).paper
+        exclusion = repository.exclude(first.id, direct_ids=ExternalIds(pmid='123'))
+        if deleted:
+            repository.delete_workspace(first.id)
+
+        shared = repository.admit_paper(second.id,
+            direct_ids=ExternalIds(doi=doi.doi, pmid='123'), metadata=metadata).paper
+        assert shared.id == paper.id and shared.metadata == paper.metadata
+        assert repository.workspace_snapshot(second.id)[2] == (paper.id,)
+        if deleted:
+            assert changes[-1].workspace_ids == {second.id}
+            assert repository.workspace_snapshot(first.id)[2] == (paper.id,)
+            repository.restore_workspace(first.id)
+            assert changes[-1].workspace_ids == {first.id}
+        else:
+            assert changes[-1].workspace_ids == {first.id, second.id}
+        assert repository.workspace_snapshot(first.id)[2:] == ((), (exclusion,))
+        assert repository.workspace_snapshot(second.id)[2] == (paper.id,)
+
+
 def test_shared_download_survives_exclusion_and_deleted_workspace_and_freezes_metadata(tmp_path):
     from allfold.persistence.paper_models import OutputOwnership
 
@@ -135,6 +163,30 @@ def test_shared_download_survives_exclusion_and_deleted_workspace_and_freezes_me
         assert repository.workspace_snapshot(second.id)[2] == (paper.id,)
 
 
+def test_supplement_materials_have_independent_ids_and_do_not_freeze_the_body(tmp_path):
+    from contextlib import closing
+    import sqlite3
+
+    from library_helpers import seed_body
+
+    with PaperRepository.create(tmp_path) as repository:
+        workspace = repository.create_workspace('Materials')
+        paper = repository.admit_paper(workspace.id, direct_ids=ExternalIds(doi='10.1234/example'),
+                                       metadata=PaperMetadata(title='Example')).paper
+    supplements = (str(uuid4()), str(uuid4()))
+    with closing(sqlite3.connect(tmp_path / 'papers.sqlite')) as db, db:
+        db.executemany("""INSERT INTO paper_material
+            (material_id, paper_id, kind, relative_path, acquired_at, available)
+            VALUES (?, ?, 'supplement', ?, '2026-12-04T01:00:00+00:00', 1)""",
+            [(material, str(paper.id), f'Documents/supplement-{index}.zip') for index, material in enumerate(supplements)])
+    with PaperRepository.open(tmp_path, verify_schema=True) as repository:
+        unchanged = repository.get(paper.id)
+        assert not unchanged.body_acquired and unchanged.material is None
+        taken = seed_body(repository, unchanged.token, 'Documents/body.pdf')
+        assert taken.body_acquired and str(taken.material.material_id) not in supplements
+        assert repository.list_papers() == (taken,)
+
+
 def test_source_identity_and_paper_relationships_are_persisted_without_merging(tmp_path):
     from allfold.models import ProviderRecordRef
     from allfold.source_identity import OpenAlexSource, PreprintPlatform, SerialSource
@@ -163,14 +215,15 @@ def test_source_identity_and_paper_relationships_are_persisted_without_merging(t
         assert repository.match(ExternalIds(doi="10.1234/related")) is None
 
 
-def test_actual_source_is_taken_from_the_work_and_not_the_query_scope():
+@pytest.mark.parametrize('venue_issns', [{}, {'issn_l': '0006-341X', 'issn': ['0006-341X']}])
+def test_actual_source_is_taken_from_the_work_and_not_the_query_scope(venue_issns):
     from allfold.canonicalize import canonicalize_records
     from allfold.providers.discovery_evidence import normalize_openalex
     from allfold.providers.integrated import SourceScope
     from allfold.source_identity import OpenAlexSource
 
     followed = SourceScope("journal", name="Followed Journal", issns=("0006-341X",))
-    source = {"id":"https://openalex.org/S71", "display_name":"Conference archive", "type":"repository"}
+    source = {"id":"https://openalex.org/S71", "display_name":"Conference archive", "type":"repository", **venue_issns}
     actual = {"id":"https://openalex.org/W100", "title":"Study", "primary_location":{"source":source}}
     unknown = {"id":"https://openalex.org/W101", "title":"Other study"}
     actual_record = normalize_openalex(actual, followed)
@@ -181,6 +234,20 @@ def test_actual_source_is_taken_from_the_work_and_not_the_query_scope():
     assert saved.source_name == "Conference archive" and not saved.actual_journal_issns
     assert saved.journal is None and saved.discovery_facts
     assert unknown.source_name is None and not unknown.journal_issns
+
+
+@pytest.mark.parametrize('platform', ['biorxiv', 'medrxiv'])
+def test_europe_pmc_preprint_has_its_attested_source(platform):
+    from allfold.canonicalize import canonicalize_records
+    from allfold.providers.discovery_evidence import normalize_europe_pmc
+    from allfold.source_identity import PreprintPlatform
+
+    evidence = normalize_europe_pmc({
+        'source': 'PPR', 'id': 'PPR123', 'doi': '10.1101/123456', 'title': 'Preprint',
+        'bookOrReportDetails': {'publisher': platform},
+    }, None)
+    paper, = canonicalize_records([evidence]).papers
+    assert PaperMetadata.from_canonical(paper).source_identity == PreprintPlatform(platform=platform)
 
 
 def test_context_is_scoped_and_survives_workspace_soft_deletion(tmp_path):

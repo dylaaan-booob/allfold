@@ -371,8 +371,8 @@ def test_public_download_reuses_exact_attempt_and_projects_durable_completion(tm
         landing_url='https://link.springer.com/article/10.5555/decision' if p1 else None,
         platform='springer' if p1 else None)
     facts = (fact,) if p1 else (fact, openalex_discovery_facts({'doi': '10.5555/decision',
-        'best_oa_location': {'pdf_url': 'https://publisher.example.org/old.pdf?token=old'},
-        'locations': [{'pdf_url': body_url}]}, datetime.now(timezone.utc)))
+        'best_oa_location': {'pdf_url': 'https://publisher.example.org/old.pdf?token=old', 'version': 'publishedVersion'},
+        'locations': [{'pdf_url': body_url, 'version': 'acceptedVersion'}]}, datetime.now(timezone.utc)))
     config, workspace, paper = create_paper(tmp_path, discovery_facts=facts)
     old_key, new_key = 'synthetic-original-openalex', 'synthetic-replacement-openalex'
     if not p1:
@@ -469,6 +469,7 @@ def test_public_download_reuses_exact_attempt_and_projects_durable_completion(tm
         assert not saved['download']['active'] and not saved['download']['available']
         assert 'output_file' not in str(saved) and str(workspace) not in str(saved)
         assert saved['body_acquired'] and saved['material']['available']
+        assert saved['material']['source_version'] == (None if p1 else 'acceptedVersion')
 
 
 def test_cancel_is_exact_and_retains_occupancy_until_actual_terminal(tmp_path):

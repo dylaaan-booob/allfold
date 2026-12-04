@@ -108,8 +108,8 @@ carries canonical configuration scope, configuration revision and User State
 revision alongside the saved Service ID. Actual ISSN/eISSN evidence qualifies matches to saved Service mappings. Formal membership is explicit. These
 snapshots describe the captured association. Prepare uses the captured institution
 entry, authentication authorization and selected Service. The host tracks access
-changes separately from configuration/User State revisions. WoS keeps the parent
-Run input snapshot and the actual Query→Export Document binding.
+changes separately from configuration/User State revisions. WoS keeps the captured
+application access and the actual Query→Export Document binding.
 
 Login starts the first selected available CARSI Service and waits for its final
 result. Its saved UUID anchors preparation and business access. Each Service
@@ -128,9 +128,9 @@ Browser Runtime reopens one stable disk-backed business Session on launch.
 [Session storage and ownership](browser-session.md)
 
 PDF discovery separates qualified rules, exact-target source facts and a
-result-driven P1–P5 coordinator. Run and necessary API responses project reusable
-OpenAlex/Crossref facts before bibliography normalization; the existing increment
-path persists them in SQLite. Collection reads page clues without following PDF
+result-driven P1–P5 coordinator. The Provider normalizers project reusable
+OpenAlex/Crossref facts before bibliography normalization. Formal Paper admission
+and qualified metadata increments can persist them in SQLite. Collection reads page clues without following PDF
 candidates. PDF-only refresh lets Download reuse the coordinator without reopening
 completed metadata collection. [Source rules](pdf-source-discovery.md) own platform
 applicability and research evidence; [body downloads](body-downloads.md) owns public

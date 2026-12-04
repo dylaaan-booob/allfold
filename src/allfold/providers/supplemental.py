@@ -11,6 +11,7 @@ from allfold.models import Author, EvidenceDate, EvidenceDateKind, ExternalIds, 
 from allfold.providers.crossref import normalize_crossref_discovered_work
 from allfold.paper_dates import date_value as _date_string, source_date as _iso_date
 from allfold.providers.integrated import DiscoveryClient, DiscoveryError, IdentityMismatch, ProviderHTTPError
+from allfold.source_identity import PreprintPlatform
 
 
 SAME_WORK_RELATIONS = frozenset({"is-preprint-of", "has-preprint", "is-version-of", "has-version", "is-identical-to"})
@@ -388,6 +389,7 @@ class SupplementalClient(DiscoveryClient):
                 url=f"https://api.biorxiv.org/details/{self.provider}/{_native_doi_path(doi)}/na/json"),
             external_ids=ExternalIds(doi=doi), related_dois=(published,) if published else (),
             title=row.get("title") or None, abstract=row.get("abstract") or None,
+            source_identity=PreprintPlatform(platform=self.provider),
             authors=tuple(Author(name=name.strip()) for name in str(row.get("authors") or "").split(";") if name.strip()),
             publication_type="preprint", publication_date=_date_string(posted) if posted else None,
             dates=(posted,) if posted else (),

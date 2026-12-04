@@ -1,6 +1,8 @@
 from dataclasses import replace
 
 from allfold.application.browser_services import BrowserServiceSnapshot, paper_access_scope
+from allfold.application.collection_planner import ProductionCollectionService
+from allfold.application.workspace_tasks import WorkspaceTaskHost
 from allfold.persistence.paper_models import PaperMetadata
 from allfold.persistence.user_state import compare_write_user_state, read_user_state
 from allfold.source_identity import OpenAlexSource, SerialSource
@@ -28,6 +30,9 @@ def test_unfollowing_preserves_access_to_the_actual_source(tmp_path):
     assert paper_access_scope(actual, BrowserServiceSnapshot.read(config)) == (
         service.id, "assigned", (service.id,),
     )
+    document, _ = ProductionCollectionService(WorkspaceTaskHost(config)).plan(
+        metadata=actual, identities={('doi', '10.1234/example')})
+    assert document.service_id == service.id
 
     compare_write_user_state(config, replace(after.state, access_services=()), after.revision)
     assert paper_access_scope(actual, BrowserServiceSnapshot.read(config)) == (None, "unassigned", ())

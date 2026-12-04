@@ -11,7 +11,7 @@ from pathlib import Path
 from allfold.persistence.safe_write import _open_directory_nofollow
 
 from allfold.identifiers import normalize_external_id, normalize_journal_issn
-from allfold.models import Author, CanonicalPaper, ExternalIds, MetadataSource, ProviderWorkEvidence, ProviderTopic, EvidenceDateKind, SourceFieldEvidence, parse_publication_date
+from allfold.models import Author, ExternalIds, MetadataSource, ProviderWorkEvidence, ProviderTopic, EvidenceDateKind, SourceFieldEvidence, parse_publication_date
 
 
 class WoSQueryError(ValueError):
@@ -294,37 +294,37 @@ def read_export(filename: str, relative_name: str, root: Path | None = None) -> 
         os.close(directory)
 
 
-@dataclass
 class WoSRecords:
-    """Invocation-local DOI union; conflicting incoming evidence is quarantined."""
-    papers: dict
-    uts: dict
-    conflicts: set
+    """Invocation-local evidence ledger, including records without a title."""
 
     def __init__(self):
-        self.papers, self.uts, self.conflicts = {}, {}, set()
+        self.records, self.uts, self.conflicts = {}, {}, set()
 
-    def add(self, paper: CanonicalPaper):
-        doi = paper.doi or next(f'{key}:{value}' for key, value in paper.external_ids.model_dump(exclude_none=True).items() if key in {'wos', 'pmid'})
-        for source in paper.sources:
-            previous = self.uts.get(source.record_id)
-            if previous and previous != doi:
-                self.conflicts.update((previous, doi))
-            self.uts[source.record_id] = doi
-        old = self.papers.get(doi)
+    @staticmethod
+    def identity_key(record: ProviderWorkEvidence) -> str:
+        ids = record.external_ids.model_dump(exclude_none=True)
+        return ids.get('doi') or next(f'{key}:{ids[key]}' for key in ('wos', 'pmid') if key in ids)
+
+    def add(self, record: ProviderWorkEvidence):
+        key = self.identity_key(record)
+        record_id = record.provenance.record_id
+        previous = self.uts.get(record_id)
+        if previous and previous != key:
+            self.conflicts.update((previous, key))
+        self.uts[record_id] = key
+
+        old = self.records.get(key)
         if old:
             changes = {}
             for field in ('title', 'journal', 'abstract', 'publication_date'):
-                before, after = getattr(old.metadata, field), getattr(paper.metadata, field)
+                before, after = getattr(old, field), getattr(record, field)
                 if before and after and ' '.join(before.split()).casefold() != ' '.join(after.split()).casefold():
                     if field != 'publication_date' or not (before.startswith(after) or after.startswith(before)):
-                        self.conflicts.add(doi)
+                        self.conflicts.add(key)
                 if after and (not before or field == 'publication_date' and len(after) > len(before)):
                     changes[field] = after
-            if old.authors and paper.authors and old.authors != paper.authors:
-                self.conflicts.add(doi)
-            sources = {(s.provider, s.record_id): s for s in (*paper.sources, *old.sources)}
-            paper = old.model_copy(update=dict(metadata=old.metadata.model_copy(update=changes),
-                authors=old.authors or paper.authors, sources=tuple(sources.values()),
-                journal_issns=tuple(sorted(set(old.journal_issns + paper.journal_issns)))))
-        self.papers[doi] = paper
+            if old.authors and record.authors and old.authors != record.authors:
+                self.conflicts.add(key)
+            changes['authors'] = old.authors or record.authors
+            record = old.model_copy(update=changes)
+        self.records[key] = record
