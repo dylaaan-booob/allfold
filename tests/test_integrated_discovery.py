@@ -2,7 +2,7 @@ from datetime import date
 import httpx
 import pytest
 
-from allfold.keywords import parse_keyword_expression
+from allfold.application.provider_search import exact_lookup, keyword_search
 from allfold.config import JournalConfig
 
 
@@ -118,14 +118,20 @@ def test_work_level_biomedical_ids_do_not_merge_formal_doi_free_records():
 
 
 def test_openalex_rejects_work_without_returned_primary_journal_identity():
-    from allfold.providers.integrated import DiscoveryClient, SourceScope
-    requests=[]
-    with DiscoveryClient('openalex', transport=httpx.MockTransport(lambda request: requests.append(request) or httpx.Response(200,
-        json={'results':[{'id':'https://openalex.org/W123','title':'Learning'}], 'meta':{'count':1}})), interval=0) as client:
-        found=client.discover(SourceScope('journal','Journal',issns=('0006-341X','1541-0420')),parse_keyword_expression('learning'),date(2026,1,1),date(2026,12,31))
-    assert not found.records and found.status=='failed'
-    assert any('primary journal identity' in value for value in found.limitations)
-    assert len(requests)==1 and requests[0].url.path=='/works'
+    from allfold.providers.integrated import DiscoveryClient
+
+    requests, pages = [], []
+    def respond(request):
+        requests.append(request)
+        return httpx.Response(200, json={'results':[{'id':'https://openalex.org/W123','title':'Learning',
+            'locations':[{'source':{'type':'journal', 'issn':['0006-341X']}}]}], 'meta':{'count':1}})
+    with DiscoveryClient('openalex', transport=httpx.MockTransport(respond), interval=0) as client:
+        found = keyword_search(client, expression='learning', issns=('0006-341X','1541-0420'),
+                               start=date(2026, 1, 1), end=date(2026, 12, 31), limit=None,
+                               batch=lambda *values: pages.append(values))
+    assert found.reason == 'upstream_failure'
+    assert pages == [((), 1, 1)]
+    assert len(requests) == 1 and requests[0].url.path == '/works'
 
 
 def test_openalex_journal_issue_is_not_a_paper_candidate():
@@ -137,52 +143,67 @@ def test_openalex_journal_issue_is_not_a_paper_candidate():
 
 
 def test_openalex_request_scopes_native_keywords_source_and_dates():
-    from allfold.providers.integrated import DiscoveryClient, SourceScope
-    requests = []
-    def handler(request):
+    from allfold.providers.integrated import DiscoveryClient
+    from test_openalex_discovery_many import work
+
+    requests, batches = [], []
+    def respond(request):
         requests.append(request)
-        if '/sources/' in request.url.path:
-            return httpx.Response(200, json={'id':'https://openalex.org/S123','issn':['0006-341X']})
-        return httpx.Response(200, json={'results':[{'id':'https://openalex.org/W1','doi':'https://doi.org/10.1234/native', 'title':'Title without search words','publication_date':'2026-01-02','primary_location':{'source':{'issn':['0006-341X']}}}], 'meta':{'count':1,'next_cursor':None}})
-    with DiscoveryClient('openalex', transport=httpx.MockTransport(handler), interval=0) as client:
-        result=client.discover(SourceScope('journal','Journal',issns=('0006-341X',)),parse_keyword_expression('statist* AND (learning OR "graph model")'),date(2026,1,1),date(2026,2,28))
-    assert result.status == 'complete'
-    assert len(result.records) == 1 # Native hits are not subjected to a second local filter.
-    params = requests[-1].url.params
-    assert params['search.title_abstract_keywords.exact'] == '(statist* AND (learning OR "graph model"))'
-    assert 'search' not in params and 'search.exact' not in params
-    assert 'primary_location.source.issn:0006-341X' in params['filter']
-    assert len(requests)==1
-    assert 'from_publication_date:2026-01-01' in params['filter']
-    assert 'to_publication_date:2026-02-28' in params['filter']
+        assert request.url.path == '/works'
+        row = work(1, title='Title without search words', publication_date='2026-01-02')
+        return httpx.Response(200, json={'results':[row], 'meta':{'count':1,'next_cursor':None}})
+    query = 'statist* AND (learning OR "graph model")'
+    with DiscoveryClient('openalex', transport=httpx.MockTransport(respond), interval=0) as client:
+        result = keyword_search(client, expression=query, issns=('0006-341X',), start=date(2026, 1, 1),
+                                end=date(2026, 2, 28), limit=None, batch=lambda *values: batches.append(values))
+    assert result.reason == 'exhausted'
+    assert batches[0][0][0].title == 'Title without search words'
+    request, = requests
+    params = request.url.params
+    assert params['search.exact'] == query
+    assert params['filter'] == ('primary_location.source.issn:0006-341X,primary_location.source.type:journal,'
+                                'from_publication_date:2026-01-01,to_publication_date:2026-02-28')
 
 
-def test_europe_pmc_discovery_refuses_without_network_but_exact_lookup_remains():
-    from allfold.providers.integrated import DiscoveryClient, SourceScope
-    requests=[]
-    def handler(request):
+def test_europe_pmc_keyword_is_unavailable_and_ppr_lookup_is_source_bound():
+    from allfold.application.provider_lookup import provider_client
+    from allfold.providers.integrated import DiscoveryError
+
+    requests, pages = [], []
+    def respond(request):
         requests.append(request)
-        return httpx.Response(200,json={'hitCount':1,'resultList':{'result':[{'id':'42','source':'MED','title':'A known record','keywordList':{'keyword':['indexed term']}}]}})
-    with DiscoveryClient('europe_pmc',transport=httpx.MockTransport(handler),interval=0) as client:
-        result=client.discover(SourceScope('journal','Test',issns=('0006-341X',)),parse_keyword_expression('learning'),date(2026,1,1),date(2026,2,28))
-        assert result.status=='failed' and not requests
-        record=client.lookup('pmid','42')[0]
-    assert record.external_ids.model_dump()['pmid']=='42'
-    assert record.indexed_terms[0].value=='indexed term'
-    assert 'EXT_ID:"42" AND SRC:MED' in requests[0].url.params['query']
+        return httpx.Response(200,json={'hitCount':1,'resultList':{'result':[{'id':'PPR42',
+            'source':'PPR','title':'A known preprint','keywordList':{'keyword':['indexed term']}}]}})
+    with provider_client('europe_pmc', transport=httpx.MockTransport(respond), interval=0) as client:
+        with pytest.raises(DiscoveryError):
+            keyword_search(client, expression='learning', issns=('0006-341X',), start=None, end=None,
+                           limit=None, batch=lambda *_: pytest.fail('Unexpected keyword result'))
+        assert not requests
+        result = exact_lookup(client, namespace='europe_pmc', identifiers=('PPR:PPR42',),
+                              batch=lambda *values: pages.append(values))
+    assert result.reason == 'exhausted'
+    [(rows, count, matched_total)] = pages
+    record, = rows
+    assert record.external_ids.europe_pmc == 'PPR:PPR42'
+    assert (count, matched_total) == (1, 1)
+    assert record.indexed_terms[0].value == 'indexed term'
+    assert requests[0].url.params['query'] == 'SRC:PPR AND (EXT_ID:PPR42)'
 
 
-def test_cancellation_during_response_stops_pagination_and_keeps_cancelled_state():
+def test_cancellation_during_response_stops_pagination():
     from threading import Event
-    from allfold.providers.integrated import DiscoveryClient, SourceScope
-    cancel=Event();calls=[]
-    def handler(request):
-        calls.append(request);cancel.set()
+    from allfold.providers.integrated import Cancelled, DiscoveryClient
+
+    cancel, calls = Event(), []
+    def respond(request):
+        calls.append(request)
+        cancel.set()
         return httpx.Response(200,json={'hitCount':0,'resultList':{'result':[]}})
-    with DiscoveryClient('pubmed',transport=httpx.MockTransport(handler),interval=0,cancel_event=cancel) as client:
-        result=client.discover(SourceScope('journal','Journal',issns=('0006-341X',)),parse_keyword_expression('learning'),date(2026,1,1),date(2026,12,31))
-    assert result.status=='cancelled'
-    assert not result.records and len(calls)==1
+    with DiscoveryClient('pubmed', transport=httpx.MockTransport(respond), interval=0, cancel_event=cancel) as client:
+        with pytest.raises(Cancelled):
+            keyword_search(client, expression='learning', issns=('0006-341X',), start=None, end=None, limit=None,
+                           batch=lambda *_: pytest.fail('Canceled request published'))
+    assert len(calls) == 1
 
 
 def test_openalex_locations_supply_preprint_ids_without_guessing_from_accepted_version():

@@ -29,20 +29,12 @@ def has_entrez_error(payload, *, queried_issns=()):
     return any(errors.values())
 
 
-def has_keyword_warning(data, expression):
-    """Match the named warning to a compiled Title/Abstract operand."""
+def has_keyword_warning(data):
+    """Detect terms Entrez had to reinterpret, without using service text in status."""
     warnings = data.get('warninglist') or {}
     if not isinstance(warnings, dict):
-        return False
-    terms = {term.strip('"').casefold() for term in re.findall(
-        r'("[^"]+"|[\w*]+)\[Title/Abstract\]', expression)}
-    for key in ('quotedphrasesnotfound', 'phrasesignored'):
-        for phrase in warnings.get(key) or ():
-            if isinstance(phrase, str):
-                text = re.sub(r'\[(?:title/abstract|tiab)\]$', '', phrase.strip(), flags=re.I)
-                if ' '.join(text.strip('"').split()).casefold() in terms:
-                    return True
-    return False
+        return True
+    return any(warnings.get(name) for name in ('quotedphrasesnotfound', 'phrasesignored'))
 
 
 def esearch_identifiers(payload):
@@ -110,74 +102,79 @@ def _relation(kind, identifier):
     return None
 
 
-def fetch_records(xml):
+def fetch_articles(xml):
     try:
         root = ET.fromstring(xml)
     except ET.ParseError:
         raise DiscoveryError('PubMed: invalid EFetch XML') from None
     if root.tag != 'PubmedArticleSet' or root.find('.//ERROR') is not None or root.find('.//Error') is not None:
         raise DiscoveryError('PubMed: Entrez application error or invalid EFetch document')
-    records = []
-    for item in root:
-        if item.tag != 'PubmedArticle':
-            raise DiscoveryError('PubMed: unsupported or incomplete EFetch article')
-        citation, data = item.find('MedlineCitation'), item.find('PubmedData')
-        pmid = normalize_external_id('pmid', citation.findtext('PMID') if citation is not None else None)
-        article = citation.find('Article') if citation is not None else None
-        if not pmid or article is None:
-            raise DiscoveryError('PubMed: EFetch article lacks direct PMID or bibliography')
-        ids = {'pmid':pmid}
-        for identity in data.findall('./ArticleIdList/ArticleId') if data is not None else ():
-            kind, value = identity.get('IdType'), _text(identity)
-            if kind == 'pubmed' and normalize_external_id('pmid', value) != pmid:
-                raise IdentityMismatch('PubMed: conflicting direct PMID')
-            if kind == 'doi' and (doi := valid_doi(value)):
-                if ids.get('doi') and ids['doi'] != doi:
-                    raise IdentityMismatch('PubMed: conflicting direct DOI')
-                ids['doi'] = doi
-            if kind == 'pmc' and (pmcid := normalize_external_id('pmcid', value)):
-                ids['pmcid'] = pmcid
-        # ELocationID identifies this Article, unlike cited ReferenceList DOIs.
-        for identity in article.findall('ELocationID'):
-            if identity.get('EIdType') == 'doi' and identity.get('ValidYN', 'Y') == 'Y' and (doi := valid_doi(_text(identity))):
-                if ids.get('doi') and ids['doi'] != doi:
-                    raise IdentityMismatch('PubMed: conflicting direct DOI')
-                ids['doi'] = doi
-        preprint = (any(_text(node).casefold() == 'preprint' for node in article.findall('./PublicationTypeList/PublicationType'))
-            or any(node.get('RefType', '').casefold() == 'preprintof' for node in citation.findall('./CommentsCorrectionsList/CommentsCorrections')))
-        publication_type = 'preprint' if preprint else 'journal'
-        dates = []
-        for event in data.findall('./History/PubMedPubDate') if data is not None else ():
-            label = event.get('PubStatus')
-            if label in EVENTS and (fact := _event(_date(event), EVENTS[label], 'PubMedPubDate:' + label, pmid, publication_type)):
-                dates.append(fact)
-        for event in article.findall('ArticleDate'):
-            if event.get('DateType') == 'Electronic' and (fact := _event(_date(event), 'published-online', 'ArticleDate:Electronic', pmid, publication_type)):
-                dates.append(fact)
-        publication = _date(article.find('./Journal/JournalIssue/PubDate'))
-        if fact := _event(publication, 'published', 'JournalIssue:PubDate', pmid, publication_type):
+    return tuple(root)
+
+
+def fetch_records(xml):
+    return tuple(fetch_record(item) for item in fetch_articles(xml))
+
+
+def fetch_record(item):
+    if item.tag != 'PubmedArticle':
+        raise DiscoveryError('PubMed: unsupported or incomplete EFetch article')
+    citation, data = item.find('MedlineCitation'), item.find('PubmedData')
+    pmid = normalize_external_id('pmid', citation.findtext('PMID') if citation is not None else None)
+    article = citation.find('Article') if citation is not None else None
+    if not pmid or article is None:
+        raise DiscoveryError('PubMed: EFetch article lacks direct PMID or bibliography')
+    ids = {'pmid':pmid}
+    for identity in data.findall('./ArticleIdList/ArticleId') if data is not None else ():
+        kind, value = identity.get('IdType'), _text(identity)
+        if kind == 'pubmed' and normalize_external_id('pmid', value) != pmid:
+            raise IdentityMismatch('PubMed: conflicting direct PMID')
+        if kind == 'doi' and (doi := valid_doi(value)):
+            if ids.get('doi') and ids['doi'] != doi:
+                raise IdentityMismatch('PubMed: conflicting direct DOI')
+            ids['doi'] = doi
+        if kind == 'pmc' and (pmcid := normalize_external_id('pmcid', value)):
+            ids['pmcid'] = pmcid
+    # ELocationID identifies this Article, unlike cited ReferenceList DOIs.
+    for identity in article.findall('ELocationID'):
+        if identity.get('EIdType') == 'doi' and identity.get('ValidYN', 'Y') == 'Y' and (doi := valid_doi(_text(identity))):
+            if ids.get('doi') and ids['doi'] != doi:
+                raise IdentityMismatch('PubMed: conflicting direct DOI')
+            ids['doi'] = doi
+    preprint = (any(_text(node).casefold() == 'preprint' for node in article.findall('./PublicationTypeList/PublicationType'))
+        or any(node.get('RefType', '').casefold() == 'preprintof' for node in citation.findall('./CommentsCorrectionsList/CommentsCorrections')))
+    publication_type = 'preprint' if preprint else 'journal'
+    dates = []
+    for event in data.findall('./History/PubMedPubDate') if data is not None else ():
+        label = event.get('PubStatus')
+        if label in EVENTS and (fact := _event(_date(event), EVENTS[label], 'PubMedPubDate:' + label, pmid, publication_type)):
             dates.append(fact)
-        authors = []
-        for author in article.findall('./AuthorList/Author'):
-            name = _text(author.find('CollectiveName')) or ' '.join(filter(None, (author.findtext('ForeName') or author.findtext('Initials'), author.findtext('LastName'))))
-            if name:
-                authors.append(Author(name=name))
-        abstract = []
-        for part in article.findall('./Abstract/AbstractText'):
-            text, label = _article_text(part), part.get('Label')
-            if text:
-                abstract.append(f'{label}: {text}' if label else text)
-        refs = tuple(ref for relation in citation.findall('./CommentsCorrectionsList/CommentsCorrections')
-                     if (ref := _relation(relation.get('RefType'), relation.findtext('PMID'))))
-        issns = tuple(dict.fromkeys(value.upper() for value in (article.findtext('./Journal/ISSN'), citation.findtext('./MedlineJournalInfo/ISSNLinking')) if value and re.fullmatch(r'\d{4}-\d{3}[\dXx]', value)))
-        records.append(ProviderWorkEvidence(provenance=MetadataSource(provider='pubmed', record_id=pmid,
-            retrieved_at=datetime.now(timezone.utc), url=f'https://pubmed.ncbi.nlm.nih.gov/{pmid}/'),
-            title=_article_text(article.find('ArticleTitle')) or None, journal=article.findtext('./Journal/Title'),
-            journal_issns=issns, publication_type=publication_type, publication_date=publication,
-            abstract='\n'.join(abstract) or None, authors=tuple(authors), external_ids=ExternalIds(**ids), dates=tuple(dates), related_ids=refs,
-            volume=article.findtext('./Journal/JournalIssue/Volume'), issue=article.findtext('./Journal/JournalIssue/Issue'),
-            pages=article.findtext('./Pagination/MedlinePgn')))
-    return tuple(records)
+    for event in article.findall('ArticleDate'):
+        if event.get('DateType') == 'Electronic' and (fact := _event(_date(event), 'published-online', 'ArticleDate:Electronic', pmid, publication_type)):
+            dates.append(fact)
+    publication = _date(article.find('./Journal/JournalIssue/PubDate'))
+    if fact := _event(publication, 'published', 'JournalIssue:PubDate', pmid, publication_type):
+        dates.append(fact)
+    authors = []
+    for author in article.findall('./AuthorList/Author'):
+        name = _text(author.find('CollectiveName')) or ' '.join(filter(None, (author.findtext('ForeName') or author.findtext('Initials'), author.findtext('LastName'))))
+        if name:
+            authors.append(Author(name=name))
+    abstract = []
+    for part in article.findall('./Abstract/AbstractText'):
+        text, label = _article_text(part), part.get('Label')
+        if text:
+            abstract.append(f'{label}: {text}' if label else text)
+    refs = tuple(ref for relation in citation.findall('./CommentsCorrectionsList/CommentsCorrections')
+                 if (ref := _relation(relation.get('RefType'), relation.findtext('PMID'))))
+    issns = tuple(dict.fromkeys(value.upper() for value in (article.findtext('./Journal/ISSN'), citation.findtext('./MedlineJournalInfo/ISSNLinking')) if value and re.fullmatch(r'\d{4}-\d{3}[\dXx]', value)))
+    return ProviderWorkEvidence(provenance=MetadataSource(provider='pubmed', record_id=pmid,
+        retrieved_at=datetime.now(timezone.utc), url=f'https://pubmed.ncbi.nlm.nih.gov/{pmid}/'),
+        title=_article_text(article.find('ArticleTitle')) or None, journal=article.findtext('./Journal/Title'),
+        journal_issns=issns, publication_type=publication_type, publication_date=publication,
+        abstract='\n'.join(abstract) or None, authors=tuple(authors), external_ids=ExternalIds(**ids), dates=tuple(dates), related_ids=refs,
+        volume=article.findtext('./Journal/JournalIssue/Volume'), issue=article.findtext('./Journal/JournalIssue/Issue'),
+        pages=article.findtext('./Pagination/MedlinePgn'))
 
 
 def _summary_date(value):

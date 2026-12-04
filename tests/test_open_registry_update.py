@@ -1,5 +1,6 @@
 """An offline Registry replacement changes lookup evidence across application starts."""
 from contextlib import closing
+from datetime import date
 import sqlite3
 from uuid import uuid4
 
@@ -8,6 +9,7 @@ import httpx
 import pytest
 
 from allfold.application.browser_services import paper_access_scope
+from allfold.application.provider_search import keyword_search
 from allfold.application.journal_covers import cover_details, save_crop, upload_cover
 from allfold.application.research_scope import confirm_research_scope, export_research_scope, preview_research_scope
 from allfold.config import AccessService, JournalConfig
@@ -16,7 +18,7 @@ from allfold.models import ExternalIds
 from allfold.persistence.paper_models import PaperMetadata
 from allfold.persistence.paper_repository import PaperRepository
 from allfold.persistence.safe_write import ContentChangedError
-from allfold.providers.integrated import DiscoveryClient, SourceScope
+from allfold.providers.integrated import DiscoveryClient
 from allfold.providers.wos import combined_query, compile_wos_query
 from allfold.web.app import create_app
 from electron_test_helpers import OfflineBridge
@@ -29,7 +31,7 @@ def provider_queries(config):
     """Capture outbound PubMed and OpenAlex requests and the WoS advanced search expression."""
     dates = ("2026-01-01", "2026-01-31")
     expression = parse_keyword_expression("causal")
-    scopes = tuple(SourceScope("journal", journal.name, journal.key, journal.identifiers) for journal in config.journals)
+    issns = tuple(issn for journal in config.journals for issn in journal.identifiers)
     queries = {}
     for provider, path, field, reply in (
         ('pubmed', '/esearch.fcgi', 'term', {'esearchresult': {'count': '0', 'idlist': []}}),
@@ -41,8 +43,10 @@ def provider_queries(config):
             outgoing.append(request.url.params[field])
             return httpx.Response(200, json=reply)
         with DiscoveryClient(provider, interval=0, transport=httpx.MockTransport(empty)) as discovery:
-            results = discovery.discover_many(scopes, expression, *dates)
-        assert [result.status for result in results] == ['empty'] * len(config.journals)
+            result = keyword_search(discovery, expression='causal', issns=issns,
+                                    start=date.fromisoformat(dates[0]), end=date.fromisoformat(dates[1]),
+                                    limit=None, batch=lambda *_: pytest.fail('Unexpected batch'))
+        assert result.reason == 'zero_matches' and result.matched_total == 0
         queries[provider], = outgoing
     queries['wos'] = combined_query(compile_wos_query(expression), config.journals, *dates)
     return queries

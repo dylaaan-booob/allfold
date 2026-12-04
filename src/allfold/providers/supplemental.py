@@ -10,7 +10,7 @@ from allfold.identifiers import normalize_external_id, valid_doi, supported_prep
 from allfold.models import Author, EvidenceDate, EvidenceDateKind, ExternalIds, MetadataSource, ProviderRecordRef, ProviderTopic, ProviderWorkEvidence
 from allfold.providers.crossref import normalize_crossref_discovered_work
 from allfold.paper_dates import date_value as _date_string, source_date as _iso_date
-from allfold.providers.integrated import DiscoveryClient, DiscoveryError, IdentityMismatch, ProviderHTTPError
+from allfold.providers.integrated import DiscoveryClient, DiscoveryError, IdentityMismatch, ProviderHTTPError, ResultCountMismatch
 from allfold.source_identity import PreprintPlatform
 
 
@@ -136,27 +136,32 @@ class SupplementalClient(DiscoveryClient):
         for offset in range(0, len(ids), 200):
             group = ids[offset:offset + 200]
             try:
-                content = self.request('/api/query', {'id_list': ','.join(group), 'max_results': len(group)}, response_format='xml')
-                records, wrong, failures = self._arxiv_feed(content, set(group))
-                for key in group:
-                    if key in failures:
-                        results[key] = failures[key]
-                        continue
-                    matches = [record for record in records if record.external_ids.arxiv == key]
-                    # Repeated identical entries are harmless. Conflicting duplicate
-                    # identities cannot be silently selected by response order.
-                    unique = {record.model_dump_json(exclude={'provenance': {'retrieved_at'}}): record for record in matches}
-                    results[key] = (IdentityMismatch('arXiv returned conflicting duplicate identities') if len(unique) > 1 else
-                        tuple(unique.values()) if unique else
-                        IdentityMismatch('arXiv response contains an unexpected identity') if wrong else ())
+                matched, _, _ = self.arxiv_exact_batch(group)
+                results.update(matched)
             except (ValueError, OSError, RuntimeError, TypeError, AttributeError) as error:
                 for key in group:
                     results[key] = error
         return results
 
+    def arxiv_exact_batch(self, group):
+        content = self.request('/api/query', {'id_list': ','.join(group), 'max_results': len(group)}, response_format='xml')
+        records, wrong, failures, count = self._arxiv_feed(content, set(group))
+        results = {}
+        for key in group:
+            if key in failures:
+                results[key] = failures[key]
+                continue
+            matches = [record for record in records if record.external_ids.arxiv == key]
+            # Identical repeats preserve evidence; conflicting versions cannot
+            # be silently selected by response order.
+            unique = {record.model_dump_json(exclude={'provenance': {'retrieved_at'}}): record for record in matches}
+            results[key] = (IdentityMismatch('arXiv returned conflicting duplicate identities') if len(unique) > 1 else
+                tuple(unique.values()) if unique else
+                IdentityMismatch('arXiv response contains an unexpected identity') if wrong else ())
+        return results, wrong, count
+
     def _europe_many(self, namespace, identifiers):
         """Formal PMID association batches and exact preprint IDs only."""
-        from allfold.providers.integrated import SourceScope
         from allfold.providers.discovery_evidence import normalize_europe_pmc
         requested = []
         for value in dict.fromkeys(identifiers):
@@ -188,27 +193,24 @@ class SupplementalClient(DiscoveryClient):
         for group in groups:
             found, seen = {key: [] for key in group}, set()
             try:
-                for raw, _, _ in self._europe_pages(query(group)):
-                    if raw is None:
-                        continue
-                    key = (normalize_external_id('doi', raw.get('doi')) if namespace == 'doi' else
-                        str(raw.get('id')) if namespace == 'pmid' and raw.get('source') == 'MED' else
-                        f"{raw.get('source')}:{raw.get('id')}")
-                    if key not in found:
-                        raise IdentityMismatch('Europe PMC batch returned an unexpected identity')
-                    identity = raw.get('source'), raw.get('id')
-                    if identity in seen:
-                        raise DiscoveryError('Incomplete: Europe PMC returned a duplicate result identity')
-                    seen.add(identity)
-                    journal = (raw.get('journalInfo') or {}).get('journal') or {}
-                    record = normalize_europe_pmc(raw, SourceScope('journal', journal.get('title') or ''))
-                    found[key].append(record)
+                for page, _ in self.europe_pages(query(group)):
+                    for raw in page:
+                        key = (normalize_external_id('doi', raw.get('doi')) if namespace == 'doi' else
+                            str(raw.get('id')) if namespace == 'pmid' and raw.get('source') == 'MED' else
+                            f"{raw.get('source')}:{raw.get('id')}")
+                        if key not in found:
+                            raise IdentityMismatch('Europe PMC batch returned an unexpected identity')
+                        identity = raw.get('source'), raw.get('id')
+                        if identity in seen:
+                            raise DiscoveryError('Incomplete: Europe PMC returned a duplicate result identity')
+                        seen.add(identity)
+                        found[key].append(normalize_europe_pmc(raw, None))
                 results.update((key, tuple(records)) for key, records in found.items())
             except (ValueError, OSError, RuntimeError, TypeError, AttributeError) as error:
                 results.update((key, PartialLookup(str(error), records) if records else error) for key, records in found.items())
         return results
 
-    def _doi_groups(self, identifiers, field, extra=()):
+    def doi_groups(self, identifiers, field, extra=()):
         group = []
         for raw in dict.fromkeys(identifiers):
             value = valid_doi(raw)
@@ -225,7 +227,7 @@ class SupplementalClient(DiscoveryClient):
         if group:
             yield group
 
-    def _crossref_pages(self, filters):
+    def crossref_pages(self, filters):
         cursor, cursors, count, total = '*', set(), 0, None
         while True:
             params = {'filter': filters, 'rows': min(self.page_size, 1000), 'cursor': cursor}
@@ -239,16 +241,13 @@ class SupplementalClient(DiscoveryClient):
             if type(expected) is not int or expected < 0:
                 raise DiscoveryError('Crossref response has invalid total-results')
             if total is not None and expected != total:
-                raise DiscoveryError('Incomplete: Crossref result total changed during pagination')
+                raise ResultCountMismatch('Crossref: result total changed during pagination')
             total = expected
             rows = message['items']
             if count + len(rows) > total:
-                raise DiscoveryError('Crossref returned more records than its reported total')
-            for raw in rows:
-                count += 1
-                if not isinstance(raw, dict):
-                    raise DiscoveryError('Crossref returned an invalid work item')
-                yield raw
+                raise ResultCountMismatch('Crossref returned more records than its reported total')
+            count += len(rows)
+            yield rows, total
             if count >= total:
                 return
             next_cursor = message.get('next-cursor')
@@ -257,16 +256,23 @@ class SupplementalClient(DiscoveryClient):
             cursors.add(cursor)
             cursor = next_cursor
 
+    def _crossref_pages(self, filters):
+        for page, _ in self.crossref_pages(filters):
+            for raw in page:
+                if not isinstance(raw, dict):
+                    raise DiscoveryError('Crossref returned an invalid work item')
+                yield raw
+
     def _crossref_many(self, identifiers):
         results = {}
-        for group in self._doi_groups(identifiers, 'doi'):
+        for group in self.doi_groups(identifiers, 'doi'):
             found = {doi: [] for doi in group}
             try:
                 for raw in self._crossref_pages(','.join('doi:' + doi for doi in group)):
                     doi = valid_doi(raw.get('DOI'))
                     if doi not in found:
                         raise IdentityMismatch('Crossref batch returned an unexpected DOI')
-                    found[doi].extend(self._crossref_record(raw))
+                    found[doi].extend(self.crossref_record(raw))
                 results.update((doi, tuple(records)) for doi, records in found.items())
             except (ValueError, OSError, RuntimeError, TypeError, AttributeError) as error:
                 results.update((doi, PartialLookup(str(error), records) if records else error) for doi, records in found.items())
@@ -280,7 +286,7 @@ class SupplementalClient(DiscoveryClient):
         relation entries in the same work.
         """
         results = {}
-        for group in self._doi_groups(identifiers, 'relation.object', ('relation.type:is-preprint-of',)):
+        for group in self.doi_groups(identifiers, 'relation.object', ('relation.type:is-preprint-of',)):
             found, seen = {doi: [] for doi in group}, set()
             try:
                 filters = ','.join(['relation.type:is-preprint-of', *('relation.object:' + doi for doi in group)])
@@ -294,7 +300,7 @@ class SupplementalClient(DiscoveryClient):
                     targets &= set(group)
                     if not targets:
                         raise IdentityMismatch('Crossref reverse result lacks the requested explicit target relation')
-                    records = self._crossref_record(raw)
+                    records = self.crossref_record(raw)
                     for target in sorted(targets):
                         if (target, preprint) in seen:
                             continue
@@ -320,7 +326,8 @@ class SupplementalClient(DiscoveryClient):
             raise DiscoveryError("arXiv response is not an Atom feed")
         ns = {"a": "http://www.w3.org/2005/Atom", "arxiv": "http://arxiv.org/schemas/atom"}
         records, wrong, failures = [], False, {}
-        for entry in root.findall("a:entry", ns):
+        entries = root.findall("a:entry", ns)
+        for entry in entries:
             url = entry.findtext("a:id", "", ns)
             identifier = normalize_external_id('arxiv', url)
             if identifier not in requested:
@@ -348,13 +355,13 @@ class SupplementalClient(DiscoveryClient):
                 ))
             except (ValueError, TypeError, AttributeError) as error:
                 failures[identifier] = error
-        return tuple(records), wrong, failures
+        return tuple(records), wrong, failures, len(entries)
 
-    def _collection(self, path, *, doi):
+    def _collection(self, path, *, doi, allow_404=True):
         try:
             data = self.request(path, {})
         except ProviderHTTPError as error:
-            if error.status == 404:
+            if allow_404 and error.status == 404:
                 return []
             raise
         messages = data.get("messages", [])
@@ -373,7 +380,7 @@ class SupplementalClient(DiscoveryClient):
             raise DiscoveryError(f"{self.provider}: invalid identifier metadata collection")
         return rows
 
-    def _bio_record(self, row, doi):
+    def preprint_record(self, row, doi):
         if valid_doi(row.get("doi")) != doi:
             raise IdentityMismatch(f"{self.provider}: response DOI does not match requested identity")
         if row.get("server") and str(row["server"]).casefold() != self.provider:
@@ -396,11 +403,15 @@ class SupplementalClient(DiscoveryClient):
             indexed_terms=(ProviderTopic(value=row["category"], source=self.provider, kind="category"),) if row.get("category") else (),
         )
 
+    def native_preprint_rows(self, doi):
+        return self._collection(f"/details/{self.provider}/{_native_doi_path(doi)}/na/json", doi=doi,
+                                allow_404=False)
+
     def _bio_details(self, doi):
         # This client lives for one operation, including all selected Papers.
         # Embedded publication lookups and direct preprint lookups share results.
         if doi not in self._details_cache:
-            self._details_cache[doi] = tuple(self._bio_record(row, doi) for row in
+            self._details_cache[doi] = tuple(self.preprint_record(row, doi) for row in
                 self._collection(f"/details/{self.provider}/{_native_doi_path(doi)}/na/json", doi=doi))
         return self._details_cache[doi]
 
@@ -449,9 +460,9 @@ class SupplementalClient(DiscoveryClient):
         raw = data.get("message")
         if not isinstance(raw, dict) or valid_doi(raw.get("DOI")) != doi:
             raise IdentityMismatch("Crossref response DOI does not match requested identity")
-        return self._crossref_record(raw)
+        return self.crossref_record(raw)
 
-    def _crossref_record(self, raw):
+    def crossref_record(self, raw):
         doi = valid_doi(raw.get('DOI'))
         if not doi:
             raise IdentityMismatch('Crossref work lacks valid DOI identity')

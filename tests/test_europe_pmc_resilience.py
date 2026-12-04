@@ -1,11 +1,9 @@
 """Europe PMC transient outages must not masquerade as access challenges or Empty."""
-from datetime import date
 from threading import Event
 
 import httpx
 import pytest
 
-from allfold.keywords import parse_keyword_expression
 from allfold.progress import ActivityKind
 from allfold.providers.integrated import DiscoveryResult, SourceScope
 from allfold.providers.supplemental import SupplementalClient
@@ -13,7 +11,6 @@ from test_provider_resilience import Clock
 
 
 SOURCE = SourceScope('journal', 'Biometrics', issns=('0006-341X',))
-QUERY = parse_keyword_expression('statist*')
 
 
 def page(identifier='42', *, total=1, cursor=None):
