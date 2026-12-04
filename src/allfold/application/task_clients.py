@@ -1,7 +1,7 @@
 """Independent, execution-owned Provider clients over application-owned pacing.
 
 The runtime supplies captured authority, cancellation and one absolute deadline.
-Neither factory nor attempt borrows a Run snapshot, connection or request cache.
+Each attempt owns its own captured inputs, connections and request caches.
 """
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
@@ -13,7 +13,7 @@ from allfold.providers.integrated import PROVIDERS
 
 
 def new_provider_pacing():
-    """Create one host pacing state shared by Run and independent clients."""
+    """Create the pacing state shared by this application's Provider clients."""
     return {'lock': Lock()}
 
 

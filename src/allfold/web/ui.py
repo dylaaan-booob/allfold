@@ -9,8 +9,9 @@ from uuid import UUID
 from fastapi import FastAPI, Query, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import FileResponse, JSONResponse
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StrictInt
 
+from allfold.application.research import ResearchTarget, WorkspaceName
 from allfold.config import ConfigurationError
 from allfold.persistence.paper_database import UnsafePaperDatabase
 from allfold.persistence.paper_repository import (
@@ -33,9 +34,6 @@ def ui_page() -> FileResponse:
 class _Action(BaseModel):
     model_config = ConfigDict(extra="forbid")
     csrf_token: str | None = None
-
-
-WorkspaceName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
 
 
 class _CreateWorkspace(_Action):
@@ -133,20 +131,14 @@ def install_ui(app: FastAPI, csrf_token: str) -> None:
         except (ConfigurationError, PaperStorageError, OSError) as error:
             return response({'message': str(error)}, 409)
 
-    def mutate_workspace(request, body, mutate, *, initialize=False):
+    def mutate_workspace(request, body, mutate):
         if not valid(body):
             return response({'message': 'Invalid or missing CSRF token; refresh the page.'}, 403)
-        host = app.state.workspace_tasks
         try:
             accept_task_configuration(app)
             with app.state.settings_write_lock:
                 require_paper_context(request)
-                inputs = host.capture_inputs(credentials=False)
-                if body.repository_id is None and inputs.workspace_database is not None:
-                    raise StaleWriteError('Repository was initialized; refresh before creating a Workspace')
-                with host.research_repository(inputs, initialize=initialize,
-                                              expected_repository_id=body.repository_id) as repository:
-                    return response(dict(repository_id=repository.repository_id, workspace=mutate(repository)))
+                return response(mutate())
         except WorkspaceNotFoundError as error:
             return response({'message': str(error)}, 404)
         except (ConfigurationError, PaperStorageError, RuntimeError, ValueError, OSError) as error:
@@ -154,7 +146,7 @@ def install_ui(app: FastAPI, csrf_token: str) -> None:
 
     @app.post('/api/research/workspaces')
     def create_workspace(request: Request, body: _CreateWorkspace):
-        return mutate_workspace(request, body, lambda repository: repository.create_workspace(body.name), initialize=True)
+        return mutate_workspace(request, body, lambda: app.state.research.create_workspace(body.name, body.repository_id))
 
     @app.post('/api/research/workspaces/{workspace_id}/{action}')
     def change_workspace(request: Request, workspace_id: UUID, action: Literal['rename', 'delete', 'restore'],
@@ -162,14 +154,8 @@ def install_ui(app: FastAPI, csrf_token: str) -> None:
         if (action == 'rename') != (body.name is not None):
             return response({'message': 'Only renaming requires a Workspace name.'}, 422)
 
-        def apply(repository):
-            if action == 'rename':
-                return repository.rename_workspace(workspace_id, body.name)
-            if action == 'delete':
-                return repository.delete_workspace(workspace_id)
-            return repository.restore_workspace(workspace_id)
-
-        return mutate_workspace(request, body, apply)
+        target = ResearchTarget(repository_id=body.repository_id, workspace_id=workspace_id)
+        return mutate_workspace(request, body, lambda: app.state.research.change_workspace(target, action, body.name))
 
     @app.get('/api/papers')
     def paper_batch(repository_id: UUID, paper_id: Annotated[list[UUID], Query(min_length=1, max_length=64)]):

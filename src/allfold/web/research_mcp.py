@@ -1,0 +1,170 @@
+"""Loopback Streamable HTTP binding for the application's Research Service."""
+
+from __future__ import annotations
+
+import hmac
+import ipaddress
+import secrets
+from datetime import datetime, timezone
+from threading import Lock
+from typing import Any, Literal
+from uuid import UUID
+
+from fastapi import Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import JSONResponse
+from mcp.server.fastmcp import Context, FastMCP
+from mcp.server.fastmcp.exceptions import ToolError
+from pydantic import BaseModel, ConfigDict
+from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import Headers
+from starlette.routing import Route
+
+from allfold.application.research import (
+    ContextUpdate, ReadRequest, ResearchTarget, ScreeningRequest, WorkspaceName,
+)
+from allfold.application.research_queries import SearchQuery
+from allfold.persistence.paper_repository import PaperStorageError
+from allfold.persistence.safe_write import ContentChangedError
+from allfold.web.business_state import trusted_renderer
+from allfold.web.research_api import admit_research_command
+
+
+class MCPAccess:
+    def __init__(self, authority, publish):
+        self._authorities = {authority}
+        if authority.startswith('127.0.0.1:'):
+            self._authorities.add('localhost:' + authority.rsplit(':', 1)[1])
+        self.url = f'http://{authority}/mcp'
+        self._publish = publish
+        self._lock = Lock()
+        self._token = None
+        self._last_request = None
+
+    def manage(self, action):
+        with self._lock:
+            if action == 'rotate' or (action == 'enable' and self._token is None):
+                self._token, self._last_request = secrets.token_urlsafe(32), None
+            if action == 'disable':
+                self._token = self._last_request = None
+            result = dict(enabled=self._token is not None, url=self.url, last_request=self._last_request)
+            if action in {'enable', 'rotate', 'reveal'}:
+                result['token'] = self._token
+        if action in {'enable', 'disable', 'rotate'}:
+            self._publish('mcp-status')
+        return result
+
+    def check(self, scope, *, seen=False):
+        headers = Headers(scope=scope)
+        hosts, origins = headers.getlist('host'), headers.getlist('origin')
+        client = scope.get('client')
+        try:
+            loopback = bool(client and ipaddress.ip_address(client[0]).is_loopback)
+        except ValueError:
+            loopback = False
+        if (not loopback or scope['scheme'] != 'http' or len(hosts) != 1 or hosts[0] not in self._authorities
+                or origins not in ([], [f'http://{hosts[0]}'])):
+            return 403
+        with self._lock:
+            if self._token is None:
+                return 404
+            supplied = headers.getlist('authorization')
+            expected = f'Bearer {self._token}'
+            if len(supplied) != 1 or not supplied[0].isascii() or not hmac.compare_digest(supplied[0], expected):
+                return 401
+            first_request = self._last_request is None
+            if seen:
+                self._last_request = datetime.now(timezone.utc).isoformat()
+        if seen and first_request:
+            self._publish('mcp-status')
+        return None
+
+
+class _AuthorizedMCP:
+    def __init__(self, app, access):
+        self.app, self.access = app, access
+
+    async def __call__(self, scope, receive, send):
+        if status := self.access.check(scope, seen=True):
+            headers = {'Cache-Control': 'no-store'}
+            if status == 401:
+                headers['WWW-Authenticate'] = 'Bearer realm="Allfold"'
+            response = JSONResponse({'message': 'Local MCP access refused'}, status_code=status, headers=headers)
+            await response(scope, receive, send)
+            return
+        await self.app(scope, receive, send)
+
+
+class _AccessAction(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+    csrf_token: str | None = None
+    action: Literal['status', 'enable', 'disable', 'rotate', 'reveal']
+
+
+def install_research_mcp(app, service, *, authority, valid_csrf, publish):
+    access = MCPAccess(authority, publish)
+    sdk = FastMCP('Allfold Research',
+        instructions='Read the query_guide before Search. Search runs in Allfold. Use research_read to inspect its history and results.',
+        stateless_http=True, json_response=True, streamable_http_path='/mcp', log_level='WARNING')
+
+    async def call(ctx, operation, *args, command=False, refresh_configuration=True):
+        def authorize():
+            request = ctx.request_context.request
+            if request is None or access.check(request.scope) is not None:
+                raise ToolError('Local MCP access was revoked')
+
+        def invoke():
+            authorize()
+            try:
+                if command:
+                    data = admit_research_command(app, lambda: operation(*args), check=authorize,
+                                                  refresh_configuration=refresh_configuration)
+                else:
+                    data = operation(*args)
+                return jsonable_encoder(data)
+            except (PaperStorageError, ContentChangedError, OSError, ValueError, RuntimeError) as error:
+                raise ToolError(str(error)) from error
+
+        return await run_in_threadpool(invoke)
+
+    @sdk.tool(structured_output=True)
+    async def research_read(request: ReadRequest, ctx: Context) -> dict[str, Any]:
+        """Read local research facts, bounded result pages, or the Provider Query Guide."""
+        return await call(ctx, service.read, request)
+
+    @sdk.tool(structured_output=True)
+    async def research_search(target: ResearchTarget, query: SearchQuery, ctx: Context) -> dict[str, Any]:
+        """Start a single Provider search. Read the returned search_id in its original Workspace."""
+        return await call(ctx, service.start, target, query, command=True)
+
+    @sdk.tool(structured_output=True)
+    async def research_cancel(target: ResearchTarget, search_id: UUID, ctx: Context) -> dict[str, Any]:
+        """Request cancellation of a Search while keeping committed results."""
+        return await call(ctx, service.cancel, target, search_id, command=True, refresh_configuration=False)
+
+    @sdk.tool(structured_output=True)
+    async def research_screen(target: ResearchTarget, request: ScreeningRequest, ctx: Context) -> dict[str, Any]:
+        """Select Papers, exclude records, undo an exclusion, or reset the target Staging."""
+        return await call(ctx, service.screen, target, request, command=True)
+
+    @sdk.tool(structured_output=True)
+    async def research_update_context(target: ResearchTarget, update: ContextUpdate, ctx: Context) -> dict[str, Any]:
+        """Replace a Research Context using the revision from a context Read."""
+        return await call(ctx, service.update_context, target, update, command=True)
+
+    @sdk.tool(structured_output=True)
+    async def research_create_workspace(name: WorkspaceName, repository_id: UUID | None, ctx: Context) -> dict[str, Any]:
+        """Create a Research Workspace. Use null repository_id for an uninitialized Repository."""
+        return await call(ctx, service.create_workspace, name, repository_id, command=True)
+
+    app.router.routes.append(Route('/mcp', endpoint=_AuthorizedMCP(sdk.streamable_http_app(), access),
+                                   methods=['GET', 'POST', 'DELETE']))
+
+    @app.post('/api/ui/mcp/access')
+    def manage_mcp(request: Request, body: _AccessAction):
+        if not trusted_renderer(request, authority) or not valid_csrf(body.csrf_token):
+            return JSONResponse({'message': 'Untrusted renderer'}, status_code=403)
+        return JSONResponse(access.manage(body.action), headers={'Cache-Control': 'no-store'})
+
+    return sdk.session_manager

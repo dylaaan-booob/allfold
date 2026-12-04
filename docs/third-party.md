@@ -23,6 +23,10 @@ Dependencies and assets retain their individual terms.
   · [CC0 legal text](../resources/LICENSE-OpenAlex.txt)
   · [Input and artifact digests](../resources/journal-registry-release.json).
 - Python/npm locks: `uv.lock`, `electron/package-lock.json`, `tools/package-lock.json`.
+- The official MCP Python SDK is an MIT dependency pinned to 1.30.0. Its
+  maintained 1.x line uses the existing HTTPX and AnyIO stack.
+  [MCP Python SDK license](https://github.com/modelcontextprotocol/python-sdk/blob/v1.30.0/LICENSE)
+  · [SDK release](https://github.com/modelcontextprotocol/python-sdk/releases/tag/v1.30.0).
 - Pydoll 3.0.0: the Python adapter uses public APIs; retain its MIT notice from
   Electron NOTICE. No additional Chromium is supplied by that integration.
 

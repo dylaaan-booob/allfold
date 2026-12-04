@@ -1,9 +1,11 @@
 """Merged native PubMed discovery and capability-aware exact metadata batches."""
+from datetime import date
+
 import httpx
 import pytest
 
-from allfold.keywords import parse_keyword_expression
-from allfold.providers.integrated import DiscoveryClient, SourceScope
+from allfold.application.provider_search import exact_lookup, keyword_search
+from allfold.providers.integrated import Cancelled, DiscoveryClient, SourceScope
 
 A = SourceScope('journal', 'Journal A', 'a', ('0006-341X',))
 B = SourceScope('journal', 'Journal B', 'b', ('0090-5364',))
@@ -20,61 +22,75 @@ def article(pmid, issn, doi=None):
     <History><PubMedPubDate PubStatus="received"><Year>2026</Year><Month>04</Month><Day>02</Day></PubMedPubDate><PubMedPubDate PubStatus="accepted"><Year>2026</Year><Month>09</Month><Day>12</Day></PubMedPubDate></History></PubmedData></PubmedArticle>'''
 
 
-def test_merged_pubmed_history_fetch_preserves_pmid_only_and_page_callbacks():
+def search(client, *, issns=A.issns, start=date(2026, 10, 1), end=date(2026, 10, 31),
+           limit=100, batch=lambda *_: None):
+    return keyword_search(client, expression='causal[tiab]', issns=issns,
+                          start=start, end=end, limit=limit, batch=batch)
+
+
+def test_native_history_fetch_preserves_pmid_only_bibliography_and_raw_batch_count():
     calls, pages = [], []
     def response(request):
-        calls.append(request)
+        calls.append(request.url)
         if request.url.path.endswith('esearch.fcgi'):
-            return httpx.Response(200, json={'esearchresult': {'count':'2', 'idlist':['41','42'], 'webenv':'fixture-history', 'querykey':'1'}})
+            assert request.url.params['retmax'] == '2'
+            return httpx.Response(200, json={'esearchresult': {
+                'count':'500000', 'idlist':['41','42'], 'webenv':'fixture-history', 'querykey':'1'}})
         assert request.url.params['WebEnv'] == 'fixture-history'
         assert request.url.params['query_key'] == '1'
+        assert request.url.params['retmax'] == '1'
         index = int(request.url.params['retstart'])
-        return httpx.Response(200, text='<PubmedArticleSet>' + article(str(41+index), A.issns[0] if index == 0 else B.issns[0], '10.5555/a' if index == 0 else None) + '</PubmedArticleSet>')
+        rows = article(str(41 + index), A.issns[0] if index == 0 else B.issns[0], '10.5555/a' if index == 0 else None)
+        return httpx.Response(200, text='<PubmedArticleSet>' + rows + '</PubmedArticleSet>')
+
     with DiscoveryClient('pubmed', transport=httpx.MockTransport(response), interval=0, page_size=1) as client:
-        results = client.discover_many((A,B), parse_keyword_expression('causal'), '2026-10-01', '2026-10-31', records_callback=pages.append)
-        cached = client.lookup_many('pmid', ['41','42'], capability='summary')
-    assert [r.status for r in results] == ['complete','complete']
-    assert [r.records[0].external_ids.model_dump().get('pmid') for r in results] == ['41','42']
-    assert results[1].records[0].external_ids.doi is None
-    assert results[0].records[0].title == 'Native causal title'
-    assert results[0].records[0].authors[0].name == 'Ada Smith'
-    assert results[0].records[0].abstract == 'METHODS: Study abstract'
-    assert {d.kind.value for d in results[0].records[0].dates} == {'received','accepted','published','published-online'}
-    query = calls[0].url.params['term']
-    assert '0006-341X[ISSN]' in query and '0090-5364[ISSN]' in query
-    assert 'causal[Title/Abstract]' in query and '[Date - Publication]' in query
-    assert len(calls) == 3 and len(pages) == 2 and len(cached.records) == 2
+        result = search(client, issns=(*A.issns, *B.issns), limit=2, batch=lambda *values: pages.append(values))
+
+    assert (result.reason, result.matched_total) == ('limit_reached', 500000)
+    assert len(calls) == 3
+    [[record_a], [record_b]] = [page[0] for page in pages]
+    assert [record.external_ids.pmid for record in (record_a, record_b)] == ['41', '42']
+    assert record_b.external_ids.doi is None
+    assert record_a.title == 'Native causal title'
+    assert record_a.authors[0].name == 'Ada Smith'
+    assert record_a.abstract == 'METHODS: Study abstract'
+    assert {d.kind.value for d in record_a.dates} == {'received','accepted','published','published-online'}
+    assert [(count, total) for _, count, total in pages] == [(1, 500000), (1, 500000)]
 
 
-def test_pubmed_short_fetch_retains_verified_sibling_and_stops_without_skipping():
-    calls = []
+def test_pubmed_short_fetch_retains_bound_sibling_and_stops_without_skipping():
+    calls, pages = [], []
     def response(request):
-        calls.append(request)
+        calls.append(request.url)
         if request.url.path.endswith('esearch.fcgi'):
-            return httpx.Response(200,json={'esearchresult':{'count':'2','idlist':['41','42'],'webenv':'fixture','querykey':'1'}})
+            return httpx.Response(200,json={'esearchresult':{'count':'3','idlist':['41','42','43'],
+                'webenv':'fixture','querykey':'1'}})
         return httpx.Response(200,text='<PubmedArticleSet>'+article('41',A.issns[0])+'</PubmedArticleSet>')
-    with DiscoveryClient('pubmed',transport=httpx.MockTransport(response),interval=0) as client:
-        result = client.discover(A,parse_keyword_expression('causal'),'2026-10-01','2026-10-31')
-    assert result.status == 'partial' and len(result.records) == 1
-    assert 'shortened batch' in result.limitations[0] and len(calls) == 2
+    with DiscoveryClient('pubmed', transport=httpx.MockTransport(response), interval=0, page_size=2) as client:
+        result = search(client, batch=lambda *values: pages.append(values))
+    assert result.reason == 'upstream_failure' and 'shortened batch' in result.detail
+    assert [(rows[0].external_ids.pmid, count) for rows, count, _ in pages] == [('41', 1)]
+    assert len(calls) == 2
 
 
-def test_pubmed_native_date_shards_exhaust_esearch_window_and_report_impossible_day():
-    searches = []
-    def response(request):
-        searches.append(request.url.params['term'])
-        count = '10000' if len(searches)==1 else '0'
-        ids = [str(i) for i in range(1, 10000)] if len(searches) == 1 else []
-        return httpx.Response(200,json={'esearchresult':{'count':count,'idlist':ids}})
-    with DiscoveryClient('pubmed',transport=httpx.MockTransport(response),interval=0) as client:
-        result = client.discover(A,parse_keyword_expression('causal'),'2026-10-01','2026-10-02')
-    assert result.status == 'failed' and len(searches)==3
-    assert any('date windows' in issue for issue in result.limitations)
-    assert '"2026-10-01"[Date - Publication] : "2026-10-01"' in searches[1]
-    with DiscoveryClient('pubmed',transport=httpx.MockTransport(lambda _:httpx.Response(200,
-        json={'esearchresult':{'count':'10000','idlist':[]}})),interval=0) as client:
-        result = client.discover(A,parse_keyword_expression('causal'),'2026-10-01','2026-10-01')
-    assert result.status == 'failed' and '9999' in result.limitations[0]
+def test_pubmed_invalid_and_out_of_scope_articles_consume_the_raw_quota():
+    pages = []
+    def respond(request):
+        if request.url.path.endswith('esearch.fcgi'):
+            assert request.url.params['retmax'] == '3'
+            return httpx.Response(200, json={'esearchresult': {
+                'count': '10', 'idlist': ['41', '42', '43'], 'webenv': 'history', 'querykey': '1',
+            }})
+        assert request.url.params['retmax'] == '3'
+        xml = article('41', A.issns[0]) + article('42', B.issns[0]) + '<PubmedArticle />'
+        return httpx.Response(200, text=f'<PubmedArticleSet>{xml}</PubmedArticleSet>')
+
+    with DiscoveryClient('pubmed', interval=0, transport=httpx.MockTransport(respond)) as client:
+        result = search(client, limit=3, batch=lambda *values: pages.append(values))
+    assert result.reason == 'limit_reached' and result.matched_total == 10 and result.detail
+    [(records, retrieved, total)] = pages
+    assert [row.external_ids.pmid for row in records] == ['41']
+    assert (retrieved, total) == (3, 10)
 
 
 def test_pubmed_http_200_application_error_never_becomes_empty_or_leaks_key():
@@ -87,56 +103,33 @@ def test_pubmed_http_200_application_error_never_becomes_empty_or_leaks_key():
         {'esearchresult': {'count': '0', 'idlist': [], 'errorlist': {'phrasesnotfound': A.issns[0]}}},
     ):
         with DiscoveryClient('pubmed',api_key='synthetic-secret-key',transport=httpx.MockTransport(lambda _:httpx.Response(200,json=body)),interval=0) as client:
-            result = client.discover(A,parse_keyword_expression('causal'),'2026-10-01','2026-10-31')
-        assert result.status == 'failed' and 'synthetic-secret-key' not in repr(result)
-        assert 'Entrez' in result.limitations[0]
+            result = search(client)
+        assert result.reason == 'upstream_failure' and 'synthetic-secret-key' not in repr(result)
+        assert 'Entrez' in result.detail
 
 
+@pytest.mark.parametrize('error_location', ['unindexed', 'outer', 'esearchresult'])
 @pytest.mark.parametrize('count', [0, 1])
-def test_pubmed_unindexed_issn_does_not_discard_valid_search(count):
-    calls = []
-
+def test_pubmed_empty_errors_or_unindexed_issn_do_not_discard_valid_results(error_location, count):
+    calls, pages = [], []
     def response(request):
         calls.append(request.url.path)
         if request.url.path.endswith('esearch.fcgi'):
             assert f'{B.issns[0]}[ISSN]' in request.url.params['term']
-            return httpx.Response(200, json={'esearchresult': {
-                'count': str(count), 'idlist': ['41'] if count else [],
-                'webenv': 'fixture', 'querykey': '1',
-                'errorlist': {'phrasesnotfound': [B.issns[0]], 'fieldsnotfound': []},
-            }})
+            data = {'count': str(count), 'idlist': ['41'] if count else [], 'webenv': 'fixture', 'querykey': '1'}
+            body = {'esearchresult': data}
+            if error_location == 'unindexed':
+                data['errorlist'] = {'phrasesnotfound': [B.issns[0]], 'fieldsnotfound': []}
+            else:
+                (body if error_location == 'outer' else data)['errorlist'] = {'phrasesnotfound': [], 'fieldsnotfound': []}
+            return httpx.Response(200, json=body)
         assert request.url.params['WebEnv'] == 'fixture'
         return httpx.Response(200, text='<PubmedArticleSet>' + article('41', A.issns[0]) + '</PubmedArticleSet>')
-
     with DiscoveryClient('pubmed', transport=httpx.MockTransport(response), interval=0) as client:
-        indexed, unindexed = client.discover_many(
-            (A, B), parse_keyword_expression('causal'), '2026-10-01', '2026-10-31')
-
-    assert indexed.status == ('complete' if count else 'empty')
-    assert len(indexed.records) == count and not indexed.limitations
-    assert unindexed.status == 'empty' and not unindexed.limitations
-    assert len(calls) == 1 + count
-
-
-@pytest.mark.parametrize('location', ['outer', 'esearchresult'])
-@pytest.mark.parametrize('count', [0, 1])
-def test_pubmed_empty_error_lists_preserve_valid_search_results(location, count):
-    calls = []
-    def response(request):
-        calls.append(request.url.path)
-        if request.url.path.endswith('esearch.fcgi'):
-            search = {'count':str(count), 'idlist':['41'] if count else [],
-                      'webenv':'fixture', 'querykey':'1'}
-            body = {'esearchresult':search}
-            target = body if location == 'outer' else search
-            target['errorlist'] = {'phrasesnotfound':[], 'fieldsnotfound':[]}
-            return httpx.Response(200, json=body)
-        return httpx.Response(200, text='<PubmedArticleSet>'+article('41', A.issns[0])+'</PubmedArticleSet>')
-    with DiscoveryClient('pubmed', transport=httpx.MockTransport(response), interval=0) as client:
-        result = client.discover(A, parse_keyword_expression('causal'), '2026-10-01', '2026-10-31')
-    assert result.status == ('complete' if count else 'empty')
-    assert len(result.records) == count and not result.limitations
-    assert len(calls) == 1 + count
+        result = search(client, issns=(*A.issns, *B.issns), batch=lambda *values: pages.append(values))
+    assert result.reason == ('exhausted' if count else 'zero_matches')
+    assert result.matched_total == count and result.detail is None
+    assert len(pages) == count and len(calls) == 1 + count
 
 
 def test_pubmed_summary_v2_dates_are_independent_and_fetch_is_stronger_capability():
@@ -181,8 +174,8 @@ def test_pubmed_anonymous_and_keyed_pacing_are_optional_and_cancel_stops_dispatc
     cancel.set()
     with DiscoveryClient('pubmed', cancel_event=cancel, transport=httpx.MockTransport(
             lambda _: pytest.fail('Canceled lookup dispatched'))) as cancelled:
-        result = cancelled.discover(A, parse_keyword_expression('causal'), '2026-10-01', '2026-10-31')
-    assert result.status == 'cancelled'
+        with pytest.raises(Cancelled):
+            search(cancelled)
 
 
 def test_direct_formal_pmid_survives_merged_work_with_preprint_pmid():
@@ -359,25 +352,89 @@ def test_successful_pubmed_summary_can_follow_an_unavailable_fetch():
 def test_split_window_checks_distinct_child_pmids_and_parent_sample(parent_changed):
     left = [str(i) for i in range(1, 5002)]
     right = [str(i) for i in range(5001, 10001)]  # PMID 5001 has both publication dates.
-    parent = [*left, *right[1:-1]]
-    if parent_changed:
-        parent[0] = '156000'
-    windows = iter(((10000, parent, ''), (len(left), left, 'left'), (len(right), right, 'right')))
+    parent = ['156000'] if parent_changed else ['1']
+    seen, raw_counts, retmaxes = [], [], []
 
     def response(request):
-        if request.url.path.endswith('/esearch.fcgi'):
-            count, ids, history = next(windows)
-            return httpx.Response(200, json={'esearchresult': {
-                'count': str(count), 'idlist': ids, 'webenv': history, 'querykey': '1'}})
         params = request.url.params
+        size = int(params['retmax'])
+        if request.url.path.endswith('/esearch.fcgi'):
+            retmaxes.append(size)
+            term = params['term']
+            if '2026/10/01:2026/10/02[dp]' in term:
+                assert size == 1
+                count, ids, history = 10000, parent, ''
+            elif '2026/10/01:2026/10/01[dp]' in term:
+                count, ids, history = len(left), left, 'left'
+            else:
+                assert '2026/10/02:2026/10/02[dp]' in term
+                count, ids, history = len(right), right, 'right'
+            return httpx.Response(200, json={'esearchresult': {
+                'count': str(count), 'idlist': ids[:size], 'webenv': history, 'querykey': '1'}})
         ids = left if params['WebEnv'] == 'left' else right
-        start, size = int(params['retstart']), int(params['retmax'])
+        start = int(params['retstart'])
         rows = ''.join(f'<PubmedArticle><MedlineCitation><PMID>{pmid}</PMID><Article>'
                        '<Journal><ISSN>0006-341X</ISSN></Journal></Article></MedlineCitation></PubmedArticle>'
                        for pmid in ids[start:start + size])
         return httpx.Response(200, text=f'<PubmedArticleSet>{rows}</PubmedArticleSet>')
 
-    with DiscoveryClient('pubmed', interval=0, page_size=1000, transport=httpx.MockTransport(response)) as client:
-        result = client.discover(A, parse_keyword_expression('causal'), '2026-10-01', '2026-10-02')
-    assert len(result.records) == 10000
-    assert result.status == ('partial' if parent_changed else 'complete')
+    def batch(rows, count, _total):
+        seen.extend(row.external_ids.pmid for row in rows)
+        raw_counts.append(count)
+
+    with DiscoveryClient('pubmed', interval=0, transport=httpx.MockTransport(response)) as client:
+        result = search(client, end=date(2026, 10, 2), limit=None, batch=batch)
+    assert set(seen) == set(left) | set(right)
+    assert len(seen) == sum(raw_counts) == len(left) + len(right)
+    assert result.reason == ('upstream_failure' if parent_changed else 'exhausted')
+    assert result.matched_total == (None if parent_changed else 10000)
+    assert retmaxes == [1, 1, 5001, 1, 5000]
+
+
+def test_pubmed_exact_results_are_not_restricted_to_a_followed_issn():
+    pages = []
+    def respond(request):
+        assert request.url.path.endswith('/efetch.fcgi')
+        assert request.url.params['id'] == '18672'
+        return httpx.Response(200, text='<PubmedArticleSet>' + article('18672', B.issns[0]) + '</PubmedArticleSet>')
+
+    with DiscoveryClient('pubmed', interval=0, transport=httpx.MockTransport(respond)) as client:
+        outcome = exact_lookup(client, namespace='pmid', identifiers=('https://pubmed.ncbi.nlm.nih.gov/18672/',),
+                               batch=lambda *values: pages.append(values))
+    assert outcome.reason == 'exhausted'
+    [(rows, count, _)] = pages
+    assert count == 1 and rows[0].journal_issns == B.issns
+
+
+def test_overlapping_issn_history_sets_keep_native_updates_for_the_same_pmid():
+    from test_provider_retrieval_limits import _issn
+
+    first, last = A.issns[0], B.issns[0]
+    issns = (first, *(_issn(9900000 + offset) for offset in range(117)), last)
+    batches, fetched_scopes = [], []
+
+    def respond(request):
+        if request.url.path.endswith('esearch.fcgi'):
+            term = request.url.params['term']
+            matches = [value for value in (first, last) if f'{value}[ISSN]' in term]
+            return httpx.Response(200, json={'esearchresult': {
+                'count': str(int(bool(matches))), 'idlist': ['41'] if matches else [],
+                'webenv': matches[0] if matches else 'empty', 'querykey': '1',
+            }})
+        scope = request.url.params['WebEnv']
+        fetched_scopes.append(scope)
+        row = article('41', first).replace('</MedlineCitation>',
+            f'<MedlineJournalInfo><ISSNLinking>{last}</ISSNLinking></MedlineJournalInfo></MedlineCitation>')
+        if scope == last:
+            row = row.replace('Study abstract', 'Added evidence')
+        return httpx.Response(200, text=f'<PubmedArticleSet>{row}</PubmedArticleSet>')
+
+    with DiscoveryClient('pubmed', interval=0, transport=httpx.MockTransport(respond)) as client:
+        result = search(client, issns=issns, limit=None, batch=lambda *values: batches.append(values))
+
+    assert fetched_scopes == [first, last]
+    assert [count for _, count, _ in batches] == [1, 1]
+    assert [[(row.external_ids.pmid, row.abstract) for row in rows] for rows, _, _ in batches] == [
+        [('41', 'METHODS: Study abstract')], [('41', 'METHODS: Added evidence')],
+    ]
+    assert (result.reason, result.matched_total) == ('exhausted', None)

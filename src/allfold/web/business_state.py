@@ -22,6 +22,7 @@ CONTEXT_HEADER = "X-Allfold-State-Context"
 _DOMAINS = {
     "login", "library", "library-cover-search", "library-cover-image", "settings", "history",
     "browser-services", "credentials", "workspace-structure", "paper", "paper-availability", "research-workspace",
+    "research-search", "mcp-status",
 }
 _STATE_PATHS = {
     "/api/login/state", "/api/ui/settings",
@@ -243,14 +244,18 @@ def require_library_context(request: Request) -> None:
         raise ContentChangedError('Library context changed')
 
 
+def trusted_renderer(request: Request, authority: str) -> bool:
+    return (request.scope["scheme"] == "http" and request.headers.getlist("host") == [authority]
+            and request.headers.getlist("origin") in ([], [f"http://{authority}"])
+            and request.headers.getlist("sec-fetch-site") in ([], ["same-origin"]))
+
+
 def install_business_state(app: FastAPI, changes: BusinessChanges, *, authority: str, token: str) -> None:
     origin = f"http://{authority}"
 
     @app.get("/api/business/bootstrap")
     def business_bootstrap(request: Request):
-        trusted = (request.scope["scheme"] == "http" and request.headers.getlist("host") == [authority]
-                   and request.headers.getlist("origin") in ([], [origin])
-                   and request.headers.getlist("sec-fetch-site") in ([], ["same-origin"]))
+        trusted = trusted_renderer(request, authority)
         return JSONResponse({"token": token} if trusted else {"message": "Untrusted renderer"},
                             status_code=200 if trusted else 403, headers={"Cache-Control": "no-store"})
 

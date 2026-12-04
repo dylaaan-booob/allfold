@@ -44,8 +44,17 @@ def test_shutdown_receives_native_result_while_credentials_own_admission(tmp_pat
             bridge.result.set_exception(RuntimeError('Shutdown blocked native result delivery'))
 
         transport = httpx.ASGITransport(app=application)
-        lifespan = application.router.lifespan_context(application)
-        await lifespan.__aenter__()
+        application_ready, stop_application = asyncio.Event(), asyncio.Event()
+
+        async def serve_lifespan():
+            # ASGI enters and leaves lifespan in one task. The MCP session
+            # manager's cancellation scope follows that task's lifetime.
+            async with application.router.lifespan_context(application):
+                application_ready.set()
+                await stop_application.wait()
+
+        lifespan = asyncio.create_task(serve_lifespan())
+        await application_ready.wait()
         async with httpx.AsyncClient(transport=transport, base_url='http://localhost') as client:
             path = '/api/ui/settings/credentials'
             body = dict(csrf_token=application.state.csrf_token,
@@ -60,7 +69,8 @@ def test_shutdown_receives_native_result_while_credentials_own_admission(tmp_pat
                 if lifecycle == 'native_drain':
                     await drain_application(application)
                 else:
-                    await lifespan.__aexit__(None, None, None)
+                    stop_application.set()
+                    await lifespan
 
             def native_result():
                 native_received.set()
@@ -86,8 +96,8 @@ def test_shutdown_receives_native_result_while_credentials_own_admission(tmp_pat
             finally:
                 watchdog.cancel()
                 watchdog.join()
-                if lifecycle == 'native_drain':
-                    await lifespan.__aexit__(None, None, None)
+                stop_application.set()
+                await lifespan
 
     asyncio.run(scenario())
 

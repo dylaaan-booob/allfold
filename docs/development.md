@@ -24,7 +24,11 @@ configuration, covers, Repository files and Zotero outside test fixtures.
 The [Repository](paper-library.md) uses standard-library SQLite. The first
 Workspace creation initializes `workspace/papers.sqlite`. Read-only projections
 keep an uninitialized root empty. The current schema is initialized directly.
+Application activation upgrades supported AI01 (v6) Repositories in place.
 Archived schemas, corrupt databases and unsafe paths receive distinct errors.
+Run the loopback protocol and controlled Provider scenarios with
+`uv run --locked pytest tests/test_research_mcp.py`. See
+[Research Search and local MCP](research.md) for the connection procedure.
 
 ```sh
 uv run --locked pytest tests/test_paper_repository.py tests/test_paper_repository_safety.py tests/test_repository_storage.py
@@ -63,9 +67,10 @@ electron/node_modules/.bin/electron electron/tests/source-startup.fixture.cjs \
 The opt-in fixture requires the normal Main entry without replacing its Python
 bootstrap, HTTP origin, bridge or shutdown. It checks an uninitialized empty
 Repository, built UI, authenticated bridge, shared Paper browsing across two synthetic Workspaces,
-Workspace deletion and restoration, native Browser navigation against its own
-loopback server, and normal quit. Profile/Session/logs and a
-QA screenshot belong to this disposable copy. It adds no product configuration
+Workspace deletion and restoration, Staging, Search History, Context edits
+from an authenticated MCP client, native Browser navigation against its own
+loopback server, and normal quit. Profile, Session, logs and screenshots
+belong to this disposable copy. It adds no product configuration
 or port policy. If a personal instance occupies 18767, leave it running and
 defer this smoke. The complete collection/stream/original-item compositions run
 separately in the standard suites. Record actual versions and results in the PR;

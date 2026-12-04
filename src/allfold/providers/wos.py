@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import stat
 import re
+import unicodedata
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -20,20 +21,57 @@ class WoSQueryError(ValueError):
         super().__init__(f"{message} at column {position + 1}")
 
 
-def compile_wos_query(text) -> str:
-    from allfold.keywords import parse_keyword_expression, compile_native_expression
-    try:
-        expression = parse_keyword_expression(text) if isinstance(text, str) else text
-        return compile_native_expression(expression, provider="wos")
-    except ValueError as error:
-        raise WoSQueryError(str(error), getattr(error, "position", 0)) from error
+def build_native_query(expression: str, issns: tuple[str, ...],
+                       from_date: date | str | None = None, to_date: date | str | None = None) -> str:
+    """Intersect one WoS Advanced Search expression with explicit ISSNs and dates."""
+    if not isinstance(expression, str) or not expression.strip():
+        raise WoSQueryError('Enter a WoS Advanced Search expression')
+    expression = expression.strip().replace('\r\n', '\n').replace('\r', '\n')
+    # Only normalize structural punctuation. WoS interprets the user's terms,
+    # field tags, Boolean/proximity operators, and wildcards.
+    characters = []
+    quoted = False
+    depth = 0
+    for position, char in enumerate(expression):
+        normalized = unicodedata.normalize('NFKC', char)
+        if char in '“”':
+            char = '"'
+        elif normalized in {'(', ')', '"', '\\', ';', ' '}:
+            char = normalized
+        if char == '\\' or (not char.isprintable() and char not in '\t\n'):
+            raise WoSQueryError('Unsupported character in WoS expression', position)
+        if char == '"':
+            quoted = not quoted
+        elif not quoted:
+            if char == '(':
+                depth += 1
+            elif char == ')':
+                depth -= 1
+                if depth < 0:
+                    raise WoSQueryError('Unexpected closing parenthesis in WoS expression', position)
+            elif char == ';':
+                raise WoSQueryError('Enter a single WoS expression', position)
+        characters.append(char)
+    if quoted or depth:
+        raise WoSQueryError('Unclosed quote or parenthesis in WoS expression', len(expression))
+
+    identifiers = sorted({normalize_journal_issn(issn) for issn in issns})
+    if not identifiers:
+        raise ValueError('WoS requires at least one followed ISSN')
+    clauses = [f"({''.join(characters)})", f"IS=({' OR '.join(identifiers)})"]
+    if from_date is not None or to_date is not None:
+        start, end = (_search_day(value) for value in (from_date, to_date))
+        if start > end:
+            raise ValueError('WoS date range ends before it starts')
+        clauses.append(f'DOP={start}/{end}' if start != end else f'DOP={start}')
+    return ' AND '.join(clauses)
 
 
-def combined_query(compiled: str, journals, from_date, to_date) -> str:
-    issns = {identifier for journal in journals for identifier in journal.identifiers}
-    if not issns:
-        raise ValueError('No configured Journals')
-    return f"{compiled} AND IS=({' OR '.join(sorted(issns))}) AND DOP={from_date}/{to_date}"
+def _search_day(value) -> date:
+    text = str(value)
+    if not re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}', text):
+        raise ValueError('WoS requires two YYYY-MM-DD dates for a date range')
+    return date.fromisoformat(text)
 
 
 @dataclass
@@ -61,8 +99,9 @@ def parse_tagged(text: str) -> TaggedExport:
             continue
         match = re.fullmatch(r'([A-Z][A-Z0-9])(?: (.*))?', line.rstrip())
         if not match:
-            issues.append(f'invalid_line:{number}')
-            if current is not None:
+            if current is None:
+                issues.append(f'invalid_line:{number}')
+            else:
                 current['_invalid'] = ['invalid_line']
             continue
         tag, value = match[1], (match[2] or '').strip()
@@ -259,6 +298,16 @@ def record_evidence(record: dict, *, warnings: list | None = None, selected_fiel
         indexed_terms=tuple(ProviderTopic(value=value, source='wos', kind='Keywords Plus') for value in keywords('ID')),
         external_ids=ExternalIds(**ids),
     )
+
+
+def direct_search_ids(record: ProviderWorkEvidence) -> ExternalIds:
+    """Keep reported PM as evidence on DOI-bearing records until confirmed."""
+    ids = record.external_ids
+    if not ids.doi or not getattr(ids, 'pmid', None):
+        return ids
+    direct = ids.model_dump(exclude_none=True)
+    del direct['pmid']
+    return ExternalIds(**direct)
 
 
 def read_export(filename: str, relative_name: str, root: Path | None = None) -> tuple[str, Path]:

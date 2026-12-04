@@ -8,6 +8,7 @@ Allfold is one desktop product: an Electron host, a Python application and a Web
 flowchart LR
     UI[Web UI] -->|commands and snapshots over local HTTP| WEB[FastAPI adapters]
     WEB -->|business invalidations over WebSocket| UI
+    MCP[Local MCP client] -->|Streamable HTTP| WEB
     WEB --> APP[Python application workflows]
     APP -->|BrowserGateway| BRIDGE[ElectronBridge]
     BRIDGE <-->|authenticated WebSocket| MAIN[Electron Main]
@@ -63,6 +64,13 @@ Paper results before final diagnostic I/O, and Python does not duplicate those
 terminal logs on its receive loop.
 
 FastAPI composes the application. Research mutations name the target Workspace UUID. Shared operations use Repository and Paper UUIDs instead of arbitrary paths. Provider normalization uses shared identifiers rather than application workflow helpers.
+
+Research Search and Read use the same service from MCP and renderer HTTP.
+Search starts a foreground owner in the existing Repository task host. It
+captures the Provider and Workspace authorities and commits evidence and
+History in short transactions. MCP's ASGI transport runs in the FastAPI
+lifespan. The renderer tracks Search History and Workspace resources through
+business invalidations. See [Research Search](research.md).
 
 ## Business state subscriptions
 

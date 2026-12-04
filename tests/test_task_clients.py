@@ -64,8 +64,7 @@ def test_attempts_have_fresh_clients_cache_and_cancellation_and_close_owned_tran
 
 def test_pacing_survives_provider_queries_and_independent_attempts(tmp_path, monkeypatch):
     import httpx
-    from allfold.keywords import parse_keyword_expression
-    from allfold.providers.integrated import SourceScope
+    from allfold.application.provider_search import keyword_search
     from allfold.application.provider_lookup import provider_client
     from library_application_helpers import create_paper
     from test_provider_resilience import Clock
@@ -88,9 +87,9 @@ def test_pacing_survives_provider_queries_and_independent_attempts(tmp_path, mon
 
     def search():
         with clients('pubmed', pacing_state=pacing) as client:
-            scope = SourceScope('journal', 'Fixture Journal', issns=('0006-341X',))
-            return client.discover(scope, parse_keyword_expression('causal'), '2026-01-01', '2026-01-31')
-    assert search().status == 'empty'
+            return keyword_search(client, expression='causal', issns=('0006-341X',), start=None,
+                                  end=None, limit=None, batch=lambda *_: pytest.fail('Unexpected batch'))
+    assert search().reason == 'zero_matches'
     factory = IndependentClientFactory(config, pacing_state=pacing, client_factory=clients)
     try:
         for _ in range(2):
@@ -98,7 +97,7 @@ def test_pacing_survives_provider_queries_and_independent_attempts(tmp_path, mon
                 assert attempt.provider('crossref').request('/factory', {}) == {'ok': True}
     finally:
         factory.close()
-    assert search().status == "empty"
+    assert search().reason == "zero_matches"
     assert any(path.endswith('esearch.fcgi') for path, _ in calls)
     assert any(path == '/factory' for path, _ in calls)
     assert all(later - earlier >= 1 for (_, earlier), (_, later) in zip(calls, calls[1:]))

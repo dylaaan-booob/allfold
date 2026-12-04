@@ -31,6 +31,21 @@ live observation order the renderer's saved and task projections. Workspace
 browsing and membership changes neither change that context nor revoke shared
 Paper tasks.
 
+A Search uses the originally captured Repository and Workspace for every
+batch. Reset Staging and Workspace Delete end old Search History in the same
+transaction as the corresponding workspace mutation. Repository switch and
+shutdown revoke batch authority through the task host. Terminal settlement
+can finish the original, physically qualified History row. The writable
+activation of a qualified AI01 Repository migrates it transactionally while
+retaining its UUID, memberships and materials.
+
+Research MCP accepts Streamable HTTP on the existing loopback listener.
+Host, optional Origin and the actual peer are checked. Each request needs a
+separate process-local bearer token, enabled through the trusted renderer.
+The research tool surface uses Repository and Workspace identities and
+qualified Paper records. It exposes material facts through a bounded local
+read. See [Research MCP](research.md).
+
 The configuration-scoped Library stores followed journals, Groups, Labels and
 Access Services. Compare-and-write protects newer edits and surfaces corruption.
 Unfollowing a journal retains its saved access mapping and leaves Paper

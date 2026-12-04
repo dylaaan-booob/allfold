@@ -436,6 +436,7 @@ class WorkspaceRegistry:
             self._identity = repository.database_identity
             repository.interrupt_collections(self.lifecycle_id)
             repository.interrupt_downloads(self.lifecycle_id)
+            repository.interrupt_searches()
         self._scheduler = DynamicScheduler(limit=limit, group_limit=group_limit)
         # Parent workers may wait for these bounded children, never their own pool.
         self._branch_scheduler = DynamicScheduler(limit=max(2, limit), group_limit=group_limit)

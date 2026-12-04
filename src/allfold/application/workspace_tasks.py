@@ -506,18 +506,10 @@ class WorkspaceTaskHost:
             if expected_repository_id is not None and known_id is not None and expected_repository_id != known_id:
                 raise StaleWriteError("Different Repository identity")
 
-            def committed(commit):
-                if self._publish_paper_changes is None:
-                    return
-                if commit.paper_ids:
-                    self._publish_paper_changes('paper', map(str, commit.paper_ids))
-                if commit.workspace_ids:
-                    self._publish_paper_changes('research-workspace', map(str, commit.workspace_ids))
-
             with PaperRepository.open(configuration.config.output_dir, read_only=read_only,
                                       expected_database_identity=database_identity,
                                       expected_repository_id=expected_repository_id or known_id,
-                                      on_paper_commit=committed) as repository:
+                                      on_paper_commit=self._research_committed) as repository:
                 with self._lock:
                     identity = (epoch, repository.repository_id, database_identity)
                     observed = self._paper_read_identity
@@ -525,6 +517,25 @@ class WorkspaceTaskHost:
                         raise UnsafePaperDatabase("Observed Repository was replaced")
                     self._paper_read_identity = identity
                 yield repository
+
+    def _research_committed(self, commit):
+        if self._publish_paper_changes is None:
+            return
+        if commit.paper_ids:
+            self._publish_paper_changes('paper', map(str, commit.paper_ids))
+        if commit.workspace_ids:
+            self._publish_paper_changes('research-workspace', map(str, commit.workspace_ids))
+
+    def settle_search(self, inputs, repository_id, workspace_id, search_id, **facts):
+        """Settle only an admitted History row, even after batch authority closes."""
+        with self.settings_lock:
+            accepted = self._accepted
+            if (accepted is None or accepted.workspace_database != inputs.workspace_database
+                    or accepted.config.output_dir != inputs.config.output_dir):
+                raise StaleWriteError('Original Repository is no longer bound')
+            with PaperRepository.open(inputs.config.output_dir, expected_repository_id=repository_id,
+                    expected_database_identity=inputs.workspace_database, on_paper_commit=self._research_committed) as repository:
+                return repository.finish_search(workspace_id, search_id, **facts)
 
     def _publish_authority(self):
         # Readers check one atomically published state without taking the

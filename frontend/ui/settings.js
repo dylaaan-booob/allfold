@@ -85,6 +85,19 @@ markup.innerHTML=`<header class="s-header">
 </label>
 <p id="s-cas-status" class="s-help" role="status" aria-live="polite" hidden></p>
 </fieldset>
+<fieldset id="research-mcp-settings" class="s-setting-group" data-settings-section="application">
+<legend>Research MCP</legend>
+<output id="research-mcp-status" class="s-help" aria-live="polite">Checking local access…</output>
+<label id="research-mcp-endpoint" class="s-setting-row s-field-wide" hidden>
+<span class="s-setting-label">Streamable HTTP URL</span>
+<input readonly aria-label="Streamable HTTP URL">
+</label>
+<div class="research-actions">
+<button id="research-mcp-toggle" class="s-button" type="button" disabled>Enable</button>
+<button id="research-mcp-copy" class="s-button" type="button" hidden>Copy token</button>
+<button id="research-mcp-rotate" class="s-button" type="button" hidden>Rotate token</button>
+</div>
+</fieldset>
 <section class="s-provider-settings" data-settings-section="application" aria-labelledby="s-provider-heading">
 <h3 id="s-provider-heading">Providers</h3>
 <div id="s-providers" role="group" aria-label="Provider"></div>
@@ -252,6 +265,43 @@ const shell=$('settings-shell'),header=markup.content.querySelector('.s-header')
 
 shell.append(markup.content.querySelector('#s-message'),header.querySelector('.s-header-actions'));header.remove();
 const settingsPage=$('s-settings');
+
+const mcpStatus=$('research-mcp-status'),mcpToggle=$('research-mcp-toggle');
+const mcpEndpoint=$('research-mcp-endpoint'),mcpCopy=$('research-mcp-copy'),mcpRotate=$('research-mcp-rotate');
+let mcpEnabled=false,mcpPending=false,mcpRefreshPending=false;
+async function mcpAccess(action='status') {
+  if(mcpPending){
+    if(action==='status')mcpRefreshPending=true;
+    return;
+  }
+  mcpPending=true;
+  for(const control of [mcpToggle,mcpCopy,mcpRotate])control.disabled=true;
+  try {
+    const state=await allfoldUI.request('/api/ui/mcp/access',{action});
+    mcpEnabled=state.enabled;
+    mcpToggle.textContent=mcpEnabled?'Disable':'Enable';
+    mcpEndpoint.hidden=mcpCopy.hidden=mcpRotate.hidden=!mcpEnabled;
+    mcpEndpoint.querySelector('input').value=state.url;
+    mcpStatus.textContent=mcpEnabled?
+      state.last_request?'Last request '+new Date(state.last_request).toLocaleString():'Enabled · Waiting for client':
+      'Disabled';
+    if(action==='reveal' && state.token){
+      await navigator.clipboard.writeText(state.token);
+      mcpStatus.textContent='Token copied';
+    }
+  }catch(error){mcpStatus.textContent=error.message;}
+  finally{
+    mcpPending=false;
+    for(const control of [mcpToggle,mcpCopy,mcpRotate])control.disabled=false;
+    if(mcpRefreshPending){mcpRefreshPending=false;void mcpAccess();}
+  }
+}
+mcpToggle.addEventListener('click',()=>void mcpAccess(mcpEnabled?'disable':'enable'));
+mcpCopy.addEventListener('click',()=>void mcpAccess('reveal'));
+mcpRotate.addEventListener('click',()=>void mcpAccess('rotate'));
+window.businessState.onChange('mcp-status',()=>void mcpAccess());
+window.businessState.whenReady().then(()=>mcpAccess());
+
 
 for(const button of root.querySelectorAll('[data-diagnostic]')){
  const summary=button.closest('details').querySelector('summary'),name=document.createElement('span'),status=document.createElement('span');

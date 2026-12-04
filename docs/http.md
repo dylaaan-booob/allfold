@@ -262,6 +262,24 @@ publishes `library-cover-search`. An updated cover publishes the affected key in
 the Library snapshot. Access changes that can affect a Paper publish
 `paper-availability`. Research Workspace changes publish `research-workspace`.
 
+## Research endpoints
+
+`GET /api/research/workspaces/views/read` exposes local Research Read. Send the
+`scope` from the [Research tools guide](research.md), a Repository UUID where
+appropriate, and the target Workspace, Search or record IDs when applicable.
+Collections accept `limit` and `offset`. Repeat `fields` for requested Paper
+detail groups.
+
+Send JSON to `POST /api/research/workspaces/actions/{search|cancel|context|screen}`
+with `target: {repository_id, workspace_id}`. The other property is `query`,
+`search_id`, `update` or `screening` respectively. Include the renderer CSRF
+token and current `X-Allfold-State-Context`. Search responds with HTTP 202 and a
+Search ID. Progress and committed rows are available through Read. Workspace
+and Search invalidations use the existing business WebSocket. Explicit Context
+updates require the last saved revision.
+
+`/mcp` serves the same Research Service under the [local MCP access contract](research.md).
+
 ## Workspace Paper reads
 
 Workspace and Repository snapshots distinguish the shared Paper envelope

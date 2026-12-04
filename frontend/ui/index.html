@@ -8,6 +8,7 @@
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="workspace-list.css">
+  <link rel="stylesheet" href="research.css">
   <link rel="stylesheet" href="library-array.css">
   <link rel="stylesheet" href="notifications.css">
   <link rel="stylesheet" href="assets/vendor/cropperjs-1.7.0/cropper.min.css">
@@ -43,6 +44,7 @@
   <script defer src="assets/vendor/cropperjs-1.7.0/cropper.min.js"></script>
   <script defer src="paper-dates.js"></script>
   <script defer src="research-workspaces.js"></script>
+  <script defer src="research.js"></script>
   <script defer src="workspace.js"></script>
   <script defer src="workbench.js"></script>
   <script defer src="developer-inspector.js"></script>
@@ -159,6 +161,24 @@
       <div id="list-index" data-sidebar-list tabindex="-1" aria-label="Papers"></div>
     </aside>
     <div id="list-content" class="workspace-content" tabindex="-1">
+      <div id="research-navigation" hidden>
+        <nav aria-label="Research Workspace" class="research-tabs">
+          <button type="button" class="s-button" data-research-tab="literature" aria-pressed="true">Literature</button>
+          <button type="button" class="s-button" data-research-tab="context" aria-pressed="false">Context</button>
+          <button type="button" class="s-button" data-research-tab="history" aria-pressed="false">Search History</button>
+        </nav>
+        <nav id="research-literature-tabs" aria-label="Literature" class="research-tabs">
+          <button type="button" class="s-button" data-research-view="staging">Staging</button>
+          <button type="button" class="s-button" data-research-view="reader" aria-pressed="true">Papers</button>
+          <button type="button" class="s-button" data-research-view="exclusions">Exclusions</button>
+          <button type="button" class="s-button" data-research-view="library_papers">Add from Library</button>
+          <button type="button" class="s-button" data-research-view="papers">Screen Papers</button>
+        </nav>
+      </div>
+      <section id="research-view" hidden aria-label="Research Workspace content">
+        <p id="research-result" role="status" aria-live="polite"></p>
+        <div id="research-content"></div>
+      </section>
       <p id="load-status" role="status">正在载入 Workspace…</p>
       <div id="list-empty-state" hidden>
         <p id="list-empty" role="status"></p>

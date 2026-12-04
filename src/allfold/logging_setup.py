@@ -21,7 +21,7 @@ def effective_log_level(saved: str = "INFO") -> str:
 def configure_logging(level: str = "INFO") -> logging.Logger:
     # Third-party transport logs can contain URLs and raw protocol failures.
     # Set this once as application policy, never per concurrent solver invocation.
-    for name in ('pydoll', 'websockets.client'):
+    for name in ('pydoll', 'websockets.client', 'httpx', 'httpcore', 'mcp'):
         transport = logging.getLogger(name)
         transport.handlers = [logging.NullHandler()]
         transport.propagate = False
