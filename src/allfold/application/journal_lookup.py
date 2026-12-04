@@ -193,7 +193,8 @@ def verify_journal(registry_path: Path, journal: JournalConfig, *, client=None) 
 
 
 def matches_saved_journal(registry_path, candidate, journal, *, source_id=None, client=None):
-    source_id = source_id or journal.openalex_source_id
+    if source_id is None and journal.openalex_source_id is not None:
+        source_id = _current_journal_source_id(registry_path, journal)
     if source_id is not None:
         return source_id == candidate['source_id']
     if (not reliable_range(candidate, journal.identifiers, explicit=True)
@@ -217,16 +218,14 @@ def local_journal_metadata(registry_path: Path, journal: JournalConfig, *, expli
     return dict(publisher=None, aliases=[], identity_source=None)
 
 
+def _current_journal_source_id(registry_path, journal):
+    try:
+        evidence = local_journal_metadata(registry_path, journal, explicit=True)['identity_source']
+    except ConfigurationError:
+        evidence = None
+    return evidence['source_id'] if evidence is not None else journal.openalex_source_id
+
+
 def journal_source_ids(registry_path, journals):
-    sources = []
-    for journal in journals:
-        if journal.openalex_source_id is not None:
-            sources.append((journal.key, journal.openalex_source_id))
-            continue
-        try:
-            evidence = local_journal_metadata(registry_path, journal, explicit=True)['identity_source']
-        except ConfigurationError:
-            continue
-        if evidence is not None:
-            sources.append((journal.key, evidence['source_id']))
-    return tuple(sources)
+    return tuple((journal.key, source_id) for journal in journals
+                 if (source_id := _current_journal_source_id(registry_path, journal)) is not None)

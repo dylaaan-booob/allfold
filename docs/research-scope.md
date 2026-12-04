@@ -16,7 +16,8 @@ associated with the selected source in Library.
 An alternate ISSN that resolves to an already configured Journal opens the same
 Source File. A Paper can join that source through a verified OpenAlex Source ID.
 When the local Registry is missing the Journal, Allfold saves the verified online
-Source ID with that Journal for later reads.
+Source ID with that Journal for later reads. A unique identity from the current
+local Registry takes precedence over the saved online ID.
 The Journal's saved ISSN and eISSN still define the default search range and
 qualify the saved Service assignment.
 

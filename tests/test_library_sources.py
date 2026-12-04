@@ -340,7 +340,7 @@ def test_registry_journal_aliases_share_source_without_expanding_access_or_searc
         assert configured['default_journal_issns'] == [print_issn]
 
 
-@pytest.mark.parametrize('scenario', ['saved-aliases', 'conflicting-id'])
+@pytest.mark.parametrize('scenario', ['saved-aliases', 'inferred-source', 'conflicting-id'])
 def test_source_projection_keeps_the_papers_actual_configured_carrier(tmp_path, scenario):
     from allfold.config import AccessService
     from allfold.models import ExternalIds
@@ -349,23 +349,28 @@ def test_source_projection_keeps_the_papers_actual_configured_carrier(tmp_path, 
     from allfold.source_identity import OpenAlexSource, SerialSource
 
     config, workspace = write_valid_config(tmp_path)
-    print_number, online_number = '0006-341X', '1541-0420'
-    registry(tmp_path, [('Biometrics', (print_number, online_number), None, ('Online Biometrics',))])
+    print_number, online_number, alternate = '0006-341X', '1541-0420', '0090-5364'
+    registry(tmp_path, [('Biometrics', (print_number, online_number, alternate), None, ('Online Biometrics',))])
     print_service = AccessService.create('Print archive')
     print_journal = JournalConfig(name='Biometrics', issn=print_number, access_service_id=print_service.id)
     workspace.mkdir()
-    if scenario == 'saved-aliases':
+    if scenario != 'conflicting-id':
         online_service = AccessService.create('Online archive')
         online_journal = JournalConfig(name='Online Biometrics', eissn=online_number, access_service_id=online_service.id)
         seed_library(config, print_journal, online_journal, access_services=(print_service, online_service))
         evidence = {
-            'Print': SerialSource(issn=print_number, openalex_source_id='S1'),
+            'Print': SerialSource(issn=print_number, other_issns=(alternate,), openalex_source_id='S1'),
             'Online': SerialSource(eissn=online_number, openalex_source_id='S1'),
-            'Without carrier': OpenAlexSource(source_id='S1'),
-            'With both carriers': SerialSource(issn=print_number, eissn=online_number, openalex_source_id='S1'),
+            'Plain both carriers': SerialSource(issn=print_number, eissn=online_number),
+            'Plain alternate': SerialSource(issn=alternate),
         }
-        expected = {'Print': f'issn:{print_number}', 'Online': f'issn:{online_number}',
-                    'Without carrier': 'openalex:S1', 'With both carriers': 'openalex:S1'}
+        if scenario == 'saved-aliases':
+            evidence.update({
+                'Without carrier': OpenAlexSource(source_id='S1'),
+                'With both carriers': SerialSource(issn=print_number, eissn=online_number, openalex_source_id='S1'),
+            })
+        expected = dict.fromkeys(evidence, 'openalex:S1')
+        expected.update(Print=f'issn:{print_number}', Online=f'issn:{online_number}')
     else:
         seed_library(config, print_journal, access_services=(print_service,))
         evidence = {
@@ -388,6 +393,8 @@ def test_source_projection_keeps_the_papers_actual_configured_carrier(tmp_path, 
             titles = {title for title, actual_key in expected.items() if key == actual_key}
             assert row['paper_count'] == len(titles)
             assert row['configured'] is key.startswith('issn:')
+            if key == 'openalex:S1':
+                assert row['identity']['openalex_source_id'] == 'S1'
             view = client.get('/api/research/workspaces/views/read', params=dict(
                 scope='library_papers', repository_id=directory['repository_id'], source_key=key)).json()
             assert {paper['title'] for paper in view['items']} == titles
@@ -469,6 +476,42 @@ def test_online_verified_journal_identity_survives_reload_and_settings_save(tmp_
     with TestClient(create_app(config, electron_bridge=OfflineBridge()), base_url='http://localhost') as client:
         candidates = client.get(url + '/search', params={'q': online_issn}).json()['candidates']
         assert [(row['key'], row['configured']) for row in candidates] == [(print_key, True)]
+
+
+def test_current_registry_identity_supersedes_saved_online_evidence(tmp_path):
+    from allfold.models import ExternalIds
+    from allfold.persistence.paper_models import PaperMetadata
+    from allfold.persistence.paper_repository import PaperRepository
+    from allfold.source_identity import SerialSource
+    from settings_api_helpers import form
+
+    config, workspace = write_valid_config(tmp_path)
+    name, print_number, online_number = 'Biometrics', '0006-341X', '1541-0420'
+    seed_library(config, JournalConfig(name=name, issn=print_number, openalex_source_id='S199'))
+    registry(tmp_path, [(name, (print_number, online_number), None, ())])
+    workspace.mkdir()
+    with PaperRepository.create(workspace) as repository:
+        topic = repository.create_workspace('Current Registry')
+        for source_id in ('S1', 'S199'):
+            repository.admit_paper(topic.id, direct_ids=ExternalIds(doi=f'10.5555/source-{source_id}'),
+                metadata=PaperMetadata(title=source_id, source_type='journal', source_name=name,
+                    source_identity=SerialSource(eissn=online_number, openalex_source_id=source_id)))
+
+    with TestClient(create_app(config, electron_bridge=OfflineBridge()), base_url='http://localhost') as client:
+        key = f'issn:{print_number}'
+        url = '/api/ui/library/sources'
+        row, = (row for row in client.get(url).json()['items'] if row['configured'])
+        assert row['identity']['openalex_source_id'] == 'S1' and row['paper_count'] == 1
+        papers = client.get('/api/ui/workspace').json()['papers']
+        assert {paper['title']: paper['source_key'] for paper in papers} == {'S1': key, 'S199': 'openalex:S199'}
+        candidates = client.get(url + '/search', params={'q': online_number}).json()['candidates']
+        assert [(row['key'], row['configured']) for row in candidates if row['configured']] == [(key, True)]
+
+        draft = form(client.get('/api/ui/settings').json())
+        draft.update(journal_name=[name, name], journal_issn=[print_number, online_number],
+                     journal_eissn=['', ''], journal_access_service_id=['', ''])
+        result = client.post('/settings/save', data=draft)
+        assert not result.json().get('saved') and 'same verified Source' in result.text
 
 
 def test_a_known_openalex_journal_requires_explicit_issn_to_configure(tmp_path):

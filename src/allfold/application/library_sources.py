@@ -146,12 +146,11 @@ def _group_papers(facts, categories, journals_by_issn, journal_ids):
         numbers = {issn for source, _ in group for issn in source.identifiers}
         matches = {key for issn in numbers for key in direct_sources.get(issn, ())}
         configured = _configured_journals(numbers, journals_by_issn)
-        if len(configured) > 1:
+        identities = {journal_ids.get(journal) for journal in configured}
+        if len(identities) == 1 and None not in identities:
+            matches.intersection_update(identities)
+        elif len(configured) > 1:
             matches.clear()
-        elif configured:
-            journal, = configured
-            if journal in journal_ids:
-                matches.intersection_update((journal_ids[journal],))
         # Preserve the serial group when the observed Source IDs disagree with its saved identity.
         if len(matches) == 1:
             key, = matches
@@ -234,7 +233,8 @@ class RepositorySources:
             representative = next((row for row, _ in group if isinstance(row.identity, SerialSource)), group[0][0])
             identity = representative.identity
             if isinstance(identity, SerialSource):
-                identity = identity.model_copy(update={'other_issns': identifiers})
+                source_id = key.removeprefix('openalex:') if key.startswith('openalex:') else identity.openalex_source_id
+                identity = identity.model_copy(update={'other_issns': identifiers, 'openalex_source_id': source_id})
             row = sources.get(target) or replace(representative, key=target, identity=identity, identifiers=identifiers)
             paper_ids = [paper_id for _, paper_id in group]
             papers[target].extend(paper_ids)
