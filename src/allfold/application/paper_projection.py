@@ -103,7 +103,7 @@ def download_payload(paper, tasks, *, available, connected):
 
 
 def paper_payload(paper: RepositoryPaper, tasks: PaperTaskState, *, repository_open,
-                  download_open, connected) -> dict:
+                  download_open, connected, completion=None) -> dict:
     source_key, source_name = _paper_source(paper)
     proof_keys = {(item.provider, item.version, date_value(item)) for item in paper.preprint_evidence}
     preprints = [item.model_dump(mode='json', exclude_none=True) for item in paper.preprints
@@ -126,7 +126,7 @@ def paper_payload(paper: RepositoryPaper, tasks: PaperTaskState, *, repository_o
         journal_issns=list(paper.actual_journal_issns),
         source_identity=paper.source_identity.model_dump(mode="json") if paper.source_identity else None,
         discovered_at=paper.discovered_at.isoformat() if paper.discovered_at else None,
-        completion=completion_payload(paper.record.completion),
+        completion=completion_payload(completion or paper.record.completion),
         body_present=paper.record.body is not None, body_acquired=paper.record.body_acquired,
         material=_material_payload(paper.record.material),
         download=download_payload(paper.record, tasks, available=download_open, connected=connected),
@@ -142,8 +142,9 @@ class RepositoryView:
 
 
 class PaperProjection:
-    def __init__(self, host):
+    def __init__(self, host, *, completion=None):
         self._host = host
+        self._completion = completion
 
     def _capture_configuration(self):
         accepted, epoch = self._host.capture_paper_configuration()
@@ -166,7 +167,7 @@ class PaperProjection:
                 read = self._host.read_papers(accepted, epoch, repository)
                 snapshot = repository_snapshot(read.papers, repository_id=repository.repository_id,
                                                revision=read.revision)
-            items = self._project(snapshot.papers, read, accepted.browser)
+            items = self._project(snapshot.papers, read, accepted)
             observation = read.observation
         except PaperDatabaseMissing as error:
             if accepted.workspace_database is not None or self._host.has_observed_database(accepted, epoch):
@@ -185,7 +186,7 @@ class PaperProjection:
         with self._open(accepted, repository_id) as repository:
             read = self._host.read_papers(accepted, epoch, repository, paper_id=paper_id)
         paper, = read.papers
-        payload = self._project((RepositoryPaper(paper),), read, accepted.browser)[paper_id]
+        payload = self._project((RepositoryPaper(paper),), read, accepted)[paper_id]
         result = dict(repository_id=paper.repository_id, revision=read.revision, observation=read.observation, paper=payload)
         if fields:
             result['fields'] = fields_payload(paper, read.revision)
@@ -199,7 +200,7 @@ class PaperProjection:
             raise UnsafePaperDatabase('Different Repository identity') from error
         with repository:
             read = self._host.read_papers(accepted, epoch, repository, paper_ids=paper_ids)
-        items = self._project((RepositoryPaper(paper) for paper in read.papers), read, accepted.browser)
+        items = self._project((RepositoryPaper(paper) for paper in read.papers), read, accepted)
         return dict(repository_id=repository_id, revision=read.revision, observation=read.observation,
             papers=list(items.values()), missing=[paper_id for paper_id in paper_ids if paper_id not in items])
 
@@ -217,8 +218,8 @@ class PaperProjection:
             return dict(health_repository=None, health_config_error=str(error))
         return dict(health_repository=dict(initialized=projection.repository.initialized), health_config_error=None)
 
-    @staticmethod
-    def _project(papers, read, scope):
+    def _project(self, papers, read, accepted):
+        scope = accepted.browser
         by_issn = defaultdict(set)
         for issn, service_id in scope.detached_source_access:
             by_issn[issn].add(service_id)
@@ -227,8 +228,13 @@ class PaperProjection:
                 for issn in journal.identifiers:
                     by_issn[issn].add(journal.access_service_id)
         empty = PaperTaskState()
-        return {paper.paper_id: dict(paper_payload(paper, read.states.get(paper.paper_id, empty),
+        items = {}
+        for paper in papers:
+            completion = (self._completion.observed_state(accepted.workspace_database, paper.record.repository_id,
+                paper.paper_id, paper.record.completion) if self._completion is not None else paper.record.completion)
+            items[paper.paper_id] = dict(paper_payload(paper, read.states.get(paper.paper_id, empty),
                 repository_open=read.admission.workspace_open, download_open=read.admission.browser_open,
-                connected=read.connected), observation=read.observation,
+                connected=read.connected, completion=completion), observation=read.observation,
                 access_service_ids=sorted({service_id for issn in paper.actual_journal_issns
-                                           for service_id in by_issn.get(issn, ())})) for paper in papers}
+                                           for service_id in by_issn.get(issn, ())}))
+        return items

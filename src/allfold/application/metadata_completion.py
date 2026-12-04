@@ -71,8 +71,20 @@ class MetadataCompletionService:
         self._lock = RLock()
 
     def read(self, repository_id, paper_id):
+        paper_id = UUID(str(paper_id))
         with self.host.research_repository(read_only=True, expected_repository_id=UUID(str(repository_id))) as repository:
-            return repository.read_completion(UUID(str(paper_id)))
+            task = repository.read_completion(paper_id)
+            return self.observed_state(repository.database_identity, repository.repository_id, paper_id, task)
+
+    def observed_state(self, database_identity, repository_id, paper_id, task):
+        """Project a known terminal result while its exact durable row awaits settlement."""
+        if task is None or not task.active:
+            return task
+        with self._lock:
+            ending = self._ended.get((database_identity, repository_id, paper_id))
+        if ending is not None and ending.task_id == task.task_id:
+            return replace(task, status=ending.status, reason='storage_error')
+        return task
 
     def start(self, repository_id, paper_id, operation):
         return self._start(repository_id, paper_id, operation)
@@ -382,7 +394,8 @@ class MetadataCompletionService:
     def _recover_ending(self, repository, paper_id, *, expected_task_id):
         """Retry an ended task's terminal write from an explicit operation on that Paper."""
         key = repository.database_identity, repository.repository_id, paper_id
-        ending = self._ended.get(key)
+        with self._lock:
+            ending = self._ended.get(key)
         if ending is None or expected_task_id not in {None, ending.task_id}:
             return
         try:
@@ -390,7 +403,8 @@ class MetadataCompletionService:
         except StaleWriteError:
             # A later durable task superseded this exact ending.
             pass
-        del self._ended[key]
+        with self._lock:
+            del self._ended[key]
 
     def _settle(self, job, registration, status, reason):
         if job.cleanup_unconfirmed:
@@ -398,6 +412,7 @@ class MetadataCompletionService:
             job.settled.set()
             return
         with self.host.settings_lock:
+            storage_failed = False
             if job.stopped.is_set():
                 status, reason = 'cancelled', job.reason
             try:
@@ -413,7 +428,9 @@ class MetadataCompletionService:
                 _LOGGER.debug('Metadata Completion no longer owns its terminal record')
             except (PaperStorageError, OSError, ContentChangedError) as error:
                 key = job.inputs.workspace_database, *job.key
-                self._ended[key] = _CompletionEnding(job.task_id, status, reason)
+                with self._lock:
+                    self._ended[key] = _CompletionEnding(job.task_id, status, reason)
+                storage_failed = True
                 _LOGGER.error('Metadata Completion could not be settled: %s', type(error).__name__)
             finally:
                 with self._lock:
@@ -421,3 +438,6 @@ class MetadataCompletionService:
                 if registration is not None:
                     registration.release()
                 job.settled.set()
+            if storage_failed and (registry := self.host.peek()) is not None:
+                if (registry._identity, registry.repository_id) == (job.inputs.workspace_database, job.key[0]):
+                    registry.paper_changed(job.key[1])

@@ -11,6 +11,8 @@ import httpx
 import pytest
 
 from allfold.application.document_metadata import validate_document_metadata
+from allfold.application.paper_projection import PaperProjection
+from allfold.application.research import ReadRequest
 from allfold.models import ExternalIds
 from allfold.persistence.paper_database import DATABASE_NAME
 from allfold.persistence.paper_repository import InvalidPaperState, StaleWriteError
@@ -162,7 +164,14 @@ def test_retry_recovers_exact_terminal_state_after_a_busy_repository(tmp_path):
             writer.execute('BEGIN IMMEDIATE')
             bridge.future.set_result({'diagnostic': {'code': 'document_changed'}})
             assert settled(lambda: not research.host.active)
-            assert research.completion.read(workspace.repository_id, paper.id).active
+            with research.host.research_repository(read_only=True, expected_repository_id=workspace.repository_id) as repository:
+                assert repository.read_completion(paper.id).active
+            observed = research.read(ReadRequest(scope='completion', repository_id=workspace.repository_id,
+                paper_id=paper.id))['completion']
+            assert (observed.task_id, observed.status, observed.reason) == (ticket.task_id, 'failed', 'storage_error')
+            projection = PaperProjection(research.host, completion=research.completion)
+            completion = projection.single(paper.id, workspace.repository_id)['paper']['completion']
+            assert completion['status'] == 'failed' and not completion['active']
             writer.rollback()
 
         with pytest.raises(StaleWriteError):

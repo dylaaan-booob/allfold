@@ -76,8 +76,10 @@ def test_later_native_candidate_never_reuses_cancelled_items_private_path(tmp_pa
 
 
 @pytest.mark.parametrize('observe_progress',[False,True])
-def test_native_form_uses_original_bridge_capability_then_shared_completion(tmp_path,observe_progress):
+@pytest.mark.parametrize('mode',['initial','repair','replace'])
+def test_native_form_uses_original_bridge_capability_then_shared_completion(tmp_path,observe_progress,mode):
     from allfold.application.body_downloads import submit_body_download
+    from library_helpers import seed_body
     from test_body_downloads import application_host
     host,workspace,paper,bridge,original=application_host(tmp_path)
     candidate=replace(native_candidate(),target=replace(original.target,article_url=native_candidate().target.article_url))
@@ -88,7 +90,19 @@ def test_native_form_uses_original_bridge_capability_then_shared_completion(tmp_
         return execute(action,data,callback,**kwargs)
     bridge.execute=capture
     try:
-        task=submit_body_download(host,paper,candidates=(candidate,),progress=progress.append)
+        previous=None
+        if mode!='initial':
+            path=workspace/'Documents'/f'{paper.id}.pdf'
+            path.parent.mkdir()
+            path.write_bytes(b'%PDF-original')
+            with PaperRepository.open(workspace) as repository:
+                paper=seed_body(repository,paper.token,f'Documents/{path.name}')
+                previous=paper.material.material_id
+                if mode=='repair':
+                    path.unlink()
+                    paper=repository.mark_body_missing(paper.token,paper.body)
+        task=submit_body_download(host,paper,candidates=(candidate,),progress=progress.append,
+            mode=mode,expected_material_id=previous)
         assert bridge.started.wait(2)
         action,data=bridge.calls[0]
         assert action=='native_paper_body' and len(bridge.calls)==1
@@ -99,12 +113,15 @@ def test_native_form_uses_original_bridge_capability_then_shared_completion(tmp_
         info=leaf.stat();file=[info.st_dev,info.st_ino]
         if observe_progress:
             bridge.native_progress(dict(native_output_file=file,received_bytes=17,total_bytes=17))
+            with PaperRepository.open(workspace) as repository:
+                assert repository.get(paper.id).download.output.file==tuple(file)
         assert 'native_output_file' not in str(progress)
         bridge.result.set_result(dict(kind='pdf',outcome='native_complete',pdf_type=True,transfer_complete=True,
             output_file=file,final_url=candidate.url,resource_closed=True))
         result=task.future.result(2)
         assert result.status=='completed' and result.paper.body.pdf_source=='P4'
         assert result.paper.body.fallback_used is False
+        assert result.paper.material.material_id!=previous
         assert (workspace/result.paper.body.relative_path).read_bytes()==b'original response'
         assert not leaf.parent.exists() and not host.active
     finally:

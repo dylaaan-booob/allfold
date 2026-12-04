@@ -17,6 +17,8 @@ Explicit API and Web Completion use the same exclusive Paper owner. Conflicting
 requests are rejected. Retry uses current identifiers and saved capability facts.
 If the terminal write fails after resources settle, an explicit operation can
 settle the original task on the same physical Repository before continuing.
+Read shows the observed terminal outcome and the storage error while that
+settlement is pending.
 Search, Select and both Completion operations merge through the same Repository
 write path. The transaction checks the historical body acquisition rule.
 [Provider coverage](providers.md) and [Document access](browser-documents.md)

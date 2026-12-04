@@ -242,7 +242,9 @@ class ResearchService:
         if scope == 'completion':
             if query.paper_id is None:
                 raise ValueError('Completion status requires paper_id')
-            return {'completion': repository.get(query.paper_id).completion}
+            task = repository.read_completion(query.paper_id)
+            return {'completion': self.completion.observed_state(
+                repository.database_identity, repository.repository_id, query.paper_id, task)}
         if scope == 'workspaces':
             return _page(repository.list_workspaces(active_only=True, **paging), query)
         if scope == 'library_papers':
