@@ -360,10 +360,6 @@ const server=http.createServer((req,res)=>{
         const resource=service.access_method==='carsi' && carsiResources.find(row=>row.production===service.name);
         if(resource)service.access_url=resource.url;
       }
-      if(restoredJournal && library?.journals){
-        library.journals=library.journals.map(row=>row.issn===restoredJournal.eissn?{...row,...restoredJournal}:row);
-        restoredJournal=null;
-      }
       const nextLibrary=library && {...settings.values.library,...library};
       const sourceList=value=>value.journals.map(({name,issn,eissn})=>[name,issn,eissn]).sort();
       const sourcesChanged=nextLibrary && JSON.stringify(sourceList(settings.values.library))!==JSON.stringify(sourceList(nextLibrary));
@@ -918,129 +914,62 @@ async function verifyWorkspaceDirectory() {
   await js("workspaceList.openPaper('paper-0')");
 }
 async function verifyLibraryManagement() {
-  const chooseCategory=async(scope,id)=>{
-    const trigger='[data-sidebar-trigger="'+scope+'"]';
-    if(await js('document.querySelector('+JSON.stringify(trigger)+').getAttribute("aria-expanded")!=="true"'))await click(trigger);
-    await click('#s-entities [data-entity="'+id+'"]');
-  };
-  const selectionCleared=`!${librarySelection} && !document.querySelector('#s-journals [data-current=true]') &&
-    document.getElementById('s-source-file').hidden && !document.getElementById('s-journal-file-empty').hidden`;
-  if(await js("document.getElementById('journal-sidebar').hidden"))await click('[data-sidebar-trigger=file]');
-  await chooseCategory('custom','label:Only this Journal');
-  assert.ok(await js(selectionCleared),'Category filter silently selected a replacement Journal');
-  const keys=await js("Array.from(document.querySelectorAll('#s-journals [data-journal]'),row=>row.dataset.journal)");
-  assert.deepEqual(keys,[emptyJournal.key],'A multiply labelled Journal was not listed exactly once');
-  await click(arraySelector);
-  await ready(`${arrayReady} && document.querySelector('#journal-ticks [aria-current=true]')?.dataset.journal==='${emptyJournal.key}'`);
-  assert.equal(await js("document.querySelectorAll('#journal-ticks [data-journal]').length"),1);
-  assert.ok(await js(selectionCleared),'The ARRAY shelf cursor selected a Journal on its own');
-  await check(async()=>{
-    // Find the one actual case through the Canvas hit area at the current docked width.
-    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
-    const canvas=document.getElementById('array'),box=canvas.getBoundingClientRect();
-    for(let y=box.top+8;y<box.bottom;y+=12)for(let x=box.left+8;x<box.right;x+=12){
-      const position={clientX:x,clientY:y,bubbles:true};
-      canvas.dispatchEvent(new PointerEvent('pointermove',position));
-      if(canvas.style.cursor==='pointer'){canvas.dispatchEvent(new MouseEvent('click',position));return;}
-    }
-    throw Error('No selectable Journal on the single-Journal shelf');
-  });
-  assert.ok(await js(`${librarySelection}==='${emptyJournal.key}' && document.getElementById('library-array').dataset.inspection==='browse'`),
-    'First click on the initial shelf cursor should select the Journal');
-  await click('#open-journal-more');
-  await ready(`${inspectionOpen} && ${librarySelection}==='${emptyJournal.key}'`);
-  await click('#back');await ready("document.getElementById('journal-view').hidden");
-  await click(gridSelector);
-  await chooseCategory('subject','all');
-
-  const key='0003-1305',record={key,papers:[]},item=paper('unfollow',true);
+  const key='0003-1305',canonical='issn:'+key,record={key,papers:[]},item=paper('configured-source',true);
   item.journal='New Synthetic Journal';item.conference=null;item.journal_issns=[key];
   record.papers.push(item);records.push(record);workspace.revision++;
   businessSocket.change({domain:'paper',resource:item.id});
-  await ready("workspaceReader.entry('paper-unfollow')?.sourceKey==='0003-1305'");
-  const attach=async(savedKey=key)=>{
-    await click('#s-add-journal');
-    await js("document.getElementById('s-add-query').value='New Synthetic Journal'");
-    await js("Array.from(document.querySelectorAll('#s-dialog-actions button')).find(button=>button.textContent==='Search').click()");
-    await ready("document.querySelector('#s-add-results input[type=radio]')");
-    assert.equal(await js("document.querySelectorAll('#s-add-results input:disabled').length"),1);
-    await check(()=>{
-      const result=[...document.querySelectorAll('#s-add-results label')].find(label=>label.innerText.includes('0003-1305') && !label.querySelector('input').disabled);
-      result.querySelector('input').click();
-    });
-    const pending=new Promise(resolve=>{holdServiceAutosave=resolve;});
-    await click('#s-dialog-actions .s-primary');
-    const release=await pending;
-    const serviceButton="document.getElementById('s-journal-service-choice')";
-    try{
-      await js(`window.addedJournalServiceButton=${serviceButton}`);
-      assert.ok(await js('addedJournalServiceButton?.disabled'),'Service choice was enabled before save');
-    }finally{release();}
-    await ready(`${librarySelection}==='${savedKey}' && window.allfoldAutosave.status==='Saved'`);
-    const saved=settings.values.library.journals.find(row=>row.issn===savedKey);
-    assert.equal(saved.name,'New Synthetic Journal');
-    assert.equal(saved.eissn,savedKey===key?'':key,'A restored Journal uses its previously saved identifier pair');
-    assert.ok(await js(`${serviceButton}===addedJournalServiceButton && !addedJournalServiceButton.disabled`),
-      'Following a Journal did not enable Service choice in the existing Journal File');
-    await ready(`workspaceReader.entry('paper-unfollow')?.sourceKey==='${key}'`);
-  };
-  await attach();
+  await chooseGridJournal(key);
+  if(await js("document.getElementById('journal-sidebar').hidden"))await click('[data-sidebar-trigger=file]');
+  assert.equal(await js("document.getElementById('s-source-configure').textContent"),'Add Source');
+  await click('#s-source-configure');
+  await ready("document.getElementById('s-source-configure').textContent==='Remove Source' && !document.getElementById('s-journal-service-choice').disabled");
   await click(arraySelector);await ready(arrayReady);
   assert.equal(await js(librarySelection),key);
   await click(gridSelector);
 
-  const changeGroup=name=>js(`(()=>{
-    const select=document.getElementById('s-journal-group');select.value='group:'+ ${JSON.stringify(name)};
+  const changeService=id=>js(`(()=>{
+    const select=document.getElementById('s-journal-service');select.value=${JSON.stringify(id)};
     select.dispatchEvent(new Event('change',{bubbles:true}));
   })()`);
   rejectAutosave=true;
-  await changeGroup('Group 1');
+  await changeService('svc_fixture');
   await ready("window.allfoldAutosave.status==='Failed'");
   await click(arraySelector);
   assert.equal(await js(librarySelection),key);
-  assert.equal(await js("document.getElementById('s-journal-group').value"),'group:Group 1','ARRAY discarded the retained Library draft');
+  assert.equal(await js("document.getElementById('s-journal-service').value"),'svc_fixture',
+    'ARRAY discarded the retained assignment draft');
   rejectAutosave=false;
   assert.equal(await js("window.allfoldAutosave.flush()"),true);
-  await ready("window.allfoldAutosave.status==='Saved'");
-  settings.values.library.custom_labels.push('Independent Label');
+
+  const independent={id:'svc_external',name:'Independent Service',access_method:'manual',access_url:'https://external.example/'};
+  settings.values.library.access_services.push(independent);
   settings.values.library_revision_digest+='external';
-  await changeGroup('Group 2');
+  await changeService('svc_secondary');
   await ready("window.allfoldAutosave.status==='Conflict'");
-  assert.equal(await js("document.getElementById('s-journal-group').value"),'group:Group 2');
+  assert.equal(await js("document.getElementById('s-journal-service').value"),'svc_secondary');
   await click('#s-autosave-reconcile');
   await ready("document.getElementById('s-dialog').open");
   const review=await js("document.getElementById('s-dialog-body').textContent");
   assert.match(review,/library\.journals/);
-  assert.match(review,/library\.custom_labels/);
+  assert.match(review,/library\.access_services/);
   await click('#s-dialog-actions .s-primary');
   await ready("window.allfoldAutosave.status==='Saved' && !document.getElementById('s-dialog').open");
-  assert.equal(settings.values.library.journals.find(row=>row.issn===key).group,'Group 2');
-  assert.ok(settings.values.library.custom_labels.includes('Independent Label'),'Reapply removed an independent saved Label');
-  await chooseCategory('subject','group:Group 2');
-  await chooseGridJournal(key);
-  await changeGroup('Group 3');
-  assert.ok(await js(selectionCleared),'An assignment outside the filter selected a replacement Journal');
-  await ready("window.allfoldAutosave.status==='Saved'");
-  await chooseCategory('subject','all');await chooseGridJournal(key);
+  assert.equal(settings.values.library.journals.find(row=>row.issn===key).access_service_id,'svc_secondary');
+  assert.ok(settings.values.library.access_services.some(service=>service.id===independent.id));
 
-  await click('#s-remove-journal');
+  await click(gridSelector);
+  await click('#s-source-configure');
   await click('#s-dialog-actions .s-primary');
-  await ready(`!document.querySelector('#s-journals [data-journal="${key}"]') && window.allfoldAutosave.status==='Saved'`);
-  assert.ok(await js(selectionCleared),'Unfollowing the current Journal selected a replacement Journal');
-  await ready("workspaceReader.entry('paper-unfollow')?.sourceKey==='0003-1305'");
-  await navigate('workspace');
-  assert.equal(await js("workspaceList.openPaper('paper-unfollow')"),true);
-  assert.equal(await js("document.getElementById('paper-source').textContent"),item.journal);
-  assert.equal(await js("paperStore.get('paper-unfollow').body_present"),true);
-  await navigate('library');
-  restoredJournal={issn:'1552-681X',eissn:key};
-  await attach(restoredJournal.issn);
-  await click('#s-remove-journal');
-  await click('#s-dialog-actions .s-primary');
-  await ready("window.allfoldAutosave.status==='Saved' && workspaceReader.entry('paper-unfollow')?.sourceKey==='0003-1305'");
+  await ready("!document.getElementById('s-dialog').open && document.getElementById('s-source-configure').textContent==='Add Source'");
+  assert.equal(await js("document.getElementById('s-source-file').dataset.sourceKey"),canonical);
+  assert.equal(await js("document.getElementById('s-source-service').hidden"),true);
+  assert.equal(settings.values.library.journals.some(row=>row.issn===key),false);
+  assert.ok(settings.values.library.access_services.some(service=>service.id==='svc_secondary'));
+  await ready("paperStore.get('paper-configured-source')?.source_key==='issn:0003-1305'");
+  assert.equal(await js("paperStore.get('paper-configured-source').body_present"),true);
   records.splice(records.indexOf(record),1);workspace.revision++;
   businessSocket.change({domain:'paper',resource:item.id});
-  await ready("!paperStore.get('paper-unfollow')");
+  await ready("!paperStore.get('paper-configured-source')");
 }
 async function verifyArtworkRecovery() {
   assert.deepEqual(artworkRequests,[],'Workspace requested Library artwork at startup');
@@ -1340,7 +1269,7 @@ async function verifyInspectionReplay() {
   const xs=cover.map(([x])=>sprite.x+x*sprite.width/resolution[0]);
   const ys=cover.map(([,y])=>sprite.y+y*sprite.height/resolution[1]);
   assert.ok(Math.min(...xs)<width && Math.max(...xs)>0 && Math.min(...ys)<height && Math.max(...ys)>0,
-    'A ruler jump left the lifted cover outside the Canvas');
+    'A ruler jump left the lifted cover outside the Canvas '+JSON.stringify({sprite,width,height,xs,ys}));
   const lifted=await js(canvasSignature);
   assert.notEqual(lifted,browse,'Inspection did not lift before its final frame was available');
   const idleFrames=await js(`(async()=>{
@@ -1374,7 +1303,7 @@ async function verifyInspectionReplay() {
     const control=panel.querySelector('[data-sidebar-close]');
     control.focus();control.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
     if(!panel.hidden || document.getElementById('journal-view').hidden ||
-      document.activeElement.dataset.sidebarTrigger!=='subject')throw Error('Escape in the Directory did not leave Inspection in place');
+      document.activeElement.dataset.sidebarTrigger!=='access')throw Error('Escape in the Directory did not leave Inspection in place');
     visualDebug.inherit('workbench.sidebarMode');
     document.activeElement.click();
   })()`);
@@ -1442,7 +1371,7 @@ async function verifyInspectionReplay() {
   await ready("document.getElementById('journal-view').hidden");
   assert.equal(await js(librarySelection),selected,'Returning from Inspection displaced Journal File');
   await click(gridSelector);
-  await ready(`document.querySelector('#s-journals [data-current=true]')?.dataset.journal===${JSON.stringify(selected)}`);
+  await ready(`document.querySelector('#s-journals [data-current=true]')?.dataset.journal===${JSON.stringify(paperSourceKey({key:selected}))}`);
   assert.deepEqual(apiMutations,mutations);
 }
 async function verifyArrayScene(cdp) {
@@ -1451,12 +1380,12 @@ async function verifyArrayScene(cdp) {
     allfoldAppearance.setPreference('motion','system');
     allfoldAppearance.setPreference('mode','light');
     visualDebug.update({'array.minSlots':2,'array.maxSlots':4});
-    const groups=document.querySelector('#s-journal-scope [data-sidebar-trigger=subject]');
+    const groups=document.querySelector('#s-journal-scope [data-sidebar-trigger=access]');
     if(groups.getAttribute('aria-expanded')!=='true')groups.click();
     const details=document.querySelector('#s-library-page [data-sidebar-trigger=file]');
     if(details.getAttribute('aria-expanded')==='true')details.click();
   })()`);
-  const first=journals[0].issn;
+  const first=journals[1].issn;
   await chooseGridJournal(first);
   await click(arraySelector);
   const scene="libraryShelves.debug.measurementElements()?.scene";
@@ -1486,7 +1415,7 @@ async function verifyArrayScene(cdp) {
     const ticks=document.getElementById('journal-ticks');
     ticks.querySelector('[aria-current=true]').dispatchEvent(new KeyboardEvent('keydown',
       {bubbles:true,cancelable:true,key:'Home'}));
-    return ticks.firstElementChild.dataset.journal;
+    return ticks.firstElementChild.dataset.journal.replace(/^issn:/,'');
   })()`);
   assert.equal(await js(librarySelection),second);
   await key('ArrowRight');
@@ -1833,16 +1762,6 @@ app.whenReady().then(async()=>{
       await ready("document.querySelector('#s-source-categories button').disabled && !document.getElementById('s-library-page').inert");
       assert.deepEqual(sourceWrites.at(-1).categories,['stat.ML','cs.AI']);
 
-      await click(card(medrxivSource.key));
-      await js("window.addEventListener('allfold:source-papers', event=>window.sourcePaperScope=event.detail,{once:true})");
-      await click('#s-source-papers-toggle');
-      assert.deepEqual(await js('window.sourcePaperScope'),{sourceKey:medrxivSource.key,sourceName:'medRxiv'});
-      await ready("!document.getElementById('library-papers-view').hidden && document.getElementById('library-papers-view').checkVisibility()");
-      await ready("document.getElementById('list-source-filter').value==='platform:medrxiv'");
-      await navigate('library');
-      await js("window.workspaceNavigation.go('library',{instant:true,section:'sources'})");
-      await ready("!document.getElementById('library-sources-view').hidden");
-
       await click('#s-add-journal');
       await js("document.querySelector('#s-source-search input').value='1541-0420'");
       await click('#s-source-search button');
@@ -1860,6 +1779,12 @@ app.whenReady().then(async()=>{
       assert.equal(settings.values.library.journals.some(journal=>journal.issn==='1541-0420'),false);
       assert.equal(settings.values.library.access_services[0].id,'svc_fixture');
       await capture('library-sources');
+      await click(card(medrxivSource.key));
+      await js("window.addEventListener('allfold:source-papers', event=>window.sourcePaperScope=event.detail,{once:true})");
+      await click('#s-source-papers-toggle');
+      assert.deepEqual(await js('window.sourcePaperScope'),{sourceKey:medrxivSource.key,sourceName:'medRxiv'});
+      await ready("!document.getElementById('library-papers-view').hidden && document.getElementById('library-papers-view').checkVisibility()");
+      await ready("document.getElementById('list-source-filter').value==='platform:medrxiv'");
       assert.deepEqual(rendererErrors,[]);
       console.log('LIBRARY SOURCES DOM PASS');return;
     }
@@ -1937,7 +1862,7 @@ app.whenReady().then(async()=>{
     await chooseGridJournal(emptyJournal.key);
     assert.equal(await js("document.getElementById('snapshot-label').getClientRects().length"),0,'Library exposed Workspace Paper counts');
     const cardCount=await js("document.querySelectorAll('#s-journals [data-journal]').length");
-    assert.equal(cardCount,journals.length+1,'Library omitted the followed Journal with zero Papers');
+    assert.equal(cardCount,journals.length+4,'Library omitted the zero-Paper Journal or built-in platforms');
     assert.equal(await js("document.getElementById('s-source-file').querySelector('h2').textContent"),emptyJournal.name);
     assert.match(await js("document.getElementById('s-journal-publication').textContent"),/Synthetic Publisher.*OpenAlex.*S300.*2026-10-14/);
     assert.equal(await js("window.uiWorkspace.ready()"),false,'The Library fixture already had a Paper snapshot');
@@ -1955,7 +1880,7 @@ app.whenReady().then(async()=>{
     assert.deepEqual(await js("[...document.querySelectorAll('#workspace-search-results strong')].map(node=>node.textContent)"),[emptyJournal.name]);
     await click('#workspace-search-option-0');
     await ready(`${librarySelection}==='${emptyJournal.key}'`);
-    assert.ok(!apiRequests.includes('/api/ui/library/journals/search'),'Browsing or refreshing Library triggered Journal Search');
+    assert.ok(!apiRequests.includes('/api/ui/library/sources/search'),'Browsing or refreshing Library triggered Journal Search');
     await navigate('workspace');
     await js("window.dispatchEvent(new Event('focus'))");
     await ready("window.uiWorkspace?.ready() && !document.getElementById('list-index-toggle').disabled");
@@ -2073,7 +1998,7 @@ app.whenReady().then(async()=>{
       if(document.getElementById('list-source-stream'))throw Error('Retired source field remains');
       await navigate('library');
       if(document.getElementById('s-source-kind'))throw Error('Retired source category remains');
-      if(document.getElementById('s-add-journal').textContent!=='+ JOURNAL')throw Error('Journal add control missing');
+      if(document.getElementById('s-add-journal').textContent!=='Add Source')throw Error('Journal add control missing');
     });
     const updatedCoverKey=journals[1].issn;
     await chooseGridJournal(updatedCoverKey);
@@ -2085,7 +2010,7 @@ app.whenReady().then(async()=>{
     const releaseCover=await heldCover;
     await chooseGridJournal(emptyJournal.key);
     releaseCover();
-    await ready(`document.querySelector('#s-journals [data-journal="${updatedCoverKey}"] img')?.naturalWidth>0`);
+    await ready(`document.querySelector('#s-journals [data-journal="${paperSourceKey({key:updatedCoverKey})}"] img')?.naturalWidth>0`);
     assert.equal(await js(librarySelection),emptyJournal.key,'Late cover refreshed the wrong Journal');
     await chooseGridJournal(updatedCoverKey);
     await ready("document.querySelector('#s-source-file .s-card-art img')?.naturalWidth>0");
@@ -2094,18 +2019,16 @@ app.whenReady().then(async()=>{
     const newCover='a'.repeat(64);
     if(await js("document.getElementById('journal-sidebar').hidden"))await click('[data-sidebar-trigger=file]');
     await check(()=>{
-      const picker=document.getElementById('s-journal-labels');picker.open=true;
-      window.focusedLabel=picker.querySelector('input');focusedLabel.focus();
+      window.focusedService=document.getElementById('s-journal-service');focusedService.focus();
     });
     covers[updatedCoverKey]={...covers[updatedCoverKey],sha256:newCover};
     businessSocket.change('library-cover-image');
     await ready(`document.querySelector('#s-source-file .s-card-art img')?.src.endsWith('${newCover}') &&
-      document.querySelector('#s-journals [data-journal="${updatedCoverKey}"] img')?.src.endsWith('${newCover}')`);
+      document.querySelector('#s-journals [data-journal="${paperSourceKey({key:updatedCoverKey})}"] img')?.src.endsWith('${newCover}')`);
     assert.equal(coverReads.length,2,'Replacing the asset root read covers individually');
     assert.equal(workspaceReads(),coverWorkspaceReads,'Replacing the asset root refreshed the Workspace');
-    assert.ok(await js("document.getElementById('s-journal-labels').open && document.activeElement===focusedLabel"),
-      'Cover refresh replaced the active Label editor');
-    await js("document.getElementById('s-journal-labels').open=false");
+    assert.ok(await js("document.activeElement===focusedService && document.getElementById('s-journal-service')===focusedService"),
+      'Cover refresh replaced the active Service control');
 
     await verifyLibraryManagement();
     await ready("window.uiWorkspace.ready()");
@@ -2508,8 +2431,8 @@ app.whenReady().then(async()=>{
     await check(async navigate=>{
       const $=id=>document.getElementById(id),assert=(ok,message)=>{if(!ok)throw Error(message);};
       const directory=$('journal-directory-sidebar'),details=$('journal-sidebar');
-      const group=document.querySelector('[data-sidebar-trigger=subject]'),service=document.querySelector('[data-sidebar-trigger=access]');
-      if(group.getAttribute('aria-expanded')!=='true')group.click();
+      const service=directory.parentElement.querySelector('#s-journal-scope [data-sidebar-trigger=access]');
+      if(service.getAttribute('aria-expanded')!=='true')service.click();
       if(!details.hidden)document.querySelector('#journal-sidebar [data-sidebar-close]').click();
       const cards=()=>$('s-journals').querySelectorAll('[data-journal]');
       const directoryRow=$('s-entities').firstElementChild,otherCard=cards()[2];
@@ -2519,75 +2442,43 @@ app.whenReady().then(async()=>{
       try{cards()[1].click();cards()[0].click();}finally{workspaceSearch.refresh=refresh;}
       assert(directoryRow===$('s-entities').firstElementChild && otherCard===cards()[2] && !searches &&
         cards()[0].dataset.current==='true' && $('s-source-file').dataset.sourceKey===cards()[0].dataset.journal,
-        'Pure selection rebuilt the directory, GRID or search, or failed to select the Journal');
-      assert(details.hidden,'Journal selection opened a folded Journal File');
-      document.querySelector('[data-sidebar-trigger=file]').click();
-      const detail=$('s-source-file'),original=detail.querySelector('select');
-      const serviceField=$('s-journal-service'),firstCard=cards()[0],originalService=serviceField.value;
-      serviceField.value=originalService?'':'svc_fixture';
-      serviceField.dispatchEvent(new Event('change',{bubbles:true}));
-      assert(directoryRow===$('s-entities').firstElementChild && firstCard===cards()[0] &&
-        otherCard===cards()[2] && serviceField.value!==originalService,'Service assignment rebuilt an unrelated Group or GRID card');
-      $('s-undo').click();
-      assert(serviceField.value===originalService && firstCard===cards()[0],'Undo replaced the unchanged GRID');
+        'Pure selection rebuilt the Directory, GRID or search, or missed the Source');
+      assert(details.hidden,'Source selection opened a folded File');
+      document.querySelector('#s-library-page [data-sidebar-trigger=file]').click();
+      const detail=$('s-source-file'),original=$('s-journal-service'),firstCard=cards()[0];
       await navigate('workspace');await navigate('library');
       $('s-entities').scrollTop=120;
       const searchScroll=$('s-entities').scrollTop,match=cards()[1];
-      $('search-open').click();$('s-search').value=match.dataset.journal;
+      $('search-open').click();$('s-search').value=match.getAttribute('title');
       $('s-search').dispatchEvent(new Event('input'));
       [...$('workspace-search-results').children].find(row=>row.querySelector('strong').textContent===match.getAttribute('title')).click();
       await Promise.resolve();
       assert(searchScroll>0 && $('s-entities').scrollTop===searchScroll && detail.dataset.sourceKey===match.dataset.journal,
-        'Quick Open changed Group scroll '+searchScroll+' → '+$('s-entities').scrollTop+' or missed Journal '+match.dataset.journal+' (selected '+detail.dataset.sourceKey+')');
+        'Quick Open changed Directory scroll or missed the selected Source');
       firstCard.click();
       document.querySelector('#s-journal-layout [data-layout=array]').click();
-      assert(detail.querySelector('select')===original && !details.hidden,'ARRAY rebuilt or closed Journal File');
+      assert($('s-journal-service')===original && !details.hidden,'ARRAY replaced or closed Source File');
       document.querySelector('#s-journal-layout [data-layout=grid]').click();
-      const title=$('s-journals-title').textContent;
-      group.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}));
-      for(let i=0;i<2;i++)document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}));
-      assert(!directory.hidden && document.activeElement===$('s-entities').children[2] && $('s-journals-title').textContent===title,'Directory arrows applied a filter or closed the panel');
+      const all=$('s-entities').children[0];
+      all.focus();
+      all.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}));
+      const none=$('s-entities').children[1];
+      assert(!directory.hidden && document.activeElement===none && $('s-journals-title').textContent==='No Service',
+        'Service Directory arrows did not select and focus the next filter');
+      all.click();firstCard.click();
       $('s-entities').scrollTop=160;const directoryScroll=$('s-entities').scrollTop;
-      assert(directoryScroll>0,'Group directory fixture does not scroll');
-      service.click();
-      assert(!directory.hidden && $('journal-directory-title').textContent==='SERVICE','Switching category did not keep the Directory open');
-      assert(firstCard===cards()[0] && otherCard===cards()[2],'Switching equivalent All filters rebuilt GRID');
-      group.click();
-      assert($('s-entities').scrollTop===directoryScroll,'Category round trip lost Directory scroll');
-      $('s-entities').scrollTop=0;
-      $('s-entities').scrollTop=directoryScroll/2;
-      const foldedScroll=$('s-entities').scrollTop;
-      group.click();service.click();group.click();
-      assert($('s-entities').scrollTop===foldedScroll,'Switching a folded Directory lost the current scroll');
-      service.click();
-
-      const transfer=new DataTransfer(),row=cards()[0],target=$('s-entities').children[2];
-      row.dispatchEvent(new DragEvent('dragstart',{bubbles:true,dataTransfer:transfer}));
-      target.dispatchEvent(new DragEvent('dragover',{bubbles:true,cancelable:true,dataTransfer:transfer}));
-      target.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:transfer}));
-      row.dispatchEvent(new DragEvent('dragend',{bubbles:true,dataTransfer:transfer}));
-      assert($('s-journal-service').value==='svc_fixture' && !directory.hidden,'Drop did not assign Service or closed Directory');
-      $('s-entities').children[2].click();$('s-edit-entity').click();
-      assert(directory.contains($('s-entity-detail')) && !directory.hidden && !details.hidden,'Category selection changed Docked expansion');
-      const input=$('s-entity-detail').querySelector('[data-service-field=url]');
-      input.value='https://synthetic.test/draft';input.dispatchEvent(new Event('input',{bubbles:true}));input.focus();
-      allfoldAppearance.setPreference('palette','matcha');
-      allfoldAppearance.setPreference('uiFont','system-sans');
-      if(input!==$('s-entity-detail').querySelector('[data-service-field=url]') || document.activeElement!==input ||
-        input.value!=='https://synthetic.test/draft')throw Error('Appearance change displaced the live Service draft');
-      for(const name of ['palette','uiFont'])allfoldAppearance.setPreference(name,allfoldAppearance.selections.find(item=>item.name===name).defaultValue);
-      await navigate('style');await navigate('library');
-      assert(!directory.hidden && !details.hidden && input===$('s-entity-detail').querySelector('[data-service-field=url]') &&
-        input.value==='https://synthetic.test/draft','Page round trip discarded Docked state or the Service draft');
-      input.focus();window.layoutDraft=input;
+      assert(directoryScroll>0,'Service Directory fixture does not scroll');
+      service.click();service.click();
+      assert($('s-entities').scrollTop===directoryScroll,'Folding the Directory lost scroll');
+      original.focus();window.layoutDraft=original;
     });
     await capture('library-grid-docked');
     const windowSize=win.getSize(),beforeResize=win.getContentSize();
     await size([windowSize[0]-40,windowSize[1]-20],"workspaceNavigation.current()==='library'");
     assert.notDeepEqual(win.getContentSize(),beforeResize,'Fixture resize did not change Content dimensions');
     await check((_navigate,drag)=>{
-      const $=id=>document.getElementById(id),input=$('s-entity-detail').querySelector('[data-service-field=url]');
-      if(input!==window.layoutDraft || input.value!=='https://synthetic.test/draft' || document.activeElement!==input)throw Error('resize lost Service draft/focus');
+      const $=id=>document.getElementById(id),input=$('s-journal-service');
+      if(input!==window.layoutDraft || document.activeElement!==input)throw Error('resize lost Source File focus');
       if($('s-library-page').dataset.sidebarMode!=='docked')throw Error('Resize changed the selected mode');
       document.querySelector('#journal-directory-sidebar .sidebar-resize').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true,cancelable:true}));
       if(JSON.parse(localStorage.getItem('allfold.workbench-layout')).flyoutPreferredWidth!==300)throw Error('Left Sidebar keyboard resize did not persist its preference');
@@ -2669,8 +2560,7 @@ app.whenReady().then(async()=>{
       $('s-developer-mode').click();
       if(panel.hidden)launcher.click();
       if(target.value!=='560' || !$('developer-inspector-status').textContent.includes('Unsaved'))throw Error('Reopening Developer Mode lost working width or dirty status');
-      const input=$('s-entity-detail').querySelector('[data-service-field=url]');
-      if(input && input.value!=='https://synthetic.test/draft')throw Error('Inspector changes lost the Service draft');
+      if($('s-journal-service')!==window.layoutDraft)throw Error('Inspector changes rebuilt the Service control');
     });
     await clickInspector('edit');
     await selectComponent('rightSidebar');
@@ -2811,7 +2701,7 @@ app.whenReady().then(async()=>{
     });
     await navigate('library');
     await js(`(()=>{
-      const groups=document.querySelector('[data-sidebar-trigger=subject]');
+      const groups=document.querySelector('#s-journal-scope [data-sidebar-trigger=access]');
       if(groups.getAttribute('aria-expanded')!=='true')groups.click();
       document.querySelector('#s-entities [data-entity=all]').click();
     })()`);
@@ -2949,28 +2839,35 @@ app.whenReady().then(async()=>{
       const $=id=>document.getElementById(id),assert=(ok,message)=>{if(!ok)throw Error(message);};
       await navigate('library');
       document.querySelector('#s-journals [data-journal]').click();
-      const journalId=document.querySelector('#s-journals [data-current=true]').dataset.journal;
+      const journalId=document.querySelector('#s-journals [data-current=true]').dataset.journal.replace(/^issn:/,'');
       const settle=async()=>assert(await window.allfoldAutosave.flush(),'Journal autosave failed');
-      const verify=async field=>{
+      const verify=async()=>{
         const state=await window.allfoldUI.request('/api/ui/settings');
-        return state.values.library.journals.find(journal=>(journal.issn || journal.eissn)===journalId)[field];
+        return state.values.library.journals.find(journal=>(journal.issn || journal.eissn)===journalId).access_service_id;
       };
       const service=$('s-journal-service');service.value='svc_fixture';service.dispatchEvent(new Event('change',{bubbles:true}));await settle();
-      $('s-journal-group').value='group:Group 3';$('s-journal-group').dispatchEvent(new Event('change',{bubbles:true}));await settle();
-      assert(await verify('group')==='Group 3','Journal association after autosave was lost');
-      $('s-journal-service').value='';$('s-journal-service').dispatchEvent(new Event('change',{bubbles:true}));await settle();
-      assert(!await verify('access_service_id'),'repeated Journal Service edit did not persist');
-      const access=document.querySelector('[data-sidebar-trigger=access]');
+      assert(await verify()==='svc_fixture','Journal assignment after autosave was lost');
+      service.value='';service.dispatchEvent(new Event('change',{bubbles:true}));await settle();
+      assert(!await verify(),'Clearing the Journal Service did not persist');
+      const access=document.querySelector('#s-journal-scope [data-sidebar-trigger=access]');
       if(access.getAttribute('aria-expanded')!=='true')access.click();
-      document.querySelector('#s-entities [data-entity=svc_fixture]').click();$('s-edit-entity').click();
-      const url=document.querySelector('[data-service-field=url]');
-      for(const value of ['https://example.test/first','https://example.test/second']){
-        url.value=value;url.dispatchEvent(new Event('input',{bubbles:true}));await settle();
-        assert(document.querySelector('[data-service-field=url]')===url,'ordinary save remounted the Service editor');
-        assert((await window.allfoldUI.request('/api/ui/settings')).values.library.access_services[0].access_url===value,'repeated Service URL edit did not persist');
-      }
-      $('s-new-entity').click();
+      document.querySelector('#s-entities [data-entity=svc_fixture]').click();
     });
+    for(const value of ['https://example.test/first','https://example.test/second']){
+      await click('#s-edit-entity');
+      await ready("document.getElementById('s-dialog').open && document.getElementById('s-new-service-url')");
+      await js(`(()=>{
+        const url=document.getElementById('s-new-service-url');
+        url.value=${JSON.stringify(value)};url.focus();
+        allfoldAppearance.setPreference('uiFont','system-sans');
+        if(document.activeElement!==url || url.value!==${JSON.stringify(value)})throw Error('Appearance displaced the Service draft');
+      })()`);
+      await click('#s-dialog-actions .s-primary');
+      await ready("!document.getElementById('s-dialog').open");
+      assert.ok(await js('window.allfoldAutosave.flush()'));
+      assert.equal(settings.values.library.access_services[0].access_url,value);
+    }
+    await click('#s-new-entity');
     await ready("document.getElementById('s-dialog').open && !!document.getElementById('s-new-service-catalog')");
     const serviceAutosave=new Promise(resolve=>{holdServiceAutosave=resolve;});
     await check(()=>{
@@ -2991,11 +2888,10 @@ app.whenReady().then(async()=>{
     await ready("!document.getElementById('s-dialog').open && window.allfoldAutosave.status==='Saved'");
     if(!carsiResources.every(resource=>settings.values.library.access_services.some(service=>
       service.name===resource.production && service.access_url===resource.url)))throw Error('Autosave normalization lost a concurrent New Service action');
-    await ready("document.querySelector('[data-service-field=url]')?.readOnly");
     await navigate('library');
     await js("document.querySelector('#s-entities [data-entity=all]').click()");
     await js("document.querySelector('#s-journals [data-journal]').click()");
-    const chosenJournal=await js("document.querySelector('#s-journals [data-current=true]').dataset.journal");
+    const chosenJournal=await js(librarySelection);
     const openService="Array.from(document.querySelectorAll('#s-source-file button')).find(button=>button.textContent==='Discover / choose Service').click()";
     const discover="Array.from(document.querySelectorAll('#s-dialog-actions button')).find(button=>button.textContent==='Discover GOKB').click()";
     const saveService="document.querySelector('#s-dialog-actions .s-primary').click()";

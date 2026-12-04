@@ -97,14 +97,17 @@ const libraryShelves = (() => {
     aimShelves(snap);
     window.dispatchEvent(new Event('array-layout-change'));
   }
-  function aimShelves(snap=false) {
+  function aimShelves(snap=false, inspectionLift=0) {
     if(!scene)return;
     strip.to=arrayScene.viewportStart(scene,shelves.length,selectedShelf,strip.to);
     selectedDepth.to=selectedShelf;
     rows.forEach((row,group)=>{
       const position=clamp(group-strip.to,0,scene.count-1);
       const {slots}=shelves[group];
-      row.scroll.to=arrayScene.scrollTarget(row.sel,slots,arrayScene.visibleSlots(scene,position,slots),row.scroll.to);
+      const frame=group===selectedShelf && inspectionLift
+        ? {...scene,caseTop:scene.caseTop+inspectionLift*journalMeta.axes.z[1]*scene.k}
+        : scene;
+      row.scroll.to=arrayScene.scrollTarget(row.sel,slots,arrayScene.visibleSlots(frame,position,slots),row.scroll.to);
       if(snap){row.scroll.x=row.scroll.to;row.scroll.v=0;}
     });
     if(snap){
@@ -902,10 +905,13 @@ const libraryShelves = (() => {
     // Keyboard and ruler selection can get ahead of a moving strip. Keep a
     // clicked case in place, but give an off-screen selection a real start pose.
     const {sel}=selectedRow(),c=caseState(selectedShelf,sel);
-    const quad=caseOutline(selectedShelf,sel,caseLift(c),c.gap.x);
-    const outside=quad.every(([x])=>x<0) || quad.every(([x])=>x>W) ||
+    const outside=quad=>quad.every(([x])=>x<0) || quad.every(([x])=>x>W) ||
       quad.every(([,y])=>y<0) || quad.every(([,y])=>y>H);
-    if(outside || rowAlpha(selectedShelf-strip.x)<.08)aimShelves(true);
+    const lift=debug.values.inspectionLift, {k}=scene;
+    const [x,y]=projection(selectedShelf,sel,caseLift(c)+lift,c.gap.x);
+    const origin=journalMeta.array.origin;
+    const liftedCover=transformedQuad(journalMeta.array.cover,x-origin[0]*k,y-origin[1]*k,k);
+    if(outside(liftedCover) || rowAlpha(selectedShelf-strip.x)<.08)aimShelves(true,lift);
     inspection.target=1;
     collectionControls.inert=true;
     journalView.hidden=false;
