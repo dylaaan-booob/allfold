@@ -14,7 +14,7 @@ from allfold.persistence.paper_models import MaterialId
 from allfold.persistence.paper_repository import (
     PaperNotFoundError, PaperStorageError, PaperDatabaseBusy, WorkspaceNotFoundError,
 )
-from allfold.persistence.safe_write import ContentChangedError
+from allfold.persistence.safe_write import CompareReadError, ContentChangedError
 from allfold.web.business_state import require_paper_context, trusted_renderer
 from allfold.web.settings_guard import accept_task_configuration
 
@@ -82,7 +82,10 @@ def research_response(fn, *, status=200):
 def admit_research_command(app, operation, *, check, refresh_configuration=True, resolve=None):
     """Admit a Research mutation through the host's current saved configuration."""
     if refresh_configuration:
-        accept_task_configuration(app)
+        try:
+            accept_task_configuration(app)
+        except (CompareReadError, ConfigurationError, OSError):
+            raise ConfigurationError('The saved Research configuration could not be verified. Check Settings.') from None
     with app.state.settings_write_lock:
         check()
         admitted = operation()

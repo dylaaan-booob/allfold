@@ -1555,7 +1555,7 @@ def test_settled_final_resource_must_qualify_before_publication(tmp_path, final_
 
 
 @pytest.mark.parametrize('failures', [1, 8, 24])
-def test_failed_transfers_release_candidate_pins_before_next_dispatch(tmp_path, failures):
+def test_failed_transfers_release_candidate_pins_before_next_dispatch(tmp_path, monkeypatch, failures):
     import os
     from concurrent.futures import Future
     from pathlib import Path
@@ -1575,6 +1575,9 @@ def test_failed_transfers_release_candidate_pins_before_next_dispatch(tmp_path, 
         return count
 
     host, workspace, paper, bridge, entry = application_host(tmp_path)
+    # The descriptor probe also sees the independent conversion worker's pins
+    # to Workspace and Documents. Isolate the Download owner for this check.
+    monkeypatch.setattr(host.current(), 'on_original_associated', None)
     counts, directories = [], set()
     def respond(action, data, *args, **kwargs):
         assert action == 'stream_paper_body'

@@ -497,6 +497,9 @@ class ResearchService:
         except ProviderFailure as error:
             reason = 'access_unavailable' if error.kind == 'access' else 'upstream_failure'
             outcome = {'reason': reason, 'detail': str(error)}
+        except OSError as error:
+            logging.getLogger(__name__).warning('Direct query Provider I/O failed (%s)', type(error).__name__)
+            outcome = {'reason': 'upstream_failure', 'detail': 'Provider transport could not be used or closed'}
         except ValueError:
             outcome = {'reason': 'upstream_failure', 'detail': 'Provider returned an unreadable or incomplete response'}
         finally:

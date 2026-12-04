@@ -545,21 +545,35 @@ def test_cancel_is_exact_and_retains_occupancy_until_actual_terminal(tmp_path):
         current.future.result(3)
 
 
-def test_acquisition_admission_keeps_unexpected_storage_errors_private(tmp_path, monkeypatch):
+@pytest.mark.parametrize('failure', ['preflight', 'reservation'])
+def test_acquisition_admission_keeps_unexpected_storage_errors_private(tmp_path, monkeypatch, failure):
+    import os
+
     from allfold.persistence.paper_repository import PaperStorageError
 
-    config, _, paper = create_paper(tmp_path)
+    config, workspace, paper = create_paper(tmp_path)
     bridge = PendingBridge()
     app = create_app(config, electron_bridge=bridge, diagnostics_root=tmp_path / 'logs')
 
-    def failed_write(*args, **kwargs):
-        raise PaperStorageError('controlled private admission fault')
-
-    monkeypatch.setattr(PaperRepository, 'begin_download', failed_write)
     with TestClient(app, base_url='http://localhost') as client:
         snapshot = client.get('/api/ui/workspace').json()
+        if failure == 'preflight':
+            actual_access = os.access
+
+            def deny_workspace_write(path, mode, *args, **kwargs):
+                if path == workspace and mode & os.W_OK:
+                    return False
+                return actual_access(path, mode, *args, **kwargs)
+
+            monkeypatch.setattr(os, 'access', deny_workspace_write)
+        else:
+            def failed_write(*args, **kwargs):
+                raise PaperStorageError('controlled private admission fault')
+
+            monkeypatch.setattr(PaperRepository, 'begin_download', failed_write)
         response = client.post(f'/api/papers/{paper.id}/materials/acquire', json=body_download_request(snapshot))
         assert response.status_code == 409 and 'private admission fault' not in response.text
+        assert str(workspace) not in response.text
         projected = client.get('/api/ui/workspace').json()['papers'][0]
         assert projected['download']['status'] == 'not_started'
         assert not bridge.calls and not app.state.workspace_tasks.active

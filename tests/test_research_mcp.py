@@ -337,7 +337,7 @@ def test_search_batches_survive_cancel_and_revoked_tasks_cannot_repopulate(tmp_p
             release.set()
 
 
-@pytest.mark.parametrize('remove_during', ['request', 'error_cleanup'])
+@pytest.mark.parametrize('remove_during', ['request', 'error_cleanup', 'close_error'])
 def test_remove_stops_only_the_target_short_search_and_releases_its_transport(tmp_path, remove_during):
     from test_provider_retrieval_limits import _issn
 
@@ -352,16 +352,19 @@ def test_remove_stops_only_the_target_short_search_and_releases_its_transport(tm
             return super().handle_request(request)
 
         def close(self):
-            if self.expression == 'target' and remove_during == 'error_cleanup':
+            target = self.expression == 'target'
+            if target and remove_during != 'request':
                 entered['target'].set()
                 assert release.wait(6)
             super().close()
             closed[self.expression].set()
+            if target and remove_during == 'close_error':
+                raise OSError('Controlled Provider close error')
 
     def openalex(request):
         expression = request.url.params['search']
         calls.append(expression)
-        if expression == 'target' and remove_during == 'error_cleanup':
+        if expression == 'target' and remove_during != 'request':
             return httpx.Response(403)
         if not entered[expression].is_set():
             entered[expression].set()
