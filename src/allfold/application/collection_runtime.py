@@ -927,7 +927,7 @@ class WorkspaceRegistry:
             with self._repository() as repository:
                 paper = repository.get(paper_id)
                 if paper.collection is not None and paper.collection.active:
-                    raise InvalidPaperState('Paper is not eligible while excluded, empty or collecting')
+                    raise InvalidPaperState('Collection still owns this Paper')
                 if paper.body is not None:
                     return paper
                 if paper.token.body_identity != expected_token.body_identity:

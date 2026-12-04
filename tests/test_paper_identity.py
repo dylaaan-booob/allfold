@@ -28,7 +28,7 @@ def test_primary_formal_record_and_dates_are_independent_of_arrival_order():
     for records in ([preprint, formal], [formal, preprint]):
         assert len(canonicalize_records(records).papers) == 2
         paper = completion_metadata(records)
-        assert paper.doi == '10.5555/formal'
+        assert paper.doi == '10.5555/formal' and paper.external_ids.arxiv is None
         assert paper.metadata.title == 'Formal title'
         assert [a.name for a in paper.authors] == ['Formal author']
         assert paper.metadata.publication_date == '2026-03'

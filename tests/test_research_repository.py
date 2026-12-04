@@ -181,3 +181,23 @@ def test_actual_source_is_taken_from_the_work_and_not_the_query_scope():
     assert saved.source_name == "Conference archive" and not saved.actual_journal_issns
     assert saved.journal is None and saved.discovery_facts
     assert unknown.source_name is None and not unknown.journal_issns
+
+
+def test_context_is_scoped_and_survives_workspace_soft_deletion(tmp_path):
+    from allfold.persistence.paper_models import ResearchConcept, ResearchContext, VocabularyIdentifier
+
+    context = ResearchContext(topic="Study", questions=("Research question?",), concepts=(
+        ResearchConcept(name="Population", terms=("Cohort",),
+                        database_identifiers=(VocabularyIdentifier(database="MeSH", term_id="D123"),)),))
+    with PaperRepository.create(tmp_path) as repository:
+        first = repository.create_workspace("First")
+        second = repository.create_workspace("Second")
+        repository.set_research_context(first.id, context)
+        repository.delete_workspace(first.id)
+        with pytest.raises(InvalidPaperState):
+            repository.set_research_context(first.id, ResearchContext(topic="Unexpected"))
+    with PaperRepository.open(tmp_path) as repository:
+        assert repository.get_research_context(second.id) == ResearchContext()
+        assert repository.get_research_context(first.id) == context
+        repository.restore_workspace(first.id)
+        assert repository.get_research_context(first.id) == context
