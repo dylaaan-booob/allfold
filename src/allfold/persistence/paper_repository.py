@@ -5,7 +5,9 @@ from __future__ import annotations
 from collections import defaultdict
 from pathlib import Path
 from datetime import datetime, timezone
+import json
 import re
+from typing import Literal
 from uuid import UUID, uuid4
 
 from allfold.abstract_text import normalize_abstract_text
@@ -17,9 +19,10 @@ from allfold.persistence.paper_database import (
 )
 from allfold.persistence.paper_models import (
     BodyReference, CollectionAdmission, CollectionBranch, CollectionRecord, CollectionToken,
-    CreationResult, DirectIdentity, DownloadRecord, DownloadToken, MaterialRecord, MetadataDelta,
+    CreationResult, DirectIdentity, DownloadRecord, DownloadToken, LiteratureDetail, LiteratureRef,
+    LiteratureSummary, MaterialRecord, MetadataDelta,
     OutputOwnership, PaperMetadata, PaperRecord, PreprintResult, ResearchContext, ResearchWorkspace,
-    RetryToken, WorkspaceExclusion, WriteToken,
+    RetryToken, ScreeningResult, SearchCandidate, SearchHistory, WorkspaceExclusion, WriteToken,
 )
 from allfold.paper_dates import merge_dates
 from allfold.pdf_facts import discovery_target_matches, merge_discovery_facts
@@ -64,10 +67,34 @@ _PROJECTION = "SELECT paper_id, primary_namespace, primary_value, revision FROM 
 _COLLECTION = "SELECT * FROM paper_collection"
 _BRANCHES = "SELECT * FROM paper_collection_branch"
 _DOWNLOAD = "SELECT * FROM paper_download"
+_UNOBSERVED = object()
 _MEMBER_IS_EXCLUDED = """EXISTS (
     SELECT 1 FROM paper_identities AS identity
     JOIN workspace_exclusion_identity AS exclusion USING (namespace, normalized_value)
     WHERE identity.paper_id = member.paper_id AND exclusion.workspace_id = member.workspace_id)"""
+_STAGING_OWNER = """(SELECT CASE WHEN count(DISTINCT p.paper_id) = 1 THEN min(p.paper_id) END
+    FROM workspace_staging_identity AS s_alias JOIN paper_identities AS p USING (namespace, normalized_value)
+    WHERE s_alias.workspace_id = s.workspace_id AND s_alias.staging_id = s.staging_id)"""
+
+
+def _summary_fields(payload, fallback_title="NULL"):
+    return f"""coalesce(json_extract({payload}, '$.title'), {fallback_title}) AS title,
+        coalesce(json_extract({payload}, '$.source_name'), json_extract({payload}, '$.journal'),
+                 json_extract({payload}, '$.conference')) AS source_name,
+        json_extract({payload}, '$.publication_date') AS publication_date"""
+
+
+_PAPER_SUMMARY = f"""NULL AS staging_id, p.paper_id, {_summary_fields('m.payload')}, p.primary_namespace,
+    p.primary_value, NULL AS exclusion_id, body.available AS body_available"""
+_PAPER_SUMMARY_JOINS = """JOIN paper_metadata AS m USING (paper_id)
+    LEFT JOIN paper_material AS body ON body.paper_id = p.paper_id AND body.kind = 'body'"""
+_STAGING_SUMMARY = f"""s.staging_id, p.paper_id, {_summary_fields('coalesce(m.payload, s.metadata)')},
+    coalesce(p.primary_namespace, json_extract(s.identities, '$[0][0]')) AS primary_namespace,
+    coalesce(p.primary_value, json_extract(s.identities, '$[0][1]')) AS primary_value,
+    NULL AS exclusion_id, body.available AS body_available, 'staging' AS state"""
+_STAGING_SUMMARY_FROM = f"""FROM workspace_staging AS s LEFT JOIN paper_projection AS p ON p.paper_id = {_STAGING_OWNER}
+    LEFT JOIN paper_metadata AS m ON m.paper_id = p.paper_id
+    LEFT JOIN paper_material AS body ON body.paper_id = p.paper_id AND body.kind = 'body'"""
 
 
 def _identities(direct_ids: ExternalIds) -> tuple[DirectIdentity, ...]:
@@ -96,6 +123,78 @@ def _match_identities(direct_ids, additional_identities):
     return identities
 
 
+def _page(limit, offset):
+    if type(limit) is not int or not 1 <= limit <= 101 or type(offset) is not int or not 0 <= offset < 2**63:
+        raise ValueError("Invalid local page limit or offset")
+    return limit, offset
+
+
+def _now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _issue(value):
+    return value.strip()[:240] or None if value is not None else None
+
+
+def _join_issues(saved, incoming):
+    incoming = _issue(incoming)
+    if not saved or not incoming or incoming in saved:
+        return saved or incoming
+    return saved[:118] + " | " + incoming[:119]
+
+
+def _aliases_json(identities, primary):
+    ordered = (primary, *(identity for identity in sorted(identities) if identity != primary))
+    return json.dumps([(identity.namespace, identity.value) for identity in ordered], separators=(",", ":"))
+
+
+def _merge_search_metadata(saved, incoming, *, allow_abstract=True):
+    """Reuse saved bibliography and merge independently qualified Provider facts."""
+    keys = ("authors", "author_keywords", "publication_type", "publication_date")
+    changes = {key: getattr(saved, key) or getattr(incoming, key) for key in keys}
+    for key in ("indexed_terms", "topics", "references", "citations", "related_works"):
+        changes[key] = tuple(dict.fromkeys(getattr(saved, key) + getattr(incoming, key)))
+    saved_venue = saved.source_name or saved.journal or saved.conference
+    incoming_venue = incoming.source_name or incoming.journal or incoming.conference
+    same_venue = saved_venue is None or incoming_venue is None or saved_venue == incoming_venue
+    if saved.source_identity is None and same_venue:
+        changes["source_identity"] = incoming.source_identity
+    if (saved.source_identity is not None and saved.source_identity == incoming.source_identity
+            or same_venue and (saved.source_identity is None or incoming.source_identity is None)):
+        for key in ("journal", "conference", "journal_issns", "source_name", "volume", "issue", "pages", "article_number"):
+            changes[key] = getattr(saved, key) or getattr(incoming, key)
+
+    sources = {}
+    for item in (*saved.sources, *incoming.sources):
+        sources.setdefault(item.model_dump_json(exclude={"retrieved_at"}), item)
+    snapshots = {(fact.source, fact.capability): fact for fact in saved.discovery_facts}
+    incoming_snapshots = []
+    for fact in incoming.discovery_facts:
+        old = snapshots.get((fact.source, fact.capability))
+        if old is None or (not any(left and right and left != right for left, right in (
+                (old.target_doi, fact.target_doi), (old.target_openalex, fact.target_openalex)))
+                and old.model_dump(exclude={"observed_at"}) != fact.model_dump(exclude={"observed_at"})):
+            incoming_snapshots.append(fact)
+
+    changes.update(
+        sources=tuple(sources.values()), ordinary_dates=saved.ordinary_dates + incoming.ordinary_dates,
+        preprints=saved.preprints + incoming.preprints, date_evidence=merge_dates(saved.date_evidence, incoming.date_evidence),
+        preprint_evidence=merge_dates(saved.preprint_evidence, incoming.preprint_evidence),
+        preprint_relations=tuple(dict.fromkeys(saved.preprint_relations + incoming.preprint_relations)),
+        first_public_at=saved.first_public_at or incoming.first_public_at,
+        discovery_facts=merge_discovery_facts(saved.discovery_facts, incoming_snapshots),
+    )
+    if allow_abstract and not saved.abstract and incoming.abstract:
+        changes["abstract"] = normalize_abstract_text(incoming.abstract)
+    merged = PaperMetadata.model_validate(saved.model_dump() | changes)
+    # Capability timestamps reflect an observation, not new bibliographic content.
+    if tuple(fact.model_dump(exclude={"observed_at"}) for fact in merged.discovery_facts) == tuple(
+            fact.model_dump(exclude={"observed_at"}) for fact in saved.discovery_facts):
+        merged = merged.model_copy(update={"discovery_facts": saved.discovery_facts})
+    return merged
+
+
 class PaperRepository:
     def __init__(self, database: PaperDatabase):
         self._database = database
@@ -118,11 +217,24 @@ class PaperRepository:
         if expected_repository_id is not None and repository.repository_id != expected_repository_id:
             repository.close()
             raise StaleWriteError("Different Repository identity")
+        try:
+            repository._database.migrate()
+        except BaseException:
+            repository.close()
+            raise
         return repository
 
     @property
     def database_identity(self):
         return self._database.identity
+
+    @property
+    def schema_version(self):
+        return self._database.schema_version
+
+    @property
+    def workspace(self) -> Path:
+        return self._database.workspace
 
     def __enter__(self):
         return self
@@ -209,26 +321,28 @@ class PaperRepository:
                 download_record = DownloadRecord(DownloadToken(captured, download["attempt"], UUID(download["lifecycle_id"]),
                     DirectIdentity(download["primary_namespace"], download["primary_value"])), download["status"],
                     download["reason"], OutputOwnership.model_validate_json(download["output"]) if download["output"] else None)
-            material = None
-            if body is not None:
-                reference = BodyReference(relative_path=body["relative_path"], source_url=body["source_url"],
-                    size_bytes=body["size_bytes"], pdf_source=body["pdf_source"],
-                    fallback_used=bool(body["fallback_used"]) if body["fallback_used"] is not None else None)
-                acquired_at = datetime.fromisoformat(body["acquired_at"])
-                if acquired_at.utcoffset() is None:
-                    raise ValueError("Material acquisition requires a timezone")
-                material = MaterialRecord(UUID(body["material_id"]), reference,
-                                          body["source_version"], acquired_at, bool(body["available"]))
             return PaperRecord(self.repository_id, UUID(row["paper_id"]),
                                row["metadata_generation"], row["operation_generation"],
                                metadata["abstract_generation"], row["body_generation"],
                                tuple(DirectIdentity(item["namespace"], item["normalized_value"]) for item in identities),
-                               PaperMetadata.model_validate_json(metadata["payload"]), material,
+                               PaperMetadata.model_validate_json(metadata["payload"]), self._decode_material(body),
                                DirectIdentity(projection["primary_namespace"], projection["primary_value"])
                                if projection["primary_namespace"] else None,
                                projection["revision"], collection_record, download_record)
         except ValueError as error:
             raise PaperDatabaseCorrupt("Invalid saved Paper") from error
+
+    @staticmethod
+    def _decode_material(body):
+        if body is None:
+            return None
+        reference = BodyReference(relative_path=body["relative_path"], source_url=body["source_url"],
+            size_bytes=body["size_bytes"], pdf_source=body["pdf_source"],
+            fallback_used=bool(body["fallback_used"]) if body["fallback_used"] is not None else None)
+        acquired_at = datetime.fromisoformat(body["acquired_at"])
+        if acquired_at.utcoffset() is None:
+            raise ValueError("Material acquisition requires a timezone")
+        return MaterialRecord(UUID(body["material_id"]), reference, body["source_version"], acquired_at, bool(body["available"]))
 
     def get(self, paper_id: UUID) -> PaperRecord:
         with self._database.transaction() as connection:
@@ -264,7 +378,7 @@ class PaperRepository:
 
     @staticmethod
     def _read_workspace(connection, workspace_id, *, require_active=False):
-        row = connection.execute("""SELECT workspace_id, name, deleted_at, context
+        row = connection.execute("""SELECT workspace_id, name, deleted_at
             FROM research_workspace WHERE workspace_id = ?""", (str(workspace_id),)).fetchone()
         if row is None:
             raise WorkspaceNotFoundError(str(workspace_id))
@@ -298,8 +412,18 @@ class PaperRepository:
             return revision, tuple(self._workspace(row) for row in connection.execute(
                 "SELECT workspace_id, name, deleted_at FROM research_workspace ORDER BY rowid"))
 
-    def list_workspaces(self) -> tuple[ResearchWorkspace, ...]:
-        return self.research_snapshot()[1]
+    def list_workspaces(self, *, limit: int | None = None, offset: int = 0,
+                        active_only: bool = False) -> tuple[ResearchWorkspace, ...]:
+        if limit is None and not active_only and not offset:
+            return self.research_snapshot()[1]
+        with self._database.transaction() as connection:
+            condition = " WHERE deleted_at IS NULL" if active_only else ""
+            paging = " LIMIT ? OFFSET ?" if limit is not None else ""
+            if limit is None and offset:
+                raise ValueError("Workspace paging requires a limit")
+            return tuple(self._workspace(row) for row in connection.execute(
+                "SELECT workspace_id, name, deleted_at FROM research_workspace" + condition + " ORDER BY rowid" + paging,
+                _page(limit, offset) if limit is not None else ()))
 
     def workspace_snapshot(self, workspace_id: UUID) -> tuple[
         int, ResearchWorkspace, tuple[UUID, ...], tuple[WorkspaceExclusion, ...]
@@ -353,27 +477,723 @@ class PaperRepository:
             deleted_at = datetime.now(timezone.utc) if delete else None
             connection.execute("UPDATE research_workspace SET deleted_at = ? WHERE workspace_id = ?",
                                (deleted_at.isoformat() if deleted_at else None, str(workspace_id)))
-            if not delete:
+            if delete:
+                self._end_searches(connection, "workspace_deleted", workspace_id)
+            else:
                 connection.execute(f"""DELETE FROM workspace_membership AS member
                     WHERE member.workspace_id = ? AND {_MEMBER_IS_EXCLUDED}""", (str(workspace_id),))
+                stages = connection.execute("""SELECT workspace_id, staging_id, suggested_paper_id FROM workspace_staging
+                    WHERE workspace_id = ? AND quarantined = 0 ORDER BY rowid""", (str(workspace_id),)).fetchall()
+                self._requalify_staging_rows(connection, stages)
             self._workspace_changed(connection, workspace_id)
             return ResearchWorkspace(workspace_id, state.name, deleted_at)
 
     def get_research_context(self, workspace_id: UUID) -> ResearchContext:
-        with self._database.transaction() as connection:
-            row = self._read_workspace(connection, workspace_id)
-            try:
-                return ResearchContext.model_validate_json(row['context'])
-            except ValueError as error:
-                raise PaperDatabaseCorrupt("Invalid Research Context") from error
+        return self.get_context_snapshot(workspace_id)[1]
 
-    def set_research_context(self, workspace_id: UUID, context: ResearchContext) -> None:
-        payload = ResearchContext.model_validate(context).model_dump_json()
+    def get_context_snapshot(self, workspace_id: UUID) -> tuple[int, ResearchContext]:
+        with self._database.transaction() as connection:
+            self._read_workspace(connection, workspace_id)
+            return self._read_context(connection, workspace_id)
+
+    def _read_context(self, connection, workspace_id):
+        revision = "0" if self.schema_version == 6 else "context_revision"
+        row = connection.execute(f"SELECT {revision}, context FROM research_workspace WHERE workspace_id = ?",
+                                 (str(workspace_id),)).fetchone()
+        try:
+            return row[0], ResearchContext.model_validate_json(row[1])
+        except ValueError as error:
+            raise PaperDatabaseCorrupt("Invalid Research Context") from error
+
+    def set_research_context(self, workspace_id: UUID, context: ResearchContext, *,
+                             expected_revision: int | None = None) -> int:
+        context = ResearchContext.model_validate(context)
+        if expected_revision is not None and (type(expected_revision) is not int or expected_revision < 0):
+            raise ValueError("Context revision must be a nonnegative integer")
         with self._database.transaction(write=True) as connection:
-            row = self._read_workspace(connection, workspace_id, require_active=True)
-            if row['context'] != payload:
-                connection.execute("UPDATE research_workspace SET context = ? WHERE workspace_id = ?", (payload, str(workspace_id)))
+            self._read_workspace(connection, workspace_id, require_active=True)
+            revision, current = self._read_context(connection, workspace_id)
+            if expected_revision is not None and revision != expected_revision:
+                raise StaleWriteError("Research Context changed after it was read")
+            if current != context:
+                revision += 1
+                connection.execute("""UPDATE research_workspace SET context = ?, context_revision = ?
+                    WHERE workspace_id = ?""", (context.model_dump_json(), revision, str(workspace_id)))
                 self._workspace_changed(connection, workspace_id)
+            return revision
+
+    @staticmethod
+    def _read_search(connection, workspace_id, search_id):
+        row = connection.execute("""SELECT * FROM workspace_search_history WHERE workspace_id = ? AND search_id = ?""",
+                                 (str(workspace_id), str(search_id))).fetchone()
+        if row is None:
+            raise InvalidPaperState("Search does not belong to this Research Workspace")
+        return row
+
+    @staticmethod
+    def _history(row) -> SearchHistory:
+        def time(column):
+            value = row[column]
+            if value is None:
+                return None
+            parsed = datetime.fromisoformat(value)
+            if parsed.utcoffset() is None:
+                raise ValueError("Search execution times require a timezone")
+            return parsed
+
+        try:
+            query = json.loads(row["query"])
+            if not isinstance(query, dict):
+                raise ValueError("Search query facts must be an object")
+            return SearchHistory(UUID(row["search_id"]), UUID(row["workspace_id"]), query,
+                time("started_at"), time("ended_at"), row["reason"], row["issue"], row["retrieved_count"],
+                row["matched_count"], row["identified_count"], row["new_count"])
+        except ValueError as error:
+            raise PaperDatabaseCorrupt("Invalid saved Search History") from error
+
+    def start_search(self, workspace_id: UUID, query: dict) -> UUID:
+        if not isinstance(query, dict):
+            raise ValueError("Search query facts must be an object")
+        payload = json.dumps(query, allow_nan=False, separators=(",", ":"))
+        search_id = uuid4()
+        with self._database.transaction(write=True) as connection:
+            self._read_workspace(connection, workspace_id, require_active=True)
+            connection.execute("""INSERT INTO workspace_search_history
+                (search_id, workspace_id, query, execution, started_at) VALUES (?, ?, ?, '{}', ?)""",
+                (str(search_id), str(workspace_id), payload, _now()))
+            self._workspace_changed(connection, workspace_id)
+        return search_id
+
+    def get_search_history(self, workspace_id: UUID, search_id: UUID) -> SearchHistory:
+        with self._database.transaction() as connection:
+            return self._history(self._read_search(connection, workspace_id, search_id))
+
+    def list_search_history(self, workspace_id: UUID, *, limit: int = 50, offset: int = 0) -> tuple[SearchHistory, ...]:
+        pagination = _page(limit, offset)
+        with self._database.transaction() as connection:
+            self._read_workspace(connection, workspace_id)
+            return tuple(self._history(row) for row in connection.execute("""SELECT * FROM workspace_search_history
+                WHERE workspace_id = ? ORDER BY rowid DESC LIMIT ? OFFSET ?""", (str(workspace_id), *pagination)))
+
+    def finish_search(self, workspace_id: UUID, search_id: UUID, *, reason: str = "completed",
+                      matched_count=_UNOBSERVED, issue: str | None = None) -> SearchHistory:
+        reason = _issue(reason)
+        if (not reason or matched_count is not _UNOBSERVED and matched_count is not None
+                and (type(matched_count) is not int or matched_count < 0)):
+            raise ValueError("Invalid Search result counts or end reason")
+        with self._database.transaction(write=True) as connection:
+            row = self._read_search(connection, workspace_id, search_id)
+            if row["ended_at"] is not None:
+                return self._history(row)
+            if matched_count is _UNOBSERVED:
+                matched_count = row["matched_count"]
+            connection.execute("""UPDATE workspace_search_history SET ended_at = ?, reason = ?, issue = ?,
+                matched_count = ? WHERE search_id = ?""",
+                (_now(), reason, _join_issues(row["issue"], issue), matched_count, str(search_id)))
+            self._workspace_changed(connection, workspace_id)
+            return self._history(self._read_search(connection, workspace_id, search_id))
+
+    @staticmethod
+    def _end_searches(connection, reason, workspace_id=None):
+        where = " AND workspace_id = ?" if workspace_id is not None else ""
+        arguments = (_now(), reason, str(workspace_id)) if workspace_id is not None else (_now(), reason)
+        return {UUID(row[0]) for row in connection.execute(
+            """UPDATE workspace_search_history SET ended_at = ?, reason = ? WHERE started_at IS NOT NULL
+            AND ended_at IS NULL""" + where + " RETURNING workspace_id", arguments)}
+
+    def interrupt_searches(self) -> tuple[UUID, ...]:
+        """Settle unfinished searches from the previous owned Repository lifetime."""
+        with self._database.transaction(write=True) as connection:
+            affected = tuple(sorted(self._end_searches(connection, "interrupted")))
+            for workspace_id in affected:
+                self._workspace_changed(connection, workspace_id)
+            return affected
+
+    def reset_staging(self, workspace_id: UUID) -> int:
+        with self._database.transaction(write=True) as connection:
+            self._read_workspace(connection, workspace_id, require_active=True)
+            stopped = self._end_searches(connection, "staging_reset", workspace_id)
+            removed_relationships = connection.execute("""DELETE FROM search_history_result AS result WHERE search_id IN (
+                SELECT search_id FROM workspace_search_history WHERE workspace_id = :workspace)
+                AND admitted = 0 AND NOT EXISTS (SELECT 1 FROM workspace_exclusion AS exclusion
+                    WHERE exclusion.workspace_id = :workspace AND exclusion.exclusion_id = result.exclusion_id)""",
+                dict(workspace=str(workspace_id))).rowcount
+            released_relationships = connection.execute("""UPDATE search_history_result SET staging_id = NULL
+                WHERE staging_id IS NOT NULL AND search_id IN (
+                    SELECT search_id FROM workspace_search_history WHERE workspace_id = ?)""",
+                (str(workspace_id),)).rowcount
+            removed = connection.execute("DELETE FROM workspace_staging WHERE workspace_id = ?",
+                                         (str(workspace_id),)).rowcount
+            if removed or stopped or removed_relationships or released_relationships:
+                self._workspace_changed(connection, workspace_id)
+            return removed
+
+    def save_search_batch(self, workspace_id: UUID, search_id: UUID, rows: tuple[SearchCandidate, ...], *,
+                          retrieved_count: int, matched_count: int | None = None,
+                          issue: str | None = None) -> SearchHistory:
+        if (type(retrieved_count) is not int or retrieved_count < 0 or len(rows) > retrieved_count
+                or matched_count is not None and (type(matched_count) is not int or matched_count < 0)):
+            raise ValueError("Invalid Search batch counts")
+        prepared = []
+        for row in rows:
+            identities = tuple(sorted(set(_identities(row.direct_ids) + _extra_identities(row.additional_identities))))
+            if identities:
+                metadata = PaperMetadata.model_validate(row.metadata) if row.metadata is not None else None
+                prepared.append((identities, metadata))
+        with self._database.transaction(write=True) as connection:
+            history = self._read_search(connection, workspace_id, search_id)
+            if history["started_at"] is None or history["ended_at"] is not None:
+                raise StaleWriteError("This Search no longer has authority to save batches")
+            self._read_workspace(connection, workspace_id, require_active=True)
+            workspace_key, search_key = str(workspace_id), str(search_id)
+            new_count = identified_count = 0
+            batch_issue = _join_issues(history["issue"], issue)
+            for identities, metadata in prepared:
+                staging, known = self._related_staging(connection, workspace_key, identities)
+                try:
+                    owner = self._match(connection, known)
+                    previous = self._paper_identities(connection, owner) if owner is not None else ()
+                    known.update(previous)
+                    combined = set(identities)
+                    verified = combined.union(previous)
+                    for row in staging:
+                        prior = self._staging_identities(connection, workspace_key, row["staging_id"])
+                        quarantined = row["quarantined"] and not set(identities).issubset(previous)
+                        if quarantined or not row["quarantined"] and self._conflicting_claims(prior, combined, verified):
+                            raise IdentityConflict("Conflicting direct identities for a staged record")
+                        if not row["quarantined"]:
+                            combined.update(prior)
+                    if self._conflicting_anchors(previous, identities, previous, namespaces={"wos"}):
+                        raise IdentityConflict("Conflicting direct identifiers for a WoS record")
+                    exclusions = self._exclusion_ids(connection, workspace_id, known)
+                    if len(exclusions) > 1:
+                        raise IdentityConflict("Direct identities match different Workspace exclusions")
+                except IdentityConflict:
+                    self._quarantine_staging(connection, staging)
+                    batch_issue = _join_issues(batch_issue, "Conflicting direct identities were quarantined")
+                    continue
+                blocked_staging = any(row["quarantined"] for row in staging)
+                staging = tuple(row for row in staging if not row["quarantined"])
+                if metadata is not None:
+                    try:
+                        self._require_discovery_targets(metadata.discovery_facts, known)
+                    except IdentityConflict:
+                        batch_issue = _join_issues(batch_issue, "Provider discovery facts could not be matched to their direct identities")
+                        continue
+                if owner is not None and self._update_search_paper(connection, owner, previous, known, metadata):
+                    refreshed, _ = self._related_staging(connection, workspace_key, identities)
+                    blocked_staging = blocked_staging or any(row["quarantined"] for row in refreshed)
+                    staging = tuple(row for row in refreshed if not row["quarantined"])
+                exclusion = next(iter(exclusions), None)
+                if exclusion is not None:
+                    self._extend_exclusion(connection, workspace_key, exclusion, known)
+                formal = owner is not None and self._has_membership(connection, workspace_id, owner)
+                stage_id, created, title = None, False, metadata.title if metadata is not None else None
+                primary = self._primary(ExternalIds(), known)
+                if formal or exclusion is not None:
+                    self._discard_staging(connection, staging, paper_id=owner, exclusion_id=exclusion, admitted=formal)
+                elif not blocked_staging and (staging or metadata is not None or owner is not None):
+                    stage_id, created, title = self._save_staging(
+                        connection, workspace_key, staging, owner, known, primary, metadata)
+                new_count += created
+                identified_count += self._remember_search_result(connection, search_key, known, primary,
+                    title=title, staging_id=stage_id, paper_id=owner, exclusion_id=exclusion, created=created, admitted=formal,
+                    identified=stage_id is not None or owner is not None or exclusion is not None)
+
+            connection.execute("""UPDATE workspace_search_history SET retrieved_count = retrieved_count + ?,
+                matched_count = coalesce(?, matched_count), identified_count = identified_count + ?,
+                new_count = new_count + ?, issue = ? WHERE search_id = ?""",
+                (retrieved_count, matched_count, identified_count, new_count, batch_issue, search_key))
+            self._workspace_changed(connection, workspace_id)
+            return self._history(self._read_search(connection, workspace_id, search_id))
+
+    @staticmethod
+    def _paper_identities(connection, paper_id):
+        return tuple(DirectIdentity(*row) for row in connection.execute("""SELECT namespace, normalized_value
+            FROM paper_identities WHERE paper_id = ? ORDER BY namespace, normalized_value""", (str(paper_id),)))
+
+    @staticmethod
+    def _staging_identities(connection, workspace_key, staging_id):
+        return tuple(DirectIdentity(*row) for row in connection.execute("""SELECT namespace, normalized_value
+            FROM workspace_staging_identity WHERE workspace_id = ? AND staging_id = ? ORDER BY namespace, normalized_value""",
+            (workspace_key, staging_id)))
+
+    def _related_staging(self, connection, workspace_key, identities):
+        known = set(identities)
+        stages = {}
+        inspected = set()
+        owners = set()
+        while known - inspected:
+            for identity in known - inspected:
+                inspected.add(identity)
+                row = connection.execute("""SELECT s.staging_id, s.rowid, s.quarantined FROM workspace_staging_identity AS i
+                    JOIN workspace_staging AS s USING (workspace_id, staging_id)
+                    WHERE i.workspace_id = ? AND i.namespace = ? AND i.normalized_value = ?""",
+                    (workspace_key, identity.namespace, identity.value)).fetchone()
+                if row is not None and row["staging_id"] not in stages:
+                    stages[row["staging_id"]] = row
+                    if not row["quarantined"]:
+                        known.update(self._staging_identities(connection, workspace_key, row["staging_id"]))
+                owner = connection.execute("""SELECT paper_id FROM paper_identities
+                    WHERE namespace = ? AND normalized_value = ?""", (identity.namespace, identity.value)).fetchone()
+                if owner is not None and owner[0] not in owners:
+                    owners.add(owner[0])
+                    known.update(self._paper_identities(connection, owner[0]))
+        return tuple(sorted(stages.values(), key=lambda row: row["rowid"])), known
+
+    @staticmethod
+    def _conflicting_anchors(prior, incoming, verified, *, namespaces=None):
+        shared = set(prior).intersection(incoming)
+        if not shared or namespaces is not None and not any(identity.namespace in namespaces for identity in shared):
+            return False
+        return PaperRepository._conflicting_claims(prior, incoming, verified)
+
+    @staticmethod
+    def _conflicting_claims(prior, incoming, verified):
+        for namespace in ("doi", "pmid"):
+            left = {key for key in prior if key.namespace == namespace}
+            right = {key for key in incoming if key.namespace == namespace}
+            if left and right and left.isdisjoint(right) and not left.union(right).issubset(verified):
+                return True
+        return False
+
+    @staticmethod
+    def _quarantine_staging(connection, staging):
+        connection.executemany("UPDATE workspace_staging SET quarantined = 1 WHERE staging_id = ? AND quarantined = 0",
+                               [(row["staging_id"],) for row in staging])
+
+    def _update_search_paper(self, connection, paper_id, previous, identities, metadata):
+        added = set(identities).difference(previous)
+        changed_metadata = False
+        if metadata is not None:
+            row = connection.execute("""SELECT payload, abstract_generation,
+                EXISTS (SELECT 1 FROM paper_material WHERE paper_id = metadata.paper_id AND kind = 'body') AS acquired
+                FROM paper_metadata AS metadata WHERE paper_id = ?""", (str(paper_id),)).fetchone()
+            if row is None:
+                raise PaperDatabaseCorrupt("Paper metadata is missing")
+            if not row["acquired"]:
+                saved = self._literature_metadata(row["payload"])
+                merged = _merge_search_metadata(saved, metadata, allow_abstract=row["abstract_generation"] == 1)
+                if saved != merged:
+                    connection.execute("UPDATE paper_metadata SET payload = ? WHERE paper_id = ?",
+                                       (merged.model_dump_json(), str(paper_id)))
+                    changed_metadata = True
+        if added:
+            self._add_identities(connection, paper_id, added)
+        if added or changed_metadata:
+            self._changed(connection, paper_id)
+        return bool(added)
+
+    @staticmethod
+    def _extend_exclusion(connection, workspace_key, exclusion_id, identities):
+        return connection.executemany("INSERT OR IGNORE INTO workspace_exclusion_identity VALUES (?, ?, ?, ?)",
+            [(workspace_key, item.namespace, item.value, str(exclusion_id)) for item in identities]).rowcount
+
+    @staticmethod
+    def _has_membership(connection, workspace_id, paper_id):
+        return connection.execute("SELECT 1 FROM workspace_membership WHERE workspace_id = ? AND paper_id = ?",
+                                  (str(workspace_id), str(paper_id))).fetchone() is not None
+
+    @staticmethod
+    def _literature_metadata(payload):
+        try:
+            return PaperMetadata.model_validate_json(payload)
+        except ValueError as error:
+            raise PaperDatabaseCorrupt("Invalid saved literature metadata") from error
+
+    def _save_staging(self, connection, workspace_key, stages, owner, identities, primary, metadata):
+        staging_id = stages[0]["staging_id"] if stages else str(uuid4())
+        aliases = _aliases_json(identities, primary)
+        paper_key = str(owner) if owner is not None else None
+        saved = None
+        for stage in stages:
+            payload = connection.execute("SELECT metadata FROM workspace_staging WHERE staging_id = ?",
+                                         (stage["staging_id"],)).fetchone()[0]
+            stage_metadata = self._literature_metadata(payload)
+            saved = stage_metadata if saved is None else _merge_search_metadata(saved, stage_metadata)
+        if metadata is not None:
+            saved = _merge_search_metadata(saved, metadata) if saved is not None else self._new_metadata(metadata)
+        if saved is None:
+            payload = connection.execute("SELECT payload FROM paper_metadata WHERE paper_id = ?", (paper_key,)).fetchone()
+            if payload is None:
+                raise PaperDatabaseCorrupt("Paper metadata is missing")
+            saved = self._literature_metadata(payload[0])
+        payload = saved.model_dump_json()
+        if stages:
+            for stage in stages[1:]:
+                old_id = stage["staging_id"]
+                connection.execute("UPDATE search_history_result SET staging_id = ? WHERE staging_id = ?", (staging_id, old_id))
+                connection.execute("DELETE FROM workspace_staging WHERE staging_id = ?", (old_id,))
+            connection.execute("""UPDATE workspace_staging SET identities = ?, metadata = ?, suggested_paper_id = ?
+                WHERE staging_id = ? AND (identities IS NOT ? OR metadata IS NOT ? OR suggested_paper_id IS NOT ?)""",
+                (aliases, payload, paper_key, staging_id, aliases, payload, paper_key))
+        else:
+            connection.execute("""INSERT INTO workspace_staging
+                (staging_id, workspace_id, identities, metadata, suggested_paper_id) VALUES (?, ?, ?, ?, ?)""",
+                (staging_id, workspace_key, aliases, payload, paper_key))
+        connection.executemany("INSERT OR IGNORE INTO workspace_staging_identity VALUES (?, ?, ?, ?)",
+            [(workspace_key, item.namespace, item.value, staging_id) for item in identities])
+        return staging_id, not stages, saved.title
+
+    @staticmethod
+    def _discard_staging(connection, stages, *, paper_id=None, exclusion_id=None, admitted=False):
+        paper_key = str(paper_id) if paper_id is not None else None
+        for row in stages:
+            stage = row["staging_id"]
+            connection.execute("""UPDATE search_history_result SET paper_id = coalesce(?, paper_id),
+                exclusion_id = coalesce(?, exclusion_id), admitted = max(admitted, ?) WHERE staging_id = ?""",
+                (paper_key, exclusion_id, admitted, stage))
+            connection.execute("DELETE FROM workspace_staging WHERE staging_id = ?", (stage,))
+
+    @staticmethod
+    def _remember_search_result(connection, search_key, identities, primary, *, title, staging_id, paper_id, exclusion_id,
+                                created, admitted, identified):
+        positions = {row[0] for key in identities for row in connection.execute("""SELECT position
+            FROM search_history_result_identity WHERE search_id = ? AND namespace = ? AND normalized_value = ?""",
+            (search_key, key.namespace, key.value))}
+        paper_key = str(paper_id) if paper_id is not None else None
+        previous_identified = 0
+        if positions:
+            position = min(positions)
+            known = set(identities)
+            for previous in sorted(positions):
+                row = connection.execute("""SELECT title, staging_id, created_new, admitted, identified FROM search_history_result
+                    WHERE search_id = ? AND position = ?""", (search_key, previous)).fetchone()
+                title = title or row["title"]
+                staging_id = staging_id or row["staging_id"]
+                created = created or row["created_new"]
+                admitted = admitted or row["admitted"]
+                previous_identified += row["identified"]
+                identified = identified or row["identified"]
+                known.update(DirectIdentity(*key) for key in connection.execute("""SELECT namespace, normalized_value
+                    FROM search_history_result_identity WHERE search_id = ? AND position = ?""", (search_key, previous)))
+                if previous != position:
+                    connection.execute("DELETE FROM search_history_result WHERE search_id = ? AND position = ?",
+                                       (search_key, previous))
+            identities = known
+            connection.execute("""UPDATE search_history_result SET identities = ?, title = ?, staging_id = ?,
+                paper_id = ?, exclusion_id = ?, created_new = ?, admitted = ?, identified = ? WHERE search_id = ? AND position = ?""",
+                (_aliases_json(identities, primary), title, staging_id, paper_key, exclusion_id, created, admitted, identified,
+                 search_key, position))
+        else:
+            position = connection.execute("""SELECT coalesce(max(position), -1) + 1 FROM search_history_result
+                WHERE search_id = ?""", (search_key,)).fetchone()[0]
+            connection.execute("""INSERT INTO search_history_result (search_id, position, identities, title, staging_id,
+                paper_id, exclusion_id, created_new, admitted, identified) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (search_key, position, _aliases_json(identities, primary), title, staging_id, paper_key, exclusion_id,
+                 created, admitted, identified))
+        connection.executemany("INSERT OR IGNORE INTO search_history_result_identity VALUES (?, ?, ?, ?)",
+            [(search_key, key.namespace, key.value, position) for key in identities])
+        return int(identified) - previous_identified
+
+    @staticmethod
+    def _literature_summary(row):
+        def key(column):
+            return UUID(row[column]) if row[column] is not None else None
+
+        try:
+            identity = DirectIdentity(row["primary_namespace"], row["primary_value"]) if row["primary_namespace"] else None
+            available = bool(row["body_available"]) if row["body_available"] is not None else None
+            return LiteratureSummary(key("staging_id"), key("paper_id"), row["title"], row["source_name"],
+                row["publication_date"], identity, row["state"], key("exclusion_id"), available)
+        except ValueError as error:
+            raise PaperDatabaseCorrupt("Invalid saved literature summary") from error
+
+    def list_library(self, *, limit: int = 50, offset: int = 0) -> tuple[LiteratureSummary, ...]:
+        pagination = _page(limit, offset)
+        with self._database.transaction() as connection:
+            return tuple(self._literature_summary(row) for row in connection.execute(f"""SELECT {_PAPER_SUMMARY},
+                'shared' AS state FROM paper_projection AS p {_PAPER_SUMMARY_JOINS}
+                ORDER BY p.rowid DESC LIMIT ? OFFSET ?""", pagination))
+
+    def _staging_page(self, connection, workspace_id, limit, offset):
+        return tuple(self._literature_summary(row) for row in connection.execute(f"""SELECT {_STAGING_SUMMARY}
+            {_STAGING_SUMMARY_FROM} WHERE s.workspace_id = ? AND s.quarantined = 0
+            ORDER BY s.rowid DESC LIMIT ? OFFSET ?""", (str(workspace_id), limit, offset)))
+
+    def list_staging(self, workspace_id: UUID, *, limit: int = 50, offset: int = 0) -> tuple[LiteratureSummary, ...]:
+        pagination = _page(limit, offset)
+        with self._database.transaction() as connection:
+            self._read_workspace(connection, workspace_id)
+            return self._staging_page(connection, workspace_id, *pagination)
+
+    def list_literature(self, workspace_id: UUID, *, formal_only: bool = False, limit: int = 50,
+                        offset: int = 0) -> tuple[LiteratureSummary, ...]:
+        pagination = _page(limit, offset)
+        with self._database.transaction() as connection:
+            self._read_workspace(connection, workspace_id)
+            formal = tuple(self._literature_summary(row) for row in connection.execute(f"""SELECT {_PAPER_SUMMARY},
+                'formal' AS state FROM workspace_membership AS member JOIN paper_projection AS p USING (paper_id)
+                {_PAPER_SUMMARY_JOINS} WHERE member.workspace_id = ? ORDER BY member.rowid DESC LIMIT ? OFFSET ?""",
+                (str(workspace_id), *pagination)))
+            if formal_only or len(formal) == limit:
+                return formal
+            stage_offset = 0
+            if offset and not formal:
+                count = connection.execute("SELECT count(*) FROM workspace_membership WHERE workspace_id = ?",
+                                           (str(workspace_id),)).fetchone()[0]
+                stage_offset = max(0, offset - count)
+            return formal + self._staging_page(connection, workspace_id, limit - len(formal), stage_offset)
+
+    def list_exclusions(self, workspace_id: UUID, *, limit: int = 50, offset: int = 0) -> tuple[WorkspaceExclusion, ...]:
+        pagination = _page(limit, offset)
+        with self._database.transaction() as connection:
+            self._read_workspace(connection, workspace_id)
+            grouped = defaultdict(list)
+            for row in connection.execute("""WITH page AS (
+                SELECT rowid AS position, workspace_id, exclusion_id, title FROM workspace_exclusion
+                WHERE workspace_id = ? ORDER BY rowid DESC LIMIT ? OFFSET ?)
+                SELECT exclusion_id, title, namespace, normalized_value FROM page
+                JOIN workspace_exclusion_identity USING (workspace_id, exclusion_id)
+                ORDER BY position DESC, namespace, normalized_value""", (str(workspace_id), *pagination)):
+                grouped[(row[0], row[1])].append(DirectIdentity(row[2], row[3]))
+            return tuple(WorkspaceExclusion(UUID(key), title, tuple(identities)) for (key, title), identities in grouped.items())
+
+    def list_search_results(self, workspace_id: UUID, search_id: UUID, *, view: Literal["current", "new"] = "current",
+                            limit: int = 50, offset: int = 0) -> tuple[LiteratureSummary, ...]:
+        if view not in {"current", "new"}:
+            raise ValueError("Unknown Search History result view")
+        limit, offset = _page(limit, offset)
+        # Formal admission preserves the Paper reference. Staging IDs survive
+        # in History after Reset, but no longer grant access to removed rows.
+        with self._database.transaction() as connection:
+            self._read_search(connection, workspace_id, search_id)
+            return tuple(self._literature_summary(row) for row in connection.execute(f"""
+                SELECT s.staging_id, CASE WHEN e.exclusion_id IS NULL THEN p.paper_id END AS paper_id,
+                    {_summary_fields('CASE WHEN e.exclusion_id IS NULL THEN coalesce(m.payload, s.metadata) END', 'coalesce(e.title, r.title)')},
+                    coalesce(p.primary_namespace, json_extract(r.identities, '$[0][0]')) AS primary_namespace,
+                    coalesce(p.primary_value, json_extract(r.identities, '$[0][1]')) AS primary_value,
+                    e.exclusion_id, CASE WHEN e.exclusion_id IS NULL THEN body.available END AS body_available,
+                    CASE WHEN e.exclusion_id IS NOT NULL THEN 'excluded' WHEN s.staging_id IS NOT NULL THEN 'staging'
+                        WHEN member.paper_id IS NOT NULL THEN 'formal' WHEN p.paper_id IS NOT NULL THEN 'shared'
+                        ELSE 'unavailable' END AS state
+                FROM search_history_result AS r
+                LEFT JOIN workspace_staging AS s ON s.staging_id = r.staging_id AND s.workspace_id = :workspace
+                LEFT JOIN paper_projection AS p ON p.paper_id = coalesce(r.paper_id, {_STAGING_OWNER})
+                LEFT JOIN paper_metadata AS m ON m.paper_id = p.paper_id
+                LEFT JOIN paper_material AS body ON body.paper_id = p.paper_id AND body.kind = 'body'
+                LEFT JOIN workspace_exclusion AS e ON e.workspace_id = :workspace AND e.exclusion_id = r.exclusion_id
+                LEFT JOIN workspace_membership AS member ON member.workspace_id = :workspace AND member.paper_id = p.paper_id
+                WHERE r.search_id = :search AND (:is_new = 0 OR r.created_new = 1)
+                    AND (s.staging_id IS NULL OR s.quarantined = 0)
+                    AND (s.staging_id IS NOT NULL OR p.paper_id IS NOT NULL OR e.exclusion_id IS NOT NULL
+                         OR (r.staging_id IS NULL AND r.exclusion_id IS NULL))
+                    AND (s.staging_id IS NULL OR NOT EXISTS (SELECT 1 FROM search_history_result AS duplicate
+                        WHERE duplicate.search_id = r.search_id AND duplicate.staging_id = r.staging_id
+                            AND duplicate.position < r.position AND (:is_new = 0 OR duplicate.created_new = 1)))
+                    AND (p.paper_id IS NULL OR s.staging_id IS NOT NULL OR e.exclusion_id IS NOT NULL
+                        OR NOT EXISTS (SELECT 1 FROM search_history_result AS duplicate
+                            WHERE duplicate.search_id = r.search_id AND duplicate.paper_id = r.paper_id
+                                AND duplicate.position < r.position AND (:is_new = 0 OR duplicate.created_new = 1)))
+                    AND (e.exclusion_id IS NULL OR NOT EXISTS (SELECT 1 FROM search_history_result AS duplicate
+                        WHERE duplicate.search_id = r.search_id AND duplicate.exclusion_id = r.exclusion_id
+                            AND duplicate.position < r.position AND (:is_new = 0 OR duplicate.created_new = 1)))
+                ORDER BY r.position LIMIT :limit OFFSET :offset""",
+                dict(workspace=str(workspace_id), search=str(search_id), is_new=view == "new", limit=limit, offset=offset)))
+
+    def get_literature(self, workspace_id: UUID | None, *, staging_id: UUID | None = None,
+                       paper_id: UUID | None = None) -> LiteratureDetail:
+        item = LiteratureRef(staging_id=staging_id, paper_id=paper_id)
+        with self._database.transaction() as connection:
+            if workspace_id is not None:
+                self._read_workspace(connection, workspace_id)
+            if item.staging_id is not None:
+                row = connection.execute(f"""SELECT {_STAGING_SUMMARY}, s.metadata {_STAGING_SUMMARY_FROM}
+                    WHERE s.workspace_id = ? AND s.staging_id = ? AND s.quarantined = 0""",
+                    (str(workspace_id), str(item.staging_id))).fetchone()
+                if row is None:
+                    raise PaperNotFoundError(str(item.staging_id))
+                identities = self._staging_identities(connection, str(workspace_id), str(item.staging_id))
+                owner = self._match(connection, identities)
+                if owner is None:
+                    return LiteratureDetail(self._literature_summary(row), self._literature_metadata(row["metadata"]),
+                                            identities, None)
+                paper_id = owner
+            else:
+                state = "formal" if self._has_membership(connection, workspace_id, paper_id) else "shared"
+                row = connection.execute(f"""SELECT {_PAPER_SUMMARY}, ? AS state FROM paper_projection AS p
+                    {_PAPER_SUMMARY_JOINS} WHERE p.paper_id = ?""", (state, str(paper_id))).fetchone()
+                if row is None:
+                    raise PaperNotFoundError(str(paper_id))
+            metadata = connection.execute("SELECT payload FROM paper_metadata WHERE paper_id = ?", (str(paper_id),)).fetchone()
+            if metadata is None:
+                raise PaperDatabaseCorrupt("Paper metadata is missing")
+            body = connection.execute(_BODY + " AND paper_id = ?", (str(paper_id),)).fetchone()
+            identities = self._paper_identities(connection, paper_id)
+            try:
+                return LiteratureDetail(self._literature_summary(row), self._literature_metadata(metadata[0]), identities,
+                                        self._decode_material(body))
+            except ValueError as error:
+                raise PaperDatabaseCorrupt("Invalid saved material") from error
+
+    def select_batch(self, workspace_id: UUID, items: tuple[LiteratureRef, ...]) -> tuple[ScreeningResult, ...]:
+        """Select each item atomically, preserving the result for every requested item."""
+        return tuple(self._screen_item(workspace_id, item, exclude=False) for item in items)
+
+    def exclude_batch(self, workspace_id: UUID, items: tuple[LiteratureRef, ...]) -> tuple[ScreeningResult, ...]:
+        return tuple(self._screen_item(workspace_id, item, exclude=True) for item in items)
+
+    def _screen_item(self, workspace_id, item, *, exclude):
+        try:
+            with self._database.transaction(write=True) as connection:
+                self._read_workspace(connection, workspace_id, require_active=True)
+                if item.staging_id is not None:
+                    return self._screen_staged(connection, workspace_id, item, exclude=exclude)
+                identities = self._paper_identities(connection, item.paper_id)
+                if not identities:
+                    raise PaperNotFoundError(str(item.paper_id))
+                return self._apply_screening(connection, workspace_id, item, item.paper_id, identities, None,
+                                             exclude=exclude)
+        except PaperNotFoundError:
+            return ScreeningResult(item, "missing", issue="Literature is no longer available")
+        except IdentityConflict:
+            return ScreeningResult(item, "conflict", issue="Direct identities conflict")
+
+    def _screen_staged(self, connection, workspace_id, item, *, exclude):
+        stage = str(item.staging_id)
+        row = connection.execute("""SELECT metadata, quarantined FROM workspace_staging
+            WHERE workspace_id = ? AND staging_id = ?""", (str(workspace_id), stage)).fetchone()
+        if row is None:
+            # A retry can report the existing effect of its earlier submission.
+            # Removal or Undo does not grant authority to replay old screening.
+            replay = self._screening_replay(connection, workspace_id, item, exclude=exclude)
+            if replay is None:
+                raise PaperNotFoundError(stage)
+            return replay
+        if row["quarantined"]:
+            raise IdentityConflict("This staged record has conflicting identities")
+        identities = self._staging_identities(connection, str(workspace_id), stage)
+        if not identities:
+            raise IdentityConflict("This staged record has no reliable identity")
+        owner = self._match(connection, identities)
+        return self._apply_screening(connection, workspace_id, item, owner, identities,
+                                     self._literature_metadata(row["metadata"]), exclude=exclude)
+
+    @staticmethod
+    def _screening_replay(connection, workspace_id, item, *, exclude):
+        row = connection.execute("""SELECT result.paper_id, result.exclusion_id FROM search_history_result AS result
+            JOIN workspace_search_history AS history USING (search_id)
+            LEFT JOIN workspace_membership AS member ON member.workspace_id = history.workspace_id
+                AND member.paper_id = result.paper_id
+            LEFT JOIN workspace_exclusion AS exclusion ON exclusion.workspace_id = history.workspace_id
+                AND exclusion.exclusion_id = result.exclusion_id
+            WHERE history.workspace_id = :workspace AND result.staging_id = :staging
+                AND CASE WHEN :exclude THEN exclusion.exclusion_id IS NOT NULL ELSE member.paper_id IS NOT NULL END
+            LIMIT 1""", dict(workspace=str(workspace_id), staging=str(item.staging_id), exclude=exclude)).fetchone()
+        if row is None:
+            return None
+        return ScreeningResult(item, "unchanged", UUID(row[0]) if row[0] else None,
+                               UUID(row[1]) if exclude and row[1] else None)
+
+    def _apply_screening(self, connection, workspace_id, item, owner, identities, metadata, *, exclude):
+        known = set(identities)
+        previous = self._paper_identities(connection, owner) if owner is not None else ()
+        known.update(previous)
+        if exclude:
+            if metadata is not None:
+                title = metadata.title
+            elif owner is not None:
+                title = connection.execute("SELECT json_extract(payload, '$.title') FROM paper_metadata WHERE paper_id = ?",
+                                           (str(owner),)).fetchone()[0]
+            else:
+                title = None
+            exclusion, changed = self._write_exclusion(connection, workspace_id, known, title, owner)
+            return ScreeningResult(item, "excluded" if changed else "unchanged", owner, exclusion.id)
+
+        if self._exclusion_ids(connection, workspace_id, known):
+            return ScreeningResult(item, "conflict", owner, issue="This literature is excluded from the Workspace")
+        if owner is None:
+            owner = self._create_paper(connection, ExternalIds(), sorted(known), metadata).id
+        elif metadata is not None:
+            self._require_discovery_targets(metadata.discovery_facts, known)
+            self._update_search_paper(connection, owner, previous, known, metadata)
+        added, removed = self._admit_membership(connection, workspace_id, owner, known)
+        if added or removed:
+            self._workspace_changed(connection, workspace_id)
+        return ScreeningResult(item, "selected" if added else "unchanged", owner)
+
+    def _matching_staging(self, connection, workspace_id, identities, owner):
+        workspace_key = str(workspace_id)
+        stages = {row["staging_id"]: row for identity in identities for row in connection.execute("""SELECT s.staging_id
+            FROM workspace_staging_identity AS i JOIN workspace_staging AS s USING (workspace_id, staging_id)
+            WHERE i.workspace_id = ? AND i.namespace = ? AND i.normalized_value = ? AND s.quarantined = 0""",
+            (workspace_key, identity.namespace, identity.value))}
+        matching = []
+        for stage in stages.values():
+            aliases = self._staging_identities(connection, workspace_key, stage["staging_id"])
+            try:
+                actual_owner = self._match(connection, aliases)
+            except IdentityConflict:
+                continue
+            if actual_owner is None or actual_owner == owner:
+                matching.append(stage)
+        return matching
+
+    def _admit_membership(self, connection, workspace_id, paper_id, identities):
+        changed = connection.execute("INSERT OR IGNORE INTO workspace_membership VALUES (?, ?)",
+                                     (str(workspace_id), str(paper_id))).rowcount
+        stages = self._matching_staging(connection, workspace_id, identities, paper_id)
+        self._discard_staging(connection, stages, paper_id=paper_id, admitted=True)
+        return bool(changed), bool(stages)
+
+    def _requalify_staging(self, connection, stage):
+        workspace_key, stage_key = stage["workspace_id"], stage["staging_id"]
+        identities = set(self._staging_identities(connection, workspace_key, stage_key))
+        try:
+            owner = self._match(connection, identities)
+            if owner is not None:
+                confirmed = self._paper_identities(connection, owner)
+                if self._conflicting_anchors(identities, confirmed, confirmed):
+                    raise IdentityConflict("A shared Paper contradicts the staged identities")
+                identities.update(confirmed)
+            exclusions = self._exclusion_ids(connection, workspace_key, identities)
+            if len(exclusions) > 1:
+                raise IdentityConflict("This staged record matches conflicting exclusions")
+        except IdentityConflict:
+            self._quarantine_staging(connection, (stage,))
+            return True, None
+        if exclusions:
+            self._discard_staging(connection, (stage,), paper_id=owner, exclusion_id=next(iter(exclusions)))
+            return True, None
+        paper_key = str(owner) if owner is not None else None
+        if stage["suggested_paper_id"] != paper_key:
+            connection.execute("UPDATE workspace_staging SET suggested_paper_id = ? WHERE staging_id = ?", (paper_key, stage_key))
+            return True, owner
+        return False, owner
+
+    def _requalify_paper_staging(self, connection, paper_id):
+        stages = connection.execute("""SELECT DISTINCT s.workspace_id, s.staging_id, s.suggested_paper_id, s.rowid
+            FROM paper_identities AS p JOIN workspace_staging_identity AS i USING (namespace, normalized_value)
+            JOIN workspace_staging AS s USING (workspace_id, staging_id) JOIN research_workspace AS w USING (workspace_id)
+            WHERE p.paper_id = ? AND s.quarantined = 0 AND w.deleted_at IS NULL ORDER BY s.rowid""", (str(paper_id),)).fetchall()
+        return self._requalify_staging_rows(connection, stages)
+
+    def _requalify_staging_rows(self, connection, stages):
+        affected = set()
+        accepted = defaultdict(list)
+        for stage in stages:
+            changed, owner = self._requalify_staging(connection, stage)
+            workspace = stage["workspace_id"]
+            if changed:
+                affected.add(UUID(workspace))
+            if owner is not None:
+                accepted[workspace, owner].append(stage)
+        for (workspace, paper_id), group in accepted.items():
+            if len(group) > 1:
+                verified = set(self._paper_identities(connection, paper_id))
+                identities = set()
+                conflict = False
+                for stage in group:
+                    aliases = self._staging_identities(connection, workspace, stage["staging_id"])
+                    conflict = conflict or self._conflicting_claims(aliases, identities, verified)
+                    identities.update(aliases)
+                if conflict:
+                    self._quarantine_staging(connection, group)
+                else:
+                    self._save_staging(connection, workspace, group, paper_id, identities,
+                                       self._primary(ExternalIds(), identities), None)
+                affected.add(UUID(workspace))
+        return affected
 
     @staticmethod
     def _exclusion_ids(connection, workspace_id, identities):
@@ -401,9 +1221,8 @@ class PaperRepository:
                 self._add_identities(connection, paper.id, known)
                 self._changed(connection, paper.id)
                 paper = self._read(connection, paper.id)
-            changed = connection.execute("INSERT OR IGNORE INTO workspace_membership VALUES (?, ?)",
-                                         (str(workspace_id), str(paper.id))).rowcount
-            if changed:
+            changed, removed = self._admit_membership(connection, workspace_id, paper.id, known)
+            if changed or removed:
                 self._workspace_changed(connection, workspace_id)
             return CreationResult(paper, created=owner is None)
 
@@ -432,29 +1251,44 @@ class PaperRepository:
                 paper = self._read(connection, owner)
                 identities = tuple(sorted(set(identities + paper.identities)))
                 title = title or paper.metadata.title
-            matches = self._exclusion_ids(connection, workspace_id, identities)
-            if len(matches) > 1:
-                raise IdentityConflict("Direct identities match different exclusions in the target Workspace")
-            if matches:
-                exclusion_id = matches.pop()
-                saved = connection.execute("""SELECT title FROM workspace_exclusion
-                    WHERE workspace_id = ? AND exclusion_id = ?""", (str(workspace_id), exclusion_id)).fetchone()[0]
-                title = title or saved
-                if title != saved:
-                    connection.execute("""UPDATE workspace_exclusion SET title = ?
-                        WHERE workspace_id = ? AND exclusion_id = ?""", (title, str(workspace_id), exclusion_id))
-            else:
-                exclusion_id = str(uuid4())
-                connection.execute("INSERT INTO workspace_exclusion VALUES (?, ?, ?)", (str(workspace_id), exclusion_id, title))
-            connection.executemany("INSERT OR IGNORE INTO workspace_exclusion_identity VALUES (?, ?, ?, ?)",
-                [(str(workspace_id), item.namespace, item.value, exclusion_id) for item in identities])
-            if owner is not None:
-                self._remove_membership(connection, workspace_id, owner)
+            return self._write_exclusion(connection, workspace_id, identities, title, owner)[0]
+
+    def _write_exclusion(self, connection, workspace_id, identities, title, owner):
+        matches = self._exclusion_ids(connection, workspace_id, identities)
+        if len(matches) > 1:
+            raise IdentityConflict("Direct identities match different exclusions in the target Workspace")
+        workspace_key = str(workspace_id)
+        changed = False
+        if matches:
+            exclusion_id = matches.pop()
+            saved = connection.execute("""SELECT title FROM workspace_exclusion WHERE workspace_id = ? AND exclusion_id = ?""",
+                                       (workspace_key, exclusion_id)).fetchone()[0]
+            title = title or saved
+            if title != saved:
+                connection.execute("""UPDATE workspace_exclusion SET title = ? WHERE workspace_id = ? AND exclusion_id = ?""",
+                                   (title, workspace_key, exclusion_id))
+                changed = True
+        else:
+            exclusion_id = str(uuid4())
+            connection.execute("INSERT INTO workspace_exclusion VALUES (?, ?, ?)", (workspace_key, exclusion_id, title))
+            changed = True
+        added = self._extend_exclusion(connection, workspace_key, exclusion_id, identities)
+        removed = owner is not None and self._remove_membership(connection, workspace_id, owner)
+        stages = self._matching_staging(connection, workspace_id, identities, owner)
+        self._discard_staging(connection, stages, paper_id=owner, exclusion_id=exclusion_id)
+        relationships = connection.executemany("""UPDATE search_history_result SET exclusion_id = ?
+            WHERE exclusion_id IS NOT ? AND (search_id, position) IN (
+                SELECT ref.search_id, ref.position FROM workspace_search_history AS search
+                JOIN search_history_result_identity AS ref USING (search_id)
+                WHERE search.workspace_id = ? AND ref.namespace = ? AND ref.normalized_value = ?)""",
+            [(exclusion_id, exclusion_id, workspace_key, item.namespace, item.value) for item in identities]).rowcount
+        changed = bool(changed or added or removed or stages or relationships)
+        if changed:
             self._workspace_changed(connection, workspace_id)
-            saved = tuple(DirectIdentity(*row) for row in connection.execute("""SELECT namespace, normalized_value
-                FROM workspace_exclusion_identity WHERE workspace_id = ? AND exclusion_id = ?
-                ORDER BY namespace, normalized_value""", (str(workspace_id), exclusion_id)))
-            return WorkspaceExclusion(UUID(exclusion_id), title, saved)
+        saved = tuple(DirectIdentity(*row) for row in connection.execute("""SELECT namespace, normalized_value
+            FROM workspace_exclusion_identity WHERE workspace_id = ? AND exclusion_id = ? ORDER BY namespace, normalized_value""",
+            (workspace_key, exclusion_id)))
+        return WorkspaceExclusion(UUID(exclusion_id), title, saved), changed
 
     def remove_exclusion(self, workspace_id: UUID, exclusion_id: UUID) -> bool:
         with self._database.transaction(write=True) as connection:
@@ -515,8 +1349,10 @@ class PaperRepository:
                 WHERE member.paper_id = ? AND {_MEMBER_IS_EXCLUDED}
                 AND member.workspace_id IN (SELECT workspace_id FROM research_workspace WHERE deleted_at IS NULL)
                 RETURNING workspace_id""", (str(paper_id),)).fetchall()
-            for workspace in affected:
-                self._workspace_changed(connection, UUID(workspace[0]))
+            affected_workspaces = {UUID(workspace[0]) for workspace in affected}
+            affected_workspaces.update(self._requalify_paper_staging(connection, paper_id))
+            for workspace_id in affected_workspaces:
+                self._workspace_changed(connection, workspace_id)
 
     def _create_paper(self, connection, direct_ids, identities, metadata):
         self._require_discovery_targets(metadata.discovery_facts, identities)
