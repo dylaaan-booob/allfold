@@ -22,7 +22,7 @@ Setup installs locked dependencies and builds the UI. It creates a missing local
 ## Basic workflow
 
 1. Open **Workspace** to create or rename a research topic. Select a Workspace to browse its formal Papers, or choose **Repository** to browse all shared Papers. Deleted Workspaces can be restored with their research data and memberships. The application can have zero active Workspaces.
-2. Read the title, authors, Journal or Conference, dates and abstract in the Reader. Open **Info** for bibliography, identifiers, provenance and PDF actions. The same Paper and its body appear in each Workspace that includes it. Choose Download for an eligible Paper or open and locate a saved body.
+2. Read the title, authors, Journal or Conference, dates and abstract in the Reader. Open **Info** for bibliography, identifiers, provenance and PDF actions. The same Paper and its body appear in each Workspace that includes it. Select starts shared metadata completion. Open **Materials** to download or import a body, add individual Supplements or repair a missing original.
 3. Open **Library → Sources** to see followed sources and sources of shared Papers. **Source File** opens those Papers and manages Follow, Unfollow and preprint platform Category. ARRAY and GRID organize followed Journals by Groups, Labels, covers and Access Services. Import a Research Scope through Preview / Confirm.
 4. In **Workflows**, use **Login** to prepare saved CARSI Services. Finish verification in the corresponding Browser group while the task waits. Manual Services have their own **Visit** action.
 5. Open **Settings → Application** to review and save a **Repository Path** change. The default is `workspace` beside the configuration. Choose a dedicated empty directory or a verified Repository. Saving the path settles affected work and preserves the prior directory.
@@ -99,7 +99,7 @@ Saved preprint proof and provenance remain visible in Paper Info.
 | `src/allfold/application/carsi-catalog.sqlite` | Read-only CARSI products and default entries | Yes |
 | `resources/journal-registry.sqlite` | Bundled read-only OpenAlex Source Registry | Yes |
 | `workspace/papers.sqlite` | Repository, Research Workspaces, Paper identity, bibliography, memberships, exclusions and material facts | No |
-| `workspace/Documents/` | Managed body files and temporary downloads | No |
+| `workspace/Documents/` | Managed originals, staging and import handoffs | No |
 | `journal-assets/` | Journal covers | No |
 | Electron application logs directory | Bounded configuration-scoped task history and structured diagnostics | No |
 | `*.openalex-secrets.json`, `*.pubmed-secrets.json` | Optional API keys beside the configuration | No |

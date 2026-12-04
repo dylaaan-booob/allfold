@@ -215,6 +215,7 @@ process.once('uncaughtException',failFixture);
     options.observe(timing);throw Error('synthetic observation failure');
   }}),executeLocalBody,visitManualService,shell,verifyLocalBodyAssociation,operations:new Map(),exiting:false,disconnectedDrain:null,AbortController,WebSocket,
     CONTROL_ACTIONS:new Set(['cas_credentials','diagnostics_reset']),RESOURCE_ACTIONS:new Set(['invalidate_access','release_workflow_pages']),
+    LOCAL_ACTIONS:new Set(['local_paper_body','choose_material_file']),
     BrowserFailure,diagnosticFor,invocationRecovery,Date,Number,Promise,
     readerDiagnosticFields:require('../src/browser/pdf-clues.cjs').readerDiagnosticFields,
     operationAssociation:require('../src/browser/page-association.cjs').operationAssociation,
@@ -345,10 +346,14 @@ process.once('uncaughtException',failFixture);
     }
     assert.deepEqual(pairs,[{type:'fixture_pair',statuses:['cancelled','completed']}]);
     assert.equal(publicCases.length,1);assert.equal(publicCases[0].status,'completed');
-    assert.deepEqual(localCases,[{type:'fixture_local',status:'settled',retry_attempt:2}]);
+    assert.equal(localCases.length,1);
+    const {repaired_path:repairedPath,...local}=localCases[0];
+    assert.deepEqual(local,{type:'fixture_local',status:'settled',retry_attempt:2});
+    assert.match(repairedPath,/^Documents\/[a-f0-9-]{36}\.pdf$/);
+    assert.notEqual(repairedPath,`Documents/${publicCases[0].paper}.pdf`);
     assert.deepEqual(shellCalls,['open','locate','open','open','open']);
     assert.equal(requests.filter(r=>r.url==='/public').length,1,'the new Download after Restore reuses the eligible large cached response');
-    assert.deepEqual(fs.readFileSync(path.join(profile,'workspace/Documents',publicCases[0].paper+'.pdf')),cacheablePDF);
+    assert.deepEqual(fs.readFileSync(path.join(profile,'workspace',repairedPath)),cacheablePDF);
     assert.equal(requests.filter(r=>r.url==='/same').length,2);assert.equal(requests.filter(r=>r.url==='/leak').length,1);
     const cookieRequests=requests.filter(r=>r.url.startsWith('/cookie-progress'));
     assert.deepEqual(cookieRequests.map(r=>r.headers.cookie.split('; ').sort()),[

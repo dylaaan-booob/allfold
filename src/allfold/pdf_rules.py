@@ -16,8 +16,9 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit, urlunsplit
 
 import httpx
 
-from allfold.identifiers import normalize_external_id, valid_doi
+from allfold.identifiers import native_preprint_location, native_rxiv_doi, normalize_external_id, valid_doi
 from allfold.pdf_catalog import API_CATALOG, RULE_CATALOG
+from allfold.pdf_facts import hosted_preprint_url
 from allfold.url_safety import normalize_public_http_url
 
 
@@ -42,6 +43,7 @@ class PdfTarget:
     article_url: str | None = dataclass_field(default=None, repr=False)
     content_type: str = 'unknown'
     direct_identities: tuple[tuple[str, str], ...] = ()
+    preprint_links: tuple[str, ...] = dataclass_field(default=(), repr=False)
 
     def __post_init__(self) -> None:
         if not self.paper_id:
@@ -59,6 +61,9 @@ class PdfTarget:
                     or not all(isinstance(value, str) for value in pair)
                     or len(pair[1]) > 512 or normalize_external_id(*pair) != pair[1]):
                 raise ValueError('Direct Paper identities must be canonical reliable identities')
+        if (not isinstance(self.preprint_links, tuple) or len(self.preprint_links) > 64
+                or any(native_preprint_location(url) is None for url in self.preprint_links)):
+            raise ValueError('Native preprint links must be bounded official URLs')
 
     @property
     def direct_dois(self) -> frozenset[str]:
@@ -70,6 +75,24 @@ class PdfTarget:
     @property
     def identity_doi(self) -> str | None:
         return valid_doi(self.doi)
+
+    @property
+    def preprint_identity(self) -> tuple[str, str] | None:
+        if self.content_type != 'preprint':
+            return None
+        families = {(namespace, value) for namespace, value in self.direct_identities if namespace == 'arxiv'}
+        families.update((namespace, doi) for namespace, value in self.direct_identities
+            if namespace in {'biorxiv', 'medrxiv'} and (doi := native_rxiv_doi(value)))
+        rxiv_platforms = {platform for platform, _ in families if platform in {'biorxiv', 'medrxiv'}}
+        if self.platform in {'biorxiv', 'medrxiv'}:
+            rxiv_platforms.add(self.platform)
+        for doi in self.direct_dois:
+            if doi.startswith('10.48550/arxiv.'):
+                if identifier := normalize_external_id('arxiv', doi.removeprefix('10.48550/arxiv.')):
+                    families.add(('arxiv', identifier))
+            elif (identifier := native_rxiv_doi(doi)) and rxiv_platforms:
+                families.update((platform, identifier) for platform in rxiv_platforms)
+        return next(iter(families)) if len(families) == 1 else None
 
 
 def body_resource_key(url: str) -> str:
@@ -116,7 +139,17 @@ class PdfCandidate:
     source_version: str | None = None
 
     def accepts_url(self, url: str) -> bool:
-        return (not self.excluded_urls or body_resource_key(url) not in self.excluded_urls) and body_url_eligible(self.target, url)
+        return body_url_eligible(self.target, url) and (not self.excluded_urls or body_resource_key(url) not in self.excluded_urls)
+
+    def accepts_transfer(self, url: str) -> bool:
+        if not self.accepts_url(url):
+            return False
+        return self.target.content_type != 'preprint' or native_preprint_location(url).is_pdf
+
+    def transferred_version(self, url: str) -> str | None:
+        if self.target.content_type == 'preprint':
+            return native_preprint_location(url).version
+        return self.source_version
 
     def __post_init__(self) -> None:
         if not isinstance(self.target, PdfTarget) or self.stage not in {'P1', 'P2', 'P3', 'P4', 'P5'}:
@@ -236,6 +269,11 @@ def _route_doi(value):
 
 def body_url_eligible(target: PdfTarget, url: str) -> bool:
     """Reject an explicit role or a comparable foreign DOI, leaving request bytes intact."""
+    if target.content_type == 'preprint':
+        location = native_preprint_location(url)
+        return location is not None and location.identity == target.preprint_identity
+    if target.content_type in ARTICLE_TYPES and hosted_preprint_url(url):
+        return False
     parsed = urlsplit(url)
     host = parsed.hostname
     query = None
@@ -275,6 +313,37 @@ def body_url_eligible(target: PdfTarget, url: str) -> bool:
         # are both meaningful interpretations of this route.
         owners.add(owner.removesuffix('_reference'))
     return any(_route_doi(doi) in owners for doi in target.direct_dois)
+
+
+def iter_preprint_candidates(target: PdfTarget, *, known_links=()) -> Iterator[PdfCandidate]:
+    if (identity := target.preprint_identity) is None:
+        return
+    platform, identifier = identity
+    if platform == 'arxiv':
+        pdf = 'https://arxiv.org/pdf/' + identifier
+        article = None
+    else:
+        article = f'https://www.{platform}.org/content/{identifier}'
+        pdf = article + '.full.pdf'
+    entries = []
+    articles = []
+    for url in (*target.preprint_links, *known_links):
+        location = native_preprint_location(url)
+        if location is None or location.identity != identity:
+            continue
+        if location.is_pdf:
+            entries.append(url)
+        elif platform != 'arxiv':
+            parsed = urlsplit(url)
+            path = parsed.path.removesuffix('.full') + '.full.pdf'
+            entries.append(urlunsplit((parsed.scheme, parsed.netloc, path, '', '')))
+            articles.append(url)
+    entries.append(pdf)
+    entries.extend(articles)
+    if article:
+        entries.append(article)
+    for url in dict.fromkeys(entries):
+        yield PdfCandidate(target, 'P1', 'PREPRINT', platform, url)
 
 
 def iter_p1_candidates(target: PdfTarget, inputs: PdfRuleInputs | None = None) -> Iterator[PdfCandidate]:

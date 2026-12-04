@@ -14,17 +14,19 @@ import time
 from threading import Event
 from urllib.parse import parse_qs, urldefrag, urlsplit
 
+from allfold.identifiers import native_preprint_location, normalize_external_id
 from allfold.pdf_facts import (PdfDiscoveryFacts, crossref_pdf_refresh_required, discovery_target_matches,
-                               hosted_preprint_url, reported_pdf_version)
+                               hosted_preprint_url, openalex_location_matches, openalex_preprint_links, reported_pdf_version)
 from allfold.pdf_catalog import API_CATALOG, RULE_CATALOG
 from allfold.pdf_rules import (ARTICLE_TYPES, ATYPON_HOSTS, PdfCandidate, PdfRuleInputs, PdfTarget, KnownPdfUrl,
-    body_resource_key, content_platform, iter_p1_candidates, iter_p2_candidates, linkinghub_article_origin, needs_p2_query)
+    body_resource_key, content_platform, iter_p1_candidates, iter_p2_candidates, iter_preprint_candidates,
+    linkinghub_article_origin, needs_p2_query)
 from allfold.providers.provider_http import Cancelled, ProviderBudgetExceeded
 from allfold.providers.openalex import OpenAlexNotFoundError, OpenAlexRequestError
 from allfold.url_safety import normalize_public_http_url
 
 
-SUPPORTED_PDF_TARGET_TYPES = ARTICLE_TYPES | {'unknown'}
+SUPPORTED_PDF_TARGET_TYPES = ARTICLE_TYPES | {'preprint', 'unknown'}
 
 
 def _request_key(candidate):
@@ -115,27 +117,29 @@ class PdfSourceReadError(RuntimeError):
 def _eligible(candidate):
     item = RULE_CATALOG.get(candidate.rule_id) or API_CATALOG.get(candidate.rule_id)
     return not (item and item.status in {'historical', 'extension', 'non-pdf', 'reference'}
-        or candidate.rule_id not in {'GENERIC', 'OPENALEX'} and item is None
+        or candidate.rule_id not in {'GENERIC', 'OPENALEX', 'PREPRINT'} and item is None
+        or candidate.target.content_type == 'preprint' and (candidate.action or candidate.credential or candidate.access
+            or candidate.referer and not candidate.accepts_url(candidate.referer))
         or not candidate.accepts_url(candidate.url))
 
 
-def openalex_pdf_locations(raw, doi, *, formal=False):
+def openalex_pdf_locations(raw, doi, *, formal=False, preprint=False):
     """Exact-DOI, best-first, deduplicated candidates on current data.
 
     Do not pass current signed URLs through the durable-fact projection: that
     projection correctly removes credentials but cannot supply this operation.
     """
-    from allfold.identifiers import normalize_doi
-    try:
-        if not doi or normalize_doi(raw.get('doi')) != normalize_doi(doi):
-            return ()
-    except (ValueError, AttributeError):
+    doi = normalize_external_id('doi', doi)
+    if not isinstance(raw, dict) or not doi or normalize_external_id('doi', raw.get('doi')) != doi:
+        return ()
+    preprint_work = raw.get('type') in {'preprint', 'posted-content'}
+    if (formal and preprint_work) or (preprint and not preprint_work):
         return ()
     rows = [raw.get('best_oa_location'), *(raw.get('locations') if isinstance(raw.get('locations'), list) else [])]
     found = {}
     for row in rows:
         value = row.get('pdf_url') if isinstance(row, dict) else None
-        if not isinstance(value, str) or formal and hosted_preprint_url(value, row.get('landing_page_url')):
+        if not isinstance(value, str) or not openalex_location_matches(row, doi, preprint=not formal):
             continue
         try:
             url = normalize_public_http_url(value)
@@ -174,12 +178,16 @@ class PdfDiscovery:
             raise ValueError('Finite discovery budgets are required')
         roots = (*target.direct_identities, *((('doi', target.identity_doi),) if target.identity_doi else ()))
         self.facts = tuple(f for f in facts if discovery_target_matches(f, roots)
+            and not (target.content_type in ARTICLE_TYPES
+                     and (f.content_type == 'preprint' or hosted_preprint_url(f.landing_url)))
             and not (target.identity_doi and f.target_doi and f.target_doi != target.identity_doi))
-        self.inputs = self._facts_inputs(inputs or PdfRuleInputs(target))
-        for snapshot in self.facts:
-            if not target.article_url and snapshot.source == 'document' and snapshot.landing_url:
-                self._route = replace(target, article_url=snapshot.landing_url)
-        self._route = self._facts_route(self._route)
+        self.inputs = inputs or PdfRuleInputs(target)
+        if target.content_type != 'preprint':
+            self.inputs = self._facts_inputs(self.inputs)
+            for snapshot in self.facts:
+                if not target.article_url and snapshot.source == 'document' and snapshot.landing_url:
+                    self._route = replace(target, article_url=snapshot.landing_url)
+            self._route = self._facts_route(self._route)
         self._retries = max_retries
         self._seen, self._diagnostics = set(), []
         self._excluded_urls = frozenset()
@@ -352,8 +360,11 @@ class PdfDiscovery:
                 self._note('P3', 'DOCUMENT', reason)
             return ()
         self._document_attempted = True
-        self.inputs = self._facts_inputs(self.inputs, (result.facts,))
         landing = getattr(result, 'current_landing_url', None) or result.facts.landing_url
+        if self.target.content_type in ARTICLE_TYPES and (
+                result.facts.content_type == 'preprint' or hosted_preprint_url(landing)):
+            return ()
+        self.inputs = self._facts_inputs(self.inputs, (result.facts,))
         if landing:
             self._route = replace(self.target, article_url=landing)
         # Native's current candidates preserve signed values. Only the adapter
@@ -398,7 +409,8 @@ class PdfDiscovery:
         return _request_key(self._entry_request(candidate))
 
     def _ebsco_candidates(self, *, defer_unprepared=False):
-        if self._ebsco_attempted or self.io is None or not callable(getattr(type(self.io), 'ebsco_candidates', None)):
+        if (self.target.content_type == 'preprint' or self._ebsco_attempted or self.io is None
+                or not callable(getattr(type(self.io), 'ebsco_candidates', None))):
             return ()
         candidates = ()
         try:
@@ -426,6 +438,14 @@ class PdfDiscovery:
     def _candidate_batches(self):
         if self._initial is not None:
             yield self._initial
+            return
+        if self.target.content_type == 'preprint':
+            cached = next((fact for fact in self.facts if fact.source == 'openalex'
+                           and fact.content_type == 'preprint'), None)
+            links = openalex_preprint_links(cached) if cached else ()
+            yield tuple(iter_preprint_candidates(self.target, known_links=links))
+            if not cached or cached.status != 'complete' or any(item.refresh for item in cached.candidates):
+                yield tuple(self._openalex_candidates())
             return
         yield self._ebsco_candidates(defer_unprepared=True)
         p1 = tuple(self._rules('P1'))
@@ -534,9 +554,13 @@ class PdfDiscovery:
         except OpenAlexRequestError as error:
             self._note('P5', 'OPENALEX', error.kind.value)
             return
+        preprint = self.target.content_type == 'preprint'
         for url, version in openalex_pdf_locations(
-                raw, self.target.identity_doi, formal=self.target.content_type in ARTICLE_TYPES):
-            yield PdfCandidate(self.target, 'P5', 'OPENALEX', 'openalex', url, source_version=version)
+                raw, self.target.identity_doi, formal=self.target.content_type in ARTICLE_TYPES,
+                preprint=preprint):
+            if preprint and not ((location := native_preprint_location(url)) and location.is_pdf):
+                continue
+            yield PdfCandidate(self.target, 'P5', 'OPENALEX', 'openalex', url, source_version=None if preprint else version)
 
     def _chain(self, original, consume, *, viewer_fallback):
         from allfold.pdf_responses import parse_current_response, reader_context, access_limited
@@ -792,7 +816,8 @@ class PdfDiscovery:
             raise RuntimeError('A PDF discovery invocation is single-use')
         self._used = True
         self.check()
-        if self.target.content_type not in SUPPORTED_PDF_TARGET_TYPES:
+        if (self.target.content_type not in SUPPORTED_PDF_TARGET_TYPES
+                or self.target.content_type == 'preprint' and self.target.preprint_identity is None):
             return DiscoveryResult('not-applicable', diagnostics=(('P1', 'SCOPE', 'unsupported-content-type'),))
         for candidates in self._candidate_batches():
             result = self._run_batch(candidates, consume)

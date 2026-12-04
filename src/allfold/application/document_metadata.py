@@ -1,15 +1,16 @@
 """Guarded fixed Document operation; native evidence is consumed after normal cleanup."""
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 import re
 
-from allfold.models import EvidenceDateKind
+from allfold.models import EvidenceDate, EvidenceDateKind, ExternalIds, MetadataSource, ProviderWorkEvidence
 from allfold.paper_dates import source_date
+from allfold.identifiers import supported_preprint_uri
 from allfold.url_safety import normalize_public_http_url
 from allfold.pdf_facts import (PdfDiscoveryFacts, PdfIdentifier, PdfRefreshLocator,
     persistent_pdf_candidate, stable_discovery_url, bounded_discovery_facts)
 
-from allfold.application.collection_runtime import BranchSpec
-from allfold.persistence.paper_models import MetadataDelta, normalize_ordinary_dates
+from allfold.persistence.paper_models import normalize_ordinary_dates
 
 
 _DIAGNOSTICS = frozenset({'json_ld_invalid', 'json_ld_ambiguous',
@@ -22,13 +23,11 @@ class DocumentMetadataFailed(RuntimeError):
     pass
 
 
-class DocumentMetadataPartial(DocumentMetadataFailed):
-    """Independent content survived a local scanner failure; the branch is incomplete."""
-
-
 @dataclass(frozen=True)
 class DocumentMetadataResult:
-    delta: MetadataDelta
+    abstract: str | None
+    dates: tuple[EvidenceDate, ...]
+    facts: PdfDiscoveryFacts
     diagnostics: tuple[str, ...]
     recovery: object = None
     diagnostics_status: object = None
@@ -69,8 +68,7 @@ def _validate_content_metadata(value):
             or any(not isinstance(code, str) or code not in _DIAGNOSTICS for code in diagnostics)
             or len(set(diagnostics)) != len(diagnostics)):
         raise DocumentMetadataFailed('Invalid Document extraction diagnostics')
-    return DocumentMetadataResult(MetadataDelta(ordinary_dates=tuple(values), abstract=abstract), tuple(diagnostics),
-        recovery=value.get('recovery'), diagnostics_status=value.get('diagnostics_status'))
+    return abstract, tuple(values), tuple(diagnostics)
 
 
 @dataclass(frozen=True)
@@ -215,10 +213,10 @@ def validate_document_metadata(value, *, target_doi=None):
     if status == 'failed':
         if value.get('metadata') is not None or value.get('extraction_diagnostics') != ['metadata_extraction_failed']:
             raise DocumentMetadataFailed('Invalid failed Document metadata')
-        content = _validate_content_metadata(value | {'metadata': {'dates': [], 'abstract': None}})
+        abstract, dates, diagnostics = _validate_content_metadata(value | {'metadata': {'dates': [], 'abstract': None}})
     else:
-        content = _validate_content_metadata(value)
-        if (status == 'partial') != content.partial:
+        abstract, dates, diagnostics = _validate_content_metadata(value)
+        if (status == 'partial') != bool(_PARTIAL.intersection(diagnostics)):
             raise DocumentMetadataFailed('Invalid partial Document metadata')
     pdf = validate_document_pdf_clues(value, target_doi=target_doi)
     pdf_diagnostics = (*value['pdf_clues']['diagnostics'], *(
@@ -226,11 +224,23 @@ def validate_document_metadata(value, *, target_doi=None):
         if reason in pdf.facts.diagnostics))
     evidence = tuple(source_date(day, kind=EvidenceDateKind.SOURCE, provider="document",
                                  record_id=target_doi, url=pdf.facts.landing_url)
-                     for day in content.delta.ordinary_dates)
-    return DocumentMetadataResult(MetadataDelta(**content.delta.model_dump() | {
-        'discovery_facts': (pdf.facts,), 'date_evidence': evidence}),
-        content.diagnostics + tuple(dict.fromkeys(pdf_diagnostics)),
-        recovery=content.recovery, diagnostics_status=content.diagnostics_status)
+                     for day in dates)
+    return DocumentMetadataResult(abstract, evidence, pdf.facts, diagnostics + tuple(dict.fromkeys(pdf_diagnostics)),
+        recovery=value.get('recovery'), diagnostics_status=value.get('diagnostics_status'))
+
+
+def document_metadata_evidence(value, *, identity, record_id):
+    """Project the existing fixed extraction into the shared metadata evidence model."""
+    target_doi = identity.get('doi')
+    result = validate_document_metadata(value, target_doi=target_doi)
+    direct_ids = {'doi': target_doi} if target_doi else {}
+    if native := supported_preprint_uri(identity.get('confirmed_article_url')):
+        direct_ids[native[0]] = native[1]
+    record = ProviderWorkEvidence(provenance=MetadataSource(provider='document', record_id=record_id,
+        retrieved_at=datetime.now(timezone.utc), url=result.facts.landing_url),
+        external_ids=ExternalIds(**direct_ids), abstract=result.abstract,
+        dates=result.dates, discovery_facts=(result.facts,))
+    return record, result.partial
 
 
 def _paper_identity(paper, confirmed_article_url):
@@ -252,7 +262,7 @@ def _paper_identity(paper, confirmed_article_url):
 
 def read_document_pdf_clues(context, *, confirmed_article_url=None, reader=None, prepared_source=None,
                            prepared_record=None, prepared_viewer=None):
-    """Read current PDF inputs without emitting or reopening any collection state.
+    """Read current PDF inputs through the captured Download access context.
 
     The caller owns the Download access context with read_paper(),
     native_payload(), execute_native() and its normal authority/cleanup lifecycle.
@@ -271,24 +281,3 @@ def read_document_pdf_clues(context, *, confirmed_article_url=None, reader=None,
             payload['prepared_viewer'] = prepared_viewer
     return validate_document_pdf_clues(context.execute_native('extract_paper_pdf_clues', payload).result(),
         target_doi=identity.get('doi'))
-
-
-def collect_document_metadata(context, *, confirmed_article_url=None):
-    paper = context.read_paper()
-    identity = _paper_identity(paper, confirmed_article_url)
-    payload = context.native_payload() | dict(identity=identity,
-        wantAbstract=not paper.metadata.abstract and paper.abstract_generation == context.token.write.abstract_generation)
-    result = validate_document_metadata(context.execute_native('extract_paper_metadata', payload,
-        final_access=True).result(), target_doi=identity.get('doi'))
-    # Native parsed a detached snapshot and closed its owned page.
-    # Only the original attempt/field authority is rechecked by emit, never the page.
-    context.emit(result.delta, sequence=1)
-    return result
-
-
-def document_metadata_branch(*, name='document', confirmed_article_url=None):
-    def run(context):
-        result = collect_document_metadata(context, confirmed_article_url=confirmed_article_url)
-        if result.partial:
-            raise DocumentMetadataPartial('Partial Document extraction: ' + ', '.join(result.diagnostics))
-    return BranchSpec(name, run, browser=True)

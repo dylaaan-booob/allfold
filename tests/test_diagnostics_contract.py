@@ -13,20 +13,19 @@ from allfold.browser_diagnostics import normalize_browser_diagnostic
 from allfold.diagnostics import DiagnosticStore
 
 
-def test_collection_event_preserves_bounded_attempt_identity_in_export(tmp_path):
+def test_shared_task_event_preserves_bounded_attempt_identity_in_export(tmp_path):
     from uuid import uuid4
     store = DiagnosticStore(tmp_path / 'synthetic.yaml', root=tmp_path / 'logs')
     repository_id, paper_id = str(uuid4()), str(uuid4())
-    assert store.event('workflow_started', dict(kind='collection', stage='collection',
-        workflow_id='collection_1', task_id='attempt_1', repository_id=repository_id,
-        paper_id=paper_id, attempt=3, collection_status='queued', html='PRIVATE_BODY'))
+    assert store.event('task_started', dict(action='stream_paper_body', stage='attachment',
+        request_id='native_1', workflow_id='body_1', task_id='attempt_1', repository_id=repository_id,
+        paper_id=paper_id, attempt=3, html='PRIVATE_BODY'))
     with zipfile.ZipFile(io.BytesIO(store.export())) as archive:
         events = [json.loads(line) for line in archive.read('events.jsonl').splitlines()]
     event = next(item for item in events if item.get('task_id') == 'attempt_1')
-    assert event['kind'] == event['stage'] == 'collection'
+    assert event['action'] == 'stream_paper_body' and event['stage'] == 'attachment'
     assert event['repository_id'] == repository_id
     assert event['paper_id'] == paper_id and event['attempt'] == 3
-    assert event['collection_status'] == 'queued'
     assert 'PRIVATE_BODY' not in json.dumps(events)
 
 

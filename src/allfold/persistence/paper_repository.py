@@ -1,4 +1,4 @@
-"""SQLite Paper identity, metadata, collection qualification and short writes."""
+"""SQLite shared Paper identity, metadata, material authority and short writes."""
 
 from __future__ import annotations
 
@@ -13,19 +13,19 @@ from uuid import UUID, uuid4
 from allfold.abstract_text import normalize_abstract_text
 from allfold.identifiers import normalize_external_id, strong_identifiers
 from allfold.source_identity import SerialSource
-from allfold.models import ExternalIds, latest_citation_counts
+from allfold.models import ExternalIds, MetadataSource, ProviderWorkEvidence, latest_citation_counts, merge_metadata_lookups
 from allfold.persistence.paper_database import (
     PaperDatabaseBusy, PaperDatabaseCorrupt, PaperDatabase, PaperStorageError, PaperDatabaseExists,
     PaperDatabaseMissing, UnsafePaperDatabase, UnsupportedPaperSchema,
 )
 from allfold.persistence.paper_models import (
-    BodyReference, CollectionAdmission, CollectionBranch, CollectionRecord, CollectionToken,
+    BodyReference, CompletionRecord,
     CreationResult, DirectIdentity, DownloadRecord, DownloadToken, LiteratureDetail, LiteratureRef,
-    LiteratureSummary, MaterialRecord, MetadataDelta,
+    LiteratureSummary, MaterialRecord,
     OutputOwnership, PaperMetadata, PaperRecord, PreprintResult, ResearchContext, ResearchWorkspace,
-    RetryToken, ScreeningResult, SearchCandidate, SearchHistory, WorkspaceExclusion, WriteToken,
+    ScreeningResult, SearchCandidate, SearchHistory, WorkspaceExclusion, WriteToken,
 )
-from allfold.paper_dates import merge_dates
+from allfold.paper_dates import collect_dates, first_public_date, merge_dates
 from allfold.pdf_facts import discovery_target_matches, merge_discovery_facts
 
 
@@ -51,10 +51,9 @@ class InvalidPaperState(PaperStorageError):
 
 __all__ = [
     "BodyReference", "DirectIdentity", "IdentityConflict", "InvalidPaperState",
-    "CollectionAdmission", "CollectionBranch", "CollectionRecord", "CollectionToken",
     "PaperDatabaseBusy", "PaperDatabaseCorrupt", "PaperStorageError", "PaperDatabaseExists", "PaperDatabaseMissing",
-    "MetadataDelta", "PaperMetadata", "PaperNotFoundError", "PaperRecord", "PaperRepository",
-    "PreprintResult", "RetryToken", "StaleWriteError", "UnsafePaperDatabase", "UnsupportedPaperSchema", "WorkspaceNotFoundError", "WriteToken",
+    "PaperMetadata", "PaperNotFoundError", "PaperRecord", "PaperRepository",
+    "PreprintResult", "StaleWriteError", "UnsafePaperDatabase", "UnsupportedPaperSchema", "WorkspaceNotFoundError", "WriteToken",
 ]
 
 
@@ -65,9 +64,8 @@ _IDENTITIES = "SELECT paper_id, namespace, normalized_value FROM paper_identitie
 _METADATA = "SELECT paper_id, payload, abstract_generation FROM paper_metadata"
 _BODY = "SELECT * FROM paper_material WHERE kind = 'body'"
 _PROJECTION = "SELECT paper_id, primary_namespace, primary_value, revision FROM paper_projection"
-_COLLECTION = "SELECT * FROM paper_collection"
-_BRANCHES = "SELECT * FROM paper_collection_branch"
-_DOWNLOAD = "SELECT * FROM paper_download"
+_DOWNLOAD = "SELECT * FROM paper_download WHERE target_key = 'body'"
+_COMPLETION = "SELECT * FROM paper_completion"
 _UNOBSERVED = object()
 _MEMBER_IS_EXCLUDED = """EXISTS (
     SELECT 1 FROM paper_identities AS identity
@@ -194,6 +192,7 @@ def _merge_search_metadata(saved, incoming, *, allow_abstract=True):
     changes.update(
         citation_counts=latest_citation_counts((*saved.citation_counts, *incoming.citation_counts)),
         sources=tuple(sources.values()), ordinary_dates=saved.ordinary_dates + incoming.ordinary_dates,
+        lookups=merge_metadata_lookups(saved.lookups, incoming.lookups),
         preprints=saved.preprints + incoming.preprints, date_evidence=merge_dates(saved.date_evidence, incoming.date_evidence),
         preprint_evidence=merge_dates(saved.preprint_evidence, incoming.preprint_evidence),
         preprint_relations=tuple(dict.fromkeys(saved.preprint_relations + incoming.preprint_relations)),
@@ -232,11 +231,6 @@ class PaperRepository:
         if expected_repository_id is not None and repository.repository_id != expected_repository_id:
             repository.close()
             raise StaleWriteError("Different Repository identity")
-        try:
-            repository._database.migrate()
-        except BaseException:
-            repository.close()
-            raise
         return repository
 
     @property
@@ -274,11 +268,10 @@ class PaperRepository:
         if row is None:
             raise PaperNotFoundError(str(paper_id))
         identities = connection.execute(_IDENTITIES + " WHERE paper_id = ? ORDER BY namespace, normalized_value", key)
-        collection = one(_COLLECTION)
-        branches = connection.execute(_BRANCHES + " WHERE paper_id = ? ORDER BY name", key) if collection else ()
         body = connection.execute(_BODY + " AND paper_id = ?", key).fetchone()
         return self._decode(paper_id, row, identities=identities, metadata=one(_METADATA), body=body,
-            projection=one(_PROJECTION), collection=collection, branches=branches, download=one(_DOWNLOAD))
+            projection=one(_PROJECTION), download=connection.execute(_DOWNLOAD + " AND paper_id = ?", key).fetchone(),
+            completion=one(_COMPLETION))
 
     def _read_all(self, connection):
         def by_paper(query):
@@ -296,10 +289,9 @@ class PaperRepository:
         metadata = by_paper(_METADATA)
         bodies = by_paper(_BODY)
         projections = by_paper(_PROJECTION)
-        collections = by_paper(_COLLECTION)
         downloads = by_paper(_DOWNLOAD)
+        completions = by_paper(_COMPLETION)
         identities = children(_IDENTITIES + " ORDER BY paper_id, namespace, normalized_value")
-        branches = children(_BRANCHES + " ORDER BY paper_id, name") if collections else {}
 
         papers = []
         # As in a point read, each enumerated UUID addresses its canonical spelling.
@@ -311,31 +303,14 @@ class PaperRepository:
                 raise PaperNotFoundError(key)
             papers.append(self._decode(paper_id, row, identities=identities.get(key, ()), metadata=metadata.get(key),
                 body=bodies.get(key), projection=projections.get(key),
-                collection=collections.get(key), branches=branches.get(key, ()), download=downloads.get(key)))
+                download=downloads.get(key),
+                completion=completions.get(key)))
         return tuple(papers)
 
-    def _decode(self, paper_id, row, *, identities, metadata, body, projection, collection, branches, download):
+    def _decode(self, paper_id, row, *, identities, metadata, body, projection, download, completion):
         if projection is None or metadata is None:
             raise PaperDatabaseCorrupt("Paper projection or metadata is missing")
         try:
-            collection_record = None
-            if collection is not None:
-                if collection["metadata_generation"] != row["metadata_generation"]:
-                    raise ValueError("Collection belongs to another metadata lifetime")
-                saved_branches = tuple(CollectionBranch(branch["name"], branch["state"], branch["last_sequence"], branch["reason"])
-                                       for branch in branches)
-                collection_record = CollectionRecord(collection["metadata_generation"], collection["attempt"],
-                    UUID(collection["lifecycle_id"]), collection["status"], bool(collection["cancel_requested"]),
-                    collection["reason"], saved_branches, WriteToken(self.repository_id, paper_id,
-                        collection["metadata_generation"], collection["operation_generation"],
-                        collection["abstract_generation"], collection["body_generation"]))
-            download_record = None
-            if download is not None:
-                captured = WriteToken(self.repository_id, paper_id, download["metadata_generation"],
-                    download["operation_generation"], None, download["body_generation"])
-                download_record = DownloadRecord(DownloadToken(captured, download["attempt"], UUID(download["lifecycle_id"]),
-                    DirectIdentity(download["primary_namespace"], download["primary_value"])), download["status"],
-                    download["reason"], OutputOwnership.model_validate_json(download["output"]) if download["output"] else None)
             return PaperRecord(self.repository_id, UUID(row["paper_id"]),
                                row["metadata_generation"], row["operation_generation"],
                                metadata["abstract_generation"], row["body_generation"],
@@ -343,7 +318,7 @@ class PaperRepository:
                                PaperMetadata.model_validate_json(metadata["payload"]), self._decode_material(body),
                                DirectIdentity(projection["primary_namespace"], projection["primary_value"])
                                if projection["primary_namespace"] else None,
-                               projection["revision"], collection_record, download_record)
+                               projection["revision"], self._decode_download(paper_id, download), self._completion(completion))
         except ValueError as error:
             raise PaperDatabaseCorrupt("Invalid saved Paper") from error
 
@@ -357,7 +332,22 @@ class PaperRepository:
         acquired_at = datetime.fromisoformat(body["acquired_at"])
         if acquired_at.utcoffset() is None:
             raise ValueError("Material acquisition requires a timezone")
-        return MaterialRecord(UUID(body["material_id"]), reference, body["source_version"], acquired_at, bool(body["available"]))
+        return MaterialRecord(UUID(body["material_id"]), reference, body["source_version"], acquired_at,
+            bool(body["available"]), body["kind"], body["display_name"], body["acquisition"],
+            (int(body["file_device"]), int(body["file_inode"])) if body["file_inode"] is not None else None)
+
+    def _decode_download(self, paper_id, row):
+        if row is None:
+            return None
+        captured = WriteToken(self.repository_id, paper_id, row["metadata_generation"],
+            row["operation_generation"], None, row["body_generation"])
+        token = DownloadToken(captured, row["attempt"], UUID(row["lifecycle_id"]),
+            DirectIdentity(row["primary_namespace"], row["primary_value"]), row["target_key"],
+            UUID(row["material_id"]), row["task_id"],
+            UUID(row["expected_material_id"]) if row["expected_material_id"] else None,
+            row["operation"], row["mode"], row["display_name"])
+        return DownloadRecord(token, row["status"], row["reason"],
+            OutputOwnership.model_validate_json(row["output"]) if row["output"] else None)
 
     def get(self, paper_id: UUID) -> PaperRecord:
         with self._database.transaction() as connection:
@@ -517,8 +507,7 @@ class PaperRepository:
             return self._read_context(connection, workspace_id)
 
     def _read_context(self, connection, workspace_id):
-        revision = "0" if self.schema_version == 6 else "context_revision"
-        row = connection.execute(f"SELECT {revision}, context FROM research_workspace WHERE workspace_id = ?",
+        row = connection.execute("SELECT context_revision, context FROM research_workspace WHERE workspace_id = ?",
                                  (str(workspace_id),)).fetchone()
         try:
             return row[0], ResearchContext.model_validate_json(row[1])
@@ -838,16 +827,18 @@ class PaperRepository:
             raise PaperDatabaseCorrupt("Matched literature lacks saved metadata")
         return row[0]
 
-    def _update_search_paper(self, connection, paper_id, previous, identities, metadata):
+    def _update_search_paper(self, connection, paper_id, previous, identities, metadata, *, allow_frozen_aliases=True):
         added = set(identities).difference(previous)
         changed_metadata = False
-        if metadata is not None:
+        if metadata is not None or added and not allow_frozen_aliases:
             row = connection.execute("""SELECT payload, abstract_generation,
                 EXISTS (SELECT 1 FROM paper_material WHERE paper_id = metadata.paper_id AND kind = 'body') AS acquired
                 FROM paper_metadata AS metadata WHERE paper_id = ?""", (str(paper_id),)).fetchone()
             if row is None:
                 raise PaperDatabaseCorrupt("Paper metadata is missing")
-            if not row["acquired"]:
+            if row["acquired"] and not allow_frozen_aliases:
+                added.clear()
+            if not row["acquired"] and metadata is not None:
                 saved = self._literature_metadata(row["payload"])
                 merged = _merge_search_metadata(saved, metadata, allow_abstract=row["abstract_generation"] == 1)
                 if saved != merged:
@@ -1135,24 +1126,32 @@ class PaperRepository:
             except ValueError as error:
                 raise PaperDatabaseCorrupt("Invalid saved material") from error
 
-    def select_batch(self, workspace_id: UUID, items: tuple[LiteratureRef, ...]) -> tuple[ScreeningResult, ...]:
+    def select_batch(self, workspace_id: UUID, items: tuple[LiteratureRef, ...], *,
+                     first_selections: list[UUID] | None = None) -> tuple[ScreeningResult, ...]:
         """Select each item atomically, preserving the result for every requested item."""
-        return tuple(self._screen_item(workspace_id, item, exclude=False) for item in items)
+        return tuple(self._screen_item(workspace_id, item, exclude=False, first_selections=first_selections)
+                     for item in items)
 
     def exclude_batch(self, workspace_id: UUID, items: tuple[LiteratureRef, ...]) -> tuple[ScreeningResult, ...]:
         return tuple(self._screen_item(workspace_id, item, exclude=True) for item in items)
 
-    def _screen_item(self, workspace_id, item, *, exclude):
+    def _screen_item(self, workspace_id, item, *, exclude, first_selections=None):
         try:
             with self._database.transaction(write=True) as connection:
                 self._read_workspace(connection, workspace_id, require_active=True)
                 if item.staging_id is not None:
-                    return self._screen_staged(connection, workspace_id, item, exclude=exclude)
-                identities = self._paper_identities(connection, item.paper_id)
-                if not identities:
-                    raise PaperNotFoundError(str(item.paper_id))
-                return self._apply_screening(connection, workspace_id, item, item.paper_id, identities, None,
-                                             exclude=exclude)
+                    result = self._screen_staged(connection, workspace_id, item, exclude=exclude)
+                else:
+                    identities = self._paper_identities(connection, item.paper_id)
+                    if not identities:
+                        raise PaperNotFoundError(str(item.paper_id))
+                    result = self._apply_screening(connection, workspace_id, item, item.paper_id, identities, None,
+                                                   exclude=exclude)
+                first_select = result.status == "selected" and connection.execute(
+                    "INSERT OR IGNORE INTO paper_completion_selection(paper_id) VALUES (?)", (str(result.paper_id),)).rowcount
+            if first_select and first_selections is not None:
+                first_selections.append(result.paper_id)
+            return result
         except PaperNotFoundError:
             return ScreeningResult(item, "missing", issue="Literature is no longer available")
         except IdentityConflict:
@@ -1217,7 +1216,7 @@ class PaperRepository:
             owner = self._create_paper(connection, ExternalIds(), sorted(known), metadata).id
         elif metadata is not None:
             self._require_discovery_targets(metadata.discovery_facts, known)
-            self._update_search_paper(connection, owner, previous, known, metadata)
+            self._update_search_paper(connection, owner, previous, known, metadata, allow_frozen_aliases=False)
         added, removed = self._admit_membership(connection, workspace_id, owner, known)
         if added or removed:
             self._workspace_changed(connection, workspace_id)
@@ -1334,7 +1333,7 @@ class PaperRepository:
                 raise InvalidPaperState("This Paper is excluded from the target Workspace")
             if paper is None:
                 paper = self._create_paper(connection, direct_ids, identities, metadata)
-            elif known.difference(paper.identities):
+            elif not paper.body_acquired and known.difference(paper.identities):
                 self._add_identities(connection, paper.id, known)
                 self._changed(connection, paper.id)
                 paper = self._read(connection, paper.id)
@@ -1490,217 +1489,209 @@ class PaperRepository:
         return self._read(connection, paper_id)
 
     @staticmethod
-    def _collection_branches(branches):
-        names = tuple(branches)
-        if len(names) > 16 or any(not isinstance(name, str) or re.fullmatch(r"[a-zA-Z0-9_.-]{1,64}", name) is None for name in names):
-            raise ValueError("Collection requires at most 16 bounded branch names")
-        return tuple(sorted(set(names)))
+    def _completion(row):
+        if row is None:
+            return None
+        return CompletionRecord(UUID(row["task_id"]), row["operation"], row["status"],
+                                bool(row["automatic"]), bool(row["cancel_requested"]), row["reason"])
 
-    def _queue_collection(self, connection, paper, lifecycle_id, branches):
-        attempt = paper.collection.attempt + 1 if paper.collection else 1
-        connection.execute("""INSERT INTO paper_collection VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', 0, NULL)
-            ON CONFLICT(paper_id) DO UPDATE SET attempt = excluded.attempt, lifecycle_id = excluded.lifecycle_id,
-            operation_generation = excluded.operation_generation, abstract_generation = excluded.abstract_generation,
-            body_generation = excluded.body_generation, status = 'queued', cancel_requested = 0, reason = NULL""",
-                           (str(paper.id), paper.metadata_generation, paper.operation_generation,
-                            paper.abstract_generation, paper.body_generation, attempt, str(lifecycle_id)))
-        saved = {branch.name: branch for branch in paper.collection.branches} if paper.collection else {}
-        connection.execute("DELETE FROM paper_collection_branch WHERE paper_id = ?", (str(paper.id),))
-        for name in branches:
-            previous = saved.get(name)
-            state = previous.state if previous and previous.state in {"completed", "skipped"} else "queued"
-            connection.execute("INSERT INTO paper_collection_branch VALUES (?, ?, ?, 0, ?)",
-                               (str(paper.id), name, state, previous.reason if state == "skipped" else None))
-        self._changed(connection, paper.id)
-        paper = self._read(connection, paper.id)
-        return CollectionAdmission(paper, CollectionToken(paper.token, attempt, lifecycle_id), True)
+    def read_completion(self, paper_id):
+        with self._database.transaction() as connection:
+            if not connection.execute("SELECT 1 FROM paper_core WHERE paper_id = ?", (str(paper_id),)).fetchone():
+                raise PaperNotFoundError(str(paper_id))
+            return self._completion(connection.execute(_COMPLETION + " WHERE paper_id = ?", (str(paper_id),)).fetchone())
 
-    def queue_collection(self, token: WriteToken, *, lifecycle_id: UUID, branches: tuple[str, ...]) -> CollectionAdmission:
-        """Admit a metadata task only for an explicitly supplied, already formal Paper."""
-        lifecycle_id = UUID(str(lifecycle_id))
-        branches = self._collection_branches(branches)
+    def begin_completion(self, paper_id, *, task_id, operation, automatic=False, expected_task_id=None):
         with self._database.transaction(write=True) as connection:
-            paper = self._require_token(connection, token)
-            if paper.body_acquired or paper.download is not None and paper.download.active:
-                return CollectionAdmission(paper, None, False)
-            if paper.collection is not None:
-                return CollectionAdmission(paper, None, False)
-            return self._queue_collection(connection, paper, lifecycle_id, branches)
+            paper = self._read(connection, paper_id)
+            current = paper.completion
+            if expected_task_id is not None and (current is None or current.task_id != expected_task_id):
+                raise StaleWriteError("Completion task changed")
+            if expected_task_id is not None and current.status not in {"partial", "failed", "cancelled", "interrupted"}:
+                raise InvalidPaperState("Retry requires a settled incomplete Metadata Completion")
+            if automatic and expected_task_id is None:
+                selected = connection.execute(
+                    "SELECT 1 FROM paper_completion_selection WHERE paper_id = ?", (str(paper_id),)).fetchone()
+                if not selected or current is not None or paper.body_acquired:
+                    return None
+            self._require_unfrozen(paper)
+            if current is not None and current.active:
+                raise InvalidPaperState("Metadata Completion already owns this Paper")
+            if operation not in {"api", "web"}:
+                raise ValueError("Unknown Metadata Completion operation")
+            connection.execute("""INSERT INTO paper_completion VALUES (?, ?, ?, 'running', ?, 0, NULL)
+                ON CONFLICT(paper_id) DO UPDATE SET task_id=excluded.task_id, operation=excluded.operation,
+                status='running', automatic=excluded.automatic, cancel_requested=0, reason=NULL""",
+                (str(paper_id), str(task_id), operation, int(automatic)))
+            self._changed(connection, paper_id)
+            return self._read(connection, paper_id)
 
-    def retry_collection(self, token: WriteToken | RetryToken, *, expected_attempt: int, lifecycle_id: UUID,
-                         branches: tuple[str, ...]) -> CollectionAdmission:
-        """Explicit retry only; the application also holds its shared Paper occupation gate."""
-        lifecycle_id = UUID(str(lifecycle_id))
-        branches = self._collection_branches(branches)
-        if type(expected_attempt) is not int or expected_attempt < 1:
-            raise StaleWriteError("Retry requires the captured collection attempt")
-        with self._database.transaction(write=True) as connection:
-            paper = self._require_token(connection, token, metadata_write=True)
-            if paper.collection is not None and paper.collection.attempt != expected_attempt:
-                raise StaleWriteError("Captured collection attempt changed")
-            if paper.collection is None or paper.collection.status not in {"failed", "cancelled"}:
-                raise InvalidPaperState("Retry requires a settled failed or cancelled collection")
-            if not {branch.name for branch in paper.collection.branches} <= set(branches):
-                raise InvalidPaperState("Retry cannot discard captured collection branches")
-            return self._queue_collection(connection, paper, lifecycle_id, branches)
+    @staticmethod
+    def _require_completion_task(paper, task_id):
+        if paper.completion is None or paper.completion.task_id != task_id:
+            raise StaleWriteError("Completion task changed")
+        return paper.completion
 
-    def _require_collection(self, connection, token: CollectionToken, *, settlement=False) -> PaperRecord:
-        if not isinstance(token, CollectionToken) or token.repository_id != self.repository_id:
-            raise StaleWriteError("Different Repository or missing captured collection authority")
-        paper = self._read(connection, token.paper_id)
-        collection = paper.collection
-        if (collection is None or collection.attempt != token.attempt or collection.lifecycle_id != token.lifecycle_id
-                or collection.write != token.write):
-            raise StaleWriteError("Collection attempt or lifecycle changed")
-        if not settlement:
-            self._require_token(connection, token.write, metadata_write=True)
-            if collection.cancel_requested or not collection.active:
-                raise StaleWriteError("Collection execution authority has ended")
+    def require_completion(self, token, task_id):
+        with self._database.transaction() as connection:
+            return self._completion_write(connection, token, task_id)
+
+    def _completion_write(self, connection, token, task_id):
+        paper = self._require_token(connection, token, metadata_write=True)
+        task = self._require_completion_task(paper, task_id)
+        if not task.active or task.cancel_requested:
+            raise StaleWriteError("Completion no longer owns this Paper")
         return paper
 
-    def require_collection(self, token: CollectionToken) -> PaperRecord:
-        """Recheck captured execution authority without renewing an old result's token."""
-        with self._database.transaction() as connection:
-            return self._require_collection(connection, token)
-
-    def mark_collection_running(self, token: CollectionToken) -> PaperRecord:
+    def commit_completion(self, token, task_id, metadata, *, identities=(), guard=None):
+        """Use the same evidence merge as Search under the exact unfrozen write authority."""
         with self._database.transaction(write=True) as connection:
-            paper = self._require_collection(connection, token)
-            if paper.collection.status == "queued":
-                connection.execute("UPDATE paper_collection SET status = 'running' WHERE paper_id = ?", (str(paper.id),))
+            if guard is not None:
+                guard()
+            paper = self._completion_write(connection, token, task_id)
+            identities = _extra_identities(identities)
+            if self._different_publication_families(paper.metadata.publication_type, metadata.publication_type):
+                raise IdentityConflict("Completion evidence describes a different publication family")
+            known = set(paper.identities)
+            if self._conflicting_claims(known, identities, known,
+                    preprint_versions=paper.metadata.publication_type == "preprint"):
+                raise IdentityConflict("Completion returned conflicting direct identities")
+            known.update(identities)
+            self._require_discovery_targets(metadata.discovery_facts, known)
+            merged = _merge_search_metadata(paper.metadata, metadata,
+                allow_abstract=paper.abstract_generation == token.abstract_generation
+                    and (not paper.completion.automatic or paper.abstract_generation == 1))
+            added = known.difference(paper.identities)
+            if added:
+                self._add_identities(connection, paper.id, added)
+            if merged != paper.metadata:
+                connection.execute("UPDATE paper_metadata SET payload = ? WHERE paper_id = ?",
+                                   (merged.model_dump_json(), str(paper.id)))
+            if added or merged != paper.metadata:
                 self._changed(connection, paper.id)
-            return self._read(connection, paper.id)
+                return self._read(connection, paper.id)
+            return paper
 
-    @staticmethod
-    def _collection_reason(reason):
-        if reason is not None and (not isinstance(reason, str) or len(reason) > 240):
-            raise ValueError("Collection reason must be at most 240 characters")
-        return reason
-
-    def commit_collection_branch(self, token: CollectionToken, branch: str, *, sequence: int,
-                                 delta: MetadataDelta | None = None, outcome: str = "running",
-                                 reason: str | None = None, direct_ids: ExternalIds | None = None) -> PaperRecord:
-        """Commit a captured branch increment/result once; sequence is local to this attempt."""
-        if type(sequence) is not int or sequence <= 0:
-            raise ValueError("Branch sequence must be a positive integer")
-        if outcome not in {"running", "completed", "skipped", "failed", "cancelled"}:
-            raise ValueError("Invalid branch outcome")
-        reason = self._collection_reason(reason)
-        if outcome == "skipped" and not reason:
-            raise ValueError("A skipped branch requires an applicability reason")
-        delta = MetadataDelta.model_validate(delta) if delta is not None else None
-        identities = _match_identities(direct_ids, ()) if direct_ids is not None else ()
-        settlement = outcome in {"failed", "cancelled"} and delta is None and not identities
+    def advance_completion_to_web(self, token, task_id):
         with self._database.transaction(write=True) as connection:
-            paper = self._require_collection(connection, token, settlement=True)
-            saved = next((item for item in paper.collection.branches if item.name == branch), None)
-            if saved is None:
-                raise StaleWriteError("Branch was not captured at admission")
-            if sequence <= saved.last_sequence:
-                if not settlement:
-                    self._require_token(connection, token.write, metadata_write=True)
-                    if paper.collection.cancel_requested or paper.collection.status in {"failed", "cancelled"}:
-                        raise StaleWriteError("Collection execution authority has ended")
-                return paper
-            if not settlement:
-                self._require_collection(connection, token)
-            if not paper.collection.active or saved.state in {"completed", "skipped", "failed", "cancelled"}:
-                raise StaleWriteError("Collection branch already settled")
-            if delta is not None or identities:
-                self._merge_metadata(connection, paper, token.write, delta or MetadataDelta(), identities)
-            connection.execute("""UPDATE paper_collection_branch SET state = ?, last_sequence = ?, reason = ?
-                WHERE paper_id = ? AND name = ?""", (outcome, sequence, reason, str(paper.id), branch))
+            paper = self._completion_write(connection, token, task_id)
+            if not paper.completion.automatic or paper.completion.operation != "api":
+                raise InvalidPaperState("Completion has no automatic Web continuation")
+            if paper.metadata.abstract or not paper.abstract_generation == token.abstract_generation == 1:
+                return None
+            connection.execute("UPDATE paper_completion SET operation = 'web' WHERE paper_id = ?", (str(paper.id),))
             self._changed(connection, paper.id)
             return self._read(connection, paper.id)
 
-    def request_collection_cancel(self, token: CollectionToken, *, reason: str | None = None) -> PaperRecord:
-        """Invalidate execution now; queued/running continues to occupy the Paper through cleanup."""
-        reason = self._collection_reason(reason)
+    def resolve_completion_first_public(self, token, task_id, *, guard=None):
+        """Derive the first public date from all currently saved qualified proof."""
         with self._database.transaction(write=True) as connection:
-            paper = self._require_collection(connection, token, settlement=True)
-            if paper.collection.active and not paper.collection.cancel_requested:
-                connection.execute("UPDATE paper_collection SET cancel_requested = 1, reason = ? WHERE paper_id = ?",
-                                   (reason, str(paper.id)))
+            if guard is not None:
+                guard()
+            paper = self._completion_write(connection, token, task_id)
+            saved = paper.metadata
+            if saved.first_public_at or not saved.preprint_evidence:
+                return
+            proof = (ProviderWorkEvidence(provenance=MetadataSource(provider="repository", record_id=str(paper.id),
+                retrieved_at=datetime.now(timezone.utc)), publication_type=saved.publication_type,
+                external_ids=ExternalIds(**{item.namespace: item.value for item in paper.identities}),
+                dates=saved.preprint_evidence, related_ids=saved.preprint_relations),)
+            if first := first_public_date(collect_dates(proof), records=proof):
+                merged = saved.model_copy(update={"first_public_at": first})
+                connection.execute("UPDATE paper_metadata SET payload = ? WHERE paper_id = ?",
+                                   (merged.model_dump_json(), str(paper.id)))
                 self._changed(connection, paper.id)
-            return self._read(connection, paper.id)
 
-    def finish_collection(self, token: CollectionToken, *, reason: str | None = None,
-                          failed: bool = False) -> PaperRecord:
-        """Aggregate only after the owner has joined all branch writes and real resource cleanup."""
-        reason = self._collection_reason(reason)
+    def request_completion_cancel(self, paper_id, task_id, *, reason="cancelled"):
         with self._database.transaction(write=True) as connection:
-            paper = self._require_collection(connection, token, settlement=True)
-            collection = paper.collection
-            if not collection.active:
-                return paper
-            states = {branch.state for branch in collection.branches}
-            if states & {"queued", "running"}:
-                raise InvalidPaperState("Collection branches have not all settled")
-            revoked = (collection.cancel_requested
-                       or paper.operation_generation != token.write.operation_generation)
-            status = ("cancelled" if revoked else "failed" if failed or "failed" in states else
-                      "cancelled" if "cancelled" in states else "completed")
-            failure_reason = next((branch.reason for branch in collection.branches
-                                   if branch.state in {"failed", "cancelled"} and branch.reason), None)
-            connection.execute("UPDATE paper_collection SET status = ?, reason = ? WHERE paper_id = ?",
-                               (status, reason or collection.reason or failure_reason, str(paper.id)))
-            self._changed(connection, paper.id)
-            return self._read(connection, paper.id)
-
-    def interrupt_collections(self, lifecycle_id: UUID) -> tuple[UUID, ...]:
-        """Explicit lifecycle initialization only: mark stale work failed, never replay it."""
-        lifecycle_id = UUID(str(lifecycle_id))
-        with self._database.transaction(write=True) as connection:
-            ids = tuple(UUID(row[0]) for row in connection.execute(
-                "SELECT paper_id FROM paper_collection WHERE lifecycle_id != ? AND status IN ('queued', 'running') ORDER BY paper_id",
-                (str(lifecycle_id),)))
-            for paper_id in ids:
-                self._read(connection, paper_id)
-                connection.execute("UPDATE paper_collection SET status = 'failed', reason = 'interrupted' WHERE paper_id = ?",
-                                   (str(paper_id),))
-                connection.execute("""UPDATE paper_collection_branch SET state = 'failed', reason = 'interrupted'
-                    WHERE paper_id = ? AND state IN ('queued', 'running')""", (str(paper_id),))
+            task = self._require_completion_task(self._read(connection, paper_id), task_id)
+            if task.active and not task.cancel_requested:
+                connection.execute("UPDATE paper_completion SET cancel_requested = 1, reason = ? WHERE paper_id = ?",
+                                   (reason, str(paper_id)))
                 self._changed(connection, paper_id)
-            return ids
+                return self._completion(connection.execute(_COMPLETION + " WHERE paper_id = ?", (str(paper_id),)).fetchone())
+            return task
+
+    def finish_completion(self, paper_id, task_id, *, status, reason=None):
+        with self._database.transaction(write=True) as connection:
+            paper = self._read(connection, paper_id)
+            task = self._require_completion_task(paper, task_id)
+            if not task.active:
+                return task
+            if task.cancel_requested or paper.body_acquired:
+                status, reason = "cancelled", task.reason or "body_acquired"
+            connection.execute("UPDATE paper_completion SET status = ?, reason = ? WHERE paper_id = ?",
+                               (status, reason, str(paper_id)))
+            self._changed(connection, paper_id)
+            return self._completion(connection.execute(_COMPLETION + " WHERE paper_id = ?", (str(paper_id),)).fetchone())
+
+    def interrupt_completions(self):
+        with self._database.transaction(write=True) as connection:
+            papers = connection.execute("""UPDATE paper_completion SET status = 'interrupted', reason = 'application_restart'
+                WHERE status = 'running' RETURNING paper_id""").fetchall()
+            for row in papers:
+                self._changed(connection, UUID(row["paper_id"]))
+
+    def save_search_lookups(self, workspace_id, search_id, lookups):
+        """Save exact capability results with this Search's qualified target."""
+        with self._database.transaction(write=True) as connection:
+            history = self._read_search(connection, workspace_id, search_id)
+            if history["started_at"] is None or history["ended_at"] is not None:
+                raise StaleWriteError("This Search no longer has authority to save lookup results")
+            self._read_workspace(connection, workspace_id, require_active=True)
+            connection.executemany("INSERT OR IGNORE INTO provider_empty_lookup VALUES (?, ?, ?, ?)",
+                                   (item.target for item in lookups if item.status == "empty"))
+            connection.executemany("""DELETE FROM provider_empty_lookup
+                WHERE provider = ? AND namespace = ? AND identifier = ? AND capability = ?""",
+                (item.target for item in lookups if item.status == "matched"))
+            for item in lookups:
+                if item.status == "empty":
+                    continue
+                result = connection.execute("""SELECT result.paper_id, result.staging_id
+                    FROM search_history_result_identity AS identity
+                    JOIN search_history_result AS result USING (search_id, position)
+                    WHERE identity.search_id = ? AND identity.namespace = ? AND identity.normalized_value = ?
+                        AND result.identified = 1 AND result.exclusion_id IS NULL""",
+                    (str(search_id), item.namespace, item.identifier)).fetchone()
+                if result is None:
+                    continue
+                if result["paper_id"] is not None:
+                    paper = self._read(connection, UUID(result["paper_id"]))
+                    if not paper.body_acquired:
+                        metadata = paper.metadata.model_copy(update={"lookups": (item,)})
+                        self._update_search_paper(connection, paper.id, paper.identities, paper.identities, metadata)
+                if result["staging_id"] is not None:
+                    stage = connection.execute("""SELECT metadata FROM workspace_staging
+                        WHERE workspace_id = ? AND staging_id = ? AND quarantined = 0""",
+                        (str(workspace_id), result["staging_id"])).fetchone()
+                    if stage is not None:
+                        metadata = self._literature_metadata(stage["metadata"])
+                        merged = merge_metadata_lookups(metadata.lookups, (item,))
+                        if merged != metadata.lookups:
+                            connection.execute("UPDATE workspace_staging SET metadata = ? WHERE staging_id = ?",
+                                (metadata.model_copy(update={"lookups": merged}).model_dump_json(), result["staging_id"]))
+
+    def empty_lookups(self, requests):
+        with self._database.transaction() as connection:
+            return {request for request in requests if connection.execute(
+                "SELECT 1 FROM provider_empty_lookup WHERE provider = ? AND namespace = ? AND identifier = ? AND capability = ?",
+                request).fetchone() is not None}
 
     @staticmethod
-    def _require_collection_idle(paper):
-        if paper.download is not None and paper.download.active:
-            raise InvalidPaperState("Download owns this Paper until real cleanup settles")
-        if paper.collection is not None and paper.collection.active:
-            raise InvalidPaperState("Collection owns this Paper until real cleanup settles")
+    def _require_unfrozen(paper):
+        if paper.body_acquired:
+            raise StaleWriteError("Paper metadata is frozen after body acquisition")
 
-    def _require_token(self, connection, token: WriteToken | RetryToken, *, metadata_write=False) -> PaperRecord:
+    def _require_token(self, connection, token: WriteToken, *, metadata_write=False) -> PaperRecord:
         if token.repository_id != self.repository_id:
             raise StaleWriteError("Different Repository identity")
         paper = self._read(connection, token.paper_id)
         if (paper.metadata_generation != token.metadata_generation
                 or paper.operation_generation != token.operation_generation):
             raise StaleWriteError("Paper metadata or operation generation changed")
-        if metadata_write and paper.body_acquired:
-            raise StaleWriteError("Paper metadata is frozen after body acquisition")
+        if metadata_write:
+            self._require_unfrozen(paper)
         return paper
-
-    def _merge_metadata(self, connection, paper, token, delta, identities):
-        self._require_discovery_targets(delta.discovery_facts, (*paper.identities, *identities))
-        if identities:
-            self._add_identities(connection, paper.id, identities)
-        changes = {
-                "ordinary_dates": paper.metadata.ordinary_dates + delta.ordinary_dates,
-                "preprints": paper.metadata.preprints + delta.preprints,
-                "sources": tuple(dict.fromkeys(paper.metadata.sources + delta.sources)),
-                "discovery_facts": merge_discovery_facts(paper.metadata.discovery_facts, delta.discovery_facts),
-                "date_evidence": merge_dates(paper.metadata.date_evidence, delta.date_evidence),
-                "preprint_evidence": tuple(dict.fromkeys(paper.metadata.preprint_evidence + delta.preprint_evidence)),
-                "preprint_relations": tuple(dict.fromkeys(paper.metadata.preprint_relations + delta.preprint_relations)),
-                "first_public_at": paper.metadata.first_public_at or delta.first_public_at,
-        }
-        if (delta.abstract and not paper.metadata.abstract
-                and paper.abstract_generation == token.abstract_generation):
-            changes["abstract"] = normalize_abstract_text(delta.abstract)
-        metadata = PaperMetadata.model_validate(paper.metadata.model_dump() | changes)
-        connection.execute("UPDATE paper_metadata SET payload = ? WHERE paper_id = ?",
-                           (metadata.model_dump_json(), str(paper.id)))
 
     @staticmethod
     def _require_discovery_targets(facts, identities):
@@ -1724,6 +1715,30 @@ class PaperRepository:
             self._changed(connection, paper.id)
             return self._read(connection, paper.id)
 
+    def materials(self, paper_id, *, offset, limit):
+        """Read a bounded catalogue and its latest task records in one snapshot."""
+        paper_id = UUID(str(paper_id))
+        with self._database.transaction() as connection:
+            self._read(connection, paper_id)
+            material_rows = connection.execute("""SELECT * FROM paper_material WHERE paper_id = ?
+                ORDER BY kind, acquired_at, material_id LIMIT ? OFFSET ?""", (str(paper_id), limit, offset))
+            task_rows = connection.execute("""SELECT * FROM paper_download WHERE paper_id = ?
+                ORDER BY (status IN ('queued', 'running')) DESC, rowid DESC LIMIT ? OFFSET ?""",
+                (str(paper_id), limit, offset))
+            return (tuple(self._decode_material(row) for row in material_rows),
+                    tuple(self._decode_download(paper_id, row) for row in task_rows))
+
+    def _material(self, connection, paper_id, material_id):
+        row = connection.execute("SELECT * FROM paper_material WHERE paper_id = ? AND material_id = ?",
+                                 (str(paper_id), str(material_id))).fetchone()
+        if row is None:
+            raise StaleWriteError("Original material association changed")
+        return self._decode_material(row)
+
+    def material(self, paper_id, material_id):
+        with self._database.transaction() as connection:
+            return self._material(connection, paper_id, material_id)
+
     def mark_body_missing(self, token: WriteToken, body: BodyReference) -> PaperRecord:
         """Record confirmed absence for the captured original and retain its acquisition."""
         with self._database.transaction(write=True) as connection:
@@ -1732,70 +1747,125 @@ class PaperRepository:
             paper = self._read(connection, token.paper_id)
             if paper.body_generation != token.body_generation or paper.body != body or paper.body is None:
                 raise StaleWriteError("Original body association changed")
-            connection.execute("UPDATE paper_material SET available = 0 WHERE material_id = ?",
-                               (str(paper.material.material_id),))
-            connection.execute("UPDATE paper_core SET body_generation = body_generation + 1 WHERE paper_id = ?",
-                               (str(paper.id),))
-            self._changed(connection, paper.id)
+            self._set_material_missing(connection, paper.id, paper.material)
             return self._read(connection, paper.id)
 
-    def begin_download(self, token, *, lifecycle_id):
+    def mark_material_missing(self, paper_id, material):
         with self._database.transaction(write=True) as connection:
-            paper = self._require_token(connection, token)
-            if paper.token.body_identity != token.body_identity:
+            saved = self._material(connection, paper_id, material.material_id)
+            if saved == material and saved.available:
+                self._set_material_missing(connection, paper_id, saved)
+            elif saved.reference != material.reference:
+                raise StaleWriteError("Original material association changed")
+
+    def _set_material_missing(self, connection, paper_id, saved):
+        connection.execute("UPDATE paper_material SET available = 0 WHERE material_id = ?", (str(saved.material_id),))
+        if saved.kind == "body":
+            connection.execute("UPDATE paper_core SET body_generation = body_generation + 1 WHERE paper_id = ?",
+                               (str(paper_id),))
+        self._changed(connection, paper_id)
+
+    @staticmethod
+    def _download_params(paper_id, target_key):
+        return str(paper_id), target_key
+
+    def _download_record(self, connection, paper_id, target_key):
+        row = connection.execute("SELECT * FROM paper_download WHERE paper_id = ? AND target_key = ?",
+                                 self._download_params(paper_id, target_key)).fetchone()
+        return self._decode_download(paper_id, row)
+
+    def _require_material_target(self, connection, paper, kind, mode, expected_material_id):
+        if kind == 'body' and mode == 'initial':
+            if paper.body_acquired:
+                raise InvalidPaperState("Paper already has a body original")
+            return
+        if mode != 'initial':
+            original = self._material(connection, paper.id, expected_material_id)
+            if original.kind != kind:
+                raise StaleWriteError("Original material kind changed")
+            if mode == 'repair' and original.available:
+                raise InvalidPaperState("Repair requires a confirmed missing original")
+            if mode == 'replace' and (kind != 'body' or not original.available):
+                raise InvalidPaperState("Replacement requires a current body")
+
+    def begin_download(self, token, *, lifecycle_id, kind='body', operation='download', mode='initial',
+                       expected_material_id=None, display_name=None, require_abstract=False):
+        if (kind not in {'body', 'supplement'} or operation not in {'download', 'import'}
+                or mode not in {'initial', 'repair', 'replace'} or (expected_material_id is None) != (mode == 'initial')
+                or kind == 'supplement' and mode == 'replace'):
+            raise ValueError('Invalid material target')
+        material_id = uuid4()
+        expected_material_id = UUID(str(expected_material_id)) if expected_material_id is not None else None
+        target_key = 'body' if kind == 'body' else str(expected_material_id or material_id)
+        with self._database.transaction(write=True) as connection:
+            if token.repository_id != self.repository_id:
+                raise StaleWriteError("Different material Repository")
+            paper = self._read(connection, token.paper_id)
+            if kind == 'body' and paper.token.body_identity != token.body_identity:
                 raise StaleWriteError("Body generation changed")
-            if paper.body is not None:
-                raise InvalidPaperState("Paper already has a body")
-            self._require_collection_idle(paper)
-            attempt = paper.download.token.attempt + 1 if paper.download else 1
+            if kind == 'body' and mode == 'initial' and require_abstract and not paper.metadata.abstract:
+                raise InvalidPaperState("Initial body acquisition requires an Abstract")
+            self._require_material_target(connection, paper, kind, mode, expected_material_id)
+            saved = self._download_record(connection, paper.id, target_key)
+            if saved is not None and saved.active:
+                raise InvalidPaperState("Material target already has an acquisition")
+            attempt = saved.token.attempt + 1 if saved else 1
             primary = paper.primary_identity
-            connection.execute("""INSERT INTO paper_download VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued', NULL, NULL)
-                ON CONFLICT(paper_id) DO UPDATE SET metadata_generation=excluded.metadata_generation,
-                operation_generation=excluded.operation_generation, body_generation=excluded.body_generation,
-                attempt=excluded.attempt, lifecycle_id=excluded.lifecycle_id,
+            if primary is None:
+                raise InvalidPaperState("Material acquisition requires a primary identity")
+            connection.execute("""INSERT INTO paper_download VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                'queued', NULL, NULL) ON CONFLICT(paper_id, target_key) DO UPDATE SET
+                metadata_generation=excluded.metadata_generation, operation_generation=excluded.operation_generation,
+                body_generation=excluded.body_generation, attempt=excluded.attempt, lifecycle_id=excluded.lifecycle_id,
                 primary_namespace=excluded.primary_namespace, primary_value=excluded.primary_value,
-                status='queued', reason=NULL, output=NULL""", (str(paper.id), paper.metadata_generation,
-                paper.operation_generation, paper.body_generation, attempt, str(lifecycle_id), primary.namespace, primary.value))
+                material_id=excluded.material_id, task_id=excluded.task_id, expected_material_id=excluded.expected_material_id,
+                operation=excluded.operation, mode=excluded.mode, display_name=excluded.display_name,
+                status='queued', reason=NULL, output=NULL""", (str(paper.id), target_key, paper.metadata_generation,
+                paper.operation_generation, paper.body_generation, attempt, str(lifecycle_id), primary.namespace, primary.value,
+                str(material_id), uuid4().hex, str(expected_material_id) if expected_material_id else None,
+                operation, mode, display_name))
             self._changed(connection, paper.id)
-            return self._read(connection, paper.id).download.token
+            return self._download_record(connection, paper.id, target_key).token
 
     def _require_download(self, connection, token, *, settlement=False):
         if token.repository_id != self.repository_id:
-            raise StaleWriteError("Different download Repository")
+            raise StaleWriteError("Different material Repository")
         paper = self._read(connection, token.paper_id)
-        if paper.download is None or paper.download.token != token:
-            raise StaleWriteError("Different download attempt")
-        if not settlement and (not paper.download.active
-                or paper.token.body_identity != token.write.body_identity
-                or paper.primary_identity != token.primary or paper.body is not None
-                or paper.collection is not None and paper.collection.active):
-            raise StaleWriteError("Captured body authority changed")
-        return paper
+        saved = self._download_record(connection, paper.id, token.target_key)
+        if saved is None or saved.token != token:
+            raise StaleWriteError("Different material acquisition")
+        if not settlement:
+            if (not saved.active or paper.primary_identity != token.primary
+                    or token.kind == 'body' and paper.token.body_identity != token.write.body_identity):
+                raise StaleWriteError("Captured material authority changed")
+            self._require_material_target(connection, paper, token.kind, token.mode, token.expected_material_id)
+        return paper, saved
 
     def require_download(self, token):
         with self._database.transaction() as connection:
-            return self._require_download(connection, token)
+            return self._require_download(connection, token)[0]
 
     def mark_download_running(self, token):
         with self._database.transaction(write=True) as connection:
-            paper = self._require_download(connection, token)
-            if paper.download.status == 'queued':
-                connection.execute("UPDATE paper_download SET status='running' WHERE paper_id=?", (str(paper.id),))
+            paper, saved = self._require_download(connection, token)
+            if saved.status == 'queued':
+                connection.execute("UPDATE paper_download SET status='running' WHERE paper_id = ? AND target_key = ?",
+                                   self._download_params(paper.id, token.target_key))
                 self._changed(connection, paper.id)
             return self._read(connection, paper.id)
 
     def record_download_output(self, token, output):
         output = OutputOwnership.model_validate(output) if output is not None else None
         with self._database.transaction(write=True) as connection:
-            paper = self._require_download(connection, token, settlement=True)
-            if paper.download.status == 'completed':
-                raise InvalidPaperState("Completed body ownership cannot be changed")
+            paper, saved = self._require_download(connection, token, settlement=True)
+            if saved.status == 'completed':
+                raise InvalidPaperState("Completed material ownership cannot be changed")
             if output is not None:
                 self._require_download(connection, token)
-                if paper.download.output is not None:
-                    raise InvalidPaperState("Previous output must be settled first")
-            connection.execute("UPDATE paper_download SET output=? WHERE paper_id=?",
-                (output.model_dump_json() if output else None, str(paper.id)))
+                if saved.output is not None or output.target != token.relative_path:
+                    raise InvalidPaperState("Output does not belong to this acquisition")
+            connection.execute("UPDATE paper_download SET output = ? WHERE paper_id = ? AND target_key = ?",
+                (output.model_dump_json() if output else None, *self._download_params(paper.id, token.target_key)))
             self._changed(connection, paper.id)
 
     def adopt_native_output(self, token, expected, actual):
@@ -1805,73 +1875,77 @@ class PaperRepository:
                 or actual.model_copy(update={'file': None}) != expected):
             raise InvalidPaperState('Native output proof changed')
         with self._database.transaction(write=True) as connection:
-            paper = self._require_download(connection, token, settlement=True)
-            if paper.download.output == actual:
+            paper, saved = self._require_download(connection, token, settlement=True)
+            if saved.output == actual:
                 return
-            if paper.download.status == 'completed' or paper.download.output != expected:
-                raise InvalidPaperState('Native output no longer belongs to this attempt')
-            connection.execute("UPDATE paper_download SET output=? WHERE paper_id=?", (actual.model_dump_json(), str(paper.id)))
+            if saved.status == 'completed' or saved.output != expected:
+                raise InvalidPaperState('Native output no longer belongs to this acquisition')
+            connection.execute("UPDATE paper_download SET output = ? WHERE paper_id = ? AND target_key = ?",
+                (actual.model_dump_json(), *self._download_params(paper.id, token.target_key)))
             self._changed(connection, paper.id)
 
     def finish_download(self, token, *, status, reason=None):
         if status not in {'failed', 'cancelled'}:
             raise ValueError('Only actual failure/cancellation settlement is permitted')
-        reason = self._collection_reason(reason)
+        if reason is not None:
+            reason = str(reason)[:240]
         with self._database.transaction(write=True) as connection:
-            paper = self._require_download(connection, token, settlement=True)
-            if paper.download.status == 'completed':
+            paper, saved = self._require_download(connection, token, settlement=True)
+            if saved.status == 'completed':
                 return paper
-            if paper.download.status != status or paper.download.reason != reason:
-                connection.execute("UPDATE paper_download SET status=?, reason=? WHERE paper_id=?",
-                    (status, reason, str(paper.id)))
+            if saved.status != status or saved.reason != reason:
+                connection.execute("UPDATE paper_download SET status = ?, reason = ? WHERE paper_id = ? AND target_key = ?",
+                    (status, reason, *self._download_params(paper.id, token.target_key)))
                 self._changed(connection, paper.id)
             return self._read(connection, paper.id)
 
     def complete_download(self, token, *, size_bytes, source_url=None, pdf_source=None, fallback_used=None,
                           direct_identities=None, source_version: str | None = None):
         if source_version is not None:
-            if not isinstance(source_version, str) or not source_version.strip():
-                raise ValueError("Material source version requires explicit text")
+            if not isinstance(source_version, str) or not source_version.strip() or len(source_version) > 240:
+                raise ValueError("Material source version requires bounded explicit text")
             source_version = source_version.strip()
         with self._database.transaction(write=True) as connection:
-            paper = self._require_download(connection, token, settlement=True)
-            if paper.download.status == 'completed':
-                if paper.body is None or paper.body_generation != token.write.body_generation + 1:
-                    raise StaleWriteError("The completed download is no longer the current original")
+            paper, saved = self._require_download(connection, token, settlement=True)
+            if saved.status == 'completed':
+                if not self._material(connection, paper.id, token.material_id).available:
+                    raise StaleWriteError("The completed acquisition is no longer the available original")
                 return paper
             self._require_download(connection, token)
-            if direct_identities is not None and tuple((item.namespace, item.value) for item in paper.identities) != direct_identities:
-                raise StaleWriteError('Original Paper identity closure changed')
-            output = paper.download.output
-            if output is None:
-                raise InvalidPaperState('No proven download output')
-            body = BodyReference(relative_path=output.target, source_url=source_url, size_bytes=size_bytes,
+            if direct_identities is not None and not set(direct_identities) <= {
+                    (item.namespace, item.value) for item in paper.identities}:
+                raise StaleWriteError('Original Paper candidate identities changed')
+            if saved.output is None or saved.output.target != token.relative_path or saved.output.file is None:
+                raise InvalidPaperState('No proven material output')
+            original = BodyReference(relative_path=saved.output.target, source_url=source_url, size_bytes=size_bytes,
                 pdf_source=pdf_source, fallback_used=fallback_used)
             if (pdf_source is None) != (fallback_used is None):
                 raise ValueError('Successful provenance is either finite and complete or unknown')
+            if token.expected_material_id is not None:
+                connection.execute("DELETE FROM paper_material WHERE material_id = ?", (str(token.expected_material_id),))
             connection.execute("""INSERT INTO paper_material
                 (paper_id, material_id, kind, relative_path, source_url, source_version, size_bytes,
-                 acquired_at, available, pdf_source, fallback_used)
-                VALUES (?, ?, 'body', ?, ?, ?, ?, ?, 1, ?, ?)
-                ON CONFLICT(paper_id) WHERE kind = 'body' DO UPDATE SET material_id = excluded.material_id,
-                relative_path = excluded.relative_path, source_url = excluded.source_url,
-                source_version = excluded.source_version, size_bytes = excluded.size_bytes,
-                acquired_at = excluded.acquired_at, available = 1, pdf_source = excluded.pdf_source,
-                fallback_used = excluded.fallback_used""", (
-                    str(paper.id), str(uuid4()), body.relative_path, body.source_url, source_version,
-                    body.size_bytes, datetime.now(timezone.utc).isoformat(), body.pdf_source,
-                    None if body.fallback_used is None else int(body.fallback_used)))
-            connection.execute('UPDATE paper_core SET body_generation=body_generation+1 WHERE paper_id=?', (str(paper.id),))
-            connection.execute("UPDATE paper_download SET status='completed', reason=NULL, output=NULL WHERE paper_id=?", (str(paper.id),))
+                 acquired_at, available, pdf_source, fallback_used, display_name, acquisition, file_device, file_inode)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)""", (
+                    str(paper.id), str(token.material_id), token.kind, original.relative_path, original.source_url,
+                    source_version, original.size_bytes, datetime.now(timezone.utc).isoformat(), original.pdf_source,
+                    None if original.fallback_used is None else int(original.fallback_used),
+                    token.display_name, token.operation, *map(str, saved.output.file)))
+            if token.kind == 'body':
+                connection.execute('UPDATE paper_core SET body_generation = body_generation + 1 WHERE paper_id = ?',
+                                   (str(paper.id),))
+            connection.execute("""UPDATE paper_download SET status = 'completed', reason = NULL, output = NULL
+                WHERE paper_id = ? AND target_key = ?""", self._download_params(paper.id, token.target_key))
             self._changed(connection, paper.id)
             return self._read(connection, paper.id)
 
     def interrupt_downloads(self, lifecycle_id):
         with self._database.transaction(write=True) as connection:
-            ids = tuple(UUID(row[0]) for row in connection.execute(
-                "SELECT paper_id FROM paper_download WHERE lifecycle_id != ? AND status IN ('queued','running')", (str(lifecycle_id),)))
-            for paper_id in ids:
-                self._read(connection, paper_id)
-                connection.execute("UPDATE paper_download SET status='failed', reason='interrupted' WHERE paper_id=?", (str(paper_id),))
-                self._changed(connection, paper_id)
+            ids = tuple(UUID(row[0]) for row in connection.execute("""SELECT DISTINCT paper_id
+                FROM paper_download WHERE lifecycle_id != ? AND status IN ('queued','running')""", (str(lifecycle_id),)))
+            if ids:
+                connection.execute("""UPDATE paper_download SET status = 'failed', reason = 'interrupted'
+                    WHERE lifecycle_id != ? AND status IN ('queued','running')""", (str(lifecycle_id),))
+                for paper_id in ids:
+                    self._changed(connection, paper_id)
             return ids

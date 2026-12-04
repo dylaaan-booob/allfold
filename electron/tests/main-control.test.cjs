@@ -58,6 +58,26 @@ test('native diagnostics reset bypasses browser task and document authority and 
   assert.equal(f.messages.at(-1).data.error,'busy');
 });
 
+test('only the native chooser supplies a local import path and inode',async()=>{
+  const f=fixture(),selection=deferred();
+  const selected='/Users/fixture/paper.pdf';
+  f.context.window={};
+  f.context.browser.runTask=()=>{throw Error('Import chooser should not dispatch Browser work');};
+  f.context.dialog={showOpenDialog:()=>selection.promise};
+  f.context.fs={promises:{lstat:async filename=>{
+    assert.equal(filename,selected);
+    return {dev:7n,ino:9007199254740993n,isFile:()=>true};
+  }}};
+  const asking=f.context.execute({id:'file-chooser',action:'choose_material_file',data:{path:'/forged/path'}});
+  await f.context.execute({id:'duplicate-chooser',action:'choose_material_file',data:{}});
+  assert.equal(f.messages.at(-1).data.outcome,'busy');
+  selection.resolve({canceled:false,filePaths:[selected]});
+  await asking;
+  assert.deepEqual(f.messages.at(-1).data,{outcome:'selected',path:selected,identity:['7','9007199254740993']});
+  assert.equal(f.context.operations.size,0);
+  assert.equal(f.logs.length,0);
+});
+
 test('normal exit still settles captured resource cleanup without starting business work',{timeout:2000},async()=>{
   const f=fixture(),entered=deferred(),settled=deferred();
   f.context.exiting=true;

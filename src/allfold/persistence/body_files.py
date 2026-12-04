@@ -1,10 +1,10 @@
-"""Attempt-owned PDF files. No content inspection, replacement or orphan scan.
+"""Attempt-owned original files and no-clobber managed publication.
 
 Python pins directory descriptors for creation/publication/removal. Main may open
 only the exclusively created inode in the recorded capability; no truncation or
 write is allowed until its descriptor and directory identities match.
 """
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 import os
 import re
 import ctypes
@@ -42,10 +42,12 @@ def _move_exclusive(source, destination, source_directory, destination_directory
 
 
 class ManagedBodyFiles:
-    def __init__(self, workspace, paper_id, attempt, *, expected_workspace=None):
+    def __init__(self, workspace, paper_id, attempt, *, expected_workspace=None, material_id=None, extension='.pdf'):
         self.workspace = Path(workspace).absolute()
         self.paper_id, self.attempt = UUID(str(paper_id)), int(attempt)
-        if self.attempt < 1 or '..' in self.workspace.parts:
+        self.material_id = UUID(str(material_id)) if material_id is not None else None
+        self.extension = extension
+        if self.attempt < 1 or '..' in self.workspace.parts or not re.fullmatch(r'\.[a-z0-9]{1,12}', extension):
             raise ValueError('Canonical Workspace and positive attempt required')
         self.expected_workspace = expected_workspace
         self._stack = ExitStack()
@@ -120,7 +122,8 @@ class ManagedBodyFiles:
                 raise UnsafePaperDatabase('Managed directory changed')
 
     def _names(self):
-        return f'{self.paper_id}.{self.attempt}.part', f'{self.paper_id}.pdf'
+        target = f'{self.material_id or self.paper_id}{self.extension}'
+        return f'{self.material_id or self.paper_id}.{self.attempt}.part', target
 
     def _validate_names(self, proof):
         temporary, target = self._names()
@@ -187,6 +190,23 @@ class ManagedBodyFiles:
             return proof
         finally:
             os.close(descriptor)
+
+    @contextmanager
+    def writer(self, proof):
+        """Open only the exclusive output reserved by this exact attempt."""
+        documents, staging, disposal = self._directories(proof)
+        name, directory = self._location(staging, proof)
+        info = self._owned(name, directory, proof)
+        if info.st_nlink != 1 or info.st_size != 0:
+            raise UnsafePaperDatabase('Material output is no longer empty and exclusive')
+        with os.fdopen(os.open(name, os.O_WRONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=directory), 'wb') as stream:
+            opened = os.fstat(stream.fileno())
+            if identity(opened) != proof.file or opened.st_nlink != 1 or opened.st_size != 0:
+                raise UnsafePaperDatabase('Material writer did not open the planned inode')
+            self._live(documents, staging, disposal)
+            yield stream
+            stream.flush()
+            os.fsync(stream.fileno())
 
     def prepare_native(self):
         """Reserve a private, never-reused directory, leaving Chromium's leaf absent.
@@ -260,11 +280,18 @@ class ManagedBodyFiles:
                 self.cleanup_errors.append(error)
         return info.st_size
 
+    def verify_published(self, proof, size_bytes):
+        _, target = self._validate_names(proof)
+        documents, staging, disposal = self._directories(proof)
+        if self._owned(target, documents, proof).st_size != size_bytes:
+            raise UnsafePaperDatabase('Published original changed')
+        self._live(documents, staging, disposal)
+
     def _retire(self, name, directory, disposal, proof):
         # Move first, then verify the moved inode. A competing replacement of the
         # publicly addressed source can never be unlinked by this cleanup. Restore
         # an unexpected object without clobbering anything that appeared meanwhile.
-        slot = f'{self.paper_id}.{self.attempt}.removed'
+        slot = f'{self.material_id or self.paper_id}.{self.attempt}.removed'
         pending = self._owned(slot, disposal, proof, missing=True)
         if pending is not None:
             os.unlink(slot, dir_fd=disposal)
@@ -298,6 +325,18 @@ class ManagedBodyFiles:
                 self._retire(name, descriptor, disposal, proof)
         if proof.native_directory is not None and source is not None:
             self._remove_native(staging, disposal, proof)
+
+    def retire_replaced_body(self, proof, original):
+        if original.file_identity is None:
+            return
+        relative_path = original.reference.relative_path
+        if not re.fullmatch(r'Documents/[a-f0-9-]{36}\.pdf', relative_path) or relative_path == proof.target:
+            raise UnsafePaperDatabase('Replaced body is not an independent managed original')
+        documents, staging, disposal = self._directories(proof)
+        self._live(documents, staging, disposal)
+        self._retire(relative_path.split('/')[1], documents, disposal,
+            proof.model_copy(update={'file': original.file_identity}))
+        os.fsync(documents)
 
     def _remove_native(self, staging, disposal, proof):
         directory = self._native(staging, proof)

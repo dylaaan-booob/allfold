@@ -17,7 +17,7 @@ from allfold.models import ExternalIds
 from allfold.pdf_rules import PdfTarget, PdfCandidate
 from allfold.persistence.paper_repository import PaperRepository, PaperMetadata
 from allfold.persistence.user_state import load_user_state, compare_write_user_state
-from library_helpers import seed_body, seed_paper, seed_uncollected_paper
+from library_helpers import begin_test_completion, merge_test_completion, seed_body, seed_paper
 from safety_config_helpers import A, current_library
 
 
@@ -59,14 +59,12 @@ async def main():
     host = application.state.workspace_tasks
     client = httpx.AsyncClient(transport=httpx.ASGITransport(app=application), base_url='http://localhost')
     try:
-        # Admit the shared Paper explicitly, then exercise its retained collection
-        # and body transports with real SQLite and the authenticated Main Session.
+        # Run the shared body workflow through the authenticated Main Session
+        # while an original metadata writer still holds its captured task.
         from datetime import datetime, timezone
         from allfold.pdf_facts import PdfDiscoveryFacts, PdfCandidateFact
-        from allfold.application.collection_runtime import BranchSpec
-        from allfold.persistence.paper_repository import MetadataDelta, PaperRecord, StaleWriteError
+        from allfold.persistence.paper_repository import StaleWriteError
 
-        collected, release_collection = threading.Event(), threading.Event()
         facts=PdfDiscoveryFacts(source='document',capability='document-pdf',status='complete',
             observed_at=datetime.now(timezone.utc),target_openalex='W777',landing_url=origin+'/article',
             candidates=(PdfCandidateFact(stage='P3',rule_id='GENERIC',url=origin.replace('pdf.','other.')+'/challenge',
@@ -77,33 +75,13 @@ async def main():
             a = repo.create_workspace('First topic')
             b = repo.create_workspace('Second topic')
             public = repo.admit_paper(a.id, direct_ids=public_ids,
-                                    metadata=PaperMetadata(title='Public PDF', journal='Biometrics')).paper
-
-        def collect(context):
-            collected.set()
-            assert release_collection.wait(5)
-            context.emit(MetadataDelta(abstract='Collected abstract.', ordinary_dates=('2026-01-02',),
-                        discovery_facts=(facts,)), sequence=1)
-
-        current = host.current()
-        collection_task = await asyncio.to_thread(current.submit, token=public.token,
-            branches=(BranchSpec('document', collect, service_id=None),))
-        try:
-            assert await asyncio.to_thread(collected.wait, 3)
-            with PaperRepository.open(workspace) as repo:
-                public = repo.get(public.id)
-                assert public.collection.active and public.metadata.abstract is None and public.body is None
-                assert repo.admit_paper(b.id, direct_ids=public_ids, metadata=public.metadata).paper.id == public.id
-                repo.exclude(a.id, direct_ids=public_ids)
-                assert repo.workspace_snapshot(a.id)[2] == ()
-                assert repo.workspace_snapshot(b.id)[2] == (public.id,)
-        finally:
-            release_collection.set()
-        await asyncio.to_thread(collection_task.future.result,5)
-        with PaperRepository.open(workspace) as repo:
-            public = repo.get(public.id)
-            assert public.collection_status == 'completed' and public.metadata.abstract == 'Collected abstract.'
-            assert public.metadata.ordinary_dates == ('2026-01-02',) and public.metadata.discovery_facts == (facts,)
+                metadata=PaperMetadata(title='Public PDF', journal='Biometrics', abstract='Fixture abstract',
+                    ordinary_dates=('2026-01-02',), discovery_facts=(facts,))).paper
+            captured = begin_test_completion(repo, public, 'web')
+            assert repo.admit_paper(b.id, direct_ids=public_ids, metadata=public.metadata).paper.id == public.id
+            repo.exclude(a.id, direct_ids=public_ids)
+            assert repo.workspace_snapshot(a.id)[2] == ()
+            assert repo.workspace_snapshot(b.id)[2] == (public.id,)
         state = (await client.get('/api/ui/workspace')).json()
         public_projection = next(paper for paper in state['papers'] if paper['id'] == str(public.id))
         public_request = dict(csrf_token=state['csrf_token'], repository_id=str(public.repository_id),
@@ -124,20 +102,23 @@ async def main():
         print(json.dumps({'type':'fixture_public','status':'completed','paper':str(public.id)}), flush=True)
         local_request = dict(csrf_token=state['csrf_token'], repository_id=str(public.repository_id),
             body_generation=projected['download']['qualification']['body_generation'])
-        # Existing-body Download uses local authority before discovery or Prepare.
-        opened = await client.post(f'/api/papers/{public.id}/body/download', json=dict(csrf_token=state['csrf_token'], repository_id=str(public.repository_id),
-            qualification=download_qualification(projected['download'])))
+        existing = await client.post(f'/api/papers/{public.id}/body/download', json=dict(csrf_token=state['csrf_token'],
+            repository_id=str(public.repository_id), qualification=download_qualification(projected['download'])))
+        assert existing.status_code == 200 and existing.json()['outcome'] == 'existing', existing.text
+        opened = await client.post(f'/api/papers/{public.id}/body/open', json=local_request)
         assert opened.status_code == 200 and opened.json()['outcome'] == 'opened', opened.text
         located = await client.post(f'/api/papers/{public.id}/body/locate', json=local_request)
         assert located.status_code == 200 and located.json()['outcome'] == 'locate_requested', located.text
         shell_failed = await client.post(f'/api/papers/{public.id}/body/open', json=local_request)
         assert shell_failed.status_code == 409 and shell_failed.json()['paper']['body_present'], shell_failed.text
-        # Shared completion survives Workspace deletion and rejects recollection.
-        settled = await asyncio.to_thread(current.submit, token=public.token,
-            branches=(BranchSpec('document', lambda _: (_ for _ in ()).throw(
-                AssertionError('Completed Paper recollected')), service_id=None),))
-        assert isinstance(settled, PaperRecord) and settled.collection_status == 'completed'
         with PaperRepository.open(workspace) as repo:
+            try:
+                merge_test_completion(repo, captured, ordinary_dates=('2026-02-01',))
+            except StaleWriteError:
+                pass
+            else:
+                raise AssertionError('Body association did not freeze late Completion facts')
+            repo.finish_completion(public.id, captured.completion.task_id, status='cancelled')
             repo.delete_workspace(b.id)
         reading = await client.post(f'/api/papers/{public.id}/body/open', json=local_request)
         assert reading.status_code == 200 and reading.json()['outcome'] == 'opened', reading.text
@@ -160,16 +141,18 @@ async def main():
             else:
                 raise AssertionError('Missing body allowed a frozen metadata write')
 
-        retried = await client.post(f'/api/papers/{public.id}/body/download', json=dict(
-            csrf_token=state['csrf_token'], repository_id=str(public.repository_id),
-            qualification=download_qualification(missing_paper['download'])))
-        assert retried.status_code == 200, retried.text
+        retried = await client.post(f'/api/papers/{public.id}/materials/acquire', json=dict(
+            csrf_token=state['csrf_token'], repository_id=str(public.repository_id), material=dict(
+                kind='body', operation='download', mode='repair', expected_material_id=previous_material)))
+        assert retried.status_code == 202, retried.text
         with current.paper_gate():
             retry_task = current._reservations[public.id]
         assert (await asyncio.to_thread(retry_task.future.result, 8)).status == 'completed'
         assert retry_task.download_token.attempt == public_task.download_token.attempt + 1
         with PaperRepository.open(workspace) as repo:
-            assert str(repo.get(public.id).material.material_id) != previous_material
+            repaired = repo.get(public.id)
+            assert str(repaired.material.material_id) != previous_material
+            assert repaired.body.relative_path != f'Documents/{public.id}.pdf'
             repo.restore_workspace(b.id)
         # A nested material is a legal local body and needs no network/Prepare.
         retained = workspace/'Documents'/'retained'/'nested.pdf'
@@ -187,7 +170,8 @@ async def main():
         missing = await client.post(f'/api/papers/{local_paper.id}/body/locate', json=local_nested)
         assert missing.status_code == 200 and missing.json()['outcome'] == 'missing', missing.text
         assert not missing.json()['paper']['body_present'] and missing.json()['paper']['body_acquired']
-        print(json.dumps({'type':'fixture_local','status':'settled','retry_attempt':retry_task.download_token.attempt}), flush=True)
+        print(json.dumps({'type':'fixture_local','status':'settled','retry_attempt':retry_task.download_token.attempt,
+                          'repaired_path':repaired.body.relative_path}), flush=True)
         cases=[(path,origin+'/'+path,None) for path in ['redirect?Signature=A%2FB', 'range-part', 'range-full', 'encoded', 'chunked', 'html.pdf', 'unknown', 'truncated', 'cancel', 'expiry', 'cross', 'cross-private', 'cross-unsafe', 'bad-encoding', 'close-delimited', 'challenge', 'disk-write', 'disk-flush', 'slow-writer', 'cross-referer', 'completed-late-signals', 'octet', 'missing-mime', 'wrong-mime', 'split-prefix', 'fake-pdf', 'cookie-progress']]
         cases.extend([
             ('protected-cdn',secure_origin+'/protected.pdf?Signature=fixture',None),
@@ -207,8 +191,8 @@ async def main():
             if path == 'cookie-progress':
                 url += f'?doi=10.5555/body{index}'
             with PaperRepository.open(workspace) as repo:
-                paper = seed_uncollected_paper(repo, workspace, direct_ids=ExternalIds(doi=f'10.5555/body{index}'),
-                    metadata=PaperMetadata(title='Same title'))
+                paper = seed_paper(repo, direct_ids=ExternalIds(doi=f'10.5555/body{index}'),
+                    metadata=PaperMetadata(title='Same title', abstract='Fixture abstract'))
             target = PdfTarget(str(paper.id), doi=f'10.5555/body{index}', article_url=article, direct_identities=tuple((i.namespace,i.value) for i in paper.identities))
             referer = secure_origin+'/article' if path.startswith('protected-cdn') else origin+'/article'
             if path=='cross-referer':
@@ -238,10 +222,12 @@ async def main():
                 if path=='redirect?Signature=A%2FB':
                     with PaperRepository.open(workspace) as repo:
                         repo.edit_metadata(paper.token, {'abstract':'Manual abstract'})
-                    admitted = host.current().admit(token=paper.token, branches=(), no_applicable=True)
-                    assert admitted.id == paper.id and admitted.collection is None
+                        captured = begin_test_completion(repo, paper)
+                        merged = merge_test_completion(repo, captured, ordinary_dates=('2026-05-01',))
+                        assert merged.metadata.abstract == 'Manual abstract' and merged.metadata.ordinary_dates == ('2026-05-01',)
+                        repo.finish_completion(paper.id, captured.completion.task_id, status='completed')
                 if path=='cancel':
-                    host.current().cancel_paper(paper.id, paper.repository_id)
+                    task.registry._cancel_target(task)
             if path=='slow-writer':
                 assert await asyncio.to_thread(closing.wait,3)
                 assert not task.future.done() and host.active
@@ -250,7 +236,7 @@ async def main():
             if path=='pending-challenge':
                 assert await asyncio.to_thread(waiting.wait,3)
                 assert not task.future.done()
-                host.current().cancel_paper(paper.id,paper.repository_id)
+                task.registry._cancel_target(task)
             result = await asyncio.to_thread(task.future.result, 10)
             with PaperRepository.open(workspace) as repo:
                 saved = repo.get(paper.id)
@@ -285,7 +271,7 @@ async def main():
         pair=[]
         for index in range(2):
             with PaperRepository.open(workspace) as repo:
-                paper=seed_paper(repo,direct_ids=ExternalIds(doi=f'10.5555/same{index}'),metadata=PaperMetadata(title='Same'))
+                paper=seed_paper(repo,direct_ids=ExternalIds(doi=f'10.5555/same{index}'),metadata=PaperMetadata(title='Same', abstract='Fixture abstract'))
             target=PdfTarget(str(paper.id),doi=f'10.5555/same{index}',direct_identities=tuple((i.namespace,i.value) for i in paper.identities))
             candidate=PdfCandidate(target,'P1','GENERIC','generic',origin+'/same',referer=origin+'/article')
             received=threading.Event()
@@ -293,7 +279,7 @@ async def main():
                 progress=lambda value,event=received:event.set() if value.get('received_bytes',0)>0 else None)
             pair.append((paper,task,received))
         assert all([await asyncio.to_thread(event.wait,3) for _,_,event in pair])
-        host.current().cancel_paper(pair[0][0].id)
+        pair[0][1].registry._cancel_target(pair[0][1])
         values=await asyncio.gather(*(asyncio.to_thread(task.future.result,5) for _,task,_ in pair))
         assert [value.status for value in values]==['cancelled','completed']
         assert not host.active
@@ -321,7 +307,7 @@ async def main():
         )
         with PaperRepository.open(workspace) as repo:
             licensed = seed_paper(repo, direct_ids=ExternalIds(doi=doi),
-                metadata=PaperMetadata(title='Licensed fixture', journal='Biometrics', publication_type='journal',
+                metadata=PaperMetadata(title='Licensed fixture', abstract='Fixture abstract', journal='Biometrics', publication_type='journal',
                     journal_issns=(A,), discovery_facts=ebsco_facts))
         state = (await client.get('/api/ui/workspace')).json()
         licensed_projection = next(paper for paper in state['papers'] if paper['id'] == str(licensed.id))
@@ -340,7 +326,7 @@ async def main():
         print(json.dumps({'type':'fixture_ebsco','status':'completed','paper':str(licensed.id)}),flush=True)
 
         with PaperRepository.open(workspace) as repo:
-            paper=seed_paper(repo,direct_ids=ExternalIds(doi='10.5555/shutdown'),metadata=PaperMetadata(title='Shutdown'))
+            paper=seed_paper(repo,direct_ids=ExternalIds(doi='10.5555/shutdown'),metadata=PaperMetadata(title='Shutdown', abstract='Fixture abstract'))
         target=PdfTarget(str(paper.id),doi='10.5555/shutdown',direct_identities=tuple((i.namespace,i.value) for i in paper.identities))
         candidate=PdfCandidate(target,'P1','GENERIC','generic',origin+'/shutdown',referer=origin+'/article')
         received=threading.Event()

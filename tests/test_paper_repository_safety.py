@@ -12,9 +12,8 @@ from allfold.persistence.paper_database import (
     DATABASE_NAME, SCHEMA_VERSION, PaperDatabaseBusy, PaperDatabaseCorrupt, PaperStorageError,
     PaperDatabaseExists, PaperDatabaseMissing, UnsafePaperDatabase, UnsupportedPaperSchema,
 )
-from allfold.persistence.paper_repository import MetadataDelta, PaperMetadata, PaperRepository
-from library_helpers import research_fixture, seed_paper
-from library_helpers import queue_test_collection
+from allfold.persistence.paper_repository import DirectIdentity, PaperMetadata, PaperRepository
+from library_helpers import begin_test_completion, merge_test_completion, research_fixture, seed_paper
 
 
 def test_missing_and_explicit_creation_never_touch_other_state(tmp_path):
@@ -49,7 +48,7 @@ def test_corrupt_or_uninitialized_library_is_never_replaced(tmp_path, contents):
     assert path.read_bytes() == contents
 
 
-@pytest.mark.parametrize("version", [1, 2, 3, 4, 5, SCHEMA_VERSION + 1])
+@pytest.mark.parametrize("version", [1, 2, 3, 4, 5, 6, 7, 8, SCHEMA_VERSION + 1])
 def test_unknown_schema_is_refused_without_modification(tmp_path, version):
     with PaperRepository.create(tmp_path):
         pass
@@ -59,6 +58,8 @@ def test_unknown_schema_is_refused_without_modification(tmp_path, version):
     before = path.read_bytes()
     with pytest.raises(UnsupportedPaperSchema):
         PaperRepository.open(tmp_path)
+    with pytest.raises(UnsupportedPaperSchema):
+        PaperRepository.open(tmp_path, read_only=True, verify_schema=True)
     assert path.read_bytes() == before
 
 
@@ -152,20 +153,18 @@ def test_sql_failure_rolls_back_new_core_identities_and_field_changes(tmp_path):
     path = tmp_path / DATABASE_NAME
     commits = []
     with PaperRepository.create(tmp_path, on_paper_commit=commits.append) as library:
-        admission = queue_test_collection(library, lifecycle_id=uuid4(), branches=("api",),
-            direct_ids=ExternalIds(pmid="123"), metadata=PaperMetadata(title="Article"))
-        paper, token = admission.paper, admission.token
+        paper = begin_test_completion(library, seed_paper(library, direct_ids=ExternalIds(pmid="123"),
+            metadata=PaperMetadata(title="Article")))
         with sqlite3.connect(path) as injector:
             injector.execute("""CREATE TRIGGER fail_new_metadata BEFORE INSERT ON paper_metadata
                 BEGIN SELECT RAISE(ABORT, 'injected insert failure'); END""")
             injector.execute("""CREATE TRIGGER fail_changed_metadata BEFORE UPDATE ON paper_metadata
                 BEGIN SELECT RAISE(ABORT, 'injected update failure'); END""")
         with pytest.raises(PaperStorageError, match="injected insert failure"):
-            queue_test_collection(library, lifecycle_id=uuid4(), branches=(),
+            seed_paper(library,
                 direct_ids=ExternalIds(wos="WOS:456"), metadata=PaperMetadata(title="Must roll back"))
         with pytest.raises(PaperStorageError, match="injected update failure"):
-            library.commit_collection_branch(token, "api", sequence=1,
-                delta=MetadataDelta(abstract="Must roll back"), direct_ids=ExternalIds(pmcid="PMC789"))
+            merge_test_completion(library, paper, abstract="Must roll back", identities=(DirectIdentity("pmcid", "PMC789"),))
         assert [event.paper_ids for event in commits if event.paper_ids] == [{paper.id}, {paper.id}]
         assert library.list_papers() == (paper,)
         assert library.match(ExternalIds(wos="WOS:456")) is None
@@ -175,10 +174,10 @@ def test_sql_failure_rolls_back_new_core_identities_and_field_changes(tmp_path):
             injector.execute("DROP TRIGGER fail_changed_metadata")
     with PaperRepository.open(tmp_path) as reopened:
         assert reopened.get(paper.id) == paper
-        saved = reopened.commit_collection_branch(token, "api", sequence=1,
-            delta=MetadataDelta(abstract="After rollback"), outcome="completed")
+        saved = merge_test_completion(reopened, paper, abstract="After rollback")
         assert saved.metadata.abstract == "After rollback"
-        assert reopened.finish_collection(token).collection_status == "completed"
+        reopened.finish_completion(paper.id, paper.completion.task_id, status="completed")
+        assert reopened.get(paper.id).completion.status == "completed"
 
 
 def test_commit_failure_does_not_publish_and_next_commit_remains_usable(tmp_path):
@@ -304,18 +303,16 @@ def test_full_snapshot_scans_each_relation_once_and_matches_point_reads(tmp_path
     path = tmp_path / DATABASE_NAME
     with PaperRepository.create(tmp_path) as repository:
         assert repository.snapshot() == (0, ())
-        first = queue_test_collection(repository, lifecycle_id=uuid4(),
-            branches=('document', 'api'), direct_ids=ExternalIds(pmid='111', doi='10.5555/z'),
-            metadata=PaperMetadata(title='保留', journal_issns=('0006-341X',), ordinary_dates=('2026-05',)))
-        for name in ('document', 'api'):
-            repository.commit_collection_branch(first.token, name, sequence=1, outcome='completed')
-        repository.finish_collection(first.token)
-        body = seed_body(repository, first.paper.token, 'Documents/copy.pdf', size_bytes=23)
+        first = begin_test_completion(repository, seed_paper(repository,
+            direct_ids=ExternalIds(pmid='111', doi='10.5555/z'),
+            metadata=PaperMetadata(title='保留', journal_issns=('0006-341X',), ordinary_dates=('2026-05',))))
+        repository.finish_completion(first.id, first.completion.task_id, status='completed')
+        body = seed_body(repository, first.token, 'Documents/copy.pdf', size_bytes=23)
         second = seed_paper(repository, direct_ids=ExternalIds(pmid='222'), metadata=PaperMetadata(title='Clear'))
         repository.exclude(research_fixture(repository).id, direct_ids=ExternalIds(pmid='222'))
         pending = seed_paper(repository, direct_ids=ExternalIds(doi='10.5555/pending'), metadata=PaperMetadata(title='Pending'))
         attempt = repository.begin_download(pending.token, lifecycle_id=uuid4())
-        ownership = OutputOwnership(temporary='Documents/.pending.pdf', target='Documents/pending.pdf',
+        ownership = OutputOwnership(temporary='Documents/.pending.pdf', target=attempt.relative_path,
             workspace=(1, 2), documents=(1, 3), staging=(1, 4), disposal=(1, 5), file=(1, 6))
         repository.record_download_output(attempt, ownership)
         revision = repository.revision
@@ -328,7 +325,7 @@ def test_full_snapshot_scans_each_relation_once_and_matches_point_reads(tmp_path
         assert rich.body.pdf_source is None and rich.body.fallback_used is None
         assert rich.download is not None
         assert [identity.namespace for identity in rich.identities] == ['doi', 'pmid']
-        assert [branch.name for branch in rich.collection.branches] == ['api', 'document']
+        assert rich.completion.status == 'completed' and rich.completion.operation == 'api'
         assert excluded.metadata.title == "Clear"
         assert reader.snapshot_many((rich.id, uuid4(), excluded.id)) == (revision, (rich, excluded))
         statements = []
@@ -336,7 +333,7 @@ def test_full_snapshot_scans_each_relation_once_and_matches_point_reads(tmp_path
         assert reader.snapshot() == (revision, (excluded, active, rich))
         selects = [sql.lower().split(' from ')[1].split()[0] for sql in statements if sql.startswith('SELECT')]
         tables = {'repository_state', 'paper_core', 'paper_metadata', 'paper_material', 'paper_projection',
-                  'paper_identities', 'paper_collection', 'paper_collection_branch'}
+                  'paper_identities', 'paper_completion'}
         tables.add('paper_download')
         assert set(selects) == tables and len(selects) == len(tables)
     assert path.read_bytes() == before
@@ -359,7 +356,7 @@ def test_malformed_current_metadata_columns_fail_at_the_storage_boundary(tmp_pat
 
 @pytest.mark.parametrize('damage, message', [
     ('DELETE FROM paper_projection', 'Paper projection or metadata is missing'),
-    ('UPDATE paper_collection SET metadata_generation = 12', 'Invalid saved Paper'),
+    ("UPDATE paper_completion SET task_id = 'invalid'", 'Invalid saved Paper'),
     ("UPDATE paper_metadata SET payload = '{}'", 'Invalid saved Paper'),
     ("UPDATE paper_download SET lifecycle_id = 'invalid'", 'Invalid saved Paper'),
     ("UPDATE paper_download SET output = '{}'", 'Invalid saved Paper'),
@@ -369,6 +366,7 @@ def test_malformed_records_fail_identically_in_full_point_and_bounded_reads(tmp_
     from library_helpers import seed_body
     with PaperRepository.create(tmp_path) as repository:
         paper = seed_paper(repository, direct_ids=ExternalIds(doi='10.5555/fixture'), metadata=PaperMetadata(title='Saved'))
+        begin_test_completion(repository, paper)
         seed_body(repository, paper.token, 'Documents/body.pdf')
     path = tmp_path / DATABASE_NAME
     with sqlite3.connect(path) as connection:

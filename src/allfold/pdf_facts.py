@@ -303,16 +303,36 @@ def discovery_facts_from_records(records, root_ids, *, preprint_root=False):
 
 
 def hosted_preprint_url(*values):
-    hosts = {'arxiv.org', 'www.arxiv.org', 'export.arxiv.org',
-             'biorxiv.org', 'www.biorxiv.org', 'medrxiv.org', 'www.medrxiv.org'}
     for value in values:
         if isinstance(value, str):
             try:
-                if (urlsplit(value).hostname or '').casefold().rstrip('.') in hosts:
+                url = urlsplit(value)
+                host = (url.hostname or '').casefold().rstrip('.')
+                if any(host == server or host.endswith('.' + server)
+                       for server in ('arxiv.org', 'biorxiv.org', 'medrxiv.org')):
+                    return True
+                if (host in {'europepmc.org', 'www.europepmc.org'}
+                        and re.match(r'/articles?/PPR(?:/|[0-9])', url.path, re.I)):
+                    return True
+                if host in {'doi.org', 'dx.doi.org'} and url.path.casefold().startswith('/10.48550/arxiv.'):
                     return True
             except ValueError:
                 continue
     return False
+
+
+def openalex_location_matches(location, doi, *, preprint):
+    """Ignore a location with explicit evidence that it describes another Work."""
+    declared = normalize_external_id('doi', location.get('doi'))
+    return (not (declared and doi and declared != doi)
+        and (preprint or not hosted_preprint_url(location.get('landing_page_url'), location.get('pdf_url'))))
+
+
+def openalex_preprint_links(fact):
+    if fact.source != 'openalex' or fact.content_type != 'preprint':
+        return ()
+    return tuple(item.url for item in fact.candidates if item.url) + tuple(
+        item.url for item in fact.links if item.kind == 'landing')
 
 
 def openalex_discovery_facts(raw, observed_at):
@@ -320,6 +340,7 @@ def openalex_discovery_facts(raw, observed_at):
     candidates, links, diagnostics = [], [], []
     locations = raw.get('locations')
     best = raw.get('best_oa_location')
+    doi = normalize_external_id('doi', raw.get('doi'))
     preprint = raw.get('type') in {'preprint', 'posted-content'}
     complete = ('best_oa_location' in raw and (best is None or isinstance(best, dict))
         and isinstance(locations, list) and isinstance(raw.get('locations_count', len(locations)), int)
@@ -334,7 +355,7 @@ def openalex_discovery_facts(raw, observed_at):
             complete = False
             continue
         landing = stable_discovery_url(location.get('landing_page_url'))
-        if not preprint and hosted_preprint_url(location.get('landing_page_url'), location.get('pdf_url')):
+        if not openalex_location_matches(location, doi, preprint=preprint):
             continue
         if landing:
             link = PdfLinkFact(kind='landing', url=landing, field=field + '.landing_page_url')
@@ -364,7 +385,7 @@ def openalex_discovery_facts(raw, observed_at):
         diagnostics.append('incomplete-response')
     return bounded_discovery_facts(source='openalex', capability='openalex-locations',
         status='complete' if complete else 'partial', observed_at=observed_at,
-        target_doi=normalize_external_id('doi', raw.get('doi')),
+        target_doi=doi,
         target_openalex=normalize_external_id('openalex', raw.get('id')),
         content_type='preprint' if preprint else 'journal-article',
         candidates=tuple(candidates), links=tuple(links), diagnostics=_ordered(diagnostics))

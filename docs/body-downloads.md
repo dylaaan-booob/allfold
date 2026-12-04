@@ -1,10 +1,11 @@
-# Paper body downloads and local files
+# Material Acquisition and local files
 
-`BodyDownloadService` owns the public single-Paper Download/Cancel path. One
-Repository host reservation owns lazy P1–P5 discovery, the selected Session stream
-or qualified original form DownloadItem response,
-file publication, the SQLite completion transaction and actual cleanup. There is
-one current body per Paper and no separate save, receive or commit task.
+A shared Paper can own one current body and multiple independent Supplements.
+Material Acquisition covers Download and Import, safe file publication, the
+SQLite association and actual resource settlement. Formal bodies use lazy P1–P5
+discovery. Native preprints use applicable official or qualified saved PDF entries.
+Body transfers share the existing Session stream and original form DownloadItem
+paths.
 
 A fixed current-form action retains its original method/body and Session, including
 GET form submissions. It does not emulate POST or one-time responses with a GET.
@@ -16,25 +17,40 @@ Original form output retains the measured
 
 ## Public input and admission
 
-The authenticated local HTTP request contains Repository/Paper identity and finite
-current qualification. New downloads carry the observed metadata, operation and
-body generations plus the observed download attempt; abstract generation is
-deliberately absent. Cancel also carries the actual task ID and attempt. Renderer
-input cannot supply candidates, paths, headers, cookies, scripts or credentials.
-CSRF, trusted-origin checks and maintenance admission remain in force.
+HTTP and MCP target the captured Repository and Paper IDs. First body acquisition
+requires a formal Paper with a reliable direct identity and Abstract. Metadata
+Completion may still be running. Repair and replacement carry the current material
+ID. Cancel carries the exact task ID and attempt. Supplement Download accepts one
+selected URL. Local Import uses a private handoff or the trusted native chooser.
 
 Admission uses the current Repository host, Paper gate and scheduler:
 
 | Current facts | Result |
 | --- | --- |
-| A current body exists | Recheck the original body qualification and open the managed file locally. |
-| A matching body owner is active or still cleaning up | Reuse the exact original task and attempt. |
-| Body missing and no conflicting work | Recheck generations and the observed attempt before new admission. |
-| Conflicting or unsettled work | Wait for actual resource settlement. A known ended attempt with a failed terminal write can settle on the next explicit operation. |
-| Failed/cancelled/interrupted download explicitly retried | Clean only its known temporary output. A real existing permanent target still causes a no-clobber conflict. |
+| Current body is available | Ordinary acquisition returns the existing material. Open and Locate are separate actions. |
+| Captured body is missing | Explicit repair can Download or Import a new original. |
+| Current body is available and replacement is authorized | Replace using its exact material ID. The existing association survives until the new original commits. |
+| A write already owns the material target | The owner remains through actual settlement. Independent Supplements and Metadata Completion keep their own owners. |
+| Failed, cancelled or interrupted attempt | The next explicit operation can settle its original output. A pre-existing permanent target causes a no-clobber conflict. |
 
-One shared Paper reservation owns discovery, transfer and cleanup. Membership,
-exclusion and current Workspace selection do not revoke its authority.
+Each reservation owns the applicable discovery, transfer and cleanup. Membership,
+exclusion and Workspace selection leave shared task authority intact. The first
+successful body association freezes bibliography, Abstract, dates, terms and own
+relationships. Availability and the historical freeze remain independent.
+
+## Supplement and Import
+
+Supplement Download fetches one selected public URL through the guarded public
+transport. Target and redirect checks requalify each destination. Temporary signed
+URLs and credentials stay out of material facts. The saved source uses a public
+origin. Supplements can be PDF or other files.
+
+The file chooser identifies the user-selected source. A local MCP client can
+request a private handoff slot, copy a file there with its own permissions and
+submit the slot ID. Allfold copies the selected original into its own staging
+output and uses the shared publication and association path. The external
+original stays in place. Managed locations separate distinct material IDs even
+when display names match. Pass a version only when known for that original.
 
 Download admission does not require a mapped or prepared Service. Ordinary URLs,
 stable cached candidates and public Reader/native entries use the normal shared
@@ -59,8 +75,10 @@ Paper/attempt loss, user cancellation and parent expiry still end the Download.
 Completed transfers go directly to the existing publication/association path,
 without a Service post-check. Other Paper tasks retain their own admission rules.
 
-The captured Repository root, UUID, lifecycle, direct identities and
-metadata/operation/body generations stay authoritative through completion.
+The captured Repository root, UUID, task, stable Primary Identity and current
+original stay authoritative through completion. Later aliases leave that
+authority intact. A candidate remains subject to the identity evidence captured
+for its transfer.
 Optional OpenAlex credentials and authorization are captured at task
 initialization. The query registers its dependency when reached. Revoked access
 fails that source and leaves independent candidates available in the original
@@ -496,7 +514,7 @@ Discovery tracks compact request and response fingerprints, including access
 context. HTTPX keeps its own redirect limit and checks each actual destination.
 Download and its recovery share the effective deadline fixed at worker claim.
 The optional caller deadline also covers queueing. See
-[queueing and execution deadlines](collection-runtime.md#queueing-and-execution-deadlines).
+[queueing and execution deadlines](paper-tasks.md#queueing-and-execution-deadlines).
 
 Reader/HTTP continuations use actual operation results, response observations and
 Cookie progress to stop unchanged loops. This does not authorize a form/POST replay
@@ -531,7 +549,7 @@ That historical access result does not establish the current site's behavior.
 ## Scoped manual acceptance
 
 Use a disposable configuration and Workspace containing only test Papers. Start
-from the reviewed PR version and a settled collection; reuse an available access
+from the reviewed PR version and an identified Paper with an Abstract; reuse an available access
 session where needed rather than retesting institution Login or Prepare itself.
 Choose from these effects when a change needs evidence beyond isolated fixtures:
 

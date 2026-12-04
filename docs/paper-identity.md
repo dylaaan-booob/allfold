@@ -16,9 +16,11 @@ also confer no identity authority.
 
 The persisted primary identity controls display and direct PDF query targets.
 Reliable aliases can be matched without redefining the primary or tying it to
-a Workspace. An exact OpenAlex Work's locations may include repository or
-preprint PDFs. Direct Work identity and target-bound PDF facts qualify that
-evidence. See [PDF discovery](pdf-source-discovery.md).
+a Workspace. Direct Work identity and target-bound PDF facts qualify repository
+copies of a formal Paper. A standalone preprint can use official body links
+for its own captured native identity. A hosted preprint related to a formal
+publication belongs to the corresponding preprint Paper.
+See [PDF discovery](pdf-source-discovery.md).
 
 `PaperMetadata` records source bibliography and actual Source Identity, which
 supports journal ISSNs, OpenAlex Source IDs and fixed native preprint platforms.

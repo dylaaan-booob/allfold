@@ -57,6 +57,14 @@
 #paper-date-evidence li+li{margin-top:10px}
 #paper-date-evidence :is(span,a){display:block}
 #paper-info section:has(#paper-date-evidence:empty){display:none}
+#paper-completion-status,#paper-material-status{margin:8px 0 0;color:var(--text-muted);font-size:var(--text-small)}
+#paper-material-status:empty{display:none}
+#paper-materials summary{cursor:pointer;font:600 1rem/1.35 var(--font-reading)}
+#paper-materials[open] summary{margin-bottom:10px}
+#paper-supplement-download{margin-block:8px}
+#paper-supplement-url{flex:1;min-width:0}
+#paper-material-list,#paper-material-tasks{list-style:none;margin:0;padding:0}
+#paper-material-list li,#paper-material-tasks li{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px;padding-block:4px;font-size:var(--text-small)}
 
 #paper-action-bar{
   flex:0 0 auto;display:grid;gap:9px;padding:10px 16px 14px;border-top:var(--rule-heavy) solid var(--fg);

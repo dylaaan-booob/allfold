@@ -24,7 +24,7 @@ without recovery or initialization.
 
 Async writes keep the original Repository, Paper or material, attempt and
 relevant generation. A late result cannot obtain fresh authority by rereading
-tokens. A durable successful body acquisition freezes metadata, including
+tokens. A durable successful body acquisition freezes metadata inside each ordinary write transaction, including
 when the original is later missing. Manual abstract edits before acquisition
 protect that field against stale results. Repository context, Paper revision and
 live observation order the renderer's saved and task projections. Workspace
@@ -35,16 +35,17 @@ A Search uses the originally captured Repository and Workspace for every
 batch. Reset Staging and Workspace Delete end old Search History in the same
 transaction as the corresponding workspace mutation. Repository switch and
 shutdown revoke batch authority through the task host. Terminal settlement
-can finish the original, physically qualified History row. The writable
-activation of a qualified AI01 or AI02 Repository migrates it transactionally while
-retaining its UUID, memberships and materials.
+can finish the original, physically qualified History row. Normal activation and reads refuse an older schema. Select an empty dedicated
+Repository directory in Settings to start with the current schema.
 
 Research MCP accepts Streamable HTTP on the existing loopback listener.
 Host, optional Origin and the actual peer are checked. Each request needs a
 separate process-local bearer token, enabled through the trusted renderer.
 The research tool surface uses Repository and Workspace identities and
-qualified Paper records. It exposes material facts through a bounded local
-read. See [Research MCP](research.md).
+qualified Paper records. It exposes material facts through bounded local reads
+and locates an exact current original after checking its association and path.
+MCP imports require a private same-user handoff. The renderer uses the native
+file chooser. The selected source is copied through the managed publication boundary. See [Research MCP](research.md).
 
 The configuration-scoped Library stores followed journals, Groups, Labels and
 Access Services. Compare-and-write protects newer edits and surfaces corruption.
@@ -56,7 +57,7 @@ explicit user operations.
 ## Managed files and storage path changes
 
 [Body downloads](body-downloads.md) owns managed path/object checks, no-clobber
-publication and local open/locate. Relative body paths reject traversal and
+publication and local open/locate. Relative material paths reject traversal and
 absolute paths. Confirmed absence marks only the captured material's current
 availability and advances its generation. Permission, shell and unsafe-path
 errors preserve the association. Filesystem and SQLite commits have independent

@@ -254,7 +254,7 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
     from allfold.application.body_downloads import BodyDownloadService
     from allfold.application.local_body import LocalBodyService
     app.state.local_body = LocalBodyService(app.state.workspace_tasks)
-    app.state.body_downloads = BodyDownloadService(app.state.workspace_tasks, local_body=app.state.local_body)
+    app.state.body_downloads = BodyDownloadService(app.state.workspace_tasks)
     def workspace_context_changed():
         app.state.workspace_tasks.publish_workspace_context(changes.advance_context)
         return changes.context_stamp
@@ -764,9 +764,14 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
     def valid_csrf(submitted):
         return _csrf_valid(submitted, csrf_token)
 
+    from allfold.application.metadata_completion import MetadataCompletionService
+    completion = MetadataCompletionService(app.state.workspace_tasks, login=app.state.login, bridge=electron_bridge,
+                                           browser_lock=app.state.browser_task_lock)
+    app.state.body_downloads.on_body_acquired = completion.cancel_for_body
     app.state.research = ResearchService(app.state.workspace_tasks, login=app.state.login, bridge=electron_bridge,
-                                         browser_lock=app.state.browser_task_lock, publish=changes.publish)
-    install_research_api(app, app.state.research, valid_csrf)
+        browser_lock=app.state.browser_task_lock, publish=changes.publish, completion=completion,
+        materials=app.state.body_downloads)
+    install_research_api(app, app.state.research, valid_csrf, authority=ui_authority)
     install_ui(app, csrf_token)
     mcp_manager = install_research_mcp(app, app.state.research,
         authority=ui_authority, valid_csrf=valid_csrf, publish=changes.publish)

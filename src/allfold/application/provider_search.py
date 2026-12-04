@@ -10,7 +10,7 @@ import unicodedata
 from urllib.parse import quote, urlencode
 
 from allfold.identifiers import normalize_external_id, normalize_journal_issn
-from allfold.models import ProviderWorkEvidence
+from allfold.models import MetadataLookup, ProviderWorkEvidence, with_metadata_lookup
 from allfold.providers.discovery_evidence import normalize_openalex
 from allfold.providers.integrated import DiscoveryClient, ResultCountMismatch, request_groups, request_groups_by_unit
 from allfold.providers.provider_http import (
@@ -61,6 +61,7 @@ class _Acquisition:
     problem: str | None = None
     relations: Callable | None = None
     relation_count: int = 0
+    save_lookups: Callable | None = None
 
     @property
     def remaining(self):
@@ -84,6 +85,13 @@ class _Acquisition:
         self.relation_count += count
         if self.relations is not None:
             self.relations(count, tuple(islice(unresolved, 101)), truncated)
+
+    def exact_lookups(self, namespace, capability, group, matches, *, complete):
+        if self.save_lookups is not None:
+            self.client.check_deadline()
+            self.save_lookups(tuple(MetadataLookup(provider=self.client.provider, namespace=namespace,
+                identifier=value, capability=capability, status=(
+                    ('matched' if value in matches else 'empty') if complete else 'partial')) for value in group))
 
     def outcome(self, acquire):
         try:
@@ -277,19 +285,23 @@ def _pubmed_articles(run, params, expected, requested, *, journals=None, ordered
     if len(items) > requested:
         raise _InvalidResponse("PubMed: EFetch returned more records than requested")
     bound, observed = {}, set()
+    complete = len(items) == requested
     for element in items:
         try:
             record = fetch_record(element)
         except (ValueError, TypeError, AttributeError):
             run.problem = "PubMed: invalid article in EFetch batch"
+            complete = False
             continue
         pmid = record.external_ids.pmid
         if pmid not in expected:
             run.problem = "PubMed: EFetch returned an unexpected PMID"
+            complete = False
             continue
         if pmid in observed:
             bound.pop(pmid, None)
             run.problem = "PubMed: EFetch returned a duplicate PMID"
+            complete = False
             continue
         observed.add(pmid)
         if journals is not None and (record.publication_type != "journal" or not journals.intersection(record.journal_issns)):
@@ -297,7 +309,9 @@ def _pubmed_articles(run, params, expected, requested, *, journals=None, ordered
             continue
         bound[pmid] = record
     # The same PMID can carry additional evidence in another History set.
-    records = tuple(bound[key] for key in expected if key in bound) if ordered else tuple(bound.values())
+    values = (bound[key] for key in expected if key in bound) if ordered else bound.values()
+    records = tuple(with_metadata_lookup(record, 'pmid', record.external_ids.pmid, 'fetch', complete=complete)
+                    for record in values)
     run.emit(records, len(items))
     if len(items) != requested:
         if not allow_incomplete:
@@ -544,7 +558,8 @@ def _openalex_evidence(raw, journals):
                 or location.get("version") == "submittedVersion"):
             return None
     authors = raw.get("authorships") or ()
-    if raw.get("is_authors_truncated") is True or (raw.get("authors_count") or 0) > len(authors):
+    shortened_authors = raw.get("is_authors_truncated") is True or (raw.get("authors_count") or 0) > len(authors)
+    if shortened_authors:
         # A partial list must not replace a previously verified byline.
         raw = dict(raw, authorships=[])
     work = normalize_openalex(raw, None)
@@ -552,6 +567,10 @@ def _openalex_evidence(raw, journals):
         source = work.source_identity
         if not isinstance(source, SerialSource) or not journals.intersection(source.identifiers):
             return None
+    if work is not None:
+        complete = not shortened_authors and (raw.get('locations_count') or 0) <= len(raw.get('locations') or ())
+        work = with_metadata_lookup(work, 'openalex', normalize_external_id('openalex', work.external_ids.openalex),
+                                    'work', complete=complete)
     return work
 
 
@@ -681,12 +700,13 @@ def validate_exact_identifier(provider: str, namespace: str, identifier: str) ->
     return value
 
 
-def exact_lookup(client: DiscoveryClient, *, namespace: str, identifiers: tuple[str, ...], batch: Batch) -> SearchOutcome:
+def exact_lookup(client: DiscoveryClient, *, namespace: str, identifiers: tuple[str, ...], batch: Batch,
+                 save_lookups=None) -> SearchOutcome:
     """Stream only direct matches to the supplied identities, without journal/date/keyword limits."""
     values = tuple(dict.fromkeys(validate_exact_identifier(client.provider, namespace, item)
                                 for item in identifiers))
     client.check_deadline()
-    run = _Acquisition(client, batch)
+    run = _Acquisition(client, batch, save_lookups=save_lookups)
     return run.outcome(lambda: _exact(run, namespace, values))
 
 
@@ -712,8 +732,23 @@ def _exact_openalex(run, namespace, values):
 
     groups = tuple(request_groups(values, params))
     for group in groups:
-        _openalex_walk(run, params(group), report_total=len(groups) == 1, namespace=namespace,
-                       identifiers=set(group))
+        matched, partial = set(), set()
+        def observe(_raw, bound):
+            for item in bound.values():
+                target = normalize_external_id(namespace, getattr(item.external_ids, namespace))
+                matched.add(target)
+                if not all(lookup.complete for lookup in item.lookups):
+                    partial.add(target)
+
+        previous_problem, run.problem = run.problem, None
+        try:
+            _openalex_walk(run, params(group), report_total=len(groups) == 1, namespace=namespace,
+                           identifiers=set(group), after_page=observe)
+            if run.problem is None:
+                run.exact_lookups(namespace, 'work', tuple(value for value in group if value not in partial), matched,
+                                  complete=True)
+        finally:
+            run.problem = run.problem or previous_problem
 
 
 def _exact_pubmed(run, namespace, values):
@@ -729,6 +764,9 @@ def _exact_pubmed(run, namespace, values):
                     records.extend(value)
             if count:
                 run.emit(records, count)
+            complete = tuple(key for key, rows in matches.items() if not isinstance(rows, Exception))
+            run.exact_lookups('doi', 'doi-confirmation', complete, {key for key in complete if matches[key]},
+                              complete=True)
         matches = run.client.resolve_pubmed_dois(values, batch_callback=on_batch)
         if any(isinstance(value, Exception) for value in matches.values()):
             run.problem = "PubMed: incomplete or ambiguous DOI confirmation"
@@ -750,15 +788,22 @@ def _exact_supplemental(run, values):
         groups = tuple(client.doi_groups(values, "doi"))
         for group in groups:
             allowed = set(group)
-            seen = set()
-            for page, total in client.crossref_pages(",".join("doi:" + value for value in group)):
-                if len(groups) == 1:
-                    run.matched_total = total
-                def records(raw):
-                    if normalize_external_id("doi", raw.get("DOI")) not in allowed:
-                        return ()
-                    return client.crossref_record(raw)
-                _emit_exact_page(run, page, records, seen=seen)
+            seen, matched = set(), set()
+            previous_problem, run.problem = run.problem, None
+            try:
+                for page, total in client.crossref_pages(",".join("doi:" + value for value in group)):
+                    if len(groups) == 1:
+                        run.matched_total = total
+                    def records(raw):
+                        doi = normalize_external_id("doi", raw.get("DOI"))
+                        if doi not in allowed:
+                            return ()
+                        matched.add(doi)
+                        return client.crossref_record(raw)
+                    _emit_exact_page(run, page, records, seen=seen)
+                run.exact_lookups('doi', 'exact', group, matched, complete=run.problem is None)
+            finally:
+                run.problem = run.problem or previous_problem
     elif client.provider == "arxiv":
         for offset in range(0, len(values), 200):
             group = values[offset:offset + 200]
@@ -773,6 +818,9 @@ def _exact_supplemental(run, values):
                 run.problem = "arXiv: invalid or unrequested identity in exact result feed"
             if count:
                 run.emit((record for value in results.values() if not isinstance(value, Exception) for record in value), count)
+            completed = tuple(key for key, rows in results.items() if not isinstance(rows, Exception))
+            run.exact_lookups('arxiv', 'native', completed, {key for key in completed if results[key]},
+                              complete=not unexpected)
     else:
         for doi in values:
             try:
@@ -782,7 +830,10 @@ def _exact_supplemental(run, values):
             except DiscoveryError:
                 run.problem = f"{client.provider}: exact DOI response could not be retrieved"
                 continue
+            previous_problem, run.problem = run.problem, None
             _emit_exact_page(run, page, lambda raw: (client.preprint_record(raw, doi),), seen=set())
+            run.exact_lookups('doi', 'native', (doi,), {doi} if page else set(), complete=run.problem is None)
+            run.problem = run.problem or previous_problem
 
 
 def _emit_exact_page(run, page, normalize, *, seen):

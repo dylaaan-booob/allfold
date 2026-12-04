@@ -21,11 +21,6 @@ from allfold.source_identity import OpenAlexSource, PreprintPlatform
 from allfold.url_safety import normalize_public_http_url
 
 
-_COLLECTION_WARNINGS = {
-    'client-cleanup': '采集已结束，但客户端关闭时发生错误。',
-    'native-cleanup': '采集已结束，但辅助页面清理失败。',
-    'owner-cleanup': '采集已结束，但浏览器占用释放通知失败。',
-}
 _DOWNLOAD_WARNINGS = {
     'body-file-cleanup': '下载已结束，但临时文件清理失败。',
     'body-native-cleanup': '下载已结束，但辅助页面清理失败。',
@@ -52,17 +47,10 @@ def _metadata_source_payload(source):
     return payload
 
 
-def collection_payload(paper, tasks):
-    saved = paper.collection
-    ended = tasks.ended == 'collection'
-    return dict(status='failed' if ended else paper.collection_status,
-        attempt=saved.attempt if saved else 0,
-        reason='storage-error' if ended else saved.reason if saved else None,
-        warning=_COLLECTION_WARNINGS.get(tasks.collection_warning),
-        active=tasks.collection_active,
-        cleaning_up=tasks.collection_cleaning_up,
-        branches=[dict(name=branch.name, status='failed' if ended and branch.state in {'queued', 'running'} else branch.state)
-                  for branch in saved.branches] if saved else [])
+def completion_payload(completion):
+    if completion is None:
+        return None
+    return dict(asdict(completion), task_id=str(completion.task_id), active=completion.active)
 
 
 def _paper_source(paper):
@@ -87,7 +75,8 @@ def _material_payload(material):
     return dict(id=str(material.material_id), source_version=material.source_version,
                 acquired_at=material.acquired_at.isoformat(), available=material.available,
                 size_bytes=reference.size_bytes, pdf_source=reference.pdf_source,
-                fallback_used=reference.fallback_used)
+                fallback_used=reference.fallback_used, source_url=reference.source_url,
+                display_name=material.display_name, acquisition=material.acquisition)
 
 
 def download_payload(paper, tasks, *, available, connected):
@@ -100,6 +89,7 @@ def download_payload(paper, tasks, *, available, connected):
         item['subsequent_attempted'] = any(later['pdf_attempt'] > item['pdf_attempt'] for later in records[index+1:])
     return dict(status='failed' if ended else saved.status if saved else 'not_started',
         attempt=saved.token.attempt if saved else 0, reason='storage-error' if ended else saved.reason if saved else None,
+        operation=saved.token.operation if saved else None,
         warning=_DOWNLOAD_WARNINGS.get(tasks.download_warning), source_observations=records,
         active=current is not None, cleaning_up=bool(current and current.cleaning_up),
         available=permitted, unavailable_reason=reason,
@@ -136,7 +126,7 @@ def paper_payload(paper: RepositoryPaper, tasks: PaperTaskState, *, repository_o
         journal_issns=list(paper.actual_journal_issns),
         source_identity=paper.source_identity.model_dump(mode="json") if paper.source_identity else None,
         discovered_at=paper.discovered_at.isoformat() if paper.discovered_at else None,
-        collection=collection_payload(paper.record, tasks),
+        completion=completion_payload(paper.record.completion),
         body_present=paper.record.body is not None, body_acquired=paper.record.body_acquired,
         material=_material_payload(paper.record.material),
         download=download_payload(paper.record, tasks, available=download_open, connected=connected),

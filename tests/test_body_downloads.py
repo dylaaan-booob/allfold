@@ -2,7 +2,7 @@
 from uuid import uuid4
 from dataclasses import replace
 import pytest
-from library_helpers import admit_test_paper, seed_body, seed_paper, seed_uncollected_paper, submit_test_collection
+from library_helpers import admit_test_paper, seed_body, seed_paper
 from allfold.models import ExternalIds
 from allfold.persistence.paper_repository import InvalidPaperState, PaperRepository, PaperMetadata, StaleWriteError
 from allfold.persistence.body_files import ManagedBodyFiles
@@ -156,9 +156,11 @@ def application_host(tmp_path, *, metadata=None, publish_paper_changes=None, add
     config,*_=current_library(tmp_path)
     workspace = tmp_path / 'workspace'
     workspace.mkdir()
+    if metadata is None:
+        metadata = PaperMetadata(title='Same title', abstract='Saved Abstract')
     with PaperRepository.create(workspace) as repo:
-        paper=seed_uncollected_paper(repo, workspace, direct_ids=ExternalIds(doi='10.5555/body'),
-            metadata=metadata or PaperMetadata(title='Same title'), additional_identities=additional_identities)
+        paper=seed_paper(repo, direct_ids=ExternalIds(doi='10.5555/body'),
+            metadata=metadata, additional_identities=additional_identities)
     bridge=ControlledNative();host=WorkspaceTaskHost(config,bridge=bridge,publish_paper_changes=publish_paper_changes)
     target=PdfTarget(str(paper.id),doi='10.5555/body',direct_identities=tuple((i.namespace,i.value) for i in paper.identities))
     candidate=PdfCandidate(target,'P1','GENERIC','generic','https://publisher.example.org/body')
@@ -263,7 +265,7 @@ def test_public_download_tries_prepared_ebsco_before_other_sources(
             candidates=(PdfCandidateFact(stage='P5', rule_id='OPENALEX', url=preprint),)),
     )
     has_licensed_body = ebsco in {'body', 'unknown-type'}
-    metadata = PaperMetadata(title='Same title', publication_type=None if ebsco == 'unknown-type' else 'journal',
+    metadata = PaperMetadata(title='Same title', abstract='Saved Abstract', publication_type=None if ebsco == 'unknown-type' else 'journal',
         journal_issns=(A,), discovery_facts=facts)
     host, workspace, paper, bridge, bound = prepared_application_host(tmp_path, metadata=metadata,
         service_updates={'name': 'Licensed Library', 'access_url': 'https://proxy.example.org/library'}, pdf_source='ebsco')
@@ -478,7 +480,6 @@ def test_current_ieee_reader_response_finishes_the_same_body_attempt(tmp_path):
         result=task.future.result(2)
         assert result.status=='completed'
         assert (workspace/result.paper.body.relative_path).read_bytes()==b'body'
-        assert result.paper.collection_status=='not_started'
         from allfold.application.body_downloads import BodyDownloadService
         from allfold.application.paper_projection import PaperProjection
         observations=PaperProjection(host).single(result.paper.id, result.paper.repository_id)['paper']['download']['source_observations']
@@ -806,7 +807,7 @@ def test_known_reader_cancellation_retains_its_terminal_after_native_cleanup(tmp
         until=time.monotonic()+.3
         while len(bridge.calls)<2 and not task.future.done() and time.monotonic()<until:time.sleep(.005)
         assert len(bridge.calls)==2 and bridge.calls[-1][0]=='extract_paper_pdf_clues'
-        if reason=='cancelled':task.registry.cancel_paper(paper.id)
+        if reason=='cancelled':task.registry._cancel_target(task)
         else:assert task.cancel_event.wait(1)
         assert host.active and not task.future.done() and not task.future.cancel()
         bridge.result.set_result(dict(diagnostic=dict(code='canceled' if reason=='cancelled' else 'timeout',stage='navigation')))
@@ -899,7 +900,7 @@ def test_download_reader_retains_original_identity_and_waits_for_native_settleme
         assert [action for action, _ in bridge.calls] == ['stream_paper_body', 'extract_paper_pdf_clues']
         with PaperRepository.open(workspace) as repository:
             saved = repository.get(paper.id)
-            assert saved.metadata == paper.metadata and saved.collection == paper.collection and saved.body is None
+            assert saved.metadata == paper.metadata and saved.body is None
         if change is not None:
             text = host.config_path.read_text()
             host.config_path.write_text(text.replace('output_dir: workspace', 'output_dir: other-repository'))
@@ -1062,7 +1063,7 @@ def test_parent_cancellation_before_body_association_settles_original_output(tmp
         assert bridge.started.wait(2)
         bridge.finish()
         assert publishing.wait(2)
-        assert host.current().cancel_paper(paper.id, paper.repository_id)
+        assert task.registry._cancel_target(task)
         finish.set()
         assert task.future.result(3).status == 'cancelled'
         with PaperRepository.open(workspace) as repository:
@@ -1165,17 +1166,11 @@ def test_final_database_failure_cleans_output_without_fallback_or_success(tmp_pa
     finally:host.shutdown();host.join()
 
 
-def test_mutually_exclusive_reservations_and_submission_failure_settle_attempt(tmp_path,monkeypatch):
+def test_submission_failure_settles_only_its_attempt(tmp_path,monkeypatch):
     from allfold.application.body_downloads import submit_body_download
-    from allfold.application.collection_runtime import BranchSpec
     host,workspace,paper,bridge,candidate=application_host(tmp_path)
     try:
         registry = host.current()
-        collecting = submit_test_collection(registry, register=False, direct_ids=ExternalIds(doi='10.5555/body'), metadata=paper.metadata,
-            branches=(BranchSpec('document', lambda _: None),))
-        with pytest.raises(InvalidPaperState, match='owns'):
-            submit_body_download(host, paper, candidates=(candidate,))
-        paper = registry.register(collecting).future.result(3)
         with monkeypatch.context() as patch:
             patch.setattr(registry._scheduler,'submit',lambda *a,**k: (_ for _ in ()).throw(RuntimeError('controlled submit failure')))
             with pytest.raises(RuntimeError):submit_body_download(host,paper,candidates=(candidate,))
@@ -1307,7 +1302,7 @@ def test_download_refuses_a_target_that_does_not_bind_the_saved_paper(tmp_path, 
         host.join()
 
 
-def test_old_candidate_cannot_borrow_newly_asserted_direct_aliases(tmp_path):
+def test_old_candidate_remains_qualified_after_new_verified_alias(tmp_path):
     from allfold.application.body_downloads import submit_body_download
     host, workspace, paper, bridge, candidate = application_host(tmp_path)
     try:
@@ -1316,10 +1311,15 @@ def test_old_candidate_cannot_borrow_newly_asserted_direct_aliases(tmp_path):
                                        metadata=paper.metadata).paper
         assert current.id == paper.id and current.primary_identity == paper.primary_identity
         assert current.identities != paper.identities
-        with pytest.raises(StaleWriteError, match='identit'):
-            submit_body_download(host, paper, candidates=(candidate,))
-        assert bridge.calls == []
+        job = submit_body_download(host, paper, candidates=(candidate,))
+        assert bridge.started.wait(2)
+        assert bridge.calls[-1][1]['url'] == candidate.url
+        bridge.finish()
+        saved = job.future.result(2).paper
+        assert saved.identities == current.identities and saved.body is not None
     finally:
+        if hasattr(bridge, 'result') and not bridge.result.done():
+            bridge.result.set_result(dict(kind='cancelled', outcome='cancelled'))
         host.shutdown()
         host.join()
 
@@ -1491,7 +1491,7 @@ def test_cancelled_writer_keeps_original_output_until_settlement(tmp_path, termi
         proof = task.output
         temporary = workspace / proof.temporary
         temporary.write_bytes(b'%PDF-unfinished')
-        task.registry.cancel_paper(paper.id, paper.repository_id)
+        task.registry._cancel_target(task)
         assert not task.future.done() and not task.released and len(bridge.calls) == 1
         assert (temporary.stat().st_dev, temporary.stat().st_ino) == proof.file
         if terminal == 'future-cancelled':

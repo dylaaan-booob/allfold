@@ -49,12 +49,16 @@ See [Codex MCP configuration](https://developers.openai.com/codex/mcp).
 | `research_update_context` | Replace Context using the revision from a `context` Read. Read again and reconcile concurrent edits if the revision has advanced. |
 | `research_search` | Run one native Provider query. Keep the `search_id` for a Workspace-owned execution. Concept Lookup, Count and Group By return bounded results in the call. |
 | `research_cancel` | Request cancellation by the same target and Search ID. Read History for the outcome. |
+| `research_screen` | Select and Exclude by Staging or Paper ID, undo Exclusion and reset Staging. |
+| `research_complete_metadata`, `research_retry_completion` | Start API or Web Completion, or retry a settled task. |
+| `research_acquire_material`, `research_material_handoff` | Download a body or selected Supplement, or import a local file through a handoff. |
+| `research_locate_material` | Resolve one current managed file by its material ID. |
+| `research_cancel_paper_task` | Cancel one shared Paper task by ID. Include the attempt for a material task. |
 
 Use `followed_sources` to read followed Source identities, native preprint
 categories and the exact saved `followed_journal_issns` without a Workspace or
 Provider request. Use a Source `key` as `source_key` on a `library_papers` Read
 to page the Papers associated with it in the identified Repository.
-| `research_screen` | Select and Exclude by Staging or Paper ID, undo exclusion by Exclusion ID, and reset the selected Workspace's Staging. |
 
 An external agent can start with `{"request":{"scope":"workspaces"}}` and
 `{"request":{"scope":"query_guide"}}`. The latter returns the live support
@@ -78,13 +82,12 @@ A native keyword Search payload has this shape.
 
 Follow at `research_read` with `scope: "search"`, the same IDs and the returned
 `search_id`. Read `current_results` to see identifiable hits and `new_records`
-to see the ones added to this Workspace's Staging. Collection Reads return
+to see the ones added to this Workspace's Staging. Paged Reads return
 `items` and `next_offset`. Pass that offset to continue reading present local
 records. A `paper` Read accepts one `paper_id` or `staging_id`. Request the
 `abstract`, `terms`, `dates`, `relations` or `sources` field groups only as
-needed. A separate `material` Read returns the saved original's identity,
-version when known, acquisition time, size and checked availability. It
-returns no path or file contents.
+needed. `materials` lists the Paper's current originals and material tasks.
+`completion` reads its most recent Metadata Completion status.
 
 Select the relevant records with
 `{"action":"select","records":[{"staging_id":"<Staging UUID>"}]}` in
@@ -93,6 +96,27 @@ Select the relevant records with
 on the target Workspace. Reset discards temporary screening records and their
 temporary history links. Search statistics and formal Paper provenance can
 outlive the records originally shown.
+
+## Shared Paper originals
+
+Use `repository_id` and `paper_id` as the target for a shared operation. Select
+can start automatic completion. Explicit API and Web Completion and material
+acquisition act on the shared Paper across Workspaces.
+
+Download a body with `kind: "body", operation: "download"`. For a Supplement,
+send `kind: "supplement", operation: "download"` and its selected public `url`.
+For body repair or replacement, set mode to `repair` or `replace` and supply
+the `expected_material_id` from Read.
+
+For Import, call `research_material_handoff` on the intended Paper. Copy the
+source file into the returned `path` with the client's local file tools. The copy
+must be an owner-only regular file with its own inode. Call
+`research_acquire_material` with `operation: "import"`, the applicable kind and
+the returned `handoff_id`. An optional `filename` is a display name.
+
+Call `research_locate_material` on the same Paper and the current `material_id`.
+Use your host's local file tool to open the returned path if available. Managed
+files stay on the machine. MCP returns facts, task results and exact file locations.
 
 ## Native queries
 

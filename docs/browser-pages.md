@@ -34,7 +34,7 @@ Cancellation and joins occur outside configuration admission, and cleanup releas
 only its captured reservation. Global reservations also protect Workspace/Logs
 controls; scoped access replacement leaves unrelated Service users independent.
 
-The [task schedulers](collection-runtime.md#queueing-and-execution-deadlines)
+The [task schedulers](paper-tasks.md#queueing-and-execution-deadlines)
 count executing tasks. The native ledger counts physical WebContents and
 reservations. Network connections are a separate resource. Shared Python
 admission creates no pages or registry-private page pool.
@@ -72,7 +72,7 @@ pages retain a nonzero viewport and do not select, present or focus Browser.
 For standalone operations that need a page, the default 600-second execution
 budget starts after the first reservation or necessary page claim succeeds and
 cancellation is checked. An explicit caller deadline still applies during that
-first wait. A page request inside an already running Collection, Download or
+first wait. A page request inside an already running Web Completion, Download or
 other operation uses the remaining parent deadline. Later reservations, page
 borrows and recovery inside a running operation share its established deadline.
 The separate page-load protection starts with the load it protects.
@@ -177,7 +177,7 @@ that every BrowserRuntime entry meets Document authority.
 failure, lowered limits, independent owners, exact old-key cleanup and workflow
 loans. The Document/native preload, article identity, Cloudflare and WoS regression
 fixtures remain. These isolated results do not establish real CARSI/WoS/account or
-CAPTCHA compatibility. Registry, background collection and body files/UI have separate composition
+CAPTCHA compatibility. Registry, Web Completion and body files/UI have separate composition
 fixtures; these page tests alone do not establish those results.
 
 Normal shutdown stops admission, drains current native operations/items and closes
@@ -190,7 +190,7 @@ owner retains the physical claim through WebContents destruction and cleanup. It
 resume downloads or release a solver slot before its worker actually exits.
 
 PDF discovery reuses these same physical quotas, prepared access pins and exact cleanup for
-combined article metadata/PDF-clue reads and PDF-only refresh. Precollection reads
+combined article metadata/PDF-clue reads and PDF-only refresh. Web Completion reads
 one article work page and follows no PDF candidate. A later qualified reader uses
 its owning task and source chain, rather than a new unowned page or per-platform
 network listener. Identifying a form/reader does not add main-frame POST or

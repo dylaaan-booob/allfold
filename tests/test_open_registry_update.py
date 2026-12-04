@@ -21,7 +21,7 @@ from allfold.providers.integrated import DiscoveryClient
 from allfold.providers.wos import build_native_query
 from allfold.web.app import create_app
 from electron_test_helpers import OfflineBridge
-from library_helpers import queue_test_collection
+from library_helpers import seed_paper
 from settings_api_helpers import REGISTRY_FIXTURE, registry, seed_library
 from test_cover_authority import image_data
 
@@ -101,11 +101,9 @@ def test_replacing_registry_while_closed_preserves_library_workspace_and_actual_
     workspace.mkdir()
     with PaperRepository.create(workspace) as repo:
         for identifier in (old_online, new_online):
-            task = queue_test_collection(repo, lifecycle_id=uuid4(), branches=('document',),
+            seed_paper(repo,
                 direct_ids=ExternalIds(doi='10.5555/' + identifier),
                 metadata=PaperMetadata(title='Paper ' + identifier, journal='Reported title', journal_issns=(identifier,)))
-            repo.commit_collection_branch(task.token, 'document', sequence=1, outcome='failed')
-            repo.finish_collection(task.token)
 
     before, state = reopened_state(path)
     assert before[print_id]['publisher'] == 'First Publisher'

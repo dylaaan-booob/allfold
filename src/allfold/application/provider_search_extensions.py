@@ -7,6 +7,7 @@ from urllib.parse import quote, urlencode
 
 from allfold.application.provider_search import _InvalidResponse, _ProviderLimit, _count, _pubmed_articles
 from allfold.identifiers import normalize_external_id
+from allfold.models import with_metadata_lookup
 from allfold.providers.discovery_evidence import normalize_europe_pmc
 from allfold.providers.integrated import ResultCountMismatch, request_groups
 from allfold.providers.provider_http import Cancelled, DiscoveryError, ProviderBudgetExceeded
@@ -79,7 +80,8 @@ def _europe_keyword(run, expression, issns, start, end, scope):
                     continue
                 accepted.append(record)
             if rows:
-                run.emit(accepted, len(rows))
+                run.emit((with_metadata_lookup(record, 'europe_pmc', record.external_ids.europe_pmc, 'core',
+                    complete=run.problem is None) for record in accepted), len(rows))
             if run.remaining == 0:
                 return run.retrieved < total if len(groups) == 1 else True
     return False
@@ -151,6 +153,8 @@ def _europe_exact(run, namespace, values, *, relations=False):
             raise
         if by_doi:
             resolved.update(_emit_europe_exact(run, records, fetched, by_doi=True, complete=fetched == total))
+        if not relations:
+            run.exact_lookups(namespace, 'core', group, resolved, complete=fetched == total and run.problem is None)
         if run.remaining == 0:
             return resolved, fetched < total or index + 1 < len(groups)
     return resolved, False
@@ -213,7 +217,8 @@ def _arxiv_keyword(run, expression, start, end, category, sort_by, sort_order):
         if wrong or failures or len(accepted) != len(records):
             run.problem = 'arXiv: invalid or out-of-scope entry in Atom feed'
         if count:
-            run.emit(accepted, count)
+            run.emit((with_metadata_lookup(record, 'arxiv', record.external_ids.arxiv, 'native',
+                complete=not wrong and not failures) for record in accepted), count)
         offset += count
         if offset == total:
             return False

@@ -125,6 +125,59 @@ class MetadataSource(DomainModel):
         return value
 
 
+_METADATA_CAPABILITIES = {
+    'pubmed': {'pmid': {'summary', 'fetch'}, 'doi': {'doi-confirmation'}},
+    'openalex': {'openalex': {'work'}, 'doi': {'work'}},
+    'crossref': {'doi': {'exact', 'reverse'}},
+    'europe_pmc': {'europe_pmc': {'core', 'native'}, 'doi': {'core', 'native'}, 'pmid': {'preprints'}},
+    'arxiv': {'arxiv': {'native'}},
+    'biorxiv': {'doi': {'native'}},
+    'medrxiv': {'doi': {'native'}},
+}
+
+
+class MetadataLookup(DomainModel):
+    """One observed response for an exact, normalized Provider target."""
+
+    provider: Literal["pubmed", "openalex", "crossref", "europe_pmc", "arxiv", "biorxiv", "medrxiv"]
+    namespace: Literal["pmid", "doi", "openalex", "europe_pmc", "arxiv"]
+    identifier: NonEmptyStr
+    capability: Literal["summary", "fetch", "doi-confirmation", "work", "exact", "reverse", "core", "preprints", "native"]
+    status: Literal["matched", "empty", "partial", "failed", "cancelled"]
+
+    @model_validator(mode="after")
+    def validate_target(self):
+        from allfold.identifiers import normalize_external_id
+
+        if (normalize_external_id(self.namespace, self.identifier) != self.identifier
+                or self.capability not in _METADATA_CAPABILITIES[self.provider].get(self.namespace, ())):
+            raise ValueError("Metadata lookup requires a supported capability and normalized identity")
+        return self
+
+    @property
+    def target(self):
+        return self.provider, self.namespace, self.identifier, self.capability
+
+    @property
+    def complete(self):
+        return self.status in {"matched", "empty"}
+
+
+def merge_metadata_lookups(saved, incoming):
+    facts = {item.target: item for item in saved}
+    for item in incoming:
+        previous = facts.get(item.target)
+        if previous is None or not previous.complete or item.complete:
+            facts[item.target] = item
+    return tuple(facts[key] for key in sorted(facts))
+
+
+def with_metadata_lookup(record, namespace, identifier, capability, *, complete):
+    lookup = MetadataLookup(provider=record.provenance.provider, namespace=namespace, identifier=identifier,
+                            capability=capability, status="matched" if complete else "partial")
+    return record.model_copy(update={"lookups": merge_metadata_lookups(record.lookups, (lookup,))})
+
+
 class ProviderRecordRef(DomainModel):
     provider: NonEmptyStr
     record_id: NonEmptyStr
@@ -208,6 +261,7 @@ class ProviderWorkEvidence(DomainModel):
     """Operation-local provider facts; unsaved records are discarded after the operation."""
 
     provenance: MetadataSource
+    lookups: tuple[MetadataLookup, ...] = ()
     source_fields: tuple[SourceFieldEvidence, ...] = ()
     source_publication_type: NonEmptyStr | None = None
     document_types: tuple[NonEmptyStr, ...] = ()

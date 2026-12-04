@@ -16,10 +16,11 @@ const same=(info,pair)=>Array.isArray(pair)&&pair.length===2&&info.dev===pair[0]
 const failure=code=>Object.assign(Error(code),{bodyLocal:true});
 function capability(data) {
   const output=data.output;
-  if(!UUID.test(data.paper_id)||!Number.isSafeInteger(data.attempt)||data.attempt<1||!output
+  const managedId=data.managed_material_id??data.paper_id;
+  if(!UUID.test(data.paper_id)||!UUID.test(managedId)||!Number.isSafeInteger(data.attempt)||data.attempt<1||!output
     ||!path.isAbsolute(data.workspace_root)||path.normalize(data.workspace_root)!==data.workspace_root
-    ||output.temporary!==`Documents/.downloads/${data.paper_id}.${data.attempt}.part`
-    ||output.target!==`Documents/${data.paper_id}.pdf`||!Number.isSafeInteger(data.deadline_ms))throw failure('invalid-output');
+    ||output.temporary!==`Documents/.downloads/${managedId}.${data.attempt}.part`
+    ||output.target!==`Documents/${managedId}.pdf`||!Number.isSafeInteger(data.deadline_ms))throw failure('invalid-output');
   return output;
 }
 function directories(root,output) {

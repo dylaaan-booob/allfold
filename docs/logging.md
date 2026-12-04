@@ -104,7 +104,7 @@ parent task relations and local-body `attachment` stage remain valid.
 | `workflow_id`, `task_id`, `parent_task_id` | Explicit business grouping and parent/child identity |
 | `request_id` | One native invocation, separate from its business task |
 | `service_id`, `paper_id` | Reviewed saved identities, without names, DOI or content |
-| `repository_id`, `attempt`, `collection_status` | Captured Repository UUID, bounded current attempt and collection state |
+| `repository_id`, `attempt` | Captured Repository UUID and bounded current attempt |
 | `page_id`, `source_page_id`, `role`, `generation` | Descriptive page association and navigation generation |
 | `stage`, `step`, `code`, `status`, `net_error` | Reviewed operation stage, stable failure code and bounded network evidence |
 | `imperva_edet`, `imperva_incident_id` | Optional numeric code and support reference from a recognized Imperva response. The event's UTC time records when Allfold reported restricted access or began waiting for verification. |
@@ -211,16 +211,9 @@ task completion, retired attempts, context replacement/eviction/invalidation and
 Session Reset. Diagnostics record fixed outcome codes and operation identities. Closed-page history does not imply that a
 live task or prepared context still owns that Page.
 
-Collection emits bounded `workflow_started` admission events with
-`kind` and `stage` equal to `collection`, captured workflow/task/Repository/Paper
-identity, attempt and durable queued state. SQLite is the collection terminal
-record. The duplicate synchronous `workflow_finished` write is removed: even
-after publishing a Future it could block the bounded worker via synchronous
-completion callbacks. No asynchronous logging framework or diagnostic retry
-queue replaces it. Existing historical terminal events remain readable.
-It adds no task-history replay or
-background management UI. The original task identity scopes cancellation. Runtime fault evidence keeps bounded phase/type information; raw
-exceptions, Provider results and credential/Prepare keys stay outside diagnostics.
+Exact task identities scope cancellation. Runtime faults record finite phase and
+error codes. Provider results and private request data stay out of diagnostics.
+
 Logs Reset protects actual queued, API-only, writing and unsettled-resource work
 even when no native Browser owner exists. Ended work with recorded faults is no
 longer active merely to protect a final log write.
@@ -273,7 +266,7 @@ on the result receive path. In addition to the initial handshake and the
 diagnostic file read, native sink changes report current integrity through the
 authenticated native bridge. Python records local missing/deletion/failure outcomes
 after host lease release; successful Open/Locate already have Main's terminal.
-Body/collection projections expose fixed
+Material and completion projections expose fixed
 storage/file/cleanup explanations, never raw exception text or request contents.
 
 Public download state exposes finite status, task/attempt, byte progress,

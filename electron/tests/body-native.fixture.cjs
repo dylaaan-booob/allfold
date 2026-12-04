@@ -232,6 +232,7 @@ app.whenReady().then(async()=>{
   };
   const context=vm.createContext({browser,send,executeBodyNative,executeBodyStream,visitManualService,operations:new Map(),exiting:false,disconnectedDrain:null,AbortController,WebSocket,
     CONTROL_ACTIONS:new Set(['cas_credentials','diagnostics_reset']),RESOURCE_ACTIONS:new Set(['invalidate_access','release_workflow_pages']),
+    LOCAL_ACTIONS:new Set(['local_paper_body','choose_material_file']),
     BrowserFailure,diagnosticFor,invocationRecovery,Date,Number,Promise,
     readerDiagnosticFields:require('../src/browser/pdf-clues.cjs').readerDiagnosticFields,
     operationAssociation:require('../src/browser/page-association.cjs').operationAssociation,

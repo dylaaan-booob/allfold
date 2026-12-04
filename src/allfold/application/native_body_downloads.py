@@ -46,7 +46,7 @@ def transfer_native(reservation, repository, files, candidate, progress=None):
     remaining = reservation.deadline - time.monotonic()
     if remaining <= 0:
         raise TimeoutError('Body parent deadline expired')
-    paper = repository.get(reservation.paper_id)
+    paper = reservation.body_request.captured_paper or repository.require_download(reservation.download_token)
     payload = reservation.authority.native_access().payload() | dict(
         workspace_identity=browser_workspace_identity(registry._identity[0]),
         workspace_root=str(registry.workspace), paper_id=str(reservation.paper_id),
@@ -56,6 +56,8 @@ def transfer_native(reservation, repository, files, candidate, progress=None):
         candidate=dict(url=candidate.url, action=candidate.action, platform=candidate.platform, rule_id=candidate.rule_id),
         deadline_ms=int((time.time() + remaining)*1000), workflow_id=reservation.workflow_id, task_id=reservation.task_id,
         parent_task_id=getattr(reservation, 'parent_task_id', None))
+    if reservation.download_token.output_id is not None:
+        payload['managed_material_id'] = str(reservation.download_token.output_id)
     if candidate.excluded_urls:
         payload['excluded_urls'] = sorted(candidate.excluded_urls)
     observed, lock = {'output': pending, 'error': None}, threading.Lock()

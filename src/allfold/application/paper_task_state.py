@@ -18,17 +18,12 @@ class PaperAdmission:
 
 @dataclass(frozen=True)
 class PaperOccupancy:
-    collection: bool = False
     download: bool = False
     local: Literal['read', 'cleaning_up'] | None = None
 
     @property
     def any(self):
-        return self.collection or self.download or self.local is not None
-
-    @property
-    def blocks_retry(self):
-        return self.collection or self.download or self.local == 'cleaning_up'
+        return self.download or self.local is not None
 
 
 @dataclass(frozen=True)
@@ -45,11 +40,8 @@ class DownloadExecution:
 @dataclass(frozen=True)
 class PaperTaskState:
     occupancy: PaperOccupancy = field(default_factory=PaperOccupancy)
-    collection_active: bool = False
-    collection_cleaning_up: bool = False
     download: DownloadExecution | None = None
-    ended: Literal['collection', 'body'] | None = None
-    collection_warning: str | None = None
+    ended: Literal['body'] | None = None
     download_warning: str | None = None
     source_observations: tuple[tuple[tuple[str, str | bool | int], ...], ...] = ()
 

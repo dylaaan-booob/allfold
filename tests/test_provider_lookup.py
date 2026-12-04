@@ -3,7 +3,8 @@ from threading import Event
 
 import pytest
 
-from allfold.application.provider_lookup import _batch_lookup, bind_records, formal_records
+from allfold.application.provider_evidence import EvidenceIndex
+from allfold.application.provider_lookup import _batch_lookup
 from allfold.models import ExternalIds, MetadataSource, ProviderWorkEvidence
 from allfold.providers.integrated import Cancelled, DiscoveryError, DiscoveryResult, SourceScope
 from allfold.providers.supplemental import PartialLookup
@@ -28,8 +29,9 @@ def test_formal_and_related_binding_keep_distinct_waves_and_record_positions():
     rows = (direct_end, preprint, journal, direct_bridge, root, reverse_only, preprint, equal_preprint, root)
     roots = {('doi', doi)}
 
-    assert list(map(id, formal_records(rows, roots))) == list(map(id, (root, root, direct_bridge, direct_end)))
-    accepted, rejected = bind_records(rows, roots)
+    index = EvidenceIndex(rows)
+    assert list(map(id, index.formal(roots))) == list(map(id, (root, root, direct_bridge, direct_end)))
+    accepted, rejected = index.partition(roots)
     assert list(map(id, accepted)) == list(map(id, (
         root, root, preprint, direct_bridge, preprint, equal_preprint, direct_end, journal)))
     assert rejected == [reverse_only]

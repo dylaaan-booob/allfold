@@ -1,0 +1,387 @@
+"""Shared, exact Paper metadata tasks. Storage authority and cleanup are independent."""
+
+from concurrent.futures import Future
+from contextlib import contextmanager
+from dataclasses import dataclass, field, replace
+import logging
+from threading import Event, RLock
+from time import monotonic, time
+from uuid import UUID, uuid4
+
+from allfold.application.browser_services import browser_workspace_identity, paper_access_scope
+from allfold.application.completion_evidence import (
+    completion_candidate, first_public_dependencies, lookup_batch, lookup_targets, qualify_records, satisfied_targets,
+)
+from allfold.application.document_metadata import DocumentMetadataFailed, _paper_identity, document_metadata_evidence
+from allfold.application.provider_lookup import LookupSettlement
+from allfold.application.task_authority import TaskAuthority
+from allfold.identifiers import supported_preprint_uri
+from allfold.integrations.openalex_credentials import OpenAlexCredentialError
+from allfold.persistence.paper_repository import IdentityConflict, InvalidPaperState, PaperRepository, PaperStorageError, StaleWriteError
+from allfold.persistence.safe_write import ContentChangedError
+from allfold.providers.provider_http import Cancelled, DiscoveryError
+
+
+_LOGGER = logging.getLogger(__name__)
+_EXECUTION_SECONDS = 600
+
+
+@dataclass
+class _CompletionJob:
+    token: object
+    task_id: UUID
+    inputs: object
+    scheduler: object
+    deadline: float
+    stopped: Event = field(default_factory=Event)
+    settled: Event = field(default_factory=Event)
+    native_lock: RLock = field(default_factory=RLock)
+    reason: str | None = None
+    native: Future | None = None
+    native_cancel_sent: bool = False
+    cleanup_unconfirmed: bool = False
+
+    @property
+    def key(self):
+        return self.token.repository_id, self.token.paper_id
+
+    def stop(self, reason):
+        with self.native_lock:
+            if not self.stopped.is_set():
+                self.reason = reason
+                self.stopped.set()
+                self.scheduler.wake()
+
+
+class MetadataCompletionService:
+    """One owner for API or Web Completion per Paper, through actual resource release."""
+
+    def __init__(self, host, *, bridge, login, browser_lock):
+        self.host, self.bridge, self.login, self.browser_lock = host, bridge, login, browser_lock
+        self._jobs = {}
+        self._lock = RLock()
+
+    def read(self, repository_id, paper_id):
+        with self.host.research_repository(read_only=True, expected_repository_id=UUID(str(repository_id))) as repository:
+            return repository.read_completion(UUID(str(paper_id)))
+
+    def start(self, repository_id, paper_id, operation):
+        return self._start(repository_id, paper_id, operation)
+
+    def start_selected(self, repository_id, paper_id):
+        try:
+            return self._start(repository_id, paper_id, 'api', automatic=True)
+        except (PaperStorageError, ContentChangedError, OSError, RuntimeError) as error:
+            # A completed Select must remain successful even if a later task
+            # cannot start, for example during Repository maintenance.
+            _LOGGER.debug('Automatic Metadata Completion could not start: %s', type(error).__name__)
+            return None
+
+    def retry(self, repository_id, paper_id, task_id):
+        current = self.read(repository_id, paper_id)
+        task_id = UUID(str(task_id))
+        if current is None or current.task_id != task_id:
+            raise StaleWriteError('Completion task changed')
+        return self._start(repository_id, paper_id, 'api' if current.automatic else current.operation,
+                           automatic=current.automatic, expected_task_id=task_id)
+
+    def cancel(self, repository_id, paper_id, task_id):
+        key = UUID(str(repository_id)), UUID(str(paper_id))
+        task_id = UUID(str(task_id))
+        with self.host.research_repository(expected_repository_id=key[0]) as repository:
+            task = repository.request_completion_cancel(key[1], task_id)
+            with self._lock:
+                job = self._jobs.get(key)
+            if job is not None and job.task_id == task_id:
+                job.stop('cancelled')
+        if job is not None and job.task_id == task_id:
+            self._cancel_native(job)
+        return task
+
+    def cancel_for_body(self, repository_id, paper_id):
+        """A committed body stops only its local Metadata Completion owner."""
+        with self._lock:
+            job = self._jobs.get((UUID(str(repository_id)), UUID(str(paper_id))))
+        if job is not None:
+            job.stop('body_acquired')
+            self._cancel_native(job)
+
+    def _start(self, repository_id, paper_id, operation, *, automatic=False, expected_task_id=None):
+        key = UUID(str(repository_id)), UUID(str(paper_id))
+        with self.host.settings_lock:
+            with self._lock:
+                if key in self._jobs:
+                    if automatic and expected_task_id is None:
+                        return None
+                    raise InvalidPaperState('Metadata Completion already owns this Paper')
+            inputs = self.host.capture_inputs()
+            registry = self.host.current(inputs=inputs)
+            with self.host.research_repository(inputs, expected_repository_id=key[0]) as repository:
+                task_id = uuid4()
+                paper = repository.begin_completion(key[1], task_id=task_id, operation=operation,
+                    automatic=automatic, expected_task_id=expected_task_id)
+                if paper is None:
+                    return None
+                job = _CompletionJob(paper.token, task_id, inputs, registry._scheduler, monotonic() + _EXECUTION_SECONDS)
+                registration = None
+                try:
+                    registration = self._register(job)
+                    with self._lock:
+                        self._jobs[key] = job
+                    job.scheduler.submit('metadata-completion', lambda: self._run(job, paper.completion, registration),
+                        cancel_event=job.stopped, deadline=job.deadline,
+                        discarded=lambda reason: self._discard(job, registration, reason))
+                except BaseException:
+                    if registration is not None:
+                        registration.release()
+                    with self._lock:
+                        self._jobs.pop(key, None)
+                    repository.finish_completion(key[1], task_id, status='failed', reason='worker_start_failed')
+                    job.settled.set()
+                    raise
+                return paper.completion
+
+    def _register(self, job, **scope):
+        return self.host.register_foreground(job.inputs,
+            cancel=lambda: self._cancel_native(job), wait=job.settled.wait,
+            request_cancel=lambda: job.stop('authority_revoked'), **scope)
+
+    def _cancel_native(self, job):
+        with job.native_lock:
+            if not isinstance(job.native, Future) or job.native.done() or job.native_cancel_sent:
+                return
+            job.native_cancel_sent = True
+        try:
+            self.bridge.cancel_task(job.task_id.hex, job.task_id.hex)
+        except (OSError, RuntimeError):
+            _LOGGER.debug('Native Completion cancellation could not be sent')
+
+    @staticmethod
+    def _guard(job, **scope):
+        if job.stopped.is_set():
+            raise Cancelled('Metadata Completion was stopped')
+        try:
+            job.inputs.verify(**scope)
+        except InvalidPaperState as error:
+            job.stop('authority_revoked')
+            raise Cancelled('Metadata Completion authority was revoked') from error
+        if monotonic() >= job.deadline:
+            raise TimeoutError('Metadata Completion budget expired')
+
+    @contextmanager
+    def _repository(self, job, **scope):
+        with self.host.research_repository(job.inputs, expected_repository_id=job.key[0]) as repository:
+            self._guard(job, **scope)
+            yield repository
+
+    def _current(self, job):
+        with self._repository(job) as repository:
+            return repository.require_completion(job.token, job.task_id)
+
+    def _save(self, job, direct, linked, *, lookups=(), **scope):
+        with self._repository(job, **scope) as repository:
+            paper = repository.require_completion(job.token, job.task_id)
+            metadata, identities = completion_candidate(paper, direct, linked, lookups=lookups)
+            return repository.commit_completion(job.token, job.task_id, metadata, identities=identities,
+                                                guard=lambda: self._guard(job, **scope))
+
+    def _absorb(self, job, target, value, **scope):
+        if isinstance(value, Cancelled):
+            raise value
+        incomplete = isinstance(value, Exception)
+        records = tuple(getattr(value, 'records', ())) if incomplete else tuple(value)
+        paper = self._current(job)
+        direct, linked, conflicts = qualify_records(paper, target, records)
+        incomplete |= conflicts
+        status = ('partial' if direct or linked else 'failed') if incomplete else ('matched' if records else 'empty')
+        try:
+            self._save(job, direct, linked, lookups=(target.result(status),), **scope)
+        except IdentityConflict:
+            self._save(job, (), (), lookups=(target.result('failed'),), **scope)
+            status = 'failed'
+        return status
+
+    def _api(self, job):
+        attempted, outcomes = set(), []
+        while True:
+            with self._repository(job) as repository:
+                paper = repository.require_completion(job.token, job.task_id)
+                pending = lookup_targets(paper) - attempted - satisfied_targets(paper.metadata.lookups)
+                cached = repository.empty_lookups(pending)
+            if cached:
+                self._save(job, (), (), lookups=tuple(target.result('empty') for target in sorted(cached)))
+                pending.difference_update(cached)
+            if not pending:
+                break
+            first = min(pending)
+            group = tuple(sorted(item for item in pending
+                if (item.provider, item.namespace, item.capability) == (first.provider, first.namespace, first.capability)))
+            attempted.update(group)
+            scope = dict(providers=(first.provider,))
+            self._guard(job, **scope)
+            registration = self._register(job, **scope)
+            try:
+                with self.host.factory.open(cancel_event=job.stopped, deadline=job.deadline,
+                        request_guard=lambda: self._guard(job, **scope), mailto=job.inputs.config.crossref_mailto,
+                        credential=job.inputs.credential, **scope) as clients:
+                    client = clients.provider(first.provider)
+                    settlement = LookupSettlement()
+                    if hasattr(client, 'begin_completion'):
+                        client.begin_completion()
+                    values = settlement.capture(client, lambda: self._lookup_values(client, group, job.stopped),
+                                                lambda results: values.update(results))
+                    statuses = {target: self._absorb(job, target, values[target.identifier], **scope) for target in group}
+                    if settlement.settle(job.stopped):
+                        for target in group:
+                            if statuses[target] in {'partial', 'failed'}:
+                                status = self._absorb(job, target, values[target.identifier], **scope)
+                                if status != 'failed' or statuses[target] != 'partial':
+                                    statuses[target] = status
+                    outcomes.extend(statuses.values())
+            except (ContentChangedError, DiscoveryError, OpenAlexCredentialError, OSError) as error:
+                self._guard(job, **scope)
+                if isinstance(error, Cancelled):
+                    raise
+                outcomes.extend(self._absorb(job, target, error, **scope) for target in group)
+            finally:
+                registration.release()
+        with self._repository(job) as repository:
+            paper = repository.require_completion(job.token, job.task_id)
+            if first_public_dependencies(paper, lookup_targets(paper)) <= satisfied_targets(paper.metadata.lookups):
+                repository.resolve_completion_first_public(job.token, job.task_id, guard=lambda: self._guard(job))
+        errors = {'failed', 'partial'}.intersection(outcomes)
+        if not errors:
+            return 'completed'
+        return 'partial' if any(status in {'matched', 'empty', 'partial'} for status in outcomes) else 'failed'
+
+    @staticmethod
+    def _lookup_values(client, group, stopped):
+        try:
+            return lookup_batch(client, group, stopped)
+        except (DiscoveryError, OSError, TypeError, ValueError, AttributeError) as error:
+            return {target.identifier: error for target in group}
+
+    @staticmethod
+    def _web_identity(paper):
+        doi = paper.primary_identity if paper.primary_identity and paper.primary_identity.namespace == 'doi' else next(
+            (item for item in paper.identities if item.namespace == 'doi'), None)
+        if doi is not None:
+            return _paper_identity(replace(paper, primary_identity=doi), None)
+        keys = {(item.namespace, item.value) for item in paper.identities}
+        for source in paper.metadata.sources:
+            if source.url and supported_preprint_uri(source.url) in keys:
+                return _paper_identity(paper, source.url)
+        return None
+
+    def _web(self, job, paper, identity):
+        if not self.bridge or not self.bridge.connected:
+            raise DocumentMetadataFailed('Browser Session is unavailable')
+        service_id, assignment, _ = paper_access_scope(paper.metadata, job.inputs.browser)
+        if assignment == 'ambiguous':
+            raise DocumentMetadataFailed('Paper has ambiguous Access Service assignment')
+        authority = TaskAuthority.from_inputs(job.inputs, self.login, service_id, ())
+        scope = dict(browser=True, service_ids=(service_id,) if service_id else (), authentication=authority.authentication)
+        self._guard(job, **scope)
+        owner = None
+        if self.browser_lock is not None:
+            scopes = (authority.service_scope,) if authority.service_scope else ()
+            owner = self.browser_lock.acquire('metadata-completion', scopes=scopes, shared=True)
+            if owner is None:
+                raise DocumentMetadataFailed('Browser Session access is busy')
+        registration = None
+        try:
+            registration = self._register(job, browser_owner=owner, **scope)
+            access = authority.native_access()
+            payload = access.payload() | dict(identity=identity, paper_id=str(paper.id),
+                workspace_identity=browser_workspace_identity(job.inputs.workspace_database[0]),
+                deadline_ms=int((time() + (job.deadline - monotonic())) * 1000),
+                wantAbstract=not paper.metadata.abstract and paper.abstract_generation == job.token.abstract_generation
+                    and (not paper.completion.automatic or paper.abstract_generation == 1),
+                workflow_id=job.task_id.hex, task_id=job.task_id.hex)
+            with job.inputs.dispatch(**scope), job.native_lock:
+                self._guard(job, **scope)
+                job.native = self.bridge.execute('extract_paper_metadata', payload)
+                if not isinstance(job.native, Future):
+                    job.cleanup_unconfirmed = True
+                    raise RuntimeError('Native Completion requires a real transport Future')
+            value = job.native.result()
+            if isinstance(value, dict) and value.get('resource_closed') is False:
+                job.cleanup_unconfirmed = True
+                raise RuntimeError('Native Completion resource settlement is unconfirmed')
+            self._guard(job, **scope)
+            evidence, partial = document_metadata_evidence(value, identity=identity, record_id=str(paper.id))
+            self._save(job, (evidence,), (), **scope)
+            return 'partial' if partial else 'completed'
+        finally:
+            if isinstance(job.native, Future) and job.native.cancelled():
+                job.cleanup_unconfirmed = True
+            if not job.cleanup_unconfirmed:
+                if owner is not None:
+                    self.browser_lock.release(owner)
+                if registration is not None:
+                    registration.release()
+
+    def _run(self, job, task, registration):
+        status, reason = 'failed', None
+        try:
+            paper = self._current(job)
+            if task.operation == 'api':
+                status = self._api(job)
+                if status != 'completed':
+                    reason = 'provider_incomplete'
+                if task.automatic:
+                    paper = self._current(job)
+                    if not paper.metadata.abstract and (identity := self._web_identity(paper)) is not None:
+                        with self._repository(job) as repository:
+                            paper = repository.advance_completion_to_web(job.token, job.task_id)
+                        if paper is not None:
+                            web_status = self._web(job, paper, identity)
+                            if web_status == 'partial' or status != 'completed':
+                                status, reason = 'partial', reason or 'document_incomplete'
+            elif (identity := self._web_identity(paper)) is not None:
+                status = self._web(job, paper, identity)
+                if status != 'completed':
+                    reason = 'document_incomplete'
+            else:
+                reason = 'article_entrance_unavailable'
+        except (Cancelled, StaleWriteError) as error:
+            status, reason = 'cancelled', job.reason or (
+                'stale_authority' if isinstance(error, StaleWriteError) else 'cancelled')
+        except TimeoutError:
+            status, reason = 'failed', 'budget_exhausted'
+        except (OSError, ValueError, RuntimeError) as error:
+            status, reason = ('partial' if status in {'completed', 'partial'} else 'failed'), reason or type(error).__name__
+        except Exception as error:
+            _LOGGER.error('Metadata Completion failed: %s', type(error).__name__)
+            status, reason = 'failed', 'application_error'
+        finally:
+            self._settle(job, registration, status, reason)
+
+    def _discard(self, job, registration, reason):
+        status = 'cancelled' if reason in {'closed', 'cancelled'} else 'failed'
+        self._settle(job, registration, status, 'budget_exhausted' if reason == 'expired' else reason)
+
+    def _settle(self, job, registration, status, reason):
+        if job.cleanup_unconfirmed:
+            _LOGGER.error('Native Metadata Completion resource release could not be confirmed')
+            job.settled.set()
+            return
+        with self.host.settings_lock:
+            try:
+                accepted = self.host.accepted
+                if (accepted is None or accepted.workspace_database != job.inputs.workspace_database
+                        or accepted.config.output_dir != job.inputs.config.output_dir):
+                    raise StaleWriteError('Original Repository is no longer bound')
+                if job.stopped.is_set():
+                    status, reason = 'cancelled', job.reason
+                with PaperRepository.open(job.inputs.config.output_dir, expected_repository_id=job.key[0],
+                        expected_database_identity=job.inputs.workspace_database,
+                        on_paper_commit=self.host._research_committed) as repository:
+                    repository.finish_completion(job.key[1], job.task_id, status=status, reason=reason)
+            except (PaperStorageError, OSError, ContentChangedError) as error:
+                _LOGGER.error('Metadata Completion could not be settled: %s', type(error).__name__)
+            finally:
+                with self._lock:
+                    self._jobs.pop(job.key, None)
+                registration.release()
+                job.settled.set()

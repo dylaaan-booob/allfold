@@ -1,18 +1,40 @@
 """Application lifetime and Paper admission over real isolated Workspace libraries."""
+from concurrent.futures import Future
 import threading
-from uuid import uuid4
 
 import pytest
 
-from allfold.application.collection_runtime import BranchSpec
 from allfold.application.workspace_tasks import WorkspaceTaskHost
 from allfold.models import ExternalIds
-from allfold.persistence.paper_models import MetadataDelta, PaperMetadata
+from allfold.persistence.paper_models import DirectIdentity, PaperMetadata
 from allfold.persistence.paper_repository import InvalidPaperState, PaperRepository, PaperDatabaseMissing
 from body_reservation_helpers import end_body, reserve_body
-from library_helpers import research_fixture, seed_uncollected_paper
+from library_helpers import (
+    begin_test_completion, merge_test_completion, research_fixture, seed_paper,
+)
 from safety_config_helpers import current_library
-from library_helpers import queue_test_collection, submit_test_collection
+
+
+class ForegroundWork:
+    """Controlled external work settles only after its callback returns."""
+
+    def __init__(self, host, run, **scope):
+        self.cancel_event = threading.Event()
+        self.future = Future()
+        # Capture the accepted configuration and exact dependencies at admission.
+        self.owner = host.register_foreground(host.capture_inputs(), cancel=self.cancel_event.set,
+            request_cancel=self.cancel_event.set, wait=lambda: self.future.result(5), **scope)
+        threading.Thread(target=self._run, args=(run,), daemon=True).start()
+
+    def _run(self, run):
+        try:
+            run(self)
+        except BaseException as error:
+            self.owner.release()
+            self.future.set_exception(error)
+        else:
+            self.owner.release()
+            self.future.set_result('cancelled' if self.cancel_event.is_set() else 'completed')
 
 
 def library(tmp_path):
@@ -20,43 +42,38 @@ def library(tmp_path):
     workspace = tmp_path / 'workspace'
     workspace.mkdir()
     with PaperRepository.create(workspace) as repository:
-        paper = seed_uncollected_paper(repository, workspace,
+        paper = seed_paper(repository,
             direct_ids=ExternalIds(doi='10.5555/host'), metadata=PaperMetadata(title='Host Paper'))
     return config, workspace, paper
 
 
-def test_host_binds_existing_lifetime_once_and_never_creates_missing_library(tmp_path):
+def test_host_binds_existing_lifetime_once_and_interrupts_old_completion(tmp_path):
     config, _, _, _ = current_library(tmp_path)
     host = WorkspaceTaskHost(config)
     try:
         assert host.initialize() is None and host.peek() is None
-        assert not (tmp_path / 'workspace').exists()
         workspace = tmp_path / 'workspace'
+        assert not workspace.exists()
         workspace.mkdir()
         with PaperRepository.create(workspace) as repository:
-            queued = queue_test_collection(repository, lifecycle_id=uuid4(),
-                branches=('date',), direct_ids=ExternalIds(doi='10.5555/interrupted'),
-                metadata=PaperMetadata(title='Interrupted'))
-        assert host.peek() is None
+            saved = seed_paper(repository, direct_ids=ExternalIds(doi='10.5555/interrupted'),
+                               metadata=PaperMetadata(title='Interrupted'))
+            started = begin_test_completion(repository, saved)
         with pytest.raises(PaperDatabaseMissing):
             host.current()
         with PaperRepository.open(workspace) as repository:
-            assert repository.get(queued.paper.id).collection_status == 'queued'
+            assert repository.get(saved.id).completion == started.completion
         host.shutdown()
         host.join()
         host = WorkspaceTaskHost(config)
         first = host.current()
         assert first is host.current()
         with PaperRepository.open(workspace) as repository:
-            paper = repository.get(queued.paper.id)
-            assert paper.collection_status == 'failed' and paper.collection.reason == 'interrupted'
-        fresh = submit_test_collection(first, register=False, direct_ids=ExternalIds(doi='10.5555/new'),
-            metadata=PaperMetadata(title='New'), branches=(BranchSpec('date', lambda context: None),))
-        assert host.current() is first
-        with PaperRepository.open(workspace) as repository:
-            assert repository.get(fresh.paper_id).collection_status == 'queued'
+            paper = repository.get(saved.id)
+            assert paper.completion.status == 'interrupted' and paper.completion.reason == 'application_restart'
     finally:
-        host.shutdown(); host.join()
+        host.shutdown()
+        host.join()
 
 
 def test_registry_and_research_mutations_publish_distinct_committed_hints(tmp_path):
@@ -95,13 +112,12 @@ def test_registry_and_research_mutations_publish_distinct_committed_hints(tmp_pa
             repository.exclude(topic.id, direct_ids=ExternalIds(pmid='999'))
         membership_hint = ('research-workspace', (str(topic.id),))
 
-        def collect(context):
+        with registry._repository() as repository:
+            started = begin_test_completion(repository, edited)
             changes.clear()
-            context.emit(MetadataDelta(), sequence=1, direct_ids=ExternalIds(doi='10.5555/host', pmid='999'))
-            assert changes == [hint, membership_hint]
-        task = registry.submit(token=edited.token, branches=(BranchSpec('date', collect),))
-        assert task.future.result(3).collection_status == 'completed'
-        assert set(changes) == {hint, membership_hint}
+            merge_test_completion(repository, started, identities=(DirectIdentity('pmid', '999'),))
+            assert set(changes) == {hint, membership_hint}
+            repository.finish_completion(paper.id, started.completion.task_id, status='completed')
         with host.research_repository(read_only=True) as repository:
             assert repository.workspace_snapshot(topic.id)[2] == ()
         assert not registry.busy(paper.id)
@@ -132,70 +148,18 @@ def test_retired_registry_and_replaced_database_cannot_emit_current_paper_hints(
 
 
 
-def test_app_projects_queued_running_cleanup_for_shared_task_after_workspace_exclusion(tmp_path):
-    from fastapi.testclient import TestClient
-    from allfold.web.app import create_app
-    from electron_test_helpers import OfflineBridge
-    config, workspace, paper = library(tmp_path)
-    entered, cleanup, release = threading.Event(), threading.Event(), threading.Event()
-    def branch(context):
-        entered.set()
-        context.cancel_event.wait(3)
-        cleanup.set()
-        assert release.wait(3)
-    app = create_app(config, electron_bridge=OfflineBridge(), diagnostics_root=tmp_path / 'logs')
-    with TestClient(app, base_url='http://localhost') as client:
-        host = app.state.workspace_tasks
-        registry = host.current()
-        task = submit_test_collection(registry, register=False, direct_ids=ExternalIds(doi='10.5555/host'), metadata=paper.metadata,
-                              branches=(BranchSpec('date', branch),))
-        snapshot = client.get('/api/ui/workspace').json()
-        projected = snapshot['papers'][0]
-        assert projected['collection']['status'] == 'queued' and projected['occupancy']['collection']
-        registry.register(task)
-        assert entered.wait(2)
-        try:
-            with host.research_repository(expected_repository_id=paper.repository_id) as repository:
-                topic = research_fixture(repository)
-                repository.exclude(topic.id, direct_ids=ExternalIds(doi='10.5555/host'))
-                assert repository.workspace_snapshot(topic.id)[2] == ()
-            assert not task.cancel_event.is_set()
-            assert registry.cancel_paper(paper.id, paper.repository_id)
-            assert cleanup.wait(2)
-            cleaning = client.get('/api/ui/workspace').json()['papers'][0]
-            assert cleaning['occupancy']['collection']
-            assert client.post(f'/api/ui/papers/{paper.id}/reject',
-                json={'csrf_token': app.state.csrf_token, 'repository_id': str(paper.repository_id)}).status_code == 404
-        finally:
-            release.set()
-        assert task.future.result(timeout=3).collection_status == 'cancelled'
-        final = client.get('/api/ui/workspace').json()
-        projected = final['papers'][0]
-        assert projected['collection']['status'] == 'cancelled' and not projected['occupancy']['collection']
-        assert final['revision'] > snapshot['revision']
-
-
-
 def test_actual_application_drain_waits_client_and_native_terminal_before_factory_close(tmp_path):
     import asyncio
     import httpx
-    from allfold.persistence.paper_repository import MetadataDelta
     from allfold.web.app import create_app
     from allfold.web.electron_server import drain_application
     from electron_test_helpers import PendingBridge
     config, workspace, paper = library(tmp_path)
     cleanup, release, factory_closed = threading.Event(), threading.Event(), threading.Event()
-    class Client:
-        def __init__(self, *args, **kwargs): pass
-        def __enter__(self): return self
-        def __exit__(self, *args):
-            cleanup.set()
-            assert release.wait(4)
     async def scenario():
         bridge = PendingBridge()
         app = create_app(config, electron_bridge=bridge, diagnostics_root=tmp_path / 'logs')
         host = app.state.workspace_tasks
-        host.factory.client_factory = Client
         actual_close = host.factory.close
         def close():
             factory_closed.set()
@@ -203,16 +167,15 @@ def test_actual_application_drain_waits_client_and_native_terminal_before_factor
         host.factory.close = close
         registry = host.current()
         def branch(context):
-            context.provider('crossref')
-            context.emit(MetadataDelta(abstract='Committed before shutdown'), sequence=1)
-            context.execute_native('controlled_fixture', {})
-        task = submit_test_collection(registry, direct_ids=ExternalIds(doi='10.5555/host'), metadata=paper.metadata,
-            branches=(BranchSpec('date', branch, providers=('crossref',)),))
+            with host.research_repository() as repository:
+                repository.edit_metadata(paper.token, {'abstract': 'Committed before shutdown'})
+            bridge.execute('controlled_fixture', {}).result()
+            cleanup.set()
+            assert release.wait(4)
+        task = ForegroundWork(host, branch, providers=('crossref',), browser=True)
         draining = None
         try:
             assert await asyncio.to_thread(bridge.dispatched.wait, 2)
-            queued = submit_test_collection(registry, register=False, direct_ids=ExternalIds(doi='10.5555/queued'),
-                metadata=PaperMetadata(title='Queued'), branches=(BranchSpec('date', branch),))
             draining = asyncio.create_task(drain_application(app))
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://localhost') as client:
                 assert (await client.get('/api/electron/health')).status_code == 200
@@ -226,8 +189,7 @@ def test_actual_application_drain_waits_client_and_native_terminal_before_factor
                 await asyncio.wait_for(draining, 3)
                 await drain_application(app)
             assert factory_closed.is_set()
-            assert task.future.result().collection_status == 'cancelled'
-            assert queued.future.result().collection_status == 'cancelled'
+            assert task.future.result() == 'cancelled'
             with PaperRepository.open(workspace) as repository:
                 assert repository.get(paper.id).metadata.abstract == 'Committed before shutdown'
         finally:
@@ -276,10 +238,9 @@ def test_settings_ordinary_inputs_preserve_work_and_service_change_drains_only_a
             assert release.wait(5)
         def unrelated(context):
             assert finish_other.wait(5)
-        task = submit_test_collection(registry, direct_ids=ExternalIds(doi='10.5555/host'), metadata=paper.metadata,
-            service_id=first.id, branches=(BranchSpec('date', affected),))
-        other_task = submit_test_collection(registry, direct_ids=ExternalIds(doi='10.5555/other'), metadata=PaperMetadata(title='Other'),
-            service_id=other.id, branches=(BranchSpec('date', unrelated),))
+        host = app.state.workspace_tasks
+        task = ForegroundWork(host, affected, service_ids=(first.id,))
+        other_task = ForegroundWork(host, unrelated, service_ids=(other.id,))
         try:
             opened = client.get('/api/ui/settings').json()
             ordinary = client.post('/api/ui/settings/autosave', json=patch_body(opened,
@@ -294,12 +255,11 @@ def test_settings_ordinary_inputs_preserve_work_and_service_change_drains_only_a
                 assert not saving.done() and not other_task.cancel_event.is_set()
                 assert app.state.settings_write_lock.acquire(timeout=1)
                 app.state.settings_write_lock.release()
-                late = submit_test_collection(registry, register=False, direct_ids=ExternalIds(doi='10.5555/late'), metadata=paper.metadata,
-                    service_id=first.id, branches=(BranchSpec('date', lambda context: pytest.fail('Maintenance renewed authority')),))
+                with pytest.raises(InvalidPaperState):
+                    ForegroundWork(host, lambda _: pytest.fail('Maintenance renewed authority'), service_ids=(first.id,))
                 release.set()
                 assert saving.result(timeout=3).json()['saved']
-            assert registry.register(late).future.result(3).collection_status == 'failed'
-            assert task.future.result(timeout=2).collection_status == 'cancelled'
+            assert task.future.result(timeout=2) == 'cancelled'
             assert not other_task.future.done() and not other_task.cancel_event.is_set()
         finally:
             release.set(); finish_other.set()
@@ -327,8 +287,7 @@ def test_repository_path_change_drains_old_connections_before_save_and_rebinds_a
     app = create_app(config, electron_bridge=OfflineBridge(), diagnostics_root=tmp_path / 'logs')
     with TestClient(app, base_url='http://localhost') as client:
         registry = app.state.workspace_tasks.current()
-        task = submit_test_collection(registry, direct_ids=ExternalIds(doi='10.5555/host'), metadata=paper.metadata,
-            branches=(BranchSpec('date', branch),))
+        task = ForegroundWork(app.state.workspace_tasks, branch)
         assert entered.wait(2)
         opened = client.get('/api/ui/settings').json()
         submitted = form(opened)
@@ -355,7 +314,7 @@ def test_repository_path_change_drains_old_connections_before_save_and_rebinds_a
             current = app.state.workspace_tasks.current()
             assert current is not registry
             assert current.repository_id == (paper.repository_id if late_revision else target_id)
-            assert registry.stopped and task.future.result().collection_status == 'cancelled'
+            assert registry.stopped and task.future.result() == 'cancelled'
             with PaperRepository.open(workspace) as repository:
                 assert repository.get(paper.id).metadata.title == 'Host Paper'
         finally:
@@ -372,8 +331,7 @@ def test_invalid_stale_and_unapproved_settings_do_not_revoke_registry_work(tmp_p
     app = create_app(config, electron_bridge=OfflineBridge(), diagnostics_root=tmp_path / 'logs')
     with TestClient(app, base_url='http://localhost') as client:
         registry = app.state.workspace_tasks.current()
-        task = submit_test_collection(registry, register=False, direct_ids=ExternalIds(doi='10.5555/host'), metadata=paper.metadata,
-            branches=(BranchSpec('date', lambda context: None),))
+        task = ForegroundWork(app.state.workspace_tasks, lambda context: context.cancel_event.wait(5))
         opened = client.get('/api/ui/settings').json()
         invalid = form(opened); invalid.update(output_dir='other', keyword_expression='a b')
         assert not client.post('/settings/save', data=invalid).json()['saved']
@@ -414,8 +372,7 @@ def test_carsi_credentials_do_not_stop_unrelated_api_work(tmp_path):
             entered.set()
             assert finish.wait(5)
         registry = app.state.workspace_tasks.current()
-        task = submit_test_collection(registry, direct_ids=ExternalIds(doi='10.5555/host'), metadata=paper.metadata,
-            branches=(BranchSpec('date', branch, providers=('crossref',)),))
+        task = ForegroundWork(app.state.workspace_tasks, branch, providers=('crossref',))
         assert entered.wait(2)
         try:
             result = client.post('/api/ui/settings/credentials', json={
@@ -427,7 +384,7 @@ def test_carsi_credentials_do_not_stop_unrelated_api_work(tmp_path):
             finish.set()
 
 
-def test_logs_reset_refuses_api_queued_work_and_native_wait_releases_configuration_locks(tmp_path):
+def test_logs_reset_refuses_active_api_work_and_native_wait_releases_configuration_locks(tmp_path):
     from concurrent.futures import Future, ThreadPoolExecutor
     from fastapi.testclient import TestClient
     from allfold.web.app import create_app
@@ -450,13 +407,14 @@ def test_logs_reset_refuses_api_queued_work_and_native_wait_releases_configurati
     app = create_app(config, electron_bridge=native, diagnostics_root=tmp_path / 'logs')
     with TestClient(app, base_url='http://localhost') as client:
         registry = app.state.workspace_tasks.current()
-        task = submit_test_collection(registry, register=False, direct_ids=ExternalIds(doi='10.5555/host'), metadata=paper.metadata,
-            branches=(BranchSpec('date', lambda context: None),))
+        finish = threading.Event()
+        task = ForegroundWork(app.state.workspace_tasks, lambda _: finish.wait(5), providers=('crossref',))
         preview = client.get('/api/ui/settings/reset-preview?scope=logs').json()
         result = client.post('/settings/logs-reset', data={
             'csrf_token': app.state.csrf_token, 'reset_token': preview['reset_token']})
         assert result.status_code == 409 and not native.resetting.is_set()
-        assert registry.register(task).future.result(timeout=2).collection_status == 'completed'
+        finish.set()
+        assert task.future.result(timeout=2) == 'completed'
         preview = client.get('/api/ui/settings/reset-preview?scope=logs').json()
         with ThreadPoolExecutor(max_workers=1) as pool:
             resetting = pool.submit(client.post, '/settings/logs-reset', data={
@@ -489,8 +447,7 @@ def test_partial_output_save_rebinds_fresh_lifetime_to_actual_old_path(tmp_path,
     app = create_app(config, electron_bridge=OfflineBridge(), diagnostics_root=tmp_path / 'logs')
     with TestClient(app, base_url='http://localhost') as client:
         original = app.state.workspace_tasks.current()
-        queued = submit_test_collection(original, register=False, direct_ids=ExternalIds(doi='10.5555/host'), metadata=paper.metadata,
-            branches=(BranchSpec('date', lambda context: None),))
+        running = ForegroundWork(app.state.workspace_tasks, lambda context: context.cancel_event.wait(5))
         opened = client.get('/api/ui/settings').json()
         submitted = form(opened)
         submitted['output_dir'] = 'requested-but-not-saved'
@@ -501,7 +458,7 @@ def test_partial_output_save_rebinds_fresh_lifetime_to_actual_old_path(tmp_path,
         current = app.state.workspace_tasks.current()
         assert current is not original and current.workspace == workspace
         assert current.repository_id == original.repository_id and current.lifecycle_id != original.lifecycle_id
-        assert original.stopped and queued.future.result().collection_status == 'cancelled'
+        assert original.stopped and running.future.result() == 'cancelled'
 
 
 def test_provider_key_change_drains_only_declared_provider_attempts(tmp_path):
@@ -523,10 +480,9 @@ def test_provider_key_change_drains_only_declared_provider_attempts(tmp_path):
         def crossref(context):
             crossref_started.set()
             assert finish_other.wait(5)
-        affected = submit_test_collection(registry, direct_ids=ExternalIds(doi='10.5555/host'), metadata=paper.metadata,
-            branches=(BranchSpec('date', pubmed, providers=('pubmed',)),))
-        other = submit_test_collection(registry, direct_ids=ExternalIds(doi='10.5555/independent-provider'), metadata=PaperMetadata(title='Crossref'),
-            branches=(BranchSpec('date', crossref, providers=('crossref',)),))
+        host = app.state.workspace_tasks
+        affected = ForegroundWork(host, pubmed, providers=('pubmed',))
+        other = ForegroundWork(host, crossref, providers=('crossref',))
         assert pubmed_started.wait(2) and crossref_started.wait(2)
         opened = client.get('/api/ui/settings').json()
         submitted = form(opened)
@@ -539,7 +495,7 @@ def test_provider_key_change_drains_only_declared_provider_attempts(tmp_path):
                 release.set()
                 saved = saving.result(timeout=3)
                 assert saved.json()['saved'], saved.text
-            assert affected.future.result(timeout=2).collection_status == 'cancelled'
+            assert affected.future.result(timeout=2) == 'cancelled'
             assert not other.cancel_event.is_set() and not other.future.done()
         finally:
             release.set(); finish_other.set()
@@ -555,9 +511,9 @@ def test_workspace_get_does_not_initialize_or_interrupt_a_late_appearing_library
     workspace = tmp_path / 'workspace'
     workspace.mkdir()
     with PaperRepository.create(workspace) as repository:
-        queued = queue_test_collection(repository, lifecycle_id=uuid4(),
-            branches=('date',), direct_ids=ExternalIds(doi='10.5555/late-library'),
-            metadata=PaperMetadata(title='Late library'))
+        paper = seed_paper(repository, direct_ids=ExternalIds(doi='10.5555/late-library'),
+                           metadata=PaperMetadata(title='Late library'))
+        before = begin_test_completion(repository, paper)
     with TestClient(app, base_url='http://localhost') as client:
         for _ in range(2):
             assert client.get('/api/ui/workspace').json()['papers'] == []
@@ -565,54 +521,7 @@ def test_workspace_get_does_not_initialize_or_interrupt_a_late_appearing_library
         with pytest.raises(PaperDatabaseMissing):
             app.state.workspace_tasks.current()
         with PaperRepository.open(workspace) as repository:
-            assert repository.get(queued.paper.id).collection_status == 'queued'
-
-
-def test_service_change_cancels_only_matching_branch_and_does_not_renew_queued_epoch(tmp_path):
-    config, workspace, paper = library(tmp_path)
-    entered, cancelled, cleanup_release, api_entered, api_release = (threading.Event() for _ in range(5))
-    class Authority:
-        def __init__(self, service):
-            self.service_id, self.service_scope = service, f'service/{service}' if service else None
-        def verify(self): pass
-    host = WorkspaceTaskHost(config, authority_capture=lambda service, providers: Authority(service))
-    registry = host.current()
-    def document(context):
-        entered.set()
-        assert context.cancel_event.wait(3)
-        cancelled.set()
-        assert cleanup_release.wait(3)
-    def api(context):
-        api_entered.set()
-        assert api_release.wait(3)
-        context.emit(MetadataDelta(abstract='Independent API survives Service change'), sequence=1)
-    try:
-        task = submit_test_collection(registry, direct_ids=ExternalIds(doi='10.5555/host'), metadata=paper.metadata,
-            branches=[BranchSpec('document', document, service_id='publisher'), BranchSpec('api', api, service_id=None)])
-        assert entered.wait(2) and api_entered.wait(2)
-        change = host.begin_change(services=('publisher',))
-        registry.signal_cancel_targets(change.targets)
-        assert cancelled.wait(2)
-        assert not task.cancel_event.is_set()
-        late = submit_test_collection(registry, register=False, direct_ids=ExternalIds(doi='10.5555/late'), metadata=PaperMetadata(title='Late'),
-            branches=[BranchSpec('document', lambda _: pytest.fail('Renewed old Service epoch'), service_id='publisher')])
-        skipped = submit_test_collection(registry, direct_ids=ExternalIds(doi='10.5555/inapplicable'),
-            metadata=PaperMetadata(title='Inapplicable'), branches=[
-                BranchSpec('document', skip_reason='No applicable article page', service_id='publisher')])
-        assert skipped.future.result(3).collection_status == 'completed'
-        cleanup_release.set()
-        host.drain_change(change)
-        host.finish_change(change)
-        assert not task.future.done()
-        # Even when initialized after maintenance, this original admission cannot borrow new authority.
-        assert registry.register(late).future.result(3).collection_status == 'failed'
-        api_release.set()
-        finished = task.future.result(3)
-        assert finished.metadata.abstract == 'Independent API survives Service change'
-        assert {b.name: b.state for b in finished.collection.branches} == {'api': 'completed', 'document': 'cancelled'}
-    finally:
-        cleanup_release.set(); api_release.set()
-        host.shutdown(); host.join()
+            assert repository.get(paper.id) == before
 
 
 def test_library_changes_invalidate_access_by_issn_without_changing_repository_structure(tmp_path):
@@ -643,3 +552,42 @@ def test_library_changes_invalidate_access_by_issn_without_changing_repository_s
     finally:
         host.shutdown()
         host.join()
+
+
+def test_state_reads_keep_the_accepted_workspace_until_an_explicit_boundary(tmp_path, monkeypatch):
+    from library_application_helpers import create_paper
+    from electron_test_helpers import OfflineBridge
+    from fastapi.testclient import TestClient
+    from allfold.web.app import create_app
+
+    config, workspace, paper = create_paper(tmp_path)
+    app = create_app(config, electron_bridge=OfflineBridge(), diagnostics_root=tmp_path / 'logs')
+    host = app.state.workspace_tasks
+    accepted = host.accepted
+    other = tmp_path / 'different'
+    other.mkdir()
+    with PaperRepository.create(other) as repository:
+        seed_paper(repository, direct_ids=ExternalIds(pmid='42'),
+            metadata=PaperMetadata(title='Different Workspace'))
+        other_id = repository.repository_id
+    before = PaperRepository.open(workspace, read_only=True)
+    with before:
+        original = before.snapshot()
+
+    def unexpected(*args, **kwargs):
+        pytest.fail('A state read called the execution admission path')
+
+    monkeypatch.setattr(host, 'capture_inputs', unexpected)
+    monkeypatch.setattr(host, 'current', unexpected)
+    monkeypatch.setattr(host, 'read_configuration', unexpected)
+    contents = config.read_text().replace('output_dir: workspace', 'output_dir: different')
+    config.write_text(contents.replace('keyword_expression: causal', 'keyword_expression: inference'))
+    with TestClient(app, base_url='http://localhost') as client:
+        view = client.get('/api/ui/workspace').json()
+        assert view['repository_id'] == str(paper.repository_id) != str(other_id)
+        assert client.get('/api/login/state').status_code == 200
+        assert client.get('/api/ui/library/covers/search').status_code == 200
+        assert client.get('/api/research/workspaces').json()['repository_id'] == view['repository_id']
+        assert host.accepted is accepted
+        with PaperRepository.open(workspace, read_only=True) as repository:
+            assert repository.snapshot() == original

@@ -1,5 +1,4 @@
 """Purpose-driven Provider clients, batch lookup and identity binding helpers."""
-from dataclasses import dataclass
 
 from allfold.application.provider_evidence import EvidenceIndex
 from allfold.models import ExternalIds, ProviderRecordRef, ProviderWorkEvidence
@@ -43,33 +42,11 @@ class LookupSettlement:
         return True
 
 
-@dataclass(frozen=True)
-class LookupIssue:
-    provider: str
-    identifier: str
-    message: str
-    status: str = 'failed'
-
-
-@dataclass(frozen=True)
-class LookupFact:
-    provider: str
-    namespace: str
-    identifier: str
-    status: str
-    capability: str | None = None
-
-
-def formal_records(records, root_ids):
-    """Expand direct formal identities only; declared relations never own a root."""
-    return EvidenceIndex(records).formal(root_ids)
-
-
 def _batch_lookup(client, provider, namespace, identifiers, capability, cancel_event):
     from allfold.providers.integrated import Cancelled, DiscoveryError
     from allfold.providers.supplemental import PartialLookup
     if cancel_event is not None and cancel_event.is_set():
-        return {identifier: Cancelled('Necessary metadata cancelled') for identifier in identifiers}
+        return {identifier: Cancelled('Metadata lookup cancelled') for identifier in identifiers}
     try:
         if client is None:
             raise DiscoveryError('Selected metadata adapter is unavailable')
@@ -142,11 +119,3 @@ def _batch_lookup(client, provider, namespace, identifiers, capability, cancel_e
         return output
     except (ValueError, OSError, RuntimeError, TypeError, AttributeError) as error:
         return {identifier: error for identifier in identifiers}
-
-
-def bind_records(supplements, identities):
-    """A primary response identity establishes the root, never a related alias.
-
-    A native reverse response may also contain details linked by that root.
-    """
-    return EvidenceIndex(supplements).partition(identities)

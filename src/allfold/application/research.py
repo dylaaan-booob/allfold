@@ -39,6 +39,41 @@ class ResearchTarget(BaseModel):
     workspace_id: UUID
 
 
+class PaperTarget(BaseModel):
+    model_config = ConfigDict(extra='forbid', frozen=True)
+
+    repository_id: UUID
+    paper_id: UUID
+
+
+class MaterialRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid', frozen=True)
+
+    kind: Literal['body', 'supplement']
+    operation: Literal['download', 'import']
+    mode: Literal['initial', 'repair', 'replace'] = 'initial'
+    expected_material_id: UUID | None = None
+    url: Annotated[str, StringConstraints(min_length=1, max_length=8192)] | None = None
+    handoff_id: UUID | None = None
+    filename: Annotated[str, StringConstraints(min_length=1, max_length=255)] | None = None
+    source_version: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)] | None = None
+
+    @model_validator(mode='after')
+    def validate_operation(self):
+        if (self.expected_material_id is None) != (self.mode == 'initial'):
+            raise ValueError('Repair or replacement requires the current material ID')
+        if self.mode == 'replace' and self.kind != 'body':
+            raise ValueError('Replacement requires a current body')
+        if self.operation == 'import':
+            if self.url is not None:
+                raise ValueError('Import requires a local file')
+        elif (self.kind == 'supplement') != (self.url is not None) or any(
+            value is not None for value in (self.handoff_id, self.source_version)
+        ):
+            raise ValueError('Only Supplement Download takes a selected URL. Import takes a handoff or file selection')
+        return self
+
+
 class RecordRef(BaseModel):
     model_config = ConfigDict(extra='forbid', frozen=True)
 
@@ -56,7 +91,8 @@ class ReadRequest(BaseModel):
     model_config = ConfigDict(extra='forbid', frozen=True)
 
     scope: Literal['workspaces', 'context', 'staging', 'papers', 'exclusions', 'library_papers',
-                   'search_history', 'search', 'current_results', 'new_records', 'paper', 'material', 'query_guide',
+                   'search_history', 'search', 'current_results', 'new_records', 'paper', 'material', 'materials',
+                   'completion', 'query_guide',
                    'relation_facts', 'followed_sources']
     repository_id: UUID | None = None
     workspace_id: UUID | None = None
@@ -132,12 +168,7 @@ def _candidate(record):
         record = record.model_copy(update={'external_ids': direct_search_ids(record)})
     if not strong_identifiers(record.external_ids):
         return None
-    versions = ()
-    if record.provenance.provider == 'europe_pmc' and record.publication_type == 'preprint':
-        # Only Europe PMC's native PPR versionList produces these version references.
-        versions = tuple(DirectIdentity('europe_pmc', ref.record_id) for ref in record.related_ids
-                         if ref.provider == 'europe_pmc' and ref.relation == 'version'
-                         and ref.record_id.startswith('PPR:') and ref.record_id != record.external_ids.europe_pmc)
+    versions = SearchCandidate.native_version_identities(record)
     if record.title is None:
         return SearchCandidate(record.external_ids, additional_identities=versions, titleless_evidence=record)
     return SearchCandidate(record.external_ids, SearchCandidate.normalize_evidence(record), additional_identities=versions)
@@ -173,8 +204,9 @@ def _page(items, query):
 
 
 class ResearchService:
-    def __init__(self, host: WorkspaceTaskHost, *, login, bridge, browser_lock, publish):
+    def __init__(self, host: WorkspaceTaskHost, *, login, bridge, browser_lock, publish, completion=None, materials=None):
         self.host, self._publish = host, publish
+        self.completion, self._materials = completion, materials
         self._wos = WoSBrowserQuery(login, bridge=bridge, browser_lock=browser_lock, workspace_tasks=host)
         # The Host's settings admission lock also orders Search admission, batch
         # commits, cancellation and Workspace screening.
@@ -190,6 +222,16 @@ class ResearchService:
             return followed_scope(configuration.browser if configuration else None, offset=query.offset, limit=query.limit)
         if query.scope != 'workspaces' and query.repository_id is None:
             raise ValueError('Supply repository_id from the Workspace list')
+        if query.scope == 'materials':
+            if query.paper_id is None:
+                raise ValueError('Material catalogue requires paper_id')
+            page = self._materials.materials(query.paper_id, query.repository_id, offset=query.offset, limit=query.limit)
+            return dict(repository_id=query.repository_id, paper_id=query.paper_id, next_offset=page.next_offset,
+                        tasks=page.tasks, items=[dict(material_id=item.material_id, kind=item.kind,
+                            display_name=item.display_name, acquisition=item.acquisition,
+                            source_url=item.reference.source_url, source_version=item.source_version,
+                            acquired_at=item.acquired_at, available=item.available, size_bytes=item.reference.size_bytes)
+                            for item in page.materials])
         try:
             with self.host.research_repository(read_only=True, expected_repository_id=query.repository_id) as repository:
                 return {'repository_id': repository.repository_id, **self._read(repository, query)}
@@ -204,6 +246,10 @@ class ResearchService:
     def _read(self, repository, query):
         scope, workspace, search = query.scope, query.workspace_id, query.search_id
         paging = dict(limit=query.limit + 1, offset=query.offset)
+        if scope == 'completion':
+            if query.paper_id is None:
+                raise ValueError('Completion status requires paper_id')
+            return {'completion': repository.get(query.paper_id).completion}
         if scope == 'workspaces':
             return _page(repository.list_workspaces(active_only=True, **paging), query)
         if scope == 'library_papers':
@@ -248,6 +294,40 @@ class ResearchService:
                 view='new' if scope == 'new_records' else 'current', **paging)
             return {'search': history, **_page(items, query)}
         raise ValueError('Unsupported Read scope')
+
+    def complete_metadata(self, target: PaperTarget, operation: Literal['api', 'web']):
+        return self.completion.start(target.repository_id, target.paper_id, operation)
+
+    def retry_completion(self, target: PaperTarget, task_id: UUID):
+        return self.completion.retry(target.repository_id, target.paper_id, task_id)
+
+    def material_handoff(self, target: PaperTarget):
+        return self._materials.handoff(target.paper_id, target.repository_id)
+
+    def acquire_material(self, target: PaperTarget, request: MaterialRequest, *, selected_path=None, selected_identity=None):
+        if request.operation == 'import' and (selected_path is None) == (request.handoff_id is None):
+            raise ValueError('Import requires one approved local file or handoff')
+        if selected_path is not None and request.operation != 'import':
+            raise ValueError('Only Import accepts a selected local file')
+        options = request.model_dump()
+        if selected_path is not None:
+            options.update(selected_path=selected_path, selected_identity=selected_identity)
+        result = self._materials.start_material(target.paper_id, target.repository_id, **options)
+        receipt = dict(repository_id=target.repository_id, paper_id=target.paper_id)
+        if getattr(result, 'download_token', None) is None:
+            return dict(receipt, outcome=result.status, material_id=result.paper.material.material_id)
+        return dict(receipt, outcome='accepted', task_id=result.task_id, attempt=result.download_token.attempt,
+                    material_id=result.download_token.material_id)
+
+    def locate_material(self, target: PaperTarget, material_id: UUID):
+        return self._materials.locate(target.paper_id, target.repository_id, material_id)
+
+    def cancel_paper_task(self, target: PaperTarget, task_id: UUID, attempt: int | None = None):
+        if attempt is None:
+            return {'completion': self.completion.cancel(target.repository_id, target.paper_id, task_id)}
+        # Runtime material task IDs use the hexadecimal UUID spelling.
+        accepted = self._materials.cancel(target.paper_id, target.repository_id, task_id.hex, attempt)
+        return dict(accepted=accepted)
 
     def _history(self, history):
         job = self._jobs.get(history.id)
@@ -299,6 +379,7 @@ class ResearchService:
     def screen(self, target: ResearchTarget, request: ScreeningRequest):
         from allfold.persistence.paper_models import LiteratureRef
 
+        first_selections = []
         with self.host.research_repository(expected_repository_id=target.repository_id) as repository:
             workspace = target.workspace_id
             if request.action == 'reset_staging':
@@ -309,11 +390,16 @@ class ResearchService:
                                     for key in request.exclusion_ids]}
             else:
                 items = tuple(LiteratureRef(**ref.model_dump()) for ref in request.records)
-                operation = repository.select_batch if request.action == 'select' else repository.exclude_batch
-                result = {'items': operation(workspace, items)}
+                if request.action == 'select':
+                    result = {'items': repository.select_batch(workspace, items, first_selections=first_selections)}
+                else:
+                    result = {'items': repository.exclude_batch(workspace, items)}
         if request.action == 'reset_staging':
             for job in jobs:
                 self._cancel_native(job)
+        if completion := getattr(self, 'completion', None):
+            for paper_id in first_selections:
+                completion.start_selected(target.repository_id, paper_id)
         return {'repository_id': target.repository_id, **result}
 
     def start(self, target: ResearchTarget, query: SearchQuery):
@@ -476,6 +562,12 @@ class ResearchService:
         def batch(records, retrieved, matched_total):
             self._save(job, records, retrieved, matched_total)
 
+        def save_lookups(lookups):
+            target = job.target
+            with self.host.research_repository(job.inputs, expected_repository_id=target.repository_id) as repository:
+                self._guard(job)
+                repository.save_search_lookups(target.workspace_id, job.search_id, lookups)
+
         if job.plan.wos_expression is not None:
             try:
                 outcome = self._wos.execute(inputs=job.inputs, service_id=query.service_id, query=job.plan.wos_expression,
@@ -497,7 +589,8 @@ class ResearchService:
                                     providers=(query.provider,), credential=job.inputs.credential) as clients:
             client = clients.provider(query.provider)
             if isinstance(query, ExactSearch):
-                return exact_lookup(client, namespace=query.namespace, identifiers=job.plan.facts['identifiers'], batch=batch)
+                return exact_lookup(client, namespace=query.namespace, identifiers=job.plan.facts['identifiers'], batch=batch,
+                                    save_lookups=save_lookups)
             if isinstance(query, RelationSearch):
                 return relation_search(client, query_type=query.query_type, direction=query.direction,
                     namespace=query.namespace, identifier=job.plan.facts['identifier'], limit=query.limit,

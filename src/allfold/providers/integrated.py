@@ -431,6 +431,7 @@ class DiscoveryClient:
             return self.cache.get((namespace, normalized, capability))
 
     def _pubmed_lookup_many(self, namespace, identifiers, *, capability):
+        from allfold.models import with_metadata_lookup
         from allfold.providers.pubmed import fetch_records, summary_records
         if namespace != 'pmid' or capability not in {'summary','fetch'}:
             raise DiscoveryError('PubMed exact batches require PMID and summary/fetch capability')
@@ -471,7 +472,8 @@ class DiscoveryClient:
                                 'dates': tuple(dict.fromkeys((*known.dates, *record.dates))),
                                 'related_ids': tuple(dict.fromkeys((*known.related_ids, *record.related_ids))),
                             })
-                        self._remember_pubmed(record, capability)
+                        self._remember_pubmed(with_metadata_lookup(record, 'pmid', pmid, capability,
+                            complete=found == set(group)), capability)
                     with self._cache_lock:
                         for value in set(group)-found:
                             self.cache[('pmid',value,capability)] = DiscoveryError('Incomplete: PubMed exact batch omitted PMID ' + value)
