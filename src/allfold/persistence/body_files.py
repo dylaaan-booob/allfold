@@ -270,11 +270,13 @@ class ManagedBodyFiles:
         # The permanent link is durable. Auxiliary retirement cannot undo it or
         # turn it into an unassociated failed transfer.
         try:
+            self._live(documents, staging, disposal)
             self._retire(temporary, source, disposal, proof)
         except (OSError, UnsafePaperDatabase) as error:
             self.cleanup_errors.append(error)
         if proof.native_directory is not None:
             try:
+                self._live(documents, staging, disposal)
                 self._remove_native(staging, disposal, proof)
             except (OSError, UnsafePaperDatabase) as error:
                 self.cleanup_errors.append(error)
@@ -282,10 +284,14 @@ class ManagedBodyFiles:
 
     def verify_published(self, proof, size_bytes):
         _, target = self._validate_names(proof)
-        documents, staging, disposal = self._directories(proof)
-        if self._owned(target, documents, proof).st_size != size_bytes:
-            raise UnsafePaperDatabase('Published original changed')
-        self._live(documents, staging, disposal)
+        with ExitStack() as opened:
+            documents = self._directory(opened, 'Documents', self.root)
+            if identity(os.fstat(self.root)) != proof.workspace or identity(os.fstat(documents)) != proof.documents:
+                raise UnsafePaperDatabase('Published original directory changed')
+            self._live_documents(documents)
+            if self._owned(target, documents, proof).st_size != size_bytes:
+                raise UnsafePaperDatabase('Published original changed')
+            self._live_documents(documents)
 
     def _retire(self, name, directory, disposal, proof):
         # Move first, then verify the moved inode. A competing replacement of the

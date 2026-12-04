@@ -1044,6 +1044,122 @@ def test_completed_body_survives_temporary_cleanup_and_late_cancellation(tmp_pat
         host.shutdown(); host.join()
 
 
+@pytest.mark.parametrize('auxiliary', ['.downloads', '.downloads/.cleanup'])
+def test_published_body_settles_after_an_auxiliary_directory_moves(tmp_path, monkeypatch, auxiliary):
+    import allfold.persistence.body_files as body_files
+    from allfold.application.body_downloads import submit_body_download
+
+    host, workspace, paper, bridge, candidate = application_host(tmp_path)
+    documents = workspace / 'Documents'
+    active = documents / auxiliary
+    moved = active.with_name('moved-auxiliary')
+    final_path = documents / f'{paper.id}.pdf'
+    temporary = documents / '.downloads' / f'{paper.id}.1.part'
+    real_fsync = body_files.os.fsync
+
+    def fsync_then_move(descriptor):
+        real_fsync(descriptor)
+        if final_path.exists() and not moved.exists():
+            active.rename(moved)
+            active.mkdir(mode=0o700)
+            (active / 'unrelated').write_bytes(b'untouched')
+
+    monkeypatch.setattr(body_files.os, 'fsync', fsync_then_move)
+    try:
+        task = submit_body_download(host, paper, candidates=(candidate,))
+        assert bridge.started.wait(2)
+        bridge.finish()
+        result = task.future.result(3)
+        assert result.status == 'completed' and not host.active
+        assert (workspace / result.paper.body.relative_path).read_bytes() == b'body'
+        assert (active / 'unrelated').read_bytes() == b'untouched'
+        retained_temporary = moved / temporary.name if auxiliary == '.downloads' else temporary
+        assert retained_temporary.read_bytes() == b'body'
+        if auxiliary == '.downloads/.cleanup':
+            assert list(moved.iterdir()) == []
+    finally:
+        if hasattr(bridge, 'result') and not bridge.result.done():
+            bridge.result.set_result({'kind': 'cancelled', 'outcome': 'cancelled'})
+        host.shutdown()
+        host.join()
+
+
+@pytest.mark.parametrize(('kind', 'phase'), [
+    ('supplement', 'temporary'), ('supplement', 'published'), ('body', 'published'),
+])
+def test_explicit_repair_settles_only_the_interrupted_target(tmp_path, kind, phase):
+    from pathlib import Path
+    from allfold.application.body_downloads import BodyDownloadService
+    from allfold.application.workspace_tasks import WorkspaceTaskHost
+
+    host, workspace, paper, _, _ = application_host(tmp_path)
+    selected = tmp_path / ('original.pdf' if kind == 'body' else 'data.csv')
+    signature = b'%PDF-' if kind == 'body' else b''
+    selected.write_bytes(signature + b'original data')
+    try:
+        service = BodyDownloadService(host)
+        imported = service.start_material(paper.id, paper.repository_id, kind=kind, operation='import',
+            selected_path=selected)
+        assert imported.future.result(3).status == 'completed'
+        material, = service.materials(paper.id, paper.repository_id).materials
+        Path(service.locate(paper.id, paper.repository_id, material.material_id).path).unlink()
+        assert service.locate(paper.id, paper.repository_id, material.material_id).status == 'missing'
+    finally:
+        host.shutdown()
+        host.join()
+
+    # Leave the same file and database evidence as a stopped process in the
+    # prior lifecycle, with either an unfinished writer or an unassociated link.
+    with PaperRepository.open(workspace) as repository:
+        paper = repository.get(paper.id)
+        interrupted = repository.begin_download(paper.token, lifecycle_id=uuid4(), kind=kind,
+            operation='import', mode='repair', expected_material_id=material.material_id, display_name=selected.name)
+        with ManagedBodyFiles(workspace, paper.id, interrupted.attempt, material_id=interrupted.output_id,
+                extension=interrupted.extension) as files:
+            proof = files.prepare()
+            repository.record_download_output(interrupted, proof)
+            (workspace / proof.temporary).write_bytes(b'interrupted bytes')
+            if phase == 'published':
+                files.publish(proof)
+
+    previous_file = workspace / (proof.temporary if phase == 'temporary' else proof.target)
+    parked = previous_file.with_name(previous_file.name + '.held')
+    previous_file.rename(parked)
+    previous_file.write_bytes(b'unrelated')
+    restarted = WorkspaceTaskHost(host.config_path)
+    service = BodyDownloadService(restarted)
+
+    def repair():
+        return service.start_material(paper.id, paper.repository_id, kind=kind, operation='import',
+            mode='repair', expected_material_id=material.material_id, selected_path=selected)
+
+    try:
+        with pytest.raises(InvalidPaperState, match='Previous material output'):
+            repair()
+        assert previous_file.read_bytes() == b'unrelated' and parked.read_bytes() == b'interrupted bytes'
+        with PaperRepository.open(workspace) as repository:
+            saved_materials, attempts = repository.materials(paper.id, offset=0, limit=10)
+            assert [(item.material_id, item.available) for item in saved_materials] == [(material.material_id, False)]
+            previous = next(item for item in attempts if item.token.task_id == interrupted.task_id)
+            assert previous.status == 'failed' and previous.reason == 'interrupted' and previous.output == proof
+            with pytest.raises(InvalidPaperState, match='Previous material output'):
+                repository.begin_download(paper.token, lifecycle_id=uuid4(), kind=kind,
+                    operation='import', mode='repair', expected_material_id=material.material_id)
+        previous_file.unlink()
+        parked.rename(previous_file)
+        selected.write_bytes(signature + b'repaired data')
+        replacement = repair()
+        assert replacement.future.result(3).status == 'completed'
+        assert replacement.download_token.attempt == interrupted.attempt + 1
+        assert not previous_file.exists()
+        current, = service.materials(paper.id, paper.repository_id).materials
+        assert current.material_id != material.material_id and current.available
+        assert Path(service.locate(paper.id, paper.repository_id, current.material_id).path).read_bytes() == signature + b'repaired data'
+    finally:
+        restarted.shutdown()
+        restarted.join()
+
+
 def test_parent_cancellation_before_body_association_settles_original_output(tmp_path, monkeypatch):
     from threading import Event
     from allfold.application.body_downloads import submit_body_download

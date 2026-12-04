@@ -1774,6 +1774,10 @@ class PaperRepository:
                                  self._download_params(paper_id, target_key)).fetchone()
         return self._decode_download(paper_id, row)
 
+    def supplement_repair_attempt(self, paper_id, material_id):
+        with self._database.transaction() as connection:
+            return self._download_record(connection, paper_id, str(material_id))
+
     def _require_material_target(self, connection, paper, kind, mode, expected_material_id):
         if kind == 'body' and mode == 'initial':
             if paper.body_acquired:
@@ -1809,6 +1813,8 @@ class PaperRepository:
             saved = self._download_record(connection, paper.id, target_key)
             if saved is not None and saved.active:
                 raise InvalidPaperState("Material target already has an acquisition")
+            if saved is not None and saved.token.output_id is not None and saved.output is not None:
+                raise InvalidPaperState("Previous material output must settle before retry")
             attempt = saved.token.attempt + 1 if saved else 1
             primary = paper.primary_identity
             if primary is None:
@@ -1854,12 +1860,15 @@ class PaperRepository:
                 self._changed(connection, paper.id)
             return self._read(connection, paper.id)
 
-    def record_download_output(self, token, output):
+    def record_download_output(self, token, output, *, expected=_UNOBSERVED):
+        """Record writer ownership or clear a captured, ended attempt's output."""
         output = OutputOwnership.model_validate(output) if output is not None else None
         with self._database.transaction(write=True) as connection:
             paper, saved = self._require_download(connection, token, settlement=True)
             if saved.status == 'completed':
                 raise InvalidPaperState("Completed material ownership cannot be changed")
+            if expected is not _UNOBSERVED and (saved.active or saved.output != expected):
+                raise StaleWriteError("Previous material output changed before settlement")
             if output is not None:
                 self._require_download(connection, token)
                 if saved.output is not None or output.target != token.relative_path:

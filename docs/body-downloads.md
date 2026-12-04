@@ -31,7 +31,7 @@ Admission uses the current Repository host, Paper gate and scheduler:
 | Captured body is missing | Explicit repair can Download or Import a new original. |
 | Current body is available and replacement is authorized | Replace using its exact material ID. The existing association survives until the new original commits. |
 | A write already owns the material target | The owner remains through actual settlement. Independent Supplements and Metadata Completion keep their own owners. |
-| Failed, cancelled or interrupted attempt | The next explicit operation can settle its original output. A pre-existing permanent target causes a no-clobber conflict. |
+| Failed, cancelled or interrupted attempt | An explicit repair or replacement retry settles the preceding attempt's owned output before admission. If cleanup cannot be confirmed, the previous proof stays available. Initial body Download retains its stable permanent pathname and no-clobber behavior. |
 
 Each reservation owns the applicable discovery, transfer and cleanup. Membership,
 exclusion and Workspace selection leave shared task authority intact. The first
@@ -422,9 +422,10 @@ Chromium's separate cancellation cleanup has the accepted exception above.
 After transport/writer settlement, `complete_attempt` publishes the output and
 uses one short `complete_download` transaction for the body, successful provenance,
 completed status and revision. Network and long file work occur outside SQLite
-write transactions. The exact original Repository/Paper/attempt and body write
-ownership are checked at this transaction, without replaying network eligibility
-or a second publication verification. The returned committed record establishes
+write transactions. At association, Python rechecks the original Repository,
+Paper, attempt, write ownership and the published inode in its live Documents
+directory. The final file check is independent of auxiliary directory cleanup.
+The returned committed record establishes
 success; no final reread, notification, diagnostic or owner-release write is
 required. Duplicate terminal delivery is idempotent.
 

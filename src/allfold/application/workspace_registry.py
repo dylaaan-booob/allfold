@@ -13,6 +13,7 @@ from uuid import UUID, uuid4
 from allfold.application.dynamic_dispatch import DynamicScheduler, SettledFuture
 from allfold.application.paper_task_state import DownloadExecution, PaperOccupancy, PaperTaskState
 from allfold.application.task_authority import NativeAccessBinding, TaskAuthority
+from allfold.persistence.body_files import ManagedBodyFiles
 from allfold.persistence.paper_database import DATABASE_NAME
 from allfold.persistence.paper_models import DownloadToken
 from allfold.persistence.paper_repository import (
@@ -473,6 +474,25 @@ class WorkspaceRegistry:
                 return owner
             raise StaleWriteError('Captured Download attempt changed')
 
+    def _settle_previous_output(self, repository, previous):
+        if previous is None or previous.output is None or previous.active:
+            return
+        token = previous.token
+        # Initial body Download reuses a stable pathname. Its prior permanent
+        # entry stays in place and keeps the existing no-clobber behavior.
+        stable_body_path = token.output_id is None
+        try:
+            with ManagedBodyFiles(self.workspace, token.paper_id, token.attempt, material_id=token.output_id,
+                    extension=token.extension, expected_workspace=self._identity[0]) as files:
+                files.cleanup(previous.output, associated=stable_body_path)
+        except (OSError, ValueError, PaperStorageError) as error:
+            self._fault(previous, 'body-file-cleanup', error)
+            if not stable_body_path:
+                raise InvalidPaperState('Previous material output must settle before retry') from None
+        else:
+            if not stable_body_path:
+                repository.record_download_output(token, None, expected=previous.output)
+
     def reserve_body_download(self, paper_id, *, expected_token, body_request, caller_deadline=None, inputs=None):
         paper_id = UUID(str(paper_id))
         inputs = self._capture_inputs(inputs)
@@ -487,6 +507,7 @@ class WorkspaceRegistry:
             self._check_admission(authority)
             with self._repository() as repository:
                 paper = repository.get(paper_id)
+                previous = None
                 if is_body:
                     if paper.token.body_identity != expected_token.body_identity:
                         raise StaleWriteError('Captured Body generation changed')
@@ -498,15 +519,7 @@ class WorkspaceRegistry:
                     paper = repository.get(paper_id)
                     if (paper.download.token.attempt if paper.download else 0) != body_request.prior_attempt:
                         raise StaleWriteError('Captured body attempt changed')
-                    if paper.download is not None and paper.download.output is not None:
-                        from allfold.persistence.body_files import ManagedBodyFiles
-                        try:
-                            previous = paper.download.token
-                            with ManagedBodyFiles(self.workspace, paper.id, previous.attempt, material_id=previous.output_id,
-                                    extension=previous.extension, expected_workspace=self._identity[0]) as files:
-                                files.cleanup(paper.download.output, associated=True)
-                        except (OSError, ValueError, PaperStorageError) as error:
-                            self._fault(paper, 'body-file-cleanup', error)
+                    previous = paper.download
                 if paper.primary_identity != body_request.primary:
                     raise StaleWriteError('Captured primary Paper identity changed')
                 if not set(body_request.direct) <= {(identity.namespace, identity.value) for identity in paper.identities}:
@@ -515,9 +528,13 @@ class WorkspaceRegistry:
                     key = (paper_id, str(body_request.expected_material_id))
                     if key in self._reservations:
                         raise InvalidPaperState('Another operation owns this supplement')
+                    previous = repository.supplement_repair_attempt(paper_id, body_request.expected_material_id)
                     if (ended := self._ended_attempts.get(key)) is not None:
-                        repository.finish_download(ended, status='failed', reason='storage-error')
+                        if previous is not None and previous.token == ended:
+                            repository.finish_download(ended, status='failed', reason='storage-error')
+                            previous = repository.supplement_repair_attempt(paper_id, body_request.expected_material_id)
                         del self._ended_attempts[key]
+                self._settle_previous_output(repository, previous)
                 download_token = repository.begin_download(paper.token, lifecycle_id=self.lifecycle_id,
                     kind=body_request.kind, operation=body_request.operation, mode=body_request.mode,
                     expected_material_id=body_request.expected_material_id, display_name=body_request.filename,
