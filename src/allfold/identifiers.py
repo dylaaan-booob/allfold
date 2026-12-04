@@ -6,6 +6,21 @@ import re
 from typing import Any
 
 
+_ISSN_PATTERN = re.compile(r"^[0-9]{4}-[0-9]{3}[0-9X]$")
+
+
+def normalize_journal_issn(raw: str) -> str:
+    """Normalize one ISSN/eISSN and validate its checksum."""
+    digits = raw.strip().upper().replace("-", "")
+    issn = f"{digits[:4]}-{digits[4:]}"
+    if not _ISSN_PATTERN.fullmatch(issn):
+        raise ValueError(f"invalid ISSN/EISSN {raw!r}; expected NNNN-NNNN")
+    values = [10 if character == "X" else int(character) for character in digits]
+    if sum(value * weight for value, weight in zip(values, range(8, 0, -1))) % 11:
+        raise ValueError(f"invalid ISSN/EISSN checksum for {issn!r}")
+    return issn
+
+
 def normalize_doi(value: Any) -> str | None:
     """Normalize a DOI without imposing syntax beyond the existing provider contract."""
 
@@ -35,7 +50,12 @@ def normalize_external_id(namespace: str, value: Any) -> str | None:
         return None
     value = value.strip()
     if namespace in {"doi", "biorxiv", "medrxiv"}:
-        return valid_doi(value)
+        doi = valid_doi(value)
+        if doi and doi.startswith("10.48550/arxiv.") and (family := normalize_external_id("arxiv", doi[15:])):
+            return "10.48550/arxiv." + family
+        if doi and namespace in {"biorxiv", "medrxiv"}:
+            return re.sub(r"v[0-9]+$", "", doi)
+        return doi
     if namespace == "openalex":
         value = value.removeprefix("https://openalex.org/").upper()
         return value if re.fullmatch(r"W[0-9]+", value) else None

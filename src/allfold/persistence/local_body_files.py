@@ -3,9 +3,8 @@ from contextlib import ExitStack
 import os
 from pathlib import Path
 import stat
-from uuid import uuid4
 
-from allfold.persistence.body_files import identity, _move_exclusive
+from allfold.persistence.body_files import identity
 from allfold.persistence.paper_database import UnsafePaperDatabase
 from allfold.persistence.paper_models import BodyReference
 from allfold.persistence.safe_write import _open_directory_nofollow
@@ -103,45 +102,3 @@ class CurrentBodyFile:
             raise FileNotFoundError('Body is absent')
         return dict(relative_path=self.relative_path, workspace=self.expected_workspace,
             directories=[identity(os.fstat(descriptor)) for _, _, descriptor in self.directories], file=self.file)
-
-    def delete(self, guard):
-        """Move without clobbering, verify the captured inode, then unlink privately.
-
-        A swapped source is restored without overwriting. A failed unlink also
-        attempts restoration; an unreturnable file remains private and untouched.
-        There is no orphan scan or persistent deletion/recovery queue.
-        """
-        if not self.verify():
-            return
-        documents = self.directories[0][2]
-        parent = documents
-        for name in ('.downloads', '.cleanup'):
-            try:
-                os.mkdir(name, mode=0o700, dir_fd=parent)
-            except FileExistsError:
-                pass
-            descriptor = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
-            self._stack.callback(os.close, descriptor)
-            self.directories.append((name, parent, descriptor))
-            parent = descriptor
-        private = os.fstat(parent)
-        if private.st_uid != os.getuid() or stat.S_IMODE(private.st_mode) != 0o700:
-            raise UnsafePaperDatabase('Body disposal directory must remain private')
-        slot = f'body-{uuid4().hex}.removed'
-        guard()
-        if not self.verify():
-            return
-        _move_exclusive(self.parts[-1], slot, self.parent, parent)
-        try:
-            info = os.stat(slot, dir_fd=parent, follow_symlinks=False)
-            self._regular(info)
-            if identity(info) != self.file:
-                raise UnsafePaperDatabase('Body was replaced before deletion')
-            self._live()
-            guard()
-            os.unlink(slot, dir_fd=parent)
-        except BaseException:
-            _move_exclusive(slot, self.parts[-1], parent, self.parent)
-            raise
-        os.fsync(parent)
-        os.fsync(self.parent)
