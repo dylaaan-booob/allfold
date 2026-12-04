@@ -102,7 +102,7 @@ const carsiResources=[
   {production:'First Catalog Product',url:'https://first.example/'},
   {production:'Matched Catalog Product',url:'https://matched.example/'},
 ];
-let gokbUnavailable=false,holdGokbResponse,holdServiceAutosave,holdImportPreview,holdImportConfirm;
+let gokbUnavailable=false,holdGokbResponse,holdServiceAutosave,holdImportPreview,holdImportConfirm,restoredJournal;
 const importPreviews=[],importConfirmations=[];
 const importMarkdown=['## Journals','| Journal | ISSN | eISSN |','| --- | --- | --- |',
   '| Synthetic Journal | | |','| Online Journal | | 0090-5364 |','| Dual Journal | 0003-1305 | 1537-2731 |'].join('\n');
@@ -309,6 +309,10 @@ const server=http.createServer((req,res)=>{
       for(const service of library?.access_services || []){
         const resource=service.access_method==='carsi' && carsiResources.find(row=>row.production===service.name);
         if(resource)service.access_url=resource.url;
+      }
+      if(restoredJournal && library?.journals){
+        library.journals=library.journals.map(row=>row.issn===restoredJournal.eissn?{...row,...restoredJournal}:row);
+        restoredJournal=null;
       }
       const nextLibrary=library && {...settings.values.library,...library};
       const sourceList=value=>value.journals.map(({name,issn,eissn})=>[name,issn,eissn]).sort();
@@ -911,7 +915,7 @@ async function verifyLibraryManagement() {
   record.papers.push(item);records.push(record);workspace.revision++;
   businessSocket.change({domain:'paper',resource:item.id});
   await ready("workspaceReader.entry('paper-unfollow')?.sourceKey==='0003-1305'");
-  const attach=async()=>{
+  const attach=async(savedKey=key)=>{
     await click('#s-add-journal');
     await js("document.getElementById('s-add-query').value='New Synthetic Journal'");
     await js("Array.from(document.querySelectorAll('#s-dialog-actions button')).find(button=>button.textContent==='Search').click()");
@@ -929,10 +933,10 @@ async function verifyLibraryManagement() {
       await js(`window.addedJournalServiceButton=${serviceButton}`);
       assert.ok(await js('addedJournalServiceButton?.disabled'),'Service choice was enabled before save');
     }finally{release();}
-    await ready(`${librarySelection}==='${key}' && window.allfoldAutosave.status==='Saved'`);
-    const saved=settings.values.library.journals.find(row=>row.issn===key);
+    await ready(`${librarySelection}==='${savedKey}' && window.allfoldAutosave.status==='Saved'`);
+    const saved=settings.values.library.journals.find(row=>row.issn===savedKey);
     assert.equal(saved.name,'New Synthetic Journal');
-    assert.ok(!saved.eissn,'Follow assigned the other untyped ISSN to eISSN');
+    assert.equal(saved.eissn,savedKey===key?'':key,'A restored Journal uses its previously saved identifier pair');
     assert.ok(await js(`${serviceButton}===addedJournalServiceButton && !addedJournalServiceButton.disabled`),
       'Following a Journal did not enable Service choice in the existing Journal File');
     await ready(`workspaceReader.entry('paper-unfollow')?.sourceKey==='${key}'`);
@@ -986,7 +990,8 @@ async function verifyLibraryManagement() {
   assert.equal(await js("document.getElementById('paper-source').textContent"),item.journal);
   assert.equal(await js("paperStore.get('paper-unfollow').body_present"),true);
   await navigate('library');
-  await attach();
+  restoredJournal={issn:'1552-681X',eissn:key};
+  await attach(restoredJournal.issn);
   await click('#s-remove-journal');
   await click('#s-dialog-actions .s-primary');
   await ready("window.allfoldAutosave.status==='Saved' && workspaceReader.entry('paper-unfollow')?.sourceKey==='0003-1305'");
