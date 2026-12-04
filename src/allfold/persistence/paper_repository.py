@@ -21,6 +21,7 @@ from allfold.persistence.paper_models import (
     OutputOwnership, PaperMetadata, PaperRecord, PreprintResult, ResearchContext, ResearchWorkspace,
     RetryToken, WorkspaceExclusion, WriteToken,
 )
+from allfold.paper_dates import merge_dates
 from allfold.pdf_facts import discovery_target_matches, merge_discovery_facts
 
 
@@ -706,6 +707,7 @@ class PaperRepository:
                 "preprints": paper.metadata.preprints + delta.preprints,
                 "sources": tuple(dict.fromkeys(paper.metadata.sources + delta.sources)),
                 "discovery_facts": merge_discovery_facts(paper.metadata.discovery_facts, delta.discovery_facts),
+                "date_evidence": merge_dates(paper.metadata.date_evidence, delta.date_evidence),
                 "preprint_evidence": tuple(dict.fromkeys(paper.metadata.preprint_evidence + delta.preprint_evidence)),
                 "preprint_relations": tuple(dict.fromkeys(paper.metadata.preprint_relations + delta.preprint_relations)),
                 "first_public_at": paper.metadata.first_public_at or delta.first_public_at,
@@ -843,9 +845,15 @@ class PaperRepository:
 
     def complete_download(self, token, *, size_bytes, source_url=None, pdf_source=None, fallback_used=None,
                           direct_identities=None, source_version: str | None = None):
+        if source_version is not None:
+            if not isinstance(source_version, str) or not source_version.strip():
+                raise ValueError("Material source version requires explicit text")
+            source_version = source_version.strip()
         with self._database.transaction(write=True) as connection:
             paper = self._require_download(connection, token, settlement=True)
             if paper.download.status == 'completed':
+                if paper.body is None or paper.body_generation != token.write.body_generation + 1:
+                    raise StaleWriteError("The completed download is no longer the current original")
                 return paper
             self._require_download(connection, token)
             if direct_identities is not None and tuple((item.namespace, item.value) for item in paper.identities) != direct_identities:

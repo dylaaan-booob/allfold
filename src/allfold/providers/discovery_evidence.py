@@ -46,7 +46,7 @@ def _openalex_associations(raw, now):
     return related, refs, locations
 
 
-def normalize_openalex(raw, source):
+def normalize_openalex(raw, _source):
     if (raw.get('primary_location') or {}).get('raw_type') == 'journal-issue':
         return None
     record_id = str(raw.get('id') or '')
@@ -74,16 +74,18 @@ def normalize_openalex(raw, source):
             source_identity = OpenAlexSource(source_id=source_id)
     source_name = venue.get('display_name')
     preprint = raw.get('type') in {'preprint', 'posted-content'}
+    conference = source_name if venue.get('type') == 'conference' else None
     is_journal = not preprint and venue.get('type') in {None, 'journal'} and bool(source_name)
+    work_type = 'preprint' if preprint else 'conference' if conference else 'journal' if is_journal else None
     return ProviderWorkEvidence(provenance=MetadataSource(provider='openalex', record_id=record_id, retrieved_at=now, url=record_id),
         title=raw.get('title'), journal=source_name if is_journal else None, journal_issns=issns,
         source_identity=source_identity, source_name=source_name,
-        publication_type='preprint' if preprint else 'journal' if is_journal else None,
+        conference=conference, publication_type=work_type,
         publication_date=raw.get('publication_date'),
         related_dois=tuple(sorted(related - {identifiers['doi']})), related_ids=tuple(sorted(refs, key=lambda x: (x.provider, x.record_id))),
         locations=tuple(locations), abstract=' '.join(tokens[i] for i in sorted(tokens)) or None,
         discovery_facts=(openalex_discovery_facts(raw, now),),
-        external_ids=ExternalIds(**identifiers), monitor_journal_issns=source.issns,
+        external_ids=ExternalIds(**identifiers),
         authors=tuple(Author(name=x['author']['display_name']) for x in raw.get('authorships', []) if x.get('author', {}).get('display_name')))
 
 
@@ -149,7 +151,7 @@ def _europe_pmc_associations(raw):
     return identity, preprint, ids, related, refs, dates, version
 
 
-def normalize_europe_pmc(raw, source):
+def normalize_europe_pmc(raw, _source):
     if not raw.get('title'):
         raise DiscoveryError('Europe PMC record lacks title')
     source_id, record_id = raw.get('source'), raw.get('id')
@@ -168,7 +170,7 @@ def normalize_europe_pmc(raw, source):
         journal_issns=() if preprint else issns,
         publication_type='preprint' if preprint else 'journal', publication_date=raw.get('firstPublicationDate'),
         related_dois=tuple(sorted(related - {ids['doi']})), related_ids=tuple(sorted(refs, key=lambda x: (x.provider, x.record_id))),
-        dates=tuple(dates), abstract=raw.get('abstractText'), external_ids=ExternalIds(**ids), monitor_journal_issns=source.issns,
+        dates=tuple(dates), abstract=raw.get('abstractText'), external_ids=ExternalIds(**ids),
         indexed_terms=tuple(ProviderTopic(value=k, source='europe_pmc', kind='keyword') for k in keywords if isinstance(k, str) and k)
             + tuple(ProviderTopic(value=k['descriptorName'], source='europe_pmc', kind='mesh') for k in raw.get('meshHeadingList', {}).get('meshHeading', []) if k.get('descriptorName')),
         authors=tuple(Author(name=x['fullName']) for x in raw.get('authorList', {}).get('author', []) if x.get('fullName')))

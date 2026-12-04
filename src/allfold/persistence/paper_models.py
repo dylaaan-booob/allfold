@@ -11,11 +11,12 @@ from pydantic import ConfigDict, Field, field_validator
 
 from allfold.source_identity import SerialSource, SourceIdentity, reliable_serial_identifiers
 from allfold.abstract_text import normalize_abstract_text
-from allfold.identifiers import normalize_external_id
-from allfold.pdf_facts import PdfDiscoveryFacts, merge_discovery_facts
+from allfold.identifiers import normalize_external_id, strong_identifiers
+from allfold.pdf_facts import PdfDiscoveryFacts, discovery_facts_from_records, merge_discovery_facts
+from allfold.paper_dates import date_value, known_preprint_families, preprint_query_refs
 from allfold.models import (
     Author, CanonicalPaper, DomainModel, EvidenceDate, EvidenceDateKind, MetadataSource, NonEmptyStr,
-    ProviderRecordRef, ProviderTopic, parse_publication_date,
+    ProviderRecordRef, ProviderTopic, ProviderWorkEvidence, parse_publication_date,
 )
 
 
@@ -91,14 +92,49 @@ class PaperMetadata(DomainModel):
     first_public_at: str | None = None
 
     @classmethod
-    def from_canonical(cls, paper: CanonicalPaper) -> PaperMetadata:
-        """Persist supplied Paper facts with their own source and relation evidence."""
+    def from_canonical(cls, paper: CanonicalPaper, *, records: tuple[ProviderWorkEvidence, ...] = (),
+                       first_public_complete=True) -> PaperMetadata:
+        """Persist bibliography and evidence for the captured direct Paper."""
         fields = paper.model_dump(include={
             "authors", "sources", "journal_issns", "source_identity", "source_name", "volume",
             "issue", "pages", "article_number", "references", "citations", "related_works",
-            "preprint_relations", "topics", "indexed_terms", "date_evidence",
+            "topics", "indexed_terms", "date_evidence",
         })
-        return cls.model_validate(paper.metadata.model_dump() | fields | {"discovered_at": paper.workflow.discovered_at})
+        records = tuple(records)
+        ordinary = tuple(date_value(item) for item in paper.date_evidence
+                         if item.kind != EvidenceDateKind.PREPRINT and item.publication_type != "preprint"
+                         and item.month is not None and item.provider != "repository")
+        proof = tuple(item for item in paper.date_evidence if item.kind == EvidenceDateKind.PREPRINT)
+        relations = set(paper.preprint_relations).union(preprint_query_refs(proof))
+        for identity, family in known_preprint_families(records).items():
+            provider, _, record_id = identity.partition(":")
+            relations.add(ProviderRecordRef(provider=provider, record_id=record_id,
+                                           relation="preprint", version_family=family))
+        preprints = []
+        for item in proof:
+            if item.provider not in {"arxiv", "biorxiv", "medrxiv", "europe_pmc", "crossref"} or not item.record_id:
+                continue
+            identifier = item.record_id
+            if item.provider in {"biorxiv", "medrxiv"} and identifier.rpartition(":")[2].isdigit():
+                identifier = identifier.rpartition(":")[0]
+            try:
+                preprints.append(PreprintResult(provider=item.provider, identifier=identifier, date=date_value(item),
+                    version=item.version, url=item.url, version_family=item.version_family, first_version=item.first_version))
+            except ValueError:
+                # A source event label need not be a supported query identifier.
+                continue
+        facts = discovery_facts_from_records(records, strong_identifiers(paper.external_ids),
+                                             preprint_root=paper.metadata.publication_type == "preprint")
+        first_public = paper.metadata.first_public_at
+        if not first_public_complete:
+            qualified_dates = {record.first_public_at for record in records if record.first_public_at}
+            first_public = qualified_dates.pop() if len(qualified_dates) == 1 else None
+        return cls.model_validate(paper.metadata.model_dump() | fields | {
+            "discovered_at": paper.workflow.discovered_at, "ordinary_dates": ordinary,
+            "discovery_facts": facts, "preprint_evidence": proof, "preprints": tuple(preprints),
+            "preprint_relations": tuple(sorted(relations, key=lambda ref: ref.model_dump_json())),
+            "first_public_at": first_public,
+        })
 
     @property
     def actual_journal_issns(self) -> tuple[str, ...]:
@@ -161,6 +197,7 @@ class MetadataDelta(DomainModel):
     preprints: tuple[PreprintResult, ...] = ()
     sources: tuple[MetadataSource, ...] = ()
     discovery_facts: tuple[PdfDiscoveryFacts, ...] = Field(default=(), max_length=3)
+    date_evidence: tuple[EvidenceDate, ...] = ()
     preprint_evidence: tuple[EvidenceDate, ...] = ()
     preprint_relations: tuple[ProviderRecordRef, ...] = ()
     first_public_at: str | None = None
@@ -224,10 +261,15 @@ class ResearchWorkspace:
     deleted_at: datetime | None
 
 
+class VocabularyIdentifier(DomainModel):
+    database: NonEmptyStr
+    term_id: NonEmptyStr
+
+
 class ResearchConcept(DomainModel):
     name: NonEmptyStr
     terms: tuple[NonEmptyStr, ...] = ()
-    database_identifiers: tuple[ProviderRecordRef, ...] = ()
+    database_identifiers: tuple[VocabularyIdentifier, ...] = ()
 
 
 class ResearchContext(DomainModel):
@@ -407,4 +449,3 @@ class CollectionAdmission:
     paper: PaperRecord
     token: CollectionToken | None
     admitted: bool
-    created: bool = False

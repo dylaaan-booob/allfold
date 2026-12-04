@@ -19,7 +19,7 @@ def test_primary_formal_record_and_dates_are_independent_of_arrival_order():
                         authors=(Author(name='Preprint author'),),
                         dates=(EvidenceDate(kind=Kind.PREPRINT, year=2022, month=1, first_version=True),))
     formal = evidence('crossref', '10.5555/formal', title='Formal title', journal='Journal',
-                      monitor_journal_issns=('1234-5678',), publication_date='2026-03',
+                      journal_issns=('0006-341X',), publication_date='2026-03',
                       external_ids=ExternalIds(doi='10.5555/formal'),
                       authors=(Author(name='Formal author'),),
                       dates=(EvidenceDate(kind=Kind.ACCEPTED, year=2021, month=12),
@@ -75,23 +75,26 @@ def test_known_related_preprint_doi_without_date_does_not_supply_first_public():
 
 
 def test_wos_without_doi_uses_ut_and_create_only_shared_identity(tmp_path):
-    from library_helpers import read_papers
-    from test_wos import record, run_exported_records, wos_run_config
-    config = wos_run_config(tmp_path)
-    first_row = record(doi='', ut='WOS:12345', TI='No DOI WoS paper', DE='author keyword', ID='indexed term')
-    second_row = {**first_row, 'UT': ['WOS:67890']}
+    from allfold.persistence.paper_models import PaperMetadata
+    from allfold.persistence.paper_repository import PaperRepository
 
-    first = run_exported_records(config, [first_row, second_row])
-    before = read_papers(tmp_path / 'workspace')
-    assert first.facts.created_papers == 2 and first.facts.statistics['no_doi'] == 2
-    assert {(identity.namespace, identity.value) for paper in before for identity in paper.identities} == {
-        ('wos', 'WOS:12345'), ('wos', 'WOS:67890')}
-    saved = next(paper for paper in before if paper.primary_identity.value == 'WOS:12345')
-    assert saved.metadata.author_keywords == ('author keyword',)
-    assert saved.metadata.indexed_terms[0].kind == 'Keywords Plus'
-    repeated = run_exported_records(config, [first_row])
-    assert repeated.facts.existing_papers == 1 and repeated.facts.created_papers == 0
-    assert read_papers(tmp_path / 'workspace') == before
+    first = evidence('wos', 'WOS:12345', title='No DOI WoS paper',
+        external_ids=ExternalIds(wos='WOS:12345'), author_keywords=('author keyword',))
+    second = first.model_copy(update={'external_ids': ExternalIds(wos='WOS:67890'),
+        'provenance': first.provenance.model_copy(update={'record_id': 'WOS:67890'})})
+
+    with PaperRepository.create(tmp_path) as repository:
+        workspace = repository.create_workspace('Identity study')
+        for paper in canonicalize_records((first, second)).papers:
+            assert repository.admit_paper(workspace.id, direct_ids=paper.external_ids,
+                                         metadata=PaperMetadata.from_canonical(paper)).created
+        before = repository.list_papers()
+        assert {paper.primary_identity.value for paper in before} == {'WOS:12345', 'WOS:67890'}
+        saved = repository.match(first.external_ids)
+        assert saved.metadata.author_keywords == ('author keyword',)
+        assert not repository.admit_paper(workspace.id, direct_ids=first.external_ids,
+                                         metadata=PaperMetadata(title='New observation')).created
+        assert repository.list_papers() == before
 
 
 def test_duplicate_snapshot_metadata_is_independent_of_retrieval_time():

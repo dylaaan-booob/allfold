@@ -88,7 +88,7 @@ def known_preprint_families(records):
         groups.append(keys)
     for record in records:
         preprint = _record_type(record) == 'preprint'
-        if preprint and record.provenance.provider != 'workspace':
+        if preprint and record.provenance.provider != 'repository':
             keys = {preprint_identity(ns, value) for ns, value in strong_identifiers(record.external_ids)
                 if ns in {'doi', 'arxiv', 'biorxiv', 'medrxiv', 'pmid'} or ns == 'europe_pmc' and value.startswith('PPR:')}
             keys.update(preprint_identity(ref.provider, ref.record_id) for ref in record.related_ids if ref.relation == 'version')
@@ -125,7 +125,7 @@ def collect_dates(records):
     for record in records:
         dates = list(record.dates)
         record_type = _record_type(record)
-        if (record.publication_date and record.provenance.provider != 'workspace'
+        if (record.publication_date and record.provenance.provider != 'repository'
                 and not any(item.kind in {EvidenceDateKind.SOURCE, EvidenceDateKind.PUBLISHED, EvidenceDateKind.PUBLISHED_ONLINE,
                     EvidenceDateKind.PREPRINT}
                     and date_value(item) == record.publication_date for item in dates)):

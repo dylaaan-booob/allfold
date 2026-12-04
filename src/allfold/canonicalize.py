@@ -624,14 +624,14 @@ def _finalize_dates(records: Sequence[ProviderWorkEvidence]):
 
 
 def _source_identity(record: ProviderWorkEvidence):
-    if record.source_identity is not None:
-        return record.source_identity
     if _is_preprint(record):
         platforms = {namespace for namespace, _ in evidence_identifiers(record)
                      if namespace in {"arxiv", "biorxiv", "medrxiv"}}
         if len(platforms) == 1:
             return PreprintPlatform(platform=platforms.pop())
-    elif identifiers := reliable_serial_identifiers(record.journal_issns):
+    if record.source_identity is not None:
+        return record.source_identity
+    if not _is_preprint(record) and (identifiers := reliable_serial_identifiers(record.journal_issns)):
         return SerialSource(other_issns=identifiers)
     return None
 

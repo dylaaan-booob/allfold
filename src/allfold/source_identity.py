@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -48,12 +49,10 @@ class OpenAlexSource(BaseModel):
     @field_validator("source_id")
     @classmethod
     def source_identifier(cls, value):
-        import re
-
-        normalized = value.strip().removeprefix("https://openalex.org/").upper()
-        if not re.fullmatch(r"S[0-9]+", normalized):
+        match = re.fullmatch(r"(?:https://openalex[.]org/)?(S[0-9]+)", value.strip(), re.IGNORECASE)
+        if not match:
             raise ValueError("Invalid OpenAlex Source ID")
-        return normalized
+        return match[1].upper()
 
 
 class PreprintPlatform(BaseModel):
