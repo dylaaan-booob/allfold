@@ -178,7 +178,6 @@ class DiagnosticStore:
         self._records = []
         self._pdf_observations = []
         self._pdf_lock = threading.Lock()
-        self._generation = 0
         self._integrity = {'write_failed': False, 'rotated_files': 0, 'omitted_events': 0,
                            'evicted_history': 0, 'invalid_records': 0, 'history_recovered': False,
                            'metadata_missing': False}
@@ -335,12 +334,10 @@ class DiagnosticStore:
         if (not isinstance(value, dict) or not _enum(value.get('kind'), KINDS | {'preprint'})
                 or not _identifier(value.get('task_id')) or not _identifier(value.get('workflow_id'))
                 or not _identifier(value.get('runtime_id')) or not _time(value.get('started_at'))
-                or not _enum(value.get('outcome'), OUTCOMES | {'running'})
-                or type(value.get('workspace_generation')) is not int
-                or not 0 <= value['workspace_generation'] <= 1_000_000_000):
+                or not _enum(value.get('outcome'), OUTCOMES | {'running'})):
             return None
         result = {k: value[k] for k in ('kind', 'task_id', 'workflow_id', 'runtime_id',
-                  'started_at', 'outcome', 'workspace_generation')}
+                  'started_at', 'outcome')}
         if _enum(value.get('provider'), PROVIDERS):
             result['provider'] = value['provider']
         if _identifier(value.get('parent_task_id')):
@@ -373,11 +370,9 @@ class DiagnosticStore:
             except FileNotFoundError:
                 return
             if (not isinstance(value, dict) or value.get('schema_version') != 1
-                    or value.get('scope_id') != self.scope_id or not isinstance(value.get('records'), list)
-                    or type(value.get('workspace_generation')) is not int
-                    or not 0 <= value['workspace_generation'] <= 1_000_000_000):
+                    or value.get('scope_id') != self.scope_id or not isinstance(value.get('records'), list)):
                 raise DiagnosticRefused('Invalid diagnostic history')
-            self._generation = value['workspace_generation']
+            interrupted = False
             integrity = value.get('integrity', {})
             if isinstance(integrity, dict):
                 for key, default in self._integrity.items():
@@ -395,12 +390,13 @@ class DiagnosticStore:
                     record['outcome'] = 'interrupted'
                     record['recovered_at'] = _now()
                     record['details'] = {**record['details'], 'reason': 'runtime_interrupted', 'result_known': False}
-                    self._integrity['history_recovered'] = True
+                    self._integrity['history_recovered'] = interrupted = True
                 self._records.append(record)
-            self._save()
+            if interrupted:
+                self._save()
 
     def _history_payload(self):
-        return {'schema_version': 1, 'scope_id': self.scope_id, 'workspace_generation': self._generation,
+        return {'schema_version': 1, 'scope_id': self.scope_id,
                 'records': self._records, 'integrity': self._integrity}
 
     def _save(self):
@@ -426,7 +422,7 @@ class DiagnosticStore:
                 return False
             record = dict(kind=kind, task_id=task_id, workflow_id=workflow_id or task_id,
                 runtime_id=self.runtime_id, started_at=_now(), outcome='running',
-                workspace_generation=self._generation, statistics={}, details=_details(details))
+                statistics={}, details=_details(details))
             if _identifier(parent_task_id):
                 record['parent_task_id'] = parent_task_id
             if _enum(provider, PROVIDERS):
@@ -530,18 +526,9 @@ class DiagnosticStore:
             for record in reversed(self._records):
                 safe = self._record(record)
                 if safe:
-                    safe['before_workspace_reset'] = safe['workspace_generation'] != self._generation
                     records.append(safe)
-            return deepcopy(dict(records=records, workspace_generation=self._generation,
+            return deepcopy(dict(records=records,
                                  integrity={**self._integrity, 'native': self._native_integrity}))
-
-    def workspace_reset(self):
-        with self._lock:
-            self._generation += 1
-            self.event('workspace_reset', {'generation': self._generation})
-            saved = self._save()
-            self._history_changed()
-            return saved
 
     def export(self, task_id=None):
         with self._lock, self._visible_integrity():
