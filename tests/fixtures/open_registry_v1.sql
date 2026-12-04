@@ -1,4 +1,4 @@
--- The existing custom Journal Registry format.
+-- Retired journal-only format, retained only to verify safe refusal.
 PRAGMA page_size=4096;
 PRAGMA foreign_keys=ON;
 PRAGMA application_id=1095125586;

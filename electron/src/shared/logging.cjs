@@ -56,7 +56,7 @@ function createLogger({root,runtimeId='uninitialized',scopeId,level,stderr=line=
       if(typeof supplied.code==='string' && /^ERR_[A-Z0-9_]{1,80}$/.test(supplied.code)) {
         supplied.net_error=supplied.code;supplied.code='network_error';
       }
-      const record=sanitize({...supplied,schema_version:1,time:new Date().toISOString(),level,event,source:'electron',runtime_id:runtimeId,
+      const record=sanitize({...supplied,time:new Date().toISOString(),level,event,source:'electron',runtime_id:runtimeId,
         ...(scopeId?{scope_id:scopeId}:{})});
       if(!record)return;
       if(event==='ui_exception'){
@@ -69,7 +69,7 @@ function createLogger({root,runtimeId='uninitialized',scopeId,level,stderr=line=
       // A logging failure never changes the caller's result or save settlement.
       try {stderr(JSON.stringify(record)+'\n');}catch(_){}
       if(writer && !writer.append(record)) {
-        try {stderr(JSON.stringify({schema_version:1,time:new Date().toISOString(),source:'electron',runtime_id:runtimeId,level:'warn',event:'diagnostic_write_failed'})+'\n');}catch(_){}
+        try {stderr(JSON.stringify({time:new Date().toISOString(),source:'electron',runtime_id:runtimeId,level:'warn',event:'diagnostic_write_failed'})+'\n');}catch(_){}
       }
     },
     setLevel(value){if(typeof value==='string')detailLevel=normalizedLevel(value);},

@@ -270,3 +270,34 @@ def test_user_state_rejects_unsafe_sidecars_before_opening(tmp_path, suffix, kin
         else:
             compare_write_user_state(config, replace(snapshot.state, groups=("Statistics", "Added")), snapshot.revision)
     assert target.read_bytes() == original
+
+def test_new_user_scope_contains_only_current_fields(tmp_path):
+    import json
+    import sqlite3
+    from contextlib import closing
+
+    config, *_ = current_library(tmp_path)
+    saved = load_user_state(config)
+    with closing(sqlite3.connect(saved.database_path)) as database:
+        columns = [row[1] for row in database.execute('PRAGMA table_info(user_scopes)')]
+        (payload,) = database.execute('SELECT payload FROM user_scopes WHERE config_path = ?', (str(config),)).fetchone()
+    assert columns == ['config_path', 'revision', 'payload']
+    assert set(json.loads(payload)) == {'journals', 'groups', 'custom_labels', 'access_services'}
+
+
+def test_deleted_settings_api_cannot_read_or_recreate_retired_sources(tmp_path):
+    from fastapi.testclient import TestClient
+    from allfold.web.app import create_app
+    from electron_test_helpers import OfflineBridge
+    from test_settings_autosave import patch_body
+    from allfold.persistence.user_state import read_user_state
+    config, *_ = current_library(tmp_path)
+    before = load_user_state(config)
+    with TestClient(create_app(config, electron_bridge=OfflineBridge()), base_url='http://localhost') as client:
+        initial = client.get('/api/ui/settings').json()
+        assert 'conferences' not in initial['values']
+        assert client.get('/api/ui/settings/conferences/search?q=example').status_code == 404
+        response = client.post('/api/ui/settings/autosave', json=patch_body(initial, conferences=[]))
+        assert response.status_code == 200
+        assert response.json()['saved'] is False and response.json()['outcome'] == 'INVALID_DRAFT'
+    assert read_user_state(config) == before

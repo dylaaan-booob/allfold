@@ -17,7 +17,7 @@ from allfold.application.paper_task_state import PaperAdmission, PaperRead
 from allfold.application.task_authority import TaskAuthority
 from allfold.application.task_clients import IndependentClientFactory, new_provider_pacing
 from allfold.application.workspace_paths import (
-    WorkspaceLocation, inspect_workspace_location, validate_workspace_contents,
+    RetiredWorkspace, WorkspaceLocation, inspect_workspace_location, validate_workspace_contents,
 )
 from allfold.config import ConfigurationError, LoadedConfig, load_config
 from allfold.integrations.openalex_credentials import CREDENTIAL_PROVIDERS, OpenAlexCredentialError, read_credential
@@ -36,6 +36,7 @@ class AcceptedConfiguration:
     unavailable_credentials: frozenset[str] = frozenset()
     workspace_database: tuple | None = None
     workspace_issue: str | None = None
+    workspace_retired: bool = False
 
     def credential(self, provider):
         if provider in self.unavailable_credentials:
@@ -304,13 +305,14 @@ class WorkspaceTaskHost:
         contents = read_text_exact(self.config_path)
         config = load_config(self.config_path, contents=contents, read_only=True)
         location = self.inspect_workspace(config)
-        workspace_issue = None
+        workspace_issue, workspace_retired = None, False
         try:
             database = validate_workspace_contents(location)
         except ConfigurationError as error:
             if not allow_unusable_workspace:
                 raise
             database, workspace_issue = None, str(error)
+            workspace_retired = isinstance(error, RetiredWorkspace)
         before = self._accepted
         if before is not None:
             same = before.workspace_location.same_directory(location)
@@ -331,7 +333,8 @@ class WorkspaceTaskHost:
                 or self.inspect_workspace(config, path=location.path) != location
                 or (credentials, unavailable) != self._read_credentials(allow_unavailable_credentials)):
             raise ContentChangedError('Saved configuration changed while capturing task inputs')
-        return AcceptedConfiguration(config, browser, location, credentials, unavailable, database, workspace_issue)
+        return AcceptedConfiguration(config, browser, location, credentials, unavailable, database,
+                                     workspace_issue, workspace_retired)
 
     def publish_configuration(self, accepted, *, defer_workspace=False):
         # A switched path cannot become visible to Paper reads under the

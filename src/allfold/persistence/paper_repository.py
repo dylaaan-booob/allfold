@@ -228,7 +228,7 @@ class PaperRepository:
              verify_schema: bool = False) -> PaperRepository:
         repository = cls(PaperDatabase(workspace, create=False, timeout=timeout, read_only=read_only,
                                          on_paper_commit=on_paper_commit, expected_identity=expected_database_identity,
-                                         verify_schema=verify_schema))
+                                         verify_schema=verify_schema or expected_database_identity is None))
         if expected_repository_id is not None and repository.repository_id != expected_repository_id:
             repository.close()
             raise StaleWriteError("Different Repository identity")
@@ -237,10 +237,6 @@ class PaperRepository:
     @property
     def database_identity(self):
         return self._database.identity
-
-    @property
-    def schema_version(self):
-        return self._database.schema_version
 
     @property
     def workspace(self) -> Path:

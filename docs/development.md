@@ -23,9 +23,11 @@ configuration, covers, Repository files and Zotero outside test fixtures.
 
 The [Repository](paper-library.md) uses standard-library SQLite. The first
 Workspace creation initializes `workspace/papers.sqlite`. Read-only projections
-keep an uninitialized root empty. The current schema is initialized directly.
-The current Repository uses schema v9. Select a new dedicated Repository directory in Settings when using an earlier database.
-Archived schemas, corrupt databases and unsafe paths receive distinct errors.
+keep an uninitialized root empty. The Repository opens with the current
+schema, qualified by actual SQLite structure. Settings offers a confirmed
+in-place rebuild for positively identified retired Allfold storage. Corrupt,
+unknown and unsafe databases receive errors. Exercise rebuilds against
+isolated test fixtures.
 Run the loopback protocol and controlled Provider scenarios with
 `uv run --locked pytest tests/test_research_mcp.py`. See
 [Research Search and local MCP](research.md) for the connection procedure.
@@ -176,13 +178,10 @@ edition, independently rebuild, then pin the reviewed artifact size and digest.
 Replace the complete file with Allfold closed and retain the preceding file for
 rollback.
 
-The `journal_registry` YAML setting and bundled resource path stay compatible.
-The read-only loader accepts v1 OpenAlex Journal Registry files at existing
-explicit paths. Those files continue to provide their journal data. Remove the
-setting to use the bundled full directory, or set it to a supported Registry
-file and reopen the configuration. Saved Library and Repository data remain in
-their respective databases. Journal verification and Research Scope keep using
-Journal candidates and the explicitly saved ISSN range.
+The `journal_registry` YAML setting selects a complete Sources Registry.
+Remove the setting to use the bundled directory, or select another verified
+complete Registry file and reopen the configuration. Journal verification and
+Research Scope use Journal candidates and the explicitly saved ISSN range.
 
 ## Checks
 
@@ -396,30 +395,3 @@ check storage-error controls and successful actions with refresh-only errors.
 Real institutions, publishers, default PDF apps and file managers require separate
 acceptance. The [body matrix](body-downloads.md#scoped-manual-acceptance) and
 [workspace layout](workspace-layout.md) describe relevant human checks.
-
-## One-time retired scope cleanup
-
-Existing user databases with the retired `conferences` collection require an
-explicit cleanup before the Journal-only runtime can read them. Stop the old
-application, then run this command against the exact database to update:
-
-```sh
-uv run --locked python tools/remove_conference_data.py /absolute/path/to/.allfold/user-data.sqlite
-```
-
-The tool validates every scope and the known schema before changing anything. It
-uses the existing safe SQLite path checks, compares the captured rows under
-`BEGIN IMMEDIATE`, and creates and verifies a complete private SQLite backup beside
-the database before writes. It removes only the retired collection, preserving
-Journals, Groups, Custom Labels, Access Services, assignments, migration metadata
-and configuration paths. Each changed scope advances its revision once; stale
-Settings writes are rejected. A second run does nothing. Unknown structures,
-corruption or concurrent changes cause refusal/rollback. The tool is separate from
-startup and normal serialization; it does not recreate a Conference configuration
-model or migrate Paper identities.
-
-Retain the reported backup until acceptance. To recover, stop Allfold and use
-SQLite's backup API from that backup into the original database; preserve the
-original and any sidecars until recovery is verified. Never copy over a database
-while the application is running. Paper data is untouched. Per-Paper Markdown is no longer read or migrated; the
-SQLite library follows [Paper identity](paper-identity.md).

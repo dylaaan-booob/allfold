@@ -10,7 +10,7 @@ import stat
 from allfold.config import ConfigurationError, DEFAULT_COVER_ASSETS_DIR, PROJECT_ROOT
 from allfold.config import resolve_workspace_path as resolve_workspace_path
 from allfold.integrations.openalex_credentials import CREDENTIAL_PROVIDERS, credential_path
-from allfold.persistence.paper_database import DATABASE_NAME, PaperStorageError
+from allfold.persistence.paper_database import DATABASE_NAME, PaperStorageError, UnsupportedPaperSchema
 from allfold.persistence.paper_repository import PaperRepository
 from allfold.persistence.safe_write import _open_directory_nofollow, workspace_lock_key, workspace_lock_root
 from allfold.persistence.user_state import application_data_dir
@@ -41,6 +41,10 @@ class WorkspaceLocation:
         if self.identity is not None or other.identity is not None:
             return self.identity is not None and self.identity == other.identity
         return self.ancestor == other.ancestor
+
+
+class RetiredWorkspace(ConfigurationError):
+    """The saved Allfold database has an identified retired structure."""
 
 
 def _fold(path: Path) -> Path:
@@ -156,5 +160,7 @@ def validate_workspace_contents(location: WorkspaceLocation):
                 return identity
         finally:
             os.close(directory)
+    except UnsupportedPaperSchema as error:
+        raise RetiredWorkspace(str(error), field='output_dir', path=location.path) from error
     except (OSError, PaperStorageError, ValueError) as error:
         raise ConfigurationError(str(error), field='output_dir', path=location.path) from error

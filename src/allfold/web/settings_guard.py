@@ -2,12 +2,13 @@
 from dataclasses import replace
 
 from allfold.application.browser_services import browser_scope_id
+from allfold.application.repository_storage import inspect_rebuild_target, rebuild_repository
 from allfold.application.settings import SettingsSaveResult, save_settings
 from allfold.application.workspace_paths import validate_workspace_contents
 from allfold.config import ConfigurationError
 from allfold.integrations.openalex_credentials import CREDENTIAL_PROVIDERS
 from allfold.persistence.paper_repository import PaperStorageError
-from allfold.persistence.safe_write import ContentChangedError
+from allfold.persistence.safe_write import ContentChangedError, read_text_exact
 
 
 class ConfigurationBusy(ValueError):
@@ -24,6 +25,43 @@ def settings_revisions_current(before, after):
             and all(getattr(after, f'{provider}_key_action') == 'keep'
                     or getattr(after, f'{provider}_key_revision') == getattr(before, f'{provider}_key_revision')
                     for provider in CREDENTIAL_PROVIDERS))
+
+
+def _require_rebuild_configuration(host, accepted):
+    if (host.accepted is not accepted
+            or read_text_exact(host.config_path) != accepted.browser.config_contents
+            or host.inspect_workspace(accepted.config) != accepted.workspace_location):
+        raise ContentChangedError('Saved Repository configuration changed. Reopen Settings to review it.')
+
+
+def repository_rebuild_preview(app):
+    host = app.state.workspace_tasks
+    accepted = host.accepted
+    if accepted is None or not accepted.workspace_retired:
+        raise ValueError('Rebuild requires a saved Repository with a recognized retired Allfold structure.')
+    _require_rebuild_configuration(host, accepted)
+    return accepted, inspect_rebuild_target(accepted.workspace_location)
+
+
+def commit_repository_rebuild(app, verify_token):
+    host, effects = app.state.workspace_tasks, {}
+    try:
+        with app.state.settings_write_lock:
+            if settings_input_active(app):
+                raise ConfigurationBusy('Configuration maintenance is in progress')
+            accepted, target = repository_rebuild_preview(app)
+            verify_token(accepted, target)
+            _begin_change(app, effects, whole=True)
+        drain_settings_effects(app, effects)
+        with app.state.settings_write_lock:
+            _require_rebuild_configuration(host, accepted)
+            result = rebuild_repository(target)
+            host.publish_configuration(replace(accepted, workspace_issue=None, workspace_retired=False,
+                workspace_database=target.database_identity), defer_workspace=True)
+            effects['workspace_changed'] = True
+    finally:
+        settle_settings_effects(app, effects)
+    return result, effects['workspace_context_stamp']
 
 
 def _begin_change(app, effects, *, invalidate_authentication=False, **scope):

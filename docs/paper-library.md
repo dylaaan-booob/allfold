@@ -5,9 +5,14 @@ The configurable Repository root contains `papers.sqlite` and managed
 the device/inode checks that bind it to the accepted location. Each Research
 Workspace and Paper has its own durable UUID. Creating the first Workspace
 explicitly initializes an absent or empty dedicated root. Reads of an
-uninitialized root return an empty projection. The current schema is version 9. Earlier, unsafe and corrupt storage is refused.
-Use Settings to choose a new dedicated Repository directory. The old directory
-remains intact.
+uninitialized root return an empty projection. Binding checks the current
+schema by its SQLite structure and Allfold ownership.
+
+Settings → Application offers **Review Repository rebuild** for a recognized
+retired Allfold Repository. Confirmation clears its research records and
+association-owned originals at the same configured path. The new Repository
+has a fresh UUID. The operation drains Repository tasks first and preserves
+unrelated files. Unknown, unsafe and corrupt storage are refused.
 
 ## Research Workspaces
 
