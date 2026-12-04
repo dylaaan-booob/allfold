@@ -305,7 +305,7 @@ def _pubmed_articles(run, params, expected, requested, *, journals=None, ordered
             continue
         observed.add(pmid)
         if journals is not None and (record.publication_type != "journal" or not journals.intersection(record.journal_issns)):
-            run.problem = "PubMed: returned article does not match the followed journal scope"
+            run.problem = "PubMed: returned article does not match the journal scope"
             continue
         bound[pmid] = record
     # The same PMID can carry additional evidence in another History set.

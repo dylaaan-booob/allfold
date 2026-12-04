@@ -39,7 +39,7 @@ def test_conversion_reports_retired_mappings_before_commit_and_preserves_active_
     preview = load_user_state(path)
     assert preview.retired_access == (('0090-5364', 'Saved portal'),)
     assert preview.state.journals[0].access_service_id == svc.id
-    assert preview.state.default_journal_issns == {'0006-341X'}
+    assert [journal.key for journal in preview.state.journals] == ['0006-341X']
     assert preview.state.platform_categories == (('arxiv', ('math.ST',)),)
     assert str(preview.state.sources[0].identity.source_id) == 'S101'
     with sqlite3.connect(database) as connection:

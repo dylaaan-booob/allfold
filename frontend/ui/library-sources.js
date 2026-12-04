@@ -407,6 +407,7 @@ export function mountLibrarySources({editor,visible}) {
     libraryState=data;
     coverView.loadCovers(data);
     render();
+    workspaceSearch.refresh();
   },{active:sourceReadsActive});
   const invalidate=()=>business.invalidate('library-sources');
   for(const domain of ['library','paper','workspace-structure'])business.onChange(domain,invalidate);
@@ -417,9 +418,8 @@ export function mountLibrarySources({editor,visible}) {
     items:()=>snapshot?.items.map(row=>({id:row.key,name:row.name,
       detail:row.identifiers?.join(' / '),keywords:(libraryState?.journal_metadata?.[row.journal_key]?.aliases || [])
         .map(alias=>alias.name).join(' ')})) || [],
-    select:item=>{
-      const row=snapshot?.items.find(source=>source.key===item.id);
-      if(!row || !window.workspaceNavigation.go('library',{instant:true,section:'sources'}))return false;
+    select:row=>{
+      if(!window.workspaceNavigation.go('library',{instant:true,section:'sources'}))return false;
       candidate=null;filter='all';selection(row,{open:true});coverView.focus(row.key);return true;
     },
   });

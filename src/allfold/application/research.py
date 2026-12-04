@@ -409,7 +409,7 @@ class ResearchService:
         return admitted() if callable(admitted) else admitted
 
     def admit_search(self, target: ResearchTarget, query: SearchQuery):
-        # Captured configuration supplies the actual followed range and the
+        # Captured configuration supplies the effective journal range and the
         # Provider credential snapshot. Reads and previous queries supply neither.
         with self.host.settings_lock:
             inputs = self.host.capture_inputs()

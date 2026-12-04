@@ -9,6 +9,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
+from allfold.config import configured_journal_issns
 from allfold.identifiers import normalize_external_id, normalize_journal_issn
 
 NativeExpression = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=16_384)]
@@ -276,7 +277,7 @@ def prepare_search(query: SearchQuery, saved) -> SearchPlan:
     if query.effective_scope == 'preprint':
         return SearchPlan(facts, {'providers': (query.provider,)})
 
-    issns = (tuple(sorted({issn for journal in saved.journals for issn in journal.identifiers}))
+    issns = (tuple(sorted(configured_journal_issns(saved.journals)))
              if query.issns is None else query.issns)
     if query.issns is not None:
         facts['requested_issns'] = query.issns
@@ -290,9 +291,10 @@ def prepare_search(query: SearchQuery, saved) -> SearchPlan:
         groups = ()
         if query.provider == 'openalex' and query.result != 'records':
             selected = set(issns)
-            known = [tuple(sorted(selected.intersection(journal.identifiers))) for journal in saved.journals]
-            remaining = selected.difference(*known)
-            groups = tuple(sorted([*(numbers for numbers in known if numbers), *((issn,) for issn in remaining)]))
+            known = [numbers for journal in saved.journals
+                     if (numbers := tuple(sorted(selected.intersection(journal.identifiers))))]
+            unconfigured = selected.difference(*known)
+            groups = tuple(sorted((*known, *((issn,) for issn in unconfigured))))
         return SearchPlan(facts, {'providers': (query.provider,)}, issns, journal_issn_groups=groups)
 
     service = next((item for item in saved.services if item.id == query.service_id
