@@ -9,17 +9,16 @@ import httpx
 import pytest
 
 from allfold.application.browser_services import paper_access_scope
-from allfold.application.provider_search import keyword_search
 from allfold.application.journal_covers import cover_details, save_crop, upload_cover
+from allfold.application.provider_search import keyword_search
 from allfold.application.research_scope import confirm_research_scope, export_research_scope, preview_research_scope
 from allfold.config import AccessService, JournalConfig
-from allfold.keywords import parse_keyword_expression
 from allfold.models import ExternalIds
 from allfold.persistence.paper_models import PaperMetadata
 from allfold.persistence.paper_repository import PaperRepository
 from allfold.persistence.safe_write import ContentChangedError
 from allfold.providers.integrated import DiscoveryClient
-from allfold.providers.wos import combined_query, compile_wos_query
+from allfold.providers.wos import build_native_query
 from allfold.web.app import create_app
 from electron_test_helpers import OfflineBridge
 from library_helpers import queue_test_collection
@@ -29,8 +28,7 @@ from test_cover_authority import image_data
 
 def provider_queries(config):
     """Capture outbound PubMed and OpenAlex requests and the WoS advanced search expression."""
-    dates = ("2026-01-01", "2026-01-31")
-    expression = parse_keyword_expression("causal")
+    start, end = date(2026, 1, 1), date(2026, 1, 31)
     issns = tuple(issn for journal in config.journals for issn in journal.identifiers)
     queries = {}
     for provider, path, field, reply in (
@@ -44,11 +42,11 @@ def provider_queries(config):
             return httpx.Response(200, json=reply)
         with DiscoveryClient(provider, interval=0, transport=httpx.MockTransport(empty)) as discovery:
             result = keyword_search(discovery, expression='causal', issns=issns,
-                                    start=date.fromisoformat(dates[0]), end=date.fromisoformat(dates[1]),
+                                    start=start, end=end,
                                     limit=None, batch=lambda *_: pytest.fail('Unexpected batch'))
         assert result.reason == 'zero_matches' and result.matched_total == 0
         queries[provider], = outgoing
-    queries['wos'] = combined_query(compile_wos_query(expression), config.journals, *dates)
+    queries['wos'] = build_native_query('TS=(causal)', issns, start, end)
     return queries
 
 

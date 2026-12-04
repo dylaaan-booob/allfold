@@ -74,22 +74,6 @@ def _search_day(value) -> date:
     return date.fromisoformat(text)
 
 
-def compile_wos_query(text) -> str:
-    from allfold.keywords import parse_keyword_expression, compile_native_expression
-    try:
-        expression = parse_keyword_expression(text) if isinstance(text, str) else text
-        return compile_native_expression(expression, provider="wos")
-    except ValueError as error:
-        raise WoSQueryError(str(error), getattr(error, "position", 0)) from error
-
-
-def combined_query(compiled: str, journals, from_date, to_date) -> str:
-    issns = {identifier for journal in journals for identifier in journal.identifiers}
-    if not issns:
-        raise ValueError('No configured Journals')
-    return f"{compiled} AND IS=({' OR '.join(sorted(issns))}) AND DOP={from_date}/{to_date}"
-
-
 @dataclass
 class TaggedExport:
     records: list[dict[str, list[str]]]
