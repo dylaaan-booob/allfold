@@ -11,44 +11,35 @@ function preferences(saved={},storageError=false) {
   return {api:window.allfoldUIPreferences,storage,events};
 }
 
-test('fullscreen tasks stay enabled with legacy animation and ARRAY values',()=>{
-  for(const oldValue of ['true','false']){
-    const {api}=preferences({'allfold.run-animation-disabled':oldValue,'allfold.ui.array-disabled':oldValue});
-    assert.equal(api.fullscreenDisabled(),false);
-  }
-});
-test('fullscreen preference persists and publishes only a changed value',()=>{
+test('Startup preference persists and publishes only a changed value',()=>{
   const {api,storage,events}=preferences();
-  api.setFullscreenDisabled(true);
-  api.setFullscreenDisabled(true);
-  assert.equal(api.fullscreenDisabled(),true);
+  api.setSkipStartupIntro(true);
+  api.setSkipStartupIntro(true);
+  assert.equal(api.skipStartupIntro(),true);
   assert.deepEqual(events.map(event=>({type:event.type,...event.detail})),[
-    {type:'ui-preferences-changed',name:'fullscreenDisabled',value:true},
+    {type:'ui-preferences-changed',name:'skipStartupIntro',value:true},
   ]);
-  assert.equal(preferences(Object.fromEntries(storage)).api.fullscreenDisabled(),true);
+  assert.equal(preferences(Object.fromEntries(storage)).api.skipStartupIntro(),true);
 });
 
 test('invalid local values use the default and storage failure keeps the session preference',()=>{
-  const {api,events}=preferences({'allfold.ui.fullscreen-disabled':'yes'},true);
-  assert.equal(api.fullscreenDisabled(),false);
-  assert.throws(()=>api.setFullscreenDisabled(true),/Storage unavailable/);
-  assert.equal(api.fullscreenDisabled(),true);
+  const {api,events}=preferences({'allfold.ui.skip-startup-intro':'yes'},true);
+  assert.equal(api.skipStartupIntro(),false);
+  assert.throws(()=>api.setSkipStartupIntro(true),/Storage unavailable/);
+  assert.equal(api.skipStartupIntro(),true);
   assert.equal(events[0].detail.value,true);
-  assert.throws(()=>api.setFullscreenDisabled('true'),/boolean/);
-  assert.equal(api.fullscreenDisabled(),true);
+  assert.throws(()=>api.setSkipStartupIntro('true'),/boolean/);
+  assert.equal(api.skipStartupIntro(),true);
 });
 
-test('startup skip persists across restarts independently of Run and Style',()=>{
-  const {api,storage}=preferences({'allfold.ui.fullscreen-disabled':'true'});
+test('startup skip persists across restarts independently of Style',()=>{
+  const {api,storage}=preferences();
   assert.equal(api.skipStartupIntro(),false);
   api.setSkipStartupIntro(true);
   const appearance=preferencesContextAppearance(storage);
   appearance.applyPreset('builtin:glass');
   appearance.restoreDefaultPreset();
   const restored=preferences(Object.fromEntries(storage)).api;
-  assert.equal(restored.skipStartupIntro(),true);
-  assert.equal(restored.fullscreenDisabled(),true);
-  restored.setFullscreenDisabled(false);
   assert.equal(restored.skipStartupIntro(),true);
 });
 

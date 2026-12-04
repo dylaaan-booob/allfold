@@ -1,7 +1,7 @@
 """Purpose-driven Provider clients, batch lookup and identity binding helpers."""
 from dataclasses import dataclass
 
-from allfold.application.run_evidence import EvidenceIndex
+from allfold.application.provider_evidence import EvidenceIndex
 from allfold.models import ExternalIds, ProviderRecordRef, ProviderWorkEvidence
 
 

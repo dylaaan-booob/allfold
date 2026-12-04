@@ -25,9 +25,6 @@ body[data-workbench=browser] #app-notice-open{display:block}
 #browser-open[aria-pressed=true]{background:var(--fg);color:var(--bg)}
 .view-nav>button:focus-visible,.header-utilities button:focus-visible{outline:var(--rule-heavy) solid var(--accent);outline-offset:-2px}
 /* Non-modal task players remain open during a manual Browser handoff. */
-#run-view{inset:var(--prototype-header,90px) 0 0;height:calc(100dvh - var(--prototype-header,90px));z-index:9}
-body:has(#run-view[open]) .masthead{background:var(--bg)}
-body[data-workbench=browser] #run-view{visibility:hidden;pointer-events:none}
 #browser-pane{background:var(--bg)}
 .browser-content{display:flex;flex-direction:column}
 .browser-controls{flex:0 0 auto;min-width:0;border-bottom:var(--rule-thin) solid var(--line-faint)}

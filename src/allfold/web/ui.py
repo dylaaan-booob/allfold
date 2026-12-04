@@ -19,10 +19,7 @@ from allfold.persistence.paper_database import UnsafePaperDatabase
 from allfold.persistence.paper_repository import InvalidPaperState, PaperDatabaseBusy, PaperStorageError, PaperDatabaseMissing, StaleWriteError
 from allfold.persistence.paper_models import RetryToken
 from allfold.persistence.safe_write import ContentChangedError
-from allfold.application.coordinators.run_coordinator import StartOutcome
-from allfold.application.run_projection import preview_run_queries, project_run
 from allfold.web.business_state import require_paper_context
-from allfold.web.run_presentation import build_run_presentation
 from allfold.web.settings_guard import accept_task_configuration
 
 
@@ -89,18 +86,6 @@ def _retry_failure(error):
     if isinstance(error, PaperStorageError):
         return 'storage_error', 'Paper 数据库读写失败；存储恢复后可重试采集。'
     return 'access_unavailable', '采集所需的配置或访问条件不可用；请检查后重试。'
-
-
-class _RunStart(_Action):
-    enabled_providers: tuple[str, ...] | None = None
-
-
-class _RunExpression(_Action):
-    keyword_expression: str = Field(default="", max_length=20000)
-
-
-class _RunCancel(_Action):
-    task_id: str = Field(min_length=1, max_length=128)
 
 
 def install_ui(app: FastAPI, csrf_token: str) -> None:
@@ -247,44 +232,3 @@ def install_ui(app: FastAPI, csrf_token: str) -> None:
         except (PaperStorageError, ConfigurationError, ContentChangedError, ValueError, OSError, RuntimeError) as error:
             code, message = _retry_failure(error)
             return response({'code': code, 'message': message}, 409)
-
-    def run_data(*, snapshot=None, start=None):
-        if snapshot is None:
-            snapshot = app.state.run_coordinator.snapshot()
-        return dict(project_run(app.state.workspace_tasks, snapshot),
-                    progress=build_run_presentation(snapshot),
-                    start_outcome=start.outcome.value if start else None)
-
-    @app.get("/api/ui/run")
-    def run_state():
-        return response(run_data())
-
-    @app.post("/api/ui/run")
-    def run_start(body: _RunStart):
-        if not valid(body):
-            return response({"message": "Invalid or missing CSRF token; refresh the page."}, 403)
-        try:
-            accept_task_configuration(app)
-            with app.state.settings_write_lock:
-                inputs = app.state.workspace_tasks.capture_inputs()
-                config = inputs.config
-                if body.enabled_providers is not None and body.enabled_providers != config.enabled_providers:
-                    return response({"message":"Provider selection changed; save and refresh before running"},409)
-                start = app.state.run_coordinator.start(inputs=inputs)
-                snapshot = app.state.run_coordinator.snapshot()
-            return response(run_data(snapshot=snapshot, start=start), 200 if start.outcome is StartOutcome.STARTED else 409)
-        except (PaperStorageError, ValueError, RuntimeError, OSError) as error:
-            return response({"message": str(error)}, 409)
-
-    @app.post("/api/ui/run/cancel")
-    def run_cancel(body: _RunCancel):
-        if not valid(body):
-            return response({"message":"Invalid CSRF token"},403)
-        accepted = app.state.run_coordinator.cancel(body.task_id)
-        return response({**run_data(), 'accepted': accepted}, 200 if accepted else 409)
-
-    @app.post("/api/ui/run-expression")
-    def run_expression(body: _RunExpression):
-        if not valid(body):
-            return response({"message": "Invalid CSRF token"}, 403)
-        return response(preview_run_queries(body.keyword_expression))

@@ -16,7 +16,7 @@ const shell=`<!doctype html><html><head><meta charset="utf-8"><link rel="stylesh
 <body data-workbench="allfold"><header class="masthead"><b>ALLFOLD</b><button id="browser-open">BROWSER</button><button id="fixture-list">WORKSPACE</button><button id="fixture-run">RUN</button><button id="fixture-dialog">DIALOG</button><button id="fixture-popover-open">POPOVER</button></header>
 <div id="workbench-content"><div id="allfold-pane"><section id="fixture-workspace"><div id="fixture-queue"><p>Workspace collection</p><input id="fixture-workspace-draft" value="preserved"></div></section>
 <section id="run-page" hidden><h2>Run · Web of Science</h2><input id="fixture-run-draft" value="immutable query"><button id="fixture-task-page">查看任务页面</button><p id="fixture-run-progress">run-a · prepare-a · waiting</p></section></div>${pane}</div>
-<aside id="developer-inspector" hidden></aside><footer><span id="browser-status"></span>${browserMessage}${notice}</footer>${noticePopover}<div id="fixture-popover" popover="manual" style="position:fixed;inset:190px auto auto 60px;width:280px;height:100px;margin:0;background:var(--bg)">Trusted Popover<button id="fixture-popover-close">Close Popover</button></div><dialog id="fixture-modal"><h2>Trusted dialog</h2><input id="fixture-dialog-input"><button id="fixture-dialog-close">Close</button></dialog><dialog id="run-view"></dialog>
+<aside id="developer-inspector" hidden></aside><footer><span id="browser-status"></span>${browserMessage}${notice}</footer>${noticePopover}<div id="fixture-popover" popover="manual" style="position:fixed;inset:190px auto auto 60px;width:280px;height:100px;margin:0;background:var(--bg)">Trusted Popover<button id="fixture-popover-close">Close Popover</button></div><dialog id="fixture-modal"><h2>Trusted dialog</h2><input id="fixture-dialog-input"><button id="fixture-dialog-close">Close</button></dialog>
 <script src="/appearance.js"></script><script src="/api.js"></script><script>window.workspaceNavigation={current:()=>window.fixtureWorkspace||'list'};window.workspaceSearch={register(){},registerCommand(){},refresh(){}};window.businessState={watch(domain,listener){if(domain==='browser-services')queueMicrotask(()=>listener({scope:{scope_id:'fixture'},services:[{id:'service-a',name:'Service A'}]}));}};</script><script src="/workspace-layout-model.js"></script><script src="/visual-debug-state.js"></script><script src="/workspace-layout.js"></script><script src="/workbench.js"></script>
 <script>const $=id=>document.getElementById(id);
 $('fixture-task-page').onclick=()=>allfoldWorkbench.showTaskPage({workflowId:'run-a'});
@@ -112,7 +112,7 @@ app.whenReady().then(async()=>{
       await click(win.webContents,'#browser-return');
       assert(await host("document.activeElement.id==='browser-open'&&$('fixture-workspace-draft').value==='preserved'"),'Workspace draft and focus return');
       assert(!browser.presentation.mounted,'Workspace intercepted by native view');
-      await click(win.webContents,'#fixture-run');await host("(()=>{const dialog=document.getElementById('run-view');dialog.append(document.getElementById('fixture-task-page'));dialog.show()})()");
+      await click(win.webContents,'#fixture-run');
       await click(win.webContents,'#fixture-task-page');const run=await bounds('Run task Focus');assert(browser.selected===tab,'Run selected unrelated page');
       for(let attempt=0;attempt<3;attempt++){
         await page(tab,`(()=>{const frame=document.createElement('iframe');frame.id='held-frame';frame.src='/held?attempt=${attempt}';document.body.append(frame)})()`);
@@ -129,7 +129,7 @@ app.whenReady().then(async()=>{
       assert(await host("$('app-notice-popover').matches(':popover-open')&&$('app-notice-popover').textContent.includes('诊断详情')"),'notice details unavailable');
       await key(win.webContents,'Escape');await ready(()=>Promise.resolve(!!browser.presentation.mounted),'notice details close');
       await host("allfoldUI.notice('')");assert(JSON.stringify(await bounds('Run notice closed'))===JSON.stringify(run),'Closing the notice moved the native viewport');
-      await capture('run-task-focus',tab);await click(win.webContents,'#browser-return');assert(await host("document.activeElement.id==='fixture-task-page'&&document.getElementById('fixture-run-draft').value==='immutable query'&&document.getElementById('run-view').open&&getComputedStyle(document.getElementById('run-view')).visibility==='visible'"),'Run draft/focus lost');await host("document.getElementById('run-view').close()");
+      await capture('run-task-focus',tab);await click(win.webContents,'#browser-return');assert(await host("document.activeElement.id==='fixture-task-page'&&document.getElementById('fixture-run-draft').value==='immutable query'&&document.getElementById('run-page').checkVisibility()"),'Query draft or focus lost');
       await host("allfoldWorkbench.showTaskPage({workflowId:'missing',source:'run'})");assert(!browser.presentation.mounted&&await host("$('app-notice-summary').textContent.includes('尚无')"),'missing task page did not remain a no-op');await host("allfoldUI.notice('')");
       await click(win.webContents,'#fixture-list');await click(win.webContents,'#browser-open');
       win.webContents.setZoomFactor(1.25);await size(...resizedWindow);rect=await bounds('Docked Tabs at host zoom 1.25');

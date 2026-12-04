@@ -5,7 +5,6 @@ finite observations from the current binding when it matches the physical databa
 """
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
-from datetime import date
 from functools import partial
 from pathlib import Path
 import stat
@@ -19,7 +18,7 @@ from allfold.application.task_clients import IndependentClientFactory, new_provi
 from allfold.application.workspace_paths import (
     WorkspaceLocation, inspect_workspace_location, validate_workspace_contents,
 )
-from allfold.config import ConfigurationError, LoadedConfig, load_config, validate_runtime_config
+from allfold.config import ConfigurationError, LoadedConfig, load_config
 from allfold.integrations.openalex_credentials import CREDENTIAL_PROVIDERS, OpenAlexCredentialError, read_credential
 from allfold.persistence.paper_repository import InvalidPaperState, PaperRepository, PaperStorageError, StaleWriteError
 from allfold.persistence.paper_database import PaperDatabaseMissing, UnsafePaperDatabase
@@ -302,7 +301,6 @@ class WorkspaceTaskHost:
             raise ConfigurationError('Task configuration must be a regular file without symlinks')
         contents = read_text_exact(self.config_path)
         config = load_config(self.config_path, contents=contents, read_only=True)
-        validate_runtime_config(config, today=date.today())
         location = self.inspect_workspace(config)
         workspace_issue = None
         try:

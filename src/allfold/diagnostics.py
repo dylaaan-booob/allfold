@@ -1,4 +1,4 @@
-"""Run observations and bounded local evidence; neither determines business outcomes."""
+"""Task observations and bounded local evidence; neither determines business outcomes."""
 
 from contextlib import contextmanager
 from copy import deepcopy
@@ -26,15 +26,13 @@ from allfold.persistence.user_state import application_data_dir
 # Durable diagnostics are deliberately independent of the Paper/Workspace state.
 # Only coordinators may declare a terminal business outcome.
 
-KINDS = frozenset({'run', 'prepare', 'login', 'covers'})
-PROVIDERS = frozenset({'integrated', 'pubmed', 'openalex', 'crossref', 'europe_pmc', 'arxiv', 'biorxiv', 'medrxiv', 'wos'})
+KINDS = frozenset({'prepare', 'login', 'covers'})
+PROVIDERS = frozenset({'pubmed', 'openalex', 'crossref', 'europe_pmc', 'arxiv', 'biorxiv', 'medrxiv', 'wos'})
 OUTCOMES = frozenset({'completed', 'partial', 'failed', 'cancelled', 'interrupted', 'uncertain',
                       'needs_attention', 'opened', 'no_effect', 'confirmed'})
 STATISTICS = frozenset({'retrieved', 'created', 'updated', 'total', 'processed', 'failed', 'skipped',
     'confirmed', 'no_effect', 'uncertain', 'cancelled', 'completed', 'opened',
     'needs_attention', 'eligible', 'matched', 'downloaded', 'unchanged', 'candidates',
-    'identity_targets', 'identity_requests', 'collection_admitted', 'collection_reused', 'collection_registration_failed', 'excluded_papers', 'rebuilt_papers', 'integrated_candidates', 'integrated_deduplicated', 'work_location_targets',
-    'pmid_resolution_matched', 'pmid_resolution_no_match', 'pmid_resolution_conflicts', 'pmid_resolution_failed', 'pmid_resolution_cancelled',
     'first_public_recorded', 'first_public_no_association', 'first_public_known_unresolved', 'first_public_conflict', 'first_public_failed', 'first_public_cancelled',
     'papers', 'services', 'warnings', 'errors', 'excluded', 'duplicates', 'materialized'})
 REASONS = frozenset({'runtime_interrupted', 'connection_lost', 'cancelled', 'partial', 'failed',
@@ -67,7 +65,7 @@ def _counts(value):
     return {k: v for k, v in value.items() if k in STATISTICS and type(v) is int and 0 <= v <= 1_000_000_000}
 
 
-def _details(value, *, stored_run=False):
+def _details(value):
     if not isinstance(value, dict):
         return {}
     result = {}
@@ -84,32 +82,6 @@ def _details(value, *, stored_run=False):
             result[key] = value[key]
     if _enum(value.get('reason'), REASONS):
         result['reason'] = value['reason']
-    for key, allowed in (('discovery_status', {'complete','empty','partial','failed','cancelled'}),
-                         ('result_status', {'completed', 'completed_with_notices', 'incomplete', 'capture_issues', 'failed', 'cancelled'}),
-                         ('coverage_status', {'complete', 'empty', 'partial', 'failed', 'unavailable', 'unknown'})):
-        if _enum(value.get(key), allowed):
-            result[key] = value[key]
-    source_runs = value.get('run_sources')
-    if isinstance(source_runs, list):
-        sources = []
-        for item in source_runs:
-            if not isinstance(item, dict) or not _enum(item.get('provider'), {'wos','pubmed','openalex'}):
-                continue
-            if not _enum(item.get('status'), {'complete','empty','partial','failed','cancelled','skipped'}):
-                continue
-            safe = {key:item[key] for key in ('provider','status')}
-            safe.update({key:item[key] for key in ('candidates','created','existing','problems')
-                if type(item.get(key)) is int and 0 <= item[key] <= 1_000_000_000})
-            if not any(source['provider']==safe['provider'] for source in sources):
-                sources.append(safe)
-        result['run_sources'] = sources
-    checks = value.get('wos_checks')
-    if isinstance(checks, dict):
-        fields = ('batches','completed_batches','date_hints','unmatched_records')
-        if stored_run:
-            fields += ('journal_hints',)
-        result['wos_checks'] = {key:checks[key] for key in fields
-            if type(checks.get(key)) is int and 0 <= checks[key] <= 1_000_000_000}
     items = value.get('results')
     if isinstance(items, list):
         results = []
@@ -378,7 +350,7 @@ class DiagnosticStore:
         if _time(value.get('recovered_at')):
             result['recovered_at'] = value['recovered_at']
         result['statistics'] = _counts(value.get('statistics'))
-        result['details'] = _details(value.get('details'), stored_run=result['kind'] == 'run')
+        result['details'] = _details(value.get('details'))
         diagnostic = normalize_browser_diagnostic(value.get('diagnostic'))
         if diagnostic:
             result['diagnostic'] = diagnostic
@@ -413,6 +385,8 @@ class DiagnosticStore:
                     if type(item) is type(default) and (type(item) is bool or 0 <= item <= 1_000_000_000):
                         self._integrity[key] = max(self._integrity[key], item)
             for raw in value['records'][-self.max_history:]:
+                if isinstance(raw, dict) and raw.get('kind') == 'run':
+                    continue  # Retired Monitor observations have no task history projection.
                 record = self._record(raw)
                 if record is None:
                     self._integrity['invalid_records'] += 1

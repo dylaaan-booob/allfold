@@ -27,15 +27,15 @@
 .s-panel{width:100%}
 .s-panel[data-transition=opening]{pointer-events:none}
 .s-setting-group{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 24px;min-width:0;border:0;margin:0;padding:16px 0 0}
-:is(#s-settings,#s-run,#login-access-settings) .s-setting-group legend{font-size:var(--text-small);font-weight:500;line-height:1.5;color:var(--fg)}
+:is(#s-settings,#login-access-settings) .s-setting-group legend{font-size:var(--text-small);font-weight:500;line-height:1.5;color:var(--fg)}
 .s-setting-group legend{padding:0 12px 0 0}
-:is(#s-settings,#s-run,#login-access-settings) .s-setting-row{display:grid;gap:8px;min-width:0;font-size:var(--text-small)}
-:is(#s-settings,#s-run,#login-access-settings) .s-setting-label{line-height:1.5;overflow-wrap:anywhere}
-:is(#s-settings,#s-run,#login-access-settings) .s-setting-row :is(input,select){width:100%;height:38px;font-size:0.8125rem;padding:8px 10px;max-width:100%}
-:is(#s-settings,#s-run,#login-access-settings) .s-field-wide{grid-column:1/-1}
-:is(#s-settings,#s-run,#login-access-settings) .s-setting-row.s-check{display:flex;justify-content:space-between;align-items:center;gap:16px;min-height:44px;color:var(--fg)}
-:is(#s-settings,#s-run,#login-access-settings) .s-setting-row input[type=checkbox]{width:18px;height:18px;padding:0;margin:0}
-:is(#s-settings,#s-run,#login-access-settings) .s-field-error{font-size:var(--text-caption)}
+:is(#s-settings,#login-access-settings) .s-setting-row{display:grid;gap:8px;min-width:0;font-size:var(--text-small)}
+:is(#s-settings,#login-access-settings) .s-setting-label{line-height:1.5;overflow-wrap:anywhere}
+:is(#s-settings,#login-access-settings) .s-setting-row :is(input,select){width:100%;height:38px;font-size:0.8125rem;padding:8px 10px;max-width:100%}
+:is(#s-settings,#login-access-settings) .s-field-wide{grid-column:1/-1}
+:is(#s-settings,#login-access-settings) .s-setting-row.s-check{display:flex;justify-content:space-between;align-items:center;gap:16px;min-height:44px;color:var(--fg)}
+:is(#s-settings,#login-access-settings) .s-setting-row input[type=checkbox]{width:18px;height:18px;padding:0;margin:0}
+:is(#s-settings,#login-access-settings) .s-field-error{font-size:var(--text-caption)}
 .s-help{font-size:var(--text-caption);line-height:1.8;color:var(--text-muted);overflow-wrap:anywhere}
 .s-field-error{font-size:var(--text-caption);color:var(--accent);line-height:1.7}
 :is(#configuration-workspace,#workflows-page,#settings-shell) [aria-invalid=true]{border-color:var(--accent)}
@@ -138,33 +138,7 @@
 /* Shared configuration toolbar and RhinE Journal layout selector. */
 /* RhinE grid.js::segToggle and lib/draw.js::toggleMark: original 22 dp plates,
    5 dp orange selected square and 12 dp caption gap. Journals uses readable sizing below. */
-#s-run .s-setting-row textarea{height:auto;min-height:130px;resize:vertical;line-height:1.8}
 [data-provider-settings]>.s-help{grid-column:1/-1}
-#s-run-expression{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.8;max-width:100%;margin:12px 0 0;padding:16px;background:var(--panel)}
-#s-run-expression-error:empty{display:none}
-.s-run-operations{display:grid;grid-template-columns:minmax(0,1fr);margin-top:24px}
-.s-run-operation{display:flex;align-items:center;flex-wrap:wrap;gap:8px 16px;border-top:var(--rule-thin) solid var(--line-faint);padding-top:12px}
-.s-run-record{display:grid;gap:8px;min-width:0}
-.s-run-record summary{font-size:0.625rem;color:var(--text-muted);cursor:pointer}
-.s-run-record p,.s-run-record li,.s-run-record dd{overflow-wrap:anywhere;line-height:1.7}
-.s-run-record h4{font-size:var(--text-small);font-weight:500;margin:16px 0 8px}
-.s-run-record ul{padding-left:18px;margin:8px 0}
-.s-run-outcome{display:grid;gap:4px;font-size:0.8125rem;font-weight:500;font-variant-numeric:tabular-nums}
-.s-run-counts{display:flex;flex-wrap:wrap;gap:4px 12px}
-.s-run-counts>span{white-space:nowrap}
-.s-run-timing{display:grid;gap:2px;font-variant-numeric:tabular-nums}
-.s-run-date-range{display:flex;flex-wrap:wrap;gap:0 6px}
-.s-run-date-range>span{white-space:nowrap}
-.s-run-impact{font-size:var(--text-small)}
-.s-run-journals{list-style:none;padding:0!important;display:grid;gap:14px}
-.s-run-journals>li>span{display:block;color:var(--text-muted);font-size:var(--text-small)}
-.s-run-provider-details{border-top:var(--rule-thin) solid var(--line-faint);padding-top:12px;margin-top:12px}
-.s-run-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr));gap:10px 24px;margin:14px 0;font-size:var(--text-small)}
-.s-run-metrics>div{display:flex;justify-content:space-between;gap:12px;min-width:0}
-.s-run-metrics dt{color:var(--text-muted);overflow-wrap:anywhere}
-.s-run-metrics dd{margin:0;font-variant-numeric:tabular-nums}
-#s-run-records{margin-top:20px}
-#s-run-feedback{white-space:pre-wrap;margin:16px 0}
 
 .s-settings-main{display:grid;gap:24px;align-content:start}
 #s-settings .s-setting-row.s-check{grid-column:1/-1;justify-content:flex-start}
@@ -233,13 +207,12 @@
 
 #workflows-content{overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;padding:0 var(--workspace-gutter) 28px}
 .workflow-section{max-width:1000px;margin-inline:auto;padding:24px 0;display:grid;gap:16px;scroll-margin-block-start:16px}
-.workflow-section+.workflow-section{border-top:var(--rule-thin) solid var(--line-dim)}
 .workflow-heading,.workflow-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px}
 .workflow-heading{justify-content:space-between}
 .workflow-heading h2{font-size:1.5rem;margin:0}
 .workflow-heading h2:focus-visible{outline:var(--rule-heavy) solid var(--accent)}
 #workflows-page :is(button,input,select,summary,textarea):focus-visible{outline:var(--rule-heavy) solid var(--accent);outline-offset:2px}
-#login-status,#s-run-reason{margin:0}
+#login-status{margin:0}
 #login-status:empty{display:none}
 .login-service-row{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;padding:12px 0;border-top:var(--rule-thin) solid var(--line-faint)}
 .login-service-row strong{font-weight:500;overflow-wrap:anywhere}
@@ -249,19 +222,9 @@
 #login-access summary,.login-service-row summary{cursor:pointer;width:fit-content}
 #login-access-settings{display:grid;gap:20px;padding-top:12px}
 #login-access-settings .s-setting-row.s-check{justify-content:flex-start;gap:12px}
-:is(#s-run-inputs,#s-institution)>.s-domain-save-status{grid-column:1/-1;margin:0}
+#s-institution>.s-domain-save-status{grid-column:1/-1;margin:0}
 #s-institution-auth .s-button{justify-self:start}
-#s-discovery-providers,#s-providers,.s-provider-tools{display:flex;align-items:end;flex-wrap:wrap;gap:8px 12px}
-#s-discovery-providers{grid-column:1/-1;align-items:center}
-#s-discovery-providers .s-check{min-height:32px;gap:8px}
-#s-run-operations{gap:10px;margin:0}
-#s-run-operations .s-setting-group{padding:0}
-#s-run-operations>.s-help{margin:0}
-#s-run-inline-host:empty,#s-run-inline-host:not(:has(#run-inline:not([hidden]))){display:none}
-.s-run-history,.s-provider-settings,#s-run-provider{display:grid;gap:12px;min-width:0}
-.s-run-history,.s-provider-settings{padding-block:16px;border-top:var(--rule-thin) solid var(--line-faint)}
-.s-provider-settings h3,#s-run-records,#s-run-feedback{margin:0}
-#s-run-provider{padding-top:12px}
+.s-provider-settings h3{margin:0}
 #s-providers .s-button[aria-current=true],#workflows-page #login-start{background:var(--fg);color:var(--bg)}
 .s-provider-alias{flex:1 1 16rem;max-width:32rem}
 .s-provider-tools .s-button{min-width:32px}

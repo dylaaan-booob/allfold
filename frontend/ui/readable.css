@@ -27,14 +27,12 @@ body{font-size:var(--text-body)}
 .s-help,.s-field-error,.s-cover-status,.s-cover-controls{font-size:var(--text-small)}
 .s-context-title{font-size:var(--text-small);line-height:1.375rem;letter-spacing:.08em}
 .s-settings-main{gap:32px}
-:is(#s-settings,#s-run,#login-access-settings) .s-setting-label{font-size:0.8125rem}
-:is(#s-settings,#s-run,#login-access-settings) .s-setting-group legend{font-size:var(--text-body)}
+:is(#s-settings,#login-access-settings) .s-setting-label{font-size:0.8125rem}
+:is(#s-settings,#login-access-settings) .s-setting-group legend{font-size:var(--text-body)}
 :is(#configuration-workspace,#workflows-page,#settings-shell) :is(input,select,textarea){font-size:var(--text-body);height:42px}
-:is(#s-settings,#s-run,#login-access-settings) .s-setting-row :is(input,select){height:42px;font-size:var(--text-body)}
+:is(#s-settings,#login-access-settings) .s-setting-row :is(input,select){height:42px;font-size:var(--text-body)}
 /* Keep checkboxes square and search compact instead of stretching them with fields. */
 :is(#configuration-workspace,#workflows-page,#settings-shell) input[type=checkbox]{width:18px;height:18px}
 :is(#configuration-workspace,#workflows-page,#settings-shell,#list-view) .s-button{font-size:var(--text-caption);height:auto;min-height:28px;line-height:1.625rem}
-.s-run-record summary,.s-run-record h4,.s-run-journals>li>span{font-size:var(--text-small)}
-.s-run-outcome,.s-run-impact,.s-run-metrics,#s-run-expression{font-size:var(--text-body)}
 .s-diagnostic-name,.s-diagnostic p{font-size:var(--text-body)}
 .s-diagnostic-summary{font-size:var(--text-small)}

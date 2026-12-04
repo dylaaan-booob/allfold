@@ -146,7 +146,6 @@
         "covers",
         "prepare",
         "login",
-        "run",
         "collection"
       ]
     },
@@ -155,7 +154,6 @@
       "enum": [
         "crossref",
         "openalex",
-        "integrated",
         "pubmed",
         "europe_pmc",
         "wos",
@@ -632,7 +630,7 @@
       "minimum": 0,
       "maximum": 2147483647
     },
-    "workspace_id": {
+    "repository_id": {
       "type": "string",
       "pattern": "^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$"
     },
@@ -885,9 +883,6 @@
         "research-scope-import.js",
         "room-artwork.js",
         "room-scene.js",
-        "run.js",
-        "run-results.js",
-        "run-visual.js",
         "settings.js",
         "settings-autosave.js",
         "startup-intro-app.js",
@@ -924,8 +919,7 @@
         "library",
         "settings",
         "style",
-        "browser",
-        "run"
+        "browser"
       ]
     },
     "ui_layout": {

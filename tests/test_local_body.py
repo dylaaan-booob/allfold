@@ -272,7 +272,7 @@ class ReadingCollectionBridge(PendingLocalBridge):
 def test_first_real_run_collects_saved_body_while_local_native_read_is_pending(tmp_path, action, outcome):
     from allfold.application.integrated_run import run_integrated
     from allfold.models import ExternalIds
-    from integrated_run_helpers import EmptyLookup
+    from provider_test_helpers import EmptyLookup
     from test_document_metadata import envelope
     from test_integrated_run import client_for, evidence
 
@@ -314,7 +314,7 @@ def test_first_real_run_collects_saved_body_while_local_native_read_is_pending(t
 @pytest.mark.parametrize('action,outcome', [('open', 'opened'), ('locate', 'locate_requested')])
 def test_public_collection_retry_remains_available_while_native_read_is_pending(tmp_path, action, outcome):
     from allfold.models import ExternalIds
-    from integrated_run_helpers import EmptyLookup
+    from provider_test_helpers import EmptyLookup
     from test_document_metadata import envelope
 
     config, workspace, paper, path = saved_body(tmp_path)

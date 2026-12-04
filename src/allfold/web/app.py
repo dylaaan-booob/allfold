@@ -56,8 +56,6 @@ from allfold.application.coordinators.journal_covers import JournalCoverSearch
 from allfold.providers.openalex import OpenAlexError
 from allfold.persistence.safe_write import CompareReadError
 from allfold.persistence.safe_write import ContentChangedError, WorkspaceOperationLock, TextWriteCommittedError
-from allfold.application.coordinators.run_coordinator import RunCoordinator
-from allfold.application.wos_discovery import WoSDiscoveryStage
 from allfold.web.settings_api import install_settings_api, saved_cover_path, settings_response, settings_error
 from allfold.web.settings_guard import (
     ConfigurationBusy, accept_task_configuration, commit_settings_plan, commit_user_state,
@@ -214,7 +212,7 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
     app.state.electron_bridge = electron_bridge
     electron_bridge.diagnostics = app.state.diagnostics
     def native_connection_changed():
-        for domain in ('run', 'login', 'library-cover-search', 'settings', 'credentials', 'history', 'paper-availability'):
+        for domain in ('login', 'library-cover-search', 'settings', 'credentials', 'history', 'paper-availability'):
             changes.publish(domain)
     electron_bridge.connection_changed = native_connection_changed
 
@@ -233,8 +231,6 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
             return JSONResponse({"message": "Application is shutting down"}, status_code=409)
         return await call_next(request)
 
-    run_slot = threading.Lock()
-    app.state.run_slot = run_slot
     pacing = new_provider_pacing()
     app.state.journal_cover_search = JournalCoverSearch(electron_bridge, app.state.browser_task_lock,
         diagnostics=app.state.diagnostics, settings_lock=app.state.settings_write_lock,
@@ -258,14 +254,7 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
     from allfold.application.local_body import LocalBodyService
     app.state.local_body = LocalBodyService(app.state.workspace_tasks)
     app.state.body_downloads = BodyDownloadService(app.state.workspace_tasks, local_body=app.state.local_body)
-    app.state.run_coordinator = RunCoordinator(resolved_config_path, run_slot=run_slot,
-        diagnostics=app.state.diagnostics, pacing_state=pacing,
-        workspace_tasks=app.state.workspace_tasks, collection_service=app.state.collection_service,
-        on_change=lambda: changes.publish('run'),
-        wos_stage=WoSDiscoveryStage(app.state.login, bridge=electron_bridge, browser_lock=app.state.browser_task_lock,
-                                    workspace_tasks=app.state.workspace_tasks, on_change=lambda: changes.publish('run')))
     def workspace_context_changed():
-        app.state.run_coordinator.clear_released()
         app.state.workspace_tasks.publish_workspace_context(changes.advance_context)
         return changes.context_stamp
     app.state.workspace_context_changed = workspace_context_changed
@@ -394,7 +383,7 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
         return ui_page()
 
     from allfold.web.diagnostics_api import install_diagnostics_api
-    logs_reset_preview = install_diagnostics_api(app, run_slot=run_slot)
+    logs_reset_preview = install_diagnostics_api(app)
 
     def current_reset_plan():
         plan = preview_reset(resolved_config_path, protected_paths=protected_paths)

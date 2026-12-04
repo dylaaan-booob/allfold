@@ -1,4 +1,4 @@
-"""Settings application boundary for monitor and journal configuration."""
+"""Settings boundary for application and Library configuration."""
 
 from __future__ import annotations
 
@@ -6,7 +6,6 @@ import errno
 import hashlib
 import os
 from dataclasses import dataclass, replace, field
-from datetime import date
 from enum import Enum
 from pathlib import Path
 from typing import Any
@@ -21,7 +20,7 @@ from allfold.config import (
     DEFAULT_COVER_ASSETS_DIR,
     library_resource_paths,
     LibraryState,
-    DEFAULT_PROVIDER_ORDER, ENABLED_PROVIDERS,
+    DEFAULT_PROVIDER_ORDER,
     validate_entity_mapping,
     validate_access_mapping,
     ConfigurationError,
@@ -31,20 +30,14 @@ from allfold.config import (
     LoadedConfig,
     LogLevel,
     build_loaded_config,
-    parse_monitor_definition,
+    parse_application_definition,
     validate_exchange_journals,
-    validate_runtime_config,
 )
 from allfold.application.journal_lookup import verify_journal
 from allfold.application.workspace_paths import (
     WorkspaceLocation, inspect_workspace_location, resolve_workspace_path, validate_workspace_contents,
 )
 from allfold.providers.openalex import OpenAlexClient, OpenAlexError
-from allfold.date_range import (
-    DateRangeError,
-    DateRangeSpec,
-    ResolvedDateRange,
-)
 from allfold.persistence.safe_write import (
     CompareReadError,
     ContentChangedError,
@@ -53,7 +46,6 @@ from allfold.persistence.safe_write import (
     workspace_path_locks,
     replace_regular_text_if_unchanged as replace_text_if_unchanged,
 )
-from allfold.search import SearchBackendError, SearchExpressionError
 from allfold.persistence.user_state import (
     ContentRevision, UserStateError, read_user_state, user_state_path,
     compare_write_user_state,
@@ -61,7 +53,7 @@ from allfold.persistence.user_state import (
 
 __all__ = [
     "ContentRevision",
-    "MonitorDraft",
+    "SettingsDraft",
     "SettingsIssueSource",
     "SettingsIssue",
     "SettingsLoadResult",
@@ -81,11 +73,9 @@ __all__ = [
 
 
 @dataclass(frozen=True)
-class MonitorDraft:
+class SettingsDraft:
     name: str
-    keyword_expression: str
     journals: tuple[JournalConfig, ...]
-    date_spec: DateRangeSpec
     output_dir: Path
     log_level: LogLevel | str
     monitor_revision: ContentRevision
@@ -97,7 +87,6 @@ class MonitorDraft:
     workflow: WorkflowConfig = WorkflowConfig()
     provider_aliases: dict[str, str] = field(default_factory=dict)
     provider_order: tuple[str, ...] = DEFAULT_PROVIDER_ORDER
-    enabled_providers: tuple[str, ...] = ENABLED_PROVIDERS
     crossref_mailto: str = ""
     openalex_key_configured: bool = field(default=False, compare=False)
     openalex_key_revision: str = "missing"
@@ -128,7 +117,7 @@ class SettingsDeletionApproval:
     service_ids: tuple[str, ...]
 
 
-def plan_settings_deletions(saved: MonitorDraft, proposed: MonitorDraft) -> SettingsDeletionPlan:
+def plan_settings_deletions(saved: SettingsDraft, proposed: SettingsDraft) -> SettingsDeletionPlan:
     """Derive deleted Services and detached Journals from the saved configuration."""
     remaining = {s.id for s in proposed.access_services}
     removed = tuple(s for s in saved.access_services if s.id not in remaining)
@@ -159,7 +148,7 @@ class SettingsLoadResult:
     config_path: Path
     journal_registry: Path
     cover_assets_dir: Path
-    draft: MonitorDraft
+    draft: SettingsDraft
     issues: tuple[SettingsIssue, ...]
 
 
@@ -173,7 +162,6 @@ class SettingsValidationResult:
     outcome: SettingsValidationOutcome
     issues: tuple[SettingsIssue, ...]
     config: LoadedConfig | None
-    resolved_date_range: ResolvedDateRange | None
 
 
 class SettingsSaveOutcome(str, Enum):
@@ -208,8 +196,8 @@ class _FileSnapshot:
 @dataclass(frozen=True)
 class SettingsSavePlan:
     config_path: Path
-    requested: MonitorDraft = field(repr=False)
-    draft: MonitorDraft
+    requested: SettingsDraft = field(repr=False)
+    draft: SettingsDraft
     validation: SettingsValidationResult
     previous_workspace: Path
     workspace_location: WorkspaceLocation
@@ -225,15 +213,12 @@ class _DraftFields:
     name: str
     journal_registry: Path | None
     cover_assets_dir: Path
-    keyword_expression: str
     output_dir: Path
-    date_spec: DateRangeSpec
     log_level: LogLevel | str
     institution: InstitutionConfig | None = None
     workflow: WorkflowConfig = WorkflowConfig()
     provider_aliases: dict[str, str] = field(default_factory=dict)
     provider_order: tuple[str, ...] = DEFAULT_PROVIDER_ORDER
-    enabled_providers: tuple[str, ...] = ENABLED_PROVIDERS
     crossref_mailto: str = ""
 
 
@@ -294,9 +279,7 @@ def _default_fields(config_path: Path) -> _DraftFields:
         name=config_path.stem,
         journal_registry=None,
         cover_assets_dir=DEFAULT_COVER_ASSETS_DIR,
-        keyword_expression="",
         output_dir=Path("workspace"),
-        date_spec=DateRangeSpec(date.today().strftime("%Y-%m"), date.today().strftime("%Y-%m")),
         log_level=LogLevel.INFO,
     )
 
@@ -307,7 +290,6 @@ def _recovery_fields(config_path: Path, raw: Any) -> _DraftFields:
         return defaults
 
     name = raw.get("name")
-    keyword = raw.get("keyword_expression")
     registry = raw.get("journal_registry")
     covers = raw.get("cover_assets_dir")
     output = raw.get("output_dir")
@@ -323,9 +305,6 @@ def _recovery_fields(config_path: Path, raw: Any) -> _DraftFields:
         workflow = defaults.workflow
 
     recovered_name = name.strip() if isinstance(name, str) else defaults.name
-    recovered_keyword = (
-        keyword.strip() if isinstance(keyword, str) else defaults.keyword_expression
-    )
     recovered_registry = Path(registry) if isinstance(registry, str) and registry.strip() else None
     recovered_covers = Path(covers) if isinstance(covers, str) and covers.strip() else defaults.cover_assets_dir
     recovered_output = (
@@ -339,23 +318,15 @@ def _recovery_fields(config_path: Path, raw: Any) -> _DraftFields:
     else:
         recovered_log = defaults.log_level
 
-    recovered_date = DateRangeSpec(
-        raw.get("from_month", defaults.date_spec.from_month),
-        raw.get("to_month", defaults.date_spec.to_month),
-    )
-
     return _DraftFields(
         name=recovered_name,
         journal_registry=recovered_registry,
         cover_assets_dir=recovered_covers,
-        keyword_expression=recovered_keyword,
         output_dir=recovered_output,
-        date_spec=recovered_date,
         log_level=recovered_log,
         institution=institution,
         workflow=workflow,
         provider_order=raw.get("provider_order", defaults.provider_order),
-        enabled_providers=raw.get("enabled_providers", defaults.enabled_providers),
         provider_aliases=raw.get("provider_aliases", {}) if isinstance(raw.get("provider_aliases", {}), dict) else {},
         crossref_mailto=raw.get("crossref_mailto", "") if isinstance(raw.get("crossref_mailto", ""), str) else "",
     )
@@ -389,7 +360,7 @@ def _monitor_fields(
         )
 
     try:
-        definition = parse_monitor_definition(config_path, raw)
+        definition = parse_application_definition(config_path, raw)
     except ConfigurationError as error:
         return _recovery_fields(config_path, raw), (
             SettingsIssue(
@@ -405,13 +376,10 @@ def _monitor_fields(
             name=definition.name,
             journal_registry=definition.journal_registry,
             cover_assets_dir=definition.cover_assets_dir,
-            keyword_expression=definition.keyword_expression,
             output_dir=definition.output_dir,
-            date_spec=definition.date_spec,
             log_level=definition.log_level,
             institution=definition.institution,
             workflow=definition.workflow,
-            enabled_providers=definition.enabled_providers,
             provider_order=definition.provider_order, provider_aliases=definition.provider_aliases, crossref_mailto=definition.crossref_mailto,
         ),
         (),
@@ -447,22 +415,19 @@ def load_settings(config_path: Path) -> SettingsLoadResult:
             configured, key_revision, error_text = False, "unreadable", str(error)
         credentials.update({f"{provider}_key_configured": configured,
                             f"{provider}_key_revision": key_revision, f"{provider}_key_error": error_text})
-    draft = MonitorDraft(
+    draft = SettingsDraft(
         **credentials,
         name=fields.name,
-        keyword_expression=fields.keyword_expression,
         journals=library.journals,
         access_services=library.access_services,
         groups=library.groups,
         custom_labels=library.custom_labels,
-        date_spec=fields.date_spec,
         output_dir=fields.output_dir,
         log_level=fields.log_level,
         monitor_revision=monitor_snapshot.revision,
         library_revision=library_revision,
         institution=fields.institution,
         workflow=fields.workflow,
-        enabled_providers=fields.enabled_providers,
         provider_order=fields.provider_order, provider_aliases=fields.provider_aliases, crossref_mailto=fields.crossref_mailto,
     )
     return SettingsLoadResult(
@@ -485,27 +450,25 @@ def accepted_settings(accepted) -> SettingsLoadResult:
         credentials.update({f'{provider}_key_configured': not unavailable and key is not None,
                             f'{provider}_key_revision': 'unreadable' if unavailable else key_revision,
                             f'{provider}_key_error': 'Saved API Key is unavailable.' if unavailable else ''})
-    draft = MonitorDraft(name=fields.name, keyword_expression=fields.keyword_expression,
+    draft = SettingsDraft(name=fields.name,
         journals=browser.journals, access_services=browser.services,
-        groups=browser.groups, custom_labels=browser.custom_labels, date_spec=fields.date_spec,
+        groups=browser.groups, custom_labels=browser.custom_labels,
         output_dir=fields.output_dir, log_level=fields.log_level, monitor_revision=revision,
         library_revision=browser.revision, institution=fields.institution, workflow=fields.workflow,
         provider_aliases=fields.provider_aliases, provider_order=fields.provider_order,
-        enabled_providers=fields.enabled_providers, crossref_mailto=fields.crossref_mailto, **credentials)
+        crossref_mailto=fields.crossref_mailto, **credentials)
     return SettingsLoadResult(browser.config_path, accepted.config.journal_registry,
                               accepted.config.cover_assets_dir, draft, issues)
 
 
 def _draft_monitor_mapping(
-    draft: MonitorDraft,
+    draft: SettingsDraft,
     *,
     storage_fields: _DraftFields,
 ) -> dict[str, object]:
     raw: dict[str, object] = {
         "name": draft.name,
         "cover_assets_dir": storage_fields.cover_assets_dir,
-        "keyword_expression": draft.keyword_expression,
-        "enabled_providers": draft.enabled_providers,
         "provider_order": draft.provider_order,
         "provider_aliases": draft.provider_aliases,
         "crossref_mailto": draft.crossref_mailto,
@@ -514,8 +477,6 @@ def _draft_monitor_mapping(
     }
     if storage_fields.journal_registry is not None:
         raw["journal_registry"] = storage_fields.journal_registry
-    raw["from_month"] = draft.date_spec.from_month
-    raw["to_month"] = draft.date_spec.to_month
     raw["institution"] = draft.institution
     raw["workflow"] = draft.workflow
     return raw
@@ -523,7 +484,7 @@ def _draft_monitor_mapping(
 
 def validate_settings(
     config_path: Path,
-    draft: MonitorDraft,
+    draft: SettingsDraft,
     *,
     protected_paths=(),
 ) -> SettingsValidationResult:
@@ -536,7 +497,7 @@ def validate_settings(
     )
     storage_fields, _ = _monitor_fields(config_path, monitor_snapshot)
     try:
-        definition = parse_monitor_definition(
+        definition = parse_application_definition(
             config_path,
             _draft_monitor_mapping(
                 draft,
@@ -556,7 +517,6 @@ def validate_settings(
         # New or renamed Journals receive the strict exchange check in verify_journal.
         validate_exchange_journals(config.journals, allow_legacy_names=True)
         validate_entity_mapping(draft.journals, draft.groups, draft.custom_labels)
-        resolved = validate_runtime_config(config, today=date.today())
     except ConfigurationError as error:
         return SettingsValidationResult(
             outcome=SettingsValidationOutcome.INVALID,
@@ -569,69 +529,22 @@ def validate_settings(
                 ),
             ),
             config=None,
-            resolved_date_range=None,
         )
-    except SearchExpressionError as error:
-        return SettingsValidationResult(
-            outcome=SettingsValidationOutcome.INVALID,
-            issues=(
-                SettingsIssue(
-                    source=SettingsIssueSource.VALIDATION,
-                    message=str(error),
-                    field="keyword_expression",
-                    path=config_path,
-                ),
-            ),
-            config=None,
-            resolved_date_range=None,
-        )
-    except SearchBackendError as error:
-        return SettingsValidationResult(
-            outcome=SettingsValidationOutcome.INVALID,
-            issues=(
-                SettingsIssue(
-                    source=SettingsIssueSource.VALIDATION,
-                    message=str(error),
-                    field="keyword_expression",
-                    path=config_path,
-                ),
-            ),
-            config=None,
-            resolved_date_range=None,
-        )
-    except DateRangeError as error:
-        return SettingsValidationResult(
-            outcome=SettingsValidationOutcome.INVALID,
-            issues=(
-                SettingsIssue(
-                    source=SettingsIssueSource.VALIDATION,
-                    message=str(error),
-                    field=error.field,
-                    path=config_path,
-                ),
-            ),
-            config=None,
-            resolved_date_range=None,
-        )
-
     return SettingsValidationResult(
         outcome=SettingsValidationOutcome.VALID,
         issues=(),
         config=config,
-        resolved_date_range=resolved,
     )
 
 
 def _render_monitor_yaml(
-    draft: MonitorDraft,
+    draft: SettingsDraft,
     *,
     storage_fields: _DraftFields,
 ) -> str:
     values: dict[str, object] = {
         "name": draft.name,
         "cover_assets_dir": str(storage_fields.cover_assets_dir),
-        "keyword_expression": draft.keyword_expression,
-        "enabled_providers": list(draft.enabled_providers),
         "provider_order": list(draft.provider_order),
         "provider_aliases": draft.provider_aliases,
         "crossref_mailto": draft.crossref_mailto,
@@ -639,8 +552,6 @@ def _render_monitor_yaml(
     }
     if storage_fields.journal_registry is not None:
         values["journal_registry"] = str(storage_fields.journal_registry)
-    values["from_month"] = draft.date_spec.from_month
-    values["to_month"] = draft.date_spec.to_month
     values["log_level"] = (
         draft.log_level.value
         if isinstance(draft.log_level, LogLevel)
@@ -691,7 +602,7 @@ def _result_from_state(
 
 
 def save_settings(
-    config_path: Path, draft: MonitorDraft, *, client: OpenAlexClient | None = None,
+    config_path: Path, draft: SettingsDraft, *, client: OpenAlexClient | None = None,
     deletion_approval: SettingsDeletionApproval | None = None, prepared: SettingsSavePlan | None = None,
 ) -> SettingsSaveResult:
     """Commit prepared inputs under the existing Workspace and revision fences."""
@@ -769,12 +680,12 @@ def save_settings(
         )
 
 
-def _changed_credentials(draft: MonitorDraft) -> tuple[str, ...]:
+def _changed_credentials(draft: SettingsDraft) -> tuple[str, ...]:
     return tuple(provider for provider in ("openalex", "pubmed")
                  if getattr(draft, f"{provider}_key_action") != "keep")
 
 
-def _credential_conflict(config_path: Path, draft: MonitorDraft,
+def _credential_conflict(config_path: Path, draft: SettingsDraft,
                          validation: SettingsValidationResult) -> SettingsSaveResult | None:
     for provider in _changed_credentials(draft):
         try:
@@ -791,7 +702,7 @@ def _credential_conflict(config_path: Path, draft: MonitorDraft,
 
 def prepare_settings_save(
     config_path: Path,
-    draft: MonitorDraft,
+    draft: SettingsDraft,
     *, client: OpenAlexClient | None = None, deletion_approval: SettingsDeletionApproval | None = None,
     protected_paths=(),
 ) -> SettingsSavePlan | SettingsSaveResult:
@@ -1063,8 +974,8 @@ def _commit_settings(plan: SettingsSavePlan, *, verify_workspace) -> SettingsSav
     )
 
 
-def _resolve_settings_targets(draft: MonitorDraft, stored: SettingsLoadResult,
-                              client: OpenAlexClient | None) -> MonitorDraft:
+def _resolve_settings_targets(draft: SettingsDraft, stored: SettingsLoadResult,
+                              client: OpenAlexClient | None) -> SettingsDraft:
     saved = {(journal.issn, journal.eissn): journal for journal in stored.draft.journals}
     from allfold.application.carsi_catalog import validate_carsi_service, CatalogError
     old_services = {service.id: service for service in stored.draft.access_services}
