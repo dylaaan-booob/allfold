@@ -34,10 +34,12 @@ from allfold.config import (
     validate_exchange_journals,
 )
 from allfold.application.journal_lookup import verify_journal
+from allfold.application.library_sources import restore_journal_configuration
 from allfold.application.workspace_paths import (
     WorkspaceLocation, inspect_workspace_location, resolve_workspace_path, validate_workspace_contents,
 )
 from allfold.providers.openalex import OpenAlexClient, OpenAlexError
+from allfold.persistence.journal_registry import normalized_title
 from allfold.persistence.safe_write import (
     CompareReadError,
     ContentChangedError,
@@ -807,7 +809,7 @@ def prepare_settings_save(
 
     try:
         if not library_unchanged:
-            draft = _resolve_settings_targets(draft, stored_state, client)
+            draft = _resolve_settings_targets(draft, stored_state, client, library.unfollowed_journals)
             validation = validate_settings(config_path, draft, protected_paths=protected_paths)
         if validation.outcome is SettingsValidationOutcome.INVALID:
             raise ConfigurationError("; ".join(i.message for i in validation.issues))
@@ -976,8 +978,10 @@ def _commit_settings(plan: SettingsSavePlan, *, verify_workspace) -> SettingsSav
 
 
 def _resolve_settings_targets(draft: SettingsDraft, stored: SettingsLoadResult,
-                              client: OpenAlexClient | None) -> SettingsDraft:
+                              client: OpenAlexClient | None, unfollowed: tuple[JournalConfig, ...]) -> SettingsDraft:
     saved = {(journal.issn, journal.eissn): journal for journal in stored.draft.journals}
+    active_issns = {issn for journal in saved.values() for issn in journal.identifiers}
+    retained_by_issn = {issn: journal for journal in unfollowed for issn in journal.identifiers}
     from allfold.application.carsi_catalog import validate_carsi_service, CatalogError
     old_services = {service.id: service for service in stored.draft.access_services}
     services = []
@@ -995,8 +999,17 @@ def _resolve_settings_targets(draft: SettingsDraft, stored: SettingsLoadResult,
     journals = []
     for journal in draft.journals:
         old = saved.get((journal.issn, journal.eissn))
+        retained = retained_by_issn.get(journal.key)
         if old is not None and journal.name == old.name:
             journals.append(journal)
+        elif (retained is not None and len(journal.identifiers) == 1 and journal.key not in active_issns
+              and normalized_title(journal.name) == normalized_title(retained.name)):
+            restored = restore_journal_configuration(retained, draft)
+            journals.append(restored.model_copy(update={
+                'group': journal.group or restored.group,
+                'labels': tuple(dict.fromkeys((*restored.labels, *journal.labels))),
+                'access_service_id': journal.access_service_id or restored.access_service_id,
+            }))
         else:
             journals.append(verify_journal(stored.journal_registry, journal, client=client))
     return replace(draft, journals=tuple(journals), access_services=tuple(services))

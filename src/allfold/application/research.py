@@ -24,7 +24,7 @@ from allfold.identifiers import strong_identifiers
 from allfold.integrations.openalex_credentials import OpenAlexCredentialError
 from allfold.persistence.local_body_files import CurrentBodyFile
 from allfold.persistence.paper_database import PaperDatabaseMissing
-from allfold.persistence.paper_models import ResearchContext, SearchCandidate
+from allfold.persistence.paper_models import DirectIdentity, ResearchContext, SearchCandidate
 from allfold.persistence.paper_repository import PaperStorageError, StaleWriteError
 from allfold.persistence.safe_write import ContentChangedError
 from allfold.progress import ActivityKind
@@ -132,9 +132,15 @@ def _candidate(record):
         record = record.model_copy(update={'external_ids': direct_search_ids(record)})
     if not strong_identifiers(record.external_ids):
         return None
+    versions = ()
+    if record.provenance.provider == 'europe_pmc' and record.publication_type == 'preprint':
+        # Only Europe PMC's native PPR versionList produces these version references.
+        versions = tuple(DirectIdentity('europe_pmc', ref.record_id) for ref in record.related_ids
+                         if ref.provider == 'europe_pmc' and ref.relation == 'version'
+                         and ref.record_id.startswith('PPR:') and ref.record_id != record.external_ids.europe_pmc)
     if record.title is None:
-        return SearchCandidate(record.external_ids, titleless_evidence=record)
-    return SearchCandidate(record.external_ids, SearchCandidate.normalize_evidence(record))
+        return SearchCandidate(record.external_ids, additional_identities=versions, titleless_evidence=record)
+    return SearchCandidate(record.external_ids, SearchCandidate.normalize_evidence(record), additional_identities=versions)
 
 
 def _record_detail(detail, fields):
@@ -386,7 +392,8 @@ class ResearchService:
                                         credential=inputs.credential) as clients:
                 client = clients.provider(query.provider)
                 outcome = (concept_lookup(client, query) if isinstance(query, ConceptSearch)
-                           else keyword_aggregate(client, query, plan.issns))
+                           else keyword_aggregate(client, query, plan.issns,
+                                                  journal_issn_groups=plan.journal_issn_groups))
                 guard()
                 return result | outcome
         except Cancelled:

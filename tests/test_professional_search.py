@@ -252,3 +252,93 @@ def test_lcsh_prefix_and_detail_keep_the_authorized_heading():
     assert detail['database'] == 'LCSH'
     assert detail['label'] == 'Quantum computing'
     assert detail['aliases'] == ['Quantum computation']
+
+
+@pytest.mark.parametrize('separate_dois', [False, True])
+def test_europe_pmc_native_versions_share_one_selected_paper(tmp_path, separate_dois):
+    later = {'source': 'PPR', 'id': 'PPR102', 'title': 'Later preprint', 'versionNumber': '2',
+             'firstPublicationDate': '2025-03-05', 'versionList': {'version': [
+                 {'source': 'PPR', 'id': 'PPR101', 'versionNumber': '1', 'firstPublishDate': '2025-01-09'},
+                 {'source': 'MED', 'id': '103', 'doi': '10.5555/published'},
+             ]}, 'commentCorrectionList': {'commentCorrection': [
+                 {'type': 'Preprint in', 'source': 'PPR', 'id': 'PPR104'},
+             ]}}
+    earlier = {'source': 'PPR', 'id': 'PPR101', 'title': 'Earlier preprint', 'versionNumber': '1',
+               'firstPublicationDate': '2025-01-09'}
+    if separate_dois:
+        later['doi'] = '10.5555/version-two'
+        earlier['doi'] = '10.5555/version-one'
+
+    def provider(request):
+        assert request.url.path.endswith('/search') and 'SRC:PPR' in request.url.params['query']
+        if request.url.params['cursorMark'] == '*':
+            return httpx.Response(200, json={'hitCount': 2, 'resultList': {'result': [later]},
+                                              'nextCursorMark': 'next-preprint-version'})
+        assert request.url.params['cursorMark'] == 'next-preprint-version'
+        return httpx.Response(200, json={'hitCount': 2, 'resultList': {'result': [earlier]}})
+
+    with research_server(tmp_path, provider, provider='europe_pmc') as (ui, csrf):
+        target = workspace_target(ui, csrf)
+        response = search(ui, csrf, target, query_type='keyword', provider='europe_pmc', scope='preprint',
+                          expression='evidence')
+        assert response.status_code == 202, response.text
+        page = wait_read(ui, {'scope': 'current_results', **target, 'search_id': response.json()['search_id']})
+        assert (page['search']['retrieved_count'], page['search']['new_count'], page['search']['reason']) == (2, 1, 'exhausted')
+        staged, = ui.get(READ, params={'scope': 'staging', **target}).json()['items']
+        result = ui.post(ACTIONS + 'screen', json={'csrf_token': csrf, 'target': target, 'screening': {
+            'action': 'select', 'records': [{'staging_id': staged['staging_id']}],
+        }})
+        result.raise_for_status()
+        item, = result.json()['items']
+        paper = ui.get(READ, params={'scope': 'paper', **target, 'paper_id': item['paper_id'],
+                                     'fields': ['dates', 'relations']}).json()['paper']
+        expected = {('europe_pmc', 'PPR:PPR101'), ('europe_pmc', 'PPR:PPR102')}
+        if separate_dois:
+            expected |= {('doi', '10.5555/version-one'), ('doi', '10.5555/version-two')}
+        assert {(identity['namespace'], identity['value']) for identity in paper['identities']} == expected
+        dates = paper['metadata']['preprint_evidence']
+        assert {(date['record_id'], date['version']) for date in dates if date['first_version']} == {('PPR:PPR101', '1')}
+        assert any(ref['record_id'] == 'MED:103' and ref['relation'] == 'published'
+                   for ref in paper['metadata']['preprint_relations'])
+
+
+@pytest.mark.parametrize('result', ['count', 'group_by'])
+def test_openalex_aggregation_keeps_selected_issn_pairs_in_the_same_shard(tmp_path, result):
+    from collections import Counter
+
+    from allfold.config import JournalConfig
+    from safety_config_helpers import monitor
+    from settings_api_helpers import seed_library
+
+    single = tuple(_issn(9900000 + index) for index in range(99))
+    pair = (_issn(9900099), _issn(9900100))
+    journals = [JournalConfig(name=f'Fixture Journal {index}', issn=number) for index, number in enumerate(single)]
+    journals.append(JournalConfig(name='Two identifiers', issn=pair[0], eissn=pair[1]))
+    seed_library(monitor(tmp_path), *journals)
+    calls = []
+    field = 'primary_location.source.issn:'
+    works = [(2024, {single[0]}), (2024, set(pair)), (2025, {single[-1], pair[1]})]
+
+    def provider(request):
+        positive, *negative = [value.removeprefix(field) for value in request.url.params['filter'].split(',')
+                                            if value.startswith(field)]
+        selected = set(positive.split('|'))
+        excluded = {number for clause in negative for number in clause.removeprefix('!').split('|')}
+        calls.append((selected, excluded))
+        counts = Counter(year for year, numbers in works if selected & numbers and excluded.isdisjoint(numbers))
+        groups = [{'key': year, 'key_display_name': str(year), 'count': count} for year, count in counts.items()]
+        return httpx.Response(200, json={'meta': {'count': sum(counts.values())}, 'group_by': groups})
+
+    with research_server(tmp_path, provider, followed=False) as (ui, csrf):
+        target = workspace_target(ui, csrf)
+        aggregate = {'group_by': 'publication_year'} if result == 'group_by' else {}
+        response = search(ui, csrf, target, query_type='keyword', provider='openalex', result=result,
+                          issns=[*single, *pair, _issn(9900101)], **aggregate)
+        response.raise_for_status()
+        returned = response.json()
+        assert returned['query']['issns'] == sorted((*single, *pair))
+        assert returned['matched_count'] == 3
+        if result == 'group_by':
+            assert returned['groups'] == [{'key': 2024, 'label': '2024', 'count': 2},
+                                          {'key': 2025, 'label': '2025', 'count': 1}]
+    assert calls == [(set(single), set()), (set(pair), set(single))]

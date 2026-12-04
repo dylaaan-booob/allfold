@@ -12,7 +12,7 @@ from urllib.parse import quote, urlencode
 from allfold.identifiers import normalize_external_id, normalize_journal_issn
 from allfold.models import ProviderWorkEvidence
 from allfold.providers.discovery_evidence import normalize_openalex
-from allfold.providers.integrated import DiscoveryClient, ResultCountMismatch, request_groups
+from allfold.providers.integrated import DiscoveryClient, ResultCountMismatch, request_groups, request_groups_by_unit
 from allfold.providers.provider_http import (
     Cancelled, DiscoveryError, ProviderBudgetExceeded, ProviderFailure,
 )
@@ -307,7 +307,7 @@ def _pubmed_articles(run, params, expected, requested, *, journals=None, ordered
 
 
 def _openalex_queries(expression, issns, start, end, *, scope, keyword_ids=(), topic_ids=(), primary_topic_ids=(),
-                      sort=None):
+                      sort=None, journal_issn_groups=()):
     from allfold.application.research_vocabulary import concept_identifier
 
     dates = []
@@ -343,7 +343,9 @@ def _openalex_queries(expression, issns, start, end, *, scope, keyword_ids=(), t
         if len(urlencode(planned)) > 6000:
             raise _ProviderLimit('OpenAlex: effective query exceeds the URL budget')
         return ((planned, None),)
-    return tuple((params(group), set(group)) for group in request_groups(issns, params))
+    groups = (request_groups_by_unit(journal_issn_groups, params) if journal_issn_groups
+              else request_groups(issns, params))
+    return tuple((params(group), set(group)) for group in groups)
 
 
 def _openalex_keyword(run, expression, issns, start, end, *, scope, **options):
@@ -357,7 +359,7 @@ def _openalex_keyword(run, expression, issns, start, end, *, scope, **options):
     return False
 
 
-def keyword_aggregate(client, query, issns):
+def keyword_aggregate(client, query, issns, *, journal_issn_groups=()):
     """Aggregate the effective Works predicate without retrieving Paper metadata."""
     result = {'matched_count': None}
     if query.result == 'group_by':
@@ -368,7 +370,7 @@ def keyword_aggregate(client, query, issns):
     try:
         plans = _openalex_queries(query.expression, issns, query.from_date, query.to_date, scope=query.effective_scope,
                                   keyword_ids=query.keyword_ids, topic_ids=query.topic_ids,
-                                  primary_topic_ids=query.primary_topic_ids)
+                                  primary_topic_ids=query.primary_topic_ids, journal_issn_groups=journal_issn_groups)
         results = [_openalex_aggregate_shard(client, params, group_limit) for params in
                    _openalex_disjoint_shards(plans, query.group_by, group_limit)]
     except _ProviderLimit as error:
