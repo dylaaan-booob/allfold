@@ -6,7 +6,8 @@ the device/inode checks that bind it to the accepted location. Each Research
 Workspace and Paper has its own durable UUID. Creating the first Workspace
 explicitly initializes an absent or empty dedicated root. Reads of an
 uninitialized root return an empty projection. An authorized writable open
-upgrades a verified AI01 (v6) database in one transaction. Unsupported,
+upgrades verified AI01 (v6) and AI02 (v7) Repositories to v8 in one transaction.
+Legacy ordinary associations retain their data under the corrected relationship field. Unsupported,
 unsafe and corrupt storage are refused.
 
 ## Research Workspaces

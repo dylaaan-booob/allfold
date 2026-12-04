@@ -36,7 +36,7 @@ batch. Reset Staging and Workspace Delete end old Search History in the same
 transaction as the corresponding workspace mutation. Repository switch and
 shutdown revoke batch authority through the task host. Terminal settlement
 can finish the original, physically qualified History row. The writable
-activation of a qualified AI01 Repository migrates it transactionally while
+activation of a qualified AI01 or AI02 Repository migrates it transactionally while
 retaining its UUID, memberships and materials.
 
 Research MCP accepts Streamable HTTP on the existing loopback listener.

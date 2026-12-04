@@ -11,7 +11,7 @@ from urllib.parse import quote, urlencode
 
 from allfold.identifiers import normalize_external_id, normalize_journal_issn
 from allfold.models import ProviderWorkEvidence
-from allfold.providers.discovery_evidence import normalize_europe_pmc, normalize_openalex
+from allfold.providers.discovery_evidence import normalize_openalex
 from allfold.providers.integrated import DiscoveryClient, ResultCountMismatch, request_groups
 from allfold.providers.provider_http import (
     Cancelled, DiscoveryError, ProviderBudgetExceeded, ProviderFailure,
@@ -693,11 +693,10 @@ def _exact(run, namespace, values):
         _exact_openalex(run, namespace, values)
     elif client.provider == "pubmed":
         _exact_pubmed(run, namespace, values)
+    elif client.provider == "europe_pmc":
+        from allfold.application.provider_search_extensions import europe_pmc_exact
+        europe_pmc_exact(run, namespace, values)
     else:
-        if client.provider == 'europe_pmc':
-            from allfold.application.provider_search_extensions import exact_supplemental
-            if exact_supplemental(run, namespace, values):
-                return False
         _exact_supplemental(run, values)
     return False
 
@@ -756,22 +755,6 @@ def _exact_supplemental(run, values):
                     if normalize_external_id("doi", raw.get("DOI")) not in allowed:
                         return ()
                     return client.crossref_record(raw)
-                _emit_exact_page(run, page, records, seen=seen)
-    elif client.provider == "europe_pmc":
-        def params(group):
-            terms = " OR ".join("EXT_ID:" + value.split(":", 1)[1] for value in group)
-            return {"query": f"SRC:PPR AND ({terms})", "resultType": "core", "format": "json"}
-        groups = tuple(request_groups(values, params))
-        for group in groups:
-            allowed = set(group)
-            seen = set()
-            for page, total in client.europe_pages(params(group)["query"]):
-                if len(groups) == 1:
-                    run.matched_total = total
-                def records(raw):
-                    if f"{raw.get('source')}:{raw.get('id')}" not in allowed:
-                        return ()
-                    return (normalize_europe_pmc(raw, None),)
                 _emit_exact_page(run, page, records, seen=seen)
     elif client.provider == "arxiv":
         for offset in range(0, len(values), 200):

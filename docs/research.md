@@ -47,7 +47,7 @@ See [Codex MCP configuration](https://developers.openai.com/codex/mcp).
 | `research_read` | Read the global `query_guide`, find Workspaces and locally view Context, Papers, history or material facts. |
 | `research_create_workspace` | Create a named Workspace. Supply the current Repository ID or null for an uninitialized Repository. |
 | `research_update_context` | Replace Context using the revision from a `context` Read. Read again and reconcile concurrent edits if the revision has advanced. |
-| `research_search` | Start one Provider query with a Repository and Workspace target. Keep the returned `search_id`. |
+| `research_search` | Run one native Provider query. Keep the `search_id` for a Workspace-owned execution. Concept Lookup, Count and Group By return bounded results in the call. |
 | `research_cancel` | Request cancellation by the same target and Search ID. Read History for the outcome. |
 
 Use `followed_sources` to read followed Source identities, native preprint
@@ -94,35 +94,74 @@ on the target Workspace. Reset discards temporary screening records and their
 temporary history links. Search statistics and formal Paper provenance can
 outlive the records originally shown.
 
-## Query scope and endings
+## Native queries
 
-Keyword Search uses OpenAlex Works search, PubMed's ESearch term syntax, or WoS
-Core Collection Advanced Search. All three intersect the Library's followed
-ISSNs with any narrower `issns` list. An empty scope is recorded without
-contacting a Provider. Optional date bounds use each Provider's native
-publication date semantics. WoS DOP needs both endpoints when a date range is
-supplied. OpenAlex keyword requests use the Core Corpus. See the
-[OpenAlex search reference](https://help.openalex.org/api/searching/),
-[OpenAlex Corpus reference](https://help.openalex.org/data/works/corpus/),
-[PubMed search help](https://pubmed.ncbi.nlm.nih.gov/help/) and
-[WoS Core Collection field tags](https://webofscience.zendesk.com/hc/en-us/articles/26916347018257-Web-of-Science-Core-Collection-Advanced-Search-Field-Tags).
+Read `query_guide` for the live capabilities, namespaces, input limits and
+configured WoS Services. Every Search uses one specified Provider. A repeat
+query contacts that Provider again. Ordinary Read scopes use saved local
+facts. Short queries return directly. They accept a null target when the query
+needs no Workspace. Longer paper and relationship queries require a target.
 
-Exact Lookup takes an explicit `namespace` and `identifiers` for the chosen
-Provider. The Query Guide lists supported types. Followed ISSNs are independent
-of exact lookup. Allfold returns actual publication sources with the Paper.
+| Query | Provider and input |
+| --- | --- |
+| Concept Lookup | OpenAlex `keyword` or `topic`, NLM MeSH `descriptor`, or LCSH `subject`. Supply one `prefix` or native `identifier` and an optional bounded limit. Save selected terms through Context. |
+| Keyword Search | OpenAlex, PubMed, WoS or Europe PMC in `journal` scope. OpenAlex, Europe PMC, arXiv, bioRxiv and medRxiv also support `preprint` scope. |
+| Exact Lookup | Use one supported `namespace` and a list of `identifiers`. Europe PMC accepts native identities such as `MED:33817056` and `PPR:PPR123`, and explicit DOIs. |
+| Citation Search | OpenAlex, PubMed, Europe PMC and OpenCitations Index accept a single seed and `direction`. OpenAlex also accepts `raw_references`. |
+| Related Search | OpenAlex Related Works and PubMed Similar Articles accept a single seed. |
 
-Omit `limit` to request all accessible keyword matches. Set any positive
-integer to bound the actual number of retrieved records across Provider
-requests. Duplicates, excluded, invalid and existing records still count.
-Provider windows, credentials, native export limits and timeouts constrain
-access. Split ranges can overlap. A null match count represents an unconfirmed
-total. A limited result from split ranges has no guaranteed global rank.
+Journal scope intersects the Library's followed journal ISSNs with any
+supplied `issns`. An empty scope is recorded without contacting a Provider.
+Preprint and relation queries use their native scopes. Followed platform
+Categories are available through `followed_sources`. Each Search caller
+chooses the effective Category for that operation.
 
-History reports the actual end reason alongside raw retrieved, identifiable
-and new counts. Known zero matches, no usable records and no new records are
-distinct. Search can end with useful records already committed when a later
-batch fails, authority is revoked or the caller cancels. Restart preserves
-those batches and records interruption of unfinished work.
+OpenAlex works with native text and Boolean expressions, `keyword_ids`,
+`topic_ids` and `primary_topic_ids`. A native filter can be used without text.
+For the same effective filter set, select `result: count` or
+`result: group_by` with `group_by: keywords.id` or `topics.id`.
+`aggregate_limit` bounds returned groups. Complete disjoint shard totals can be
+added. Truncated group lists remain per-shard observations when they cannot
+establish a global ranking. Works requests use the Core Corpus where the
+native route supports it. Direct identity requests use the Provider's Works
+identity route. [OpenAlex Works API](https://help.openalex.org/data/works/)
+
+Europe PMC accepts its native Boolean fields. Journal queries apply the
+`ISSN` index and verify returned serial identifiers. Preprint queries add
+`SRC:PPR` and can use a native platform expression such as `PUBLISHER:"bioRxiv"`.
+Date bounds use `FIRST_PDATE`. arXiv accepts fields including `ti:`, `abs:` and
+`cat:`. Its date bounds refer to UTC `submittedDate`, with native sort options.
+bioRxiv and medRxiv need both posted-date endpoints and accept a native
+`category`. [Europe PMC REST API](https://europepmc.org/RestfulWebService)
+· [arXiv API](https://info.arxiv.org/help/api/user-manual.html)
+· [bioRxiv and medRxiv API](https://api.biorxiv.org/)
+
+Citation and Related Search use a reliable native seed identifier from an
+existing Paper, Staging Read or the caller. Read `relation_facts` to page
+through temporarily retained raw or unresolved entries. This read reports
+availability and truncation. The stored History retains the native relation
+count and the execution facts after the temporary entries expire. OpenCitations
+Index gives the observed relationship identifiers. To acquire Papers for them,
+issue a separate Exact Lookup with a Provider of your choice. PubMed Similar
+Articles keep ELink rank for the returned articles and omit the seed.
+[NCBI ELink descriptions](https://www.ncbi.nlm.nih.gov/corehtml/query/static/entrezlinks.html)
+· [OpenCitations Index API](https://api.opencitations.net/index/v2/)
+
+## Acquisition and endings
+
+Omit `limit` to request all accessible matching paper records. A positive
+integer bounds the caller's acquisition across Provider requests. A fixed
+native page can contain more raw records than the remaining quota. History
+reports those returned records while Staging processes up to the requested
+limit. Provider windows, credentials and request budgets are reported in the
+ending. A limited result from split ranges can have local order only.
+
+History tracks retrieved, identifiable and new paper records separately from
+native relation entries. Known zero matches, no usable records and no new
+records are distinct. Restart preserves committed batches and records
+interruption of unfinished work. Paper Reads expose native term identifiers,
+reference and Related Works facts, independent Provider citation observations,
+and known preprint dates, versions and official source links.
 
 ## Isolated verification
 

@@ -105,3 +105,25 @@ def test_existing_repository_preserves_legacy_associations_and_history_on_upgrad
             detail = repository.get_literature(workspace_id, **key)
             assert detail.metadata.associations == (related,)
             assert detail.metadata.related_works == ()
+
+
+def test_a_shared_doi_claim_cannot_merge_a_known_preprint_into_a_formal_paper(tmp_path):
+    from allfold.models import ExternalIds
+    from allfold.persistence.paper_models import SearchCandidate
+    from allfold.persistence.paper_repository import PaperRepository
+
+    doi = "10.5555/conflicting-provider-claim"
+    with PaperRepository.create(tmp_path) as repository:
+        workspace = repository.create_workspace('Type conflict')
+        formal = repository.admit_paper(workspace.id, direct_ids=ExternalIds(doi=doi),
+            metadata=PaperMetadata(title='Published journal article', publication_type='journal')).paper
+        search = repository.start_search(workspace.id, {'provider': 'europe_pmc'})
+        history = repository.save_search_batch(workspace.id, search,
+            (SearchCandidate(ExternalIds(doi=doi, europe_pmc='PPR:PPR33'),
+                PaperMetadata(title='Independently posted preprint', publication_type='preprint')),), retrieved_count=1)
+        assert history.retrieved_count == 1 and history.identified_count == 0
+        assert 'preprint' in history.issue.lower()
+        assert repository.list_search_results(workspace.id, search) == ()
+        selected = repository.get_literature(workspace.id, paper_id=formal.id)
+        assert selected.metadata.publication_type == 'journal'
+        assert {(item.namespace, item.value) for item in selected.identities} == {('doi', doi)}

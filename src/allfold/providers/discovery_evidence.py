@@ -174,7 +174,7 @@ def normalize_openalex(raw, _source):
         citation_counts=_citation_counts('openalex', raw.get('cited_by_count'), now),
         indexed_terms=indexed_terms, provider_topics=topics,
         locations=tuple(locations), abstract=' '.join(tokens[i] for i in sorted(tokens)) or None,
-        discovery_facts=(openalex_discovery_facts(raw, now),),
+        discovery_facts=(openalex_discovery_facts(raw, now),) if identifiers['doi'] == doi else (),
         external_ids=ExternalIds(**identifiers),
         authors=tuple(Author(name=x['author']['display_name']) for x in raw.get('authorships', []) if x.get('author', {}).get('display_name')))
 
