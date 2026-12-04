@@ -15,6 +15,47 @@ def test_real_openalex_catalog_preserves_source_identity_and_verified_alias():
     assert old['follow_options'] == [{'name': 'Ganhanqu Yanjiu', 'identifier': '1001-4675'}]
 
 
+def test_source_lookup_accepts_exact_source_id_in_existing_custom_registry(tmp_path):
+    from allfold.application.journal_lookup import search_sources
+
+    path = registry(tmp_path)
+    before = path.read_bytes()
+    row, = search_sources(path, 'https://openalex.org/s1', client=object())
+    assert (row['source_id'], row['type'], row['name']) == ('S1', 'journal', 'Biometrics')
+    assert row['follow_options'] == [{'name': 'Biometrics', 'identifier': '0006-341X'}]
+    assert path.read_bytes() == before
+
+
+def test_source_lookup_checks_native_name_and_id_after_a_local_miss(tmp_path):
+    import httpx
+
+    from allfold.application.journal_lookup import search_sources
+    from allfold.providers.openalex import OpenAlexClient
+
+    path = registry(tmp_path)
+    source = {'id': 'https://openalex.org/S965', 'type': 'repository',
+              'display_name': 'Public Repository', 'alternate_titles': ['Public Archive'], 'issn': None}
+    requests = []
+
+    def handle(request):
+        requests.append(request.url.path)
+        if request.url.path == '/sources':
+            assert request.url.params['search'] == 'Public Archive'
+            assert 'filter' not in request.url.params
+            return httpx.Response(200, json={'results': [source]})
+        assert request.url.path == '/sources/S965'
+        return httpx.Response(200, json=source)
+
+    with OpenAlexClient(interval=0, transport=httpx.MockTransport(handle)) as client:
+        by_name, = search_sources(path, 'Public Archive', client=client)
+        by_id, = search_sources(path, 'S965', client=client)
+    assert requests == ['/sources', '/sources/S965']
+    assert by_id == by_name
+    assert by_name['type'] == 'repository' and by_name['identifiers'] == []
+    assert by_name['aliases'] == [{'role': 'alias', 'name': 'Public Archive'}]
+    assert by_name['origin'] == 'openalex_live'
+
+
 @pytest.mark.parametrize('separator', ['\u2028', '\u2029'])
 def test_catalog_line_separators_are_visible_but_require_a_single_line_saved_name(tmp_path, separator):
     from allfold.application.journal_lookup import verify_journal
