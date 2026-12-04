@@ -285,7 +285,6 @@ developerGroup.append(developerToggle,developerToggle.nextElementSibling);
 const dataGroup=document.createElement('section');dataGroup.dataset.settingsSection='data';dataGroup.innerHTML='<h2>Data</h2>';
 const files=$('s-files').closest('.s-files');
 dataGroup.append(files,settingsPage.querySelector('[data-reset-scope="logs"]'),$('s-browser-session-controls'));
-developerGroup.append(workspaceReset);
 settingsPage.querySelector('.s-settings-main').append(dataGroup,developerGroup);
 for(const node of settingsPage.querySelectorAll('[data-settings-section]'))node.hidden=node.dataset.settingsSection!=='application';
 const settingsMain=settingsPage.querySelector('.s-settings-main');settingsMain.classList.add('workspace-content');settingsMain.tabIndex=-1;
