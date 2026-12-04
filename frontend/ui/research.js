@@ -4,10 +4,9 @@
   const navigation = $('research-navigation'), panel = $('research-view'), content = $('research-content');
   const status = $('research-result');
   const path = '/api/research/workspaces';
-  const selected = new Map(), drafts = new Map();
   let target, tab = 'literature', view = 'reader', offset = 0, searchId, results = 'current_results';
   let version = 0, reading, again = false, pending = false, notice = '';
-  let contextForm;
+  let workspaceVisible = true;
 
   function node(tag, text, className) {
     const element = document.createElement(tag);
@@ -33,7 +32,7 @@
     return searchId ? results : 'search_history';
   }
   function active() {
-    return target && window.workspaceNavigation.current() === 'workspace' && effectiveView() !== 'reader';
+    return workspaceVisible && target && window.workspaceNavigation.current() === 'workspace' && effectiveView() !== 'reader';
   }
   function read(scope, extra = {}, signal) {
     const params = new URLSearchParams({scope, ...target, ...extra});
@@ -45,19 +44,20 @@
   function navigate(update) {
     update();
     offset = 0;
-    selected.clear();
-    contextForm = undefined;
     notice = '';
     repaint();
+  }
+  function renderVisibility() {
+    navigation.hidden = !workspaceVisible || !target;
+    panel.hidden = navigation.hidden || effectiveView() === 'reader';
+    $('list-content').toggleAttribute('data-research-panel', !panel.hidden);
   }
   function repaint() {
     version++;
     reading?.controller.abort();
     reading = undefined;
     again = false;
-    navigation.hidden = !target;
-    panel.hidden = !target || effectiveView() === 'reader';
-    $('list-content').toggleAttribute('data-research-panel', !panel.hidden);
+    renderVisibility();
     $('research-literature-tabs').hidden = tab !== 'literature';
     for (const item of navigation.querySelectorAll('[data-research-tab]')) {
       item.setAttribute('aria-pressed', String(item.dataset.researchTab === tab));
@@ -81,7 +81,7 @@
       again = true;
       return;
     }
-    const request = {controller: new AbortController(), version};
+    const request = {controller: new AbortController()};
     reading = request;
     const scope = effectiveView(), positions = {offset};
     if (searchId && tab === 'history') positions.search_id = searchId;
@@ -106,22 +106,28 @@
   }
   function page(data) {
     return actions(
-      button('Previous', () => {offset = Math.max(0, offset - 40); selected.clear(); void refresh();}, offset === 0),
-      button('Next', () => {offset = data.next_offset; selected.clear(); void refresh();}, data.next_offset === null),
+      button('Previous', () => {offset = Math.max(0, offset - 40); void refresh();}, offset === 0),
+      button('Next', () => {offset = data.next_offset; void refresh();}, data.next_offset === null),
     );
   }
   function ref(item) {
     return item.staging_id ? {staging_id: item.staging_id} : {paper_id: item.paper_id};
   }
-  function itemKey(item) {
-    return item.staging_id ?? item.paper_id ?? item.exclusion_id ?? item.id;
+  function identifiers(values) {
+    return values.map(({namespace, value}) => `${namespace}: ${value}`).join(' · ');
   }
   function rowDetail(item) {
     const title = item.title || item.identity?.value || item.identities?.[0]?.value || 'Unavailable record';
-    if (!item.staging_id && !item.paper_id) return node('span', title);
+    const identity = identifiers(item.identities ?? (item.identity ? [item.identity] : []));
+    if (!item.staging_id && !item.paper_id) {
+      const record = node('div', undefined, 'research-row');
+      record.append(node('div', title));
+      if (identity) record.append(node('div', identity, 'research-secondary'));
+      return record;
+    }
     const detail = node('details', undefined, 'research-row');
     detail.append(node('summary', title));
-    const source = [item.source_name, item.publication_date].filter(Boolean).join(' · ');
+    const source = [item.source_name, item.publication_date, identity].filter(Boolean).join(' · ');
     if (source) detail.append(node('div', source, 'research-secondary'));
     let loaded = false;
     detail.addEventListener('toggle', async () => {
@@ -146,10 +152,6 @@
   }
   function renderLiterature(scope, data) {
     const returns = data.search;
-    const choices = new Map(data.items.map(item => [itemKey(item), item]));
-    for (const key of selected.keys()) {
-      if (!choices.has(key)) selected.delete(key);
-    }
     const toolbar = actions();
     const staging = scope === 'staging';
     if (returns) {
@@ -165,48 +167,23 @@
         toolbar.append(change);
       }
       if (returns.ended_at === null && returns.state !== 'interrupted') {
-        toolbar.append(button('Cancel Search', () => void mutate('cancel', {search_id: returns.id}), returns.state === 'cancelling'));
+        toolbar.append(button('Cancel Search', () => void mutate('cancel', {search_id: returns.id}), pending || returns.state === 'cancelling'));
       }
     } else content.replaceChildren();
 
     const rows = node('ul', undefined, 'research-list');
-    const screenAction = (action, items) => mutate('screen', {screening: {action, ...items}});
-    const select = button('Select', () => void screenAction('select', {records: [...selected.values()].map(ref)}));
-    const exclude = button('Exclude', () => void screenAction('exclude', {records: [...selected.values()].map(ref)}));
-    const undo = button('Undo Exclusion', () => void screenAction('undo_exclusion',
-      {exclusion_ids: [...selected.keys()]}));
-    const updateControls = () => {
-      select.disabled = exclude.disabled = undo.disabled = pending || !selected.size;
-    };
-    if (staging || scope === 'library_papers') toolbar.append(select);
-    if (staging || scope === 'papers') toolbar.append(exclude);
-    if (scope === 'exclusions') toolbar.append(undo);
     if (staging) {
       toolbar.append(button('Reset Staging', () => {
-        if (window.confirm('Clear Staging for this Workspace?')) void screenAction('reset_staging', {});
+        if (!pending && window.confirm('Clear Staging for this Workspace?')) void mutate('reset-staging');
       }, pending));
     }
-    updateControls();
     for (const item of data.items) {
       const row = node('li');
-      const key = itemKey(item);
-      if (key && !returns) {
-        const checkbox = node('input');
-        checkbox.type = 'checkbox';
-        checkbox.checked = selected.has(key);
-        checkbox.disabled = pending;
-        checkbox.setAttribute('aria-label', item.title ?? 'Select record');
-        checkbox.addEventListener('change', () => {
-          if (checkbox.checked) selected.set(key, item);
-          else selected.delete(key);
-          updateControls();
-        });
-        row.append(checkbox);
-      }
       row.append(rowDetail(item));
       rows.append(row);
     }
-    content.append(toolbar, rows);
+    if (toolbar.childElementCount) content.append(toolbar);
+    content.append(rows);
     if (!data.items.length) content.append(node('p', 'No records in this view.'));
     if (offset || data.next_offset !== null) content.append(page(data));
   }
@@ -230,9 +207,12 @@
       ['Query', searchQueryText(query)], ['Direction', query.direction?.replaceAll('_', ' ')],
       ['Started', new Date(search.started_at).toLocaleString()],
       ['Ended', search.ended_at ? new Date(search.ended_at).toLocaleString() : null],
-      ['Scope', query.issns ? query.issns.join(', ') || 'No followed ISSNs' : query.scope],
+      ['Scope', query.scope], ['ISSNs', query.issns ? query.issns.join(', ') || 'None' : null],
       ['Dates', query.from_date || query.to_date ? [query.from_date || 'Any', query.to_date || 'Any'].join(' – ') : null],
-      ['Corpus', query.corpus],
+      ['Corpus', query.corpus], ['Category', query.category], ['Service', query.service_id],
+      ['Keywords', query.keyword_ids?.join(', ')], ['Topics', query.topic_ids?.join(', ')],
+      ['Primary topics', query.primary_topic_ids?.join(', ')],
+      ['Sort', query.sort || [query.sort_by, query.sort_order].filter(Boolean).join(' · ')],
       ['Acquisition', query.query_type === 'exact' ? 'Explicit identifiers' : query.limit ?? 'All accessible'],
       ['Matched', search.matched_count ?? 'Unknown'], ['Relation entries', search.relation_count],
       ['Retrieved', search.retrieved_count],
@@ -240,7 +220,7 @@
       ['Result', search.finding?.replaceAll('_', ' ')], ['Details', search.issue],
     ];
     for (const [label, value] of rows) {
-      if (value === null || value === undefined) continue;
+      if (value === null || value === undefined || value === '') continue;
       facts.append(node('dt', label), node('dd', value));
     }
     section.append(facts);
@@ -259,136 +239,48 @@
     if (!data.items.length) content.append(node('p', 'No searches yet.'));
     if (offset || data.next_offset !== null) content.append(page(data));
   }
-  function contextField(label, item, key, changed, {rows = 1, required = true} = {}) {
-    const wrapper = node('label', label);
-    const input = node('textarea');
-    input.rows = rows;
-    input.required = required;
-    input.value = item[key] ?? '';
-    input.addEventListener('input', () => {
-      // Textareas normalize line endings in their DOM value. Only replace the
-      // original structured value after an edit to this specific field.
-      item[key] = input.value;
-      changed();
-    });
-    wrapper.append(input);
-    return wrapper;
-  }
-  function contextList(label, items, create, render, changed, rowClass = 'research-entry') {
-    const list = node('div', undefined, 'research-values');
-    function append(item) {
-      const row = node('div', undefined, rowClass);
-      const remove = button('Remove', () => {
-        items.splice(items.indexOf(item), 1);
-        row.remove();
-        changed();
-      });
-      remove.setAttribute('aria-label', `Remove ${label}`);
-      row.append(...render(item), remove);
-      list.insertBefore(row, add);
-      return row;
+  function renderContext({context}) {
+    const article = node('article', undefined, 'research-context');
+    function section(label) {
+      const element = node('section');
+      element.append(node('h2', label));
+      article.append(element);
+      return element;
     }
-    const add = button(`Add ${label}`, () => {
-      const item = create();
-      items.push(item);
-      append(item).querySelector('textarea').focus();
-      changed();
-    });
-    list.append(add);
-    items.forEach(append);
-    return list;
-  }
-  function contextTextList(label, items, changed, rows) {
-    return contextList(label.toLowerCase(), items, () => ({value: ''}),
-      item => [contextField(label, item, 'value', changed, {rows})], changed);
-  }
-  function renderContext(data) {
-    const id = target.workspace_id;
-    const entry = drafts.get(id);
-    if (entry?.dirty) {
-      if (entry.revision !== data.revision) status.textContent = 'Context changed elsewhere. Reload saved Context before submitting.';
-      if (contextForm?.isConnected) return;
-    } else if (entry?.revision === data.revision && contextForm?.isConnected) return;
-    const draft = entry?.dirty ? entry : {revision: data.revision, values: {
-      topic: data.context.topic, questions: data.context.questions.map(value => ({value})),
-      concepts: data.context.concepts.map(concept => ({
-        name: concept.name, terms: concept.terms.map(value => ({value})),
-        database_identifiers: concept.database_identifiers.map(item => ({...item})),
-      })),
-    }, dirty: false};
-    drafts.set(id, draft);
-    const form = node('form', undefined, 'research-context');
-    contextForm = form;
-    const save = node('button', 'Save Context', 's-button s-primary');
-    save.type = 'submit'; save.disabled = !draft.dirty || pending;
-    const changed = () => {
-      draft.dirty = true;
-      save.disabled = pending;
-    };
-    const reload = button('Reload saved Context', () => {
-      drafts.delete(id); contextForm = undefined; void refresh();
-    });
-    const topic = contextField('Research Topic', draft.values, 'topic', changed, {required: false});
-    const questions = contextTextList('Question', draft.values.questions, changed, 2);
-    const concepts = contextList('concept', draft.values.concepts,
-      () => ({name: '', terms: [], database_identifiers: []}), concept => {
-        const identifiers = contextList('vocabulary identifier', concept.database_identifiers,
-          () => ({database: '', term_id: ''}), identifier => {
-            const fields = node('div', undefined, 'research-vocabulary');
-            fields.append(contextField('Database', identifier, 'database', changed),
-              contextField('Identifier', identifier, 'term_id', changed));
-            return [fields];
-          }, changed);
-        return [contextField('Concept', concept, 'name', changed),
-          contextTextList('Term', concept.terms, changed, 1), identifiers];
-      }, changed, 'research-concept');
-    form.append(topic, questions, concepts, actions(save, reload));
-    form.addEventListener('submit', async event => {
-      event.preventDefault();
-      if (pending || !draft.dirty) return;
-      const context = {
-        topic: draft.values.topic?.trim() || null,
-        questions: draft.values.questions.map(item => item.value),
-        concepts: draft.values.concepts.map(concept => ({
-          ...concept, terms: concept.terms.map(item => item.value),
-        })),
-      };
-      const payload = {update: {revision: draft.revision, context}};
-      for (const element of form.elements) element.disabled = true;
-      let committed = false;
-      try {
-        committed = await mutate('context', payload);
-        if (committed) {
-          drafts.delete(id); contextForm = undefined; void refresh();
-        }
-      } finally {
-        if (committed) reload.disabled = false;
-        else for (const element of form.elements) element.disabled = false;
-      }
-    });
-    content.replaceChildren(form);
+    section('Research Topic').append(node('p', context.topic || 'No saved topic.'));
+    const questions = section('Research Questions');
+    if (context.questions.length) {
+      const list = node('ol');
+      list.append(...context.questions.map(question => node('li', question)));
+      questions.append(list);
+    } else questions.append(node('p', 'No saved questions.'));
+    const concepts = section('Concepts & Vocabulary');
+    const vocabulary = node('dl', undefined, 'research-facts');
+    for (const concept of context.concepts) {
+      const ids = concept.database_identifiers.map(({database, term_id}) => `${database}: ${term_id}`);
+      vocabulary.append(node('dt', concept.name), node('dd', [...concept.terms, ...ids].join(' · ') || '—'));
+    }
+    concepts.append(context.concepts.length ? vocabulary : node('p', 'No saved concepts.'));
+    content.replaceChildren(article);
   }
   async function mutate(action, payload) {
-    if (pending || !target) return false;
+    if (pending || !target) return;
     const current = version;
     reading?.controller.abort();
     reading = undefined;
     pending = true;
     try {
       const result = await allfoldUI.request(path + '/actions/' + action, {target, ...payload});
-      if (current !== version) return true;
-      const outcomes = result.items || [];
-      const issues = outcomes.flatMap(item => item.issue ? [item.issue] : []);
-      notice = issues.join(' · ');
-      selected.clear();
-      if (payload.screening?.action === 'reset_staging') offset = 0;
-      return true;
+      if (current !== version) return;
+      if (action === 'reset-staging') {
+        offset = 0;
+        notice = 'Staging cleared.';
+      } else if (result.cancellation_requested) notice = 'Cancellation requested.';
     } catch (error) {
       if (current === version) {
         notice = error.stale ? '' : error.message;
         report(error);
       }
-      return false;
     } finally {
       pending = false;
       void refresh();
@@ -400,11 +292,18 @@
   for (const item of navigation.querySelectorAll('[data-research-view]')) {
     item.addEventListener('click', () => navigate(() => {view = item.dataset.researchView;}));
   }
-  window.researchPanel = {showPapers() {
-    if (tab !== 'literature' || view !== 'reader') navigate(() => {tab = 'literature'; view = 'reader';});
-  }};
+  window.researchPanel = {
+    showPapers() {
+      if (tab !== 'literature' || view !== 'reader') navigate(() => {tab = 'literature'; view = 'reader';});
+    },
+    setWorkspaceVisible(visible) {
+      workspaceVisible = visible;
+      renderVisibility();
+      void refresh();
+    },
+  };
   window.addEventListener('research-workspace-selection', observeTarget);
-  window.addEventListener('business-workspace-context', () => {drafts.clear(); observeTarget();});
+  window.addEventListener('business-workspace-context', observeTarget);
   window.addEventListener('workspace-navigation-state', () => {void refresh();});
   for (const domain of ['research-workspace', 'research-search', 'paper']) {
     window.businessState.onChange(domain, ({resources, resync}) => {

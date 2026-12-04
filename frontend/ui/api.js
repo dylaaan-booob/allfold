@@ -101,7 +101,7 @@ window.allfoldUI={
     catch(error){
       if(error.stale && repositoryCommand && response.ok){
         // A context switch invalidates the projection, never the command receipt.
-        const {paper,papers,fields,missing,revision,observation,...receipt}=data;
+        const {paper,papers,missing,revision,observation,association_revision,...receipt}=data;
         return receipt;
       }
       error.state=data;error.repositoryEpoch=epoch;throw error;

@@ -57,6 +57,7 @@ window.workspaceNavigation = (() => {
       current=to;
       present();
       $(to+'-open').scrollIntoView({block:'nearest',inline:'nearest'});
+      target.enter?.(context);
     }
     target.select?.(options);
     refresh();

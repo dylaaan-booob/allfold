@@ -457,6 +457,14 @@ class PaperRepository:
         with self._database.transaction() as connection:
             self._read_workspace(connection, workspace_id, require_active=True)
 
+    def paper_workspaces(self, paper_id: UUID) -> tuple[ResearchWorkspace, ...]:
+        with self._database.transaction() as connection:
+            rows = connection.execute("""SELECT w.workspace_id, w.name, w.deleted_at
+                FROM workspace_membership AS member JOIN research_workspace AS w USING (workspace_id)
+                WHERE member.paper_id = ? ORDER BY w.deleted_at IS NOT NULL, w.name, w.workspace_id""",
+                (str(paper_id),))
+            return tuple(self._workspace(row) for row in rows)
+
     def create_workspace(self, name: str) -> ResearchWorkspace:
         name = self._workspace_name(name)
         workspace = ResearchWorkspace(uuid4(), name, None)
@@ -1759,19 +1767,16 @@ class PaperRepository:
         if any(not discovery_target_matches(item, keys) for item in facts):
             raise IdentityConflict("PDF discovery facts do not belong to this Paper's direct identities")
 
-    def edit_metadata(self, token: WriteToken, changes: dict) -> PaperRecord:
-        """Apply a local field edit only while the shared Paper is unfrozen."""
-        editable = {"title", "journal", "conference", "publication_type", "publication_date", "abstract",
-                    "authors", "author_keywords", "journal_issns", "indexed_terms"}
-        if not changes.keys() <= editable:
-            raise ValueError("Local edit contains non-editable metadata fields")
+    def fill_missing_abstract(self, token: WriteToken, abstract: str) -> PaperRecord:
+        if not isinstance(abstract, str) or not abstract.strip():
+            raise ValueError('Enter a nonempty Abstract')
         with self._database.transaction(write=True) as connection:
             paper = self._require_token(connection, token, metadata_write=True)
-            if "abstract" in changes and token.abstract_generation != paper.abstract_generation:
-                raise StaleWriteError("Abstract was manually edited after this token")
-            metadata = PaperMetadata.model_validate(paper.metadata.model_dump() | changes)
-            connection.execute("UPDATE paper_metadata SET payload = ?, abstract_generation = abstract_generation + ? WHERE paper_id = ?",
-                               (metadata.model_dump_json(), int("abstract" in changes), str(paper.id)))
+            if token.abstract_generation != paper.abstract_generation or (paper.metadata.abstract or '').strip():
+                raise StaleWriteError('The Abstract is no longer missing or editable')
+            metadata = paper.metadata.model_copy(update={'abstract': abstract})
+            connection.execute("UPDATE paper_metadata SET payload = ?, abstract_generation = abstract_generation + 1 WHERE paper_id = ?",
+                               (metadata.model_dump_json(), str(paper.id)))
             self._changed(connection, paper.id)
             return self._read(connection, paper.id)
 

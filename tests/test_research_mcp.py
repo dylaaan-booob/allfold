@@ -244,10 +244,12 @@ def test_loopback_mcp_runs_search_read_select_and_revisioned_context(tmp_path):
         assert current['context']['concepts'][0]['terms'] == ['spillover']
         papers = ui.get(READ, params={'scope': 'papers', **target}).json()
         assert papers['items'][0]['paper_id'] == paper_id
-        excluded = ui.post(ACTIONS + 'screen', json={'csrf_token': csrf, 'target': target,
-            'screening': {'action': 'exclude', 'records': [{'paper_id': paper_id}]}})
-        assert excluded.status_code == 200, excluded.text
-        assert excluded.json()['items'][0]['status'] == 'excluded'
+        async def exclude():
+            async with mcp_session(access) as session:
+                return await call(session, 'screen', target=target,
+                                  request={'action': 'exclude', 'records': [{'paper_id': paper_id}]})
+
+        assert asyncio.run(exclude())['items'][0]['status'] == 'excluded'
         assert ui.get(READ, params={'scope': 'papers', **target}).json()['items'] == []
         assert mcp_action(ui, csrf, 'status')['last_request']
 

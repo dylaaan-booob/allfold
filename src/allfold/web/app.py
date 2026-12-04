@@ -85,23 +85,16 @@ class _UIStaticFiles(StaticFiles):
         return response
 
 
-from allfold.application.paper_fields import edit_paper_fields
-from allfold.persistence.paper_repository import PaperDatabaseBusy, PaperStorageError
+from allfold.application.paper_abstract import fill_missing_abstract
+from allfold.persistence.paper_repository import PaperStorageError
 
 
-class _PaperFieldEdit(BaseModel):
+class _PaperAbstractInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     csrf_token: str
     repository_id: UUID
     revision: str = Field(pattern=r'^[0-9a-f]{64}$')
-
-
-class _PaperFieldReset(_PaperFieldEdit):
-    fields: list[Literal['abstract', 'authors', 'publication_date']] = Field(min_length=1)
-
-
-class _PaperAbstractInput(_PaperFieldEdit):
-    abstract: str
+    abstract: str = Field(pattern=r'\S')
 
 
 class _LoginAction(BaseModel):
@@ -343,17 +336,8 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
     app.mount("/static/ui", _UIStaticFiles(directory=_UI_DIR), name="static")
 
 
-    @app.get('/api/papers/{paper_id}/fields')
-    def paper_field_snapshot(paper_id: UUID, repository_id: UUID | None = None):
-        try:
-            return JSONResponse(app.state.paper_projection.fields(paper_id, repository_id),
-                                headers={'Cache-Control': 'no-store'})
-        except (ContentChangedError, PaperDatabaseBusy) as error:
-            return JSONResponse({'error': str(error)}, status_code=503)
-        except (ConfigurationError, PaperStorageError, ValueError, OSError) as error:
-            return JSONResponse({'error': str(error)}, status_code=409)
-
-    def write_paper_fields(request, paper_id, body, **changes):
+    @app.post('/api/papers/{paper_id}/abstract/input')
+    def input_paper_abstract(request: Request, paper_id: UUID, body: _PaperAbstractInput):
         if not _csrf_valid(body.csrf_token, csrf_token):
             return JSONResponse({'error': 'Invalid CSRF token'}, status_code=403)
         try:
@@ -362,25 +346,15 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
                 require_paper_context(request)
                 registry = app.state.workspace_tasks.current()
                 with registry.paper_gate():
-                    edit_paper_fields(registry.workspace, body.repository_id, paper_id, body.revision,
-                                      workspace_registry=registry, **changes)
+                    fill_missing_abstract(registry, body.repository_id, paper_id, body.revision, body.abstract)
                     try:
-                        payload = app.state.paper_projection.single(paper_id, body.repository_id, fields=True)
+                        payload = app.state.paper_projection.single(paper_id, body.repository_id)
                     except (ConfigurationError, ContentChangedError, PaperStorageError, ValueError, OSError, RuntimeError):
                         payload = dict(repository_id=body.repository_id,
-                            refresh_error='字段已保存，但 Paper 状态读取失败。请刷新状态，无需重复操作。')
+                            refresh_error='摘要已保存，但 Paper 状态读取失败。请刷新状态，无需重复操作。')
             return JSONResponse(jsonable_encoder(dict(saved=True, **payload)))
         except (ConfigurationError, PaperStorageError, ValueError, OSError, RuntimeError) as error:
             return JSONResponse({'error': str(error)}, status_code=409)
-
-    @app.post('/api/papers/{paper_id}/fields/reset')
-    def reset_paper_fields(request: Request, paper_id: UUID, body: _PaperFieldReset):
-        return write_paper_fields(request, paper_id, body, reset_fields=body.fields)
-
-    @app.post('/api/papers/{paper_id}/abstract/input')
-    def input_paper_abstract(request: Request, paper_id: UUID, body: _PaperAbstractInput):
-        return write_paper_fields(request, paper_id, body, abstract=body.abstract)
-
 
     @app.get("/", include_in_schema=False)
     def workspace_page():

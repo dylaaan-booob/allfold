@@ -205,6 +205,10 @@ window.createPaperUpdates = ({sync, apply, report}) => {
 
   return {
     invalidate,
+    invalidateSnapshot() {
+      full = true;
+      scheduleChange();
+    },
     async initialize() {
       await business.whenReady();
       enabled = true;

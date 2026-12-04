@@ -7,13 +7,13 @@ from test_web_app import write_valid_config
 FORMAL = '10.5555/decision'
 
 
-def create_paper(tmp_path, **metadata):
+def create_paper(tmp_path, *, journal_issns=('0006-341X',), **metadata):
     config, workspace = write_valid_config(tmp_path)
     workspace.mkdir()
     with PaperRepository.create(workspace) as repository:
         paper = seed_paper(repository,
             direct_ids=ExternalIds(doi=FORMAL), metadata=PaperMetadata(title='Saved formal article',
-                publication_type='journal', journal='Biometrics', journal_issns=('0006-341X',),
+                publication_type='journal', journal='Biometrics', journal_issns=journal_issns,
                 **metadata))
     return config, workspace, paper
 

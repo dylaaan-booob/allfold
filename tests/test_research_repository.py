@@ -147,7 +147,7 @@ def test_shared_download_survives_exclusion_and_deleted_workspace_and_freezes_me
         saved = repository.complete_download(token, size_bytes=512, is_pdf=False, source_version="Version of Record")
         assert saved.material.available and saved.material.source_version == "Version of Record"
         with pytest.raises(StaleWriteError):
-            repository.edit_metadata(saved.token, {"abstract":"Frozen"})
+            repository.fill_missing_abstract(saved.token, "Frozen")
         missing = repository.mark_body_missing(saved.token, saved.body)
         assert missing.material.material_id == saved.material.material_id
         assert missing.body_acquired and missing.body is None and not missing.material.available
@@ -157,7 +157,7 @@ def test_shared_download_survives_exclusion_and_deleted_workspace_and_freezes_me
         assert missing.body_acquired and missing.metadata == saved.metadata
         assert missing.material == replace(saved.material, available=False)
         with pytest.raises(StaleWriteError):
-            repository.edit_metadata(missing.token, {"abstract":"Still frozen"})
+            repository.fill_missing_abstract(missing.token, "Still frozen")
         with pytest.raises(StaleWriteError):
             repository.mark_body_missing(saved.token, saved.body)
         with pytest.raises(StaleWriteError):

@@ -40,9 +40,8 @@ def test_public_download_keeps_stable_cache_after_optional_refresh_without_prepa
         'locations': [{'pdf_url': stable}]}, datetime.now(timezone.utc))
     config, workspace, paper = create_paper(tmp_path, discovery_facts=(
         PdfDiscoveryFacts(source='document', capability='document-pdf', status='complete',
-            observed_at=datetime.now(timezone.utc), target_doi='10.5555/decision'), fact))
-    with PaperRepository.open(workspace) as repository:
-        paper = repository.edit_metadata(paper.token, {'journal_issns': ('0006-341X', '0090-5364')})
+            observed_at=datetime.now(timezone.utc), target_doi='10.5555/decision'), fact),
+        journal_issns=('0006-341X', '0090-5364'))
     first = AccessService.create('Unprepared', 'https://library.example.org')
     second = AccessService.create('Other Service', 'https://other.example.org')
     saved = load_user_state(config)
@@ -172,7 +171,8 @@ def test_public_lww_empty_viewer_uses_only_its_captured_oce_capability(tmp_path,
     empty = openalex_discovery_facts({'doi': '10.5555/decision',
         'best_oa_location': {'pdf_url': oa} if fallback else None, 'locations': []},
         datetime.now(timezone.utc))
-    config, workspace, paper = create_paper(tmp_path, discovery_facts=(fact, empty))
+    issns = ('0006-341X', '0090-5364') if oce_context == 'ambiguous' else ('0006-341X',)
+    config, workspace, paper = create_paper(tmp_path, discovery_facts=(fact, empty), journal_issns=issns)
     service = AccessService.create('Prepared reader', 'https://ds.carsi.edu.cn/resource/entry', access_method='manual')
     if oce_context != 'unbound':
         saved = load_user_state(config)
@@ -183,8 +183,6 @@ def test_public_lww_empty_viewer_uses_only_its_captured_oce_capability(tmp_path,
         saved = load_user_state(config)
         compare_write_user_state(config, replace(saved.state, access_services=(service, other),
             journals=(*saved.state.journals, JournalConfig(name='Other Journal', issn='0090-5364', access_service_id=other.id))), saved.revision)
-        with PaperRepository.open(workspace) as repository:
-            paper = repository.edit_metadata(paper.token, {'journal_issns': ('0006-341X', '0090-5364')})
 
     class OceBodyBridge:
         connected, closing = True, False
@@ -660,16 +658,15 @@ def test_public_download_refuses_preprint_without_a_verified_platform_entrance(t
 def test_confirmed_missing_original_refuses_stale_download_and_preserves_metadata_freeze(tmp_path):
     from electron_test_helpers import OfflineBridge
 
-    config, workspace, paper = create_paper(tmp_path)
+    config, workspace, paper = create_paper(tmp_path, abstract=None)
     bridge = OfflineBridge()
     app = create_app(config, electron_bridge=bridge, diagnostics_root=tmp_path / 'logs')
     with TestClient(app, base_url='http://localhost') as client:
         before = client.get('/api/ui/workspace').json()
         request = dict(csrf_token=before['csrf_token'], repository_id=before['repository_id'])
         endpoint = f'/api/papers/{paper.id}'
-        fields = client.get(f'{endpoint}/fields', params={'repository_id': request['repository_id']})
-        assert fields.status_code == 200
-        revision = fields.json()['revision']
+        revision = before['papers'][0]['abstract_revision']
+        assert revision
 
         file = workspace / 'Documents' / 'shared.pdf'
         file.parent.mkdir()

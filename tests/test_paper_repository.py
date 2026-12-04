@@ -190,7 +190,6 @@ def test_new_abstract_preserves_internal_headings_science_and_paragraphs(library
     paper = admit_for_completion(library)
     result = merge_test_completion(library, paper, abstract=candidate)
     assert result.metadata.abstract == expected
-    library.edit_metadata(result.token, {"title": "Human title"})
     merged = merge_test_completion(library, paper, ordinary_dates=("2026-11",))
     assert merged.metadata.abstract == expected
 
@@ -205,35 +204,25 @@ def test_ineligible_abstract_does_not_claim_first_candidate(library, candidate):
     assert populated.metadata.abstract == "Short complete result."
 
 
-def test_empty_abstract_does_not_claim_first_candidate_and_unrelated_edits_preserve_authority(library):
+def test_empty_abstract_does_not_claim_first_candidate(library):
     paper = admit_for_completion(library)
     for empty in (None, "", " \n\t", "<p> </p>"):
         result = merge_test_completion(library, paper, abstract=empty)
         assert result.metadata.abstract is None
-    edited = library.edit_metadata(paper.token, {"title": "Human title"})
     result = merge_test_completion(library, paper, abstract="<p>First valid abstract</p>")
-    assert result.metadata.title == edited.metadata.title
     assert result.metadata.abstract == "First valid abstract"
     later = merge_test_completion(library, paper, abstract="Second")
     assert later.metadata.abstract == "First valid abstract"
 
 
-@pytest.mark.parametrize("manual", ["Human abstract", "", None])
-
-
-def test_manual_abstract_edit_revokes_only_older_abstract_candidates(library, manual):
+def test_manual_abstract_revokes_only_older_abstract_candidates(library):
     paper = admit_for_completion(library)
-    library.edit_metadata(paper.token, {"abstract": manual})
-    result = merge_test_completion(library, paper, abstract="Old candidate", ordinary_dates=("2026-11",))
-    assert result.metadata.abstract == (manual or None)
-    assert result.metadata.ordinary_dates == ("2026-11",)
+    library.fill_missing_abstract(paper.token, 'Human abstract')
+    result = merge_test_completion(library, paper, abstract='Old candidate', ordinary_dates=('2026-11',))
+    assert result.metadata.abstract == 'Human abstract'
+    assert result.metadata.ordinary_dates == ('2026-11',)
     with pytest.raises(StaleWriteError):
-        library.edit_metadata(paper.token, {"abstract": "Stale local edit"})
-    if not manual:
-        library.finish_completion(paper.id, paper.completion.task_id, status="failed")
-        retry = begin_test_completion(library, paper)
-        refreshed = merge_test_completion(library, retry, abstract="Fresh candidate")
-        assert refreshed.metadata.abstract == "Fresh candidate"
+        library.fill_missing_abstract(paper.token, 'Stale Abstract')
 
 
 def test_concurrent_automatic_abstracts_fill_once_without_lost_dates(library, tmp_path):
@@ -340,7 +329,7 @@ def test_library_snapshot_revision_covers_local_edits_and_identity_primary_is_st
     created = admission
     assert created.primary_identity == DirectIdentity('doi', '10.1234/primary')
     before, _ = library.snapshot()
-    edited = library.edit_metadata(created.token, {'title': 'Human title'})
+    edited = library.fill_missing_abstract(created.token, 'Human abstract')
     merged = merge_test_completion(library, admission, identities=(DirectIdentity("doi", '10.1234/primary'), DirectIdentity('doi', '10.1234/alias'),))
     revision, papers = library.snapshot()
     assert revision > before > first_revision

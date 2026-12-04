@@ -21,7 +21,9 @@
   function renderCatalog() {
     const workspaces=catalog?.workspaces || [];
     const active=workspaces.filter(workspace=>!workspace.removed_at);
-    const options=[new Option('Repository',''),...active.map(workspace=>new Option(workspace.name,workspace.id))];
+    const placeholder=new Option(active.length?'Select a Workspace':'No active Workspace','');
+    placeholder.disabled=true;
+    const options=[placeholder,...active.map(workspace=>new Option(workspace.name,workspace.id))];
     if(selection && !active.some(workspace=>workspace.id===selection) && !catalog){
       options.push(new Option('…',selection));
     }
@@ -29,6 +31,7 @@
     picker.value=selection;
     picker.disabled=repositoryId===undefined || busy;
     $('research-workspace-create').disabled=picker.disabled;
+    $('list-new-workspace').disabled=picker.disabled;
     $('research-workspace-rename').disabled=$('research-workspace-remove').disabled=picker.disabled || !selection || !catalog;
     const discarded=workspaces.filter(workspace=>workspace.removed_at);
     removed.hidden=!discarded.length;
@@ -170,6 +173,7 @@
   function selectedWorkspace() {return catalog?.workspaces.find(workspace=>workspace.id===selection);}
   picker.addEventListener('change',()=>select(picker.value));
   $('research-workspace-create').addEventListener('click',()=>open('create'));
+  $('list-new-workspace').addEventListener('click',()=>open('create'));
   $('research-workspace-rename').addEventListener('click',()=>{const target=selectedWorkspace();if(target)open('rename',target);});
   $('research-workspace-remove').addEventListener('click',()=>{const target=selectedWorkspace();if(target)open('remove',target);});
   $('research-workspace-cancel').addEventListener('click',()=>{if(!busy)dialog.close();});
@@ -185,8 +189,8 @@
     observeRepository(undefined);
   });
   business.watch(catalogDomain,acceptCatalog);
-  window.researchWorkspaces={observeRepository, membership:()=>selection?(projection?.members || empty):null,
-    selectedId:()=>selection, showRepository:()=>select(''),
+  window.researchWorkspaces={observeRepository, membership:()=>projection?.members || empty,
+    selectedId:()=>selection,
     async refresh(){
       if(!repositoryId)return;
       await business.refresh(catalogDomain);

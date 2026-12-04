@@ -137,24 +137,24 @@ def test_invalid_native_completion_never_commits_any_fields(tmp_path, bad):
         assert result.metadata.abstract is None and not result.metadata.ordinary_dates and not result.metadata.discovery_facts
 
 
-def test_manual_edit_fences_late_abstract_and_new_explicit_task_can_fill_after_clear(tmp_path):
+def test_manually_entered_abstract_survives_an_active_and_a_later_completion(tmp_path):
     with web_completion(tmp_path) as (research, workspace, paper, first, bridge):
         with research.host.research_repository(expected_repository_id=workspace.repository_id) as repository:
-            repository.edit_metadata(paper.token, {'abstract': None, 'title': 'Edited title'})
+            repository.fill_missing_abstract(paper.token, 'Reader supplied abstract.')
 
         bridge.future.set_result(envelope())
         result = finished(research, paper)
         assert result.completion.status == 'completed'
-        assert result.metadata.title == 'Edited title' and result.metadata.abstract is None
+        assert result.metadata.abstract == 'Reader supplied abstract.'
         assert result.metadata.ordinary_dates == ('2020-05-02',)
 
         bridge.dispatched.clear()
         second = research.completion.start(workspace.repository_id, paper.id, 'web')
         assert second.task_id != first.task_id
         assert bridge.dispatched.wait(2)
-        assert bridge.calls[-1][1]['wantAbstract']
-        bridge.future.set_result(envelope(abstract='Fresh explicit abstract.'))
-        assert finished(research, paper).metadata.abstract == 'Fresh explicit abstract.'
+        assert not bridge.calls[-1][1]['wantAbstract']
+        bridge.future.set_result(envelope(abstract='Late explicit candidate.'))
+        assert finished(research, paper).metadata.abstract == 'Reader supplied abstract.'
 
 
 def test_retry_recovers_exact_terminal_state_after_a_busy_repository(tmp_path):
