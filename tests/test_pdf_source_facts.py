@@ -1,16 +1,16 @@
-"""Exact-target source facts survive the existing Run/collection boundaries."""
+"""Provider PDF facts retain the original Paper identity and storage restrictions."""
 from datetime import datetime, timezone
 from uuid import uuid4
 
 import pytest
 
+from allfold.canonicalize import canonicalize_records
 from allfold.models import ExternalIds
-from allfold.persistence.paper_repository import PaperRepository
+from allfold.persistence.paper_repository import PaperMetadata, PaperRepository
 from allfold.providers.discovery_evidence import normalize_openalex
 from allfold.providers.integrated import SourceScope
-from integrated_run_helpers import run_integrated
-from library_helpers import seed_body, seed_uncollected_paper
-from test_integrated_run import client_for, config
+from library_helpers import admit_test_paper, seed_body, seed_uncollected_paper
+from safety_config_helpers import current_library
 
 
 NOW = datetime(2026, 1, 2, tzinfo=timezone.utc)
@@ -27,14 +27,20 @@ def openalex_raw(**updates):
         locations_count=2, **updates)
 
 
-def test_normalized_openalex_facts_reach_production_run_and_disk_reopen(tmp_path):
-    path, _ = config(tmp_path)
-    path.write_text(path.read_text() + 'enabled_providers: [pubmed]\n')
+def admit_openalex_record(root, record):
+    root.mkdir()
+    paper, = canonicalize_records([record]).papers
+    with PaperRepository.create(root) as repository:
+        return admit_test_paper(repository, direct_ids=paper.external_ids,
+                                metadata=PaperMetadata.from_canonical(paper, records=(record,))).paper
+
+
+def test_normalized_openalex_facts_survive_repository_reopen(tmp_path):
     record = normalize_openalex(openalex_raw(), SourceScope('journal', 'Journal', issns=('0006-341X',)))
-    result = run_integrated(path, client_factory=client_for((record,)))
-    assert result.facts.created_papers == 1
+    admitted = admit_openalex_record(tmp_path / 'workspace', record)
     with PaperRepository.open(tmp_path / 'workspace') as repository:
         paper = repository.match(ExternalIds(doi='10.5555/formal'))
+        assert paper.id == admitted.id
         facts, = (fact for fact in paper.metadata.discovery_facts if fact.source == 'openalex')
         assert facts.source == 'openalex' and facts.capability == 'openalex-locations'
         assert facts.status == 'complete' and facts.target_doi == '10.5555/formal'
@@ -264,10 +270,8 @@ def test_signed_source_links_become_refresh_facts_and_never_enter_workspace_proj
     raw['locations'] = [{'pdf_url': signed, 'landing_page_url': 'https://repository.example/article/123'}]
     raw['locations_count'] = 1
     normalized = normalize_openalex(raw, SourceScope('journal', 'Journal'))
-    path, _ = config(tmp_path)
-    path.write_text(path.read_text() + 'enabled_providers: [pubmed]\n')
-    result = run_integrated(path, client_factory=client_for((normalized,)))
-    assert result.facts.created_papers == 1
+    path, _, _, _ = current_library(tmp_path)
+    admit_openalex_record(tmp_path / 'workspace', normalized)
     with PaperRepository.open(tmp_path / 'workspace') as repository:
         saved = repository.match(ExternalIds(doi='10.5555/formal'))
         facts, = (fact for fact in saved.metadata.discovery_facts if fact.source == 'openalex')

@@ -741,7 +741,7 @@ class WorkspaceTaskHost:
 
     def _maintenance_changed(self):
         if self._publish_change is not None:
-            for domain in ('settings', 'run', 'login', 'library-cover-search', 'paper-availability'):
+            for domain in ('settings', 'login', 'library-cover-search', 'paper-availability'):
                 self._publish_change(domain)
 
     def close_admission(self):

@@ -80,21 +80,28 @@ def test_wos_date_precision_does_not_borrow_formal_year_or_promote_early_access(
         assert next((date_value(item) for item in evidence.dates if item.kind.value == 'published-online'), None) == online
 
 
-def test_paper_dates_survive_restart_without_source_snapshot_storage(tmp_path):
-    from allfold.persistence.paper_repository import PaperRepository
-    from test_wos import record, run_exported_records, wos_run_config
-    config = wos_run_config(tmp_path)
-    workspace = tmp_path / 'workspace'
-    result = run_exported_records(config, [record(PD='FEB 2', EA='JAN 2026')])
-    assert result.facts.created_papers == 1
-    with PaperRepository.open(workspace) as repository:
+def test_paper_dates_survive_repository_restart(tmp_path):
+    from allfold.canonicalize import canonicalize_records
+    from allfold.persistence.paper_repository import PaperMetadata, PaperRepository
+    from library_helpers import admit_test_paper
+    from test_wos import record
+
+    first_evidence = wos.record_evidence(record(PD='FEB 2', EA='JAN 2026'))
+    first, = canonicalize_records([first_evidence]).papers
+    with PaperRepository.create(tmp_path) as repository:
+        result = admit_test_paper(repository, direct_ids=first.external_ids,
+                                  metadata=PaperMetadata.from_canonical(first, records=(first_evidence,)))
+        assert result.created
+
+    with PaperRepository.open(tmp_path) as repository:
         saved, = repository.list_papers()
         assert saved.metadata.ordinary_dates == ('2026-01', '2026-02-02')
         assert saved.metadata.publication_date == '2026-02-02'
-    repeated = run_exported_records(config, [record(TI='Changed title')])
-    with PaperRepository.open(workspace) as repository:
+        later, = canonicalize_records([wos.record_evidence(record(TI='Changed title'))]).papers
+        repeated = admit_test_paper(repository, direct_ids=later.external_ids,
+                                    metadata=PaperMetadata.from_canonical(later))
+        assert not repeated.created
         assert repository.get(saved.id) == saved
-    assert repeated.facts.created_papers == 0 and repeated.facts.existing_papers == 1
 
 
 def test_early_access_only_does_not_become_generic_publication_on_creation():
