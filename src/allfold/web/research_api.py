@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
 
 from allfold.application.research import MaterialRequest, PaperTarget, ReadRequest, ResearchTarget, ScreeningRequest
+from allfold.application.workspace_paths import RepositoryIdentityChanged, RetiredWorkspace
 from allfold.config import ConfigurationError
 from allfold.persistence.paper_models import MaterialId
 from allfold.persistence.paper_repository import (
@@ -84,6 +85,8 @@ def admit_research_command(app, operation, *, check, refresh_configuration=True,
     if refresh_configuration:
         try:
             accept_task_configuration(app)
+        except (RepositoryIdentityChanged, RetiredWorkspace):
+            raise
         except (CompareReadError, ConfigurationError, OSError):
             raise ConfigurationError('The saved Research configuration could not be verified. Check Settings.') from None
     with app.state.settings_write_lock:

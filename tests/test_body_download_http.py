@@ -579,6 +579,40 @@ def test_acquisition_admission_keeps_unexpected_storage_errors_private(tmp_path,
         assert not bridge.calls and not app.state.workspace_tasks.active
 
 
+@pytest.mark.parametrize(('storage', 'message'), [
+    ('directory', 'Saved Workspace directory was replaced'),
+    ('database', 'Saved Workspace Paper database was replaced'),
+    ('retired', 'Rebuild'),
+])
+def test_acquisition_preflight_preserves_safe_repository_diagnostics(tmp_path, storage, message):
+    from shutil import copyfile
+    from settings_api_helpers import retired_repository
+    from test_web_app import write_valid_config
+
+    if storage == 'retired':
+        config, workspace = write_valid_config(tmp_path)
+        repository_id, _ = retired_repository(workspace)
+        paper_id = uuid4()
+    else:
+        config, workspace, paper = create_paper(tmp_path)
+        repository_id, paper_id = str(paper.repository_id), paper.id
+    bridge = PendingBridge()
+    app = create_app(config, electron_bridge=bridge, diagnostics_root=tmp_path / 'logs')
+
+    with TestClient(app, base_url='http://localhost') as client:
+        if storage == 'directory':
+            workspace.rename(tmp_path / 'previous-workspace')
+            workspace.mkdir()
+        elif storage == 'database':
+            database = workspace / 'papers.sqlite'
+            previous = database.rename(tmp_path / 'previous.sqlite')
+            copyfile(previous, database)
+        snapshot = dict(csrf_token=app.state.csrf_token, repository_id=repository_id)
+        response = client.post(f'/api/papers/{paper_id}/materials/acquire', json=body_download_request(snapshot))
+        assert response.status_code == 409 and message in response.json()['message']
+        assert str(workspace) not in response.text and not bridge.calls
+
+
 def test_terminal_storage_failure_is_idle_and_explicit_download_recovers_exact_attempt(tmp_path, monkeypatch):
     from allfold.persistence.paper_repository import PaperStorageError
     fact = PdfDiscoveryFacts(source='document', capability='document-pdf', status='complete',

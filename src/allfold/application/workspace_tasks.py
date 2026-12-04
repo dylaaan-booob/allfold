@@ -18,7 +18,7 @@ from allfold.application.paper_task_state import PaperAdmission, PaperRead
 from allfold.application.task_authority import TaskAuthority
 from allfold.application.task_clients import IndependentClientFactory, new_provider_pacing
 from allfold.application.workspace_paths import (
-    RetiredWorkspace, WorkspaceLocation, inspect_workspace_location, validate_workspace_contents,
+    RepositoryIdentityChanged, RetiredWorkspace, WorkspaceLocation, inspect_workspace_location, validate_workspace_contents,
 )
 from allfold.config import ConfigurationError, LoadedConfig, load_config
 from allfold.integrations.openalex_credentials import CREDENTIAL_PROVIDERS, OpenAlexCredentialError, read_credential
@@ -318,10 +318,10 @@ class WorkspaceTaskHost:
         if before is not None:
             same = before.workspace_location.same_directory(location)
             if location.path in (before.workspace_location.path, before.config.output_dir) and not same:
-                raise ConfigurationError('Saved Workspace directory was replaced', field='output_dir')
+                raise RepositoryIdentityChanged('Saved Workspace directory was replaced', field='output_dir')
             if same:
                 if database != before.workspace_database and before.workspace_issue is None and workspace_issue is None:
-                    raise ConfigurationError('Saved Workspace Paper database was replaced', field='output_dir')
+                    raise RepositoryIdentityChanged('Saved Workspace Paper database was replaced', field='output_dir')
                 # Keep established task paths for different spellings of the
                 # same physical directory.
                 if (location.path != before.config.output_dir
