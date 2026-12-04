@@ -15,7 +15,7 @@ from allfold.application.paper_task_state import DownloadExecution, PaperOccupan
 from allfold.application.task_authority import NativeAccessBinding, TaskAuthority
 from allfold.persistence.body_files import ManagedBodyFiles
 from allfold.persistence.paper_database import DATABASE_NAME
-from allfold.persistence.paper_models import DownloadToken
+from allfold.persistence.paper_models import DownloadToken, material_suffix
 from allfold.persistence.paper_repository import (
     InvalidPaperState, PaperStorageError, PaperRecord, PaperRepository, StaleWriteError,
 )
@@ -168,12 +168,14 @@ class PaperAccessOperation:
 class WorkspaceRegistry:
     def __init__(self, workspace, *, factory, browser_lock=None, bridge=None,
                  diagnostics=None, admission_lock=None, authority_capture=None, inputs_capture=None,
-                 limit=4, group_limit=2, on_resources_changed=None, expected_database=None):
+                 limit=4, group_limit=2, on_resources_changed=None, expected_database=None,
+                 on_original_associated=None):
         self.workspace = Path(workspace).absolute()
         self.factory, self.browser_lock, self.bridge = factory, browser_lock, bridge
         self.diagnostics = diagnostics
         self._body_observations = _PaperObservations()
         self._on_resources_changed = on_resources_changed
+        self.on_original_associated = on_original_associated
         self._gate = admission_lock if admission_lock is not None else threading.RLock()
         self._authority_capture = authority_capture
         self._inputs_capture = inputs_capture
@@ -478,20 +480,17 @@ class WorkspaceRegistry:
         if previous is None or previous.output is None or previous.active:
             return
         token = previous.token
-        # Initial body Download reuses a stable pathname. Its prior permanent
-        # entry stays in place and keeps the existing no-clobber behavior.
-        stable_body_path = token.output_id is None
         try:
-            with ManagedBodyFiles(self.workspace, token.paper_id, token.attempt, material_id=token.output_id,
-                    extension=token.extension, expected_workspace=self._identity[0]) as files:
-                files.cleanup(previous.output, associated=stable_body_path)
+            with ManagedBodyFiles(self.workspace, token, expected_workspace=self._identity[0]) as files:
+                files.cleanup(previous.output)
         except (OSError, ValueError, PaperStorageError) as error:
             self._fault(previous, 'body-file-cleanup', error)
-            if not stable_body_path:
+            # Initial Body retries can continue after the old writer is closed.
+            # The new task owns an independent pathname and does not claim the old one.
+            if token.kind != 'body' or token.mode != 'initial':
                 raise InvalidPaperState('Previous material output must settle before retry') from None
-        else:
-            if not stable_body_path:
-                repository.record_download_output(token, None, expected=previous.output)
+            return
+        repository.record_download_output(token, None, expected=previous.output)
 
     def reserve_body_download(self, paper_id, *, expected_token, body_request, caller_deadline=None, inputs=None):
         paper_id = UUID(str(paper_id))
@@ -525,7 +524,7 @@ class WorkspaceRegistry:
                 if not set(body_request.direct) <= {(identity.namespace, identity.value) for identity in paper.identities}:
                     raise StaleWriteError('Captured Paper candidate identities changed')
                 if not is_body and body_request.expected_material_id is not None:
-                    key = (paper_id, str(body_request.expected_material_id))
+                    key = (paper_id, material_suffix(paper_id, body_request.expected_material_id))
                     if key in self._reservations:
                         raise InvalidPaperState('Another operation owns this supplement')
                     previous = repository.supplement_repair_attempt(paper_id, body_request.expected_material_id)

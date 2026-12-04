@@ -242,18 +242,23 @@ app.whenReady().then(async()=>{
     },diagnosticsStatus:()=>({available:true})});
   const source=fs.readFileSync(path.join(root,'electron/src/main.cjs'),'utf8');
   vm.runInContext(source.slice(source.indexOf('async function execute(message)'),source.indexOf('async function startPython(')),context);
-  function capability(paper) {
+  function capability(paper,task) {
     const workspace=path.join(profile,'workspace'),documents=path.join(workspace,'Documents'),staging=path.join(documents,'.downloads'),disposal=path.join(staging,'.cleanup');
     fs.mkdirSync(disposal,{recursive:true,mode:0o700});
-    const nativeName=paper+'.1.'+randomUUID().replaceAll('-','')+'.native',directory=path.join(staging,nativeName);fs.mkdirSync(directory,{mode:0o700});
-    return {workspace_root:workspace,output:{temporary:`Documents/.downloads/${nativeName}/body.part`,target:`Documents/${paper}.pdf`,
-      workspace:identity(workspace),documents:identity(documents),staging:identity(staging),disposal:identity(disposal),native_directory:identity(directory),file:null}};
+    const paperDirectory=path.join(documents,paper),materialDirectory=path.join(paperDirectory,'body');
+    fs.mkdirSync(materialDirectory,{recursive:true,mode:0o700});
+    const nativeName=`${paper}.1.${task}.${randomUUID().replaceAll('-','')}.native`,directory=path.join(staging,nativeName);
+    fs.mkdirSync(directory,{mode:0o700});
+    return {workspace_root:workspace,output:{temporary:`Documents/.downloads/${nativeName}/body.part`,
+      target:`Documents/${paper}/body/original-${task}.pdf`,workspace:identity(workspace),documents:identity(documents),
+      paper_directory:identity(paperDirectory),material_directory:identity(materialDirectory),
+      staging:identity(staging),disposal:identity(disposal),native_directory:identity(directory),file:null}};
   }
   try {
     for(const kind of caseNames.filter(kind=>kind!=='public')) {
-      const paper=randomUUID(),id=randomUUID(),output=capability(paper),article=origin+(kind==='url-doi-form'?'/doi/10.5555/STRA%C3%9FE':'/article')+'?case='+kind;
+      const paper=randomUUID(),id=randomUUID(),task=id.replaceAll('-',''),output=capability(paper,task),article=origin+(kind==='url-doi-form'?'/doi/10.5555/STRA%C3%9FE':'/article')+'?case='+kind;
       const data={...output,workspace_identity:'a'.repeat(64),paper_id:paper,attempt:1,attempt_id:id,deadline_ms:Date.now()+(kind==='no-item'?800:10000),
-        workflow_id:'body-fixture',task_id:'body-'+id,identity:{confirmed_article_url:article},
+        workflow_id:'body-fixture',task_id:task,identity:{confirmed_article_url:article},
         candidate:{url:origin+(kind==='form-role-refresh'?'/old':'/once')+'?case='+kind,action:'refresh_form',
           platform:'microbiology',rule_id:'R059'}};
       let foreign;
@@ -388,7 +393,7 @@ app.whenReady().then(async()=>{
       const code=await new Promise(resolve=>python.once('exit',resolve));python=null;
       if(dispatchError)throw dispatchError;
       assert.equal(code,0,stderr);assert.equal(complete,true,stderr);assert.equal(publicCases.length,41);
-      for(const item of publicCases)if(item.status==='completed')assert.deepEqual(fs.readFileSync(path.join(profile,'workspace/Documents',item.paper+'.pdf')),payload);
+      for(const item of publicCases)if(item.status==='completed')assert.deepEqual(fs.readFileSync(path.join(profile,'workspace',item.original_path)),payload);
       assert.equal(browser.tabs.size,0);assert.equal(browser.sessionEvents.downloads.size,0);assert.equal(browser.sessionEvents.items.size,0);
       assert.equal(browser.accessContexts.size,0);assert.equal(browser.pageBudget.usage().total,0);
       for(const kind of ['institution-complete','institution-revoked'])assert.equal(requests.filter(request=>request.url.startsWith('/institution.pdf?case='+kind)).length,1);

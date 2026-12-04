@@ -171,11 +171,15 @@ _RESEARCH_INDEXES = (
 )
 
 
+_MATERIAL_SUFFIX_CHECK = """{column} = 'body' OR (
+    {column} GLOB 'supplement-[1-9]*' AND length({column}) BETWEEN 12 AND 29
+    AND substr({column}, 12) NOT GLOB '*[^0-9]*')"""
+
+
 MATERIAL_SCHEMA = (
-    """CREATE TABLE paper_material (
-        material_id TEXT PRIMARY KEY NOT NULL,
+    f"""CREATE TABLE paper_material (
         paper_id TEXT NOT NULL REFERENCES paper_core(paper_id) ON DELETE RESTRICT,
-        kind TEXT NOT NULL CHECK (kind IN ('body', 'supplement')),
+        suffix TEXT NOT NULL CHECK ({_MATERIAL_SUFFIX_CHECK.format(column='suffix')}),
         relative_path TEXT NOT NULL UNIQUE, source_url TEXT, source_version TEXT,
         size_bytes INTEGER CHECK (size_bytes IS NULL OR size_bytes >= 0),
         acquired_at TEXT NOT NULL,
@@ -185,18 +189,20 @@ MATERIAL_SCHEMA = (
         file_device TEXT NOT NULL, file_inode TEXT NOT NULL,
         pdf_source TEXT CHECK (pdf_source IN ('P1', 'P2', 'P3', 'P4', 'P5')),
         fallback_used INTEGER CHECK (fallback_used IN (0, 1)),
-        CHECK ((pdf_source IS NULL) = (fallback_used IS NULL)))""",
-    "CREATE UNIQUE INDEX current_body_by_paper ON paper_material(paper_id) WHERE kind = 'body'",
-    "CREATE INDEX materials_by_paper ON paper_material(paper_id, acquired_at, material_id)",
-    """CREATE TABLE paper_download (
+        is_pdf INTEGER NOT NULL CHECK (is_pdf IN (0, 1)),
+        processing TEXT CHECK (processing IS NULL OR json_type(processing) = 'object'),
+        CHECK ((processing IS NOT NULL) = is_pdf),
+        CHECK ((pdf_source IS NULL) = (fallback_used IS NULL)),
+        PRIMARY KEY (paper_id, suffix))""",
+    f"""CREATE TABLE paper_download (
         paper_id TEXT NOT NULL REFERENCES paper_core(paper_id) ON DELETE RESTRICT,
-        target_key TEXT NOT NULL,
+        target_key TEXT NOT NULL CHECK ({_MATERIAL_SUFFIX_CHECK.format(column='target_key')}),
         metadata_generation INTEGER NOT NULL CHECK (metadata_generation > 0),
         operation_generation INTEGER NOT NULL CHECK (operation_generation > 0),
         body_generation INTEGER NOT NULL CHECK (body_generation > 0),
         attempt INTEGER NOT NULL CHECK (attempt > 0), lifecycle_id TEXT NOT NULL,
         primary_namespace TEXT NOT NULL, primary_value TEXT NOT NULL,
-        material_id TEXT NOT NULL UNIQUE, task_id TEXT NOT NULL UNIQUE, expected_material_id TEXT,
+        task_id TEXT NOT NULL UNIQUE,
         operation TEXT NOT NULL CHECK (operation IN ('download', 'import')),
         mode TEXT NOT NULL CHECK (mode IN ('initial', 'repair', 'replace')),
         display_name TEXT CHECK (display_name IS NULL OR length(display_name) BETWEEN 1 AND 240),

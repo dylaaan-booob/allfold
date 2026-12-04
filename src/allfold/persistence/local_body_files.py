@@ -22,6 +22,7 @@ class CurrentBodyFile:
         self.directories = []
         self.missing_name = None
         self.file = None
+        self.descriptor = None
 
     def __enter__(self):
         try:
@@ -50,6 +51,7 @@ class CurrentBodyFile:
                     info = os.fstat(descriptor)
                     self._regular(info)
                     self.file = identity(info)
+                    self.descriptor = descriptor
             self.verify()
             return self
         except BaseException:
@@ -57,7 +59,10 @@ class CurrentBodyFile:
             raise
 
     def __exit__(self, *_):
-        self._stack.close()
+        try:
+            self._stack.close()
+        finally:
+            self.descriptor = None
 
     @staticmethod
     def _regular(info):

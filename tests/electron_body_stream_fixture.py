@@ -99,7 +99,8 @@ async def main():
         assert any(item['pdf_reason']=='access-challenge' and item['subsequent_attempted'] for item in observations)
         assert projected['body_present'] and projected['body_acquired']
         assert not projected['download']['active'] and not projected['occupancy']['download']
-        print(json.dumps({'type':'fixture_public','status':'completed','paper':str(public.id)}), flush=True)
+        print(json.dumps({'type':'fixture_public','status':'completed','paper':str(public.id),
+                          'original_path':public_task.download_token.relative_path}), flush=True)
         local_request = dict(csrf_token=state['csrf_token'], repository_id=str(public.repository_id),
             body_generation=projected['download']['qualification']['body_generation'])
         existing = await client.post(f'/api/papers/{public.id}/body/download', json=dict(csrf_token=state['csrf_token'],
@@ -126,7 +127,7 @@ async def main():
         # Simulate external loss of a synthetic file. No product action removes
         # the original. Confirm absence and keep acquisition, identity and metadata.
         previous_material = projected['material']['id']
-        (workspace/'Documents'/f'{public.id}.pdf').unlink()
+        (workspace / public_task.download_token.relative_path).unlink()
         missing = await client.post(f'/api/papers/{public.id}/body/locate', json=local_request)
         assert missing.status_code == 200 and missing.json()['outcome'] == 'missing', missing.text
         missing_paper = missing.json()['paper']
@@ -151,8 +152,8 @@ async def main():
         assert retry_task.download_token.attempt == public_task.download_token.attempt + 1
         with PaperRepository.open(workspace) as repo:
             repaired = repo.get(public.id)
-            assert str(repaired.material.material_id) != previous_material
-            assert repaired.body.relative_path != f'Documents/{public.id}.pdf'
+            assert repaired.material.material_id == previous_material
+            assert repaired.body.relative_path != public_task.download_token.relative_path
             repo.restore_workspace(b.id)
         # A nested material is a legal local body and needs no network/Prepare.
         retained = workspace/'Documents'/'retained'/'nested.pdf'
@@ -162,6 +163,7 @@ async def main():
             local_paper = seed_paper(repo, direct_ids=ExternalIds(openalex='W778'),
                 metadata=PaperMetadata(title='Local material fixture'))
             local_paper = seed_body(repo, local_paper.token, 'Documents/retained/nested.pdf')
+            retained = workspace / local_paper.body.relative_path
         local_nested = dict(csrf_token=state['csrf_token'], repository_id=str(public.repository_id),
                             body_generation=local_paper.body_generation)
         opened = await client.post(f'/api/papers/{local_paper.id}/body/open', json=local_nested)
@@ -266,7 +268,8 @@ async def main():
             assert saved.download.status == ('completed' if success else 'cancelled' if path in {'cancel','expiry','pending-challenge'} else 'failed'), (path, result, saved.download)
             if index==0:
                 assert saved.metadata.abstract=='Manual abstract'
-            print(json.dumps({'type':'fixture_case','path':path,'status':result.status,'paper':str(paper.id)}),flush=True)
+            print(json.dumps({'type':'fixture_case','path':path,'status':result.status,'paper':str(paper.id),
+                              'original_path':saved.body.relative_path if saved.body else None}),flush=True)
         # Equal URL, separate native request/attempt/output. Cancel only A.
         pair=[]
         for index in range(2):
@@ -323,7 +326,8 @@ async def main():
         assert licensed.body.pdf_source == 'P4' and licensed.download.status == 'completed', licensed.download
         assert licensed.body.source_url == 'https://content.ebscohost.com/'
         assert (workspace / licensed.body.relative_path).read_bytes() == b'%PDF-licensed-ebsco'
-        print(json.dumps({'type':'fixture_ebsco','status':'completed','paper':str(licensed.id)}),flush=True)
+        print(json.dumps({'type':'fixture_ebsco','status':'completed','paper':str(licensed.id),
+                          'original_path':licensed.body.relative_path}),flush=True)
 
         with PaperRepository.open(workspace) as repo:
             paper=seed_paper(repo,direct_ids=ExternalIds(doi='10.5555/shutdown'),metadata=PaperMetadata(title='Shutdown', abstract='Fixture abstract'))

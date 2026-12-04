@@ -36,6 +36,9 @@ def test_body_import_repair_preserves_freeze_and_previous_association(tmp_path):
             handoff_id=handoff(service, paper, b'%PDF-first'), filename='research.pdf')
         assert imported.future.result(timeout=5).status == 'completed'
         first = service.materials(paper.id, paper.repository_id).materials[0]
+        assert first.material_id == f'{paper.id}-body'
+        assert Path(first.reference.relative_path).parts[:3] == ('Documents', str(paper.id), 'body')
+        assert first.is_pdf and first.processing['status'] == 'pending'
         located = service.locate(paper.id, paper.repository_id, first.material_id)
         assert located.status == 'available' and Path(located.path).read_bytes() == b'%PDF-first'
         Path(located.path).unlink()
@@ -54,13 +57,14 @@ def test_body_import_repair_preserves_freeze_and_previous_association(tmp_path):
         assert not missing.available and missing.material_id == first.material_id
         with pytest.raises(StaleWriteError):
             service.start_material(paper.id, paper.repository_id, kind='body', operation='import', mode='repair',
-                expected_material_id=uuid4(), handoff_id=handoff(service, paper, b'%PDF-not-selected'))
+                expected_material_id=f'{uuid4()}-body', handoff_id=handoff(service, paper, b'%PDF-not-selected'))
         repaired = service.start_material(paper.id, paper.repository_id, kind='body', operation='import', mode='repair',
             expected_material_id=first.material_id, handoff_id=handoff(service, paper, b'%PDF-repaired'))
         assert repaired.future.result(timeout=5).status == 'completed'
         current = service.materials(paper.id, paper.repository_id).materials[0]
-        assert current.material_id != first.material_id and current.available
+        assert current.material_id == first.material_id and current.available
         assert current.reference.relative_path != first.reference.relative_path
+        assert current.processing['task_id'] != first.processing['task_id']
         assert Path(service.locate(paper.id, paper.repository_id, current.material_id).path).read_bytes() == b'%PDF-repaired'
     finally:
         host.shutdown()
@@ -162,6 +166,38 @@ def test_concurrent_supplements_have_independent_tasks_and_paths(tmp_path):
         host.join()
 
 
+def test_supplement_type_comes_from_associated_bytes_and_repair_keeps_its_identity(tmp_path):
+    host, _, paper, _, _ = application_host(tmp_path)
+    service = BodyDownloadService(host)
+    try:
+        pdf = service.start_material(paper.id, paper.repository_id, kind='supplement', operation='import',
+            handoff_id=handoff(service, paper, b'%PDF-contents'))
+        data = service.start_material(paper.id, paper.repository_id, kind='supplement', operation='import',
+            handoff_id=handoff(service, paper, b'ordinary data'), filename='misleading.pdf')
+        assert pdf.future.result(3).status == data.future.result(3).status == 'completed'
+        first, second = service.materials(paper.id, paper.repository_id).materials
+        assert (first.material_id, second.material_id) == (f'{paper.id}-supplement-1', f'{paper.id}-supplement-2')
+        assert first.reference.relative_path.endswith('.bin')
+        assert first.is_pdf and first.processing['status'] == 'pending'
+        assert not second.is_pdf and second.processing is None
+
+        old_path = Path(service.locate(paper.id, paper.repository_id, first.material_id).path)
+        old_path.unlink()
+        assert service.locate(paper.id, paper.repository_id, first.material_id).status == 'missing'
+        repair = service.start_material(paper.id, paper.repository_id, kind='supplement', operation='import',
+            mode='repair', expected_material_id=first.material_id,
+            handoff_id=handoff(service, paper, b'now non-PDF'))
+        assert repair.future.result(3).status == 'completed'
+        repaired, untouched = service.materials(paper.id, paper.repository_id).materials
+        assert repaired.material_id == first.material_id and repaired.available
+        assert not repaired.is_pdf and repaired.processing is None
+        assert repaired.reference.relative_path != first.reference.relative_path
+        assert untouched == second
+    finally:
+        host.shutdown()
+        host.join()
+
+
 def test_body_replacement_waits_for_transfer_and_retires_owned_old_body(tmp_path):
     host, _, paper, bridge, candidate = application_host(tmp_path)
     service = BodyDownloadService(host)
@@ -181,11 +217,12 @@ def test_body_replacement_waits_for_transfer_and_retires_owned_old_body(tmp_path
         assert old.read_bytes() == b'%PDF-original'
         bridge.finish()
         material = replacement.future.result(timeout=3).paper.material
-        assert material.material_id != saved.material.material_id
+        assert material.material_id == saved.material.material_id
         assert Path(service.locate(paper.id, paper.repository_id, material.material_id).path).read_bytes() == b'body'
         assert selected_source.read_bytes() == b'%PDF-original' and not old.exists()
-        with pytest.raises(StaleWriteError):
-            service.locate(paper.id, paper.repository_id, saved.material.material_id)
+        with PaperRepository.open(host.current().workspace) as repository:
+            with pytest.raises(StaleWriteError):
+                repository.mark_material_missing(paper.id, saved.material)
     finally:
         if hasattr(bridge, 'result') and not bridge.result.done():
             bridge.result.set_result(dict(kind='cancelled', outcome='cancelled'))
@@ -215,7 +252,7 @@ def test_handoff_refuses_unqualified_local_input(tmp_path, kind):
                 handoff_id=slot.handoff_id)
         assert service.materials(paper.id, paper.repository_id).materials == ()
         assert original.read_bytes() == b'%PDF-private'
-        assert not host.active and not list((workspace / 'Documents').glob('*.pdf'))
+        assert not host.active and not list((workspace / 'Documents').rglob('*.pdf'))
     finally:
         host.shutdown()
         host.join()

@@ -12,7 +12,7 @@ def test_download_completion_keeps_manual_edits_and_never_replaces(tmp_path):
     with PaperRepository.create(tmp_path) as repo:
         paper = seed_paper(repo, direct_ids=ExternalIds(doi='10.5555/body'), metadata=PaperMetadata(title='Saved'))
         token = repo.begin_download(paper.token, lifecycle_id=uuid4())
-        with ManagedBodyFiles(tmp_path, paper.id, token.attempt) as files:
+        with ManagedBodyFiles(tmp_path, token) as files:
             proof = files.prepare()
             repo.record_download_output(token, proof)
             # Native stream owns these synthetic bytes; no PDF content validation.
@@ -21,11 +21,11 @@ def test_download_completion_keeps_manual_edits_and_never_replaces(tmp_path):
             edited = repo.edit_metadata(paper.token, {'abstract': 'My abstract', 'title': 'Manual title'})
             repo.require_download(token)
             size = files.publish(proof)
-            saved = repo.complete_download(token, size_bytes=size, source_url='https://publisher.example/body')
+            saved = repo.complete_download(token, size_bytes=size, is_pdf=files.verify_published(proof, size), source_url='https://publisher.example/body')
             assert saved.metadata == edited.metadata
-            assert saved.body.relative_path == f'Documents/{paper.id}.pdf'
+            assert saved.body.relative_path == token.relative_path
             assert saved.download.status == 'completed'
-            assert repo.complete_download(token, size_bytes=size) == saved
+            assert repo.complete_download(token, size_bytes=size, is_pdf=False) == saved
             with pytest.raises(InvalidPaperState, match='already has a body'):
                 repo.begin_download(saved.token, lifecycle_id=uuid4())
             assert repo.get(paper.id) == saved
@@ -42,10 +42,10 @@ def test_target_conflict_never_overwrites_or_claims(tmp_path, race):
     with PaperRepository.create(tmp_path) as repo:
         paper = make_paper(repo)
         token = repo.begin_download(paper.token, lifecycle_id=uuid4())
-        final = tmp_path / f'Documents/{paper.id}.pdf'
+        final = tmp_path / token.relative_path
         if race == 'before':
-            final.parent.mkdir(); final.write_bytes(b'unrelated')
-        with ManagedBodyFiles(tmp_path, paper.id, token.attempt) as files:
+            final.parent.mkdir(parents=True); final.write_bytes(b'unrelated')
+        with ManagedBodyFiles(tmp_path, token) as files:
             if race == 'before':
                 with pytest.raises(FileExistsError): files.prepare()
             else:
@@ -56,14 +56,17 @@ def test_target_conflict_never_overwrites_or_claims(tmp_path, race):
         assert final.read_bytes() == b'unrelated' and repo.get(paper.id).body is None
 
 
-@pytest.mark.parametrize('changed', ['Documents', '.downloads', 'file'])
+@pytest.mark.parametrize('changed', ['Documents', '.downloads', 'paper', 'material', 'file'])
 def test_replaced_output_objects_are_never_written_published_or_removed(tmp_path, changed):
     from allfold.persistence.paper_database import UnsafePaperDatabase
     with PaperRepository.create(tmp_path) as repo:
         paper=make_paper(repo); token=repo.begin_download(paper.token,lifecycle_id=uuid4())
-        with ManagedBodyFiles(tmp_path,paper.id,token.attempt) as files:
+        with ManagedBodyFiles(tmp_path, token) as files:
             proof=files.prepare()
-            target=tmp_path / ('Documents' if changed=='Documents' else 'Documents/.downloads' if changed=='.downloads' else proof.temporary)
+            final = tmp_path / proof.target
+            target = {'Documents': tmp_path / 'Documents', '.downloads': tmp_path / 'Documents/.downloads',
+                      'paper': final.parent.parent, 'material': final.parent,
+                      'file': tmp_path / proof.temporary}[changed]
             moved=target.with_name(target.name+'.old'); target.rename(moved)
             if changed=='file':target.write_bytes(b'external')
             else:target.mkdir()
@@ -73,15 +76,18 @@ def test_replaced_output_objects_are_never_written_published_or_removed(tmp_path
             assert repo.get(paper.id).body is None
 
 
-@pytest.mark.parametrize('component', ['Documents', '.downloads'])
+@pytest.mark.parametrize('component', ['Documents', '.downloads', 'paper', 'material'])
 def test_output_parent_symlink_is_refused(tmp_path, component):
     with PaperRepository.create(tmp_path) as repo:
         paper=make_paper(repo)
         outside=tmp_path/'outside';outside.mkdir()
-        target=tmp_path/'Documents'
-        if component=='.downloads':target.mkdir();target=target/'.downloads'
+        documents = tmp_path / 'Documents'
+        target = {'Documents': documents, '.downloads': documents / '.downloads',
+                  'paper': documents / str(paper.id), 'material': documents / str(paper.id) / 'body'}[component]
+        target.parent.mkdir(parents=True, exist_ok=True)
         target.symlink_to(outside, target_is_directory=True)
-        with ManagedBodyFiles(tmp_path,paper.id,1) as files:
+        token = repo.begin_download(paper.token, lifecycle_id=uuid4())
+        with ManagedBodyFiles(tmp_path, token) as files:
             with pytest.raises(OSError):files.prepare()
         assert list(outside.iterdir())==[]
 
@@ -99,7 +105,7 @@ from allfold.persistence.body_files import ManagedBodyFiles
 workspace=Path(sys.argv[1])
 with PaperRepository.open(workspace) as repo:
  paper=repo.list_papers()[0];token=repo.begin_download(paper.token,lifecycle_id=uuid4())
- with ManagedBodyFiles(workspace,paper.id,token.attempt) as files:
+ with ManagedBodyFiles(workspace, token) as files:
   proof=files.prepare();repo.record_download_output(token,proof)
   (workspace/proof.temporary).write_bytes(b'partial or closed')
   if sys.argv[2]=='published':files.publish(proof)
@@ -110,17 +116,18 @@ with PaperRepository.open(workspace) as repo:
         repo.interrupt_downloads(uuid4())
         saved=repo.get(paper.id)
         assert saved.download.status=='failed' and saved.download.reason=='interrupted' and saved.body is None
-        new=repo.begin_download(saved.token,lifecycle_id=uuid4())
-        assert new.attempt==2
-        with ManagedBodyFiles(tmp_path,paper.id,new.attempt) as files:
-            if phase == 'published':
-                with pytest.raises(FileExistsError):files.prepare()
-            else:
-                current=files.prepare()
-                assert current.temporary != saved.download.output.temporary
-                files.cleanup(current)
-        with ManagedBodyFiles(tmp_path,paper.id,saved.download.token.attempt) as files:files.cleanup(saved.download.output)
-        with pytest.raises(StaleWriteError):repo.record_download_output(saved.download.token,None)
+        original = saved.download.output
+        new = repo.begin_download(saved.token, lifecycle_id=uuid4())
+        assert new.attempt == 2 and new.relative_path != original.target
+        with ManagedBodyFiles(tmp_path, new) as files:
+            proof = files.prepare()
+            assert proof.temporary != original.temporary
+            files.cleanup(proof)
+        with ManagedBodyFiles(tmp_path, saved.download.token) as files:
+            files.cleanup(original)
+        assert not (tmp_path / original.temporary).exists() and not (tmp_path / original.target).exists()
+        with pytest.raises(StaleWriteError):
+            repo.record_download_output(saved.download.token, None)
 
 
 class ControlledNative:
@@ -1053,13 +1060,12 @@ def test_published_body_settles_after_an_auxiliary_directory_moves(tmp_path, mon
     documents = workspace / 'Documents'
     active = documents / auxiliary
     moved = active.with_name('moved-auxiliary')
-    final_path = documents / f'{paper.id}.pdf'
-    temporary = documents / '.downloads' / f'{paper.id}.1.part'
+    final_path = None
     real_fsync = body_files.os.fsync
 
     def fsync_then_move(descriptor):
         real_fsync(descriptor)
-        if final_path.exists() and not moved.exists():
+        if final_path is not None and final_path.exists() and not moved.exists():
             active.rename(moved)
             active.mkdir(mode=0o700)
             (active / 'unrelated').write_bytes(b'untouched')
@@ -1068,6 +1074,8 @@ def test_published_body_settles_after_an_auxiliary_directory_moves(tmp_path, mon
     try:
         task = submit_body_download(host, paper, candidates=(candidate,))
         assert bridge.started.wait(2)
+        final_path = workspace / task.download_token.relative_path
+        temporary = workspace / bridge.calls[-1][1]['output']['temporary']
         bridge.finish()
         result = task.future.result(3)
         assert result.status == 'completed' and not host.active
@@ -1114,8 +1122,7 @@ def test_explicit_repair_settles_only_the_interrupted_target(tmp_path, kind, pha
         paper = repository.get(paper.id)
         interrupted = repository.begin_download(paper.token, lifecycle_id=uuid4(), kind=kind,
             operation='import', mode='repair', expected_material_id=material.material_id, display_name=selected.name)
-        with ManagedBodyFiles(workspace, paper.id, interrupted.attempt, material_id=interrupted.output_id,
-                extension=interrupted.extension) as files:
+        with ManagedBodyFiles(workspace, interrupted) as files:
             proof = files.prepare()
             repository.record_download_output(interrupted, proof)
             (workspace / proof.temporary).write_bytes(b'interrupted bytes')
@@ -1153,7 +1160,7 @@ def test_explicit_repair_settles_only_the_interrupted_target(tmp_path, kind, pha
         assert replacement.download_token.attempt == interrupted.attempt + 1
         assert not previous_file.exists()
         current, = service.materials(paper.id, paper.repository_id).materials
-        assert current.material_id != material.material_id and current.available
+        assert current.material_id == material.material_id and current.available
         assert Path(service.locate(paper.id, paper.repository_id, current.material_id).path).read_bytes() == signature + b'repaired data'
     finally:
         restarted.shutdown()
@@ -1185,7 +1192,7 @@ def test_parent_cancellation_before_body_association_settles_original_output(tmp
         with PaperRepository.open(workspace) as repository:
             saved = repository.get(paper.id)
             assert saved.download.status == 'cancelled' and saved.body is None and saved.download.output is None
-        assert not (workspace / f'Documents/{paper.id}.pdf').exists()
+        assert not (workspace / task.download_token.relative_path).exists()
     finally:
         finish.set()
         if hasattr(bridge, 'result') and not bridge.result.done():
@@ -1313,7 +1320,7 @@ def test_cleanup_quarantines_and_restores_replacement_between_check_and_removal(
     import allfold.persistence.body_files as bf
     with PaperRepository.create(tmp_path) as repo:
         paper=make_paper(repo);token=repo.begin_download(paper.token,lifecycle_id=uuid4())
-        with ManagedBodyFiles(tmp_path,paper.id,token.attempt) as files:
+        with ManagedBodyFiles(tmp_path, token) as files:
             proof=files.prepare();repo.record_download_output(token,proof)
             temporary=tmp_path/proof.temporary;temporary.write_bytes(b'owned')
             moved=temporary.with_suffix('.old');original=bf._move_exclusive;swapped=False
@@ -1339,10 +1346,10 @@ def test_publication_of_replaced_inode_is_refused_without_removing_unknown_outpu
         assert bridge.started.wait(2)
         def replaced(*args, **kwargs):
             original(*args, **kwargs)
-            path=workspace/f'Documents/{paper.id}.pdf'
+            path=workspace / task.download_token.relative_path
             if replacement == 'documents':
-                path.parent.rename(workspace/'Documents.owned')
-                path.parent.mkdir()
+                (workspace / 'Documents').rename(workspace / 'Documents.owned')
+                path.parent.mkdir(parents=True)
             else:
                 path.rename(path.with_suffix('.owned'))
             path.write_bytes(b'unrelated replacement')
@@ -1353,7 +1360,7 @@ def test_publication_of_replaced_inode_is_refused_without_removing_unknown_outpu
         with PaperRepository.open(workspace) as repo:
             saved=repo.get(paper.id)
             assert saved.body is None and saved.download.status=='failed'
-        assert (workspace/f'Documents/{paper.id}.pdf').read_bytes()==b'unrelated replacement'
+        assert (workspace / task.download_token.relative_path).read_bytes()==b'unrelated replacement'
         assert not host.active
     finally:host.shutdown();host.join()
 
