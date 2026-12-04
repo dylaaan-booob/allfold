@@ -19,6 +19,7 @@ from pydantic import (
 )
 
 from allfold.pdf_facts import PdfDiscoveryFacts
+from allfold.source_identity import SourceIdentity
 
 NonEmptyStr = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
@@ -179,6 +180,11 @@ class ProviderWorkEvidence(DomainModel):
     source_fields: tuple[SourceFieldEvidence, ...] = ()
     source_publication_type: NonEmptyStr | None = None
     document_types: tuple[NonEmptyStr, ...] = ()
+    source_identity: SourceIdentity | None = None
+    source_name: NonEmptyStr | None = None
+    references: tuple[ProviderRecordRef, ...] = ()
+    citations: tuple[ProviderRecordRef, ...] = ()
+    related_works: tuple[ProviderRecordRef, ...] = ()
     journal_issns: tuple[str, ...] = ()
     volume: NonEmptyStr | None = None
     issue: NonEmptyStr | None = None
@@ -202,7 +208,6 @@ class ProviderWorkEvidence(DomainModel):
     external_ids: ExternalIds = Field(default_factory=ExternalIds)
     dates: tuple[EvidenceDate, ...] = ()
     supplements: tuple[ProviderRecordRef, ...] = ()
-    monitor_journal_issns: tuple[str, ...] = ()
     discovery_facts: tuple[PdfDiscoveryFacts, ...] = Field(default=(), max_length=3)
 
     @field_validator("publication_date", "first_public_at", mode="before")
@@ -230,6 +235,17 @@ class CanonicalPaper(DomainModel):
     sources: tuple[MetadataSource, ...] = ()
     workflow: Workflow = Field(default_factory=Workflow)
     journal_issns: tuple[str, ...] = ()
+    source_identity: SourceIdentity | None = None
+    source_name: NonEmptyStr | None = None
+    volume: NonEmptyStr | None = None
+    issue: NonEmptyStr | None = None
+    pages: NonEmptyStr | None = None
+    article_number: NonEmptyStr | None = None
+    references: tuple[ProviderRecordRef, ...] = ()
+    citations: tuple[ProviderRecordRef, ...] = ()
+    related_works: tuple[ProviderRecordRef, ...] = ()
+    preprint_relations: tuple[ProviderRecordRef, ...] = ()
+    topics: tuple[ProviderTopic, ...] = ()
     indexed_terms: tuple[ProviderTopic, ...] = ()
     date_evidence: tuple[EvidenceDate, ...] = ()
 

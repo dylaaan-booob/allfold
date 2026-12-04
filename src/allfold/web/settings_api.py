@@ -1,5 +1,6 @@
 """UI projections of the shared Settings operations."""
 from pathlib import Path
+from typing import Literal
 from dataclasses import replace
 import os
 import hmac
@@ -159,8 +160,8 @@ def install_settings_api(app, config_path, csrf_token, *, reset_preview):
         return json_response({"message": "Unknown diagnostic"}, 404)
 
     @app.get("/api/ui/settings/reset-preview")
-    def get_reset_preview(scope: str = 'workspace'):
-        return json_response(reset_preview(scope))
+    def get_reset_preview(scope: Literal['logs'] = 'logs'):
+        return json_response(reset_preview())
 
 
 def install_resource_api(app, config_path, csrf_token):
@@ -234,8 +235,8 @@ def install_resource_api(app, config_path, csrf_token):
 # These are ordinary configuration values. Secrets and Workspace path changes
 # deliberately remain on the explicit Preview/Confirm operation boundary.
 AUTOSAVE_FIELDS = frozenset({
-    'name', 'keyword_expression', 'from_month', 'to_month', 'log_level',
-    'crossref_mailto', 'provider_aliases', 'provider_order', 'enabled_providers',
+    'name', 'log_level',
+    'crossref_mailto', 'provider_aliases', 'provider_order',
     *WORKFLOW_CONCURRENCY_FIELDS,
     'institution_name', 'institution_idp_entity_id', 'institution_use_shibboleth',
     'institution_product_tenant_id', 'institution_gale_location_id', 'institution_resource_url',
@@ -285,9 +286,8 @@ def install_autosave_api(app, config_path, csrf_token):
                 updates['library'] = replace(values.library, **{
                     field: convert_collection[field](rows) for field, rows in library.items()
                 })
-            for key in ('provider_order', 'enabled_providers'):
-                if key in updates:
-                    updates[key] = tuple(updates[key])
+            if 'provider_order' in updates:
+                updates['provider_order'] = tuple(updates['provider_order'])
             values = replace(values, **updates)
             draft, issues = settings_draft_from_form(values)
         except (TypeError, ValueError, AttributeError):

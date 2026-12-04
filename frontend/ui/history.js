@@ -21,9 +21,9 @@ function render() {
     ...(record.details?.results || []).map(item=>item.service_id)]).filter(Boolean));
   select.replaceChildren(...['',...services].map(id=>{const option=document.createElement('option');option.value=id;option.textContent=id || 'All Services';return option;}));
   select.value=services.has(selected)?selected:'';
-  records.innerHTML=state?(filterHistoryRecords(state.records,select.value).map(renderHistoryRecord).join('') || '<p>尚无运行记录。</p>'):'';
+  records.innerHTML=state?(filterHistoryRecords(state.records,select.value).map(renderHistoryRecord).join('') || '<p>尚无任务记录。</p>'):'';
   for(const node of records.querySelectorAll('details'))node.open=expanded.has(node.closest('[data-history-task]').dataset.historyTask);
-  $('history-status').textContent=state?historyIntegrityMessage(state.integrity):'正在读取运行历史…';
+  $('history-status').textContent=state?historyIntegrityMessage(state.integrity):'正在读取任务历史…';
 }
 async function refresh() {
   const button=$('history-refresh');button.disabled=true;

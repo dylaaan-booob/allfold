@@ -6,16 +6,12 @@ function keydown(document,target,key) {
   const event={type:'keydown',target,key,defaultPrevented:false,preventDefault(){this.defaultPrevented=true;}};
   document.dispatchEvent(event);return event;
 }
-for(const status of ['candidates','downloaded','trash'])test(`Browser controls leave the hidden ${status} selection and keyboard defaults unchanged`,async()=>{
+test('Browser controls leave the hidden Reader selection and keyboard defaults unchanged',async()=>{
   const papers=[1,2].map(number=>({
-    paper:{id:'paper-'+number,title:'Paper '+number,status:status==='candidates'?'candidate':status},
+    paper:{id:'paper-'+number,title:'Paper '+number},
     journal:{key:'journal-'+number,name:'Journal '+number},
   }));
   const f=await taskUI('workspace-list.js',{page:'workspace',papers,request:async url=>url.includes('/queue')?{services:[]}:idle});
-  if(status!=='candidates'){
-    await f.get('list-'+status).emit('click');
-    await f.get('list-index').children[0].emit('click');
-  }
   const selected=()=>f.get('list-index').children.find(row=>row.getAttribute('aria-current')==='true')?.dataset.indexId;
   const first='paper-1';
   assert.equal(selected(),first);

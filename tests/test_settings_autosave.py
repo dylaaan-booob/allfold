@@ -22,7 +22,7 @@ def test_autosave_patches_only_requested_fields_and_rejects_stale_revisions(tmp_
         opened = client.get('/api/ui/settings').json()
         saved = client.post('/api/ui/settings/autosave', json=patch_body(opened, name='Updated Monitor')).json()
         assert saved['saved'] and saved['values']['name'] == 'Updated Monitor'
-        assert saved['values']['keyword_expression'] == 'causal'
+        assert saved['values']['log_level'] == 'INFO'
         rejected = client.post('/api/ui/settings/autosave', json=patch_body(opened, log_level='DEBUG')).json()
         assert rejected['outcome'] == 'REVISION_CONFLICT'
         actual = client.get('/api/ui/settings').json()
@@ -90,10 +90,10 @@ def test_settings_subscription_reflects_only_saved_and_accepted_configuration(tm
             initial = socket.receive_json()
             def observe_configuration_change():
                 observed = set()
-                while observed != {'run', 'settings'}:
+                while observed != {'settings'}:
                     event = socket.receive_json()
                     changes = {change['domain'] for change in event['changes']}
-                    assert changes <= {'run', 'settings'}
+                    assert changes <= {'settings'}
                     observed |= changes
                     assert event['context'] == initial['context']
                 return event['sequence']
@@ -156,7 +156,7 @@ def test_partial_save_publishes_the_committed_settings_and_structure(tmp_path, m
             assert actual['library']['groups'] == groups
 
 
-def test_saved_workspace_switch_advances_context_before_new_library_exists(tmp_path):
+def test_saved_repository_path_change_advances_context_before_initialization(tmp_path):
     from allfold.persistence.paper_repository import PaperRepository
     from settings_api_helpers import form
 
@@ -164,7 +164,7 @@ def test_saved_workspace_switch_advances_context_before_new_library_exists(tmp_p
     initial_path = tmp_path / 'workspace'
     initial_path.mkdir()
     with PaperRepository.create(initial_path) as repository:
-        initial_workspace = str(repository.workspace_id)
+        initial_repository = str(repository.repository_id)
     target = tmp_path / 'new-workspace'
     origin = 'http://127.0.0.1:18767'
     with TestClient(create_app(config, electron_bridge=OfflineBridge()), base_url=origin) as client:
@@ -172,7 +172,7 @@ def test_saved_workspace_switch_advances_context_before_new_library_exists(tmp_p
         with client.websocket_connect('ws://127.0.0.1:18767/api/business/ws', headers={'origin': origin}) as socket:
             socket.send_json({'type': 'auth', 'token': token})
             ready = socket.receive_json()
-            assert client.get('/api/ui/workspace').json()['workspace_id'] == initial_workspace
+            assert client.get('/api/ui/workspace').json()['repository_id'] == initial_repository
             library = client.get('/api/ui/library')
             old_context = library.headers['x-allfold-state-context']
             cover = '/api/ui/library/covers/0006-341X'
@@ -187,7 +187,7 @@ def test_saved_workspace_switch_advances_context_before_new_library_exists(tmp_p
                 event = socket.receive_json()
             assert event['type'] == 'resync' and event['reason'] == 'context'
             current = client.get('/api/ui/workspace').json()
-            assert current['workspace_id'] is None and not current['initialized']
+            assert current['repository_id'] is None and not current['initialized']
             stale = {'x-allfold-state-context': old_context}
             assert client.get('/api/ui/library', headers=stale).status_code == 409
             assert client.get(cover + '/detail', headers=stale).status_code == 409
@@ -250,8 +250,7 @@ def test_read_only_settings_recovery_leaves_first_user_state_write_to_save(tmp_p
         opened = client.get(endpoint).json()
         assert any(issue['source'] == 'monitor_config' for issue in opened['issues'])
         assert not config.exists() and not user_state_path(config).exists()
-        patched = form(opened) | {'name': 'Recovered', 'keyword_expression': 'causal',
-                                  'from_month': '2026-01', 'to_month': '2026-01'}
+        patched = form(opened) | {'name': 'Recovered'}
         saved = client.post('/settings/save', data=patched).json()
         assert saved['saved'] and saved['values']['library_revision_exists'] == '1'
         assert config.exists() and user_state_path(config).exists()
@@ -303,103 +302,6 @@ def test_explicit_save_preserves_unrelated_browser_work(tmp_path):
         assert rejected['saved']
         assert client.get('/api/ui/settings').json()['values']['name'] == 'Unsafe change'
         app.state.browser_task_lock.release(owner)
-
-
-def test_ordinary_run_allows_autosave_before_worker_settles(tmp_path, monkeypatch):
-    import threading
-    import allfold.application.coordinators.run_coordinator as run_module
-    entered, release = threading.Event(), threading.Event()
-    def isolated_run(*args, **kwargs):
-        entered.set()
-        assert release.wait(5)
-        return None
-    monkeypatch.setattr(run_module, 'run_integrated', isolated_run)
-    config, _, _, _ = current_library(tmp_path)
-    app = create_app(config, electron_bridge=OfflineBridge())
-    with TestClient(app, base_url='http://localhost') as client:
-        opened = client.get('/api/ui/settings').json()
-        try:
-            started = client.post('/api/ui/run', json={'csrf_token': opened['csrf_token']})
-            assert started.status_code == 200 and entered.wait(2)
-            assert app.state.browser_task_lock.owner is None
-            saved = client.post('/api/ui/settings/autosave', json=patch_body(opened, name='Later')).json()
-            assert saved['saved']
-            assert client.get('/api/ui/settings').json()['values']['name'] == 'Later'
-        finally:
-            release.set()
-
-
-@pytest.mark.parametrize('save_path', ['autosave', 'explicit'])
-def test_ordinary_save_allows_foreground_started_after_preflight(tmp_path, monkeypatch, save_path):
-    import json
-    from concurrent.futures import ThreadPoolExecutor
-    from threading import Event
-    from allfold.providers import integrated
-    from allfold.web import settings_guard
-    from http_test_helpers import http_server, isolate_proxy_environment
-    from settings_api_helpers import form
-
-    isolate_proxy_environment(monkeypatch)
-    config, _, _, _ = current_library(tmp_path)
-    config.write_text(config.read_text() + 'enabled_providers: [openalex]\n')
-    preflight, resume_save, requesting, finish_request = (Event() for _ in range(4))
-    drain = settings_guard.drain_settings_effects
-
-    def pause_after_preflight(app, effects):
-        assert not effects.get('change')
-        preflight.set()
-        assert resume_save.wait(5)
-        drain(app, effects)
-
-    monkeypatch.setattr(settings_guard, 'drain_settings_effects', pause_after_preflight)
-
-    def response(request):
-        requesting.set()
-        assert finish_request.wait(5)
-        assert request.path.startswith('/works?')
-        body = {'results': [], 'meta': {'count': 0}}
-        return 200, {'Content-Type': 'application/json'}, json.dumps(body).encode()
-
-    with http_server(response) as origin:
-        monkeypatch.setitem(integrated.BASE_URLS, 'openalex', origin.url)
-        app = create_app(config, electron_bridge=OfflineBridge(), diagnostics_root=tmp_path / 'logs')
-        with TestClient(app, base_url='http://localhost') as client:
-            opened = client.get('/api/ui/settings').json()
-
-            def save():
-                if save_path == 'autosave':
-                    return client.post('/api/ui/settings/autosave',
-                        json=patch_body(opened, keyword_expression='inference')).json()
-                submitted = form(opened)
-                submitted['keyword_expression'] = 'inference'
-                return client.post('/settings/save', data=submitted).json()
-
-            with ThreadPoolExecutor(max_workers=1) as pool:
-                saving = pool.submit(save)
-                try:
-                    assert preflight.wait(2)
-                    started = client.post('/api/ui/run', json={'csrf_token': opened['csrf_token']})
-                    assert started.status_code == 200, started.text
-                    assert requesting.wait(2)
-                    resume_save.set()
-                    saved = saving.result(timeout=2)
-                    assert saved['saved']
-                    assert client.get('/api/ui/settings').json()['values']['keyword_expression'] == 'inference'
-                    active = client.get('/api/ui/run').json()
-                    assert active['snapshot']['inputs']['keyword_expression'] != 'inference'
-                    assert active['next_run']['inputs']['keyword_expression'] == 'inference'
-                    assert active['current_result'] is None
-                    assert active['latest_result']['availability'] == 'not_found'
-
-                finally:
-                    resume_save.set()
-                    finish_request.set()
-                    app.state.run_coordinator.join()
-            actual = client.get('/api/ui/run').json()
-            assert actual['current_result']['outcome'] == 'COMPLETED'
-            assert actual['latest_result'] == actual['current_result']
-            assert origin.requests
-            assert client.get('/api/ui/settings').json()['values']['keyword_expression'] == 'inference'
 
 
 @pytest.mark.parametrize('resume_confirmed', [True, False])

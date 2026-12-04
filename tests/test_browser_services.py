@@ -45,7 +45,7 @@ def test_independent_browser_owners_share_admission_but_service_and_controls_rem
     lock.require(wos)
     lock.release(login)
     lock.release(wos)
-    control = lock.acquire('workspace-reset')
+    control = lock.acquire('browser-session-reset')
     assert control and lock.acquire('covers') is None
     lock.release(control)
     with pytest.raises(RuntimeError):
@@ -84,14 +84,14 @@ def test_control_reservation_blocks_new_use_while_old_owners_settle_outside_admi
 def test_global_maintenance_reservation_has_exact_ownership_and_blocks_other_controls():
     from allfold.application.browser_runtime import BrowserTaskLock
     lock = BrowserTaskLock()
-    reservation = lock.reserve_control('workspace-reset')
+    reservation = lock.reserve_control('browser-session-reset')
     assert reservation is not None
     assert lock.reserve_control('logs-reset') is None
     assert lock.acquire('covers') is None
     other = BrowserTaskLock()
     with pytest.raises(RuntimeError):
-        other.acquire('workspace-reset', control=reservation)
-    owner = lock.acquire('workspace-reset', control=reservation)
+        other.acquire('browser-session-reset', control=reservation)
+    owner = lock.acquire('browser-session-reset', control=reservation)
     assert owner is not None
     lock.release(owner)
     lock.release_control(reservation)

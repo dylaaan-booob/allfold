@@ -1,66 +1,68 @@
 'use strict';
-const workspaceEnvelopes = new WeakMap();
-function unreadableWorkspace() {
-  const error=new Error('Workspace 状态响应异常，请重试。');
+const repositoryEnvelopes = new WeakMap();
+function unreadableRepository() {
+  const error=new Error('Repository 状态响应异常，请重试。');
   error.retryable=true;
   return error;
 }
-function validWorkspaceStamp(value) {
+function validRepositoryStamp(value) {
   return Number.isSafeInteger(value?.revision) && value.revision>=0 &&
     Number.isSafeInteger(value.observation) && value.observation>=0;
 }
-function validateWorkspace(data) {
-  if(!validWorkspaceStamp(data) || (data.workspace_id!==null && typeof data.workspace_id!=='string') ||
-      !Array.isArray(data.sources) || !Array.isArray(data.papers) || (data.workspace_id===null && data.papers.length))
-    throw unreadableWorkspace();
+function validateRepository(data) {
+  if(!validRepositoryStamp(data) || (data.repository_id!==null && typeof data.repository_id!=='string') ||
+      !Array.isArray(data.sources) || !Array.isArray(data.papers) || (data.repository_id===null && data.papers.length))
+    throw unreadableRepository();
   const sourceKeys=new Set(['','unassigned']);
   for(const source of data.sources){
-    if(typeof source?.key!=='string' || typeof source.name!=='string' || sourceKeys.has(source.key))throw unreadableWorkspace();
+    if(typeof source?.key!=='string' || typeof source.name!=='string' || sourceKeys.has(source.key))throw unreadableRepository();
     sourceKeys.add(source.key);
   }
   const ids=new Set();
   for(const paper of data.papers){
-    if(!validWorkspaceStamp(paper) || paper.workspace_id!==data.workspace_id || typeof paper.id!=='string' || ids.has(paper.id))
-      throw unreadableWorkspace();
+    if(!validRepositoryStamp(paper) || paper.repository_id!==data.repository_id || typeof paper.id!=='string' || ids.has(paper.id))
+      throw unreadableRepository();
     ids.add(paper.id);
   }
 }
 function validatePaperBatch(path,data) {
-  if(!Array.isArray(data?.papers) || !Array.isArray(data?.missing) || !validWorkspaceStamp(data))throw unreadableWorkspace();
+  if(!Array.isArray(data?.papers) || !Array.isArray(data?.missing) || !validRepositoryStamp(data))throw unreadableRepository();
   const params=new URLSearchParams(path.slice(path.indexOf('?')+1));
   const expected=new Set(params.getAll('paper_id'));
-  if(data.workspace_id!==params.get('workspace_id'))throw unreadableWorkspace();
+  if(data.repository_id!==params.get('repository_id'))throw unreadableRepository();
   for(const paper of data.papers){
-    if(paper?.workspace_id!==data.workspace_id || !validWorkspaceStamp(paper) || !expected.delete(paper.id))throw unreadableWorkspace();
+    if(paper?.repository_id!==data.repository_id || !validRepositoryStamp(paper) || !expected.delete(paper.id))throw unreadableRepository();
   }
-  for(const id of data.missing)if(!expected.delete(id))throw unreadableWorkspace();
-  if(expected.size)throw unreadableWorkspace();
+  for(const id of data.missing)if(!expected.delete(id))throw unreadableRepository();
+  if(expected.size)throw unreadableRepository();
 }
 window.allfoldUI={
   csrf_token:null,
-  workspaceEpoch:0,
-  workspaceId:undefined,
-  staleResponse(domain='Workspace') {const error=new Error(`${domain} 响应已过期`);error.stale=true;return error;},
-  resetWorkspace() {
-    this.workspaceEpoch++;this.workspaceId=undefined;
+  repositoryEpoch:0,
+  repositoryId:undefined,
+  staleResponse(domain='Repository') {const error=new Error(`${domain} 响应已过期`);error.stale=true;return error;},
+  resetRepository() {
+    this.repositoryEpoch++;this.repositoryId=undefined;
   },
   isCurrentEnvelope(value) {
-    const capture=workspaceEnvelopes.get(value);
-    return value?.workspace_id===this.workspaceId && (!capture ||
-      (capture.epoch===this.workspaceEpoch && capture.generation===window.businessState?.currentGeneration?.()));
+    const capture=repositoryEnvelopes.get(value);
+    return value?.repository_id===this.repositoryId && (!capture ||
+      (capture.epoch===this.repositoryEpoch && capture.generation===window.businessState?.currentGeneration?.()));
   },
   async request(path,body,options={}) {
-    const epoch=this.workspaceEpoch,business=window.businessState;
+    const epoch=this.repositoryEpoch,business=window.businessState;
     const generation=business?.currentGeneration?.();
     const {businessSnapshot=false,...fetchOptions}=options;
-    const paperRequest=/^\/api\/(?:ui\/)?papers(?:[/?]|$)/.test(path);
-    const workspaceRequest=path==='/api/ui/workspace' || paperRequest;
+    const paperRequest=/^\/api\/papers(?:[/?]|$)/.test(path);
+    const researchRequest=/^\/api\/research\/workspaces(?:[/?]|$)/.test(path);
+    const repositoryRequest=path==='/api/ui/workspace' || paperRequest || researchRequest;
     const libraryRequest=/^\/api\/ui\/library(?:[/?]|$)/.test(path);
     const context=business?.currentContext?.();
     const paperCommand=paperRequest && body!==undefined;
-    if(paperCommand)body={workspace_id:this.workspaceId,...body};
+    const repositoryCommand=paperCommand || researchRequest && body!==undefined;
+    if(paperCommand)body={repository_id:this.repositoryId,...body};
     const headers={...fetchOptions.headers};
-    if((workspaceRequest || libraryRequest) && context)headers['X-Allfold-State-Context']=context;
+    if((repositoryRequest || libraryRequest) && context)headers['X-Allfold-State-Context']=context;
     if(body!==undefined)headers['Content-Type']='application/json';
     let response;
     try {
@@ -77,42 +79,42 @@ window.allfoldUI={
       error.retryable=response.ok || response.status>=500;throw error;
     }
     try{
-      const stamp=(workspaceRequest || libraryRequest || businessSnapshot) && response.headers?.get('X-Allfold-State-Context');
-      if(workspaceRequest && (epoch!==this.workspaceEpoch || generation!==business?.currentGeneration?.() || options.signal?.aborted))
+      const stamp=(repositoryRequest || libraryRequest || businessSnapshot) && response.headers?.get('X-Allfold-State-Context');
+      if(repositoryRequest && (epoch!==this.repositoryEpoch || generation!==business?.currentGeneration?.() || options.signal?.aborted))
         throw this.staleResponse();
       if(libraryRequest && (generation!==business?.currentGeneration?.() || options.signal?.aborted))throw this.staleResponse('Library');
-      if(stamp && !business?.observeContext(stamp))throw this.staleResponse(libraryRequest?'Library':'Workspace');
-      if(workspaceRequest && epoch!==this.workspaceEpoch)throw this.staleResponse();
+      if(stamp && !business?.observeContext(stamp))throw this.staleResponse(libraryRequest?'Library':'Repository');
+      if(repositoryRequest && epoch!==this.repositoryEpoch)throw this.staleResponse();
       if(libraryRequest && context!==business?.currentContext?.())throw this.staleResponse('Library');
       if(!response.ok){
-        if(workspaceRequest && this.workspaceId != null && data.workspace_invalidated)
-          business?.invalidateWorkspace();
+        if(repositoryRequest && this.repositoryId != null && data.repository_invalidated)
+          business?.invalidateRepository();
         const error=new Error(data.message || data.error || `请求失败 (${response.status})`);
         error.state=data;error.retryable=response.status>=500;throw error;
       }
       if(path.startsWith('/api/papers?'))validatePaperBatch(path,data);
-      if(workspaceRequest && Object.hasOwn(data || {},'workspace_id')){
-        if(this.workspaceId!=null && data.workspace_id!==this.workspaceId)throw this.staleResponse();
-        workspaceEnvelopes.set(data,{epoch,generation});
+      if(repositoryRequest && Object.hasOwn(data || {},'repository_id')){
+        if(this.repositoryId!=null && data.repository_id!==this.repositoryId)throw this.staleResponse();
+        repositoryEnvelopes.set(data,{epoch,generation});
       }
     }
     catch(error){
-      if(error.stale && paperCommand && response.ok){
+      if(error.stale && repositoryCommand && response.ok){
         // A context switch invalidates the projection, never the command receipt.
         const {paper,papers,fields,missing,revision,observation,...receipt}=data;
         return receipt;
       }
-      error.state=data;error.workspaceEpoch=epoch;throw error;
+      error.state=data;error.repositoryEpoch=epoch;throw error;
     }
     return data;
   },
-  async workspace(options){
-    const epoch=this.workspaceEpoch,business=window.businessState,generation=business?.currentGeneration?.();
+  async repository(options){
+    const epoch=this.repositoryEpoch,business=window.businessState,generation=business?.currentGeneration?.();
     const data=await this.request('/api/ui/workspace',undefined,options);
-    if(epoch!==this.workspaceEpoch || generation!==business?.currentGeneration?.() || options?.signal?.aborted)throw this.staleResponse();
-    validateWorkspace(data);
-    if(this.workspaceId!=null && data.workspace_id!==this.workspaceId)throw this.staleResponse();
-    this.workspaceId=data.workspace_id;
+    if(epoch!==this.repositoryEpoch || generation!==business?.currentGeneration?.() || options?.signal?.aborted)throw this.staleResponse();
+    validateRepository(data);
+    if(this.repositoryId!=null && data.repository_id!==this.repositoryId)throw this.staleResponse();
+    this.repositoryId=data.repository_id;
     if(data.csrf_token)this.csrf_token=data.csrf_token;
     return data;
   },

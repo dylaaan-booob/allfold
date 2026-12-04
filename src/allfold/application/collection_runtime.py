@@ -1,4 +1,4 @@
-"""Workspace-owned collection attempts, Paper admission and real resource settlement.
+"""Shared Paper collection attempts and real resource settlement.
 
 The scheduler counts executing Paper jobs (including client/native cleanup), not
 pages. Physical page admission remains the shared native Session's responsibility.
@@ -85,7 +85,6 @@ class TaskHandle:
     authority: object
     caller_deadline: float | None
     service_id: str | None = None
-    source_run_id: str | None = None
     workflow_id: str = field(default_factory=lambda: uuid4().hex)
     task_id: str = field(default_factory=lambda: uuid4().hex)
     cancel_event: threading.Event = field(default_factory=threading.Event)
@@ -103,8 +102,8 @@ class TaskHandle:
         return self.token.paper_id
 
     @property
-    def workspace_id(self):
-        return self.token.workspace_id
+    def repository_id(self):
+        return self.token.repository_id
 
     @property
     def lifecycle_id(self):
@@ -146,8 +145,8 @@ class _BranchTask:
     def paper_id(self):
         return self.parent.paper_id
     @property
-    def workspace_id(self):
-        return self.parent.workspace_id
+    def repository_id(self):
+        return self.parent.repository_id
     @property
     def lifecycle_id(self):
         return self.parent.lifecycle_id
@@ -194,8 +193,8 @@ class PaperReservation:
         return self.download_token.paper_id
 
     @property
-    def workspace_id(self):
-        return self.download_token.workspace_id
+    def repository_id(self):
+        return self.download_token.repository_id
 
     @property
     def lifecycle_id(self):
@@ -411,12 +410,12 @@ class BranchContext:
 class WorkspaceRegistry:
     def __init__(self, workspace, *, factory, browser_lock=None, bridge=None,
                  diagnostics=None, admission_lock=None, authority_capture=None, inputs_capture=None,
-                 limit=4, group_limit=2, on_papers_changed=None, expected_database=None):
+                 limit=4, group_limit=2, on_resources_changed=None, expected_database=None):
         self.workspace = Path(workspace).absolute()
         self.factory, self.browser_lock, self.bridge = factory, browser_lock, bridge
         self.diagnostics = diagnostics
         self._body_observations = _PaperObservations()
-        self._on_papers_changed = on_papers_changed
+        self._on_resources_changed = on_resources_changed
         self._gate = admission_lock if admission_lock is not None else threading.RLock()
         self._authority_capture = authority_capture
         self._inputs_capture = inputs_capture
@@ -430,10 +429,10 @@ class WorkspaceRegistry:
         self._ended_attempts = {}
         self._local_operations = {}
         self._settled_condition = threading.Condition(self._gate)
-        workspace_id, database_identity = expected_database or (None, None)
-        with PaperRepository.open(self.workspace, expected_workspace_id=workspace_id, verify_schema=True,
+        repository_id, database_identity = expected_database or (None, None)
+        with PaperRepository.open(self.workspace, expected_repository_id=repository_id, verify_schema=True,
                                   expected_database_identity=database_identity, on_paper_commit=self._paper_committed) as repository:
-            self.workspace_id = repository.workspace_id
+            self.repository_id = repository.repository_id
             self._identity = repository.database_identity
             repository.interrupt_collections(self.lifecycle_id)
             repository.interrupt_downloads(self.lifecycle_id)
@@ -453,32 +452,34 @@ class WorkspaceRegistry:
         return self._path_identity() == self._identity
 
     @contextmanager
-    def _repository(self, *, expected_workspace_id=None):
-        if expected_workspace_id is not None and expected_workspace_id != self.workspace_id:
-            raise StaleWriteError('Different Workspace identity')
+    def _repository(self, *, expected_repository_id=None):
+        if expected_repository_id is not None and expected_repository_id != self.repository_id:
+            raise StaleWriteError('Different Repository identity')
         if not self.database_is_current():
             raise StaleWriteError('Workspace path or database was replaced')
-        with PaperRepository.open(self.workspace, expected_workspace_id=self.workspace_id,
+        with PaperRepository.open(self.workspace, expected_repository_id=self.repository_id,
+                                  expected_database_identity=self._identity,
                                   on_paper_commit=self._paper_committed) as repository:
             if self._identity != repository.database_identity or not self.database_is_current():
                 raise StaleWriteError('Workspace path or database was replaced')
             yield repository
 
     def _paper_committed(self, commit):
-        if commit.workspace_id == self.workspace_id and commit.database_identity == self._identity:
-            self._papers_changed(commit.paper_ids)
+        if commit.repository_id == self.repository_id and commit.database_identity == self._identity:
+            self._resources_changed('paper', commit.paper_ids)
+            self._resources_changed('research-workspace', commit.workspace_ids)
 
-    def _papers_changed(self, paper_ids):
-        if self._on_papers_changed is not None:
+    def _resources_changed(self, domain, ids):
+        if ids and self._on_resources_changed is not None:
             try:
-                self._on_papers_changed(self, paper_ids)
+                self._on_resources_changed(self, domain, ids)
             except Exception:
                 # An invalidation is a hint. It cannot obstruct a task's
                 # release or change the result of committed work.
                 pass
 
     def paper_changed(self, paper_id):
-        self._papers_changed((paper_id,))
+        self._resources_changed('paper', (paper_id,))
 
     def paper_gate(self):
         return self._gate
@@ -511,11 +512,11 @@ class WorkspaceRegistry:
     def _local_blocks_collection(self, paper_id):
         # Ordinary reads coexist with collection. A retained ended lease means
         # native cleanup is unconfirmed and still excludes work.
-        return any(owner.destructive or owner.cleanup_failed or owner.cleanup_ended
+        return any(owner.cleanup_failed or owner.cleanup_ended
                    for owner in self._local_operations.get(paper_id, ()))
 
-    def busy(self, paper_id, workspace_id=None, *, include_local_reads=True):
-        if workspace_id is not None and UUID(str(workspace_id)) != self.workspace_id:
+    def busy(self, paper_id, repository_id=None, *, include_local_reads=True):
+        if repository_id is not None and UUID(str(repository_id)) != self.repository_id:
             return False
         paper_id = UUID(str(paper_id))
         with self._gate:
@@ -525,7 +526,7 @@ class WorkspaceRegistry:
     def ended_kind(self, paper):
         with self._gate:
             token = self._ended_attempts.get(paper.id)
-            if token is None or paper.workspace_id != self.workspace_id:
+            if token is None or paper.repository_id != self.repository_id:
                 return None
             if isinstance(token, CollectionToken):
                 saved = paper.collection
@@ -548,14 +549,13 @@ class WorkspaceRegistry:
         with self._gate:
             states = {}
             for paper in papers:
-                if paper.workspace_id != self.workspace_id:
+                if paper.repository_id != self.repository_id:
                     continue
                 collection = self._tasks.get(paper.id)
                 reservation = self._reservations.get(paper.id)
                 local = None
                 for owner in self._local_operations.get(paper.id, ()):
-                    local = ('delete' if owner.destructive else
-                             'cleaning_up' if owner.cleanup_ended or owner.cleanup_failed else 'read')
+                    local = 'cleaning_up' if owner.cleanup_ended or owner.cleanup_failed else 'read'
                     if local != 'read':
                         break
                 occupancy = PaperOccupancy(collection is not None, reservation is not None, local)
@@ -590,7 +590,7 @@ class WorkspaceRegistry:
             if self._reservations.get(reservation.paper_id) is reservation:
                 evicted = self._body_observations.append(reservation.download_token, tuple(values.items()))
                 ids = (reservation.paper_id,) if evicted is None else (reservation.paper_id, evicted.paper_id)
-                self._papers_changed(ids)
+                self._resources_changed('paper', ids)
 
     def settle_ended(self, paper_id):
         """Finish only a known ended original attempt, at explicit admission."""
@@ -766,8 +766,8 @@ class WorkspaceRegistry:
             raise
         self.browser_lock.release(owner)
 
-    def _new_handle(self, admission, plan, caller_deadline, service_id=None, source_run_id=None, *, inputs):
-        handle = TaskHandle(admission.token, plan, _LocalAuthority(), caller_deadline, service_id, source_run_id, inputs=inputs)
+    def _new_handle(self, admission, plan, caller_deadline, service_id=None, *, inputs):
+        handle = TaskHandle(admission.token, plan, _LocalAuthority(), caller_deadline, service_id, inputs=inputs)
         handle.branch_tasks = tuple(_BranchTask(handle, branch) for branch in plan)
         if len(handle.branch_tasks) == 1:
             child = handle.branch_tasks[0]
@@ -776,9 +776,9 @@ class WorkspaceRegistry:
         self.paper_changed(handle.paper_id)
         return handle
 
-    def admit(self, *, direct_ids, metadata, branches, service_id=None,
-              source_run_id=None, caller_deadline=None, no_applicable=False,
-              additional_identities=(), expected_token=None, allow_rebuild=False, inputs=None):
+    def admit(self, *, token, branches, service_id=None, caller_deadline=None, no_applicable=False, inputs=None):
+        if token.repository_id != self.repository_id:
+            raise StaleWriteError('Collection belongs to another Repository')
         plan = self._plan(branches, no_applicable, service_id)
         caller_deadline = self._caller_deadline(caller_deadline)
         inputs = self._capture_inputs(inputs)
@@ -787,19 +787,14 @@ class WorkspaceRegistry:
             if inputs is not None:
                 inputs.verify()
             with self._repository() as repository:
-                owner = repository.match_id(direct_ids, additional_identities=additional_identities)
-                if owner is not None:
-                    self.settle_ended(owner)
-                    if self._local_blocks_collection(owner) or owner in self._reservations:
-                        # Busy Papers retain their current resource authority.
-                        return repository.get(owner)
-                admission = repository.admit_collection(self.workspace_id, lifecycle_id=self.lifecycle_id,
-                    branches=tuple(branch.name for branch in plan), direct_ids=direct_ids, metadata=metadata,
-                    additional_identities=additional_identities, expected_token=expected_token,
-                    allow_rebuild=allow_rebuild)
+                self.settle_ended(token.paper_id)
+                if self._local_blocks_collection(token.paper_id) or token.paper_id in self._reservations:
+                    return repository.get(token.paper_id)
+                admission = repository.queue_collection(token, lifecycle_id=self.lifecycle_id,
+                    branches=tuple(branch.name for branch in plan))
                 if not admission.admitted:
                     return self._tasks.get(admission.paper.id, admission.paper)
-                handle = self._new_handle(admission, plan, caller_deadline, service_id, source_run_id, inputs=inputs)
+                handle = self._new_handle(admission, plan, caller_deadline, service_id, inputs=inputs)
         self._observe(handle, 'queued', 'workflow_started')
         return handle
 
@@ -847,9 +842,9 @@ class WorkspaceRegistry:
             with self._repository() as repository:
                 paper = repository.get(paper_id)
             ended = self.ended_kind(paper) == 'collection'
-            if paper.excluded or paper.metadata is None or (not ended and paper.collection_status not in {'failed', 'cancelled'}):
+            if paper.body_acquired or (not ended and paper.collection_status not in {'failed', 'cancelled'}):
                 raise InvalidPaperState('Retry requires a settled failed or cancelled full Paper')
-            if expected_token is not None and (expected_token.workspace_id != self.workspace_id
+            if expected_token is not None and (expected_token.repository_id != self.repository_id
                     or expected_token.paper_id != paper_id
                     or expected_token.metadata_generation != paper.metadata_generation
                     or expected_token.operation_generation != paper.operation_generation):
@@ -932,8 +927,8 @@ class WorkspaceRegistry:
             self.settle_ended(paper_id)
             with self._repository() as repository:
                 paper = repository.get(paper_id)
-                if paper.excluded or paper.metadata is None or paper.collection is not None and paper.collection.active:
-                    raise InvalidPaperState('Paper is not eligible while excluded, empty or collecting')
+                if paper.collection is not None and paper.collection.active:
+                    raise InvalidPaperState('Collection still owns this Paper')
                 if paper.body is not None:
                     return paper
                 if paper.token.body_identity != expected_token.body_identity:
@@ -1028,16 +1023,14 @@ class WorkspaceRegistry:
             evicted = self._faults.append(token, {'paper_id': str(token.paper_id),
                 'attempt': getattr(token, 'attempt', None), 'phase': phase, 'reason': type(error).__name__})
             ids = (token.paper_id,) if evicted is None else (token.paper_id, evicted.paper_id)
-            self._papers_changed(ids)
+            self._resources_changed('paper', ids)
 
     def _observe(self, handle, status, event):
         details = dict(kind='collection', stage='collection', workflow_id=handle.workflow_id,
-            task_id=handle.task_id, workspace_id=str(handle.workspace_id),
+            task_id=handle.task_id, repository_id=str(handle.repository_id),
             paper_id=str(handle.paper_id), attempt=handle.token.attempt, collection_status=status)
         if handle.service_id is not None:
             details['service_id'] = handle.service_id
-        if handle.source_run_id is not None:
-            details['parent_task_id'] = handle.source_run_id
         observe(self.diagnostics, 'event', event, details)
 
     def _settle_unscheduled(self, handle, reason):
@@ -1372,17 +1365,17 @@ class WorkspaceRegistry:
         self.signal_cancel_targets((target,))
         return True
 
-    def prepare_cancel_paper(self, paper_id, workspace_id=None):
+    def prepare_cancel_paper(self, paper_id, repository_id=None):
         """Capture and revoke only the owner present in this Paper transaction."""
-        if workspace_id is not None and UUID(str(workspace_id)) != self.workspace_id:
+        if repository_id is not None and UUID(str(repository_id)) != self.repository_id:
             return ()
         with self._gate:
             paper_id = UUID(str(paper_id))
             targets = (self._tasks.get(paper_id), self._reservations.get(paper_id))
             return tuple(target for target in targets if target is not None and self._prepare_cancel_target(target))
 
-    def cancel_paper(self, paper_id, workspace_id=None):
-        targets = self.prepare_cancel_paper(paper_id, workspace_id)
+    def cancel_paper(self, paper_id, repository_id=None):
+        targets = self.prepare_cancel_paper(paper_id, repository_id)
         self.signal_cancel_targets(targets)
         return bool(targets)
 

@@ -8,15 +8,15 @@ from uuid import uuid4
 import pytest
 
 from allfold.models import ExternalIds
-from library_helpers import seed_body, seed_paper
+from library_helpers import admit_test_paper
 from allfold.persistence.paper_repository import (
     InvalidPaperState, PaperStorageError, MetadataDelta, PaperMetadata, PaperRepository, StaleWriteError,
 )
+from library_helpers import queue_test_collection
 
 
 def admit(repository, lifecycle_id, *, pmid="123", branches=("api", "preprint")):
-    return repository.admit_collection(
-        repository.workspace_id, lifecycle_id=lifecycle_id, branches=branches,
+    return queue_test_collection(repository, lifecycle_id=lifecycle_id, branches=branches,
         direct_ids=ExternalIds(pmid=pmid), metadata=PaperMetadata(title="Article"))
 
 
@@ -29,32 +29,32 @@ def test_commit_observer_sees_new_and_updated_papers_once_even_if_it_fails(tmp_p
         raise RuntimeError("Controlled notification failure")
 
     with PaperRepository.create(tmp_path, on_paper_commit=changed) as repository:
-        # Admission first creates the Paper and then queues work in the same transaction.
         admission = admit(repository, uuid4())
         running = repository.mark_collection_running(admission.token)
-        assert [records for _, records in commits] == [(admission.paper,), (running,)]
-        for event, _ in commits:
-            assert event.paper_ids == {admission.paper.id}
-            assert event.workspace_id == repository.workspace_id
+        assert [records[0].collection_status for event, records in commits if event.paper_ids] == [
+            'not_started', 'queued', 'running']
+        assert commits[-1][1] == (running,)
+        assert sum(bool(event.workspace_ids) for event, _ in commits) == 2
+        for event, records in commits:
+            assert event.paper_ids == ({admission.paper.id} if records else set())
+            assert event.repository_id == repository.repository_id
             assert event.database_identity == repository.database_identity
 
 
 def test_concurrent_admission_commits_one_paper_and_one_queued_attempt(tmp_path):
     lifecycle_id = uuid4()
     with PaperRepository.create(tmp_path) as repository:
-        workspace_id = repository.workspace_id
+        repository_id = repository.repository_id
     barrier = Barrier(4)
 
     def worker(_):
-        with PaperRepository.open(tmp_path, expected_workspace_id=workspace_id) as repository:
+        with PaperRepository.open(tmp_path, expected_repository_id=repository_id) as repository:
             barrier.wait(timeout=5)
             return admit(repository, lifecycle_id)
 
     with ThreadPoolExecutor(max_workers=4) as pool:
         results = tuple(pool.map(worker, range(4)))
     assert len({result.paper.id for result in results}) == 1
-    assert len({result.token for result in results}) == 1
-    assert sum(result.created for result in results) == 1
     assert sum(result.admitted for result in results) == 1
     with PaperRepository.open(tmp_path) as repository:
         paper = repository.get(results[0].paper.id)
@@ -76,7 +76,7 @@ def test_captured_branch_increments_and_completion_are_idempotent_and_persist(tm
             delta=MetadataDelta(abstract="First result", ordinary_dates=("2026-11",)), outcome="completed")
         assert first.metadata.abstract == "First result"
         # A later manual clear must survive the duplicate success message.
-        edited = repository.edit_metadata(first.token, {"abstract": None, "notes": "Human notes"})
+        edited = repository.edit_metadata(first.token, {"abstract": None, "title": "Human title"})
         repeated = repository.commit_collection_branch(
             token, "api", sequence=1, delta=MetadataDelta(abstract="First result"), outcome="completed")
         assert repeated == edited
@@ -87,7 +87,7 @@ def test_captured_branch_increments_and_completion_are_idempotent_and_persist(tm
         assert completed.collection_status == "completed"
         assert completed.metadata.abstract is None
         assert completed.metadata.ordinary_dates == ("2026-11",)
-        assert completed.metadata.notes == "Human notes"
+        assert completed.metadata.title == "Human title"
         assert repository.finish_collection(token) == completed
         assert repository.commit_collection_branch(
             token, "api", sequence=1, delta=MetadataDelta(abstract="Duplicate after terminal"), outcome="completed") == completed
@@ -164,49 +164,17 @@ def test_restart_interruption_is_explicit_and_preserves_successful_branch_facts(
         assert retry.paper.collection.branches[0].state == "completed"
 
 
-def test_reject_restore_never_renews_capture_and_clearing_waits_for_cleanup(tmp_path):
-    with PaperRepository.create(tmp_path) as repository:
-        admission = admit(repository, uuid4())
-        token = admission.token
-        rejected = repository.exclude(admission.paper.token)
-        with pytest.raises(InvalidPaperState):
-            repository.clear_metadata(rejected.token)
-        restored = repository.restore(rejected.token)
-        assert admit(repository, uuid4()).token == token
-        with pytest.raises(StaleWriteError):
-            repository.require_collection(token)
-        with pytest.raises(InvalidPaperState):
-            repository.begin_download(restored.token, lifecycle_id=uuid4())
-        for branch in ("api", "preprint"):
-            repository.commit_collection_branch(token, branch, sequence=1, outcome="cancelled")
-        settled = repository.finish_collection(token)
-        assert settled.collection_status == "cancelled"
-        body = seed_body(repository, settled.token, "Documents/original.pdf")
-        cleared = repository.clear_metadata(repository.exclude(body.token).token)
-        assert cleared.collection_status == "not_started"
-        assert cleared.body == body.body
-        released = repository.unexclude(cleared.token)
-        rebuilt = repository.admit_collection(repository.workspace_id, lifecycle_id=uuid4(),
-            branches=("api", "preprint"), direct_ids=ExternalIds(pmid="123"),
-            metadata=PaperMetadata(title="Article"), expected_token=released.token, allow_rebuild=True)
-        assert rebuilt.admitted and not rebuilt.created
-        assert rebuilt.paper.id == admission.paper.id
-        assert rebuilt.paper.metadata_generation > admission.paper.metadata_generation
-        assert rebuilt.paper.body == body.body
-        assert rebuilt.token.attempt == 1
-        with pytest.raises(StaleWriteError):
-            repository.finish_collection(token)
-
-
 def test_admission_and_branch_commit_failures_roll_back_all_related_facts(tmp_path):
     with PaperRepository.create(tmp_path) as repository:
         with sqlite3.connect(tmp_path / "papers.sqlite") as injector:
             injector.execute("""CREATE TRIGGER fail_admission BEFORE INSERT ON paper_collection
                 BEGIN SELECT RAISE(ABORT, 'admission fault'); END""")
+        formal = admit_test_paper(repository, direct_ids=ExternalIds(pmid="123"), metadata=PaperMetadata(title="Article")).paper
+        revision = repository.revision
         with pytest.raises(PaperStorageError, match="admission fault"):
-            admit(repository, uuid4())
-        assert repository.list_papers() == ()
-        assert repository.revision == 0
+            repository.queue_collection(formal.token, lifecycle_id=uuid4(), branches=("api",))
+        assert repository.list_papers() == (formal,)
+        assert repository.revision == revision
         with sqlite3.connect(tmp_path / "papers.sqlite") as injector:
             injector.execute("DROP TRIGGER fail_admission")
         admission = admit(repository, uuid4())
@@ -231,32 +199,3 @@ def test_cleanup_failure_retains_success_but_group_fails_until_explicit_retry(tm
         retry = repository.retry_collection(failed.token, expected_attempt=failed.collection.attempt, lifecycle_id=uuid4(), branches=("api",))
         assert retry.paper.collection.branches[0].state == "completed"
         assert repository.finish_collection(retry.token).collection_status == "completed"
-
-
-def test_admission_requires_original_rebuild_qualification_and_keeps_all_direct_aliases(tmp_path):
-    from allfold.persistence.paper_repository import DirectIdentity
-    ids = ExternalIds(doi='10.1234/original', pmid='123')
-    with PaperRepository.create(tmp_path) as repository:
-        original = seed_paper(repository, direct_ids=ids, metadata=PaperMetadata(title='Original'))
-        excluded = repository.exclude(original.token)
-        empty = repository.clear_metadata(excluded.token)
-        released = repository.unexclude(empty.token)
-        args = dict(lifecycle_id=uuid4(), branches=('api',), direct_ids=ids,
-            metadata=PaperMetadata(title='New actual hit'),
-            additional_identities=(DirectIdentity('pmid', '456'),))
-        with pytest.raises(StaleWriteError):
-            repository.admit_collection(repository.workspace_id, **args)
-        with pytest.raises(StaleWriteError):
-            repository.admit_collection(repository.workspace_id, expected_token=original.token,
-                allow_rebuild=True, **args)
-        assert repository.get(original.id).metadata is None
-        admission = repository.admit_collection(repository.workspace_id, expected_token=released.token,
-            allow_rebuild=True, **args)
-        assert admission.paper.id == original.id
-        assert admission.paper.metadata_generation > released.metadata_generation
-        assert repository.match(ExternalIds(pmid='456')).id == original.id
-        repeated = repository.admit_collection(repository.workspace_id, lifecycle_id=uuid4(), branches=('api',),
-            direct_ids=ids, metadata=PaperMetadata(title='Ignored'),
-            additional_identities=(DirectIdentity('pmid', '789'),))
-        assert not repeated.admitted
-        assert repository.match(ExternalIds(pmid='789')).id == original.id

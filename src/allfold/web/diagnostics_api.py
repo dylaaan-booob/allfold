@@ -26,7 +26,7 @@ def _json(data, status=200):
     return JSONResponse(data, status_code=status, headers={'Cache-Control': 'no-store'})
 
 
-def install_diagnostics_api(app, *, run_slot):
+def install_diagnostics_api(app):
     store = app.state.diagnostics
     bridge = app.state.electron_bridge
 
@@ -79,7 +79,7 @@ def install_diagnostics_api(app, *, run_slot):
                 'history_records': len(store.history()['records']),
                 'includes_native': native is not None, 'includes_app_level': False,
                 'description': 'Clear history and diagnostic files for this configuration only. '
-                    'Workspace, settings, browser sessions and downloaded diagnostic bundles are preserved.'},
+                    'Repository, settings, browser sessions and downloaded diagnostic bundles are preserved.'},
                 'reset_token': token, 'reset_error': None}
         except (OSError, ValueError, RuntimeError, TimeoutError):
             return {'reset_plan': None, 'reset_token': None,
@@ -110,7 +110,6 @@ def install_diagnostics_api(app, *, run_slot):
 
     def reset_logs(form):
         result, owner, change = None, None, None
-        slot = False
         status = 409
         try:
             with app.state.settings_write_lock, app.state.reset_lock:
@@ -121,9 +120,6 @@ def install_diagnostics_api(app, *, run_slot):
                         or not isinstance(token, str) or not token.isascii()
                         or not secrets.compare_digest(token, saved[0])):
                     raise DiagnosticRefused('Logs confirmation is stale or already used. Reopen Reset.')
-                slot = run_slot.acquire(blocking=False)
-                if not slot:
-                    raise DiagnosticRefused('A Run is active; Logs Reset refused.')
                 owner = app.state.browser_task_lock.acquire('logs-reset')
                 if owner is None:
                     raise DiagnosticRefused('A Browser control is active; Logs Reset refused.')
@@ -153,13 +149,9 @@ def install_diagnostics_api(app, *, run_slot):
         finally:
             if owner is not None:
                 app.state.browser_task_lock.release(owner)
-            try:
-                if change is not None:
-                    with app.state.settings_write_lock:
-                        app.state.workspace_tasks.finish_change(change)
-            finally:
-                if slot:
-                    run_slot.release()
+            if change is not None:
+                with app.state.settings_write_lock:
+                    app.state.workspace_tasks.finish_change(change)
         return _json({'reset_plan': None, 'reset_token': None, 'reset_error': message,
                       'reset_success': status == 200, 'reset_result': result}, status)
 

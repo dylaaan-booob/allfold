@@ -1,45 +1,57 @@
-"""Isolated SQLite setup for existing application/provider regression fixtures."""
-import sqlite3
-from contextlib import closing
+"""Isolated SQLite setup for application and provider regression fixtures."""
 from uuid import uuid4
 
-from allfold.persistence.paper_database import DATABASE_NAME
-from allfold.persistence.paper_models import OutputOwnership
+from allfold.identifiers import strong_identifiers
+from allfold.persistence.paper_models import DirectIdentity, OutputOwnership, PaperMetadata
 from allfold.persistence.paper_repository import PaperDatabaseMissing, PaperRepository
-from allfold.persistence.run_paper_records import metadata_from_run
+
+
+def research_fixture(repository):
+    active = next((workspace for workspace in repository.list_workspaces() if workspace.deleted_at is None), None)
+    return active or repository.create_workspace('Test Workspace')
+
+
+def admit_test_paper(repository, *, direct_ids, metadata, additional_identities=()):
+    return repository.admit_paper(research_fixture(repository).id, direct_ids=direct_ids,
+                                  metadata=metadata, additional_identities=additional_identities)
+
+
+def queue_test_collection(repository, *, direct_ids, metadata, lifecycle_id, branches, additional_identities=()):
+    formal = admit_test_paper(repository, direct_ids=direct_ids, metadata=metadata,
+                              additional_identities=additional_identities)
+    return repository.queue_collection(formal.paper.token, lifecycle_id=lifecycle_id, branches=branches)
+
+
+def submit_test_collection(registry, *, direct_ids, metadata, additional_identities=(),
+                           register=True, **options):
+    with PaperRepository.open(registry.workspace, expected_repository_id=registry.repository_id) as repository:
+        formal = admit_test_paper(repository, direct_ids=direct_ids, metadata=metadata,
+                                  additional_identities=additional_identities)
+    submit = registry.submit if register else registry.admit
+    return submit(token=formal.paper.token, **options)
 
 
 def seed_paper(repository, *, direct_ids, metadata, additional_identities=()):
-    admission = repository.admit_collection(repository.workspace_id, lifecycle_id=uuid4(), branches=(),
+    admission = queue_test_collection(repository, lifecycle_id=uuid4(), branches=(),
         direct_ids=direct_ids, metadata=metadata, additional_identities=additional_identities)
     return repository.finish_collection(admission.token) if admission.admitted else admission.paper
 
 
 def seed_uncollected_paper(repository, workspace, *, direct_ids, metadata, additional_identities=(),
                            increment_ids=None):
-    """Stage a supported saved record from before atomic Collection admission."""
-    admission = repository.admit_collection(repository.workspace_id, lifecycle_id=uuid4(),
-        branches=('fixture',) if increment_ids is not None else (), direct_ids=direct_ids, metadata=metadata,
-        additional_identities=additional_identities)
-    assert admission.created and admission.admitted
-    if increment_ids is not None:
-        repository.commit_collection_branch(admission.token, 'fixture', sequence=1, outcome='completed',
-            direct_ids=increment_ids)
-    paper = repository.finish_collection(admission.token)
-    # No current writer creates a Paper without also recording its first attempt.
-    with closing(sqlite3.connect(workspace / DATABASE_NAME)) as connection, connection:
-        connection.execute('PRAGMA foreign_keys = ON')
-        connection.execute('DELETE FROM paper_collection WHERE paper_id = ?', (str(paper.id),))
-    return repository.get(paper.id)
+    aliases = (*additional_identities, *(DirectIdentity(*key) for key in strong_identifiers(increment_ids)))
+    return admit_test_paper(repository, direct_ids=direct_ids, metadata=metadata,
+                            additional_identities=aliases).paper
 
 
-def seed_body(repository, token, relative_path, *, source_url=None, size_bytes=None):
+def seed_body(repository, token, relative_path, *, source_url=None, size_bytes=None, source_version=None):
     """Record an already-settled fixture association without opening any file."""
     output = OutputOwnership(temporary='Documents/.fixture-body.pdf', target=relative_path,
         workspace=(0, 0), documents=(0, 0), staging=(0, 0), disposal=(0, 0))
     attempt = repository.begin_download(token, lifecycle_id=uuid4())
     repository.record_download_output(attempt, output)
-    return repository.complete_download(attempt, size_bytes=size_bytes, source_url=source_url)
+    return repository.complete_download(attempt, size_bytes=size_bytes, source_url=source_url,
+                                        source_version=source_version)
 
 
 def capture_papers(papers, workspace):
@@ -49,8 +61,8 @@ def capture_papers(papers, workspace):
     except PaperDatabaseMissing:
         repository = PaperRepository.create(workspace)
     with repository:
-        return tuple(seed_uncollected_paper(repository, workspace, direct_ids=paper.external_ids,
-            metadata=metadata_from_run(paper)) for paper in papers)
+        return tuple(admit_test_paper(repository, direct_ids=paper.external_ids,
+                                     metadata=PaperMetadata.from_canonical(paper)).paper for paper in papers)
 
 
 def read_papers(workspace):

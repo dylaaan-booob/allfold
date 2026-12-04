@@ -1,4 +1,4 @@
-"""Run observations and bounded local evidence; neither determines business outcomes."""
+"""Task observations and bounded local evidence; neither determines business outcomes."""
 
 from contextlib import contextmanager
 from copy import deepcopy
@@ -26,15 +26,13 @@ from allfold.persistence.user_state import application_data_dir
 # Durable diagnostics are deliberately independent of the Paper/Workspace state.
 # Only coordinators may declare a terminal business outcome.
 
-KINDS = frozenset({'run', 'prepare', 'login', 'covers'})
-PROVIDERS = frozenset({'integrated', 'pubmed', 'openalex', 'crossref', 'europe_pmc', 'arxiv', 'biorxiv', 'medrxiv', 'wos'})
+KINDS = frozenset({'prepare', 'login', 'covers'})
+PROVIDERS = frozenset({'pubmed', 'openalex', 'crossref', 'europe_pmc', 'arxiv', 'biorxiv', 'medrxiv', 'wos'})
 OUTCOMES = frozenset({'completed', 'partial', 'failed', 'cancelled', 'interrupted', 'uncertain',
                       'needs_attention', 'opened', 'no_effect', 'confirmed'})
 STATISTICS = frozenset({'retrieved', 'created', 'updated', 'total', 'processed', 'failed', 'skipped',
     'confirmed', 'no_effect', 'uncertain', 'cancelled', 'completed', 'opened',
     'needs_attention', 'eligible', 'matched', 'downloaded', 'unchanged', 'candidates',
-    'identity_targets', 'identity_requests', 'collection_admitted', 'collection_reused', 'collection_registration_failed', 'excluded_papers', 'rebuilt_papers', 'integrated_candidates', 'integrated_deduplicated', 'work_location_targets',
-    'pmid_resolution_matched', 'pmid_resolution_no_match', 'pmid_resolution_conflicts', 'pmid_resolution_failed', 'pmid_resolution_cancelled',
     'first_public_recorded', 'first_public_no_association', 'first_public_known_unresolved', 'first_public_conflict', 'first_public_failed', 'first_public_cancelled',
     'papers', 'services', 'warnings', 'errors', 'excluded', 'duplicates', 'materialized'})
 REASONS = frozenset({'runtime_interrupted', 'connection_lost', 'cancelled', 'partial', 'failed',
@@ -67,7 +65,7 @@ def _counts(value):
     return {k: v for k, v in value.items() if k in STATISTICS and type(v) is int and 0 <= v <= 1_000_000_000}
 
 
-def _details(value, *, stored_run=False):
+def _details(value):
     if not isinstance(value, dict):
         return {}
     result = {}
@@ -84,32 +82,6 @@ def _details(value, *, stored_run=False):
             result[key] = value[key]
     if _enum(value.get('reason'), REASONS):
         result['reason'] = value['reason']
-    for key, allowed in (('discovery_status', {'complete','empty','partial','failed','cancelled'}),
-                         ('result_status', {'completed', 'completed_with_notices', 'incomplete', 'capture_issues', 'failed', 'cancelled'}),
-                         ('coverage_status', {'complete', 'empty', 'partial', 'failed', 'unavailable', 'unknown'})):
-        if _enum(value.get(key), allowed):
-            result[key] = value[key]
-    source_runs = value.get('run_sources')
-    if isinstance(source_runs, list):
-        sources = []
-        for item in source_runs:
-            if not isinstance(item, dict) or not _enum(item.get('provider'), {'wos','pubmed','openalex'}):
-                continue
-            if not _enum(item.get('status'), {'complete','empty','partial','failed','cancelled','skipped'}):
-                continue
-            safe = {key:item[key] for key in ('provider','status')}
-            safe.update({key:item[key] for key in ('candidates','created','existing','problems')
-                if type(item.get(key)) is int and 0 <= item[key] <= 1_000_000_000})
-            if not any(source['provider']==safe['provider'] for source in sources):
-                sources.append(safe)
-        result['run_sources'] = sources
-    checks = value.get('wos_checks')
-    if isinstance(checks, dict):
-        fields = ('batches','completed_batches','date_hints','unmatched_records')
-        if stored_run:
-            fields += ('journal_hints',)
-        result['wos_checks'] = {key:checks[key] for key in fields
-            if type(checks.get(key)) is int and 0 <= checks[key] <= 1_000_000_000}
     items = value.get('results')
     if isinstance(items, list):
         results = []
@@ -206,7 +178,6 @@ class DiagnosticStore:
         self._records = []
         self._pdf_observations = []
         self._pdf_lock = threading.Lock()
-        self._generation = 0
         self._integrity = {'write_failed': False, 'rotated_files': 0, 'omitted_events': 0,
                            'evicted_history': 0, 'invalid_records': 0, 'history_recovered': False,
                            'metadata_missing': False}
@@ -363,12 +334,10 @@ class DiagnosticStore:
         if (not isinstance(value, dict) or not _enum(value.get('kind'), KINDS | {'preprint'})
                 or not _identifier(value.get('task_id')) or not _identifier(value.get('workflow_id'))
                 or not _identifier(value.get('runtime_id')) or not _time(value.get('started_at'))
-                or not _enum(value.get('outcome'), OUTCOMES | {'running'})
-                or type(value.get('workspace_generation')) is not int
-                or not 0 <= value['workspace_generation'] <= 1_000_000_000):
+                or not _enum(value.get('outcome'), OUTCOMES | {'running'})):
             return None
         result = {k: value[k] for k in ('kind', 'task_id', 'workflow_id', 'runtime_id',
-                  'started_at', 'outcome', 'workspace_generation')}
+                  'started_at', 'outcome')}
         if _enum(value.get('provider'), PROVIDERS):
             result['provider'] = value['provider']
         if _identifier(value.get('parent_task_id')):
@@ -378,7 +347,7 @@ class DiagnosticStore:
         if _time(value.get('recovered_at')):
             result['recovered_at'] = value['recovered_at']
         result['statistics'] = _counts(value.get('statistics'))
-        result['details'] = _details(value.get('details'), stored_run=result['kind'] == 'run')
+        result['details'] = _details(value.get('details'))
         diagnostic = normalize_browser_diagnostic(value.get('diagnostic'))
         if diagnostic:
             result['diagnostic'] = diagnostic
@@ -401,11 +370,9 @@ class DiagnosticStore:
             except FileNotFoundError:
                 return
             if (not isinstance(value, dict) or value.get('schema_version') != 1
-                    or value.get('scope_id') != self.scope_id or not isinstance(value.get('records'), list)
-                    or type(value.get('workspace_generation')) is not int
-                    or not 0 <= value['workspace_generation'] <= 1_000_000_000):
+                    or value.get('scope_id') != self.scope_id or not isinstance(value.get('records'), list)):
                 raise DiagnosticRefused('Invalid diagnostic history')
-            self._generation = value['workspace_generation']
+            interrupted = False
             integrity = value.get('integrity', {})
             if isinstance(integrity, dict):
                 for key, default in self._integrity.items():
@@ -413,6 +380,11 @@ class DiagnosticStore:
                     if type(item) is type(default) and (type(item) is bool or 0 <= item <= 1_000_000_000):
                         self._integrity[key] = max(self._integrity[key], item)
             for raw in value['records'][-self.max_history:]:
+                if isinstance(raw, dict) and raw.get('kind') == 'run':
+                    # Retain existing mixed history through normal rotation. The public
+                    # sanitizer and task APIs accept no retired Run records.
+                    self._records.append(raw)
+                    continue
                 record = self._record(raw)
                 if record is None:
                     self._integrity['invalid_records'] += 1
@@ -421,12 +393,13 @@ class DiagnosticStore:
                     record['outcome'] = 'interrupted'
                     record['recovered_at'] = _now()
                     record['details'] = {**record['details'], 'reason': 'runtime_interrupted', 'result_known': False}
-                    self._integrity['history_recovered'] = True
+                    self._integrity['history_recovered'] = interrupted = True
                 self._records.append(record)
-            self._save()
+            if interrupted:
+                self._save()
 
     def _history_payload(self):
-        return {'schema_version': 1, 'scope_id': self.scope_id, 'workspace_generation': self._generation,
+        return {'schema_version': 1, 'scope_id': self.scope_id,
                 'records': self._records, 'integrity': self._integrity}
 
     def _save(self):
@@ -448,11 +421,11 @@ class DiagnosticStore:
         with self._lock:
             if not _enum(kind, KINDS) or not _identifier(task_id) or not _identifier(workflow_id or task_id):
                 return False
-            if any(r['task_id'] == task_id for r in self._records):
+            if any(r['kind'] in KINDS and r.get('task_id') == task_id for r in self._records):
                 return False
             record = dict(kind=kind, task_id=task_id, workflow_id=workflow_id or task_id,
                 runtime_id=self.runtime_id, started_at=_now(), outcome='running',
-                workspace_generation=self._generation, statistics={}, details=_details(details))
+                statistics={}, details=_details(details))
             if _identifier(parent_task_id):
                 record['parent_task_id'] = parent_task_id
             if _enum(provider, PROVIDERS):
@@ -467,7 +440,7 @@ class DiagnosticStore:
 
     def finish(self, task_id, outcome, *, statistics=None, diagnostic=None, details=None):
         with self._lock:
-            record = next((r for r in self._records if r['task_id'] == task_id), None)
+            record = next((r for r in self._records if r['kind'] in KINDS and r.get('task_id') == task_id), None)
             if record is None or record['outcome'] != 'running' or not _enum(outcome, OUTCOMES):
                 return False
             record.update(outcome=outcome, ended_at=_now(), statistics=_counts(statistics), details={**record['details'], **_details(details)})
@@ -556,18 +529,9 @@ class DiagnosticStore:
             for record in reversed(self._records):
                 safe = self._record(record)
                 if safe:
-                    safe['before_workspace_reset'] = safe['workspace_generation'] != self._generation
                     records.append(safe)
-            return deepcopy(dict(records=records, workspace_generation=self._generation,
+            return deepcopy(dict(records=records,
                                  integrity={**self._integrity, 'native': self._native_integrity}))
-
-    def workspace_reset(self):
-        with self._lock:
-            self._generation += 1
-            self.event('workspace_reset', {'generation': self._generation})
-            saved = self._save()
-            self._history_changed()
-            return saved
 
     def export(self, task_id=None):
         with self._lock, self._visible_integrity():

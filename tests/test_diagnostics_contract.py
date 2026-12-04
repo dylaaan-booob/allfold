@@ -16,15 +16,15 @@ from allfold.diagnostics import DiagnosticStore
 def test_collection_event_preserves_bounded_attempt_identity_in_export(tmp_path):
     from uuid import uuid4
     store = DiagnosticStore(tmp_path / 'synthetic.yaml', root=tmp_path / 'logs')
-    workspace_id, paper_id = str(uuid4()), str(uuid4())
+    repository_id, paper_id = str(uuid4()), str(uuid4())
     assert store.event('workflow_started', dict(kind='collection', stage='collection',
-        workflow_id='collection_1', task_id='attempt_1', workspace_id=workspace_id,
+        workflow_id='collection_1', task_id='attempt_1', repository_id=repository_id,
         paper_id=paper_id, attempt=3, collection_status='queued', html='PRIVATE_BODY'))
     with zipfile.ZipFile(io.BytesIO(store.export())) as archive:
         events = [json.loads(line) for line in archive.read('events.jsonl').splitlines()]
     event = next(item for item in events if item.get('task_id') == 'attempt_1')
     assert event['kind'] == event['stage'] == 'collection'
-    assert event['workspace_id'] == workspace_id
+    assert event['repository_id'] == repository_id
     assert event['paper_id'] == paper_id and event['attempt'] == 3
     assert event['collection_status'] == 'queued'
     assert 'PRIVATE_BODY' not in json.dumps(events)
@@ -44,23 +44,21 @@ def test_non_ascii_csrf_is_rejected_without_running_export_or_reset(tmp_path):
     assert exported.status_code == reset.status_code == 403
 
 
-@pytest.mark.parametrize('scope', ['workspace', 'logs'])
-def test_non_ascii_reset_confirmation_preserves_both_stores(tmp_path, scope):
+def test_non_ascii_logs_reset_confirmation_preserves_both_stores(tmp_path):
+    scope = "logs"
     from electron_test_helpers import OfflineBridge
     from fastapi.testclient import TestClient
-    from allfold.application.run_commit import capture_run_workspace
     from allfold.web.app import create_app
 
     config = tmp_path / 'synthetic.yaml'
     config.write_text('name: Synthetic\nkeyword_expression: synthetic\n'
                       'output_dir: workspace\nfrom_month: 2026-01\nto_month: 2026-01\nlog_level: INFO\n')
     workspace = tmp_path / 'workspace'
-    with capture_run_workspace(config):
-        pass
+    workspace.mkdir()
     paper = workspace / 'synthetic.md'
     paper.write_text('protected synthetic Paper')
     application = create_app(config, electron_bridge=OfflineBridge(), diagnostics_root=tmp_path / 'logs')
-    application.state.diagnostics.begin('run', 'protected_task', provider='crossref')
+    application.state.diagnostics.begin('covers', 'protected_task', provider='crossref')
     application.state.diagnostics.finish('protected_task', 'completed')
     with TestClient(application, base_url='http://127.0.0.1') as client:
         preview = client.get('/api/ui/settings/reset-preview', params={'scope': scope}).json()
@@ -240,7 +238,7 @@ const page=renderer({workspaceNavigation:{current:()=>'library'},
   allfoldAppearance:{current:{palette:'custom',resolvedMode:'dark',reducedMotion:true}}});
 withLogContext({workflow_id:'login_workflow',task_id:'login_task',request_id:'native_request'},()=>{
   const error=new TypeError('PRIVATE_SENTINEL title, token and configuration path');
-  error.stack='PRIVATE_SENTINEL\n    at fail ('+origin+'/static/ui/ui-transitions.js:19:8)';
+  error.stack='PRIVATE_SENTINEL\n    at fail ('+origin+'/static/ui/workspace.js:19:8)';
   page.emit('error',new ErrorEvent({error}));
   page.emit('unhandledrejection',{reason:{message:'PRIVATE_SENTINEL',url:'https://private.test'}});
   page.window.allfoldUIDiagnostics.introFailure(error);
@@ -259,7 +257,7 @@ withLogContext({workflow_id:'login_workflow',task_id:'login_task',request_id:'na
         runtime = next(e for e in faults if e['ui_category'] == 'runtime')
         assert runtime == dict(schema_version=1, time=runtime['time'], level='error', source='electron',
             event='ui_exception', code='ui_exception', runtime_id='ui_fixture', scope_id=store.scope_id,
-            ui_category='runtime', ui_error_type='TypeError', ui_script='ui-transitions.js', ui_line=19, ui_column=8,
+            ui_category='runtime', ui_error_type='TypeError', ui_script='workspace.js', ui_line=19, ui_column=8,
             ui_view='library', ui_layout='array', ui_palette='custom', ui_mode='dark', ui_reduced_motion=True,
             ui_viewport_width=1280, ui_viewport_height=720)
         assert all(not {'workflow_id', 'task_id', 'request_id'} & e.keys() for e in faults)

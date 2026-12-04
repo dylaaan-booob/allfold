@@ -7,14 +7,14 @@ const syncNavigation=()=>window.workspaceNavigation.refresh();
 const paragraphLayout=window.ParagraphLayout?.create($('paper-abstract'),{scrollRoot:$('paper-detail')});
 const paperTools={paperId:null,fields:null,loading:false,error:'',generation:0,pending:false,focus:null,needsReload:false,resetRevision:null,inputTarget:null};
 const paperToolsBusy=()=>paperTools.pending || $('paper-tools-dialog').open;
-const readerBusy=()=>decisionPending || paperToolsBusy();
-let ready=false,decisionPending=false,explicitSync;
+const readerBusy=paperToolsBusy;
+let ready=false,explicitSync;
 let renderedPaper=null,readingIds=[];
 const currentPaper=()=>renderedPaper && paperStore.get(renderedPaper.id);
 
 const params=new URLSearchParams(location.search);
 const view=params.get('view') || 'list',id=params.get('paper');
-const validLink=['list','candidates','downloaded','trash'].includes(view) &&
+const validLink=view==='list' &&
   [...params.keys()].every(key=>['view','paper'].includes(key)) &&
   params.getAll('view').length<=1 && params.getAll('paper').length<=1 &&
   (!params.has('paper') || /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id));
@@ -43,7 +43,7 @@ function renderPaper(previous) {
   }
   if(['ordinary_dates','first_public_at','preprints'].some(differs))
     window.allfoldPaperDates.render(paper,$('paper-dates'),$('paper-date-evidence'));
-  text('paper-source',paper.conference || paper.journal || 'Unknown');
+  text('paper-source',paper.conference || paper.journal || paper.source_name || 'Unknown');
   text('paper-identifiers',Object.entries(paper.external_ids).filter(([key])=>key!=='doi').map(([key,value])=>`${key}: ${value}`).join('; ') || '—');
   text('paper-indexed-terms',(paper.indexed_terms || []).map(item=>`${item.value}${item.kind || item.source ? ` (${[item.kind,item.source].filter(Boolean).join(' · ')})` : ''}`).join('; ') || '—');
   text('paper-providers',(paper.sources || []).map(source=>`${source.provider}${source.role?` (${source.role})`:''}: ${source.record_id}${source.version?` · ${source.version}`:''}`).join('; ') || '—');
@@ -57,56 +57,36 @@ function renderPaper(previous) {
   renderPaperTools((!previous || ['abstract','authors','publication_date'].some(differs)) && !paperToolsBusy());
   renderReadingControls({background:true});
 }
-function paperOccupied(paper) {
-  return paper.occupancy.collection || paper.occupancy.download || paper.occupancy.local !== null;
-}
 function renderReadingControls({background=false}={}) {
   if(!background){syncNavigation();window.dispatchEvent(new Event('paper-reading-state'));}
   const paper=currentPaper();if(!paper)return;
-  const busy=decisionPending || paperToolsBusy();
+  const busy=paperToolsBusy();
   const single=readingIds.length<=1;
   for(const id of ['previous-paper','next-paper'])$(id).disabled=busy || single;
-  const reading=listActive();
-  $('reject-paper').hidden=paper.excluded;
-  $('reject-paper').disabled=busy || !reading || !paper.admission.workspace;
-  $('restore-paper').hidden=!paper.excluded;
-  $('restore-paper').disabled=busy || !reading || !paper.admission.workspace;
-  $('restore-paper').textContent=paper.metadata_present?'Restore':'解除排除';
-  $('clear-paper-metadata').hidden=!paper.excluded || !paper.metadata_present;
-  $('clear-paper-metadata').disabled=busy || !reading || !paper.admission.workspace || paperOccupied(paper);
   const collection=paper.collection;
-  $('paper-collection-status').hidden=!paper.metadata_present;
+  $('paper-collection-status').hidden=collection.status==='not_started' && !collection.cleaning_up;
   const collectionLabels={not_started:'尚未采集',queued:'等待采集',running:'正在采集',completed:'采集完成',failed:'采集未完成',cancelled:'采集已取消'};
   let collectionStatus=collectionLabels[collection.status] || '';
   if(collection.cleaning_up)collectionStatus='正在清理采集资源…';
   else if(!collection.active && paper.occupancy.collection)collectionStatus='正在等待此前的采集资源释放…';
   else if(!collection.active && ['queued','running'].includes(collection.status))collectionStatus='上次采集未结束';
-  else if(collection.status==='failed' && collection.reason==='storage-error')collectionStatus='采集已结束，但数据库终态保存失败；存储恢复后可重试。';
+  else if(collection.status==='failed' && collection.reason==='storage-error')collectionStatus='采集已结束，但数据库终态保存失败。';
   else if(collection.reason && ['failed','cancelled'].includes(collection.status))
     collectionStatus+=' · '+collection.reason;
   if(collection.warning)collectionStatus=[collectionStatus,collection.warning].filter(Boolean).join(' ');
   $('paper-collection-status').textContent=collectionStatus;
-  $('paper-collection-retry').hidden=!paper.metadata_present || paper.excluded || !['failed','cancelled'].includes(collection.status);
-  $('paper-collection-retry').disabled=busy || !collection.retry_available;
-  const retryReasons={'paper-busy':'Paper 资源尚未结束','workspace-maintenance':'Workspace 暂时无法接受任务',
-    'service-unprepared':'请先在 Login 中打开此 Manual Service','service-missing':'此 Paper 的 Service 已不存在'};
-  $('paper-collection-retry').title=retryReasons[collection.retry_reason] || '';
   renderBodyControls(paper);
 }
 const bodyRequests=new Set();
 function renderBodyControls(paper) {
   const download=paper.download;
   const active=download.active;
-  const localDelete=paper.occupancy.local==='delete';
-  const showBody=paper.occupancy.download || paper.body_present || (paper.metadata_present && !paper.excluded);
-  $('paper-download').hidden=!paper.body_present && (active || paper.excluded || !paper.metadata_present);
+  $('paper-download').hidden=!paper.body_present && active;
   $('paper-download').textContent=paper.body_present?'打开 PDF':'Download';
-  $('paper-download').disabled=bodyRequests.has(paper.id) || !paper.admission.workspace || localDelete || (paper.body_present?!paper.admission.native:!download.available);
+  $('paper-download').disabled=bodyRequests.has(paper.id) || !paper.admission.repository || (paper.body_present?!paper.admission.native:!download.available);
   $('paper-locate').hidden=!paper.body_present;
-  $('paper-locate').disabled=bodyRequests.has(paper.id) || !paper.admission.workspace || localDelete || !paper.admission.native;
-  $('paper-delete-body').hidden=!paper.body_present || !paper.excluded;
-  $('paper-delete-body').disabled=bodyRequests.has(paper.id) || !paper.admission.workspace || paperOccupied(paper);
-  $('paper-download-cancel').hidden=!showBody || !active;
+  $('paper-locate').disabled=bodyRequests.has(paper.id) || !paper.admission.repository || !paper.admission.native;
+  $('paper-download-cancel').hidden=!active;
   $('paper-download-cancel').disabled=bodyRequests.has(paper.id) || !download?.cancel_available;
   const bytes=value=>value>=1048576?(value/1048576).toFixed(1)+' MB':value>=1024?Math.round(value/1024)+' KB':value+' B';
   const serviceReasons={'service-unassigned':'当前机构访问来源没有对应的 Service。','service-ambiguous':'当前机构访问来源的 Service 映射有歧义。',
@@ -119,6 +99,7 @@ function renderBodyControls(paper) {
     if(download.received_bytes>0)text+=' · '+bytes(download.received_bytes)+(download.total_bytes?' / '+bytes(download.total_bytes):'');
   }else if(paper.occupancy.download)text='正在等待此前的下载资源释放…';
   else if(!paper.body_present && ['failed','queued','running','cancelled'].includes(download.status))text=download.status==='cancelled'?'下载已取消':'下载未完成';
+  else if(!paper.body_present && paper.body_acquired)text='PDF 原件当前不可用。';
   if(!active && !paper.body_present && download?.reason){
     const reasons={'storage-error':'数据库写入失败；存储恢复后可重新下载。','path-conflict':'目标 PDF 已存在，未覆盖文件。',
       'output-cleanup':'下载已结束，但临时文件清理失败。','file-io':'正文文件写入失败。',
@@ -141,48 +122,33 @@ function renderBodyControls(paper) {
   $('paper-download-status').textContent=text;
   $('paper-download-status').title=accessIssues
     .map(item=>`${serviceReasons[item.pdf_reason]}${item.service_id?` · ${item.service_id}`:''}`).join('\n');
-  $('paper-download-status').hidden=!showBody || !text;
+  $('paper-download-status').hidden=!text;
 }
 async function bodyAction(action) {
   const paper=currentPaper();if(!paper || bodyRequests.has(paper.id))return;
-  const workspace=paper.workspace_id,epoch=allfoldUI.workspaceEpoch,id=paper.id;
+  const repositoryId=paper.repository_id,epoch=allfoldUI.repositoryEpoch,id=paper.id;
   const qualification=action==='cancel'?{task_id:paper.download.task_id,attempt:paper.download.attempt}:
-    ['open','locate','delete'].includes(action)?{body_generation:paper.download.qualification.body_generation}:
+    ['open','locate'].includes(action)?{body_generation:paper.download.qualification.body_generation}:
       {qualification:{...paper.download.qualification,attempt:paper.download.attempt}};
   bodyRequests.add(id);renderBodyControls(paper);
   try {
-    const result=await allfoldUI.request(`/api/papers/${id}/body/${action}`,{workspace_id:workspace,...qualification});
+    const result=await allfoldUI.request(`/api/papers/${id}/body/${action}`,{repository_id:repositoryId,...qualification});
     const message=confirmPaperCommand(result,id,epoch);
-    if(epoch===allfoldUI.workspaceEpoch){
+    if(epoch===allfoldUI.repositoryEpoch){
       if(message)allfoldUI.notice(message);
-      else if(result.outcome==='missing')allfoldUI.notice('PDF 文件已缺失，已移除当前正文关联。');
+      else if(result.outcome==='missing')allfoldUI.notice('PDF 文件已缺失，已标记为不可用。');
     }
-  }catch(error){if(epoch===allfoldUI.workspaceEpoch && !error.stale)allfoldUI.notice(error.message);}
+  }catch(error){if(epoch===allfoldUI.repositoryEpoch && !error.stale)allfoldUI.notice(error.message);}
   finally{
-    if(epoch===allfoldUI.workspaceEpoch){bodyRequests.delete(id);renderReadingControls();}
+    if(epoch===allfoldUI.repositoryEpoch){bodyRequests.delete(id);renderReadingControls();}
   }
 }
 $('paper-download').addEventListener('click',()=>void bodyAction(currentPaper()?.body_present?'open':'download'));
 $('paper-locate').addEventListener('click',()=>void bodyAction('locate'));
-$('paper-delete-body').addEventListener('click',()=>void bodyAction('delete'));
 $('paper-download-cancel').addEventListener('click',()=>void bodyAction('cancel'));
-$('paper-collection-retry').addEventListener('click',async()=>{
-  const paper=currentPaper();
-  if(!paper || $('paper-collection-retry').disabled)return;
-  const workspace=paper.workspace_id, epoch=allfoldUI.workspaceEpoch, id=paper.id;
-  const captured={attempt:paper.collection.attempt,token:{...paper.collection.retry.token}};
-  decisionPending=true;renderReadingControls();
-  try {
-    const result=await allfoldUI.request(`/api/papers/${id}/collection/retry`,{workspace_id:workspace,...captured});
-    const message=confirmPaperCommand(result,id,epoch);
-    if(message)allfoldUI.notice(message);
-  }catch(error){if(epoch===allfoldUI.workspaceEpoch && !error.stale)allfoldUI.notice(error.message);}
-  finally {if(epoch===allfoldUI.workspaceEpoch){decisionPending=false;renderReadingControls();}}
-});
-
 function renderPaperTools(reload=false) {
   const paper=currentPaper();
-  const visible=Boolean(ready && listActive() && paper?.metadata_present && !paper.excluded && window.visualDebug.enabled);
+  const visible=Boolean(ready && listActive() && paper && !paper.body_acquired && window.visualDebug.enabled);
   $('paper-dev-tools').hidden=!visible;
   document.documentElement.classList.toggle('paper-tools-active',visible);
   const paperId=visible?paper.id:null;
@@ -195,8 +161,8 @@ function renderPaperTools(reload=false) {
   const checks=[...document.querySelectorAll('[data-paper-reset]')],checked=checks.some(node=>node.checked);
   if(!paperToolsBusy() && !paperTools.loading && !checked &&
       (paperTools.needsReload || (!paperTools.fields && !paperTools.error)))void loadPaperFields(paperId);
-  const busy=decisionPending || paperToolsBusy();
-  const toolReady=Boolean(paper.admission.workspace && paperTools.fields && !paperTools.loading && !busy);
+  const busy=paperToolsBusy();
+  const toolReady=Boolean(paper.admission.repository && paperTools.fields && !paperTools.loading && !busy);
   checks.forEach(node=>{node.disabled=!toolReady;});
   $('paper-reset-fields').disabled=!toolReady || !checked;
   $('paper-abstract-input').disabled=!toolReady || Boolean(paperTools.fields.abstract?.trim());
@@ -206,15 +172,14 @@ async function loadPaperFields(paperId) {
   const generation=++paperTools.generation;
   paperTools.loading=true;paperTools.fields=null;paperTools.error='';paperTools.needsReload=false;
   try {
-    const fields=await allfoldUI.request(`/api/papers/${paperId}/fields?workspace_id=${encodeURIComponent(allfoldUI.workspaceId || '')}`);
+    const fields=await allfoldUI.request(`/api/papers/${paperId}/fields?repository_id=${encodeURIComponent(allfoldUI.repositoryId || '')}`);
     if(generation===paperTools.generation && paperTools.paperId===paperId)paperTools.fields=fields;
   }catch(error){if(generation===paperTools.generation)paperTools.error=error.message;}
   finally {if(generation===paperTools.generation){paperTools.loading=false;renderPaperTools();}}
 }
 function updatePaperSave() {
   const target=paperTools.inputTarget && paperStore.get(paperTools.inputTarget.id);
-  $('paper-dialog-save').disabled=paperTools.pending || !target?.admission.workspace || !target.metadata_present ||
-    target.excluded || !$('paper-input-text').value.trim();
+  $('paper-dialog-save').disabled=paperTools.pending || !target?.admission.repository || target.body_acquired || !$('paper-input-text').value.trim();
 }
 window.businessState.onChange('workspace-structure',({reason})=>{
   if(reason==='change' || !paperTools.paperId)return;
@@ -227,7 +192,7 @@ function openAbstractInput() {
   const paper=currentPaper();
   if(!paper || $('paper-dev-tools').hidden || paperToolsBusy() || $('paper-abstract-input').disabled)return;
   paperTools.focus=document.activeElement;
-  paperTools.inputTarget={id:paper.id,workspace_id:paper.workspace_id,revision:paperTools.fields?.revision};
+  paperTools.inputTarget={id:paper.id,repository_id:paper.repository_id,revision:paperTools.fields?.revision};
   $('paper-tools-paper').textContent=paper.title;
   $('paper-dialog-error').textContent='';$('paper-input-text').value='';$('paper-dialog-save').disabled=true;
   $('paper-tools-dialog').showModal();renderReadingControls();$('paper-input-text').focus();
@@ -238,16 +203,16 @@ async function submitPaperEdit(kind) {
   if(!target || paperTools.pending || (!input && !paperTools.fields))return;
   const fields=[...document.querySelectorAll('[data-paper-reset]:checked')].map(node=>node.dataset.paperReset);
   if(input ? $('paper-dialog-save').disabled : $('paper-reset-fields').disabled)return;
-  const body={workspace_id:target.workspace_id,
+  const body={repository_id:target.repository_id,
     ...(input?{revision:target.revision,abstract:$('paper-input-text').value}
       :{revision:paperTools.resetRevision || paperTools.fields.revision,fields})};
-  const epoch=allfoldUI.workspaceEpoch;
+  const epoch=allfoldUI.repositoryEpoch;
   paperTools.pending=true;$('paper-dialog-save').disabled=true;$('paper-dialog-cancel').disabled=true;
   $('paper-dialog-error').textContent='';renderReadingControls();
   let saved=false;
   try {
     const result=await allfoldUI.request(`/api/papers/${target.id}/${input?'abstract/input':'fields/reset'}`,body);
-    if(epoch!==allfoldUI.workspaceEpoch)return;
+    if(epoch!==allfoldUI.repositoryEpoch)return;
     saved=true;
     if(input)$('paper-tools-dialog').close();
     else {
@@ -258,12 +223,12 @@ async function submitPaperEdit(kind) {
     const message=confirmPaperCommand(result,target.id,epoch);
     allfoldUI.notice(message || (input?'摘要已保存。':'所选字段已清空。'));
   }catch(error){
-    if(epoch!==allfoldUI.workspaceEpoch)return;
+    if(epoch!==allfoldUI.repositoryEpoch)return;
     if(saved)allfoldUI.notice(`字段已保存，但界面刷新失败：${error.message}`);
     else if(input)$('paper-dialog-error').textContent=error.message;
     else {paperTools.error=error.message;allfoldUI.notice(error.message);}
   }finally{
-    if(epoch!==allfoldUI.workspaceEpoch)return;
+    if(epoch!==allfoldUI.repositoryEpoch)return;
     paperTools.pending=false;$('paper-dialog-cancel').disabled=false;renderPaperTools(true);
     updatePaperSave();renderReadingControls();
     if(input && !$('paper-tools-dialog').open)$('paper-abstract-input').focus();
@@ -290,7 +255,7 @@ function applyPaperResponse(result) {
   if(allfoldUI.isCurrentEnvelope(result))applyPaperChanges(paperStore.accept(result));
 }
 function confirmPaperCommand(result,paperId,epoch) {
-  if(epoch!==allfoldUI.workspaceEpoch || result.workspace_id!==allfoldUI.workspaceId)return null;
+  if(epoch!==allfoldUI.repositoryEpoch || result.repository_id!==allfoldUI.repositoryId)return null;
   try {
     applyPaperResponse(result);
   }catch(error){
@@ -300,86 +265,62 @@ function confirmPaperCommand(result,paperId,epoch) {
   if(!result.paper || result.refresh_error)paperUpdates.invalidate(paperId);
   return result.refresh_error || result.warning;
 }
-async function paperAction(action) {
-  const paper=currentPaper();
-  if(!paper || decisionPending || paperToolsBusy())return;
-  const paperId=paper.id,workspaceId=allfoldUI.workspaceId,epoch=allfoldUI.workspaceEpoch;
-  decisionPending=true;renderReadingControls();
-  try {
-    const result=await allfoldUI.request(`/api/ui/papers/${paperId}/${action}`,{workspace_id:workspaceId,expected_status:paper.status});
-    const message=confirmPaperCommand(result,paperId,epoch);
-    if(message)allfoldUI.notice(message);
-  } catch(error) {if(epoch===allfoldUI.workspaceEpoch && !error.stale)allfoldUI.notice(error.message);}
-  finally {if(epoch===allfoldUI.workspaceEpoch){decisionPending=false;renderReadingControls();}}
-}
-
-const statuses=['candidates','downloaded','trash'];
-const statusOf=paper=>paper?.status==='candidate'?'candidates':
-  paper?.status==='downloaded' || paper?.status==='trash'?paper.status:null;
-const displayTitle=paper=>paper.title || paper.identity_label || '';
-const unassigned={key:'unassigned',name:'Unassigned'};
-let sources=new Map(),sourceStamp;
-const sourceOf=paper=>sources.get(paper.journal_key) || unassigned;
+const displayTitle=paper=>paper?.title || paper?.identity_label || '';
+const sourceOf=paper=>({key:paper?.source_key || 'unassigned',name:paper?.source_name || 'Unassigned'});
 const orderText=(left,right)=>left===right?0:left<right?-1:1;
-const candidateOrder=(left,right)=>orderText(right.discovered_at || '',left.discovered_at || '') ||
+const paperOrder=(left,right)=>orderText(right.discovered_at || '',left.discovered_at || '') ||
   orderText(right.publication_date || '',left.publication_date || '') ||
   orderText(displayTitle(left),displayTitle(right)) || orderText(left.id,right.id);
-const fileOrder=(left,right)=>(right.first_public_at || right.publication_date || '').localeCompare(left.first_public_at || left.publication_date || '') ||
-  (right.discovered_at || '').localeCompare(left.discovered_at || '') || orderText(left.id,right.id);
-const orderFor=status=>status==='candidates'?candidateOrder:fileOrder;
-const lists=new Map();
+let orderedIds;
+const repositorySources=new Map();
+let sources;
 
-function memberIds(status,filter='') {
-  if(!statuses.includes(status))return [];
-  if(!lists.has(status)){
-    const papers=Array.from(paperStore.values()).filter(paper=>statusOf(paper)===status);
-    lists.set(status,papers.sort(orderFor(status)).map(paper=>paper.id));
-  }
-  const ids=lists.get(status);
-  return filter?ids.filter(id=>sourceOf(paperStore.get(id)).key===filter):ids;
+function memberIds(filter='') {
+  orderedIds ??= Array.from(paperStore.values()).sort(paperOrder).map(paper=>paper.id);
+  const membership=researchWorkspaces.membership();
+  if(!membership && !filter)return orderedIds;
+  return orderedIds.filter(id=>(!membership || membership.has(id)) && (!filter || sourceOf(paperStore.get(id)).key===filter));
 }
 function paperEntry(id) {
-  const paper=paperStore.get(id),status=statusOf(paper);
-  if(!status)return null;
+  const paper=paperStore.get(id);
+  if(!paper)return null;
   const {key:sourceKey,name:sourceName}=sourceOf(paper);
-  return {paper,status,sourceKey,sourceName};
+  return {paper,sourceKey,sourceName};
+}
+function paperSources() {
+  if(!sources){
+    repositorySources.clear();
+    for(const paper of paperStore.values())if(paper.source_key && !repositorySources.has(paper.source_key))
+      repositorySources.set(paper.source_key,{key:paper.source_key,name:paper.source_name});
+    sources=[...repositorySources.values()].sort((left,right)=>left.name.localeCompare(right.name));
+  }
+  return sources;
 }
 function updateSnapshotCount() {
-  $('snapshot-label').textContent=`${memberIds('candidates').length} CANDIDATES / WORKSPACE`;
-  $('downloaded-count').textContent=pad(memberIds('downloaded').length);
-  $('trash-count').textContent=pad(memberIds('trash').length);
+  const count=memberIds().length;
+  $('snapshot-label').textContent=`${count} ${count===1?'PAPER':'PAPERS'}`;
 }
-function applyPaperChanges(changes,{sourcesChanged=false}={}) {
-  if(!sourcesChanged && !changes.length)return;
-  const affected=new Set(),changedIds=new Set(),reordered=new Set();
-  let searchChanged=sourcesChanged;
+function applyPaperChanges(changes) {
+  if(!changes.length)return;
+  const changedIds=new Set(),reordered=new Set();
+  let sourcesChanged=false,searchChanged=false;
   for(const {id,previous,paper} of changes){
     changedIds.add(id);
-    const before=statusOf(previous),after=statusOf(paper);
-    if(!before && !after)continue;
-    if(before!==after || orderFor(after)(previous,paper)!==0){
-      reordered.add(id);
-      for(const status of [before,after])if(status){affected.add(status);lists.delete(status);}
-    }
-    if(before!==after || previous.journal_key!==paper.journal_key || displayTitle(previous)!==displayTitle(paper)){
-      if(after)affected.add(after);
-      searchChanged=true;
-    }
+    if(!previous || !paper || paperOrder(previous,paper)!==0)reordered.add(id);
+    if(previous?.source_key!==paper?.source_key || previous?.source_name!==paper?.source_name)sourcesChanged=true;
     if(previous?.conference!==paper?.conference || previous?.journal!==paper?.journal ||
         previous?.external_ids?.doi!==paper?.external_ids?.doi)searchChanged=true;
   }
-  if(reordered.size)updateSnapshotCount();
+  if(reordered.size){orderedIds=undefined;updateSnapshotCount();}
+  if(sourcesChanged)sources=undefined;
   if(paperTools.inputTarget && changedIds.has(paperTools.inputTarget.id))updatePaperSave();
-  window.dispatchEvent(new CustomEvent('workspace-data-changed',{detail:{statuses:affected,changedIds,reordered,sourcesChanged}}));
-  if(searchChanged || reordered.size)workspaceSearch.refresh();
+  window.dispatchEvent(new CustomEvent('workspace-data-changed',{detail:{changedIds,reordered,sourcesChanged}}));
+  if(searchChanged || reordered.size || sourcesChanged)workspaceSearch.refresh();
 }
-function updateSources(data) {
-  if(sourceStamp && (data.observation<sourceStamp.observation || data.revision<sourceStamp.revision))return false;
-  sourceStamp={revision:data.revision,observation:data.observation};
-  if(sources.size===data.sources.length && data.sources.every(source=>sources.get(source.key)?.name===source.name))return false;
-  sources=new Map(data.sources.map(source=>[source.key,source]));
-  return true;
-}
+window.addEventListener('research-workspace-selection',()=>{
+  updateSnapshotCount();
+  window.dispatchEvent(new Event('workspace-data-changed'));
+});
 function renderReader(paperId,ids) {
   const paper=paperStore.get(paperId),previous=renderedPaper;
   if(!paper)return;
@@ -406,17 +347,14 @@ window.workspaceReader={
   busy:readerBusy,
   ids:memberIds,
   entry:paperEntry,
-  sources:()=>sources.values(),
+  sources:paperSources,
   renderReader,closeReader,
 };
-$('reject-paper').addEventListener('click',()=>void paperAction('reject'));
-$('restore-paper').addEventListener('click',()=>void paperAction(currentPaper()?.metadata_present?'restore':'unexclude'));
-$('clear-paper-metadata').addEventListener('click',()=>void paperAction('clear-metadata'));
 window.addEventListener('workspace-navigation-state',()=>renderPaperTools());
 window.addEventListener('developer-mode-change',()=>renderReadingControls());
 window.addEventListener('business-workspace-context',()=>{
-  ready=false;decisionPending=false;explicitSync=undefined;
-  allfoldUI.resetWorkspace();paperStore.clear();lists.clear();sources.clear();sourceStamp=undefined;
+  ready=false;explicitSync=undefined;
+  allfoldUI.resetRepository();paperStore.clear();orderedIds=sources=undefined;repositorySources.clear();
   bodyRequests.clear();
   Object.assign(paperTools,{paperId:null,fields:null,loading:false,error:'',pending:false,focus:null,needsReload:false,
     resetRevision:null,inputTarget:null,generation:paperTools.generation+1});
@@ -431,17 +369,17 @@ function searchPaper({paper,sourceName}) {
 }
 workspaceSearch.register('papers',{
   label:'Paper',
-  *items(){for(const status of statuses)for(const id of memberIds(status))yield searchPaper(paperEntry(id));},
+  *items(){for(const id of paperStore.ids())yield searchPaper(paperEntry(id));},
   get:paperEntry,
   select:({paper})=>window.workspaceList?.openPaper(paper.id),
 });
 const paperUpdates=window.createPaperUpdates({
   async sync(signal){
-    const data=await allfoldUI.workspace({signal});
+    const data=await allfoldUI.repository({signal});
     if(signal.aborted)return;
     if(!allfoldUI.isCurrentEnvelope(data))throw allfoldUI.staleResponse();
-    const sourcesChanged=updateSources(data);
-    applyPaperChanges(paperStore.acceptSnapshot(data),{sourcesChanged});
+    applyPaperChanges(paperStore.acceptSnapshot(data));
+    researchWorkspaces.observeRepository(data.repository_id);
     if(!ready){
       ready=true;$('load-status').hidden=true;
       updateSnapshotCount();
@@ -458,7 +396,7 @@ const paperUpdates=window.createPaperUpdates({
 window.uiWorkspace={
   ready:()=>ready,
   async refresh(){
-    const work=paperUpdates.synchronize();
+    const work=paperUpdates.synchronize().then(()=>researchWorkspaces.refresh());
     explicitSync=work;syncNavigation();
     try{
       await work;
@@ -467,10 +405,6 @@ window.uiWorkspace={
       if(explicitSync===work){explicitSync=undefined;syncNavigation();}
     }
   },
-};
-window.workspaceRun={
-  available:()=>ready && !readerBusy() && !window.uiRun?.active(),
-  prepare:()=>paperUpdates.drain(),
 };
 window.addEventListener('pagehide',event=>{
   if(!event.persisted)paragraphLayout?.destroy();

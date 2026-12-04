@@ -1,13 +1,13 @@
 'use strict';
 (() => {
   const paths = {
-    run: '/api/ui/run',
     login: '/api/login/state',
     library: '/api/ui/library',
     'library-cover-search': '/api/ui/library/covers/search',
     settings: '/api/ui/settings?accepted=true',
     history: '/api/history',
     'browser-services': '/api/ui/browser-services',
+    'research-workspace': '/api/research/workspaces',
   };
   const domains = new Map(Object.keys(paths).map(domain => [domain, {listeners: new Set(), dirty: true}]));
   const changes = new Map();
@@ -268,7 +268,7 @@
     currentGeneration() {return generation;},
     currentContext() {return stream === undefined ? null : stream + '.' + context;},
     observeContext,
-    invalidateWorkspace() {resync('identity', {clear: true});},
+    invalidateRepository() {resync('identity', {clear: true});},
   };
 
   window.addEventListener('pagehide', event => {

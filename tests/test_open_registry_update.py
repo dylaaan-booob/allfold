@@ -7,26 +7,29 @@ from fastapi.testclient import TestClient
 import httpx
 import pytest
 
-from allfold.application.integrated_run import source_scopes
+from allfold.application.browser_services import paper_access_scope
 from allfold.application.journal_covers import cover_details, save_crop, upload_cover
 from allfold.application.research_scope import confirm_research_scope, export_research_scope, preview_research_scope
 from allfold.config import AccessService, JournalConfig
-from allfold.date_range import resolve_date_range
+from allfold.keywords import parse_keyword_expression
 from allfold.models import ExternalIds
 from allfold.persistence.paper_models import PaperMetadata
 from allfold.persistence.paper_repository import PaperRepository
 from allfold.persistence.safe_write import ContentChangedError
-from allfold.providers.integrated import DiscoveryClient
+from allfold.providers.integrated import DiscoveryClient, SourceScope
 from allfold.providers.wos import combined_query, compile_wos_query
 from allfold.web.app import create_app
 from electron_test_helpers import OfflineBridge
+from library_helpers import queue_test_collection
 from settings_api_helpers import REGISTRY_FIXTURE, registry, seed_library
 from test_cover_authority import image_data
 
 
 def provider_queries(config):
     """Capture outbound PubMed and OpenAlex requests and the WoS advanced search expression."""
-    dates = resolve_date_range(config.date_spec)
+    dates = ("2026-01-01", "2026-01-31")
+    expression = parse_keyword_expression("causal")
+    scopes = tuple(SourceScope("journal", journal.name, journal.key, journal.identifiers) for journal in config.journals)
     queries = {}
     for provider, path, field, reply in (
         ('pubmed', '/esearch.fcgi', 'term', {'esearchresult': {'count': '0', 'idlist': []}}),
@@ -38,10 +41,10 @@ def provider_queries(config):
             outgoing.append(request.url.params[field])
             return httpx.Response(200, json=reply)
         with DiscoveryClient(provider, interval=0, transport=httpx.MockTransport(empty)) as discovery:
-            results = discovery.discover_many(source_scopes(config), config.keyword_ast, dates.from_date, dates.to_date)
+            results = discovery.discover_many(scopes, expression, *dates)
         assert [result.status for result in results] == ['empty'] * len(config.journals)
         queries[provider], = outgoing
-    queries['wos'] = combined_query(compile_wos_query(config.keyword_ast), config.journals, dates.from_date, dates.to_date)
+    queries['wos'] = combined_query(compile_wos_query(expression), config.journals, *dates)
     return queries
 
 
@@ -54,14 +57,16 @@ def reopened_state(path):
         journal = config.journals[0]
         image = client.get(f'/api/ui/library/covers/{journal.key}/image')
         image.raise_for_status()
-        assignments = {row['journal_issns'][0]: (row['id'], row['journal_key'], row['collection']['retry_service_id'])
-                       for row in workspace['papers']}
         with PaperRepository.open(config.output_dir, read_only=True) as repo:
             stored_papers = repo.snapshot()
+        browser = app.state.workspace_tasks.accepted.browser
+        access_by_id = {str(paper.id): paper_access_scope(paper.metadata, browser)[0] for paper in stored_papers[1]}
+        assignments = {row['journal_issns'][0]: (row['id'], row['source_key'], access_by_id[row['id']])
+                       for row in workspace['papers']}
         return library['journal_metadata'], dict(
             library=library['library'], library_revision=library['library_revision_digest'],
             scope=export_research_scope(path), covers=library['covers'], cover_bytes=image.content,
-            workspace_id=workspace['workspace_id'], revision=workspace['revision'], papers=assignments,
+            repository_id=workspace['repository_id'], revision=workspace['revision'], papers=assignments,
             records=stored_papers, queries=provider_queries(config), config_bytes=path.read_bytes(),
         )
 
@@ -94,7 +99,7 @@ def test_replacing_registry_while_closed_preserves_library_workspace_and_actual_
     workspace.mkdir()
     with PaperRepository.create(workspace) as repo:
         for identifier in (old_online, new_online):
-            task = repo.admit_collection(repo.workspace_id, lifecycle_id=uuid4(), branches=('document',),
+            task = queue_test_collection(repo, lifecycle_id=uuid4(), branches=('document',),
                 direct_ids=ExternalIds(doi='10.5555/' + identifier),
                 metadata=PaperMetadata(title='Paper ' + identifier, journal='Reported title', journal_issns=(identifier,)))
             repo.commit_collection_branch(task.token, 'document', sequence=1, outcome='failed')
@@ -103,8 +108,8 @@ def test_replacing_registry_while_closed_preserves_library_workspace_and_actual_
     before, state = reopened_state(path)
     assert before[print_id]['publisher'] == 'First Publisher'
     assert state['covers'][print_id]['crop'] == crop
-    assert state['papers'][old_online][1:] == (print_id, service.id)
-    assert state['papers'][new_online][1:] == (None, None)
+    assert state['papers'][old_online][1:] == ('issn:' + old_online, service.id)
+    assert state['papers'][new_online][1:] == ('issn:' + new_online, None)
     assert '(9900-0016[ISSN] OR 9900-0024[ISSN] OR 9900-0040[ISSN])' in state['queries']['pubmed']
     assert 'primary_location.source.issn:9900-0016|9900-0024|9900-0040,' in state['queries']['openalex']
     assert 'IS=(9900-0016 OR 9900-0024 OR 9900-0040)' in state['queries']['wos']

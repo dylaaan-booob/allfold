@@ -6,6 +6,7 @@ import pytest
 from allfold.canonicalize import canonicalize_records, completion_metadata, consolidate_evidence
 from allfold.models import ExternalIds, MetadataSource, ProviderWorkEvidence
 from allfold.providers.supplemental import SupplementalClient
+from allfold.source_identity import PreprintPlatform
 
 
 @pytest.mark.parametrize('provider', ('biorxiv', 'medrxiv'))
@@ -44,6 +45,8 @@ def test_native_details_path_preserves_multi_slash_identity(provider):
     assert calls == [expected]
     assert record.external_ids.doi == doi
     assert record.provenance.url == 'https://api.biorxiv.org' + expected.decode()
+    paper, = canonicalize_records([record]).papers
+    assert paper.source_identity == PreprintPlatform(platform=provider)
 
 
 @pytest.mark.parametrize('provider', ('biorxiv', 'medrxiv'))
@@ -84,6 +87,7 @@ def test_publication_lookup_accepts_current_native_preprint_doi_field(provider, 
     paper = completion_metadata(records)
     assert paper.doi == formal
     assert paper.metadata.first_public_at == '2022-01-02'
+    assert paper.source_identity is None
 
 
 def test_crossref_uses_exact_doi_and_only_explicit_same_work_relations_and_dates():
@@ -148,7 +152,7 @@ def test_biorxiv_follows_known_formal_doi_to_original_versions_without_year_limi
     formal = ProviderWorkEvidence(provenance=MetadataSource(provider="europe_pmc", record_id="MED:42",
         retrieved_at=datetime(2026, 1, 1, tzinfo=timezone.utc), role="discovery"),
         title="Formal", journal="Journal", publication_date="2026-01-02", publication_type="journal",
-        monitor_journal_issns=("0006-341X",), external_ids=ExternalIds(doi="10.5555/formal"))
+        journal_issns=("0006-341X",), external_ids=ExternalIds(doi="10.5555/formal"))
     result = canonicalize_records((formal, *records))
     assert not result.issues
     assert len(result.papers) == 2

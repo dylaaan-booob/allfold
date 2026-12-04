@@ -41,7 +41,7 @@ def missing_monitor(tmp_path: Path):
     assert len(opened.issues) == 1
     assert opened.issues[0].source is SettingsIssueSource.MONITOR_CONFIG
     return config, path, replace(
-        opened.draft, name="Recovered Monitor", keyword_expression="causal",
+        opened.draft, name="Recovered Monitor",
     )
 
 
@@ -73,7 +73,7 @@ def test_corrupt_existing_monitor_is_not_replaced_by_recovered_defaults(tmp_path
     before_list, before_monitor = stamp(path), stamp(config)
 
     rejected = save_settings(config, replace(
-        opened.draft, name="Repaired?", keyword_expression="causal",
+        opened.draft, name="Repaired?",
     ))
 
     assert rejected.outcome is SettingsSaveOutcome.INVALID_DRAFT
@@ -83,9 +83,8 @@ def test_corrupt_existing_monitor_is_not_replaced_by_recovered_defaults(tmp_path
 
 def form_data(values):
     entries = [
-        ("name", values.name), ("keyword_expression", values.keyword_expression),
+        ("name", values.name),
         ("output_dir", values.output_dir), ("log_level", values.log_level),
-        ("from_month", values.from_month), ("to_month", values.to_month),
         ("monitor_revision_exists", values.monitor_revision_exists),
         ("monitor_revision_digest", values.monitor_revision_digest),
         ("library_revision_exists", values.library_revision_exists),

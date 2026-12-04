@@ -119,7 +119,7 @@ def test_business_subscription_bootstraps_without_workspace_or_native_connection
                 assert second.receive_json() == ready
 
                 # History is produced by the actual state owner, outside any HTTP command.
-                assert app.state.diagnostics.begin("run", "arc04-test")
+                assert app.state.diagnostics.begin("covers", "arc04-test")
                 for socket in (first, second):
                     changed = socket.receive_json()
                     assert changed["type"] == "changed"
@@ -134,3 +134,36 @@ def test_business_subscription_bootstraps_without_workspace_or_native_connection
                 assert refused.value.code == 1008
             assert app.state.diagnostics.finish("arc04-test", "completed")
             assert first.receive_json()["changes"] == [{"domain": "history"}]
+
+
+def test_retired_monitor_run_has_no_http_execution_route(tmp_path):
+    config_path, workspace_path = write_valid_config(tmp_path)
+    app = create_app(config_path, electron_bridge=OfflineBridge(),
+                     diagnostics_root=tmp_path / "diagnostics")
+    with TestClient(app, base_url="http://127.0.0.1:18767") as client:
+        token = client.get("/api/business/bootstrap").json()["token"]
+        assert client.get("/api/ui/run").status_code == 404
+        for endpoint in ("/api/ui/run", "/api/ui/run/cancel", "/api/ui/run-expression"):
+            response = client.post(endpoint, json={"csrf_token": token})
+            assert response.status_code == 404
+        assert client.get("/api/login/state").status_code == 200
+        assert client.get("/api/ui/library").status_code == 200
+        assert client.get("/api/ui/settings").status_code == 200
+    assert not (workspace_path / "papers.sqlite").exists()
+
+
+def test_retired_monitor_inputs_do_not_block_settings_or_library(tmp_path):
+    config_path, workspace_path = write_valid_config(tmp_path)
+    text = config_path.read_text()
+    config_path.write_text(text.replace("keyword_expression: causal", "keyword_expression: 'not valid ['")
+        .replace("from_month: 2026-01", "from_month: ignored") + "enabled_providers: [retired]\n")
+    app = create_app(config_path, electron_bridge=OfflineBridge(),
+                     diagnostics_root=tmp_path / "diagnostics")
+    with TestClient(app, base_url="http://127.0.0.1:18767") as client:
+        settings = client.get("/api/ui/settings").json()
+        form = settings["values"]
+        assert settings["issues"] == []
+        assert all(key not in form for key in ("keyword_expression", "from_month", "to_month", "enabled_providers"))
+        assert client.get("/api/ui/library").json()["library"]["journals"][0]["name"] == "Biometrics"
+        assert client.get("/api/login/state").status_code == 200
+    assert not (workspace_path / "papers.sqlite").exists()

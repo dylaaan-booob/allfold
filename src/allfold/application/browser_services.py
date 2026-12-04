@@ -28,6 +28,7 @@ class BrowserServiceSnapshot:
     institution: InstitutionConfig | None
     groups: tuple[str, ...] = ()
     custom_labels: tuple[str, ...] = ()
+    detached_source_access: tuple[tuple[str, str], ...] = ()
 
     @classmethod
     def read(cls, config_path: Path, *, config=None, contents=None):
@@ -43,7 +44,7 @@ class BrowserServiceSnapshot:
             raise ContentChangedError('Saved configuration changed while reading browser Services')
         snapshot = cls(config_path, contents, saved.revision,
                        saved.state.journals, saved.state.access_services, config.institution,
-                       saved.state.groups, saved.state.custom_labels)
+                       saved.state.groups, saved.state.custom_labels, saved.state.detached_source_access)
         return snapshot
 
     @property
@@ -59,6 +60,18 @@ class BrowserServiceSnapshot:
 
     def service_scope(self, service_id: str) -> str:
         return f'service:{self.scope_id}:{service_id}'
+
+
+def paper_access_scope(paper, snapshot: BrowserServiceSnapshot):
+    """Resolve access from the Paper's actual ISSNs and the saved application scope."""
+    issns = set(paper.actual_journal_issns)
+    choices = {journal.access_service_id for journal in snapshot.journals if issns.intersection(journal.identifiers)}
+    choices.update(service for issn, service in snapshot.detached_source_access if issn in issns)
+    services = tuple(sorted(choices - {None}))
+    if len(choices) == 1 and services:
+        return services[0], "assigned", services
+    return None, "ambiguous" if len(choices) > 1 else "unassigned", services
+
 
 def service_access(service):
     if service is None:

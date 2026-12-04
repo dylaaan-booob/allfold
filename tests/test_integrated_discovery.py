@@ -142,16 +142,16 @@ def test_openalex_request_scopes_native_keywords_source_and_dates():
     def handler(request):
         requests.append(request)
         if '/sources/' in request.url.path:
-            return httpx.Response(200, json={'id':'https://openalex.org/S123','issn':['1234-567X']})
-        return httpx.Response(200, json={'results':[{'id':'https://openalex.org/W1','doi':'https://doi.org/10.1234/native', 'title':'Title without search words','publication_date':'2026-01-02','primary_location':{'source':{'issn':['1234-567X']}}}], 'meta':{'count':1,'next_cursor':None}})
+            return httpx.Response(200, json={'id':'https://openalex.org/S123','issn':['0006-341X']})
+        return httpx.Response(200, json={'results':[{'id':'https://openalex.org/W1','doi':'https://doi.org/10.1234/native', 'title':'Title without search words','publication_date':'2026-01-02','primary_location':{'source':{'issn':['0006-341X']}}}], 'meta':{'count':1,'next_cursor':None}})
     with DiscoveryClient('openalex', transport=httpx.MockTransport(handler), interval=0) as client:
-        result=client.discover(SourceScope('journal','Journal',issns=('1234-567X',)),parse_keyword_expression('statist* AND (learning OR "graph model")'),date(2026,1,1),date(2026,2,28))
+        result=client.discover(SourceScope('journal','Journal',issns=('0006-341X',)),parse_keyword_expression('statist* AND (learning OR "graph model")'),date(2026,1,1),date(2026,2,28))
     assert result.status == 'complete'
     assert len(result.records) == 1 # Native hits are not subjected to a second local filter.
     params = requests[-1].url.params
     assert params['search.title_abstract_keywords.exact'] == '(statist* AND (learning OR "graph model"))'
     assert 'search' not in params and 'search.exact' not in params
-    assert 'primary_location.source.issn:1234-567X' in params['filter']
+    assert 'primary_location.source.issn:0006-341X' in params['filter']
     assert len(requests)==1
     assert 'from_publication_date:2026-01-01' in params['filter']
     assert 'to_publication_date:2026-02-28' in params['filter']
@@ -164,7 +164,7 @@ def test_europe_pmc_discovery_refuses_without_network_but_exact_lookup_remains()
         requests.append(request)
         return httpx.Response(200,json={'hitCount':1,'resultList':{'result':[{'id':'42','source':'MED','title':'A known record','keywordList':{'keyword':['indexed term']}}]}})
     with DiscoveryClient('europe_pmc',transport=httpx.MockTransport(handler),interval=0) as client:
-        result=client.discover(SourceScope('journal','Test',issns=('1234-567X',)),parse_keyword_expression('learning'),date(2026,1,1),date(2026,2,28))
+        result=client.discover(SourceScope('journal','Test',issns=('0006-341X',)),parse_keyword_expression('learning'),date(2026,1,1),date(2026,2,28))
         assert result.status=='failed' and not requests
         record=client.lookup('pmid','42')[0]
     assert record.external_ids.model_dump()['pmid']=='42'
@@ -180,7 +180,7 @@ def test_cancellation_during_response_stops_pagination_and_keeps_cancelled_state
         calls.append(request);cancel.set()
         return httpx.Response(200,json={'hitCount':0,'resultList':{'result':[]}})
     with DiscoveryClient('pubmed',transport=httpx.MockTransport(handler),interval=0,cancel_event=cancel) as client:
-        result=client.discover(SourceScope('journal','Journal',issns=('1234-567X',)),parse_keyword_expression('learning'),date(2026,1,1),date(2026,12,31))
+        result=client.discover(SourceScope('journal','Journal',issns=('0006-341X',)),parse_keyword_expression('learning'),date(2026,1,1),date(2026,12,31))
     assert result.status=='cancelled'
     assert not result.records and len(calls)==1
 

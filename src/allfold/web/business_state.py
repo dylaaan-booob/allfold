@@ -20,11 +20,11 @@ from allfold.persistence.safe_write import ContentChangedError
 
 CONTEXT_HEADER = "X-Allfold-State-Context"
 _DOMAINS = {
-    "run", "login", "library", "library-cover-search", "library-cover-image", "settings", "history",
-    "browser-services", "credentials", "workspace-structure", "paper", "paper-availability",
+    "login", "library", "library-cover-search", "library-cover-image", "settings", "history",
+    "browser-services", "credentials", "workspace-structure", "paper", "paper-availability", "research-workspace",
 }
 _STATE_PATHS = {
-    "/api/ui/run", "/api/login/state", "/api/ui/settings",
+    "/api/login/state", "/api/ui/settings",
     "/api/history", "/api/ui/browser-services", "/api/ui/workspace",
 }
 _RESOURCE = re.compile(r"[a-zA-Z0-9_-]{1,96}\Z")
@@ -234,7 +234,7 @@ class BusinessChanges:
 def require_paper_context(request: Request) -> None:
     """Validate the request's captured context under the settings admission lock."""
     if request.state.paper_context != request.app.state.business_changes.context_stamp:
-        raise StaleWriteError('Workspace context changed')
+        raise StaleWriteError('Repository context changed')
 
 
 def require_library_context(request: Request) -> None:
@@ -265,17 +265,19 @@ def install_business_state(app: FastAPI, changes: BusinessChanges, *, authority:
     @app.middleware("http")
     async def business_read_context(request: Request, call_next):
         path = request.url.path
-        paper_path = path == "/api/papers" or path.startswith(("/api/papers/", "/api/ui/papers/"))
-        workspace_request = paper_path or path == "/api/ui/workspace"
+        paper_path = path == "/api/papers" or path.startswith("/api/papers/")
+        research_path = path == "/api/research/workspaces" or path.startswith("/api/research/workspaces/")
+        repository_request = paper_path or research_path or path == "/api/ui/workspace"
         library_request = path == "/api/ui/library" or path.startswith("/api/ui/library/")
-        guarded = workspace_request or library_request
-        if paper_path or library_request or request.method == "GET" and path in _STATE_PATHS:
+        guarded = repository_request or library_request
+        if guarded or request.method == "GET" and path in _STATE_PATHS:
             stamp = changes.context_stamp
             expected = request.headers.get(CONTEXT_HEADER) if guarded else None
-            message = "Library context changed" if library_request else "Workspace context changed"
-            if expected is not None and expected != stamp:
+            message = "Library context changed" if library_request else "Repository context changed"
+            must_supply_context = research_path and request.method == "POST"
+            if (must_supply_context or expected is not None) and expected != stamp:
                 return _context_conflict(message, stamp)
-            if paper_path:
+            if paper_path or research_path:
                 request.state.paper_context = stamp
             if library_request:
                 request.state.library_context = stamp

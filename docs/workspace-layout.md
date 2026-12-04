@@ -4,11 +4,11 @@ Window Chrome and Status reserve space outside Workbench Content. A mounted host
 
 | Workspace | Left rail and Sidebar | Content | Right Sidebar and rail |
 | --- | --- | --- | --- |
-| Workspace | Paper states and Index | Paper Reader | Paper Info and fixed Action Bar |
+| Workspace | Research Workspace selector and Paper Index | Paper Reader | Paper Info and fixed Action Bar |
 | Library | Layout controls and Group, Service and Label directory | ARRAY and GRID | Journal File |
 | Browser | New page and grouped Tabs | Address toolbar and native webpage | — |
 | Settings | Application, Data and Developer navigation | Settings fields | System and Diagnostics |
-| Workflows | — | Login and Discover in one scroll area | — |
+| Workflows | — | Login and Prepare | — |
 | Style | — | ARRAY CASE, COLOUR SCHEME, DISPLAY and PRESETS | — |
 
 ## Ownership and sizes
@@ -44,9 +44,9 @@ Drag a cover to the leading or trailing edge of a target to insert the Journal a
 
 Select a Journal in ARRAY or GRID to inspect the same File. A shelf can position its cursor before a Journal is selected. File stays empty in that case and when a filter removes the selected Journal. Its title and identifiers precede the cover and registry profile. Organization edits use the Library draft and autosave. Remove Journal unfollows the Journal and preserves its Papers, cover assets and registered Groups and Labels. Crop opens the original image. File, GRID and Inspection display the saved square crop or the centered square when no crop is saved.
 
-In Workspace, the Reader scrolls the title, authors, Journal or Conference, ordinary dates, independent Preprint date and abstract together. The column is centered, capped at 720 CSS pixels and leaves 24 CSS pixels of horizontal padding on each side of the Reader. In Developer Mode the Inspector can adjust the cap and padding. A missing abstract reads **Unknown**. Collection status and retry eligibility remain visible in Info.
+In Workspace, the Reader scrolls the title, authors, Journal or Conference, ordinary dates, independent Preprint date and abstract together. The column is centered, capped at 720 CSS pixels and leaves 24 CSS pixels of horizontal padding on each side of the Reader. In Developer Mode the Inspector can adjust the cap and padding. A missing abstract reads **Unknown**. Current body availability and Download status remain visible in Info.
 
-Open **Info** to read the publication date, indexed terms, identifiers, source records and Preprint evidence. The **Paper Action Bar** stays below the scrolling evidence. It provides the position in the filtered Index, Previous and Next, Paper and PDF actions, collection and download feedback, and eligible Retry and Cancel controls. Selection and progress updates keep the Reader mounted. Closing Info gives its space back to the Reader in Docked mode. Reopen it from the same rail.
+Open **Info** to read the publication date, indexed terms, identifiers, source records and Preprint evidence. The **Paper Action Bar** stays below the scrolling evidence. It provides the position in the filtered Index, Previous and Next, PDF actions and Download status with cancellation for an active Download. Selection and progress updates keep the Reader mounted. Closing Info gives its space back to the Reader in Docked mode. Reopen it from the same rail.
 
 ## Appearance
 
@@ -57,7 +57,7 @@ Open **Info** to read the publication date, indexed terms, identifiers, source r
 - **DISPLAY** starts with Geist Mono for the interface, Source Sans 3 for reading, Frost on and Follow system motion. System Sans uses the platform stack. Interface text, abstract text, ARRAY scale and Inspection scale each default to 100%. Abstract size applies to paragraphs and subsection headings independently of interface text size. ARRAY and Inspection zoom respect pane space. Turning Frost off makes the cases and covers clear while distance fading continues.
 - **PRESETS** saves the ordinary palette, mode and ARRAY case. A CUSTOM colour scheme captures both sets of source colours. A CUSTOM ARRAY case captures its recipe at the time of saving. Built-in combinations keep the current mode. Restoring the default applies CLASSIC Light and the WHITE ARRAY case. Fonts, text sizes, zoom, Frost, motion and layout preferences remain independent.
 
-**System** resolves light or dark as the OS changes. **Reduce motion** and the OS reduced-motion preference both settle active transitions. Discover progress and elapsed time continue while visual motion is reduced.
+**System** resolves light or dark as the OS changes. **Reduce motion** and the OS reduced-motion preference both settle active transitions.
 
 The Header wordmark, the upper-left ALLFOLD heading in the startup Intro, and the ordinary welcome text use the bundled Source Sans 3 at weight 700, independently of the interface and reading font preferences.
 
@@ -75,7 +75,7 @@ Inspection starts with a 180 ms lift and a 420 ms turn by default. If its frames
 
 ## Developer Inspector
 
-Enable **Developer Mode** in Settings and use **Inspector** in the header. The panel floats over the workspace. Drag its title bar, collapse individual groups or the whole panel, or hide it and reopen it from the same button. The panel retains its session position and collapsed groups. The Inspector works in Browser and suspends the native View when its visible rectangle covers the webpage. Foreground fullscreen Run and modal dialogs temporarily hide the Inspector. ARRAY handles and Library Replay follow the active context and artwork readiness.
+Enable **Developer Mode** in Settings and use **Inspector** in the header. The panel floats over the workspace. Drag its title bar, collapse individual groups or the whole panel, or hide it and reopen it from the same button. The panel retains its session position and collapsed groups. The Inspector works in Browser and suspends the native View when its visible rectangle covers the webpage. Modal dialogs temporarily hide the Inspector. ARRAY handles and Library Replay follow the active context and artwork readiness.
 
 - Workbench Layout includes Sidebar mode and both preferred widths. These parameters stay available in ARRAY while artwork loads. Resizing a Sidebar in Developer Mode changes its override, including during **Preview**.
 - **Shelf capacity** sets the ARRAY slot limits once the input finishes and Inspection settles. ARRAY fields show geometry, timing and positions. **Edit Layout** exposes pointer handles and arrow-key adjustments. Automatic size and position fields show **Auto**. Positions stay normalized to their containers.
@@ -144,35 +144,19 @@ Import validates known overrides against the current definitions and checks link
 - Normal settings write user preferences. Inspector edits and direct developer gestures write Working Overrides. For a shared control, define both write paths and the value that resolves when Developer Mode is off. The appearance module resolves Style preferences beneath Inspector overrides.
 - DOM, Canvas and animation share parameter validation, history and exchange. Components own their rendering and responsive constraints. Measurements are observations. Preserve local updates and on-demand frames, and keep Paper actions, task state, the Reader lifecycle and configuration drafts with their existing owners.
 
-## Workspace ownership and retained boundaries
+## Workspace and shared Paper browsing
 
-Workspace reads and edits the [SQLite Paper database](paper-library.md).
-Candidate, Downloaded and Trash each list Papers in state order across the selected source filter.
-The source selector at the top of Index applies to the Index, Reader and Previous / Next. Up and Down on an Index row move focus. Enter or Space opens the focused Paper. The Reader retains its native scrolling and selection. Identity-only rows show their reliable IDs.
-Ordinary updates retain valid selection, filter and reading position.
-Download acceptance releases the short request lock; it does not hold
-`decisionPending` for the transfer. Collection, Download and cleanup changes
-arrive through [business subscriptions](http.md#workspace-paper-reads) and
-bounded reads into one Paper Store. Task progress belongs to the matching
-attempt. Candidate→Downloaded retains the same UUID/Reader and moves to its real
-classification. The Reader stays mounted when pages change. Counts follow current body/metadata
-and exclusion, with Trash first. Historical completed without a body is not a
-download-button gate. Identity-only bodies retain open/locate; identity-only with
-no body has no fabricated Candidate or retry action.
-Workspace and connection changes invalidate old responses. The store checks
-Paper `revision` and `observation` for the same ID and uses snapshot revisions
-for absence checks. Successful actions acknowledge the command independently of
-the accompanying projection. They apply a current projection when available or
-request confirmation for that Paper. Full Workspace synchronization covers
-initialization, explicit Sync, Reset/Switch, structural changes and resync.
+Workspace lists active research topics and provides Create, Rename, Delete and
+Restore. Selecting Repository shows all shared Papers. Selecting a research
+Workspace shows its formal memberships. Deleted Workspace data returns on
+Restore. The renderer stores its selection as a display preference.
 
-| Area | Container behavior / compatibility | Acceptance boundary |
-| --- | --- | --- |
-| Workflows | Login and Discover remain mounted in one scroll area. Quick Open and Open Login focus the corresponding section. Institution and credential controls live in Login. Discover keeps global inputs, Run, results and the selected Provider's details in view order. Fullscreen Run can minimize into its inline status. | Synthetic checks cover task handoff, editing during active Run, save and credential boundaries. |
-| Browser | Docked Tabs resize the webpage area beneath the toolbar. Overlapping Overlay Tabs, Inspector and trusted popovers suspend native display along with modal dialogs. The same Page resumes after coverage clears. | Loopback fixtures check identity, coverage, input, focus, resize and host zoom. |
-| Settings | Application, Data and Developer switch through the left rail. System and Diagnostics use the right Sidebar. | File and Reset operations retain their previews and confirmation. |
-| Library | ARRAY and GRID use one filtered Journal catalogue and one Journal File. The Canvas follows the central container. Journal Inspection can open a Journal without Papers. | Chromium fixtures cover shared selection, normal Replay and reduced motion. |
-| CSS/build | Window variables remain in shell rules and workspace dimensions stay local. The build bundles the LIST Reader controller and the standalone startup Intro. | The fullscreen Run uses its packaged opening, idle loop and poster. |
+Paper Index and Reader use the same shared content in every view. Paper
+revisions order saved changes and host observations order live progress. A
+membership update can change which rows are visible without removing the Paper
+from the shared cache. A true storage change or reconnect requalifies the
+read context. Reader position, layout and independent Library and Browser state
+continue along their existing presentation boundaries.
 
 ## Verification boundaries
 
@@ -180,7 +164,13 @@ initialization, explicit Sync, Reset/Switch, structural changes and resync.
 
 `electron/tests/array-scene.test.cjs` covers ordered allocation and wide viewport limits. The Library and Style Chromium fixtures cover cross-shelf clicks in both compositions, idle lift while a frame is delayed, and generated CUSTOM artwork in Browse and Inspection. The Style fixture checks buffer alpha and representative masked pixels, staging failure and retry, preset restore and profile reload.
 
-For a visual check at a standard desktop size, use an isolated profile with Papers across Candidate, Downloaded and Trash and a followed Journal without Papers. Visit the three Paper states, apply each source filter and click a non-first Index row. Check that ARRAY and GRID show the same filtered Journals and Journal File. Inspect the zero-Paper Journal, compare Light and Dark and both scale controls, and confirm that **Return** restores the shelf.
+For a visual check on macOS, use an isolated Repository with two Research
+Workspaces and a Paper shared by both. Create, rename and switch Workspaces,
+then delete and restore one of them. Compare the Paper and body controls in
+both Workspaces and in Repository. Reload to verify the saved Workspace records
+and the renderer preference. With no active Workspace, check Library, Browser
+and Settings, including the accepted Repository Path and existing Library
+and access configuration.
 
 ### UI00 manual acceptance
 
@@ -200,7 +190,7 @@ Select additional real-UI checks for affected behavior the fixtures cannot cover
 
 1. Activate both Sidebars with the pointer and keyboard. Check outside dismissal and Escape in Overlay and edit both widths. Switch between Workspace, Library, Workflows and Style and observe focus and retained state.
 2. Real-data Group/Service/Label edits, destructive confirmations and Cover upload/crop/search. Isolated tests cover ordinary autosave, error/conflict recovery and assignment Undo; real covers and user data are outside those fixtures.
-3. Native Browser pages and Session across Allfold return, tasks and dialog suspension; Login and Discover handoff, task-page association, subscription updates, Cancel and completion. Real publisher PDFs and OS default-app/file-manager effects remain separate acceptance; select only the affected [body workflow checks](body-downloads.md#scoped-manual-acceptance) for WF10.
+3. Native Browser pages and Session across Allfold return, tasks and dialog suspension; Login handoff, task-page association, subscription updates, Cancel and completion. Real publisher PDFs and OS default-app/file-manager effects remain separate acceptance; select only the affected [body workflow checks](body-downloads.md#scoped-manual-acceptance) for WF10.
 
 ## Task Browser synthetic acceptance
 
@@ -221,7 +211,7 @@ non-fixture HTTP(S) requests.
 - `browser-workspaces-dom.fixture.cjs` loads the built UI with synthetic APIs.
   It checks the five navigation entries, keyboard Quick Open for local records
   and commands, CARSI/Service/Other groups, collapse and focus, Inspector and
-  Overlay coverage, Search/History suspension, and Discover task-page handoff.
+  Overlay coverage, Search/History suspension, and Login task-page handoff.
 The shipped Browser fixture checks both macOS scrollbar preferences in isolated processes. Run the fixtures serially after building the UI.
 
 ```sh
@@ -263,26 +253,8 @@ provides a real scroll check alongside the existing resize and Sidebar assertion
 The wrapper uses disposable profiles, libraries and output files and deletes
 them afterward. It adds no HTTP payload fields, UI controls or HTML rendering.
 
-Run result fixtures retain selected-source counts, failures and WoS batch/date
-hints. WF08 keeps foreground busy/Last Run separate from continuing Paper work.
-Collection status and single-Paper Retry use the shared Reader and server
-qualification.
-Shared maintenance and access changes refresh command availability at the same
-Paper revision. The Paper Store owns the Workspace's display records. Workspace derives membership, ordering, search and the Index. Reader
-resolves its selection by ID. Background updates patch the affected rows and
-fields while retaining selection, scroll anchors, filters, Sidebar expansion, text
-selection and editor drafts. Progress updates leave unchanged abstract nodes
-and unrelated Paper rows in place. A successful field-save acknowledgement
-can settle its editor even if a newer projection has already arrived; its older
-Paper projection still cannot overwrite that newer state. Normal completed/empty
-work stops loading. Queued/running labels take precedence over conservative
-resource occupancy; terminal cleanup still disables Retry. Idle developer field
-tools refresh their editable snapshot after Abstract/Authors/Date changes, while
-open drafts and pending saves retain their captured revision until they settle.
-Candidate title or date updates change Index labels and order. Library stays available after the last Candidate for a Journal is processed. These rendered/synthetic results do not establish real
-Provider/Session acceptance. The WF10 rendered fixture additionally checks
-Download/progress without locking Reject/Run, same-UUID classification change and retained Reader scroll. Public stream mechanism evidence
-and qualified original DownloadItem adoption with its accepted cancellation risk
-are documented in [body downloads](body-downloads.md); these are separate from
-real-site acceptance.
-See [Provider contracts](providers.md).
+Shared maintenance and access changes refresh command availability.
+Incremental shared-Paper updates preserve selection and reading position when
+the Paper remains in the view. Download/Cancel uses the original attempt and
+the shared Paper snapshot. See [body downloads](body-downloads.md) for the
+managed file and native settlement evidence.

@@ -8,6 +8,7 @@ from allfold.models import (Author, EvidenceDate, EvidenceDateKind, ExternalIds,
     MetadataSource, ProviderRecordRef, ProviderTopic, ProviderWorkEvidence)
 from allfold.providers.integrated import DiscoveryError
 from allfold.paper_dates import source_date
+from allfold.source_identity import OpenAlexSource, PreprintPlatform, SerialSource, reliable_serial_identifiers
 from allfold.pdf_facts import openalex_discovery_facts, stable_discovery_url
 
 
@@ -45,7 +46,7 @@ def _openalex_associations(raw, now):
     return related, refs, locations
 
 
-def normalize_openalex(raw, source):
+def normalize_openalex(raw, _source):
     if (raw.get('primary_location') or {}).get('raw_type') == 'journal-issue':
         return None
     record_id = str(raw.get('id') or '')
@@ -65,16 +66,29 @@ def normalize_openalex(raw, source):
             else:
                 refs.add(ProviderRecordRef(provider=namespace, record_id=identifier))
     venue = (raw.get('primary_location') or {}).get('source') or {}
-    issns = tuple(dict.fromkeys(str(value).upper() for value in (venue.get('issn') or [])
-        if isinstance(value, str) and re.fullmatch(r'\d{4}-\d{3}[\dXx]', value)))
+    venue_type = venue.get('type')
+    issns, linking = (), ()
+    if venue_type in {None, 'journal'}:
+        issns = reliable_serial_identifiers(value for value in venue.get('issn') or [] if isinstance(value, str))
+        linking = reliable_serial_identifiers([venue['issn_l']]) if isinstance(venue.get('issn_l'), str) else ()
+    source_identity = SerialSource(issn_l=linking[0] if linking else None, other_issns=issns) if linking or issns else None
+    if source_identity is None and isinstance(source_id := venue.get('id'), str):
+        if re.fullmatch(r'(?:https://openalex[.]org/)?S[0-9]+', source_id, flags=re.I):
+            source_identity = OpenAlexSource(source_id=source_id)
+    source_name = venue.get('display_name')
+    preprint = raw.get('type') in {'preprint', 'posted-content'}
+    conference = source_name if venue_type == 'conference' else None
+    is_journal = not preprint and venue_type in {None, 'journal'} and bool(source_name)
+    work_type = 'preprint' if preprint else 'conference' if conference else 'journal' if is_journal else None
     return ProviderWorkEvidence(provenance=MetadataSource(provider='openalex', record_id=record_id, retrieved_at=now, url=record_id),
-        title=raw.get('title'), journal=venue.get('display_name') or source.name or None, journal_issns=issns,
-        publication_type='preprint' if raw.get('type') in {'preprint', 'posted-content'} else 'journal',
+        title=raw.get('title'), journal=source_name if is_journal else None, journal_issns=issns,
+        source_identity=source_identity, source_name=source_name,
+        conference=conference, publication_type=work_type,
         publication_date=raw.get('publication_date'),
         related_dois=tuple(sorted(related - {identifiers['doi']})), related_ids=tuple(sorted(refs, key=lambda x: (x.provider, x.record_id))),
         locations=tuple(locations), abstract=' '.join(tokens[i] for i in sorted(tokens)) or None,
         discovery_facts=(openalex_discovery_facts(raw, now),),
-        external_ids=ExternalIds(**identifiers), monitor_journal_issns=source.issns,
+        external_ids=ExternalIds(**identifiers),
         authors=tuple(Author(name=x['author']['display_name']) for x in raw.get('authorships', []) if x.get('author', {}).get('display_name')))
 
 
@@ -91,7 +105,9 @@ def _europe_pmc_associations(raw):
         ids['pmcid'] = raw['pmcid']
     related, refs, dates = set(), set(), []
     publisher = str((raw.get('bookOrReportDetails') or {}).get('publisher') or '').strip().casefold()
+    source_identity = None
     if preprint and publisher in {'biorxiv', 'medrxiv'} and ids['doi'] and ids['doi'].startswith(('10.1101/', '10.64898/')):
+        source_identity = PreprintPlatform(platform=publisher)
         refs.add(ProviderRecordRef(provider=publisher, record_id=ids['doi'], relation='preprint', version_family='doi:' + ids['doi']))
     for relation in (raw.get('commentCorrectionList') or {}).get('commentCorrection', []):
         if str(relation.get('type', '')).strip().casefold() not in {'preprint in', 'preprint of'}:
@@ -137,24 +153,29 @@ def _europe_pmc_associations(raw):
             first_version=src == 'PPR' and number == '1')
         if event:
             dates.append(event)
-    return identity, preprint, ids, related, refs, dates, version
+    return identity, preprint, ids, related, refs, dates, version, source_identity
 
 
-def normalize_europe_pmc(raw, source):
+def normalize_europe_pmc(raw, _source):
     if not raw.get('title'):
         raise DiscoveryError('Europe PMC record lacks title')
     source_id, record_id = raw.get('source'), raw.get('id')
-    identity, preprint, ids, related, refs, dates, version = _europe_pmc_associations(raw)
+    identity, preprint, ids, related, refs, dates, version, source_identity = _europe_pmc_associations(raw)
     notes = sorted({f"{ref.provider}:{ref.record_id}: {ref.note}" for ref in refs if ref.note})
     keywords = raw.get('keywordList', {}).get('keyword', [])
+    journal = (raw.get('journalInfo') or {}).get('journal') or {}
+    journal_name = journal.get('title') or raw.get('journalTitle')
+    issns = reliable_serial_identifiers(
+        raw_issn for raw_issn in (journal.get('issn'), journal.get('essn')) if isinstance(raw_issn, str))
     return ProviderWorkEvidence(provenance=MetadataSource(provider='europe_pmc', record_id=identity,
         retrieved_at=datetime.now(timezone.utc), version=version,
         note='; '.join(notes) or None,
         url='https://europepmc.org/article/' + quote(str(source_id), safe='') + '/' + quote(str(record_id), safe='')),
-        title=raw['title'], journal=None if preprint else source.name or None,
+        title=raw['title'], journal=None if preprint else journal_name,
+        journal_issns=() if preprint else issns, source_identity=source_identity,
         publication_type='preprint' if preprint else 'journal', publication_date=raw.get('firstPublicationDate'),
         related_dois=tuple(sorted(related - {ids['doi']})), related_ids=tuple(sorted(refs, key=lambda x: (x.provider, x.record_id))),
-        dates=tuple(dates), abstract=raw.get('abstractText'), external_ids=ExternalIds(**ids), monitor_journal_issns=source.issns,
+        dates=tuple(dates), abstract=raw.get('abstractText'), external_ids=ExternalIds(**ids),
         indexed_terms=tuple(ProviderTopic(value=k, source='europe_pmc', kind='keyword') for k in keywords if isinstance(k, str) and k)
             + tuple(ProviderTopic(value=k['descriptorName'], source='europe_pmc', kind='mesh') for k in raw.get('meshHeadingList', {}).get('meshHeading', []) if k.get('descriptorName')),
         authors=tuple(Author(name=x['fullName']) for x in raw.get('authorList', {}).get('author', []) if x.get('fullName')))

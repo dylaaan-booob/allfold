@@ -7,7 +7,6 @@ import unicodedata
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
-from datetime import date
 from enum import Enum
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -16,18 +15,10 @@ from urllib.parse import urlsplit
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator, model_validator
 
-from allfold.date_range import (
-    DateRangeError,
-    DateRangeSpec,
-    ResolvedDateRange,
-    resolve_date_range,
-    validate_date_range_spec,
-)
-from allfold.keywords import KeywordExpression, KeywordSyntaxError, parse_keyword_expression
+from allfold.identifiers import normalize_journal_issn
 from allfold.url_safety import normalize_public_http_url
 
 NonEmptyStr = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
-_ISSN_PATTERN = re.compile(r"^[0-9]{4}-[0-9]{3}[0-9X]$")
 _HEADING_PATTERN = re.compile(r"^##\s+")
 _SEPARATOR_PATTERN = re.compile(r"^:?-{3,}:?$")
 
@@ -59,7 +50,7 @@ class LogLevel(str, Enum):
 
 
 DEFAULT_PROVIDER_ORDER = ("pubmed", "openalex", "europe_pmc", "crossref", "arxiv", "biorxiv", "medrxiv", "wos")
-ENABLED_PROVIDERS = ("pubmed", "openalex")
+_RETIRED_MONITOR_FIELDS = frozenset({"keyword_expression", "from_month", "to_month", "enabled_providers"})
 
 
 def normalize_journal_labels(values: object) -> tuple[str, ...]:
@@ -258,24 +249,13 @@ class _Settings(BaseModel):
     name: NonEmptyStr | None = None
     journal_registry: Path | None = None
     cover_assets_dir: Path = DEFAULT_COVER_ASSETS_DIR
-    keyword_expression: NonEmptyStr
     output_dir: Path | None = None
-    from_month: str
-    to_month: str
     log_level: LogLevel = LogLevel.INFO
     institution: InstitutionConfig | None = None
     workflow: WorkflowConfig = WorkflowConfig()
-    enabled_providers: tuple[str, ...] = ENABLED_PROVIDERS
     provider_aliases: dict[str, str] = Field(default_factory=dict)
     provider_order: tuple[str, ...] = DEFAULT_PROVIDER_ORDER
     crossref_mailto: str = ""
-
-    @field_validator("enabled_providers", mode="before")
-    @classmethod
-    def valid_enabled(cls, value):
-        if not isinstance(value, (list, tuple)) or not value or any(item not in (*ENABLED_PROVIDERS, "wos") for item in value) or len(set(value)) != len(value):
-            raise ValueError("enabled_providers must list one or more unique PubMed, WoS or OpenAlex Provider IDs")
-        return tuple(value)
 
     @field_validator("provider_order", mode="before")
     @classmethod
@@ -307,10 +287,7 @@ class _Settings(BaseModel):
         "name",
         "journal_registry",
         "cover_assets_dir",
-        "keyword_expression",
         "output_dir",
-        "from_month",
-        "to_month",
         "log_level",
         mode="before",
     )
@@ -338,15 +315,11 @@ class LoadedConfig:
     name: str
     journal_registry: Path
     cover_assets_dir: Path
-    keyword_expression: str
-    keyword_ast: KeywordExpression
     output_dir: Path
-    date_spec: DateRangeSpec
     log_level: LogLevel
     journals: tuple[JournalConfig, ...]
     institution: InstitutionConfig | None = None
     workflow: WorkflowConfig = WorkflowConfig()
-    enabled_providers: tuple[str, ...] = ENABLED_PROVIDERS
     provider_aliases: dict[str, str] = field(default_factory=dict)
     provider_order: tuple[str, ...] = DEFAULT_PROVIDER_ORDER
     crossref_mailto: str = ""
@@ -354,20 +327,16 @@ class LoadedConfig:
 
 
 @dataclass(frozen=True)
-class MonitorDefinition:
-    """Validated monitor fields before config-relative paths are resolved."""
+class ApplicationDefinition:
+    """Validated application fields before config-relative paths are resolved."""
 
     name: str
     journal_registry: Path | None
     cover_assets_dir: Path
-    keyword_expression: str
-    keyword_ast: KeywordExpression
     output_dir: Path
-    date_spec: DateRangeSpec
     log_level: LogLevel
     institution: InstitutionConfig | None = None
     workflow: WorkflowConfig = WorkflowConfig()
-    enabled_providers: tuple[str, ...] = ENABLED_PROVIDERS
     provider_aliases: dict[str, str] = field(default_factory=dict)
     provider_order: tuple[str, ...] = DEFAULT_PROVIDER_ORDER
     crossref_mailto: str = ""
@@ -399,23 +368,6 @@ def parse_journal_table_cells(
             f"{path}:{line_number}: expected {expected} table columns, found {len(cells)}"
         )
     return cells
-
-
-def _valid_issn_checksum(issn: str) -> bool:
-    digits = issn.replace("-", "")
-    values = [10 if character == "X" else int(character) for character in digits]
-    return sum(value * weight for value, weight in zip(values, range(8, 0, -1))) % 11 == 0
-
-
-def normalize_journal_issn(raw: str) -> str:
-    """Normalize one configured ISSN and validate its checksum."""
-    issn = raw.strip().upper().replace("-", "")
-    issn = f"{issn[:4]}-{issn[4:]}"
-    if not _ISSN_PATTERN.fullmatch(issn):
-        raise ValueError(f"invalid ISSN/EISSN {raw!r}; expected NNNN-NNNN")
-    if not _valid_issn_checksum(issn):
-        raise ValueError(f"invalid ISSN/EISSN checksum for {issn!r}")
-    return issn
 
 
 def _journal_error(
@@ -649,8 +601,8 @@ def library_resource_paths(config_path: Path, journal_registry: Path | None,
     return registry, covers
 
 
-def parse_monitor_definition(path: Path, raw: Any) -> MonitorDefinition:
-    """Validate monitor fields and apply config-file defaults without I/O."""
+def parse_application_definition(path: Path, raw: Any) -> ApplicationDefinition:
+    """Validate application fields and apply config-file defaults without I/O."""
 
     path = path.resolve()
     if not isinstance(raw, dict):
@@ -659,65 +611,32 @@ def parse_monitor_definition(path: Path, raw: Any) -> MonitorDefinition:
             path=path,
         )
 
-    if (any(isinstance(key, str) and key.startswith("pubmed") for key in raw)
-            or isinstance(raw.get("enabled_providers"), (list, tuple)) and "europe_pmc" in raw["enabled_providers"]
-            or "provider_order" in raw and (not isinstance(raw["provider_order"], (list,tuple))
-                or any(not isinstance(item, str) for item in raw["provider_order"])
-                or set(raw["provider_order"]) != set(DEFAULT_PROVIDER_ORDER))):
-        raise ConfigurationError(
-            "Obsolete Provider roles or configuration fields. Back up and rebuild the YAML from "
-            "config.template.yaml; choose PubMed, WoS and/or OpenAlex for Discovery. "
-            "Europe PMC is now targeted PPR completion only. Existing Workspace, user-state and credentials are preserved.",
-            field="enabled_providers", path=path,
-        )
-
+    # Existing application YAML may still carry retired search inputs. They have no runtime state.
+    application = {key: value for key, value in raw.items() if key not in _RETIRED_MONITOR_FIELDS}
     try:
-        settings = _Settings.model_validate(raw)
+        settings = _Settings.model_validate(application)
     except ValidationError as error:
         raise _format_validation_error(path, error) from error
 
-    date_spec = DateRangeSpec(settings.from_month, settings.to_month)
-    try:
-        validate_date_range_spec(date_spec)
-    except DateRangeError as error:
-        raise ConfigurationError(
-            f"{path}: field {error.field!r}: {error}",
-            field=error.field,
-            path=path,
-        ) from error
-
-    try:
-        keyword_ast = parse_keyword_expression(settings.keyword_expression)
-    except KeywordSyntaxError as error:
-        raise ConfigurationError(
-            f"{path}: field 'keyword_expression': {error}",
-            field="keyword_expression",
-            path=path,
-        ) from error
-
-    return MonitorDefinition(
+    return ApplicationDefinition(
         name=settings.name if settings.name is not None else path.stem,
         journal_registry=settings.journal_registry,
         cover_assets_dir=settings.cover_assets_dir,
-        keyword_expression=settings.keyword_expression,
-        keyword_ast=keyword_ast,
         output_dir=(
             settings.output_dir
             if settings.output_dir is not None
             else Path("workspace")
         ),
-        date_spec=date_spec,
         log_level=settings.log_level,
         institution=settings.institution,
         workflow=settings.workflow,
-        enabled_providers=settings.enabled_providers,
         provider_order=settings.provider_order, provider_aliases=settings.provider_aliases, crossref_mailto=settings.crossref_mailto,
     )
 
 
 def build_loaded_config(
     path: Path,
-    definition: MonitorDefinition,
+    definition: ApplicationDefinition,
     journals: Sequence[JournalConfig],
 ) -> LoadedConfig:
     """Resolve paths and journal-domain rules into the runtime config model."""
@@ -733,48 +652,13 @@ def build_loaded_config(
         name=definition.name,
         journal_registry=registry,
         cover_assets_dir=covers,
-        keyword_expression=definition.keyword_expression,
-        keyword_ast=definition.keyword_ast,
         output_dir=resolve_workspace_path(path, definition.output_dir),
-        date_spec=definition.date_spec,
         log_level=definition.log_level,
         journals=normalized_journals,
         institution=definition.institution,
         workflow=definition.workflow,
-        enabled_providers=definition.enabled_providers,
         provider_order=definition.provider_order, provider_aliases=definition.provider_aliases, crossref_mailto=definition.crossref_mailto,
     )
-
-
-def validate_runtime_keyword(config: LoadedConfig) -> None:
-    """Validate shared input without requiring a SQLite search extension."""
-
-    parse_keyword_expression(config.keyword_expression)
-
-
-def resolve_runtime_date(
-    config: LoadedConfig,
-    *,
-    today: date,
-    date_spec: DateRangeSpec | None = None,
-) -> ResolvedDateRange:
-    """Resolve the effective runtime date policy with production semantics."""
-
-    return resolve_date_range(
-        date_spec if date_spec is not None else config.date_spec,
-        today=today,
-    )
-
-
-def validate_runtime_config(
-    config: LoadedConfig,
-    *,
-    today: date,
-) -> ResolvedDateRange:
-    """Run deterministic runtime checks shared by Monitor and Settings."""
-
-    validate_runtime_keyword(config)
-    return resolve_runtime_date(config, today=today)
 
 
 def load_config(path: Path, *, contents: str | None = None, read_only: bool = False) -> LoadedConfig:
@@ -791,7 +675,7 @@ def load_config(path: Path, *, contents: str | None = None, read_only: bool = Fa
             path=path,
         ) from error
 
-    definition = parse_monitor_definition(path, raw)
+    definition = parse_application_definition(path, raw)
     config = build_loaded_config(path, definition, ())
     from allfold.persistence.user_state import load_user_state
     snapshot = load_user_state(path, read_only=read_only)
@@ -882,6 +766,11 @@ class LibraryState:
     groups: tuple[str, ...]
     custom_labels: tuple[str, ...]
     access_services: tuple[AccessService, ...]
+    detached_source_access: tuple[tuple[str, str], ...] = ()
+
+    @property
+    def followed_journal_issns(self) -> frozenset[str]:
+        return frozenset(issn for journal in self.journals for issn in journal.identifiers)
 
 
 def validate_entity_names(names: Sequence[str], *, labels: bool = False) -> tuple[str, ...]:

@@ -6,26 +6,19 @@
   .s-lookup-candidate strong,
   .s-help,.s-field-error,.s-message,.s-empty,.s-cover-status,.s-diagnostic p,
   .s-diagnostic-summary,.s-preview-summary,#s-dialog-title,#s-dialog-body p,
-  #s-dialog-body li,
-  .s-run-operation p,.s-run-record p,
-  .s-run-impact li,.s-run-journals>li>strong,.s-run-journals>li>span){font-family:var(--font-reading)}
-:is(#run-view,#run-inline) :is(#run-title,#run-stage,#run-description),
+  #s-dialog-body li){font-family:var(--font-reading)}
 #app-notice-summary,#app-notice-messages p{font-family:var(--font-reading)}
 /* Interface controls and technical values keep independent font roles. */
 :is(#configuration-workspace,#workflows-page) :is(button,input,select,textarea,.s-setting-label),
 #app-notice :is(button,summary){font-family:var(--font-ui)}
 :is(code,pre,kbd),.file-path,
-:is(#configuration-workspace,#workflows-page) :is(code,pre,kbd,.s-run-metrics,.s-run-timing),
-:is(#configuration-workspace,#workflows-page) .s-run-journals>li>details>ul>li>span,
+:is(#configuration-workspace,#workflows-page) :is(code,pre,kbd),
 #app-notice :is(code,pre,kbd){font-family:var(--font-mono)}
 
-:is(#configuration-workspace,#workflows-page) :is(.s-eyebrow,.s-context-title),
-:is(#configuration-workspace,#workflows-page) .s-run-metrics dt,
-:is(#run-view,#run-inline) .run-time{font-family:var(--font-ui)}
+:is(#configuration-workspace,#workflows-page) :is(.s-eyebrow,.s-context-title){font-family:var(--font-ui)}
 .view-nav small,.nav-inverse small,
-#list-count,#run-elapsed,
-:is(#configuration-workspace,#workflows-page) :is(#s-preview-file,#s-group-count,#s-service-count),
-:is(#configuration-workspace,#workflows-page) .s-run-metrics dd{font-family:var(--font-mono)}
+#list-count,
+:is(#configuration-workspace,#workflows-page) :is(#s-preview-file,#s-group-count,#s-service-count){font-family:var(--font-mono)}
 
 body>footer{height:auto;min-height:35px;gap:8px 20px;flex-wrap:wrap;padding:4px 0}
 body>footer>span{white-space:nowrap}

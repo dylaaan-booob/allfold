@@ -2,9 +2,9 @@
 
 Allfold keeps two bounded local projections. **History** shows coordinator-confirmed
 business tasks and results. Structured **diagnostics** explain the native and Python
-operations behind those tasks. Neither store restores Workspace data or grants operation authority.
+operations behind those tasks. Neither store restores Repository data or grants operation authority.
 
-Discover, Login and Cover Search share explicit
+Login and Cover Search share explicit
 workflow/task identities. Native requests have their own request IDs. Service and
 page metadata come from the existing invocation snapshots and page associations;
 logging does not grant browser or institution-credential authority. Native
@@ -33,23 +33,11 @@ and passes it through the final result. Log rotation or a failed event write
 cannot remove the summary from a settled result. Manual Browser activity after
 settlement cannot change that result.
 
-## Metadata results
+## Metadata and body evidence
 
-Standalone Preprint execution is retired. Its retained historical records remain
-readable, filterable and exportable; no query is restored or resumed. Collection
-reports its own persisted attempt/branch state and runtime cleanup without
-occupying the foreground Run slot or changing a settled parent result.
-Run results, statistics and links reference repository-returned Paper UUIDs.
-Last Run shows the Workspace's latest saved execution summary. An in-process
-Run result remains visible if saving it fails, with the prior saved result
-available separately. A diagnostic failure cannot prolong resource ownership.
-Last Import and its Item/PDF/
-Fallback, keys and attachment verification projection are retired.
-
-No active Enrich task or event-date UI remains. Ordinary dates and separate
-Preprint proof come from SQLite. Paper text, raw Provider responses, credentials
-and sensitive URLs stay outside diagnostics. Existing log files remain untouched;
-retired business shapes are not revived as current UI.
+Paper dates, provenance and preprint evidence come from the shared Repository.
+Paper text, raw Provider responses, credentials and sensitive URLs stay outside
+diagnostics. Retired search history formats are outside the current task History.
 
 PDF discovery is separate from successful transfer provenance. Local
 diagnostics report bounded source/rule/failure categories, never current signed
@@ -75,7 +63,7 @@ directory and passes its absolute root and a new startup `runtime_id` to Python.
 Each canonical configuration path has a SHA-256 scope. Its Python and Electron
 writers own separate subdirectories under `scopes/<scope_id>/`. Standalone isolated
 application fixtures use a supplied root or their own application-data directory.
-Logs are independent of Workspace and the Journal/Service SQLite databases.
+Logs are independent of the Repository and the Journal/Service SQLite databases.
 
 | Data | Maximum retained per configuration |
 | --- | --- |
@@ -116,7 +104,7 @@ parent task relations and local-body `attachment` stage remain valid.
 | `workflow_id`, `task_id`, `parent_task_id` | Explicit business grouping and parent/child identity |
 | `request_id` | One native invocation, separate from its business task |
 | `service_id`, `paper_id` | Reviewed saved identities, without names, DOI or content |
-| `workspace_id`, `attempt`, `collection_status` | Captured Workspace UUID, bounded current attempt and collection state |
+| `repository_id`, `attempt`, `collection_status` | Captured Repository UUID, bounded current attempt and collection state |
 | `page_id`, `source_page_id`, `role`, `generation` | Descriptive page association and navigation generation |
 | `stage`, `step`, `code`, `status`, `net_error` | Reviewed operation stage, stable failure code and bounded network evidence |
 | `imperva_edet`, `imperva_incident_id` | Optional numeric code and support reference from a recognized Imperva response. The event's UTC time records when Allfold reported restricted access or began waiting for verification. |
@@ -190,60 +178,14 @@ to share it, and Reset never deletes previously downloaded packages.
 
 ## Reset boundaries
 
-**Logs Reset** is in Settings → Data. Enable Developer Mode in Settings →
-Developer to reach **Workspace Reset** for the current Workspace. Each action
-has its own preview and confirmation. Confirmations do not expire
-with elapsed time. CSRF validation, one-use confirmation, current
-configuration/target identity checks, path safety and active-work exclusion
-remain enforced. A changed scope, target, configuration or managed log content,
-a replacement preview, a consumed confirmation, or an application restart
-requires a new preview. Waiting alone does not invalidate it. A partial deletion
-is reported as partial and does not authorize a business retry.
+**Logs Reset** is in Settings → Data. Its preview and one-use confirmation bind
+the exact configuration scope, managed log targets and current content. The
+operation verifies CSRF and actual idle ownership and coordinates the native
+writer. Other configuration scopes, Repository storage, settings, Library,
+Browser Session and previously exported diagnostic downloads remain independent.
 
-- **Workspace** permanently deletes the entire confirmed directory. Eligible
-  external directories have an initialization marker tied to their physical
-  identity. The Paper database may be corrupt or incompatible. Independent logs
-  survive. Earlier history is marked as historical
-  after a successful Reset or after the confirmed directory is verified as moved
-  into deletion custody, even if later deletion fails. Such a partial Reset still
-  reports failure and requires a fresh preview for any subsequent Reset.
-  The renderer discards the invalidated Workspace context and the previous
-  Workspace's released Run snapshot. Refusals before the verified move preserve
-  the current context and history generation.
-- **Logs** removes only the current configuration's verified managed history and
-  diagnostic files. It coordinates the active native writer and rejects active
-  tasks or unconfirmed writer ownership. Other configuration scopes, Workspace,
-  settings, Journals/Services, browser sessions/Cookie and downloaded
-  diagnostic packages are outside its deletion targets. New events can be recorded
-  after a successful Reset. Coordinator activity and Run/browser dispatch exclusion
-  are checked before taking the diagnostic writer lock; writer exclusion then
-  remains held through validated deletion. Native sink status can update while
-  Python waits for the native Reset result, independently of writer exclusion.
-
-Offline tests cover isolated persistence, privacy, correlation, rotation and Reset.
-They do not establish real Electron dialog/download behavior or CARSI, WoS,
-publisher and actual-PDF acceptance; those require explicit manual validation.
-
-Integrated Run retains one parent History/result and latest snapshot. Discovery
-`provider_runs`/`run_sources` contain only selected PubMed, WoS and OpenAlex sources;
-automatic helpers do not become extra Discovery sources. Separate allowlisted
-`discovery_status` reports complete, empty, partial, failed or cancelled retrieval.
-Run ends after necessary identities, base admission, full-plan registration and
-foreground cleanup; it does not claim that Paper collection has completed.
-
-Numeric Run statistics distinguish `integrated_candidates` (source hits),
-`integrated_deduplicated` (final roots), `work_location_targets` (unique DOI queue
-inputs), `identity_targets`, `identity_requests` (foreground physical identity
-dispatches), `collection_admitted`, `collection_reused`,
-`collection_registration_failed`, `excluded_papers`, `rebuilt_papers` and actual
-Paper creates/matches. PMID outcomes separate verified matches, no match,
-identity conflicts, failure and cancellation.
-Background increments, first-public proof and failures belong to each Paper and
-its bounded diagnostics, not a late rewrite of Run totals or finish time.
-Cached evidence/per-Paper lookup projections do not increment physical requests.
-Source created/existing counts overlap and must not be summed as global Paper
-counts. No request URL, response body, API key, relation identifier or arbitrary
-Provider error payload is added to persistent History diagnostics.
+Offline fixtures cover scoped persistence, privacy, correlation, rotation and
+reset. Real service and system effects require separate acceptance.
 
 Fixed binding/access probes retain `page_probe_unconfirmed` and native lifecycle
 errors. Snapshot parsing reports bounded local metadata/PDF diagnostics and keeps
@@ -270,15 +212,14 @@ Session Reset. Diagnostics record fixed outcome codes and operation identities. 
 live task or prepared context still owns that Page.
 
 Collection emits bounded `workflow_started` admission events with
-`kind` and `stage` equal to `collection`, captured workflow/task/Workspace/Paper
+`kind` and `stage` equal to `collection`, captured workflow/task/Repository/Paper
 identity, attempt and durable queued state. SQLite is the collection terminal
 record. The duplicate synchronous `workflow_finished` write is removed: even
 after publishing a Future it could block the bounded worker via synchronous
 completion callbacks. No asynchronous logging framework or diagnostic retry
 queue replaces it. Existing historical terminal events remain readable.
 It adds no task-history replay or
-background management UI. Source Run identity does not imply cancellation
-ownership. Runtime fault evidence keeps bounded phase/type information; raw
+background management UI. The original task identity scopes cancellation. Runtime fault evidence keeps bounded phase/type information; raw
 exceptions, Provider results and credential/Prepare keys stay outside diagnostics.
 Logs Reset protects actual queued, API-only, writing and unsettled-resource work
 even when no native Browser owner exists. Ended work with recorded faults is no
@@ -289,7 +230,7 @@ longer active merely to protect a final log write.
 
 `stream_paper_body`, `native_paper_body` and fixed `local_paper_body` use the common native/
 Python operation ledger. `stream_complete` means PDF transport and closed writer;
-only the later repository transaction means body completed/Downloaded. Local
+only the later repository transaction means a completed body association. Local
 open/locate/delete retain bounded outcomes and actual maintenance visibility,
 without declaring a shell error to be missing or manufacturing file-manager
 completion.
@@ -342,7 +283,7 @@ source URL remains origin-only; successful provenance is stored independently,
 with unknown values for old bodies. Progress does not write every byte or create
 a separate history product. Native transport completion reports the original
 response and actual item terminal; only the common repository completion means
-Downloaded. The documented native cancellation risk is not hidden by a successful
+body acquisition. The documented native cancellation risk is not hidden by a successful
 task result or a claim that `done(cancelled)` closes every file worker. Retired Translator/parent-item saving
 enums and producer-less inference are removed; generic parent task ownership,
 WoS and current body diagnostics remain. See [the complete contract](body-downloads.md).

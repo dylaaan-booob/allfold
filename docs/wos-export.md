@@ -1,20 +1,14 @@
 # WoS Plain Text export
 
-Discover uses the saved Web of Science Access Service and its Core Collection page from Login. The export content is a fixed business selection, not a user
-field editor in Allfold.
-
-WoS runs as a native Discovery stage with the parent's workflow identity,
-cancellation signal, Workspace and captured Web of Science Service. Run
-captures the query AST, publication months, ISSN scope, selected Discovery source
-order, Journal Service allocations and collection request contact. Dispatch
-uses the captured Service and institution and the host's current authorization
-for that work. Native operations check the live prepared binding, Page and
-Document ownership. Ordinary settings saves leave the current Run inputs in use.
-Workspace and SQLite identity are checked at actual writes.
+The reusable WoS browser operations query and export from the saved Web of
+Science Access Service and its Core Collection page. They use the caller's
+explicit query, captured access, cancellation signal and workflow identity.
+The retained Page loan, Document checks and export resources settle inside the
+same operation scope. The export field list is fixed.
 
 The visible `Your search found no results` alert on the Core Collection
 advanced search form completes the query with zero records and skips export.
-When that alert remains on a retained page, the next Run reloads the search
+When that alert remains on a retained page, the next query reloads the search
 form before submitting its query.
 
 The export fields are fixed:
@@ -92,14 +86,13 @@ export. Reopening the main export dialog reset its preset and range, so each
 batch must reestablish them. A two-record Plain Text export contained two
 closed records and a terminal `EF`, with the selected fields and automatically
 included identifiers/date tags. The original export remains private; tests
-use synthetic controls and records. This DOM observation does not by itself
-prove every later WoS session or product Run succeeds.
+use synthetic controls and records. The observation documents that export session.
 
-Each fully verified export batch may submit its DOI facts to the parent's
-operation-local Work queue. Count, path or duplicate-UT failure prevents that
-batch callback. Final native conflict quarantine applies to all roots, including
-batches already submitted for Work lookup. The parent confirms identities,
-creates or matches Papers and registers collection after Discovery settles.
+Verified batches supply structured result evidence to the caller. Count,
+path and duplicate-UT checks protect the batch before result handling.
+Conflicting roots are quarantined even if some records lack a title. Missing
+titles are reported as incomplete bibliography. The query adapter returns evidence and
+performs no Repository admission.
 
 WF04 keeps the prepared target in the same physical page ledger as other tasks.
 Query transfers/pins the exact results Document for its captured workflow/task

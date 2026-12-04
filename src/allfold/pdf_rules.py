@@ -113,6 +113,7 @@ class PdfCandidate:
 
     # Canonical resource keys learned on this article/Reader chain. Requests use url unchanged.
     excluded_urls: frozenset[str] = dataclass_field(default=frozenset(), repr=False, compare=False)
+    source_version: str | None = None
 
     def accepts_url(self, url: str) -> bool:
         return (not self.excluded_urls or body_resource_key(url) not in self.excluded_urls) and body_url_eligible(self.target, url)
@@ -126,6 +127,7 @@ class PdfCandidate:
             raise ValueError('invalid candidate URL')
         if self.referer is not None:
             normalize_public_http_url(self.referer)
+        _bounded(self.source_version, 64, 'PDF source version')
 
 
 # The existing Atypon response-parser family also shares a DOI PDF entry.
@@ -370,6 +372,7 @@ class KnownPdfUrl:
     field: str
     referer: str | None = dataclass_field(default=None, repr=False)
     reader_kind: str | None = None
+    source_version: str | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.url, str) or not normalize_public_http_url(self.url):
@@ -379,6 +382,7 @@ class KnownPdfUrl:
             raise ValueError('explicit PDF source rule and field are required')
         _bounded(self.field, 128, 'PDF source field', required=True)
         _bounded(self.reader_kind, 64, 'reader kind')
+        _bounded(self.source_version, 64, 'PDF source version')
         if self.referer:
             normalize_public_http_url(self.referer)
 
@@ -568,7 +572,7 @@ def iter_p2_candidates(target: PdfTarget, inputs: PdfRuleInputs | None = None) -
             if url.hostname == 'journals.plos.org' and '/article/file' in url.path and 'manuscript' in parse_qs(url.query).get('type', ()):
                 continue
             yield PdfCandidate(target, 'P2', known.rule_id, platform or target.platform or 'unknown',
-                               known.url, known.reader_kind, known.referer, known.field)
+                               known.url, known.reader_kind, known.referer, known.field, source_version=known.source_version)
     if platform == 'sciencedirect' and (pii := _pii(target, inputs)):
         article = urlsplit(target.article_url or '')
         registered_origin = linkinghub_article_origin(target.article_url)

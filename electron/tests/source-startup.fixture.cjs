@@ -2,6 +2,7 @@
 // Opt-in smoke of the actual Main entry, including its Python bootstrap and quit.
 // Run only in a disposable source copy; profile/config must be explicitly supplied.
 const {app,webContents}=require('electron');
+const {execFileSync}=require('node:child_process');
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),http=require('node:http');
 const root=path.resolve(__dirname,'../..'),profile=fs.realpathSync(process.argv[2]);
 const configFlag=process.argv.indexOf('--config'),config=process.argv[configFlag+1];
@@ -31,6 +32,74 @@ async function until(read,accept) {
   }
   throw Error('Startup observation did not settle');
 }
+async function checkResearchWorkspaces(evaluate) {
+  const dialog='#research-workspace-dialog', picker='#research-workspace-select', index='#list-index';
+  const options=()=>evaluate(`Array.from(document.querySelector(${JSON.stringify(picker)}).options,
+    ({text,value})=>({text,value}))`);
+  const hasOption=id=>options().then(rows=>rows.some(row=>row.value===id));
+  async function select(id) {
+    await until(()=>hasOption(id),Boolean);
+    await evaluate(`(()=>{const select=document.querySelector(${JSON.stringify(picker)});
+      select.value=${JSON.stringify(id)};select.dispatchEvent(new Event("change",{bubbles:true}));})()`);
+  }
+  async function submit(kind, name) {
+    const button=`#research-workspace-${kind}`;
+    await until(()=>evaluate(`document.querySelector(${JSON.stringify(button)}).disabled`),disabled=>!disabled);
+    await evaluate(`document.querySelector(${JSON.stringify(button)}).click()`);
+    await until(()=>evaluate(`document.querySelector(${JSON.stringify(dialog)}).open`),Boolean);
+    if(name!==undefined)await evaluate(`document.querySelector("#research-workspace-name").value=${JSON.stringify(name)}`);
+    await evaluate('document.querySelector("#research-workspace-form").requestSubmit()');
+    await until(()=>evaluate(`document.querySelector(${JSON.stringify(dialog)}).open`),open=>!open);
+  }
+  const find=label=>until(()=>options().then(rows=>rows.find(row=>row.text===label)),Boolean);
+  await submit('create','Fixture A');
+  const a=(await find('Fixture A')).value;
+  await submit('create','Fixture B');
+  const b=(await find('Fixture B')).value;
+  assert.notEqual(a,b);
+  await select(a);
+  await submit('rename','Renamed Fixture A');
+  assert.equal((await find('Renamed Fixture A')).value,a);
+
+  const ids=JSON.parse(execFileSync(path.join(root,'.venv','bin','python'),['-c',`
+import json,sys
+from pathlib import Path
+from uuid import UUID
+from allfold.config import load_config
+from allfold.models import ExternalIds
+from allfold.persistence.paper_models import PaperMetadata
+from allfold.persistence.paper_repository import PaperRepository
+config = load_config(Path(sys.argv[1]), read_only=True)
+with PaperRepository.open(config.output_dir) as repository:
+    def admit(workspace_id, doi, title):
+        return repository.admit_paper(UUID(workspace_id), direct_ids=ExternalIds(doi=doi),
+                                      metadata=PaperMetadata(title=title)).paper.id
+    shared = admit(sys.argv[2], "10.5555/smoke-shared", "Shared Paper fixture")
+    assert admit(sys.argv[3], "10.5555/smoke-shared", "Shared Paper fixture") == shared
+    only_a = admit(sys.argv[2], "10.5555/smoke-a", "Paper from Fixture A")
+    print(json.dumps([str(shared), str(only_a)]))
+`,config,a,b],{cwd:root,encoding:'utf8'}));
+  await evaluate('window.uiWorkspace.refresh()');
+  const indexText=()=>evaluate(`document.querySelector(${JSON.stringify(index)}).textContent`);
+  await select('');
+  await until(indexText,text=>text.includes('Shared Paper fixture')&&text.includes('Paper from Fixture A'));
+  await select(a);
+  await until(indexText,text=>text.includes('Shared Paper fixture')&&text.includes('Paper from Fixture A'));
+  await select(b);
+  await until(indexText,text=>text.includes('Shared Paper fixture')&&!text.includes('Paper from Fixture A'));
+  assert.ok(await evaluate(`Boolean(window.paperStore.get(${JSON.stringify(ids[1])}))`),
+    'Membership filtering keeps the Paper in the shared Store');
+
+  await submit('delete');
+  await until(()=>hasOption(b),present=>!present);
+  const restore='button[aria-label="Restore Fixture B"]';
+  await until(()=>evaluate(`Boolean(document.querySelector(${JSON.stringify(restore)}))`),Boolean);
+  await evaluate(`document.querySelector(${JSON.stringify(restore)}).click()`);
+  await select(b);
+  await until(indexText,text=>text.includes('Shared Paper fixture')&&!text.includes('Paper from Fixture A'));
+  await evaluate(`document.querySelector(${JSON.stringify(`#list-index [data-index-id="${ids[0]}"]`)}).click()`);
+  await until(()=>evaluate('document.querySelector("#view-paper-title").textContent'),title=>title==='Shared Paper fixture');
+}
 app.on('web-contents-created',(_event,contents)=>{
   contents.on('console-message',details=>{if(details.level==='error')errors.push(details.message);});
 });
@@ -49,7 +118,8 @@ app.on('browser-window-created',(_event,window)=>{
     await evaluate('document.fonts.ready.then(()=>true)');
     const workspace=await evaluate('fetch("/api/ui/workspace").then(r=>{if(!r.ok)throw Error(r.status);return r.json();})');
     assert.equal(workspace.initialized,false);
-    assert.deepEqual(workspace.counts,{candidates:0,downloaded:0,trash:0});
+    assert.equal(workspace.repository_id,null);
+    assert.deepEqual(workspace.papers,[]);
     assert.deepEqual(workspace.sources,[]);
     const library=await evaluate('fetch("/api/ui/library").then(r=>{if(!r.ok)throw Error(r.status);return r.json();})');
     assert.deepEqual(library.library.journals,[]);
@@ -65,10 +135,16 @@ app.on('browser-window-created',(_event,window)=>{
     const page=webContents.getAllWebContents().find(contents=>contents.getURL()===url);
     assert.ok(page,'The real BrowserRuntime must navigate its native page');
     assert.equal(await page.executeJavaScript('document.querySelector("h1").textContent'),'Local page');
+    await until(()=>evaluate('Boolean(window.uiWorkspace?.ready() && document.querySelector("#research-workspace-select"))'),Boolean);
+    await evaluate('document.querySelector("#startup-intro button")?.click()');
+    await checkResearchWorkspaces(evaluate);
+    assert.ok((await evaluate('window.allfoldDesktop.browserState()')).tabs.some(tab=>tab.id===id));
+    assert.equal(page.getURL(),url);
     await evaluate(`window.allfoldDesktop.browserCommand(${JSON.stringify({action:'close',id})})`);
     await until(()=>evaluate('window.allfoldDesktop.browserState()'),value=>value.tabs.length===0);
     assert.equal(page.isDestroyed(),true);
-    assert.equal((await evaluate('fetch("/api/ui/workspace").then(r=>r.json())')).initialized,false);
+    assert.equal((await evaluate('fetch("/api/ui/workspace").then(r=>r.json())')).initialized,true);
+    assert.deepEqual((await evaluate('fetch("/api/ui/library").then(r=>r.json())')).library,library.library);
     assert.deepEqual(errors,[]);
     fs.writeFileSync(path.join(profile,'main.png'),(await window.webContents.capturePage()).toPNG());
     await closeServer();
@@ -83,6 +159,6 @@ app.on('will-quit',event=>{
     return;
   }
   assert.ok(!server.listening);
-  console.log('SOURCE STARTUP PASS: Main → Python health → authenticated bridge → built UI → BrowserRuntime → normal quit');
+  console.log('SOURCE STARTUP PASS: Main → Python health → shared Papers and Research Workspace views → BrowserRuntime → normal quit');
 });
 require('../src/main.cjs');

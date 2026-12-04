@@ -2,7 +2,6 @@
 import {groupJournals} from './library-groups.js';
 import {createLibraryGrid} from './library-grid.js';
 import {createAutosave} from './settings-autosave.js';
-import {renderRunResult} from './run-results.js';
 import {readImportChoices,renderImportRows} from './research-scope-import.js';
 import {providerNames as providerDefaults} from './business-results.js';
 import {resetImpact} from './history-view.js';
@@ -22,16 +21,13 @@ markup.innerHTML=`<header class="s-header">
 <section id="s-settings" class="s-panel workbench-layout" hidden aria-labelledby="settings-open">
 <div class="s-settings-main">
 <fieldset class="s-setting-group">
-<legend>Monitor</legend>
+<legend>Application</legend>
 <label class="s-setting-row" data-field="name">
-<span class="s-setting-label">Monitor Name</span>
+<span class="s-setting-label">Application Name</span>
 <input type="text" data-monitor="name" >
 </label>
-</fieldset>
-<fieldset class="s-setting-group">
-<legend>Workflow</legend>
 <label class="s-setting-row s-field-wide" data-field="workspace">
-<span class="s-setting-label">Output Workspace</span>
+<span class="s-setting-label">Repository Path</span>
 <input type="text" data-monitor="workspace" >
 </label>
 <label class="s-setting-row" data-field="log">
@@ -89,6 +85,45 @@ markup.innerHTML=`<header class="s-header">
 </label>
 <p id="s-cas-status" class="s-help" role="status" aria-live="polite" hidden></p>
 </fieldset>
+<section class="s-provider-settings" data-settings-section="application" aria-labelledby="s-provider-heading">
+<h3 id="s-provider-heading">Providers</h3>
+<div id="s-providers" role="group" aria-label="Provider"></div>
+<div id="s-provider-detail">
+<div class="s-provider-tools">
+<label class="s-provider-alias"><span>Provider name</span><input id="s-provider-alias" maxlength="120" autocomplete="off"></label>
+<div class="s-directory-order">
+<button id="s-provider-up" class="s-button" aria-label="Move Provider up">↑</button><button id="s-provider-down" class="s-button" aria-label="Move Provider down">↓</button>
+</div>
+</div>
+<fieldset data-provider-settings="pubmed" class="s-setting-group" aria-label="PubMed settings" hidden>
+<label class="s-setting-row" data-field="pubmedKey">
+<span class="s-setting-label">API Key</span>
+<input type="password" data-monitor="pubmedKey" autocomplete="new-password" spellcheck="false">
+</label>
+<p id="s-pubmed-key-status" class="s-help">
+</p>
+</fieldset>
+<fieldset data-provider-settings="openalex" class="s-setting-group" aria-label="OpenAlex settings" hidden>
+<label class="s-setting-row" data-field="openalexKey">
+<span class="s-setting-label">API Key</span>
+<input type="password" data-monitor="openalexKey" autocomplete="new-password" spellcheck="false">
+</label>
+<p id="s-openalex-key-status" class="s-help">
+</p>
+</fieldset>
+<fieldset data-provider-settings="crossref" class="s-setting-group" aria-label="Crossref settings" hidden>
+<label class="s-setting-row" data-field="crossrefMailto">
+<span class="s-setting-label">Contact Email</span>
+<input type="email" data-monitor="crossrefMailto" >
+</label>
+</fieldset>
+
+<section data-provider-settings="wos" hidden>
+<p id="s-wos-access-status" class="s-help">Web of Science 使用 Login 中已准备的 Service 页面。</p>
+<button id="s-wos-access" class="s-button" type="button">Open Login</button>
+</section>
+</div>
+</section>
 </div>
 <aside id="settings-system-sidebar" class="workspace-sidebar" data-sidebar="right" aria-label="System and Diagnostics" hidden>
 <div class="sidebar-resize" role="separator" tabindex="0" aria-label="Resize System Sidebar" aria-orientation="vertical"></div>
@@ -109,22 +144,17 @@ markup.innerHTML=`<header class="s-header">
 <span class="s-setting-label">Developer Mode</span>
 </label>
 <p class="s-help">开启后从顶部 INSPECTOR 调节界面。开发模式下拖动 Sidebar 只修改开发覆盖，关闭后恢复普通偏好。Paper 工具仍在底栏。</p>
-<label class="s-setting-row s-check s-field-wide">
-<input id="s-disable-fullscreen" type="checkbox">
-<span class="s-setting-label">禁用全屏运行界面</span>
-</label>
-<p class="s-help">Discover 在 Workflows 中显示进度。设置对下次任务生效。</p>
       <details>
-<summary>Workspace Health</summary>
+<summary>Repository Health</summary>
 <div class="s-diagnostic">
-<p id="s-health-result">Not checked. 使用已保存路径。</p>
-<button data-diagnostic="health" class="s-button">Refresh</button>
+<p id="s-health-result" role="status">Not checked. 使用已保存路径。</p>
+<button id="s-health-refresh" class="s-button" type="button">Refresh</button>
 </div>
 </details>
       <details>
 <summary>Diagnostics</summary>
 <div class="s-diagnostic">
-<p class="s-help">导出当前配置中保留的最近诊断，不含网页正文、凭据或 Workspace 文件。仅在本地下载，不自动上传。</p>
+<p class="s-help">导出当前配置中保留的最近诊断，不含网页正文、凭据或 Repository 文件。仅在本地下载，不自动上传。</p>
 <button id="s-export-diagnostics" class="s-button" type="button">导出最近诊断</button>
 <p id="s-export-diagnostics-status" class="s-help" role="status"></p>
 </div>
@@ -139,16 +169,6 @@ markup.innerHTML=`<header class="s-header">
 <p class="s-help" role="status"></p>
 </div>
 </details>
-<details class="s-reset" name="settings-reset" data-reset-scope="workspace" hidden>
-<summary>Workspace Reset</summary>
-<div class="s-reset-confirm">
-<div class="s-actions">
-<button type="button" class="s-button" data-reset-cancel>Cancel</button>
-<button type="button" class="s-button s-primary" data-reset-confirm disabled>Review Workspace Reset</button>
-</div>
-<p class="s-help" role="status"></p>
-</div>
-</details>
 <div id="s-browser-session-controls">
 <button id="s-browser-session-reset" type="button" class="s-button">Browser Session Reset</button>
 <p id="s-browser-session-result" class="s-help" role="status" hidden></p>
@@ -156,85 +176,6 @@ markup.innerHTML=`<header class="s-header">
     </section>
 </div>
 </aside>
-</section>
-<section id="s-run" class="workflow-section" aria-labelledby="discover-heading">
-<header class="workflow-heading"><h2 id="discover-heading" tabindex="-1">Discover</h2></header>
-<fieldset id="s-run-inputs" class="s-setting-group" aria-label="Search configuration">
-<label class="s-setting-row s-field-wide" data-field="expression">
-<span class="s-setting-label">Keyword expression</span>
-<textarea data-monitor="expression" rows="5" spellcheck="false">
-</textarea>
-<span class="s-help">AND / OR、括号、精确短语 &quot;…&quot;、词尾 *（至少 4 字符）；不支持 NOT 或邻近查询。</span>
-</label>
-<label class="s-setting-row" data-field="from">
-<span class="s-setting-label">Start Month</span>
-<input type="month" data-monitor="from" >
-</label>
-<label class="s-setting-row" data-field="to">
-<span class="s-setting-label">End Month</span>
-<input type="month" data-monitor="to" >
-</label>
-</fieldset>
-<div id="s-run-operations" class="s-run-operations">
-<fieldset class="s-setting-group"><legend>Journal Discovery</legend><div id="s-discovery-providers"></div></fieldset>
-<div class="s-run-operation"><button class="s-button" data-run-start disabled>Run ↗</button><p class="s-help" id="s-run-reason"></p></div>
-<p class="s-help">Run 完成检索、必要身份确认与基础 Paper 登记后结束；日期、摘要、PDF 线索与必要预印本查询由 Workspace 独立采集。</p>
-</div>
-<div id="s-run-inline-host"></div>
-<section class="s-run-history" aria-label="Run results">
-<div class="s-context-title">LAST RUN</div>
-<div id="s-run-records"><p class="s-help">正在读取最近运行结果…</p></div>
-<p id="s-run-feedback" class="s-help" role="status" aria-live="polite"></p>
-<div class="s-actions"><button id="s-run-retry" class="s-button" hidden>Retry Workspace refresh</button>
-<button id="s-run-refresh" class="s-button">Refresh</button></div>
-</section>
-<section class="s-provider-settings" aria-labelledby="s-provider-heading">
-<h3 id="s-provider-heading">Providers</h3>
-<div id="s-providers" role="group" aria-label="Provider"></div>
-<div id="s-run-provider">
-<div class="s-provider-tools">
-<label class="s-provider-alias"><span>Provider name</span><input id="s-provider-alias" maxlength="120" autocomplete="off"></label>
-<div class="s-directory-order">
-<button id="s-provider-up" class="s-button" aria-label="Move Provider up">↑</button><button id="s-provider-down" class="s-button" aria-label="Move Provider down">↓</button>
-</div>
-</div>
-<div class="s-run-query">
-<span class="s-eyebrow">SEARCH EXPRESSION / READ ONLY</span>
-<pre id="s-run-expression" aria-live="polite">
-</pre>
-<p id="s-run-expression-error" class="s-field-error" role="status">
-</p>
-</div>
-<fieldset data-provider-settings="pubmed" class="s-setting-group" aria-label="PubMed settings" hidden>
-<label class="s-setting-row" data-field="pubmedKey">
-<span class="s-setting-label">API Key</span>
-<input type="password" data-monitor="pubmedKey" autocomplete="new-password" spellcheck="false">
-</label>
-<p id="s-pubmed-key-status" class="s-help">
-</p>
-</fieldset>
-<fieldset data-provider-settings="openalex" class="s-setting-group" aria-label="OpenAlex settings" hidden>
-<label class="s-setting-row" data-field="openalexKey">
-<span class="s-setting-label">API Key</span>
-<input type="password" data-monitor="openalexKey" autocomplete="new-password" spellcheck="false">
-</label>
-<p id="s-openalex-key-status" class="s-help">
-</p>
-</fieldset>
-<fieldset data-provider-settings="europe_pmc" class="s-setting-group" aria-label="Europe PMC role" hidden><p class="s-help">Europe PMC 仅按已确认的正式 PMID 定向补全 PPR 关联；不执行期刊 Discovery。</p></fieldset>
-<fieldset data-provider-settings="crossref" class="s-setting-group" aria-label="Crossref settings" hidden>
-<label class="s-setting-row" data-field="crossrefMailto">
-<span class="s-setting-label">Contact Email</span>
-<input type="email" data-monitor="crossrefMailto" >
-</label>
-</fieldset>
-
-<section data-provider-settings="wos" hidden>
-<p id="s-wos-access-status" class="s-help">Web of Science 使用 Login 中已准备的 Service 页面。</p>
-<button id="s-wos-access" class="s-button">Open Login</button>
-</section>
-</div>
-</section>
 </section>
 <section id="s-library-page" class="s-panel workbench-layout" aria-labelledby="library-open" hidden>
 <nav class="navigation-rail" aria-label="Library navigation"><div id="s-journal-scope" class="rail-group" role="group" aria-label="Journal scope"><button class="rail-button" data-sidebar-trigger="subject" title="GROUP" aria-label="Group"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h7l2 3h9v12H3z"/></svg></button><button class="rail-button" data-sidebar-trigger="access" title="SERVICE" aria-label="Service"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10h16v11H4zM8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg></button><button class="rail-button" data-sidebar-trigger="custom" title="LABEL" aria-label="Label"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 3 9 1 9 9-8 8-9-9z"/><circle cx="8" cy="8" r="1"/></svg></button></div><div id="s-journal-layout" class="rail-group" role="group" aria-label="Journal layout"><button class="rail-button" data-layout="array" title="ARRAY" aria-label="ARRAY"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 15l6-9h10l-6 9zM4 15v3h10l6-9V6M14 15v3"/></svg></button><button class="rail-button" data-layout="grid" title="GRID" aria-label="GRID"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"/></svg></button></div></nav><aside id="journal-directory-sidebar" class="workspace-sidebar" data-sidebar="left" aria-label="Journal directory" tabindex="-1" hidden><div class="sidebar-resize" role="separator" tabindex="0" aria-label="Resize Directory" aria-orientation="vertical"></div><div class="sidebar-heading"><span id="journal-directory-title">GROUP</span><button data-sidebar-close aria-label="Close Directory">×</button></div>
@@ -302,7 +243,7 @@ markup.innerHTML=`<header class="s-header">
 </div>
 </dialog>`;
 const $=id=>document.getElementById(id);
-for(const [panel,page]of [['s-library-page','library-view'],['s-run','workflows-content'],['s-settings','settings-view']]){
+for(const [panel,page]of [['s-library-page','library-view'],['s-settings','settings-view']]){
   $(page).append(markup.content.querySelector('#'+panel));
 }
 root.querySelector('.s-content').append(markup.content.querySelector('#s-file-preview'));
@@ -321,9 +262,7 @@ const icon=(path)=>`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}
 function rail(label,buttons,tool=false) {
   const node=document.createElement('nav');node.className=tool?'tool-rail':'navigation-rail';node.setAttribute('aria-label',label);node.innerHTML=buttons;return node;
 }
-const runPanel=$('s-run'),loginAccess=$('login-access-settings');
-const monitorName=settingsPage.querySelector('[data-field="name"]');
-$('s-run-inputs').prepend(monitorName);
+const loginAccess=$('login-access-settings'),providerPanel=settingsPage.querySelector('.s-provider-settings');
 loginAccess.append($('s-institution'),$('s-institution-auth'));
 const pageLimitFields=[
   ['managed_page_service_limit','managedPageServiceLimit','Pages per Service',16,3],
@@ -337,17 +276,15 @@ function concurrencyGroup(fields,legend) {
       <input type="number" data-monitor="${key}" min="${min}" max="${max}" step="1"></label>`).join('');
   return group;
 }
-settingsPage.querySelector('.s-settings-main').querySelector('fieldset').remove();
-const applicationGroup=settingsPage.querySelector('.s-settings-main fieldset');applicationGroup.querySelector('legend').textContent='Application';applicationGroup.dataset.settingsSection='application';
-const workspaceApply=document.createElement('button');workspaceApply.id='s-workspace-apply';workspaceApply.className='s-button';workspaceApply.textContent='Review Workspace change';applicationGroup.append(workspaceApply);
+const applicationGroup=settingsPage.querySelector('.s-settings-main fieldset');applicationGroup.dataset.settingsSection='application';
+const workspaceApply=document.createElement('button');workspaceApply.id='s-workspace-apply';workspaceApply.className='s-button';workspaceApply.textContent='Review Repository Path change';applicationGroup.append(workspaceApply);
 const pageLimitsGroup=concurrencyGroup(pageLimitFields,'Browser pages');pageLimitsGroup.dataset.settingsSection='application';settingsPage.querySelector('.s-settings-main').append(pageLimitsGroup);
 const developerGroup=document.createElement('fieldset');developerGroup.className='s-setting-group';developerGroup.dataset.settingsSection='developer';developerGroup.innerHTML='<legend>Developer</legend>';
-for(const [id,group] of [['s-disable-fullscreen',applicationGroup],['s-developer-mode',developerGroup]]){const label=$(id).closest('label'),help=label.nextElementSibling;group.append(label);if(help?.matches('.s-help'))group.append(help);}
+const developerToggle=$('s-developer-mode').closest('label');
+developerGroup.append(developerToggle,developerToggle.nextElementSibling);
 const dataGroup=document.createElement('section');dataGroup.dataset.settingsSection='data';dataGroup.innerHTML='<h2>Data</h2>';
-const workspaceReset=settingsPage.querySelector('[data-reset-scope="workspace"]');
 const files=$('s-files').closest('.s-files');
 dataGroup.append(files,settingsPage.querySelector('[data-reset-scope="logs"]'),$('s-browser-session-controls'));
-developerGroup.append(workspaceReset);
 settingsPage.querySelector('.s-settings-main').append(dataGroup,developerGroup);
 for(const node of settingsPage.querySelectorAll('[data-settings-section]'))node.hidden=node.dataset.settingsSection!=='application';
 const settingsMain=settingsPage.querySelector('.s-settings-main');settingsMain.classList.add('workspace-content');settingsMain.tabIndex=-1;
@@ -356,7 +293,7 @@ settingsPage.prepend(rail('Settings navigation',settingsButtons));
 settingsPage.append(rail('Settings tools',`<button class="rail-button" data-sidebar-trigger="system" title="System / Diagnostics" aria-label="System / Diagnostics">${icon('M4 4h16v16H4zM12 10v7M12 7v1')}</button>`,true));
 for(const button of settingsPage.querySelectorAll('[data-settings-open]'))button.addEventListener('click',()=>{for(const node of settingsPage.querySelectorAll('[data-settings-section]'))node.hidden=node.dataset.settingsSection!==button.dataset.settingsOpen;for(const entry of settingsPage.querySelectorAll('[data-settings-open]'))entry.setAttribute('aria-pressed',String(entry===button));});
 settingsPage.querySelector('[data-settings-open="application"]').setAttribute('aria-pressed','true');
-for(const host of [$('s-run-inputs'),settingsMain,$('s-institution')]){const status=document.createElement('p');status.className='s-help s-domain-save-status';status.dataset.autosaveStatus='';host.append(status);}
+for(const host of [settingsMain,$('s-institution')]){const status=document.createElement('p');status.className='s-help s-domain-save-status';status.dataset.autosaveStatus='';host.append(status);}
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const copy=value=>structuredClone(value);
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
@@ -372,7 +309,7 @@ let institutions=[],institutionInputInvalid=false,institutionCatalogMessage='正
 const casAPI=typeof window.allfoldDesktop?.casStatus==='function'?window.allfoldDesktop:null;
 let casSaved={configured:false,username:'',revision:null},casDraft={username:'',password:''},casError='',casReadVersion=0,casHasBaseline=false;
 const casEditVersions={username:0,password:0};
-let selectedProvider,queryPreview=null,runState=null,expressionTimer,expressionVersion=0;
+let selectedProvider;
 let libraryLayout='array',gridDirty=true,shelvesDirty=true;
 let journalTitleScroll=null;
 const ui={scope:'subject',directory:{subject:'all',access:'all',custom:'all'},journal:null};
@@ -420,14 +357,14 @@ function updateDirty() {
   $('s-undo').disabled=loading || operationPending || reconcileRequired || Boolean(preview) || !assignmentUndo;
   const logging=serverState?.logging;
   $('s-log-help').textContent=`${logging?`当前采集级别：${logging.effective_level.toUpperCase()}${logging.environment_override?'（ALLFOLD_LOG_LEVEL 控制）':''}。`:''}级别修改后重启应用生效；运行记录与关键结果始终保留。`;
-  window.workspaceNavigation.refresh();window.dispatchEvent(new Event('settings-draft-changed'));
+  window.workspaceNavigation.refresh();
 }
 document.addEventListener('focusout',event=>{if(event.target.matches('#s-provider-alias,#s-entity-name,[data-service-field]'))void autosave?.flush();});
-function changed({immediate=false}={}) {revision++;if(autosave && !loading)autosave.edit(ordinaryValues(),{immediate});updateDirty();renderRun();}
+function changed({immediate=false}={}) {revision++;if(autosave && !loading)autosave.edit(ordinaryValues(),{immediate});updateDirty();renderProviderSettings();}
 function setOperationPending(value) {
   operationPending=value;root.dataset.busy=String(value);
   $('s-library-page').inert=value || loading;
-  root.querySelector('.s-content').inert=runPanel.inert=loginAccess.inert=value || loading;updateDirty();
+  root.querySelector('.s-content').inert=loginAccess.inert=value || loading;updateDirty();
   if(!value){resumeSettingsObservation();if(credentialsRefreshDeferred)queueMicrotask(refreshCredentialAvailability);}
 }
 function casErrorText(code) {
@@ -461,7 +398,7 @@ async function loadCASStatus({resetDraft=true,background=false}={}) {
     if(editVersions[field]===casEditVersions[field] && !(background && initial && editVersions[field]))casDraft[field]=value;
   casError=result?.ok?(resetDraft?'':'安全存储状态已重新读取；未提交输入保留，请核对后明确确认。'):
     casErrorText(result?.error)+(resetDraft?'':' 未提交输入保留。');
-  renderCAS();updateDirty();renderRun();
+  renderCAS();updateDirty();renderProviderSettings();
 }
 for(const field of ['username','password'])$('s-cas-'+field).addEventListener('input',()=>{
   casDraft[field]=$('s-cas-'+field).value;casEditVersions[field]++;changed();
@@ -641,18 +578,17 @@ workspaceSearch.register('library',{
     return true;
   },
 });
-function syncMonitor({previewExpression=true}={}) {
+function syncMonitor() {
   document.querySelectorAll('[data-monitor]').forEach(input=>{const value=draft.monitor[input.dataset.monitor];if(input.type==='checkbox')input.checked=value;else input.value=value ?? '';});
   syncInstitution();
   for(const provider of ['pubmed','openalex'])syncKey(provider);
-  if(previewExpression)scheduleExpressions();else renderRun();
+  renderProviderSettings();
 }
 document.querySelectorAll('[data-monitor]').forEach(input=>input.addEventListener(input.tagName==='SELECT' || input.type==='checkbox'?'change':'input',()=>{
   if(input.dataset.monitor==='institutionName')return;
   draft.monitor[input.dataset.monitor]=input.type==='checkbox'?input.checked:input.value;
   for(const provider of ['pubmed','openalex'])if(input.dataset.monitor===provider+'Key')syncKey(provider);
   changed({immediate:input.tagName==='SELECT' || input.type==='checkbox'});
-  if(['expression'].includes(input.dataset.monitor))scheduleExpressions();
 }));
 const institutionLabel=row=>`${row.name}（${row.name_en}）`;
 function syncInstitution() {
@@ -763,19 +699,6 @@ function syncKey(provider) {
 }
 const providerOrder=()=>draft?.monitor.providerOrder || Object.keys(providerDefaults);
 const providerName=id=>draft?.monitor.aliases[id] || providerDefaults[id];
-function runBlockReason() {
-  return loading?'正在加载配置。':operationPending?'正在提交明确确认的修改。':preview?'请先结束文件 Preview。':reconcileRequired || ['Conflict','Partial'].includes(autosaveStatus.status)?'保存存在冲突，请核对磁盘状态。':explicitDirty()?'凭据或 Workspace 修改需要独立确认。':'';
-}
-function scheduleExpressions() {
-  clearTimeout(expressionTimer);const version=++expressionVersion;
-  queryPreview=null;renderRun();
-  expressionTimer=setTimeout(async()=>{
-    try {
-      const data=await allfoldUI.request('/api/ui/run-expression',{keyword_expression:draft.monitor.expression});
-      if(version===expressionVersion){queryPreview=data;renderRun();window.dispatchEvent(new Event('settings-draft-changed'));}
-    }catch(error){if(version===expressionVersion){queryPreview={error:error.message,expressions:{}};renderRun();}}
-  },300);
-}
 function renderProviderDetails() {
   const order=providerOrder();
   for(const button of $('s-providers').children)button.setAttribute('aria-current',String(button.dataset.provider===selectedProvider));
@@ -784,55 +707,16 @@ function renderProviderDetails() {
   const alias=$('s-provider-alias');
   if(document.activeElement!==alias || alias.dataset.providerId!==selectedProvider)alias.value=providerName(selectedProvider) || '';
   alias.dataset.providerId=selectedProvider;
-  $('s-run-provider').querySelector('.s-run-query').hidden=!['pubmed','openalex','wos'].includes(selectedProvider);
-  const expression=queryPreview?.expressions[selectedProvider];
-  $('s-run-expression').textContent=expression?.expression || (!queryPreview?'正在生成表达式…':'');
-  $('s-run-expression-error').textContent=queryPreview?.error || expression?.error || '';
-  for(const group of runPanel.querySelectorAll('[data-provider-settings]'))group.hidden=group.dataset.providerSettings!==selectedProvider;
+  for(const group of providerPanel.querySelectorAll('[data-provider-settings]'))group.hidden=group.dataset.providerSettings!==selectedProvider;
 }
-function renderRun() {
+function renderProviderSettings() {
   if(!draft)return;
   const order=providerOrder(),focusedProvider=document.activeElement?.dataset.provider;
   if(!order.includes(selectedProvider))selectedProvider=order[0];
   $('s-providers').innerHTML=order.map(id=>`<button type="button" class="s-button" data-provider="${id}">${esc(providerName(id))}</button>`).join('');
   if(focusedProvider)$('s-providers').querySelector(`[data-provider="${focusedProvider}"]`)?.focus({preventScroll:true});
   renderProviderDetails();
-  const discovery=new Set(['pubmed','wos','openalex']);
-  const choices=order.filter(id=>discovery.has(id)).map(id=>`<label class="s-setting-row s-check"><input type="checkbox" data-discovery-provider="${id}" ${draft.monitor.enabledProviders.includes(id)?'checked':''}><span class="s-setting-label">${esc(providerName(id))}</span></label>`).join('');
-  const providers=$('s-discovery-providers'),focusedChoice=document.activeElement?.dataset.discoveryProvider;
-  providers.innerHTML=choices;
-  if(focusedChoice)providers.querySelector(`[data-discovery-provider="${focusedChoice}"]`)?.focus({preventScroll:true});
-  updateRunButtons();
 }
-function updateRunButtons() {
-  const button=runPanel.querySelector('[data-run-start]'),entry=runState?.next_run;
-  if(!button)return;
-  const reason=runBlockReason() || (window.uiRun?.active()?'已有 Run 正在运行。':'') || queryPreview?.error ||
-    (!queryPreview?'正在生成表达式…':'') || (!window.workspaceRun?.available()?'Workspace 或当前操作尚未就绪。':'') || (!entry?.available?entry?.message || '正在读取运行状态。':'');
-  button.disabled=!!reason;button.title=reason || 'Run';button.dataset.blockReason=reason;
-  const hint=$('s-run-reason');hint.textContent=reason;hint.hidden=!reason;
-}
-function renderRunRecords() {
-  if(!runState){$('s-run-records').innerHTML='<p class="s-help">正在读取最近运行结果…</p>';return;}
-  const key=node=>node.closest('[data-run-record]').dataset.runRecord+'/'+node.dataset.resultDetail;
-  const expanded=new Set([...$('s-run-records').querySelectorAll('details[open]')].map(key));
-  const {current_result:current,latest_result:latest}=runState;
-  const separate=current && (latest.availability!=='available' || current.finished_at!==latest.finished_at);
-  $('s-run-records').innerHTML=`<section class="s-run-record" data-run-record="latest">${renderRunResult(latest)}</section>
-    ${separate?`<section class="s-run-record" data-run-record="current"><div class="s-context-title">THIS RUN</div>${renderRunResult(current)}</section>`:''}`;
-  for(const node of $('s-run-records').querySelectorAll('details'))node.open=expanded.has(key(node));
-}
-async function refreshRun() {
-  try {await window.businessState.refresh('run');}
-  catch(error){$('s-run-feedback').textContent=error.message;}
-}
-$('s-run-operations').addEventListener('change',event=>{
-  const id=event.target.dataset.discoveryProvider;if(!id)return;
-  const selected=new Set(draft.monitor.enabledProviders);
-  if(event.target.checked)selected.add(id);else selected.delete(id);
-  draft.monitor.enabledProviders=providerOrder().filter(provider=>selected.has(provider));
-  changed({immediate:true});
-});
 $('s-providers').addEventListener('click',event=>{
   const button=event.target.closest('[data-provider]');
   if(button && button.dataset.provider!==selectedProvider){selectedProvider=button.dataset.provider;renderProviderDetails();}
@@ -853,20 +737,7 @@ function moveProvider(direction) {
 }
 $('s-provider-up').addEventListener('click',()=>moveProvider(-1));
 $('s-provider-down').addEventListener('click',()=>moveProvider(1));
-$('s-run-refresh').addEventListener('click',()=>void refreshRun());
-$('s-run-retry').addEventListener('click',()=>void window.uiRun?.retry());
-runPanel.querySelector('[data-run-start]').addEventListener('click',({currentTarget:button})=>{if(!button.disabled)void window.uiRun?.start(button);});
-window.uiRunPage={
-  canRun:()=>!runBlockReason() && !!queryPreview && !queryPreview.error && runState?.next_run.available===true,
-  selectedProviders:()=>[...draft.monitor.enabledProviders],refresh:refreshRun,updateButtons:updateRunButtons,
-  open:()=>openWorkflow('discover'),
-  report:(text,details=[],retry=false)=>{$('s-run-feedback').textContent=[text,...details].join('\n');$('s-run-retry').hidden=!retry;},
-};
 window.workspaceNavigation.register('workflows',{canEnter:configurationAvailable,canLeave:configurationAvailable});
-window.addEventListener('settings-draft-changed',updateRunButtons);
-// refreshWorkspace releases snapshotApplying before renderEnrich emits this event.
-window.addEventListener('paper-reading-state',updateRunButtons);
-
 function entityName(value,labels=false) {
   if(typeof value!=='string' || !value.trim() || /[|\p{C}\u2028\u2029]/u.test(value) || (labels && value.includes(';')))throw new Error('名称不能为空，不能包含竖线、换行、控制字符；标签还不能包含分号。');
   return value.trim();
@@ -1309,7 +1180,7 @@ function selectJournal(id) {
 $('s-remove-journal').addEventListener('click',()=>removeJournal(journal(ui.journal)));
 function removeJournal(j) {
   if(!j)return;
-  confirm('Remove Journal',`${j.name} / ${identifiers(j).join(' / ')}。仅从监测名单移除；保留 Workspace Papers、封面资产、Group 和 Label 注册项。`,()=>{
+  confirm('Remove Journal',`${j.name} / ${identifiers(j).join(' / ')}。仅从监测名单移除；保留 Repository Papers、封面资产、Group 和 Label 注册项。`,()=>{
     if(assignmentUndo?.id===j.id)clearAssignmentUndo();
     library().journals=library().journals.filter(row=>row.id!==j.id);
     if(ui.journal===j.id)ui.journal=null;
@@ -1592,7 +1463,7 @@ function groupKey(name) {return 'group:'+name;}
 function project(data) {
   const v=data.values,order=v.provider_order,journals=v.library;
   if(!Array.isArray(order) || order.length!==Object.keys(providerDefaults).length || new Set(order).size!==order.length || order.some(id=>!Object.hasOwn(providerDefaults,id)))throw new Error('provider_order 必须完整且不重复地列出所有支持的 Provider；请修正 YAML 后 Reload。');
-  return {monitor:{name:v.name,expression:v.keyword_expression,enabledProviders:[...(v.enabled_providers || [])],aliases:{...(v.provider_aliases || {})},providerOrder:[...order],crossrefMailto:v.crossref_mailto || "",pubmedKeyAction:"keep",pubmedKey:v.pubmed_key_configured?keyMask:"",openalexKeyAction:"keep",openalexKey:v.openalex_key_configured?keyMask:"",from:v.from_month,to:v.to_month,
+  return {monitor:{name:v.name,aliases:{...(v.provider_aliases || {})},providerOrder:[...order],crossrefMailto:v.crossref_mailto || "",pubmedKeyAction:"keep",pubmedKey:v.pubmed_key_configured?keyMask:"",openalexKeyAction:"keep",openalexKey:v.openalex_key_configured?keyMask:"",
     workspace:v.output_dir,log:v.log_level,
     ...Object.fromEntries(pageLimitFields.map(([name,key])=>[key,v[name]])),institutionName:v.institution_name,
     idp:v.institution_idp_entity_id,useShibboleth:v.institution_use_shibboleth ?? false,
@@ -1671,7 +1542,7 @@ function clearCoverReads() {
   for(const read of coverReads.values())read.controller.abort();
   coverReads.clear();coverChanges.clear();
 }
-const ordinaryMonitorFields={name:'name',keyword_expression:'expression',from_month:'from',to_month:'to',log_level:'log',enabled_providers:'enabledProviders',crossref_mailto:'crossrefMailto',provider_aliases:'aliases',provider_order:'providerOrder',...Object.fromEntries(pageLimitFields.map(([name,key])=>[name,key])),institution_name:'institutionName',institution_idp_entity_id:'idp',institution_use_shibboleth:'useShibboleth',institution_product_tenant_id:'productTenant',institution_gale_location_id:'galeLocation',institution_resource_url:'institutionResource'};
+const ordinaryMonitorFields={name:'name',log_level:'log',crossref_mailto:'crossrefMailto',provider_aliases:'aliases',provider_order:'providerOrder',...Object.fromEntries(pageLimitFields.map(([name,key])=>[name,key])),institution_name:'institutionName',institution_idp_entity_id:'idp',institution_use_shibboleth:'useShibboleth',institution_product_tenant_id:'productTenant',institution_gale_location_id:'galeLocation',institution_resource_url:'institutionResource'};
 const ordinaryLibraryFields=['groups','custom_labels','access_services','journals'];
 function ordinaryValues(source=draft) {
   const monitor=Object.fromEntries(Object.entries(ordinaryMonitorFields).map(([field,key])=>[field,copy(source.monitor[key])]));
@@ -1717,7 +1588,7 @@ function initializeAutosave(data,{restore=false}={}) {
         const result=await response.json();if(!response.ok)throw Error(result.message || 'Autosave failed');
         if(context!==window.businessState.currentContext()) {
           reconcileRequired=true;
-          message(result.saved?'配置提交已完成。Workspace 已变化，请核对保留的草稿。':result.message,'error');
+          message(result.saved?'配置提交已完成。Repository 已变化，请核对保留的草稿。':result.message,'error');
           return {...result,saved:false,outcome:'REVISION_CONFLICT'};
         }
         if(!result.saved){message(result.message || result.outcome,result.outcome==='TASK_ACTIVE'?'normal':'error');if(result.outcome==='INVALID_DRAFT')showIssues(result);return result;}
@@ -1727,12 +1598,12 @@ function initializeAutosave(data,{restore=false}={}) {
         const data=result.response;setServerState(data);saved=project(data);draft.revisions=copy(saved.revisions);
         applyOrdinaryValues(values);syncLibraryResources();
         renderCoverControls();
-        reconcileRequired=false;updateDirty();renderRun();
+        reconcileRequired=false;updateDirty();renderProviderSettings();
         if(!window.businessState.connected())window.businessState.invalidate('library');
         clearValidationIssues();message('');
       },
       onRestore:values=>{applyOrdinaryValues(values);},
-      onState:state=>{autosaveStatus=state;updateDirty();updateRunButtons();resumeSettingsObservation();},
+      onState:state=>{autosaveStatus=state;updateDirty();resumeSettingsObservation();},
     });
     window.allfoldAutosave={flush:async()=>{
       if(loading || operationPending || explicitDirty())return false;
@@ -1749,7 +1620,7 @@ async function applyExplicit(source,approval={}, {skipFlush=false}={}) {
   if(data.deletion_plan){
     const lines=data.deletion_plan.services.map(service=>'Service: '+service.name);
     for(const [id,members] of data.deletion_plan.service_members)for(const journal of members)lines.push(`${journal.name} → Unassigned (${id})`);
-    showDialog('Confirm saved Service removal',`<p>影响由当前磁盘版本计算；Workspace 和 Zotero 数据保留。</p>${memberList(lines)}`,[cancel,{label:'Confirm removal',primary:true,run:()=>applyExplicit(source,{confirm_settings_deletions:'yes',settings_deletion_proof:data.deletion_proof},{skipFlush:true})}]);return false;
+    showDialog('Confirm saved Service removal',`<p>影响由当前磁盘版本计算；Repository 和 Zotero 数据保留。</p>${memberList(lines)}`,[cancel,{label:'Confirm removal',primary:true,run:()=>applyExplicit(source,{confirm_settings_deletions:'yes',settings_deletion_proof:data.deletion_proof},{skipFlush:true})}]);return false;
   }
   if(!data.saved){showIssues(data);if(['PARTIAL_SAVE','REVISION_CONFLICT'].includes(data.save?.outcome))reconcileRequired=true;return false;}
   if(data.staleState){showIssues(data);return true;}
@@ -1773,7 +1644,7 @@ for(const provider of ['pubmed','openalex']) {
 }
 $('s-workspace-apply').addEventListener('click',()=>{
   const next=draft.monitor.workspace;
-  confirm('Change Output Workspace',`当前：${saved.monitor.workspace}。更改为：${next}。后续任务将读取新目录；原 Workspace 文件保留。`,async()=>{
+  confirm('Change Repository Path',`当前：${saved.monitor.workspace}。更改为：${next}。后续任务将读取新目录；原 Repository 文件保留。`,async()=>{
     if(!await autosave?.flush())return false;
     const source=copy(saved);source.monitor.workspace=next;return applyExplicit(source);
   });
@@ -1855,9 +1726,8 @@ function observeSettings(data,{error}={}) {
     reconcileRequired=true;updateDirty();return;
   }
   const libraryChanged=!same(saved.library,next.library);
-  const previewExpression=saved.monitor.expression!==next.monitor.expression;
   setServerState(data);saved=next;draft=copy(saved);revision++;
-  syncMonitor({previewExpression});
+  syncMonitor();
   syncLibraryResources();
   if(libraryChanged){clearAssignmentUndo();renderLibrary();}
   updateDirty();
@@ -1871,11 +1741,10 @@ function submission(source=draft) {
   if(institutionInputInvalid)throw new Error('请从候选列表选择机构，或清空选择。');
   for(const provider of ['pubmed','openalex'])syncKey(provider);
   const form=new FormData(),m=source.monitor;
-  for(const [field,key] of Object.entries({name:'name',keyword_expression:'expression',crossref_mailto:'crossrefMailto',pubmed_key_action:'pubmedKeyAction',openalex_key_action:'openalexKeyAction',from_month:'from',to_month:'to',
+  for(const [field,key] of Object.entries({name:'name',crossref_mailto:'crossrefMailto',pubmed_key_action:'pubmedKeyAction',openalex_key_action:'openalexKeyAction',
     output_dir:'workspace',log_level:'log',...Object.fromEntries(pageLimitFields.map(([name,key])=>[name,key])),
     institution_name:'institutionName',institution_idp_entity_id:'idp'}))form.set(field,String(m[key]??''));
   for(const id of m.providerOrder)form.append('provider_order',id);
-  for(const id of m.enabledProviders)form.append('enabled_providers',id);
   for(const [id,alias] of Object.entries(m.aliases))form.set('provider_alias_'+id,alias);
   form.set('institution_use_shibboleth',m.useShibboleth?'1':'');
   form.set('institution_product_tenant_id',m.productTenant);
@@ -1936,7 +1805,7 @@ function showIssues(data) {
   const all=[...new Map([...issues,...validation].map(i=>[JSON.stringify([i.field,i.message]),i])).values()];
   const texts=[...new Set(all.map(i=>i.message))];
   message([data.message,...texts].filter(Boolean).join(' '),data.saved?'normal':'error');
-  const fields={pubmed_api_key:'pubmedKey',openalex_api_key:'openalexKey',name:'name',keyword_expression:'expression',crossref_mailto:'crossrefMailto',pubmed_key_action:'pubmedKeyAction',openalex_key_action:'openalexKeyAction',from_month:'from',to_month:'to',output_dir:'workspace',
+  const fields={pubmed_api_key:'pubmedKey',openalex_api_key:'openalexKey',name:'name',crossref_mailto:'crossrefMailto',pubmed_key_action:'pubmedKeyAction',openalex_key_action:'openalexKeyAction',output_dir:'workspace',
     log_level:'log',...Object.fromEntries(pageLimitFields.map(([name,key])=>[name,key])),
     'institution.name':'institutionName','institution.idp_entity_id':'institutionName',
     'institution.use_shibboleth':'useShibboleth','institution.product_tenant_id':'productTenant','institution.gale_location_id':'galeLocation','institution.institution_resource_url':'institutionResource','institution':'institutionName',workflow:'managedPageGlobalLimit'};
@@ -1949,20 +1818,18 @@ function showIssues(data) {
   if(!first && aliasIssue){
     const provider=aliasIssue.field.split('.').at(-1);
     if(providerOrder().includes(provider))selectedProvider=provider;
-    if(openWorkflow('discover')){renderProviderDetails();$('s-provider-alias').focus();}
+    if(openSettings('settings',true)){settingsPage.querySelector('[data-settings-open="application"]').click();renderProviderDetails();$('s-provider-alias').focus();}
   }
   if(!first && all.some(issue=>/library|journal|access_service|groups|custom_labels/.test(issue.field || '')))openSettings('library-page',true);
   if(first){
-    if(runPanel.contains(first)){
-      const provider=first.closest('[data-provider-settings]')?.dataset.providerSettings;
-      if(provider){selectedProvider=provider;renderProviderDetails();}
-      if(!openWorkflow('discover'))return;
-    }else if(loginAccess.contains(first)){
+    if(loginAccess.contains(first)){
       if(!openWorkflow('login'))return;
       $('login-access').open=true;
     }else{
       if(!openSettings('settings',true))return;
       settingsPage.querySelector('[data-settings-open="application"]')?.click();
+      const provider=first.closest('[data-provider-settings]')?.dataset.providerSettings;
+      if(provider){selectedProvider=provider;renderProviderDetails();}
     }
     first.focus();
   }
@@ -1973,21 +1840,21 @@ async function acceptOperation(data) {
   showIssues(data);updateDirty();return false;
 }
 async function saveDraft(after=()=>{}) {
-  if(operationPending || loading || explicitDirty()) {message('凭据和 Workspace 修改须先独立确认；普通配置草稿保留。','error');return false;}
+  if(operationPending || loading || explicitDirty()) {message('凭据和 Repository Path 修改须先独立确认；普通配置草稿保留。','error');return false;}
   if(!await autosave?.flush())return false;
   await after();return true;
 }
 
-async function refreshDiagnostic(kind) {
-  const button=root.querySelector(`[data-diagnostic="${kind}"]`);button.disabled=true;
+const healthRefresh=$('s-health-refresh'), healthResult=$('s-health-result');
+healthRefresh.addEventListener('click',async()=>{
+  healthRefresh.disabled=true;
   try {
-    const data=await allfoldUI.request('/api/ui/settings/diagnostics/'+kind);
-    const summary=data.health_config_error || `${data.health_workspace?.issues?.length || 0} Workspace issues`;
-    $('s-'+kind+'-summary').textContent=summary;$('s-'+kind+'-result').textContent=JSON.stringify(data,null,2);
-  } catch(error){$('s-'+kind+'-summary').textContent='Unavailable';$('s-'+kind+'-result').textContent=error.message;}
-  finally {button.disabled=false;}
-}
-root.querySelectorAll('[data-diagnostic]').forEach(button=>button.addEventListener('click',()=>void refreshDiagnostic(button.dataset.diagnostic)));
+    const data=await allfoldUI.request('/api/ui/settings/diagnostics/health');
+    healthResult.textContent=data.health_config_error ||
+      (data.health_repository?.initialized?'Repository 已就绪。':'Repository 尚未初始化。');
+  }catch(error){healthResult.textContent=error.message;}
+  finally {healthRefresh.disabled=false;}
+});
 $('s-browser-session-reset').addEventListener('click',()=>{
   confirm('Browser Session Reset','结束正在执行的 Browser 操作，关闭页面并清除 Cookie、站点数据和缓存。',async()=>{
     try {
@@ -1999,10 +1866,10 @@ $('s-browser-session-reset').addEventListener('click',()=>{
 });
 let resetPreviewQueue=Promise.resolve();
 function resetControl(section) {
-  const scope=section.dataset.resetScope,workspace=scope==='workspace';
+  const scope=section.dataset.resetScope;
   const review=section.querySelector('[data-reset-confirm]'),status=section.querySelector('[role="status"]');
   let plan=null,version=0,confirmationVersion=0;
-  const available=()=>section.open && (!workspace || window.visualDebug.enabled);
+  const available=()=>section.open;
   function clear() {
     version++;plan=null;review.disabled=true;
     if(confirmationVersion===dialogVersion && dialog.open)dialog.close();
@@ -2014,13 +1881,13 @@ function resetControl(section) {
     const requestedVersion=version;
     const current=()=>requestedVersion===version && available();
     status.textContent='正在确认目标…';
-    // Both scopes share the server's latest confirmation slot. Keep requests ordered.
+    // Confirm only the newest preview requested by this dialog.
     resetPreviewQueue=resetPreviewQueue.then(async()=>{
       if(!current())return;
       try {
         const data=await allfoldUI.request('/api/ui/settings/reset-preview?scope='+scope);
         if(!current())return;
-        plan=data;status.textContent=data.reset_error || resetImpact(scope,data.reset_plan);
+        plan=data;status.textContent=data.reset_error || resetImpact(data.reset_plan);
         review.disabled=!data.reset_token;
       }catch(error){if(current())status.textContent=error.message;}
     });
@@ -2030,23 +1897,20 @@ function resetControl(section) {
   review.addEventListener('click',()=>{
     if(!available() || !plan?.reset_token)return;
     const selected=plan;
-    const opened=confirm(`Confirm ${workspace?'Workspace':'Logs'} Reset`,resetImpact(scope,selected.reset_plan),async()=>{
+    const opened=confirm('Confirm Logs Reset',resetImpact(selected.reset_plan),async()=>{
       if(!available() || plan!==selected || !dialog.open || opened!==dialogVersion)return false;
       try {
         const result=await formRequest(`/settings/${scope}-reset`,{reset_token:selected.reset_token},{draft:false});
         if(plan===selected)status.textContent=resetReport(result);
-        if(workspace && result.reset_success)await refreshDiagnostic('health');
       }catch(error){
         if(plan===selected)status.textContent=error.state?resetReport(error.state):error.message;
-        if(workspace && error.state?.reset_result?.workspace_invalidated)await refreshDiagnostic('health');
       }finally{if(plan===selected)clear();}
-    },workspace?'永久删除 Workspace':'清除 Logs');
+    },'清除 Logs');
     confirmationVersion=opened;
   });
   return {section,refresh,clear};
 }
 const resetControls=Array.from(settingsPage.querySelectorAll('[data-reset-scope]'),resetControl);
-const developerReset=resetControls.find(control=>control.section===workspaceReset);
 function setServerState(data) {
   const resetChanged=serverState && serverState.values.monitor_revision_digest!==data.values.monitor_revision_digest;
   serverState=data;
@@ -2071,13 +1935,9 @@ async function loadSettings() {
   }catch(error){message(error.message,'error');}
 }
 const developerModeToggle=$('s-developer-mode');
-function syncDeveloperReset() {
-  workspaceReset.hidden=!window.visualDebug.enabled;
-  developerModeToggle.checked=!workspaceReset.hidden;
-  if(workspaceReset.hidden){developerReset.clear();workspaceReset.open=false;}
-}
-syncDeveloperReset();
-window.addEventListener('developer-mode-change',syncDeveloperReset);
+function syncDeveloperMode() {developerModeToggle.checked=window.visualDebug.enabled;}
+syncDeveloperMode();
+window.addEventListener('developer-mode-change',syncDeveloperMode);
 developerModeToggle.addEventListener('change',()=>{
   const enabled=developerModeToggle.checked;
   window.visualDebug.setEnabled(enabled);
@@ -2087,7 +1947,6 @@ developerModeToggle.addEventListener('change',()=>{
 });
 const presentationPreferences=[
   {id:'s-skip-startup-intro',read:'skipStartupIntro',write:'setSkipStartupIntro'},
-  {id:'s-disable-fullscreen',read:'fullscreenDisabled',write:'setFullscreenDisabled'},
 ];
 function syncPresentationPreferences() {
   for(const {id,read} of presentationPreferences)$(id).checked=window.allfoldUIPreferences[read]();
@@ -2099,13 +1958,12 @@ for(const {id,write} of presentationPreferences)$(id).addEventListener('change',
 });
 window.addEventListener('ui-preferences-changed',syncPresentationPreferences);
 void loadInstitutionCatalog();
-root.querySelector('.s-content').inert=runPanel.inert=loginAccess.inert=true;
+root.querySelector('.s-content').inert=loginAccess.inert=true;
 $('s-library-page').inert=true;
 window.businessState.watch('library',observeLibrary);
 window.businessState.watch('settings',(data,metadata)=>{
   try {observeSettings(data,metadata);}catch(error){message(error.message,'error');}
 });
-window.businessState.watch('run',state=>{runState=state;updateRunButtons();renderRunRecords();});
 window.businessState.watch('library-cover-search',state=>{
   coverJob=state || {phase:'Idle',journal_key:null,busy:false,supported:false};renderCoverControls();
 });
@@ -2115,7 +1973,6 @@ window.businessState.onChange('library-cover-image',({resources,resync,reason})=
 });
 window.businessState.onChange('credentials',refreshCredentialAvailability);
 window.addEventListener('pagehide',event=>{
-  clearCoverReads();clearTimeout(expressionTimer);expressionVersion++;
+  clearCoverReads();
   if(!event.persisted)autosave?.dispose();
 });
-window.addEventListener('pageshow',event=>{if(event.persisted && draft && !queryPreview)scheduleExpressions();});

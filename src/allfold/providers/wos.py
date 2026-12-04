@@ -9,11 +9,9 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 
 from allfold.persistence.safe_write import _open_directory_nofollow
-from allfold.config import JournalConfig, normalize_journal_issn
 
-from allfold.identifiers import normalize_doi, normalize_external_id
-from allfold.models import Author, CanonicalPaper, ExternalIds, MetadataSource, ProviderWorkEvidence, ProviderTopic, EvidenceDateKind, SourceFieldEvidence, parse_publication_date
-from allfold.canonicalize import canonicalize_records
+from allfold.identifiers import normalize_external_id, normalize_journal_issn
+from allfold.models import Author, ExternalIds, MetadataSource, ProviderWorkEvidence, ProviderTopic, EvidenceDateKind, SourceFieldEvidence, parse_publication_date
 
 
 class WoSQueryError(ValueError):
@@ -36,20 +34,6 @@ def combined_query(compiled: str, journals, from_date, to_date) -> str:
     if not issns:
         raise ValueError('No configured Journals')
     return f"{compiled} AND IS=({' OR '.join(sorted(issns))}) AND DOP={from_date}/{to_date}"
-
-
-def match_journal(record: dict, identifiers: dict[str, JournalConfig]) -> JournalConfig | None:
-    matches = {}
-    for tag in ('SN', 'EI'):
-        for value in record.get(tag, []):
-            try:
-                identifier = normalize_journal_issn(value)
-            except ValueError:
-                continue
-            journal = identifiers.get(identifier)
-            if journal is not None:
-                matches[journal.key] = journal
-    return next(iter(matches.values())) if len(matches) == 1 else None
 
 
 @dataclass
@@ -205,8 +189,7 @@ WOS_SELECTED_FIELDS = frozenset({
 })
 
 
-def record_evidence(record: dict, journal: JournalConfig | None = None, warnings: list | None = None,
-                    *, selected_fields=WOS_SELECTED_FIELDS) -> ProviderWorkEvidence:
+def record_evidence(record: dict, *, warnings: list | None = None, selected_fields=WOS_SELECTED_FIELDS) -> ProviderWorkEvidence:
     """Preserve independently reusable WoS facts before selecting Paper metadata."""
     from allfold.paper_dates import source_date
 
@@ -235,7 +218,7 @@ def record_evidence(record: dict, journal: JournalConfig | None = None, warnings
         if raw and parsed is None:
             invalid.add(tag)
     if warnings is not None and (date_issues or invalid):
-        warnings.append(dict(journal=journal.key if journal else None, doi=ids.get('doi'), ut=ids.get('wos'),
+        warnings.append(dict(doi=ids.get('doi'), ut=ids.get('wos'),
             PD=pd, PY=py, EA=ea, EY=ey, selected=selected,
             reasons=[*date_issues, *(f'unusable_{tag}' for tag in sorted(invalid))]))
     authors = []
@@ -274,17 +257,8 @@ def record_evidence(record: dict, journal: JournalConfig | None = None, warnings
         abstract=text('AB') or None, publication_date=selected, dates=dates, authors=tuple(authors),
         author_keywords=keywords('DE'),
         indexed_terms=tuple(ProviderTopic(value=value, source='wos', kind='Keywords Plus') for value in keywords('ID')),
-        external_ids=ExternalIds(**ids), monitor_journal_issns=(journal.key,) if journal else (),
+        external_ids=ExternalIds(**ids),
     )
-
-
-def record_paper(record: dict, journal: JournalConfig, warnings: list | None = None) -> CanonicalPaper:
-    evidence = record_evidence(record, journal, warnings)
-    result = canonicalize_records([evidence])
-    if not result.papers:
-        raise ValueError('Record has no title')
-    return result.papers[0]
-
 
 
 def read_export(filename: str, relative_name: str, root: Path | None = None) -> tuple[str, Path]:
@@ -320,37 +294,37 @@ def read_export(filename: str, relative_name: str, root: Path | None = None) -> 
         os.close(directory)
 
 
-@dataclass
 class WoSRecords:
-    """Invocation-local DOI union; conflicting incoming evidence is quarantined."""
-    papers: dict
-    uts: dict
-    conflicts: set
+    """Invocation-local evidence ledger, including records without a title."""
 
     def __init__(self):
-        self.papers, self.uts, self.conflicts = {}, {}, set()
+        self.records, self.uts, self.conflicts = {}, {}, set()
 
-    def add(self, paper: CanonicalPaper):
-        doi = paper.doi or next(f'{key}:{value}' for key, value in paper.external_ids.model_dump(exclude_none=True).items() if key in {'wos', 'pmid'})
-        for source in paper.sources:
-            previous = self.uts.get(source.record_id)
-            if previous and previous != doi:
-                self.conflicts.update((previous, doi))
-            self.uts[source.record_id] = doi
-        old = self.papers.get(doi)
+    @staticmethod
+    def identity_key(record: ProviderWorkEvidence) -> str:
+        ids = record.external_ids.model_dump(exclude_none=True)
+        return ids.get('doi') or next(f'{key}:{ids[key]}' for key in ('wos', 'pmid') if key in ids)
+
+    def add(self, record: ProviderWorkEvidence):
+        key = self.identity_key(record)
+        record_id = record.provenance.record_id
+        previous = self.uts.get(record_id)
+        if previous and previous != key:
+            self.conflicts.update((previous, key))
+        self.uts[record_id] = key
+
+        old = self.records.get(key)
         if old:
             changes = {}
             for field in ('title', 'journal', 'abstract', 'publication_date'):
-                before, after = getattr(old.metadata, field), getattr(paper.metadata, field)
+                before, after = getattr(old, field), getattr(record, field)
                 if before and after and ' '.join(before.split()).casefold() != ' '.join(after.split()).casefold():
                     if field != 'publication_date' or not (before.startswith(after) or after.startswith(before)):
-                        self.conflicts.add(doi)
+                        self.conflicts.add(key)
                 if after and (not before or field == 'publication_date' and len(after) > len(before)):
                     changes[field] = after
-            if old.authors and paper.authors and old.authors != paper.authors:
-                self.conflicts.add(doi)
-            sources = {(s.provider, s.record_id): s for s in (*paper.sources, *old.sources)}
-            paper = old.model_copy(update=dict(metadata=old.metadata.model_copy(update=changes),
-                authors=old.authors or paper.authors, sources=tuple(sources.values()),
-                journal_issns=tuple(sorted(set(old.journal_issns + paper.journal_issns)))))
-        self.papers[doi] = paper
+            if old.authors and record.authors and old.authors != record.authors:
+                self.conflicts.add(key)
+            changes['authors'] = old.authors or record.authors
+            record = old.model_copy(update=changes)
+        self.records[key] = record

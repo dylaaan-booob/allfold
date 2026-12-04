@@ -1,4 +1,4 @@
-"""Values for the independent Paper database, without Markdown workflow state."""
+"""Shared Paper, research, and task authority values."""
 
 from __future__ import annotations
 
@@ -9,12 +9,14 @@ from uuid import UUID
 
 from pydantic import ConfigDict, Field, field_validator
 
+from allfold.source_identity import SerialSource, SourceIdentity, reliable_serial_identifiers
 from allfold.abstract_text import normalize_abstract_text
-from allfold.identifiers import normalize_external_id
-from allfold.pdf_facts import PdfDiscoveryFacts, merge_discovery_facts
+from allfold.identifiers import normalize_external_id, strong_identifiers
+from allfold.pdf_facts import PdfDiscoveryFacts, discovery_facts_from_records, merge_discovery_facts
+from allfold.paper_dates import date_value, known_preprint_families, preprint_query_refs
 from allfold.models import (
-    Author, DomainModel, EvidenceDate, EvidenceDateKind, MetadataSource, NonEmptyStr,
-    ProviderRecordRef, ProviderTopic, parse_publication_date,
+    Author, CanonicalPaper, DomainModel, EvidenceDate, EvidenceDateKind, MetadataSource, NonEmptyStr,
+    ProviderRecordRef, ProviderTopic, ProviderWorkEvidence, parse_publication_date,
 )
 
 
@@ -69,6 +71,17 @@ class PaperMetadata(DomainModel):
     authors: tuple[Author, ...] = ()
     author_keywords: tuple[NonEmptyStr, ...] = ()
     journal_issns: tuple[NonEmptyStr, ...] = ()
+    source_identity: SourceIdentity | None = None
+    source_name: NonEmptyStr | None = None
+    volume: NonEmptyStr | None = None
+    issue: NonEmptyStr | None = None
+    pages: NonEmptyStr | None = None
+    article_number: NonEmptyStr | None = None
+    references: tuple[ProviderRecordRef, ...] = ()
+    citations: tuple[ProviderRecordRef, ...] = ()
+    related_works: tuple[ProviderRecordRef, ...] = ()
+    date_evidence: tuple[EvidenceDate, ...] = ()
+    topics: tuple[ProviderTopic, ...] = ()
     indexed_terms: tuple[ProviderTopic, ...] = ()
     sources: tuple[MetadataSource, ...] = ()
     discovery_facts: tuple[PdfDiscoveryFacts, ...] = Field(default=(), max_length=3)
@@ -77,7 +90,62 @@ class PaperMetadata(DomainModel):
     preprint_evidence: tuple[EvidenceDate, ...] = ()
     preprint_relations: tuple[ProviderRecordRef, ...] = ()
     first_public_at: str | None = None
-    notes: str = ""
+
+    @classmethod
+    def from_canonical(cls, paper: CanonicalPaper, *, records: tuple[ProviderWorkEvidence, ...] = (),
+                       first_public_complete=True) -> PaperMetadata:
+        """Persist bibliography and evidence for the captured direct Paper."""
+        fields = paper.model_dump(include={
+            "authors", "sources", "journal_issns", "source_identity", "source_name", "volume",
+            "issue", "pages", "article_number", "references", "citations", "related_works",
+            "topics", "indexed_terms", "date_evidence",
+        })
+        records = tuple(records)
+        ordinary = tuple(date_value(item) for item in paper.date_evidence
+                         if item.kind != EvidenceDateKind.PREPRINT and item.publication_type != "preprint"
+                         and item.month is not None and item.provider != "repository")
+        proof = tuple(item for item in paper.date_evidence if item.kind == EvidenceDateKind.PREPRINT)
+        relations = set(paper.preprint_relations).union(preprint_query_refs(proof))
+        for identity, family in known_preprint_families(records).items():
+            provider, _, record_id = identity.partition(":")
+            relations.add(ProviderRecordRef(provider=provider, record_id=record_id,
+                                           relation="preprint", version_family=family))
+        preprints = []
+        for item in proof:
+            if item.provider not in {"arxiv", "biorxiv", "medrxiv", "europe_pmc", "crossref"} or not item.record_id:
+                continue
+            identifier = item.record_id
+            if item.provider in {"biorxiv", "medrxiv"} and identifier.rpartition(":")[2].isdigit():
+                identifier = identifier.rpartition(":")[0]
+            try:
+                preprints.append(PreprintResult(provider=item.provider, identifier=identifier, date=date_value(item),
+                    version=item.version, url=item.url, version_family=item.version_family, first_version=item.first_version))
+            except ValueError:
+                # A source event label need not be a supported query identifier.
+                continue
+        facts = discovery_facts_from_records(records, strong_identifiers(paper.external_ids),
+                                             preprint_root=paper.metadata.publication_type == "preprint")
+        first_public = paper.metadata.first_public_at
+        if not first_public_complete:
+            qualified_dates = {record.first_public_at for record in records if record.first_public_at}
+            first_public = qualified_dates.pop() if len(qualified_dates) == 1 else None
+        return cls.model_validate(paper.metadata.model_dump() | fields | {
+            "discovered_at": paper.workflow.discovered_at, "ordinary_dates": ordinary,
+            "discovery_facts": facts, "preprint_evidence": proof, "preprints": tuple(preprints),
+            "preprint_relations": tuple(sorted(relations, key=lambda ref: ref.model_dump_json())),
+            "first_public_at": first_public,
+        })
+
+    @property
+    def actual_journal_issns(self) -> tuple[str, ...]:
+        if isinstance(self.source_identity, SerialSource):
+            return self.source_identity.identifiers
+        return self.journal_issns if self.source_identity is None else ()
+
+    @field_validator("journal_issns")
+    @classmethod
+    def validate_serial_identifiers(cls, values):
+        return reliable_serial_identifiers(values)
 
     @field_validator("discovered_at")
     @classmethod
@@ -121,7 +189,7 @@ class PaperMetadata(DomainModel):
 
 
 class MetadataDelta(DomainModel):
-    """Eligible automatic candidates only; no user notes or whole-record replacement."""
+    """Eligible automatic candidates for narrow, evidence-driven updates."""
 
     model_config = ConfigDict(revalidate_instances="always", str_strip_whitespace=False)
     abstract: str | None = None
@@ -129,6 +197,7 @@ class MetadataDelta(DomainModel):
     preprints: tuple[PreprintResult, ...] = ()
     sources: tuple[MetadataSource, ...] = ()
     discovery_facts: tuple[PdfDiscoveryFacts, ...] = Field(default=(), max_length=3)
+    date_evidence: tuple[EvidenceDate, ...] = ()
     preprint_evidence: tuple[EvidenceDate, ...] = ()
     preprint_relations: tuple[ProviderRecordRef, ...] = ()
     first_public_at: str | None = None
@@ -175,6 +244,40 @@ class BodyReference(DomainModel):
         return value
 
 
+@dataclass(frozen=True)
+class MaterialRecord:
+    """The latest successfully associated original, including a confirmed missing original."""
+    material_id: UUID
+    reference: BodyReference
+    source_version: str | None
+    acquired_at: datetime
+    available: bool
+
+
+@dataclass(frozen=True)
+class ResearchWorkspace:
+    id: UUID
+    name: str
+    deleted_at: datetime | None
+
+
+class VocabularyIdentifier(DomainModel):
+    database: NonEmptyStr
+    term_id: NonEmptyStr
+
+
+class ResearchConcept(DomainModel):
+    name: NonEmptyStr
+    terms: tuple[NonEmptyStr, ...] = ()
+    database_identifiers: tuple[VocabularyIdentifier, ...] = ()
+
+
+class ResearchContext(DomainModel):
+    topic: NonEmptyStr | None = None
+    questions: tuple[NonEmptyStr, ...] = ()
+    concepts: tuple[ResearchConcept, ...] = ()
+
+
 @dataclass(frozen=True, order=True)
 class DirectIdentity:
     namespace: str
@@ -182,8 +285,15 @@ class DirectIdentity:
 
 
 @dataclass(frozen=True)
+class WorkspaceExclusion:
+    id: UUID
+    title: str | None
+    identities: tuple[DirectIdentity, ...]
+
+
+@dataclass(frozen=True)
 class WriteToken:
-    workspace_id: UUID
+    repository_id: UUID
     paper_id: UUID
     metadata_generation: int
     operation_generation: int
@@ -192,14 +302,14 @@ class WriteToken:
 
     @property
     def body_identity(self):
-        return (self.workspace_id, self.paper_id, self.metadata_generation,
+        return (self.repository_id, self.paper_id, self.metadata_generation,
                 self.operation_generation, self.body_generation)
 
 
 @dataclass(frozen=True)
 class RetryToken:
     """Original Paper lifetime authority; field edit generations do not admit Retry."""
-    workspace_id: UUID
+    repository_id: UUID
     paper_id: UUID
     metadata_generation: int
     operation_generation: int
@@ -241,8 +351,8 @@ class CollectionToken:
     lifecycle_id: UUID
 
     @property
-    def workspace_id(self) -> UUID:
-        return self.write.workspace_id
+    def repository_id(self) -> UUID:
+        return self.write.repository_id
 
     @property
     def paper_id(self) -> UUID:
@@ -278,8 +388,8 @@ class DownloadToken:
         return self.write.paper_id
 
     @property
-    def workspace_id(self):
-        return self.write.workspace_id
+    def repository_id(self):
+        return self.write.repository_id
 
 
 @dataclass(frozen=True)
@@ -296,20 +406,27 @@ class DownloadRecord:
 
 @dataclass(frozen=True)
 class PaperRecord:
-    workspace_id: UUID
+    repository_id: UUID
     id: UUID
-    excluded: bool
     metadata_generation: int
     operation_generation: int
-    abstract_generation: int | None
+    abstract_generation: int
     body_generation: int
     identities: tuple[DirectIdentity, ...]
-    metadata: PaperMetadata | None
-    body: BodyReference | None
+    metadata: PaperMetadata
+    material: MaterialRecord | None
     primary_identity: DirectIdentity | None = None
     revision: int = 0
     collection: CollectionRecord | None = None
     download: DownloadRecord | None = None
+
+    @property
+    def body_acquired(self) -> bool:
+        return self.material is not None
+
+    @property
+    def body(self) -> BodyReference | None:
+        return self.material.reference if self.material and self.material.available else None
 
     @property
     def collection_status(self) -> str:
@@ -317,7 +434,7 @@ class PaperRecord:
 
     @property
     def token(self) -> WriteToken:
-        return WriteToken(self.workspace_id, self.id, self.metadata_generation,
+        return WriteToken(self.repository_id, self.id, self.metadata_generation,
                           self.operation_generation, self.abstract_generation, self.body_generation)
 
 
@@ -332,4 +449,3 @@ class CollectionAdmission:
     paper: PaperRecord
     token: CollectionToken | None
     admitted: bool
-    created: bool = False

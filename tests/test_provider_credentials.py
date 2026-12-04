@@ -1,11 +1,10 @@
 """Optional provider keys are explicit secrets, separate from ordinary configuration."""
 from dataclasses import replace
 
-import pytest
 from pydantic import SecretStr
 
 from allfold.application.settings import load_settings, save_settings, SettingsSaveOutcome
-from allfold.config import ConfigurationError, load_config, parse_monitor_definition
+from allfold.config import load_config
 from allfold.integrations.openalex_credentials import credential_path, read_credential
 from safety_config_helpers import current_library
 
@@ -44,46 +43,18 @@ def test_openalex_explicit_credentials_keep_revision_and_clear_contract(tmp_path
     assert read_credential(config)[0] is None
 
 
-def test_selected_providers_survive_settings_save_and_runtime_load(tmp_path):
+def test_provider_configuration_survives_settings_save_and_runtime_load(tmp_path):
     config, _, _, _ = current_library(tmp_path)
-    selected = ("pubmed",)
     order = ("wos", *load_settings(config).draft.provider_order[:-1])
     aliases = {"wos": "Web of Science", "crossref": "Crossref Dates"}
-    saved = save_settings(config, replace(load_settings(config).draft, enabled_providers=selected,
+    saved = save_settings(config, replace(load_settings(config).draft, crossref_mailto="contact@example.org",
                                           provider_order=order, provider_aliases=aliases))
     assert saved.outcome is SettingsSaveOutcome.SAVED
-    assert load_settings(config).draft.enabled_providers == selected
-    assert load_config(config).enabled_providers == selected
+    assert load_config(config).crossref_mailto == "contact@example.org"
+    assert "enabled_providers" not in config.read_text()
     assert load_config(config).provider_order == order
     assert load_settings(config).draft.provider_aliases == aliases
     assert "pubmed" in config.read_text()
-
-
-@pytest.mark.parametrize("legacy", [{"pubmed_query_mode": "broad"}, {"pubmed_query": "cancer"},
-                                     {"enabled_providers": ["europe_pmc"]}])
-def test_retired_configuration_reports_explicit_new_config_guidance(tmp_path, legacy):
-    with pytest.raises(ConfigurationError, match="config.template.yaml"):
-        parse_monitor_definition(tmp_path / "monitor.yaml", {"keyword_expression": "causal",
-            "from_month": "2026-01", "to_month": "2026-12", **legacy})
-
-
-def test_provider_defaults_and_all_nonempty_discovery_combinations(tmp_path):
-    from itertools import combinations
-    from allfold.config import DEFAULT_PROVIDER_ORDER, ENABLED_PROVIDERS
-    from allfold.application.run_projection import preview_run_queries
-    assert ENABLED_PROVIDERS == ('pubmed','openalex')
-    assert DEFAULT_PROVIDER_ORDER[0] == 'pubmed' and 'europe_pmc' in DEFAULT_PROVIDER_ORDER
-    for size in range(1,4):
-        for selected in combinations(('pubmed','wos','openalex'),size):
-            definition = parse_monitor_definition(tmp_path/'monitor.yaml', {'keyword_expression':'causal',
-                'from_month':'2026-01','to_month':'2026-12','enabled_providers':selected})
-            assert definition.enabled_providers == selected
-    with pytest.raises(ConfigurationError, match='one or more'):
-        parse_monitor_definition(tmp_path/'monitor.yaml', {'keyword_expression':'causal',
-            'from_month':'2026-01','to_month':'2026-12','enabled_providers':[]})
-    preview = preview_run_queries('causal AND statist*')['expressions']
-    assert preview['pubmed']['expression'] == '(causal[Title/Abstract] AND statist*[Title/Abstract])'
-    assert set(preview) == {'pubmed', 'openalex', 'wos'}
 
 
 def test_pubmed_secret_never_enters_settings_json_or_ordinary_autosave(tmp_path):

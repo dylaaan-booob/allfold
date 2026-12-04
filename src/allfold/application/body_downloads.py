@@ -45,7 +45,8 @@ class BodyResult:
     candidate_result: CandidateResult | None = None
 
 
-def complete_attempt(reservation, repository, files, output, *, source_url=None, pdf_source=None, fallback_used=None):
+def complete_attempt(reservation, repository, files, output, *, source_url=None, pdf_source=None, fallback_used=None,
+                     source_version=None):
     """Publish the closed transport and associate its exact original attempt.
 
     The caller must already have awaited the actual transport/writer terminal.
@@ -65,7 +66,8 @@ def complete_attempt(reservation, repository, files, output, *, source_url=None,
         if registry._identity != registry._path_identity():
             raise StaleWriteError('Workspace path or database was replaced')
         return repository.complete_download(reservation.download_token, size_bytes=size_bytes, source_url=source_url,
-            pdf_source=pdf_source, fallback_used=fallback_used, direct_identities=reservation.body_request.direct)
+            pdf_source=pdf_source, fallback_used=fallback_used, source_version=source_version,
+            direct_identities=reservation.body_request.direct)
 
 
 def _source_projection(url):
@@ -93,7 +95,7 @@ def _record_source(reservation, stage, rule, reason, attempt, *, origin=None, fa
     registry.record_body_source(reservation, value)
     observe(registry.diagnostics, 'record_pdf_source', dict(record,
         workflow_id=reservation.workflow_id, task_id=reservation.task_id,
-        workspace_id=str(reservation.workspace_id)))
+        repository_id=str(reservation.repository_id)))
 
 
 def _consume_access(reservation, repository, files, candidate, progress, *, recover_service=False):
@@ -504,7 +506,7 @@ def _run(reservation, request, progress):
                     if discovery.status == 'transferred':
                         saved = complete_attempt(reservation, repository, files, transferred['output'],
                             source_url=_source_projection(transferred['final_url']), pdf_source=discovery.pdf_source,
-                            fallback_used=discovery.fallback_used)
+                            fallback_used=discovery.fallback_used, source_version=discovery.candidate.source_version)
                         result = BodyResult('completed', saved, CandidateResult.pdf(transfer_complete=True))
                         _record_source(reservation, discovery.pdf_source, discovery.candidate.rule_id, 'transferred',
                             coordinator.source_attempt,
@@ -609,8 +611,8 @@ def submit_body_download(host, paper, *, candidates=None, service_id=None, calle
     """Trusted composition entry; public callers supply identities through the service."""
     inputs = inputs if inputs is not None else host.capture_inputs()
     registry = host.current(inputs=inputs)
-    if registry.workspace_id != paper.workspace_id:
-        raise StaleWriteError('Download belongs to another Workspace')
+    if registry.repository_id != paper.repository_id:
+        raise StaleWriteError('Download belongs to another Repository')
     # Local content and accepted work win before target validation, access or gate.
     with registry.paper_gate():
         with registry._repository() as repository:
@@ -689,9 +691,7 @@ def body_qualification(paper, *, occupied=False, connected=False, available=True
     """The same finite Paper rule drives both UI and server admission."""
     if paper.body is not None:
         return False, 'local-body'
-    if paper.excluded:
-        return False, 'excluded'
-    if paper.metadata is None or paper.primary_identity is None:
+    if paper.primary_identity is None:
         return False, 'metadata-required'
     if paper.metadata.publication_type == 'preprint':
         return False, 'unsupported-content-type'
@@ -740,19 +740,17 @@ class BodyDownloadService:
     def __init__(self, host, *, local_body=None, http_options=None):
         self.host, self.local_body, self.http_options = host, local_body, http_options
 
-    def _service(self, paper, journals):
-        from allfold.application.workspace import paper_service_assignment, journals_for_paper
-        service_id, assignment = paper_service_assignment(paper.metadata, journals)
-        related = tuple(sorted({journal.access_service_id for journal in journals_for_paper(paper.metadata, journals)
-            if journal.access_service_id}))
+    def _service(self, paper, browser):
+        from allfold.application.browser_services import paper_access_scope
+        service_id, assignment, related = paper_access_scope(paper.metadata, browser)
         return service_id, {'ambiguous': 'service-ambiguous', 'unassigned': 'service-unassigned'}.get(assignment), related
 
-    def start(self, paper_id, workspace_id, *, qualification=None, inputs=None):
+    def start(self, paper_id, repository_id, *, qualification=None, inputs=None):
         from uuid import UUID
         inputs = inputs if inputs is not None else self.host.capture_inputs()
         registry = self.host.current(inputs=inputs)
-        if registry.workspace_id != UUID(str(workspace_id)):
-            raise StaleWriteError('Different Workspace')
+        if registry.repository_id != UUID(str(repository_id)):
+            raise StaleWriteError('Different Repository')
         with registry.paper_gate():
             with registry._repository() as repository:
                 paper = repository.get(paper_id)
@@ -780,19 +778,19 @@ class BodyDownloadService:
         if local:
             return (self.local_body(paper, action='open', inputs=inputs) if self.local_body is not None
                     else BodyResult('local-body', paper))
-        service_id, service_reason, service_ids = self._service(paper, inputs.config.journals)
+        service_id, service_reason, service_ids = self._service(paper, inputs.browser)
         target, facts = saved_pdf_target(paper)
         return submit_body_download(self.host, paper, target=target, facts=facts, service_id=service_id,
             service_reason=service_reason, service_ids=service_ids, inputs=inputs,
             http_options=self.http_options)
 
-    def cancel(self, paper_id, workspace_id, task_id, attempt, *, inputs=None):
+    def cancel(self, paper_id, repository_id, task_id, attempt, *, inputs=None):
         from uuid import UUID
         with self.host.settings_lock:
             if inputs is not None:
                 inputs.verify()
             registry = self.host.peek()
-            if registry is None or registry.workspace_id != UUID(str(workspace_id)):
+            if registry is None or registry.repository_id != UUID(str(repository_id)):
                 return False
             with registry.paper_gate():
                 owner = registry._reservations.get(UUID(str(paper_id)))

@@ -1,12 +1,9 @@
-import {resultLabel} from './run-results.js';
-import {preparationReason,providerNames,recoveryLabel} from './business-results.js';
+import {preparationReason,recoveryLabel} from './business-results.js';
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const kinds={run:'Discover',login:'Login',prepare:'Service Preparation',preprint:'Preprint',covers:'Cover Search'};
+const kinds={login:'Login',prepare:'Service Preparation',preprint:'Preprint',covers:'Cover Search'};
 const outcomes={running:'进行中',completed:'完成',partial:'部分完成',failed:'失败',cancelled:'已取消',
   interrupted:'已中断',uncertain:'结果未确认',needs_attention:'需要处理',opened:'已打开',no_effect:'未产生保存',confirmed:'父条目已确认'};
-const metrics={integrated_candidates:'Discovery 候选',integrated_deduplicated:'去重 Paper',work_location_targets:'Work 定位 DOI',identity_targets:'身份目标',identity_requests:'身份 HTTP 请求',collection_admitted:'已登记采集',collection_reused:'复用采集',collection_registration_failed:'登记失败',excluded_papers:'已排除 Paper',rebuilt_papers:'重建 Paper',total:'总数',processed:'已处理',retrieved:'检索记录',created:'新增 Paper',updated:'更新',
-  pmid_resolution_matched:'已验证 PMID',pmid_resolution_no_match:'无 PMID 匹配',
-  pmid_resolution_conflicts:'PMID 冲突',pmid_resolution_failed:'PMID 查询失败',pmid_resolution_cancelled:'PMID 查询取消',
+const metrics={total:'总数',processed:'已处理',retrieved:'检索记录',created:'新增 Paper',updated:'更新',
   failed:'失败',
   skipped:'跳过',cancelled:'取消',completed:'完成',opened:'已打开',needs_attention:'需要处理',eligible:'符合条件',
   matched:'已匹配',downloaded:'已获取',unchanged:'未变更',candidates:'候选',papers:'Paper',
@@ -15,7 +12,7 @@ const fieldNames={abstract:'摘要',authors:'作者',publication_date:'出版日
 const reasons={runtime_interrupted:'上次运行未留下可确认的最终结果。',connection_lost:'连接中断，最终结果可能未确认。',
   cancelled:'任务已取消。',partial:'部分工作未完成，请展开查看结果。',failed:'任务未完成，请查看问题并导出诊断。',
   needs_attention:'需要人工处理后再继续。',
-  configuration_changed:'配置已变化，任务已停止；请检查当前设置。',workspace_changed:'Workspace 已变化，请核对当前 Paper。',
+  configuration_changed:'配置已变化，任务已停止；请检查当前设置。',workspace_changed:'Repository 已变化，请核对当前 Paper。',
   service_unassigned:'尚未匹配到已保存的 Service。',no_candidates:'当前范围没有候选记录。',
   blocked:'任务被安全检查阻止，请检查当前状态。',browser_unavailable:'Electron 未连接，请重新启动应用后检查任务。',
   invalid_configuration:'配置需要修正，请检查 Settings。',write_failed:'本地写入未完成，请检查文件状态。',unknown:'任务需要进一步检查。'};
@@ -37,9 +34,7 @@ export function historyIntegrityMessage(integrity={}) {
 export function renderHistoryRecord(record) {
   if(!Object.hasOwn(kinds,record.kind))return '';
   const details=record.details || {},stats=record.statistics || {};
-  const status=record.kind==='run' && details.result_status && !['interrupted','uncertain','cancelled'].includes(record.outcome)
-      ? resultLabel(details.result_status):outcomes[record.outcome] || '需要检查';
-  const title=record.kind==='run'?`Run ${providerNames[record.provider] || ''}`:kinds[record.kind] || '任务';
+  const status=outcomes[record.outcome] || '需要检查',title=kinds[record.kind];
   const counts=Object.entries(stats).filter(([key,value])=>metrics[key] && Number.isInteger(value) && (value>0 || ['total','created','confirmed'].includes(key)))
     .map(([key,value])=>`${metrics[key]} ${value}`);
   const messages=[reasonText(details.reason)];
@@ -54,13 +49,9 @@ export function renderHistoryRecord(record) {
     return `<li><span>${esc(item.paper_id?`Paper ${index+1}`:item.service_id?`Service ${index+1}`:`结果 ${index+1}`)}</span> · ${esc(resultText(item))}<p class="s-help">${esc(item.paper_id || '')}${item.service_id || item.service_assignment?` · ${esc(item.service_id || item.service_assignment)}`:''}</p>${item.diagnostic_message?`<p>${esc(item.diagnostic_message)}</p>`:''}${recovery?`<p>${esc(recovery)}</p>`:''}</li>`;
   }).join('');
   const serviceCounts=(details.service_statistics || []).map(service=>`<p>${esc(service.service_id || service.service_assignment)} · ${Object.entries(service).filter(([key,value])=>metrics[key] && Number.isInteger(value)).map(([key,value])=>`${esc(metrics[key])} ${value}`).join(' · ')}</p>`).join('');
-  const sourceRows=(details.run_sources || []).map(source=>`<li>${esc(providerNames[source.provider] || source.provider)} · ${esc(resultLabel(source.status))} · ${esc(source.candidates ?? '—')} candidates · ${esc(source.created ?? '—')} new / ${esc(source.existing ?? '—')} existing${source.problems?` · ${esc(source.problems)} 来源提示`:''}</li>`).join('');
-  const checks=details.wos_checks || {};
-  const savedHints=Number.isInteger(checks.journal_hints)?` · ${esc(checks.journal_hints)} 期刊清单提示`:'';
-  const wosChecks=Number.isInteger(checks.batches)?`<p>WoS Export ${esc(checks.completed_batches ?? 0)}/${esc(checks.batches)} 批次${savedHints} · ${esc(checks.date_hints ?? 0)} 日期提示 · ${esc(checks.unmatched_records ?? 0)} 未匹配记录</p>`:'';
   return `<article class="history-record" data-history-task="${esc(record.task_id)}">
     <div class="history-record-title"><h3>${esc(title)}</h3><strong>${esc(status)}</strong></div>
-    <p class="s-help">${esc(time(record.started_at))} → ${esc(time(record.ended_at))}${record.before_workspace_reset?' · Workspace 重置前的历史任务':''}</p>
+    <p class="s-help">${esc(time(record.started_at))} → ${esc(time(record.ended_at))}</p>
     ${counts.length?`<p class="history-counts">${counts.map(esc).join(' · ')}</p>`:''}
     ${[...new Set(messages.filter(Boolean))].map(message=>`<p class="history-impact">${esc(message)}</p>`).join('')}
     <details><summary>业务详情</summary>
@@ -68,8 +59,6 @@ export function renderHistoryRecord(record) {
       ${saved.length?`<p>已补充：${saved.map(esc).join('、')}</p>`:''}
       ${record.diagnostic_message?`<p>${esc(record.diagnostic_message)}</p>`:''}
       ${recovery?`<p>${esc(recovery)}</p>`:''}
-      ${record.kind==='run' && details.discovery_status?`<p>Discovery · ${esc(resultLabel(details.discovery_status))} / Paper collection · 已登记后独立执行</p>`:''}
-      ${sourceRows?`<ul>${sourceRows}</ul>`:''}${wosChecks}
       ${serviceCounts}${details.omitted_services?'<p>更多 Service 汇总已省略。</p>':''}
       ${rows?`<ol>${rows}</ol>`:''}${details.omitted_results?'<p>更多结果已省略；请结合诊断包中的保留证据。</p>':''}
       <p class="s-help">任务标识 ${esc(record.task_id)}</p>
@@ -90,8 +79,6 @@ export async function requestDiagnosticBundle(taskId,csrf,fetcher=fetch) {
   }
   return response.blob();
 }
-export function resetImpact(scope,plan={}) {
-  return scope==='logs'
-    ? `将清除当前配置的 ${plan.history_records ?? 0} 条运行历史及技术诊断。Workspace、配置、Journals/Services、浏览器登录与已下载的诊断包保留。活动任务期间无法清除。`
-    : `将永久删除整个目录 ${plan.workspace || '已保存 Workspace'} 及其中全部文件，包括 Paper 库、Documents、最近 Run 快照和你后来放入的文件。独立日志保留，旧任务将标记为重置前历史。`;
+export function resetImpact(plan={}) {
+  return `将清除当前配置的 ${plan.history_records ?? 0} 条任务历史及技术诊断。Repository、配置、Journals/Services、浏览器登录与已下载的诊断包保留。活动任务期间无法清除。`;
 }

@@ -7,7 +7,6 @@
   <base href="/static/ui/">
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="style.css">
-  <link rel="stylesheet" href="run.css">
   <link rel="stylesheet" href="workspace-list.css">
   <link rel="stylesheet" href="library-array.css">
   <link rel="stylesheet" href="notifications.css">
@@ -43,10 +42,10 @@
   <script defer src="paragraph-layout.js"></script>
   <script defer src="assets/vendor/cropperjs-1.7.0/cropper.min.js"></script>
   <script defer src="paper-dates.js"></script>
+  <script defer src="research-workspaces.js"></script>
   <script defer src="workspace.js"></script>
   <script defer src="workbench.js"></script>
   <script defer src="developer-inspector.js"></script>
-  <script type="module" src="run.js"></script>
   <script type="module" src="workspace-list-app.js"></script>
   <script type="module" src="login.js"></script>
   <script type="module" src="settings.js"></script>
@@ -137,20 +136,27 @@
     </div>
   </section>
   <main id="selected-view" aria-label="Workspace">
-  <section id="list-view" class="workbench-layout" data-status="candidates" aria-label="Workspace LIST">
+  <section id="list-view" class="workbench-layout" aria-label="Workspace LIST">
     <nav class="navigation-rail" aria-label="LIST navigation">
       <div class="rail-group"><button id="list-index-toggle" class="rail-button" data-sidebar-trigger="index" title="INDEX" disabled aria-label="Index"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h1M3 12h1M3 18h1"/></svg></button></div>
-      <div id="list-status" class="rail-group" role="group" aria-label="Paper status">
-        <button id="list-candidates" class="rail-button" title="CANDIDATES" aria-label="Candidates" aria-pressed="true" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4zM8 8h8M8 12h8M8 16h4"/></svg></button>
-        <button id="list-downloaded" class="rail-button" title="DOWNLOADED" aria-label="Downloaded" aria-pressed="false" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z"/></svg><span id="downloaded-count" class="rail-badge">00</span></button>
-        <button id="list-trash" class="rail-button" title="TRASH" aria-label="Trash" aria-pressed="false" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7"/></svg><span id="trash-count" class="rail-badge">00</span></button>
-      </div>
     </nav>
     <aside id="list-index-sidebar" class="workspace-sidebar" data-sidebar="left" aria-label="Index" tabindex="-1" hidden>
       <div class="sidebar-resize" role="separator" tabindex="0" aria-label="Resize Index" aria-orientation="vertical"></div>
       <div class="sidebar-heading"><span>INDEX</span><button data-sidebar-close aria-label="Close Index">×</button></div>
+      <div class="research-workspace-controls">
+        <select id="research-workspace-select" aria-label="Research Workspace" disabled><option value="">Repository</option></select>
+        <div class="research-workspace-actions">
+          <button id="research-workspace-create" class="s-button" type="button" disabled>New Workspace</button>
+          <button id="research-workspace-rename" class="s-button" type="button" disabled>Rename</button>
+          <button id="research-workspace-delete" class="s-button" type="button" disabled>Delete</button>
+        </div>
+        <details id="research-workspace-deleted" hidden>
+          <summary>Deleted Workspaces</summary>
+          <ul id="research-workspace-deleted-list"></ul>
+        </details>
+      </div>
       <select id="list-source-filter" aria-label="Filter by source" disabled><option value="">All sources</option></select>
-      <div id="list-index" data-sidebar-list tabindex="-1" aria-label="Candidate Papers"></div>
+      <div id="list-index" data-sidebar-list tabindex="-1" aria-label="Papers"></div>
     </aside>
     <div id="list-content" class="workspace-content" tabindex="-1">
       <p id="load-status" role="status">正在载入 Workspace…</p>
@@ -211,11 +217,8 @@
           <button id="next-paper" type="button" aria-label="下一篇 Paper">→</button>
         </nav>
         <div class="paper-action-row">
-          <button id="reject-paper" class="s-button" type="button">Reject</button>
-          <button id="restore-paper" class="s-button" type="button" hidden>Restore</button>
           <button id="paper-download" class="s-button" type="button">Download</button>
           <button id="paper-download-cancel" class="s-button" type="button" hidden>Cancel</button>
-          <button id="paper-collection-retry" class="s-button" type="button" hidden>重试采集</button>
           <button id="paper-locate" class="s-button" type="button" hidden>定位 PDF</button>
         </div>
         <div class="paper-action-status">
@@ -223,8 +226,6 @@
           <p id="paper-download-status" role="status"></p>
         </div>
         <div class="paper-destructive-actions" role="group" aria-label="Destructive actions">
-          <button id="clear-paper-metadata" class="s-button" type="button" hidden>清除 metadata</button>
-          <button id="paper-delete-body" class="s-button" type="button" hidden>删除 PDF</button>
         </div>
       </section>
     </aside>
@@ -330,12 +331,26 @@
     <p id="workspace-search-empty" role="status"></p>
   </dialog>
   <dialog id="history-dialog" class="s-dialog" aria-labelledby="history-title">
-    <h2 id="history-title">运行历史</h2>
+    <h2 id="history-title">任务历史</h2>
     <label>Service <select id="history-service-filter" aria-label="History Service"><option value="">All Services</option></select></label>
     <p class="s-help">最近任务与结果；历史仅供回顾。诊断包只含受限的结构化记录，在本地下载，不自动上传。</p>
     <p id="history-status" class="s-help" role="status" aria-live="polite"></p>
     <div id="history-records"></div>
     <div class="s-actions"><button id="history-refresh" class="s-button" type="button">Refresh</button><button id="history-close" class="s-button" type="button">Close</button></div>
+  </dialog>
+  <dialog id="research-workspace-dialog" class="s-dialog" aria-labelledby="research-workspace-title">
+    <h2 id="research-workspace-title">New Workspace</h2>
+    <form id="research-workspace-form">
+      <div class="s-dialog-body">
+        <label id="research-workspace-name-label">Name <input id="research-workspace-name" maxlength="120" autocomplete="off" required></label>
+        <p id="research-workspace-delete-message" hidden></p>
+        <p id="research-workspace-error" class="s-field-error" role="status" aria-live="polite"></p>
+      </div>
+      <div class="s-actions">
+        <button id="research-workspace-cancel" class="s-button" type="button">Cancel</button>
+        <button id="research-workspace-submit" class="s-button s-primary" type="submit">Save</button>
+      </div>
+    </form>
   </dialog>
   <dialog id="paper-tools-dialog" class="s-dialog" aria-labelledby="paper-tools-title">
     <h2 id="paper-tools-title">Input Abstract</h2>
@@ -348,27 +363,6 @@
       <button id="paper-dialog-cancel" class="s-button" type="button">Cancel</button>
       <button id="paper-dialog-save" class="s-button s-primary" type="button">Save</button>
     </div>
-  </dialog>
-  <dialog id="run-view" aria-labelledby="run-title">
-    <div class="run-background" aria-hidden="true">
-      <img class="run-poster" src="assets/run/poster.png" alt="">
-      <video class="run-loop" src="assets/run/idle.mp4" poster="assets/run/poster.png" preload="auto" loop muted playsinline hidden></video>
-      <video class="run-intro" src="assets/run/intro.mp4" preload="auto" muted playsinline hidden></video>
-    </div>
-    <div id="run-stage-layer" class="run-stage-layer">
-      <h1 id="run-title" tabindex="-1">SELECTING FILES...</h1>
-      <div class="run-status-area">
-        <p class="run-time">ELAPSED <span id="run-elapsed">0:00</span></p>
-        <p id="run-stage" role="status">CHECKING MONITOR</p>
-        <p id="run-inputs" hidden></p>
-        <p id="run-description">Validating monitor settings</p>
-        <div class="run-controls">
-          <button id="run-cancel" class="s-button" hidden>取消 Run</button>
-          <button id="run-minimize" class="s-button" aria-label="收起 Run" hidden>收起</button>
-        </div>
-      </div>
-    </div>
-    <div id="run-wash" hidden aria-hidden="true"></div>
   </dialog>
 </body>
 </html>

@@ -63,20 +63,3 @@ class EvidenceIndex:
                     next_keys.update(index.direct[position] if formal else index._linked_keys(position))
                     yield address
             frontier = next_keys - seen_keys
-
-
-class VerifiedIndex:
-    """Retain each original response, including provider, capability and completeness."""
-
-    def __init__(self, facts):
-        self._facts = tuple(facts)
-        self._postings = defaultdict(list)
-        for position, fact in enumerate(self._facts):
-            self._postings[fact.request.namespace, fact.request.identifier].append(position)
-
-    def for_records(self, records):
-        if not self._facts:
-            return ()
-        keys = {key for record in records for key in related_identifiers(record)}
-        positions = sorted(position for key in keys for position in self._postings.get(key, ()))
-        return tuple(self._facts[position] for position in positions)

@@ -22,12 +22,15 @@ def test_openalex_later_distinct_locations_remain_eligible(cached):
     urls=['https://repository.example.org/'+str(n)+'.pdf' for n in range(20)]
     raw={'doi':paper.doi,'best_oa_location':{'pdf_url':urls[0]},'locations':[
         {'pdf_url':url} for url in [urls[0],*urls]]}
+    raw['best_oa_location']['version'] = 'publishedVersion'
+    raw['locations'][-1]['version'] = 'acceptedVersion'
     class IO:
         def openalex(self,doi):return raw
     seen=[]
     result=PdfDiscovery(paper,io=IO(),facts=(openalex_discovery_facts(raw,datetime.now(timezone.utc)),) if cached else ()).run(
         lambda c:seen.append(c.url) or (CandidateResult.pdf(transfer_complete=True) if c.url==urls[-1] else CandidateResult.failed()))
     assert result.status=='transferred' and result.pdf_source=='P5' and result.fallback_used
+    assert result.candidate.source_version == 'acceptedVersion'
     assert seen==urls
 
 
@@ -1609,6 +1612,31 @@ def test_reader_progress_keeps_distinct_entry_and_reader_cookie_contexts():
     result = PdfDiscovery(paper, io=io, candidates=(candidate,)).run(consume)
     assert calls == [entry]*3 and io.reads == 2
     assert (result.status, result.pdf_source, result.fallback_used) == ('transferred', 'P2', False)
+
+
+@pytest.mark.parametrize('same_link', [True, False])
+def test_reader_recovery_retains_only_the_original_links_reported_pdf_version(same_link):
+    from types import SimpleNamespace
+
+    from allfold.pdf_rules import PdfCandidate
+
+    paper = target('publisher.example.org', article_url='https://publisher.example.org/article')
+    entry = 'https://publisher.example.org/body.pdf'
+    recovered = entry if same_link else 'https://publisher.example.org/other.pdf'
+    initial = PdfCandidate(paper, 'P2', 'API02', 'unknown', entry, source_version='am')
+
+    class IO:
+        def reader(self, candidate, response):
+            return SimpleNamespace(current_candidates=(replace(candidate, url=recovered, recover_access=True),))
+
+    def consume(candidate):
+        if candidate.recover_access:
+            return CandidateResult.pdf(transfer_complete=True)
+        return CandidateResult.current(CurrentResponse(entry, 'text/html', status=403, access='challenge'))
+
+    result = PdfDiscovery(paper, io=IO(), candidates=(initial,)).run(consume)
+    assert result.status == 'transferred' and result.candidate.url == recovered
+    assert result.candidate.source_version == ('am' if same_link else None)
 
 
 def test_observed_redirect_keeps_cookie_progress_when_it_has_no_context_key():

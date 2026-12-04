@@ -8,27 +8,27 @@ from allfold.persistence.safe_write import workspace_operation_lock
 
 def field_revision(paper):
     metadata = paper.metadata
-    values = dict(workspace_id=str(paper.workspace_id), paper_id=str(paper.id),
+    values = dict(repository_id=str(paper.repository_id), paper_id=str(paper.id),
         metadata_generation=paper.metadata_generation, operation_generation=paper.operation_generation,
-        abstract_generation=paper.abstract_generation,
+        abstract_generation=paper.abstract_generation, body_acquired=paper.body_acquired,
         fields={name: metadata.model_dump(mode='json')[name] for name in ('abstract', 'authors', 'publication_date')})
     return hashlib.sha256(json.dumps(values, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
 def fields_payload(paper, revision):
-    if paper.excluded or paper.metadata is None:
-        raise InvalidPaperState('Local field operations require active, complete Paper metadata')
+    if paper.body_acquired:
+        raise InvalidPaperState('Paper metadata is frozen after body acquisition')
     metadata = paper.metadata
-    return dict(workspace_id=str(paper.workspace_id), snapshot_revision=revision,
+    return dict(repository_id=str(paper.repository_id), snapshot_revision=revision,
         revision=field_revision(paper), abstract=metadata.abstract,
         authors=[author.name for author in metadata.authors], publication_date=metadata.publication_date)
 
 
-def edit_paper_fields(workspace, workspace_id, paper_id, revision, *, reset_fields=None, abstract=None,
+def edit_paper_fields(workspace, repository_id, paper_id, revision, *, reset_fields=None, abstract=None,
                       workspace_registry=None):
     with workspace_operation_lock(workspace, create=False):
-        with (workspace_registry._repository(expected_workspace_id=workspace_id) if workspace_registry else
-                PaperRepository.open(workspace, expected_workspace_id=workspace_id)) as repository:
+        with (workspace_registry._repository(expected_repository_id=repository_id) if workspace_registry else
+                PaperRepository.open(workspace, expected_repository_id=repository_id)) as repository:
             paper = repository.get(paper_id)
             fields_payload(paper, repository.revision)
             if field_revision(paper) != revision:

@@ -79,7 +79,7 @@ live-site compatibility guarantee.
 
 `openPaperPage(data, identity, options)` is an internal capability used by
 production metadata/PDF operations, without a standalone public IPC/button. A DOI string or `{doi}` starts
-at `doi.org`; Run has already established the Paper identity. DOI-free
+at `doi.org`; the owning operation uses an already identified Paper. DOI-free
 callers must supply an upstream-established `{confirmed_article_url}` relation.
 A request URL alone is insufficient. Established article URLs retain their
 fragment routes during navigation. The owning Workspace
@@ -155,7 +155,7 @@ suppresses raw third-party transport logging.
 
 The Browser's existing message area shows page-local waiting, Cloudflare handling,
 manual authentication/verification, restored access or failure. These states and
-bounded diagnostic reasons describe the current Page, not a Paper/Run state or a
+bounded diagnostic reasons describe the current Page, not a Paper or task state or a
 retroactive verdict on completed extraction/download. Login/CARSI still own their
 existing credential/consent actions. Solver never submits credentials, MFA or
 business forms. Other CAPTCHA vendors remain manual. A confirmed ordinary body
@@ -194,7 +194,6 @@ captured Workspace branch through `BranchContext.execute_native()` after base
 Paper admission. It has no standalone public extraction button. Date/Abstract and
 independent PDF clues share one detached snapshot. The parallel necessary-API branch
 has separate resources; only all planned branch results and actual cleanup settle the Paper.
-Foreground Run has its own serial slot and ends independently.
 
 The payload carries the existing workflow/task/Paper association,
 `workspace_identity` (the existing 64-hex live Workspace path/inode hash, **not**
@@ -376,7 +375,7 @@ case-insensitive `name`/`property`: `citation_publication_date`,
 and qualified JSON-LD bypass the DOM length rule as separate channels. All four
 channels filter first, then union/deduplicate/suppress month/sort; a rejected long
 record's day cannot suppress an accepted Meta month. Explicit future ordinary
-dates remain, without Run-range filtering or publication/first-public inference.
+dates remain, without query-range filtering or publication/first-public inference.
 
 ### Abstracts
 

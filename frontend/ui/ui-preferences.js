@@ -6,8 +6,8 @@ window.allfoldUIPreferences=(()=>{
     for(const key of ['inbox-rhine.archive-debug','inbox-rhine.developer-mode'])
       localStorage.removeItem(key);
   }catch{ /* Preferences are still usable when storage is unavailable. */ }
-  const keys={fullscreenDisabled:'allfold.ui.fullscreen-disabled',skipStartupIntro:'allfold.ui.skip-startup-intro'};
-  const values={fullscreenDisabled:false,skipStartupIntro:false};
+  const keys={skipStartupIntro:'allfold.ui.skip-startup-intro'};
+  const values={skipStartupIntro:false};
   for(const name of Object.keys(keys)){
     try {
       const saved=localStorage.getItem(keys[name]);
@@ -24,8 +24,6 @@ window.allfoldUIPreferences=(()=>{
     if(failure)throw failure;
   }
   return Object.freeze({
-    fullscreenDisabled:()=>values.fullscreenDisabled,
-    setFullscreenDisabled:value=>set('fullscreenDisabled',value),
     skipStartupIntro:()=>values.skipStartupIntro,
     setSkipStartupIntro:value=>set('skipStartupIntro',value),
   });

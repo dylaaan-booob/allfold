@@ -19,10 +19,10 @@ const cover_search={phase:'Idle',busy:false,supported:false};
 const coverReads=[];
 const covers={};
 const settings={config_path:'/fixture/monitor.yaml',csrf_token:'fixture',issues:[],saved_workspace:'/fixture/workspace',values:{
-  name:'Synthetic Monitor',keyword_expression:'causal',from_month:'2026-01',to_month:'2026-01',output_dir:'workspace',log_level:'INFO',
+  name:'Synthetic Monitor',output_dir:'workspace',log_level:'INFO',
   monitor_revision_exists:'1',monitor_revision_digest:'fixture',library_revision_exists:'1',library_revision_digest:'fixture',
   institution_name:'',institution_idp_entity_id:'',
-  provider_aliases:{},provider_order:['pubmed','openalex','europe_pmc','crossref','arxiv','biorxiv','medrxiv','wos'],enabled_providers:['pubmed','openalex'],
+  provider_aliases:{},provider_order:['pubmed','openalex','europe_pmc','crossref','arxiv','biorxiv','medrxiv','wos'],
   library:{journals:[...journals,emptyJournalRow],groups:Array.from({length:20},(_,i)=>'Group '+i),
     custom_labels:['Label 0','Label 1','Label 2','Only this Journal'],access_services:[{id:'svc_fixture',name:'Synthetic Service',access_method:'manual',access_url:''}]},
 }};
@@ -48,54 +48,50 @@ const journalDates=[
   {kind:'received',year:2025,month:12,day:31,provider:'pubmed',record_id:'12345',publication_type:'journal'},
 ];
 const idleOccupancy=()=>({collection:false,download:false,local:null});
-const collectionState=(values={})=>({status:'not_started',attempt:0,active:false,cleaning_up:false,
-  retry_available:false,retry_reason:null,retry:{token:{metadata_generation:1,operation_generation:1}},...values});
+const collectionState=(values={})=>({status:'not_started',attempt:0,active:false,cleaning_up:false,...values});
 const downloadState=(values={})=>({status:'not_started',attempt:0,active:false,available:false,
   qualification:{metadata_generation:1,operation_generation:1,body_generation:1},...values});
-const paper=(i,status='candidate')=>({
-  id:'paper-'+i,workspace_id:'fixture-library',revision:0,occupancy:idleOccupancy(),
-  collection:collectionState(),download:downloadState(),body_present:status==='downloaded',title:'Synthetic Paper '+i,publication_date:'2026-10',
+const paper=(i,body=false)=>({
+  id:'paper-'+i,repository_id:'fixture-library',revision:0,occupancy:idleOccupancy(),
+  collection:collectionState(),download:downloadState(),body_present:body,body_acquired:body,title:'Synthetic Paper '+i,publication_date:'2026-10',
   ...(i===1?{journal:'Synthetic Journal',publication_type:'journal'}:{conference:'Synthetic Conference',publication_type:'conference'}),
-  first_public_at:i===0?'2022-04':null,ordinary_dates:i===1?['2025-12-31','2026-02','2026-03-13']:['2026-10'],preprints:i===0?[{...conferenceDates[1],date:'2022-04'}]:[],metadata_present:true,excluded:status==='trash',identities:[{namespace:'openalex',value:'W123'}],identity_label:'openalex: W123',
+  first_public_at:i===0?'2022-04':null,ordinary_dates:i===1?['2025-12-31','2026-02','2026-03-13']:['2026-10'],preprints:i===0?[{...conferenceDates[1],date:'2022-04'}]:[],identities:[{namespace:'openalex',value:'W123'}],identity_label:'openalex: W123',
   external_ids:{openalex:'W123',...(i===0?{}:{doi:'10.5555/layout-'+i})},indexed_terms:[{value:'statistics',kind:'topic',source:'openalex'}],
   sources:[{provider:'openalex',record_id:'W123',role:'discovery'}],
   abstract:('An isolated synthetic paragraph for reader scroll verification. '.repeat(12)+'\n\n').repeat(24),
-  authors:['Synthetic Author'],discovered_at:'2026-10-01T00:00:00Z',status,
+  authors:['Synthetic Author'],discovered_at:'2026-10-01T00:00:00Z',
 });
-const records=journals.map((j,i)=>({key:j.issn,papers:[paper(i*2),paper(i*2+1)]}));
+const records=journals.map((j,i)=>({key:j.issn,name:j.name,papers:[paper(i*2),paper(i*2+1)]}));
 records.push(emptyJournal);
 const extractedPapers=process.argv[2] && !normalMotion && !styleOnly && !gridOnly && !resetOnly?JSON.parse(fs.readFileSync(process.argv[2],'utf8')).papers:[];
-if(extractedPapers.length)records.at(-2).papers=extractedPapers.map(paper=>({...paper,workspace_id:'fixture-library'}));
-const workspace={workspace_id:'fixture-library',revision:0,
-  trash:{papers:[]},downloaded:{papers:[{paper:paper(100,'downloaded'),journal:records[0]},{paper:paper(101,'downloaded'),journal:records[1]}]}};
-let observation=0;
+if(extractedPapers.length)records.at(-2).papers=extractedPapers.map(paper=>({...paper,repository_id:'fixture-library'}));
+const workspace={repository_id:'fixture-library',revision:0};
+records[0].papers.push(paper(100,true));
+records[1].papers.push(paper(101,true));
+const researchWorkspaces=new Map();
+let workspaceSequence=0,observation=0;
 function workspacePapers() {
-  return [...records.flatMap(journal=>journal.papers.map(paper=>({paper,journal}))),...workspace.downloaded.papers,...workspace.trash.papers];
+  return records.flatMap(journal=>journal.papers.map(paper=>({paper,journal})));
 }
 function projected({paper,journal},stamp) {
-  const matched=paper.metadata_present && settings.values.library.journals.some(row=>(row.issn || row.eissn)===journal.key);
-  return {admission:{workspace:true,native:true},...paper,observation:stamp,journal_key:matched?journal.key:null};
+  return {admission:{repository:true,native:true},...paper,observation:stamp,
+    source_key:journal.key,source_name:journal.name || paper.journal || journal.key};
 }
 function paperEnvelope(item,extra={},entry=workspacePapers().find(({paper})=>paper===item)) {
   const stamp=++observation;
-  return {workspace_id:workspace.workspace_id,revision:workspace.revision,observation:stamp,paper:projected(entry,stamp),...extra};
+  return {repository_id:workspace.repository_id,revision:workspace.revision,observation:stamp,paper:projected(entry,stamp),...extra};
 }
 function workspaceSnapshot() {
   const stamp=++observation;
   const papers=workspacePapers().map(entry=>projected(entry,stamp));
-  return {workspace_id:workspace.workspace_id,revision:workspace.revision,observation:stamp,initialized:true,csrf_token:'fixture',
-    sources:settings.values.library.journals.map(row=>({key:row.issn || row.eissn,name:row.name})),papers,
-    counts:Object.fromEntries([['candidates','candidate'],['downloaded','downloaded'],['trash','trash']]
-      .map(([key,status])=>[key,papers.filter(paper=>paper.status===status).length]))};
+  return {repository_id:workspace.repository_id,revision:workspace.revision,observation:stamp,initialized:true,csrf_token:'fixture',
+    sources:[...new Map(papers.filter(paper=>paper.source_key).map(paper=>[paper.source_key,{key:paper.source_key,name:paper.source_name}])).values()],papers};
 }
-const run={snapshot:{status:'IDLE',task_id:null,inputs:null,resources_released:true},current_result:null,
-  latest_result:{availability:'not_found'},next_run:{available:false,message:'Offline fixture',inputs:null}};
 let loginState={active:false,phase:'idle',resources_released:true,cancel_requested:false,finished_at:null,services:[]};
 const mimes={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.woff2':'font/woff2','.ttf':'font/ttf','.otf':'font/otf','.png':'image/png','.jpg':'image/jpeg','.webp':'image/webp','.mp4':'video/mp4'};
-let initialWorkspaceFailures=2,rejectAutosave=false,holdWorkspaceResponse,holdPaperActionResponse,resolveInitialCAS,credentialState={ok:false,error:'cas_store_unreadable',configured:false,username:'',revision:'d'.repeat(64)};
+let initialWorkspaceFailures=2,rejectAutosave=false,holdWorkspaceResponse,resolveInitialCAS,credentialState={ok:false,error:'cas_store_unreadable',configured:false,username:'',revision:'d'.repeat(64)};
 const credentialWrites=[],apiRequests=[],apiMutations=[],rendererErrors=[];
 const resetPreviews=[],resetConfirmations=[];
-let holdResetPreview;
 const carsiResources=[
   {production:'First Catalog Product',url:'https://first.example/'},
   {production:'Matched Catalog Product',url:'https://matched.example/'},
@@ -108,8 +104,8 @@ const scopeCandidates=[
   {source_id:'S101',name:'Synthetic Journal',identifiers:['0006-341X']},
   {source_id:'S102',name:'Synthetic Journal',identifiers:['0006-341X','1541-0420']},
 ];
-const collectionRetries=[],fieldWrites=[],bodyActions=[],paperQueries=[];
-let holdFieldResponse,holdFieldRead,holdPaperBatchResponse,localRefreshFailure=false,retryAccessAvailable=false,failCoverDetailOnce=false,holdCoverDetail;
+const fieldWrites=[],bodyActions=[],paperQueries=[];
+let holdFieldResponse,holdFieldRead,holdPaperBatchResponse,localRefreshFailure=false,failCoverDetailOnce=false,holdCoverDetail;
 const artworkRequests=[];
 let holdArtwork,sampleCover;
 const server=http.createServer((req,res)=>{
@@ -119,16 +115,20 @@ const server=http.createServer((req,res)=>{
     if(!['GET','HEAD'].includes(req.method))apiMutations.push(route);
   }
   if(route==='/api/business/bootstrap'){businessSocket.bootstrap(res);return;}
+  if(resetOnly && route==='/api/ui/settings/diagnostics/health'){
+    res.writeHead(200,{'Content-Type':'application/json'});
+    res.end(JSON.stringify({health_repository:{initialized:true},health_config_error:null}));
+    return;
+  }
   if(resetOnly && route==='/api/ui/settings/reset-preview'){
     const scope=url.searchParams.get('scope'),token=scope+'-'+(resetPreviews.length+1);
     resetPreviews.push({scope,token});
-    const plan=scope==='logs'?{history_records:3}:{workspace:settings.saved_workspace};
+    const plan={history_records:3};
     const send=()=>{res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify({reset_plan:plan,reset_token:token}));};
-    const release=holdResetPreview;holdResetPreview=null;
-    if(release)release(send);else send();
+    send();
     return;
   }
-  if(resetOnly && (route==='/settings/workspace-reset' || route==='/settings/logs-reset')){
+  if(resetOnly && route==='/settings/logs-reset'){
     new Response(req,{headers:req.headers}).formData().then(form=>{
       resetConfirmations.push({route,csrf:form.get('csrf_token'),token:form.get('reset_token'),target:form.get('output_dir')});
       res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify({reset_success:true,reset_error:'Reset complete.'}));
@@ -163,44 +163,49 @@ const server=http.createServer((req,res)=>{
     const ids=url.searchParams.getAll('paper_id'),stamp=++observation;
     paperQueries.push(ids);
     const items=new Map(workspacePapers().map(entry=>[entry.paper.id,entry]));
-    const body=JSON.stringify({workspace_id:workspace.workspace_id,revision:workspace.revision,observation:stamp,
+    const body=JSON.stringify({repository_id:workspace.repository_id,revision:workspace.revision,observation:stamp,
       papers:ids.filter(id=>items.has(id)).map(id=>projected(items.get(id),stamp)),missing:ids.filter(id=>!items.has(id))});
     const send=()=>{res.writeHead(200,{'Content-Type':'application/json'});res.end(body);};
     if(holdPaperBatchResponse){const release=holdPaperBatchResponse;holdPaperBatchResponse=null;release(send);}else send();
     return;
   }
-  const action=route.match(/^\/api\/ui\/papers\/([^/]+)\/(reject|restore|unexclude|clear-metadata)$/);
-  if(action){
-    const [,id,kind]=action;
-    const candidate=records.flatMap(journal=>journal.papers.map(paper=>({paper,journal}))).find(entry=>entry.paper.id===id);
-    const entry=candidate || workspace.downloaded.papers.find(entry=>entry.paper.id===id) || workspace.trash.papers.find(entry=>entry.paper.id===id);
-    if(!entry){res.writeHead(404);res.end('{}');return;}
-    if(kind==='reject'){
-      entry.journal.papers=entry.journal.papers.filter(paper=>paper.id!==id);
-      workspace.downloaded.papers=workspace.downloaded.papers.filter(item=>item.paper.id!==id);
-      entry.paper.excluded=true;entry.paper.status='trash';workspace.trash.papers.push(entry);
-    }else if(kind==='clear-metadata'){
-      Object.assign(entry.paper,{title:null,metadata_present:false,abstract:null,authors:[],ordinary_dates:[],preprints:[],first_public_at:null,sources:[],indexed_terms:[],publication_date:null,conference:null,journal:null});
-    }else {
-      workspace.trash.papers=workspace.trash.papers.filter(item=>item.paper.id!==id);
-      entry.paper.excluded=false;entry.paper.status=entry.paper.body_present?'downloaded':entry.paper.metadata_present?'candidate':null;
-      if(entry.paper.status==='candidate')entry.journal.papers.push(entry.paper);
-      else if(entry.paper.status==='downloaded')workspace.downloaded.papers.push(entry);
+  const research=route.match(/^\/api\/research\/workspaces(?:\/([^/]+)(?:\/(rename|delete|restore))?)?$/);
+  if(research){
+    const [,id,action]=research;
+    const entry=researchWorkspaces.get(id),repository_id=workspace.repository_id;
+    const send=(payload,status=200)=>{
+      res.writeHead(status,{'Content-Type':'application/json','X-Allfold-State-Context':businessSocket.stamp()});
+      res.end(JSON.stringify(payload));
+    };
+    if(req.method==='GET'){
+      if(!id)send({repository_id,revision:workspace.revision,workspaces:[...researchWorkspaces.values()].map(item=>item.workspace)});
+      else if(entry)send({repository_id,revision:workspace.revision,...entry,exclusions:[]});
+      else send({message:'Missing Workspace'},404);
+      return;
     }
-    workspace.revision++;entry.paper.revision++;
-    const body=JSON.stringify(paperEnvelope(entry.paper,{},entry));
-    const send=()=>{res.writeHead(200,{'Content-Type':'application/json'});res.end(body);};
-    if(holdPaperActionResponse){const release=holdPaperActionResponse;holdPaperActionResponse=null;release(send);}else send();
-    return;
+    let text='';req.on('data',chunk=>{text+=chunk;});req.on('end',()=>{
+      const body=JSON.parse(text);
+      if(body.repository_id!==repository_id || body.csrf_token!=='fixture'){send({message:'Wrong Repository'},409);return;}
+      let target=entry?.workspace;
+      if(!id){
+        target={id:'workspace-'+ ++workspaceSequence,name:body.name,deleted_at:null};
+        researchWorkspaces.set(target.id,{workspace:target,paper_ids:[]});
+      }else if(!target){send({message:'Missing Workspace'},404);return;}
+      else if(action==='rename')target.name=body.name;
+      else target.deleted_at=action==='delete'?new Date().toISOString():null;
+      workspace.revision++;
+      businessSocket.change({domain:'research-workspace',resource:target.id});
+      send({repository_id,workspace:target});
+    });return;
   }
-  const bodyAction=route.match(/^\/api\/papers\/([^/]+)\/body\/(download|cancel|open|locate|delete)$/);
+  const bodyAction=route.match(/^\/api\/papers\/([^/]+)\/body\/(download|cancel|open|locate)$/);
   if(bodyAction){
     let text='';req.on('data',chunk=>{text+=chunk;});req.on('end',()=>{
-      const body=JSON.parse(text),item=[...records.flatMap(journal=>journal.papers),...workspace.downloaded.papers.map(entry=>entry.paper),...workspace.trash.papers.map(entry=>entry.paper)].find(paper=>paper.id===bodyAction[1]);
+      const body=JSON.parse(text),item=records.flatMap(journal=>journal.papers).find(paper=>paper.id===bodyAction[1]);
       bodyActions.push({id:bodyAction[1],action:bodyAction[2],body});
       if(localRefreshFailure&&bodyAction[2]==='open'){
         res.writeHead(200,{'Content-Type':'application/json'});
-        res.end(JSON.stringify({workspace_id:workspace.workspace_id,outcome:'opened',
+        res.end(JSON.stringify({repository_id:workspace.repository_id,outcome:'opened',
           refresh_error:'PDF 已打开，但状态刷新失败；无需重复操作。'}));return;
       }
       if(bodyAction[2]==='download'){
@@ -209,33 +214,14 @@ const server=http.createServer((req,res)=>{
           available:false,cancel_available:true,received_bytes:2048,total_bytes:null,progress_sequence:1,deadline_ms:Date.now()+30000};
       }
       else if(bodyAction[2]==='cancel')Object.assign(item.download,{cleaning_up:true,cancel_available:false});
-      else if(bodyAction[2]==='delete'){item.body_present=false;item.download.qualification.body_generation++;}
       item.revision++;workspace.revision++;
-      res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(paperEnvelope(item,{outcome:{open:'opened',locate:'locate_requested',delete:'deleted'}[bodyAction[2]] || 'accepted'})));
-    });return;
-  }
-  const retry=route.match(/^\/api\/papers\/([^/]+)\/collection\/retry$/);
-  if(retry){
-    let text='';req.on('data',chunk=>{text+=chunk;});req.on('end',()=>{
-      const body=JSON.parse(text),item=records.flatMap(journal=>journal.papers).find(paper=>paper.id===retry[1]);
-      collectionRetries.push({id:retry[1],body});
-      const valid=body.workspace_id===workspace.workspace_id && body.attempt===item.collection.attempt && body.token.metadata_generation===1 && body.token.operation_generation===1 &&
-        Object.keys(body.token).sort().join(',')==='metadata_generation,operation_generation' && !Object.hasOwn(body,'revision');
-      const accepted=valid && retryAccessAvailable;
-      if(accepted){
-        item.occupancy.collection=true;
-        item.collection=collectionState({status:'running',active:true,attempt:body.attempt+1});
-        item.revision++;workspace.revision++;
-      }
-      res.writeHead(accepted?200:409,{'Content-Type':'application/json'});res.end(JSON.stringify(accepted?
-        paperEnvelope(item):
-        {message:valid?'采集所需的访问条件不可用':'stale retry'}));
+      res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(paperEnvelope(item,{outcome:{open:'opened',locate:'locate_requested'}[bodyAction[2]] || 'accepted'})));
     });return;
   }
   const field=route.match(/^\/api\/papers\/([^/]+)\/(fields|fields\/reset|abstract\/input)$/);
   if(field){
-    const item=[...records.flatMap(journal=>journal.papers),...workspace.downloaded.papers.map(entry=>entry.paper),...workspace.trash.papers.map(entry=>entry.paper)].find(paper=>paper.id===field[1]);
-    const fields=()=>({workspace_id:workspace.workspace_id,snapshot_revision:workspace.revision,
+    const item=records.flatMap(journal=>journal.papers).find(paper=>paper.id===field[1]);
+    const fields=()=>({repository_id:workspace.repository_id,snapshot_revision:workspace.revision,
       revision:JSON.stringify([item.abstract,item.authors,item.publication_date]),
       abstract:item.abstract,authors:item.authors,publication_date:item.publication_date});
     const send=value=>{res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(value));};
@@ -261,7 +247,7 @@ const server=http.createServer((req,res)=>{
     let text='';req.on('data',chunk=>{text+=chunk;});req.on('end',()=>{
       const value=JSON.parse(text);credentialWrites.push(value);
       const matches=value.expected_revision===credentialState.revision;
-      if(matches){credentialState={ok:true,configured:true,username:value.username,revision:'f'.repeat(64)};businessSocket.change('credentials','login','run');}
+      if(matches){credentialState={ok:true,configured:true,username:value.username,revision:'f'.repeat(64)};businessSocket.change('credentials','login');}
       res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(matches?credentialState:{ok:false,error:'cas_revision_conflict'}));
     });return;
   }
@@ -272,8 +258,8 @@ const server=http.createServer((req,res)=>{
       const patch=JSON.parse(text);
       const send=data=>{res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify({...settings,...data}));};
       if(rejectAutosave){send({saved:false,outcome:'WRITE_FAILED',message:'Synthetic offline write'});return;}
-      if(patch.changes.keyword_expression==='lea*'){
-        send({saved:false,outcome:'INVALID_DRAFT',validation:{issues:[{field:'keyword_expression',message:'Prefix needs at least four characters'}]}});
+      if(patch.changes.name===' '){
+        send({saved:false,outcome:'INVALID_DRAFT',validation:{issues:[{field:'name',message:'Application name is required'}]}});
         return;
       }
       if(Object.entries(patch.base).some(([key,value])=>settings.values[key]!==value)){
@@ -293,7 +279,7 @@ const server=http.createServer((req,res)=>{
       if(library){
         settings.values.library=nextLibrary;settings.values.library_revision_digest+='x';
       }
-      businessSocket.change('settings','run',...(library?['library']:[]),...(servicesChanged?['login','browser-services']:[]),
+      businessSocket.change('settings',...(library?['library']:[]),...(servicesChanged?['login','browser-services']:[]),
         ...(sourcesChanged?['workspace-structure']:[]));
       const finish=()=>send({saved:true,outcome:'SAVED'});
       if(library && holdServiceAutosave){
@@ -373,7 +359,7 @@ const server=http.createServer((req,res)=>{
         library.access_services.push(service);
       }
       journal.access_service_id=service.id;settings.values.library_revision_digest+='x';
-      businessSocket.change('settings','library','login','run','browser-services');
+      businessSocket.change('settings','library','login','browser-services');
       send({...settings,saved:true});
     }).catch(error=>send({message:error.message},400));
     return;
@@ -389,7 +375,7 @@ const server=http.createServer((req,res)=>{
   }
   if(route.startsWith('/api/')){
     const data=route==='/api/ui/workspace'?workspaceSnapshot():route==='/api/ui/settings'?settings:route==='/api/ui/library'?librarySnapshot():
-      route==='/api/ui/run'?run:route==='/api/ui/run-expression'?{error:null,expressions:Object.fromEntries(['pubmed','openalex','wos'].map(id=>[id,{expression:'causal',error:null}]))}:route==='/api/ui/library/covers/search'?cover_search:
+      route==='/api/ui/library/covers/search'?cover_search:
       route==='/api/login/state'?loginState:route==='/api/history'?{records:[]}:
       route==='/api/ui/browser-services'?{services:settings.values.library.access_services}:{active:false,phase:'idle',navigation:null,can_cancel:false};
     res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(data));return;
@@ -445,7 +431,7 @@ async function size([width,height],condition){
   await ready(`innerWidth===${contentWidth} && innerHeight===${contentHeight} && (${condition})`);
 }
 async function navigateInRenderer(view) {
-  const section=['login','discover'].includes(view)?view:undefined;
+  const section=view==='login'?view:undefined;
   const page=section?'workflows':view;
   for(let attempt=0;attempt<150;attempt++){
     if(window.workspaceNavigation.go(page,{section,instant:true}))return;
@@ -731,11 +717,9 @@ async function chooseGridJournal(key) {
   await ready(`${librarySelection}===${JSON.stringify(key)}`);
 }
 async function verifyWorkspaceDirectory() {
-  const cases=[['candidates','candidate'],['downloaded','downloaded'],['trash','trash']];
   const unmapped={key:null,papers:[]},added=[];
   const attach=(record,item)=>{
-    if(item.status==='candidate')record.papers.push(item);
-    else workspace[item.status].papers.push({paper:item,journal:record});
+    record.papers.push(item);
     added.push(item.id);
   };
   const ordered=()=>js("Array.from(document.querySelectorAll('#list-index [data-index-id]'),row=>row.dataset.indexId)");
@@ -749,12 +733,7 @@ async function verifyWorkspaceDirectory() {
     discovered_at:'2099-05-01',publication_date:'2099-02',
     sources:Array.from({length:32},(_,i)=>({provider:'fixture',role:'discovery',record_id:'source-'+i}))});
   attach(records[0],a);attach(records[1],b);records.push(unmapped);
-  for(const [key,status] of cases){
-    const item=paper('unassigned-'+key,status);
-    if(status==='trash')Object.assign(item,{title:null,abstract:null,authors:[],ordinary_dates:[],metadata_present:false,identity_label:'doi: 10.5555/trash-id'});
-    attach(unmapped,item);
-  }
-  attach(records[0],paper('trash-with-source','trash'));
+  attach(unmapped,paper('unassigned'));
   workspace.revision++;
   await js('window.uiWorkspace.refresh()');
   assert.deepEqual((await ordered()).slice(0,2),[b.id,a.id]);
@@ -799,8 +778,8 @@ async function verifyWorkspaceDirectory() {
     }
     if(!info.contains($('paper-date')) || info.closest('details') || $('paper-date').textContent!=='2099-02' ||
       !reader.contains(column) || column.clientWidth>720 || column.clientWidth>=reader.clientWidth)throw Error('Reader and Info layout');
-    for(const id of ['previous-paper','next-paper','paper-position','reject-paper','restore-paper','paper-download','paper-download-cancel',
-      'paper-collection-status','paper-download-status','paper-collection-retry','paper-locate','clear-paper-metadata','paper-delete-body']){
+    for(const id of ['previous-paper','next-paper','paper-position','paper-download','paper-download-cancel',
+      'paper-collection-status','paper-download-status','paper-locate']){
       if(!bar.contains($(id)))throw Error('Action outside the Action Bar: '+id);
     }
     const rect=bar.getBoundingClientRect();
@@ -824,41 +803,18 @@ async function verifyWorkspaceDirectory() {
   await ready(`document.getElementById('list-index').firstElementChild.dataset.indexId==='${b.id}'`);
   assert.equal(await js(workspaceSelection),a.id,'Another Paper changed the selected Reader');
 
-  for(const [key] of cases){
-    await click('#list-'+key);
-    const all=await ordered();
-    assert.ok(all.includes('paper-unassigned-'+key) && all.some(id=>id!=='paper-unassigned-'+key));
-    if(await js("document.getElementById('list-index-sidebar').hidden"))await click('#list-index-toggle');
-    await click(`[data-index-id="${all[1]}"]`);
-    await ready(`${workspaceSelection}===${JSON.stringify(all[1])}`);
-    assert.equal(await js("document.getElementById('paper-position').textContent"),`02 / ${String(all.length).padStart(2,'0')}`);
-    await capture('workspace-'+key);
-    await filter(records[0].key);
-    const known=await ordered();
-    assert.ok(known.length>0 && !known.includes('paper-unassigned-'+key),key+' did not apply Journal filtering');
-    await filter('unassigned');
-    assert.deepEqual(await ordered(),['paper-unassigned-'+key]);
-    if(key==='trash'){
-      const label=await js("document.querySelector('[data-index-id=paper-unassigned-trash]').title");
-      assert.equal(label,'doi: 10.5555/trash-id');
-    }
-    await filter(emptyJournal.key);
-    assert.deepEqual(await ordered(),[]);
-    assert.equal(await js("document.getElementById('list-source-filter').value"),emptyJournal.key);
-    assert.ok(await js("document.getElementById('list-empty-state').getClientRects().length>0 && document.getElementById('list-reader').hidden"));
-    assert.ok(await js("document.getElementById('paper-action-bar').hidden && document.getElementById('paper-info').hidden"));
-    if(key==='candidates')await click('#list-index-toggle');
-    await click('#list-clear-source');
-    assert.deepEqual(await ordered(),all);
-    if(key==='candidates'){
-      assert.ok(await js("document.getElementById('list-index-sidebar').hidden && document.activeElement.id==='list-index-toggle'"));
-    }else assert.equal(await js("document.activeElement.id"),'list-source-filter');
-  }
+  const all=await ordered();
+  assert.ok(all.includes('paper-unassigned'));
+  await filter(records[0].key);
+  const known=await ordered();
+  assert.ok(known.length>0 && !known.includes('paper-unassigned'));
+  await filter('unassigned');
+  assert.deepEqual(await ordered(),['paper-unassigned']);
   await filter(records[0].key);
   await click('#search-open');
   await js("Object.assign(document.getElementById('s-search'),{value:'Aardvark result'}).dispatchEvent(new Event('input'))");
   await click('#workspace-search-option-0');
-  await ready(`${workspaceSelection}==='${a.id}' && document.getElementById('list-view').dataset.status==='candidates'`);
+  await ready(`${workspaceSelection}==='${a.id}'`);
 
   records[0].papers=records[0].papers.filter(item=>item!==a);
   records[1].papers.push(a);a.revision++;workspace.revision++;
@@ -868,7 +824,6 @@ async function verifyWorkspaceDirectory() {
   assert.ok((await ordered()).includes(a.id));
   for(const record of records)record.papers=record.papers.filter(item=>!added.includes(item.id));
   records.pop();
-  for(const state of [workspace.downloaded,workspace.trash])state.papers=state.papers.filter(({paper})=>!added.includes(paper.id));
   workspace.revision++;
   businessSocket.change(...added.map(id=>({domain:'paper',resource:id})));
   await ready("!paperStore.get('paper-sort-a') && document.getElementById('list-reader').hidden");
@@ -911,11 +866,11 @@ async function verifyLibraryManagement() {
   await click(gridSelector);
   await chooseCategory('subject','all');
 
-  const key='0003-1305',record={key,papers:[]},item=paper('unfollow','downloaded');
+  const key='0003-1305',record={key,papers:[]},item=paper('unfollow',true);
   item.journal='New Synthetic Journal';item.conference=null;item.journal_issns=[key];
-  workspace.downloaded.papers.push({paper:item,journal:record});workspace.revision++;
+  record.papers.push(item);records.push(record);workspace.revision++;
   businessSocket.change({domain:'paper',resource:item.id});
-  await ready("workspaceReader.entry('paper-unfollow')?.sourceKey==='unassigned'");
+  await ready("workspaceReader.entry('paper-unfollow')?.sourceKey==='0003-1305'");
   const attach=async()=>{
     await click('#s-add-journal');
     await js("document.getElementById('s-add-query').value='New Synthetic Journal'");
@@ -985,18 +940,17 @@ async function verifyLibraryManagement() {
   await click('#s-dialog-actions .s-primary');
   await ready(`!document.querySelector('#s-journals [data-journal="${key}"]') && window.allfoldAutosave.status==='Saved'`);
   assert.ok(await js(selectionCleared),'Unfollowing the current Journal selected a replacement Journal');
-  await ready("workspaceReader.entry('paper-unfollow')?.sourceKey==='unassigned'");
+  await ready("workspaceReader.entry('paper-unfollow')?.sourceKey==='0003-1305'");
   await navigate('workspace');
   assert.equal(await js("workspaceList.openPaper('paper-unfollow')"),true);
-  assert.equal(await js("document.getElementById('list-view').dataset.status"),'downloaded');
   assert.equal(await js("document.getElementById('paper-source').textContent"),item.journal);
   assert.equal(await js("paperStore.get('paper-unfollow').body_present"),true);
   await navigate('library');
   await attach();
   await click('#s-remove-journal');
   await click('#s-dialog-actions .s-primary');
-  await ready("window.allfoldAutosave.status==='Saved' && workspaceReader.entry('paper-unfollow')?.sourceKey==='unassigned'");
-  workspace.downloaded.papers=workspace.downloaded.papers.filter(({paper})=>paper!==item);workspace.revision++;
+  await ready("window.allfoldAutosave.status==='Saved' && workspaceReader.entry('paper-unfollow')?.sourceKey==='0003-1305'");
+  records.splice(records.indexOf(record),1);workspace.revision++;
   businessSocket.change({domain:'paper',resource:item.id});
   await ready("!paperStore.get('paper-unfollow')");
 }
@@ -1647,6 +1601,47 @@ async function verifyJournalCoverCrop() {
   await click('#s-dialog-actions button:first-child');
 }
 
+async function verifyWorkspaceManagement() {
+  if(await js("document.getElementById('list-index-sidebar').hidden"))await click('#list-index-toggle');
+  const picker='research-workspace-select';
+  const names=()=>js(`Array.from(document.getElementById('${picker}').options,option=>option.textContent)`);
+  const select=id=>js(`(()=>{const input=document.getElementById('${picker}');input.value=${JSON.stringify(id)};input.dispatchEvent(new Event('change'));})()`);
+  const rows=()=>js("Array.from(document.querySelectorAll('#list-index [data-index-id]'),row=>row.dataset.indexId)");
+  async function save(control,setting,expected) {
+    await click('#research-workspace-'+control);
+    if(setting!==null)await js(`document.getElementById('research-workspace-name').value=${JSON.stringify(setting)}`);
+    await click('#research-workspace-submit');
+    await ready(`!document.getElementById('research-workspace-dialog').open && ${expected}`);
+  }
+  const reads=workspaceReads(),libraryRevision=settings.values.library_revision_digest;
+  await js("window.sharedRepositoryPaper=paperStore.get('paper-1')");
+  await save('create','Methods',`document.getElementById('${picker}').value==='workspace-1'`);
+  researchWorkspaces.get('workspace-1').paper_ids=['paper-1'];workspace.revision++;
+  businessSocket.change({domain:'research-workspace',resource:'workspace-1'});
+  await ready("workspaceReader.ids().join(',')==='paper-1'");
+  await click('[data-index-id="paper-1"]');
+  await save('rename','Methods revised',`document.getElementById('${picker}').selectedOptions[0]?.textContent==='Methods revised'`);
+  assert.deepEqual(await rows(),['paper-1']);
+  await save('create','Applications',`document.getElementById('${picker}').value==='workspace-2'`);
+  assert.deepEqual(await rows(),[]);
+  assert.ok(await js("paperStore.get('paper-1')===sharedRepositoryPaper"));
+  await select('workspace-1');
+  await ready("workspaceReader.ids().join(',')==='paper-1'");
+  await save('delete',null,`document.getElementById('${picker}').value==='' && !document.getElementById('research-workspace-deleted').hidden`);
+  assert.deepEqual(await names(),['Repository','Applications']);
+  assert.ok((await rows()).includes('paper-1'));
+  await click('#research-workspace-deleted summary');
+  await click('#research-workspace-deleted-list button');
+  await ready(`document.getElementById('${picker}').value==='workspace-1' && workspaceReader.ids().join(',')==='paper-1'`);
+  assert.ok(await js("paperStore.get('paper-1')===sharedRepositoryPaper && document.getElementById('research-workspace-deleted').hidden"));
+  assert.equal(workspaceReads(),reads,'Switching Workspaces reread the Repository');
+  assert.equal(settings.values.library_revision_digest,libraryRevision);
+  researchWorkspaces.get('workspace-1').paper_ids=['paper-2'];workspace.revision++;
+  await js('window.uiWorkspace.refresh()');
+  assert.deepEqual(await rows(),['paper-2'],'An explicit refresh also rereads the selected Workspace membership');
+  await select('');
+}
+
 async function verifySettingsReset() {
   const workspace='[data-reset-scope="workspace"]',logs='[data-reset-scope="logs"]';
   const dialogOpen="document.getElementById('s-dialog').open";
@@ -1659,6 +1654,9 @@ async function verifySettingsReset() {
   assert.deepEqual(resetPreviews,[]);
 
   await click('[data-settings-open="data"]');
+  await click('details:has(#s-health-refresh) summary');
+  await click('#s-health-refresh');
+  await ready("document.getElementById('s-health-result').textContent==='Repository 已就绪。'");
   assert.equal(await js(visible(logs)),true,'Logs Reset is available in ordinary mode');
   await click(logs+' summary');
   await ready(readyToConfirm(logs));
@@ -1679,36 +1677,9 @@ async function verifySettingsReset() {
   assert.equal(await js("document.getElementById('s-workspace-apply').disabled"),false);
   await click('[data-settings-open="developer"]');
   await click(mode);
-  assert.equal(await js(visible(workspace)),true);
-  const pending=new Promise(resolve=>{holdResetPreview=resolve;});
-  await click(workspace+' summary');
-  const release=await pending;
+  assert.equal(await js(visible(workspace)),false,'Developer Mode restored an old Workspace Reset');
   await click(mode);
-  release();
-  await click(mode);
-  assert.equal(await js(`document.querySelector('${workspace}').open`),false,'Developer Mode retained an open Workspace preview');
-  assert.equal(await js(readyToConfirm(workspace)),false);
-
-  await click(workspace+' summary');
-  await ready(readyToConfirm(workspace));
-  await click(workspace+' [data-reset-confirm]');
-  const warning=await js("document.getElementById('s-dialog-body').textContent");
-  assert.ok(warning.includes(settings.saved_workspace),'Confirmation omitted the actual Workspace path');
-  assert.match(warning,/全部文件.*永久删除|永久删除.*全部文件/);
-  assert.match(warning,/后来/);
-  await js(`(window.oldResetConfirmation=document.querySelector('${confirm}'),document.querySelector('${mode}').click())`);
-  assert.equal(await js(dialogOpen),false,'Leaving Developer Mode kept a destructive confirmation open');
-  await click(mode);
-  await click(workspace+' summary');
-  await ready(readyToConfirm(workspace));
-  await click(workspace+' [data-reset-confirm]');
-  await js("window.oldResetConfirmation.click()");
   assert.equal(resetConfirmations.length,1);
-  const current=resetPreviews.at(-1).token;
-  await click(confirm);
-  await ready(`!${dialogOpen}`);
-  assert.equal(resetConfirmations.length,2);
-  assert.deepEqual(resetConfirmations.at(-1),{route:'/settings/workspace-reset',csrf:'fixture',token:current,target:null});
 }
 
 app.whenReady().then(async()=>{
@@ -1739,7 +1710,7 @@ app.whenReady().then(async()=>{
         await ready("window.fixtureIntroLoadFailed && !document.querySelector('#startup-intro')");
         assert.equal(await js("document.getElementById('load-status').checkVisibility()"),true);
         (await held)();
-        await ready("window.uiWorkspace.ready() && !document.getElementById('list-candidates').disabled");
+        await ready("window.uiWorkspace.ready() && !document.getElementById('list-index-toggle').disabled");
         await navigate('settings');
       });
       assert.deepEqual(rendererErrors,[]);
@@ -1784,7 +1755,7 @@ app.whenReady().then(async()=>{
         await cdp.sendCommand('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'no-preference'}]});
         initialWorkspaceFailures=0;firstCAS=false;
         await win.loadURL(url);
-        await ready("window.uiWorkspace?.ready() && !document.getElementById('list-candidates').disabled");
+        await ready("window.uiWorkspace?.ready() && !document.getElementById('list-index-toggle').disabled");
         await ready("document.querySelector('#startup-intro:modal > div')?.firstElementChild");
         await click('#startup-intro > button');
         assert.equal(await js("allfoldUIPreferences.skipStartupIntro()"),false);
@@ -1848,7 +1819,7 @@ app.whenReady().then(async()=>{
     assert.ok(!apiRequests.includes('/api/ui/library/journals/search'),'Browsing or refreshing Library triggered Journal Search');
     await navigate('workspace');
     await js("window.dispatchEvent(new Event('focus'))");
-    await ready("window.uiWorkspace?.ready() && !document.getElementById('list-candidates').disabled");
+    await ready("window.uiWorkspace?.ready() && !document.getElementById('list-index-toggle').disabled");
     await js("document.getElementById('message-close').click()");
     await verifyWorkspaceDirectory();
     for(const actual of extractedPapers) {
@@ -1998,28 +1969,30 @@ app.whenReady().then(async()=>{
     await js("document.getElementById('s-journal-labels').open=false");
 
     await verifyLibraryManagement();
-    await ready("window.workspaceRun.available()");
+    await ready("window.uiWorkspace.ready()");
     const firstWorkspaceResponse=new Promise(resolve=>{holdWorkspaceResponse=resolve;});
-    settings.values.library.journals[0].name='Earlier saved source name';
+    records[0].name='Earlier saved source name';
+    records[0].papers.forEach(paper=>paper.revision++);workspace.revision++;
     businessSocket.change('library','workspace-structure');
     const releaseWorkspace=await firstWorkspaceResponse;
-    settings.values.library.journals[0].name='Synthetic Journal 0';
+    records[0].name='Synthetic Journal 0';
+    records[0].papers.forEach(paper=>paper.revision++);workspace.revision++;
     businessSocket.change('library','workspace-structure');
     releaseWorkspace();
-    await ready("window.workspaceRun.available() && window.workspaceReader.entry('paper-0')?.sourceName==='Synthetic Journal 0'");
+    await ready("window.uiWorkspace.ready() && window.workspaceReader.entry('paper-0')?.sourceName==='Synthetic Journal 0'");
     await navigate('workspace');
     await js("workspaceList.openPaper('paper-0')");
     await check(async navigate=>{
-      await navigate('discover');
-      const field=document.querySelector('[data-monitor="expression"]');field.value='lea*';field.dispatchEvent(new Event('input',{bubbles:true}));
+      await navigate('settings');
+      const field=document.querySelector('[data-monitor="name"]');field.value=' ';field.dispatchEvent(new Event('input',{bubbles:true}));
     });
-    await ready("document.querySelector('[data-monitor=expression]').getAttribute('aria-invalid')==='true' && document.activeElement.dataset.monitor==='expression' && workspaceNavigation.current()==='workflows'");
+    await ready("document.querySelector('[data-monitor=name]').getAttribute('aria-invalid')==='true' && document.activeElement.dataset.monitor==='name' && workspaceNavigation.current()==='settings'");
     await check(()=>{
-      const field=document.querySelector('[data-monitor="expression"]');field.value='causal';field.dispatchEvent(new Event('input',{bubbles:true}));
+      const field=document.querySelector('[data-monitor="name"]');field.value='Synthetic Monitor';field.dispatchEvent(new Event('input',{bubbles:true}));
     });
     await ready("window.allfoldAutosave.status==='Saved'");
     await check(()=>{
-      if(document.querySelector('.s-validation-error') || document.querySelector('[data-monitor="expression"]').getAttribute('aria-invalid')==='true' || document.getElementById('s-message').textContent.includes('Prefix needs'))throw Error('Saved expression retains obsolete validation errors');
+      if(document.querySelector('.s-validation-error') || document.querySelector('[data-monitor="name"]').getAttribute('aria-invalid')==='true' || document.getElementById('s-message').textContent.includes('Application name is required'))throw Error('Saved name retains obsolete validation errors');
     });
     await check(async navigate=>{
       await navigate('login');
@@ -2085,7 +2058,8 @@ app.whenReady().then(async()=>{
       window.wf08InfoHidden=$('list-sidebar').hidden;$('paper-detail').scrollTop=160;window.wf08Scroll=$('paper-detail').scrollTop;
       const range=document.createRange();range.selectNodeContents($('paper-abstract'));getSelection().removeAllRanges();getSelection().addRange(range);
     })()`);
-    Object.assign(records[0].papers[0],{revision:1,occupancy:{...idleOccupancy(),collection:true},collection:collectionState({status:'queued',attempt:1,active:true})});
+    Object.assign(records[0].papers[0],{occupancy:{...idleOccupancy(),collection:true},collection:collectionState({status:'queued',attempt:1,active:true})});
+    records[0].papers[0].revision++;
     workspace.revision++;
     await js('window.uiWorkspace.refresh()');
     await js(`(()=>{
@@ -2129,7 +2103,7 @@ app.whenReady().then(async()=>{
     records[0].papers.push(discovered);
     businessSocket.change({domain:'paper',resource:discovered.id});
     await ready(`window.workspaceReader.entry('${discovered.id}')?.sourceKey==='${records[0].key}'`);
-    assert.equal(await js(`workspaceReader.ids('candidates','${emptyJournal.key}').length`),0,'Reassignment kept the Paper in the old source filter');
+    assert.equal(await js(`workspaceReader.ids('${emptyJournal.key}').length`),0,'Reassignment kept the Paper in the old source filter');
     records[0].papers.pop();workspace.revision++;
     businessSocket.change({domain:'paper',resource:discovered.id});
     await ready(`!paperStore.get('${discovered.id}') && !document.querySelector('[data-index-id="${discovered.id}"]')`);
@@ -2139,7 +2113,6 @@ app.whenReady().then(async()=>{
     businessSocket.change({domain:'paper',resource:'paper-0'});
     const deliverPaperBatch=await paperBatchHeld;
     try {
-      await js(`(()=>{if(!window.workspaceRun.available() || window.uiRun.active())throw Error('Paper query occupied foreground Run controls');})()`);
       Object.assign(records[0].papers[0],{occupancy:idleOccupancy(),collection:collectionState({status:'completed',attempt:1})});
       businessSocket.change({domain:'paper',resource:'paper-0'});
     }finally{deliverPaperBatch();}
@@ -2147,10 +2120,10 @@ app.whenReady().then(async()=>{
     await js("window.dispatchEvent(new Event('focus'))");
     if(workspaceReads()!==progressWorkspaceReads)
       throw Error('Paper invalidation or healthy focus reread the Workspace');
-    await js(`(()=>{if(document.getElementById('paper-collection-status').textContent!=='采集完成' || !document.getElementById('paper-collection-retry').hidden)throw Error('empty completed collection still loads or retries');})()`);
+    await js(`(()=>{if(document.getElementById('paper-collection-status').textContent!=='采集完成' || document.getElementById('paper-collection-retry'))throw Error('empty completed collection still loads or retries');})()`);
     await capture('wf08-collection-completed');
     // Collection is finished: public Download drives resource invalidations,
-    // while Reader, Reject and unrelated Run navigation stay available.
+    // while Reader and Workspace navigation stay available.
     const bodyPaper=records[0].papers[0];
     if(await js("document.getElementById('list-sidebar').hidden"))await click('[data-sidebar-trigger=info]');
     bodyPaper.download={status:'not_started',active:false,available:true,cancel_available:false,attempt:0,
@@ -2169,18 +2142,22 @@ app.whenReady().then(async()=>{
     Object.assign(bodyPaper.download,{reason:'service-unprepared',source_observations:[{pdf_stage:'P4',pdf_rule:'R060',pdf_reason:'service-unprepared',service_id:'svc_'+'1'.repeat(32),subsequent_attempted:true}]});
     await js('window.uiWorkspace.refresh()');
     await js(`(()=>{const status=document.getElementById('paper-download-status');if(!status.textContent.includes('尚未 Prepare') || !status.title.includes('svc_'))throw Error('Missing scoped access reason');})()`);
-    bodyPaper.body_present=true;bodyPaper.download.status='completed';bodyPaper.download.warning='下载已结束，但临时文件清理失败。';
+    const acquiredPaper=records[0].papers.find(item=>item.id==='paper-100');
+    acquiredPaper.download=downloadState({status:'completed',source_observations:bodyPaper.download.source_observations,
+      warning:'下载已结束，但临时文件清理失败。'});
+    acquiredPaper.revision++;workspace.revision++;
     await js('window.uiWorkspace.refresh()');
+    await js("window.workspaceList.openPaper('paper-100')");
     await js(`(()=>{const status=document.getElementById('paper-download-status');if(status.hidden || !status.textContent.startsWith('下载成功') || !status.title.includes('尚未 Prepare') || !status.textContent.includes('临时文件清理失败'))throw Error('Later success lost earlier source evidence or cleanup warning');})()`);
-    bodyPaper.body_present=false;bodyPaper.download.status='failed';bodyPaper.download.warning=null;
+    await js("window.workspaceList.openPaper('paper-0')");
     bodyPaper.download.reason=null;
     bodyPaper.download.source_observations=[];
     await js('window.uiWorkspace.refresh()');
     const bodyWorkspaceReads=apiRequests.filter(route=>route==='/api/ui/workspace').length;
     await js("document.getElementById('paper-download').click()");
     await ready("!window.workspaceReader.busy() && document.getElementById('paper-download-status').textContent.includes('2 KB')");
-    if(bodyActions.length!==1 || Object.keys(bodyActions[0].body).sort().join(',')!=='csrf_token,qualification,workspace_id' || bodyActions[0].body.qualification.attempt!==0)throw Error('Download request supplied network/file capabilities');
-    await js(`(()=>{if(document.getElementById('reject-paper').disabled || !window.workspaceRun.available())throw Error('Download locked unrelated reader or Run controls');})()`);
+    if(bodyActions.length!==1 || Object.keys(bodyActions[0].body).sort().join(',')!=='csrf_token,qualification,repository_id' || bodyActions[0].body.qualification.attempt!==0)throw Error('Download request supplied network/file capabilities');
+    await js(`(()=>{if(window.workspaceReader.busy() || !window.uiWorkspace.ready())throw Error('Download locked unrelated Reader controls');})()`);
     const bodyBatchHeld=new Promise(resolve=>{holdPaperBatchResponse=resolve;});
     businessSocket.change({domain:'paper',resource:bodyPaper.id});
     const deliverBodyBatch=await bodyBatchHeld;
@@ -2199,35 +2176,34 @@ app.whenReady().then(async()=>{
       getSelection().removeAllRanges();getSelection().addRange(range);
       window.wf10SelectedText=range.toString();reader.scrollTop=160;window.wf10BodyScroll=reader.scrollTop;
     });
-    records[0].papers=records[0].papers.filter(item=>item.id!==bodyPaper.id);
-    Object.assign(bodyPaper,{status:'downloaded',body_present:true,occupancy:idleOccupancy(),
+    Object.assign(bodyPaper,{body_present:true,body_acquired:true,occupancy:idleOccupancy(),
       download:{...bodyPaper.download,status:'completed',active:false,cancel_available:false,pdf_source:'P3',fallback_used:false,
         qualification:{metadata_generation:1,operation_generation:1,body_generation:2}}});
-    workspace.downloaded.papers.push({paper:bodyPaper,journal:records[0]});bodyPaper.revision++;workspace.revision++;
+    bodyPaper.revision++;workspace.revision++;
     businessSocket.change({domain:'paper',resource:bodyPaper.id});
-    await ready("document.getElementById('list-view').dataset.status==='downloaded'");
+    await ready("paperStore.get('paper-0').body_present");
     await js(`(()=>{
       const $=id=>document.getElementById(id);
-      if($('list-view').dataset.status!=='downloaded' || $('view-paper-title').textContent!=='Synthetic Paper 0' ||
+      if($('view-paper-title').textContent!=='Synthetic Paper 0' ||
         $('paper-detail')!==wf08Reader || $('paper-detail').scrollTop!==wf10BodyScroll || !wf10SelectedText ||
         getSelection().getRangeAt(0).toString()!==wf10SelectedText || $('paper-download').textContent!=='打开 PDF' || !$('paper-download-cancel').hidden)
-        throw Error('Completed body did not preserve the same Reader in Downloaded');
+        throw Error('Completed body did not preserve the same shared Reader');
       getSelection().removeAllRanges();
     })()`);
     await js("document.getElementById('paper-detail').scrollTop=0");
     await capture('wf10-download-completed');
     const nativeAvailabilityReads=apiRequests.filter(route=>route==='/api/ui/workspace').length;
-    bodyPaper.admission={workspace:true,native:false};
+    bodyPaper.admission={repository:true,native:false};
     businessSocket.change('paper-availability');
-    await ready("document.getElementById('paper-download').disabled && document.getElementById('paper-locate').disabled && !document.getElementById('reject-paper').disabled");
-    bodyPaper.admission={workspace:true,native:true};
+    await ready("document.getElementById('paper-download').disabled && document.getElementById('paper-locate').disabled");
+    bodyPaper.admission={repository:true,native:true};
     businessSocket.change('paper-availability');
     await ready("!document.getElementById('paper-download').disabled && !document.getElementById('paper-locate').disabled");
     if(apiRequests.filter(route=>route==='/api/ui/workspace').length!==nativeAvailabilityReads)
       throw Error('Native operation admission reread the Workspace');
     await js("document.getElementById('paper-locate').click()");
     await ready("!document.getElementById('paper-locate').disabled");
-    if(bodyActions.at(-1)?.action!=='locate' || Object.keys(bodyActions.at(-1).body).sort().join(',')!=='body_generation,csrf_token,workspace_id' || bodyActions.at(-1).body.body_generation!==2)
+    if(bodyActions.at(-1)?.action!=='locate' || Object.keys(bodyActions.at(-1).body).sort().join(',')!=='body_generation,csrf_token,repository_id' || bodyActions.at(-1).body.body_generation!==2)
       throw Error('Locate did not carry only the current body qualification');
     localRefreshFailure=true;
     await js("document.getElementById('paper-download').click()");
@@ -2240,54 +2216,35 @@ app.whenReady().then(async()=>{
     await js('window.uiWorkspace.refresh()');
     if(bodyActions.length!==localCount)throw Error('Refresh repeated the successful shell action');
     await js('window.allfoldUI.notice(\'\')');
-    const beforeLocal=structuredClone(bodyPaper);
-    workspace.downloaded.papers=workspace.downloaded.papers.filter(entry=>entry.paper.id!==bodyPaper.id);
-    Object.assign(bodyPaper,{title:null,abstract:null,notes:null,authors:[],ordinary_dates:[],preprints:[],
-      publication_date:null,first_public_at:null,sources:[],indexed_terms:[],author_keywords:[],journal_issns:[],
-      journal:null,conference:null,publication_type:null,
-      metadata_present:false,excluded:true,status:'trash',occupancy:{...idleOccupancy(),local:'read'}});
-    workspace.trash.papers.push({paper:bodyPaper,journal:records[0]});bodyPaper.revision++;workspace.revision++;
+    bodyPaper.body_present=false;bodyPaper.revision++;workspace.revision++;
     await js('window.uiWorkspace.refresh()');
-    await js(`(()=>{const $=id=>document.getElementById(id);
-      if($('paper-locate').hidden || $('paper-download').disabled || $('paper-delete-body').hidden || !$('paper-delete-body').disabled)
-        throw Error('Identity-only Trash local actions or actual cleanup gate missing');})()`);
-    bodyPaper.occupancy=idleOccupancy();bodyPaper.revision++;workspace.revision++;
-    await js('window.uiWorkspace.refresh()');
-    await capture('wf10-local-body-trash');
-    await js("document.getElementById('paper-delete-body').click()");
-    await ready("['paper-download','paper-download-cancel','paper-locate','paper-delete-body'].every(id=>document.getElementById(id).hidden)");
-    if(bodyActions.at(-1)?.action!=='delete' || bodyActions.at(-1).body.body_generation!==2 || bodyPaper.download.qualification.body_generation!==3)
-      throw Error('Trash deletion did not address the captured body generation');
+    await ready("paperStore.get('paper-0').body_acquired && document.getElementById('paper-locate').hidden");
+    await js("document.getElementById('s-developer-mode').click()");
+    assert.equal(await js("document.getElementById('paper-dev-tools').hidden"),true);
     await click('#list-sidebar [data-sidebar-close]');
-    // Restore the controlled fixture for the remaining independent UI scenarios.
-    workspace.trash.papers=workspace.trash.papers.filter(entry=>entry.paper.id!==bodyPaper.id);
-    Object.assign(bodyPaper,beforeLocal,{revision:bodyPaper.revision+1});
-    workspace.downloaded.papers=workspace.downloaded.papers.filter(entry=>entry.paper.id!==bodyPaper.id);
-    Object.assign(bodyPaper,{status:'candidate',body_present:false,download:downloadState({available:true})});
-    records[0].papers.unshift(bodyPaper);workspace.revision++;
-    await js("window.uiWorkspace.refresh().then(()=>window.workspaceList.openPaper('paper-0'))");
 
     // Background fields/status cannot replace an open Abstract draft or a pending save.
-    const originalAbstract=records[0].papers[0].abstract,originalDates=[...records[0].papers[0].ordinary_dates];
-    records[0].papers[0].abstract=null;records[0].papers[0].revision++;workspace.revision++;
-    await js(`window.uiWorkspace.refresh().then(()=>{const toggle=document.getElementById('s-developer-mode');toggle.checked=true;toggle.dispatchEvent(new Event('change'));})`);
+    const editable=records[0].papers[1];
+    const originalAbstract=editable.abstract,originalDates=[...editable.ordinary_dates];
+    editable.abstract=null;editable.revision++;workspace.revision++;
+    await js("window.uiWorkspace.refresh().then(()=>window.workspaceList.openPaper('paper-1'))");
     await ready("!document.getElementById('paper-abstract-input').disabled");
     assert.ok(await js(`(()=>{
       const abstract=document.getElementById('paper-abstract');
       return abstract.textContent==='Unknown' && !abstract.childElementCount && abstract.offsetHeight<2*parseFloat(getComputedStyle(abstract).lineHeight);
     })()`),'Missing abstract must display one line of normal text');
-    const originalInputDate=records[0].papers[0].publication_date;
-    Object.assign(records[0].papers[0],{abstract:'Background supplied Abstract',publication_date:'2027-03'});
-    records[0].papers[0].revision++;workspace.revision++;
+    const originalInputDate=editable.publication_date;
+    Object.assign(editable,{abstract:'Background supplied Abstract',publication_date:'2027-03'});
+    editable.revision++;workspace.revision++;
     await js('window.uiWorkspace.refresh()');
     await ready("document.getElementById('paper-abstract').textContent.includes('Background supplied Abstract') && document.getElementById('paper-abstract-input').disabled && !document.querySelector('[data-paper-reset=abstract]').disabled");
     await js(`(()=>{for(const name of ['abstract','publication_date']){const input=document.querySelector('[data-paper-reset="'+name+'"]');input.checked=true;input.dispatchEvent(new Event('change',{bubbles:true}));}})()`);
     await ready("!document.getElementById('paper-reset-fields').disabled");
     await js("document.getElementById('paper-reset-fields').click()");
-    await ready("window.paperStore.get('paper-0').abstract===null && !window.workspaceReader.busy()");
-    if(fieldWrites.at(-1)?.id!=='paper-0' || fieldWrites.at(-1)?.action!=='fields/reset' || !fieldWrites.at(-1)?.valid ||
-      records[0].papers[0].publication_date!==null)throw Error('Idle field tools sent an obsolete revision after background fields changed');
-    records[0].papers[0].publication_date=originalInputDate;records[0].papers[0].revision++;workspace.revision++;
+    await ready("window.paperStore.get('paper-1').abstract===null && !window.workspaceReader.busy()");
+    if(fieldWrites.at(-1)?.id!==editable.id || fieldWrites.at(-1)?.action!=='fields/reset' || !fieldWrites.at(-1)?.valid ||
+      editable.publication_date!==null)throw Error('Idle field tools sent an obsolete revision after background fields changed');
+    editable.publication_date=originalInputDate;editable.revision++;workspace.revision++;
     await js('window.uiWorkspace.refresh()');
     await ready("!document.getElementById('paper-abstract-input').disabled");
     const reconnectFields=new Promise(resolve=>{holdFieldRead=resolve;});
@@ -2301,8 +2258,8 @@ app.whenReady().then(async()=>{
     await js(`(()=>{document.getElementById('paper-abstract-input').click();const input=document.getElementById('paper-input-text');input.value='Unsubmitted WF08 draft';input.dispatchEvent(new Event('input'));window.wf08Draft=input;})()`);
     businessSocket.disconnect();
     await ready("!businessState.connected()");
-    records[0].papers[0].ordinary_dates.push('2098-01-01');records[0].papers[0].revision++;workspace.revision++;
-    await ready("businessState.connected() && paperStore.get('paper-0').ordinary_dates.includes('2098-01-01')");
+    editable.ordinary_dates.push('2098-01-01');editable.revision++;workspace.revision++;
+    await ready("businessState.connected() && paperStore.get('paper-1').ordinary_dates.includes('2098-01-01')");
     await js(`(()=>{const input=document.getElementById('paper-input-text');if(input!==wf08Draft || input.value!=='Unsubmitted WF08 draft' || !document.getElementById('paper-tools-dialog').open)throw Error('background increment replaced local draft');})()`);
     let deliverField;
     const fieldHeld=new Promise(resolve=>{holdFieldResponse=send=>{deliverField=send;resolve();};});
@@ -2311,50 +2268,18 @@ app.whenReady().then(async()=>{
     await js(`(()=>{if(document.getElementById('paper-input-text').value!=='Unsubmitted WF08 draft' || !document.getElementById('paper-tools-dialog').open)throw Error('status/snapshot disrupted pending save');})()`);
     deliverField();
     await ready("!document.getElementById('paper-tools-dialog').open && document.getElementById('paper-abstract').textContent.includes('Unsubmitted WF08 draft')");
-    records[0].papers[0].abstract=originalAbstract;records[0].papers[0].ordinary_dates=originalDates;records[0].papers[0].revision++;workspace.revision++;
+    editable.abstract=originalAbstract;editable.ordinary_dates=originalDates;editable.revision++;workspace.revision++;
     await js("window.uiWorkspace.refresh().then(()=>{const toggle=document.getElementById('s-developer-mode');toggle.checked=false;toggle.dispatchEvent(new Event('change'));})");
-    records[0].papers[0].revision++;workspace.revision++;
-    Object.assign(records[0].papers[0],{occupancy:{...idleOccupancy(),collection:true},
+    editable.revision++;workspace.revision++;
+    Object.assign(editable,{occupancy:{...idleOccupancy(),collection:true},
       collection:collectionState({status:'failed',attempt:1,active:true,cleaning_up:true})});
     await js('window.uiWorkspace.refresh()');
-    await js(`(()=>{if(!document.getElementById('paper-collection-retry').disabled || !document.getElementById('paper-collection-status').textContent.includes('清理'))throw Error('Retry was available before cleanup');})()`);
-    const retryRevision=++records[0].papers[0].revision;workspace.revision++;
-    Object.assign(records[0].papers[0],{occupancy:idleOccupancy(),
-      collection:collectionState({status:'failed',attempt:1,retry_available:true,reason:'storage-error'})});
-    await js('window.uiWorkspace.refresh()');
-    await ready("!document.getElementById('paper-collection-retry').disabled");
-    await js("document.getElementById('paper-collection-retry').click()");
-    await ready("document.getElementById('app-notice-summary').textContent.includes('访问条件不可用')");
-    // Prepare changes command admission while the read-only Retry button stays available.
-    const preparedWorkspaceRevision=workspace.revision;
-    const loginWorkflow='wf08-prepare-retry';
-    loginState={active:true,phase:'preparing',workflow_id:loginWorkflow,resources_released:false,cancel_requested:false,finished_at:null,services:[
-      {id:'svc_fixture',name:'Synthetic Service',access_method:'manual',access_url:'',
-        preparation:{status:'Preparing',workflow_id:loginWorkflow}}]};
-    businessSocket.change('login');
-    await navigate('login');
-    await ready("!document.getElementById('login-cancel').hidden");
-    await ready("window.workspaceRun.available()");
-    retryAccessAvailable=true;
-    loginState={...loginState,active:false,phase:'completed',resources_released:true,finished_at:new Date().toISOString(),services:loginState.services.map(service=>
-      ({...service,preparation:{...service.preparation,status:'Opened'}}))};
-    businessSocket.change('login','run','paper-availability');
-    await ready("document.getElementById('login-status').textContent.includes('1 / 1 Services opened')");
-    await navigate('workspace');
-    await ready("!document.getElementById('paper-collection-retry').disabled");
-    await js(`(()=>{if(!document.getElementById('paper-collection-status').textContent.includes('数据库'))throw Error('Storage failure was hidden as running');})()`);
-    if(workspace.revision!==preparedWorkspaceRevision || records[0].papers[0].revision!==retryRevision)throw Error('Prepare qualification refresh changed content revisions');
-    await capture('wf08-retry-ready');
-    await js("document.getElementById('paper-collection-retry').click()");
-    await ready("document.getElementById('paper-collection-status').textContent==='正在采集' && !window.workspaceReader.busy()");
-    if(collectionRetries.length!==2 || collectionRetries[1].id!=='paper-0' || Object.hasOwn(collectionRetries[1].body,'revision') || Object.keys(collectionRetries[1].body.token).length!==2 ||
-      collectionRetries[1].body.workspace_id!==workspace.workspace_id || collectionRetries[1].body.attempt!==1 ||
-      JSON.stringify(collectionRetries[0].body)!==JSON.stringify(collectionRetries[1].body))throw Error('Retry did not dispatch the captured Paper qualification');
-    records[0].papers[0].revision++;workspace.revision++;
-    Object.assign(records[0].papers[0],{occupancy:idleOccupancy(),collection:collectionState({status:'completed',attempt:2})});
-    // The resource invalidation is independent of the foreground Run.
-    businessSocket.change({domain:'paper',resource:'paper-0'});
-    await ready("document.getElementById('paper-collection-status').textContent==='采集完成' && document.getElementById('paper-collection-retry').hidden");
+    await ready("document.getElementById('paper-collection-status').textContent.includes('清理')");
+    editable.revision++;workspace.revision++;
+    Object.assign(editable,{occupancy:idleOccupancy(),
+      collection:collectionState({status:'failed',attempt:1,reason:'storage-error'})});
+    businessSocket.change({domain:'paper',resource:editable.id});
+    await ready("document.getElementById('paper-collection-status').textContent.includes('数据库')");
     await check(()=>{
       const $=id=>document.getElementById(id);
       if($('list-api-completion-open') || $('api-completion-dialog') || $('api-completion-open') || $('paper-preprint-lookup'))throw Error('Retired action UI is still present');
@@ -2363,7 +2288,7 @@ app.whenReady().then(async()=>{
       window.workspaceList.openPaper('paper-0');
       document.querySelector('#list-sidebar [data-sidebar-close]').click();
     });
-    await ready("window.workspaceRun.available()");
+    await ready("window.uiWorkspace.ready()");
     await check(async navigate=>{
       const $=id=>document.getElementById(id),assert=(ok,message)=>{if(!ok)throw Error(message);},sleep=ms=>new Promise(r=>setTimeout(r,ms));
       assert([...$('paper-dates').querySelectorAll('dt')].map(node=>node.textContent).join('|')==='Dates|Preprint','Reader date labels differ');
@@ -2419,11 +2344,12 @@ app.whenReady().then(async()=>{
       assert($('list-view').dataset.sidebarMode==='docked' && JSON.stringify(localStorage.getItem('allfold.workbench-layout'))===before,'Developer mode changed ordinary preferences');
       trigger.click();tool.click();
       $('list-index').scrollTop=200;trigger.click();
-      $('list-downloaded').click();assert($('list-view').dataset.status==='downloaded','Downloaded entry did not switch the LIST classification');
-      $('list-candidates').click();
-      assert(index.hidden && !info.hidden,'Changing Paper state changed Docked expansion');
+      const filter=$('list-source-filter');
+      filter.value='0004-0000';filter.dispatchEvent(new Event('change'));
+      filter.value='';filter.dispatchEvent(new Event('change'));
+      assert(index.hidden && !info.hidden,'Changing the source filter changed Docked expansion');
       trigger.click();
-      assert($('list-index').scrollTop===200,'Candidate Index lost its scroll across a folded status change');
+      assert($('list-index').scrollTop===200,'Index lost its scroll across a folded source change');
       assert(!$('list-info-empty').hidden,'Open Info did not show the unselected state');
       window.workspaceList.openPaper('paper-0');layoutReader.scrollTop=180;
     });
@@ -2712,7 +2638,7 @@ app.whenReady().then(async()=>{
       }
       if(document.querySelector('[data-monitor="pdfConcurrency"]'))throw Error('Inactive PDF controls must stay hidden');
       if($('s-save') || document.querySelector('.header-browse #s-save'))throw Error('ordinary global SAVE remains');
-      if($('s-settings').querySelector('[data-monitor="name"], [data-monitor="displayName"], #s-institution'))throw Error('Settings contains task-owned fields');
+      if($('s-settings').querySelector('[data-monitor="displayName"], #s-institution'))throw Error('Settings contains task-owned fields');
       if($('s-settings').querySelector('.navigation-rail').getBoundingClientRect().width<36)throw Error('Settings navigation rail missing');
       const settings=$('s-settings'),main=settings.querySelector('.workspace-content'),system=$('settings-system-sidebar');
       const closed=main.clientWidth,tool=settings.querySelector('[data-sidebar-trigger]');
@@ -2725,14 +2651,13 @@ app.whenReady().then(async()=>{
       main.dispatchEvent(new MouseEvent('click',{bubbles:true,detail:1}));
       if(!system.hidden)throw Error('Outside pointer did not dismiss Settings System');
       window.visualDebug.inherit('workbench.sidebarMode');
-      await navigate('discover');
-      if($('workflows-page').querySelector('[data-sidebar],#workflow-nav') || !$('login-main').getClientRects().length ||
-          !$('s-run').getClientRects().length)throw Error('Workflows sections do not share the continuous page');
+      await navigate('settings');
+      if($('workflows-page').querySelector('[data-sidebar],#workflow-nav,#s-run') ||
+          !$('s-provider-heading').getClientRects().length)throw Error('Provider settings are not in Application settings');
       if($('s-providers').children.length!==8)throw Error('Provider selection is missing');
       $('s-providers').querySelector('[data-provider=crossref]').click();
-      if(!document.querySelector('[data-monitor=crossrefMailto]').getClientRects().length ||
-          !document.querySelector('[data-run-start]').getClientRects().length ||
-          !$('s-run-records').getClientRects().length)throw Error('Provider selection displaced Discover controls or results');
+      if(!document.querySelector('[data-monitor=crossrefMailto]').getClientRects().length)
+        throw Error('Crossref contact is unavailable');
       $('s-providers').querySelector('[data-provider=wos]').click();$('s-wos-access').click();
       if(document.activeElement.id!=='login-heading')throw Error('Open Login did not focus the Login section');
     });
@@ -2830,86 +2755,9 @@ app.whenReady().then(async()=>{
     if(apiMutations.length!==beforeArrayTuning)throw Error('ARRAY visual actions sent a business write');
     if(workspaceReads()!==arrayWorkspaceReads)throw Error('ARRAY visual actions reread Workspace');
     await verifyVisualExchange();
-    await navigate('discover');
-    await capture('workflows-discover');
-    await js("document.querySelector('#s-providers [data-provider=crossref]').click(),document.getElementById('s-provider-heading').scrollIntoView({block:'start'})");
-    await capture('workflows-provider');
-    const integratedSummary={availability:'available',provider:'integrated',status:'incomplete',
-      outcome:'COMPLETED_WITH_ERRORS',coverage_status:'partial',created_papers:2,existing_papers:1,
-      finished_at:'2026-11-07T01:00:00Z',resolved_date_range:{from_date:'2026-01-01',to_date:'2026-03-31'},
-      journals:[],statistics:{integrated_candidates:3,integrated_deduplicated:3,conflicts:1,identity_targets:2,identity_requests:3,collection_admitted:2,collection_registration_failed:1},
-      issues:[{category:'discovery',severity:'error',message:'pubmed / Synthetic Journal: request failed'}],
-      details:{provider_runs:[
-        {provider:'openalex',source:'Synthetic Journal',status:'complete',candidates:3,retained:3,limitations:[]},
-        {provider:'pubmed',source:'Synthetic Journal',status:'failed',candidates:0,retained:0,limitations:['request failed']}]}};
-    run.latest_result=integratedSummary;
-    await js("window.uiRunPage.refresh()");
-    await check(()=>{
-      const root=document.querySelector('#s-run-records .s-run-record');
-      root.querySelector('details').open=true;
-      const text=root.innerText;
-      for(const expected of ['完成，检索不完整','2 new papers','1 already saved','Provider Details','Candidates','Distinct Papers','Paper collection','Identity targets','Identity HTTP requests','Collection admitted','Registration failed','Identity conflicts','openalex','pubmed','request failed','检索'])if(!text.includes(expected))throw Error('Missing Integrated result: '+expected);
-      if(/Source Resolution|OpenAlex records/.test(text) || root.querySelector('.s-run-coverage'))throw Error('Obsolete OpenAlex result surface');
-      const content=document.getElementById('workflows-content');
-      if(content.scrollWidth>content.clientWidth+1)throw Error('Run result overflows constrained content');
-    });
-    await js("document.getElementById('s-run-records').scrollIntoView({block:'start'})");
-    await capture('run-results-partial');
-    await js("document.querySelector('#s-run-records .s-run-provider-details').scrollIntoView({block:'start'})");
-    await capture('run-results-partial-details');
-    for(const [status,retrieval,outcome] of [
-      ['completed','complete','COMPLETED'],['completed','empty','COMPLETED'],
-      ['failed','failed','FAILED'],['cancelled','cancelled','CANCELLED'],
-      ['capture_issues','complete','COMPLETED_WITH_ERRORS'],
-      ['completed_with_notices','complete','COMPLETED_WITH_WARNINGS']]){
-      const hasHits=['complete','partial'].includes(retrieval);
-      run.latest_result={...integratedSummary,status,outcome,coverage_status:retrieval,
-        created_papers:hasHits?2:0,existing_papers:hasHits?1:0,
-        statistics:{integrated_candidates:hasHits?6:0,integrated_deduplicated:hasHits?3:0},
-        issues:status==='capture_issues'?[{category:'write',severity:'error',message:'Synthetic Paper creation failed'}]:
-          status==='completed_with_notices'?[{category:'snapshot_write',severity:'warning',message:'Synthetic snapshot unavailable'}]:[],
-        details:{provider_runs:integratedSummary.details.provider_runs.map(row=>({...row,
-          status:retrieval,candidates:hasHits?3:0,retained:hasHits?3:0,limitations:[]}))}};
-      await js('window.uiRunPage.refresh()');
-      const rendered=await js("document.querySelector('#s-run-records [data-result-status]').dataset.resultStatus");
-      if(rendered!==status)throw Error('Run terminal status changed: '+status+' / '+rendered);
-    }
-    run.current_result={...integratedSummary,outcome:'COMPLETED_WITH_ERRORS',finished_at:'2026-11-29T12:00:00Z',
-      journals:[{key:'0006-341X',name:'Synthetic WoS Journal',status:'observed',records:2,identifiers:[]}],
-      statistics:{...integratedSummary.statistics,returned_records:2,eligible_records:1,unmatched_journal_records:1},
-      details:{...integratedSummary.details,query_finished:false,search_total:3,
-        provider_runs:[{provider:'wos',source:'Synthetic WoS Journal',status:'partial',candidates:3,
-          retained:2,created:1,existing:1,limitations:['batch_count_mismatch']},...integratedSummary.details.provider_runs],
-        batches:[{first:1,last:3,expected:3,exported:2,eligible:1,complete:false,issues:['batch_count_mismatch']}],
-        date_warnings:[{record_number:1,doi:'10.5555/wos',reasons:['PD_PY_year_conflict']}]},
-      issues:[{category:'snapshot_write',severity:'warning',message:'Synthetic result not saved'}]};
-    await js("window.uiRunPage.refresh().then(()=>{document.querySelector('#s-providers [data-provider=wos]').click();})");
-    await check(()=>{
-      const records=document.getElementById('s-run-records');
-      const root=records.querySelector('[data-run-record=current]');
-      root.querySelector('.s-run-provider-details').open=true;
-      root.querySelector('[data-result-detail=normal-journals]').open=true;
-      const text=root.innerText;
-      for(const expected of ['Journal Coverage','Synthetic WoS Journal','Export batches','Export 1–3','导出记录数与预期不一致','Publication date hints','出版日期与出版年份不一致','最近结果未保存','Unmatched Journal records','wos','openalex','pubmed'])if(!text.includes(expected))throw Error('Missing unified WoS result: '+expected);
-      if(records.querySelectorAll('.s-run-record').length!==2)throw Error('The unsaved Run must appear beside its separate saved predecessor');
-    });
-    await js("document.getElementById('s-run-records').scrollIntoView({block:'start'})");
-    await capture('run-results-wos');
-    await js("document.querySelector('#s-run-records .s-run-provider-details').scrollIntoView({block:'start'})");
-    await capture('run-results-wos-details');
-    run.current_result=null;
-    run.latest_result={availability:'unsupported',error:'旧版运行记录，请重新运行生成结果。'};
-    await js("window.uiRunPage.refresh()");
-    await check(()=>{
-      const rows=document.querySelectorAll('#s-run-records .s-run-record');
-      if(!rows[0].innerText.includes('旧版运行记录，请重新运行生成结果。'))throw Error('Missing old Integrated rerun prompt');
-      if(rows.length!==1)throw Error('Unsupported unified snapshot must not restore a separate legacy result');
-    });
-    await js("document.getElementById('s-run-records').scrollIntoView({block:'start'})");
-    await capture('run-results-unsupported');
     await navigate('settings');
     await capture('settings');
-    await ready("window.workspaceRun.available()");
+    await ready("window.uiWorkspace.ready()");
     const pendingWorkspaceSnapshot=new Promise(resolve=>{holdWorkspaceResponse=resolve;});
     businessSocket.change('workspace-structure');
     const releasePendingWorkspace=await pendingWorkspaceSnapshot;
@@ -2936,18 +2784,14 @@ app.whenReady().then(async()=>{
 
     await check(async navigate=>{
       const $=id=>document.getElementById(id),assert=(ok,message)=>{if(!ok)throw Error(message);};
-      await navigate('discover');
-      if(document.querySelectorAll('[data-discovery-provider]').length!==3)throw Error('Integrated Provider choices missing');
-      if(!document.querySelector('[data-provider="pubmed"]') || !document.querySelector('[data-monitor="pubmedKey"]'))throw Error('PubMed provider or optional credential missing');
-      if(document.querySelector('[data-discovery-provider="europe_pmc"]'))throw Error('Europe PMC must remain completion-only');
-      if(!document.querySelector('[data-discovery-provider="pubmed"]').checked || !document.querySelector('[data-discovery-provider="openalex"]').checked)throw Error('PubMed/OpenAlex Discovery defaults missing');
-      const starts=[...document.querySelectorAll('#s-run [data-run-start]')].filter(node=>!node.hidden && node.getClientRects().length);
-      if(starts.length!==1)throw Error('Run must expose one unified selected-source action');
-      if(document.querySelector('[data-discovery-provider="wos"]').checked)throw Error('WoS must not become enabled automatically');
-      const input=document.querySelector('#s-run [data-monitor="name"]');input.focus();input.value='First autosave';input.dispatchEvent(new Event('input',{bubbles:true}));
+      await navigate('settings');
+      if(!document.querySelector('[data-provider="pubmed"]') || !document.querySelector('[data-monitor="pubmedKey"]'))
+        throw Error('PubMed optional credential is missing');
+      if(document.querySelector('[data-discovery-provider],[data-run-start]'))throw Error('Retired search inputs remain');
+      const input=document.querySelector('#s-settings [data-monitor="name"]');input.focus();input.value='First autosave';input.dispatchEvent(new Event('input',{bubbles:true}));
       const pending=window.allfoldAutosave.flush();await new Promise(resolve=>setTimeout(resolve,20));
       input.value='Newer autosave';input.dispatchEvent(new Event('input',{bubbles:true}));
-      await navigate('settings');await navigate('discover');
+      await navigate('library');await navigate('settings');
       assert(input.value==='Newer autosave','workspace navigation overwrote newer input');
       assert(await pending,'autosave flush failed');assert(input.value==='Newer autosave','late response overwrote newer input');
       assert(await window.allfoldAutosave.flush(),'final autosave did not settle');assert(window.allfoldAutosave.status==='Saved','settled autosave not Saved');
@@ -3056,7 +2900,7 @@ app.whenReady().then(async()=>{
     });
     rejectAutosave=false;
     await check(async()=>{if(!await window.allfoldAutosave.flush())throw Error('recovered draft did not save');});
-    await ready("window.uiWorkspace?.ready() && !document.getElementById('list-candidates').disabled");
+    await ready("window.uiWorkspace?.ready() && !document.getElementById('list-index-toggle').disabled");
     await navigate('workspace');
     await js("document.querySelector('#list-view [data-sidebar-trigger=info]').click()");
     await js(`(()=>{
@@ -3065,12 +2909,8 @@ app.whenReady().then(async()=>{
       if(panel.hidden)$('developer-inspector-open').click();
       if(document.querySelector('[data-visual-value="workbench.sidebarPreferredWidth"]').value!=='440' || $('developer-inspector-status').textContent!=='Saved')throw Error('Reload lost the saved visual snapshot');
       if(!$('developer-inspector-undo').disabled || !$('developer-inspector-redo').disabled)throw Error('Reload retained history from the previous session');
-      $('run-view').show();
     })()`);
     const inspectorSuspended="document.getElementById('developer-inspector').hidden && document.getElementById('developer-inspector-open').disabled";
-    await ready(inspectorSuspended);
-    await js("document.getElementById('run-view').close()");
-    await ready("!document.getElementById('developer-inspector').hidden");
     await js("document.getElementById('history-dialog').showModal()");
     await ready(inspectorSuspended);
     await js("document.getElementById('history-dialog').close()");
@@ -3093,53 +2933,7 @@ app.whenReady().then(async()=>{
       if(dates!=='2025-12-31 · 2026-02 · 2026-03-13|—')throw Error('Reader ordinary dates differ: '+dates);
       if(document.querySelector('[data-enrich]') || document.getElementById('keep-paper') || document.querySelector('[data-workflow="kept"]'))throw Error('Retired business action remains executable');
     });
-    await ready("!document.getElementById('reject-paper').disabled");
-    const pendingReject=new Promise(resolve=>{holdPaperActionResponse=resolve;});
-    await js("document.getElementById('reject-paper').click()");
-    const releaseReject=await pendingReject;
-    await js("allfoldUI.request('/api/papers/paper-1/fields')");
-    releaseReject();
-    await ready("!window.workspaceReader.ids('candidates').includes('paper-1') && window.workspaceReader.ids('trash').includes('paper-1')");
-    await js("document.getElementById('list-trash').click()");
-    await ready("document.getElementById('paper-detail').dataset.paperId==='paper-1' && !document.getElementById('restore-paper').disabled");
-    await js("document.getElementById('restore-paper').click()");
-    await ready("window.workspaceReader.ids('candidates','0000-0000').includes('paper-1') && !window.workspaceReader.ids('trash').includes('paper-1')");
-    await js("document.getElementById('list-candidates').click(),window.workspaceList.openPaper('paper-0')");
-    await ready("document.getElementById('paper-detail').dataset.paperId==='paper-0' && !document.getElementById('reject-paper').disabled");
-    await js("document.getElementById('reject-paper').click()");
-    await ready("window.workspaceReader.ids('trash').includes('paper-0')");
-    await js("document.getElementById('list-trash').click(),window.workspaceList.openPaper('paper-0')");
-    await ready("!document.getElementById('clear-paper-metadata').disabled");
-    await js("document.getElementById('clear-paper-metadata').click()");
-    await ready("document.getElementById('view-paper-title').textContent==='openalex: W123' && document.getElementById('paper-dev-tools').hidden");
-    await check(()=>{
-      if(document.getElementById('paper-source').textContent!=='Unknown')throw Error('Missing bibliography displayed a Workspace filter value');
-      if(document.getElementById('paper-date-evidence').children.length || [...document.querySelectorAll('#paper-dates dd')].some(node=>node.textContent!=='—'))throw Error('Cleared metadata reappeared');
-    });
-    for(const id of ['paper-8','paper-9']){
-      await js(`document.getElementById('list-candidates').click(),window.workspaceList.openPaper('${id}')`);
-      await ready(`document.getElementById('paper-detail').dataset.paperId==='${id}' && !document.getElementById('reject-paper').disabled`);
-      await js("document.getElementById('reject-paper').click()");
-      await ready(`window.workspaceReader.ids('trash').includes('${id}')`);
-    }
-    await navigate('library');
-    await chooseGridJournal('0004-0000');
-    assert.equal(await js(librarySelection),'0004-0000','Processing the last Candidate hid its followed Journal');
-    await navigate('workspace');
-    await js("window.uiWorkspace.refresh()");
-    await js("document.getElementById('list-trash').click(),window.workspaceList.openPaper('paper-9')");
-    await ready("document.getElementById('paper-detail').dataset.paperId==='paper-9' && !document.getElementById('restore-paper').disabled");
-    await js("document.getElementById('restore-paper').click()");
-    await ready("window.workspaceReader.ids('candidates','0004-0000').includes('paper-9')");
-    await ready(`${workspaceSelection}==='paper-9' && window.workspaceReader.entry('paper-9').sourceKey==='0004-0000'`);
-    await ready("!document.getElementById('reject-paper').disabled");
-    await js("document.getElementById('reject-paper').click()");
-    await ready("window.workspaceReader.ids('trash').includes('paper-9')");
-    await js("document.getElementById('list-trash').click(),window.workspaceList.openPaper('paper-9')");
-    await ready("!document.getElementById('clear-paper-metadata').disabled");
-    await js("document.getElementById('clear-paper-metadata').click()");
-    await ready("window.workspaceReader.ids('trash').includes('paper-9') && window.workspaceReader.entry('paper-9').paper.metadata_present===false");
-    assert.equal(await js("window.workspaceReader.entry('paper-9').sourceKey"),'unassigned','Clearing metadata retained the former source match');
+    await verifyWorkspaceManagement();
     if(apiRequests.some(route=>route.includes('/preprint-lookup/')))throw Error('Reader lifecycle called a retired query API');
     if(rendererErrors.length)throw Error('Renderer errors: '+rendererErrors.join(' | '));
     console.log('LAYOUT DOM PASS');

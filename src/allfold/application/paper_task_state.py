@@ -20,7 +20,7 @@ class PaperAdmission:
 class PaperOccupancy:
     collection: bool = False
     download: bool = False
-    local: Literal['read', 'delete', 'cleaning_up'] | None = None
+    local: Literal['read', 'cleaning_up'] | None = None
 
     @property
     def any(self):
@@ -28,7 +28,7 @@ class PaperOccupancy:
 
     @property
     def blocks_retry(self):
-        return self.collection or self.download or self.local in {'delete', 'cleaning_up'}
+        return self.collection or self.download or self.local == 'cleaning_up'
 
 
 @dataclass(frozen=True)

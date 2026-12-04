@@ -2,6 +2,8 @@
 from dataclasses import dataclass, field
 import re
 
+from allfold.models import EvidenceDateKind
+from allfold.paper_dates import source_date
 from allfold.url_safety import normalize_public_http_url
 from allfold.pdf_facts import (PdfDiscoveryFacts, PdfIdentifier, PdfRefreshLocator,
     persistent_pdf_candidate, stable_discovery_url, bounded_discovery_facts)
@@ -222,7 +224,11 @@ def validate_document_metadata(value, *, target_doi=None):
     pdf_diagnostics = (*value['pdf_clues']['diagnostics'], *(
         code for reason, code in (('overflow', 'pdf_budget_exceeded'), ('invalid-url', 'pdf_context_missing'))
         if reason in pdf.facts.diagnostics))
-    return DocumentMetadataResult(MetadataDelta(**content.delta.model_dump() | {'discovery_facts': (pdf.facts,)}),
+    evidence = tuple(source_date(day, kind=EvidenceDateKind.SOURCE, provider="document",
+                                 record_id=target_doi, url=pdf.facts.landing_url)
+                     for day in content.delta.ordinary_dates)
+    return DocumentMetadataResult(MetadataDelta(**content.delta.model_dump() | {
+        'discovery_facts': (pdf.facts,), 'date_evidence': evidence}),
         content.diagnostics + tuple(dict.fromkeys(pdf_diagnostics)),
         recovery=content.recovery, diagnostics_status=content.diagnostics_status)
 
