@@ -1,12 +1,14 @@
-"""Journal search, scope verification and local Library profiles."""
+"""Source search, Journal scope verification and local Library profiles."""
 from contextlib import nullcontext
 from pathlib import Path
 import os
 import re
 
 from allfold.config import ConfigurationError, JournalConfig, normalize_journal_issn, validate_exchange_journals
-from allfold.persistence.journal_registry import follow_name, follow_options, local_candidates, title_matches
-from allfold.providers.openalex import OpenAlexRequestError, SOURCE_ISSN_BATCH_LIMIT
+from allfold.identifiers import normalize_openalex_source_id
+from allfold.persistence.journal_registry import (follow_name, follow_options, local_candidates, local_source_candidates,
+    title_matches)
+from allfold.providers.openalex import OpenAlexNotFoundError, OpenAlexRequestError, SOURCE_ISSN_BATCH_LIMIT
 
 
 def _valid_issn(value):
@@ -17,9 +19,11 @@ def _valid_issn(value):
 
 
 def _live_candidate(payload):
-    source = re.fullmatch(r'(?:https://openalex\.org/)?(S\d+)', str(payload.get('id')))
+    source_id = normalize_openalex_source_id(str(payload.get('id')))
     title = payload.get('display_name')
-    if not source or payload.get('type') != 'journal' or not isinstance(title, str) or not title.strip():
+    kind = payload.get('type')
+    if (not source_id or not isinstance(kind, str) or not kind.strip()
+            or not isinstance(title, str) or not title.strip()):
         return None
     numbers = payload.get('issn') or []
     alternate_titles = payload.get('alternate_titles') or []
@@ -29,14 +33,15 @@ def _live_candidate(payload):
     linking = _valid_issn(payload.get('issn_l'))
     identifiers = list(dict.fromkeys(value for raw in [*numbers, linking]
                                      if (value := _valid_issn(raw))))
-    publisher = payload.get('host_organization_name') if re.fullmatch(
-        r'(?:https://openalex\.org/)?P\d+', str(payload.get('host_organization'))) else None
+    publisher = payload.get('host_organization_name')
+    if not isinstance(publisher, str) or not re.fullmatch(
+            r'(?:https://openalex\.org/)?P\d+', str(payload.get('host_organization'))):
+        publisher = None
     aliases = [dict(role='alias', name=name) for name in alternate_titles if name]
     abbreviation = payload.get('abbreviated_title')
     if isinstance(abbreviation, str) and abbreviation:
         aliases.append(dict(role='abbreviation', name=abbreviation))
-    source_id = source[1]
-    return dict(source_id=source_id, name=title, aliases=aliases, identifiers=identifiers, issn_l=linking,
+    return dict(source_id=source_id, type=kind, name=title, aliases=aliases, identifiers=identifiers, issn_l=linking,
                 publisher=publisher, origin='openalex_live',
                 identity_source=dict(provider='OpenAlex', source_id=source_id, snapshot=None))
 
@@ -53,12 +58,19 @@ def _source_results(page):
     return results
 
 
-def _live_name_candidates(name, provider):
-    return [row for item in _source_results(provider.search_sources(name)) if (row := _live_candidate(item))]
+def _live_name_candidates(name, provider, *, journals_only=True):
+    if journals_only:
+        return [row for item in _source_results(provider.search_sources(name))
+                if (row := _live_candidate(item)) and row['type'] == 'journal']
+    rows = [_live_candidate(item) for item in _source_results(provider.search_sources(name, journals_only=False))]
+    if any(row is None for row in rows) or len({row['source_id'] for row in rows}) != len(rows):
+        raise OpenAlexRequestError('Invalid OpenAlex Source in name lookup')
+    return rows
 
 
-def _live_issn_candidates(identifiers, provider):
-    page = provider.search_sources_by_issns(identifiers)
+def _live_issn_candidates(identifiers, provider, *, journals_only=True):
+    page = (provider.search_sources_by_issns(identifiers) if journals_only else
+            provider.search_sources_by_issns(identifiers, journals_only=False))
     results = _source_results(page)
     meta = page.get('meta')
     count = meta.get('count') if isinstance(meta, dict) else None
@@ -69,37 +81,64 @@ def _live_issn_candidates(identifiers, provider):
     requested = set(identifiers)
     for item in results:
         row = _live_candidate(item)
-        if not row or row['source_id'] in seen or requested.isdisjoint(row['identifiers']):
+        if (not row or (journals_only and row['type'] != 'journal') or row['source_id'] in seen
+                or requested.isdisjoint(row['identifiers'])):
             raise OpenAlexRequestError('Invalid OpenAlex Source in exact ISSN lookup')
         rows.append(row)
         seen.add(row['source_id'])
     return rows, count == len(results)
 
 
-def search_journals(registry_path: Path, query: str, *, client=None, limit: int | None = 50) -> list[dict]:
-    query = query.strip()
-    if not query:
+def _live_id_candidates(source_id, provider):
+    try:
+        row = _live_candidate(provider.get_source_by_id(source_id))
+    except OpenAlexNotFoundError:
         return []
-    local = local_candidates(registry_path, query, limit=limit, for_follow=True)
+    if not row or row['source_id'] != source_id:
+        raise OpenAlexRequestError(f'Invalid OpenAlex Source in exact lookup for {source_id}')
+    return [row]
+
+
+def _search(registry_path, query, *, client, limit, journals_only):
+    query = query.strip()
+    if not query or limit == 0:
+        return []
+    local = local_source_candidates(registry_path, query, limit=limit, for_follow=True, journals_only=journals_only)
     if local:
         return local
     identifier = _valid_issn(query)
+    source_id = normalize_openalex_source_id(query) if not journals_only else None
     with _provider(client) as provider:
         if identifier:
             checked = [identifier]
-            peers, complete = _live_issn_candidates(checked, provider)
+            peers, complete = _live_issn_candidates(checked, provider, journals_only=journals_only)
             rows = peers[:limit]
         else:
-            rows = _live_name_candidates(query, provider)[:limit]
-            numbers = dict.fromkeys(issn for row in rows if follow_name(row, query) for issn in row['identifiers'])
+            matches = (_live_id_candidates(source_id, provider) if source_id else
+                       _live_name_candidates(query, provider, journals_only=journals_only))
+            rows = matches[:limit]
+            numbers = dict.fromkeys(issn for row in rows if row['type'] == 'journal' and follow_name(row, query)
+                                    for issn in row['identifiers'])
             checked = [issn for issn in list(numbers)[:SOURCE_ISSN_BATCH_LIMIT] if not local_candidates(registry_path, issn)]
             peers, complete = _live_issn_candidates(checked, provider) if checked else ([], True)
-    for row in rows:
+    journals = [row for row in rows if row['type'] == 'journal']
+    journal_peers = [row for row in peers if row['type'] == 'journal']
+    for row in journals:
         name = follow_name(row, query)
         unique = [issn for issn in row['identifiers'] if complete and name and issn in checked
-                  and uniquely_identifies(row, name, (issn,), rows) and uniquely_identifies(row, name, (issn,), peers)]
+                  and uniquely_identifies(row, name, (issn,), journals)
+                  and uniquely_identifies(row, name, (issn,), journal_peers)]
         row['follow_options'] = follow_options(name, unique)
     return rows
+
+
+def search_journals(registry_path: Path, query: str, *, client=None, limit: int | None = 50) -> list[dict]:
+    return _search(registry_path, query, client=client, limit=limit, journals_only=True)
+
+
+def search_sources(registry_path: Path, query: str, *, client=None, limit: int | None = 50) -> list[dict]:
+    """Look up an OpenAlex Source by name, Source ID or reliable ISSN."""
+    return _search(registry_path, query, client=client, limit=limit, journals_only=False)
 
 
 def identity_candidates(registry_path, name, identifiers, *, client):

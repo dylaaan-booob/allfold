@@ -1,4 +1,4 @@
-"""OpenAlex journal lookup and exact-Work PDF discovery HTTP client."""
+"""OpenAlex Source lookup and exact-Work PDF discovery HTTP client."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from enum import Enum
 from typing import Any
 from urllib.parse import quote
 
-from allfold.identifiers import normalize_doi
+from allfold.identifiers import normalize_doi, normalize_openalex_source_id
 from allfold.progress import ActivityKind, ActivityUpdate, ProgressCallback, ProgressEvent
 from allfold.providers.provider_http import (Cancelled, DiscoveryError, ProviderBudgetExceeded,
     ProviderHTTPError, ProviderReadClient, object_json)
@@ -101,17 +101,28 @@ class OpenAlexClient:
             activity=activity,
         )
 
-    def search_sources(self, query: str) -> dict[str, Any]:
-        return self._request_json("/sources", {
-            "search": query, "filter": "type:journal", "select": SOURCE_FIELDS, "per_page": "50",
-        })
+    def get_source_by_id(self, source_id: str) -> dict[str, Any]:
+        normalized = normalize_openalex_source_id(source_id)
+        if normalized is None:
+            raise ValueError("Invalid OpenAlex Source ID")
+        return self._request_json(f"/sources/{normalized}", {"select": SOURCE_FIELDS},
+                                  not_found_message=f"Source {normalized} is not present in OpenAlex")
 
-    def search_sources_by_issns(self, identifiers: list[str]) -> dict[str, Any]:
-        """Fetch one bounded page of all Journal Sources sharing any supplied ISSN."""
+    def search_sources(self, query: str, *, journals_only: bool = True) -> dict[str, Any]:
+        params = {"search": query, "select": SOURCE_FIELDS, "per_page": "50"}
+        if journals_only:
+            params["filter"] = "type:journal"
+        return self._request_json("/sources", params)
+
+    def search_sources_by_issns(self, identifiers: list[str], *, journals_only: bool = True) -> dict[str, Any]:
+        """Fetch one bounded page of Sources sharing any supplied ISSN."""
         if not 1 <= len(identifiers) <= SOURCE_ISSN_BATCH_LIMIT:
             raise ValueError("Expected between 1 and 100 ISSNs")
+        filters = f"issn:{'|'.join(identifiers)}"
+        if journals_only:
+            filters = "type:journal," + filters
         return self._request_json("/sources", {
-            "filter": f"type:journal,issn:{'|'.join(identifiers)}", "select": SOURCE_FIELDS, "per_page": "100",
+            "filter": filters, "select": SOURCE_FIELDS, "per_page": "100",
         })
 
     def _request_json(
