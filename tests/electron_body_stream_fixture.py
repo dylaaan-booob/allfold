@@ -136,7 +136,7 @@ async def main():
         with PaperRepository.open(workspace) as repo:
             saved = repo.get(public.id)
             try:
-                repo.edit_metadata(saved.token, {'abstract': 'Unqualified replacement'})
+                repo.fill_missing_abstract(saved.token, 'Unqualified replacement')
             except StaleWriteError:
                 pass
             else:
@@ -195,7 +195,8 @@ async def main():
                 url += f'?doi=10.5555/body{index}'
             with PaperRepository.open(workspace) as repo:
                 paper = seed_paper(repo, direct_ids=ExternalIds(doi=f'10.5555/body{index}'),
-                    metadata=PaperMetadata(title='Same title', abstract='Fixture abstract'))
+                    metadata=PaperMetadata(title='Same title',
+                        abstract=None if path=='redirect?Signature=A%2FB' else 'Fixture abstract'))
             target = PdfTarget(str(paper.id), doi=f'10.5555/body{index}', article_url=article, direct_identities=tuple((i.namespace,i.value) for i in paper.identities))
             referer = secure_origin+'/article' if path.startswith('protected-cdn') else origin+'/article'
             if path=='cross-referer':
@@ -224,7 +225,7 @@ async def main():
                 assert duplicate is task
                 if path=='redirect?Signature=A%2FB':
                     with PaperRepository.open(workspace) as repo:
-                        repo.edit_metadata(paper.token, {'abstract':'Manual abstract'})
+                        repo.fill_missing_abstract(paper.token, 'Manual abstract')
                         captured = begin_test_completion(repo, paper)
                         merged = merge_test_completion(repo, captured, ordinary_dates=('2026-05-01',))
                         assert merged.metadata.abstract == 'Manual abstract' and merged.metadata.ordinary_dates == ('2026-05-01',)

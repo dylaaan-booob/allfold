@@ -50,7 +50,7 @@ def test_body_import_repair_preserves_freeze_and_previous_association(tmp_path):
         with PaperRepository.open(workspace) as repository:
             current = repository.get(paper.id)
             with pytest.raises(StaleWriteError, match='frozen'):
-                repository.edit_metadata(current.token, {'title': 'late write'})
+                repository.fill_missing_abstract(current.token, 'Late abstract')
         bad = service.start_material(paper.id, paper.repository_id, kind='body', operation='import', mode='repair',
             expected_material_id=first.material_id, expected_original_task_id=first.original_task_id, handoff_id=handoff(service, paper, b'false PDF'))
         assert bad.future.result(timeout=5).status == 'failed'

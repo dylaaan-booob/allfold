@@ -20,8 +20,10 @@
 
   function renderCatalog() {
     const workspaces=catalog?.workspaces || [];
-    const active=workspaces.filter(workspace=>!workspace.deleted_at);
-    const options=[new Option('Repository',''),...active.map(workspace=>new Option(workspace.name,workspace.id))];
+    const active=workspaces.filter(workspace=>!workspace.removed_at);
+    const placeholder=new Option(active.length?'Select a Workspace':'No active Workspace','');
+    placeholder.disabled=true;
+    const options=[placeholder,...active.map(workspace=>new Option(workspace.name,workspace.id))];
     if(selection && !active.some(workspace=>workspace.id===selection) && !catalog){
       options.push(new Option('…',selection));
     }
@@ -29,6 +31,7 @@
     picker.value=selection;
     picker.disabled=repositoryId===undefined || busy;
     $('research-workspace-create').disabled=picker.disabled;
+    $('list-new-workspace').disabled=picker.disabled;
     $('research-workspace-rename').disabled=$('research-workspace-delete').disabled=picker.disabled || !selection || !catalog;
     const discarded=workspaces.filter(workspace=>workspace.deleted_at);
     deleted.hidden=!discarded.length;
@@ -65,7 +68,7 @@
     }).then(data=>{
       if(!current())return;
       if(!Array.isArray(data.paper_ids) || data.workspace?.id!==target)throw Error('Workspace 响应异常。');
-      if(data.workspace.deleted_at){select('');return;}
+      if(data.workspace.removed_at){select('');return;}
       if(projection?.revision>data.revision)return;
       const members=new Set(data.paper_ids);
       const changed=!projection || projection.members.size!==members.size ||
@@ -91,7 +94,7 @@
     if(!data || data.repository_id!==repositoryId || !Array.isArray(data.workspaces) ||
       !Number.isSafeInteger(data.revision) || data.revision<(catalog?.revision ?? -1))return;
     catalog=data;
-    if(selection && !data.workspaces.some(workspace=>workspace.id===selection && !workspace.deleted_at)){
+    if(selection && !data.workspaces.some(workspace=>workspace.id===selection && !workspace.removed_at)){
       select('');
     }else{
       renderCatalog();
@@ -145,7 +148,7 @@
       if(repositoryId!==result.repository_id)await window.uiWorkspace.refresh();
       else await business.refresh(catalogDomain);
       if(epoch===allfoldUI.repositoryEpoch && selectsWorkspace &&
-        catalog?.workspaces.some(workspace=>workspace.id===result.workspace.id && !workspace.deleted_at))
+        catalog?.workspaces.some(workspace=>workspace.id===result.workspace.id && !workspace.removed_at))
         select(result.workspace.id);
     }catch(error){
       if(epoch!==allfoldUI.repositoryEpoch || error.stale)return;
@@ -163,6 +166,7 @@
   function selectedWorkspace() {return catalog?.workspaces.find(workspace=>workspace.id===selection);}
   picker.addEventListener('change',()=>select(picker.value));
   $('research-workspace-create').addEventListener('click',()=>open('create'));
+  $('list-new-workspace').addEventListener('click',()=>open('create'));
   $('research-workspace-rename').addEventListener('click',()=>{const target=selectedWorkspace();if(target)open('rename',target);});
   $('research-workspace-delete').addEventListener('click',()=>{const target=selectedWorkspace();if(target)open('delete',target);});
   $('research-workspace-cancel').addEventListener('click',()=>{if(!busy)dialog.close();});
@@ -178,8 +182,8 @@
     observeRepository(undefined);
   });
   business.watch(catalogDomain,acceptCatalog);
-  window.researchWorkspaces={observeRepository, membership:()=>selection?(projection?.members || empty):null,
-    selectedId:()=>selection, showRepository:()=>select(''),
+  window.researchWorkspaces={observeRepository, membership:()=>projection?.members || empty,
+    selectedId:()=>selection,
     async refresh(){
       if(!repositoryId)return;
       await business.refresh(catalogDomain);

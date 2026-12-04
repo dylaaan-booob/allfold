@@ -146,7 +146,7 @@
       <div class="sidebar-resize" role="separator" tabindex="0" aria-label="Resize Index" aria-orientation="vertical"></div>
       <div class="sidebar-heading"><span>INDEX</span><button data-sidebar-close aria-label="Close Index">×</button></div>
       <div class="research-workspace-controls">
-        <select id="research-workspace-select" aria-label="Research Workspace" disabled><option value="">Repository</option></select>
+        <select id="research-workspace-select" aria-label="Active Workspace" disabled><option value="">Select a Workspace</option></select>
         <div class="research-workspace-actions">
           <button id="research-workspace-create" class="s-button" type="button" disabled>New Workspace</button>
           <button id="research-workspace-rename" class="s-button" type="button" disabled>Rename</button>
@@ -168,11 +168,9 @@
           <button type="button" class="s-button" data-research-tab="history" aria-pressed="false">Search History</button>
         </nav>
         <nav id="research-literature-tabs" aria-label="Literature" class="research-tabs">
-          <button type="button" class="s-button" data-research-view="staging">Staging</button>
           <button type="button" class="s-button" data-research-view="reader" aria-pressed="true">Papers</button>
+          <button type="button" class="s-button" data-research-view="staging" aria-pressed="false">Staging</button>
           <button type="button" class="s-button" data-research-view="exclusions">Exclusions</button>
-          <button type="button" class="s-button" data-research-view="library_papers">Add from Library</button>
-          <button type="button" class="s-button" data-research-view="papers">Screen Papers</button>
         </nav>
       </div>
       <section id="research-view" hidden aria-label="Research Workspace content">
@@ -182,6 +180,7 @@
       <p id="load-status" role="status">正在载入 Workspace…</p>
       <div id="list-empty-state" hidden>
         <p id="list-empty" role="status"></p>
+        <button id="list-new-workspace" class="s-button" type="button" hidden>New Workspace</button>
         <button id="list-clear-source" class="s-button" type="button" hidden>Clear filter</button>
       </div>
       <div id="list-reader" hidden>
@@ -194,8 +193,9 @@
               <div><dt>Dates</dt><dd data-date-set="ordinary"></dd></div>
               <div><dt>Preprint</dt><dd data-date-set="preprint"></dd></div>
             </dl>
-            <h2 id="paper-abstract-heading">Abstract</h2>
+            <h2 id="paper-abstract-heading" tabindex="-1">Abstract</h2>
             <div id="paper-abstract"></div>
+            <button id="paper-abstract-input" class="s-button" type="button" hidden>Add Abstract</button>
           </div>
         </article>
       </div>
@@ -225,31 +225,23 @@
             <dl><dt>Providers</dt><dd id="paper-providers"></dd></dl>
           </section>
           <section>
+            <h2>Workspaces</h2>
+            <p id="paper-workspaces" role="status"></p>
+          </section>
+          <section>
             <h2>Preprint Evidence</h2>
             <ol id="paper-date-evidence"></ol>
           </section>
-          <section id="paper-completion">
-            <h2>Metadata Completion</h2>
-            <div class="paper-action-row">
-              <button id="paper-complete-api" class="s-button" type="button">API Completion</button>
-              <button id="paper-complete-web" class="s-button" type="button">Web Completion</button>
-              <button id="paper-completion-retry" class="s-button" type="button" hidden>重试</button>
-              <button id="paper-completion-cancel" class="s-button" type="button" hidden>取消补全</button>
-            </div>
+          <section id="paper-completion" hidden>
             <p id="paper-completion-status" role="status" hidden></p>
+            <button id="paper-completion-cancel" class="s-button" type="button" hidden>取消补全</button>
           </section>
           <section>
             <details id="paper-materials">
               <summary>Materials</summary>
               <div class="paper-action-row">
-                <button id="paper-body-import" class="s-button" type="button">导入正文</button>
-                <button id="paper-body-fetch" class="s-button" type="button" hidden>重新下载正文</button>
                 <button id="paper-supplement-import" class="s-button" type="button">导入 Supplement</button>
               </div>
-              <form id="paper-supplement-download" class="paper-action-row">
-                <input id="paper-supplement-url" type="url" aria-label="Supplement URL" placeholder="Supplement URL" required>
-                <button class="s-button" type="submit">下载 Supplement</button>
-              </form>
               <ul id="paper-material-list"></ul>
               <ul id="paper-material-tasks" aria-label="Supplement tasks"></ul>
               <div class="paper-action-row">
@@ -269,13 +261,12 @@
         </nav>
         <div class="paper-action-row">
           <button id="paper-download" class="s-button" type="button">Download</button>
+          <button id="paper-body-import" class="s-button" type="button">导入正文</button>
           <button id="paper-download-cancel" class="s-button" type="button" hidden>Cancel</button>
           <button id="paper-locate" class="s-button" type="button" hidden>定位 PDF</button>
         </div>
         <div class="paper-action-status">
           <p id="paper-download-status" role="status"></p>
-        </div>
-        <div class="paper-destructive-actions" role="group" aria-label="Destructive actions">
         </div>
       </section>
     </aside>
@@ -358,15 +349,6 @@
       </section>
     </aside>
     <div id="settings-shell" hidden></div>
-    <div id="paper-dev-tools" hidden role="group" aria-label="Paper developer tools">
-      <span>PAPER</span>
-      <label><input type="checkbox" data-paper-reset="abstract"> Abstract</label>
-      <label><input type="checkbox" data-paper-reset="authors"> Authors</label>
-      <label><input type="checkbox" data-paper-reset="publication_date"> Date</label>
-      <button id="paper-reset-fields" type="button" disabled>REST</button>
-      <button id="paper-abstract-input" type="button" disabled>INPUT</button>
-      <span id="paper-tools-status" role="status" aria-live="polite"></span>
-    </div>
     <span id="snapshot-label">WORKSPACE</span></footer>
   <section id="app-notice-popover" popover aria-label="消息详情">
     <p id="app-notice-popover-summary"></p><div id="app-notice-popover-messages"></div>
@@ -402,17 +384,19 @@
       </div>
     </form>
   </dialog>
-  <dialog id="paper-tools-dialog" class="s-dialog" aria-labelledby="paper-tools-title">
-    <h2 id="paper-tools-title">Input Abstract</h2>
-    <div class="s-dialog-body">
-      <p id="paper-tools-paper"></p>
-      <label id="paper-input-label">Abstract<textarea id="paper-input-text" rows="12"></textarea></label>
-      <p id="paper-dialog-error" class="s-field-error" role="status" aria-live="polite"></p>
-    </div>
-    <div class="s-actions">
-      <button id="paper-dialog-cancel" class="s-button" type="button">Cancel</button>
-      <button id="paper-dialog-save" class="s-button s-primary" type="button">Save</button>
-    </div>
+  <dialog id="paper-abstract-dialog" class="s-dialog" aria-labelledby="paper-abstract-title">
+    <h2 id="paper-abstract-title">Add Abstract</h2>
+    <form id="paper-abstract-form">
+      <div class="s-dialog-body">
+        <p id="paper-abstract-paper"></p>
+        <label id="paper-input-label">Abstract<textarea id="paper-input-text" rows="12" required></textarea></label>
+        <p id="paper-dialog-error" class="s-field-error" role="status" aria-live="polite"></p>
+      </div>
+      <div class="s-actions">
+        <button id="paper-dialog-cancel" class="s-button" type="button">Cancel</button>
+        <button id="paper-dialog-save" class="s-button s-primary" type="submit">Save</button>
+      </div>
+    </form>
   </dialog>
 </body>
 </html>

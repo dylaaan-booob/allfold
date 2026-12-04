@@ -77,7 +77,7 @@ def test_host_binds_existing_lifetime_once_and_interrupts_old_completion(tmp_pat
 
 
 def test_registry_and_research_mutations_publish_distinct_committed_hints(tmp_path):
-    from allfold.application.paper_fields import edit_paper_fields, field_revision
+    from allfold.application.paper_abstract import fill_missing_abstract, missing_abstract_revision
 
     config, workspace, paper = library(tmp_path)
     changes = []
@@ -97,8 +97,8 @@ def test_registry_and_research_mutations_publish_distinct_committed_hints(tmp_pa
         end_body(reservation)
         changes.clear()
         with registry.paper_gate():
-            edited = edit_paper_fields(workspace, paper.repository_id, paper.id, field_revision(paper),
-                                       abstract='Saved manually', workspace_registry=registry)
+            edited = fill_missing_abstract(registry, paper.repository_id, paper.id, missing_abstract_revision(paper),
+                                           'Saved manually')
         assert edited.metadata.abstract == 'Saved manually'
         assert changes == [hint]
         with host.research_repository(expected_repository_id=paper.repository_id) as repository:
@@ -168,7 +168,7 @@ def test_actual_application_drain_waits_client_and_native_terminal_before_factor
         registry = host.current()
         def branch(context):
             with host.research_repository() as repository:
-                repository.edit_metadata(paper.token, {'abstract': 'Committed before shutdown'})
+                repository.fill_missing_abstract(paper.token, 'Committed before shutdown')
             bridge.execute('controlled_fixture', {}).result()
             cleanup.set()
             assert release.wait(4)

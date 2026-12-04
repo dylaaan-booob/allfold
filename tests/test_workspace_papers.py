@@ -7,6 +7,32 @@ from allfold.models import ExternalIds
 from library_helpers import seed_body, seed_paper
 
 
+def test_only_a_missing_abstract_can_be_entered_through_the_shared_paper(tmp_path):
+    from fastapi.testclient import TestClient
+    from allfold.web.app import create_app
+    from electron_test_helpers import OfflineBridge
+    from library_application_helpers import create_paper
+
+    config, _, paper = create_paper(tmp_path)
+    app = create_app(config, electron_bridge=OfflineBridge(), diagnostics_root=tmp_path / 'logs')
+    with TestClient(app, base_url='http://localhost') as client:
+        response = client.get('/api/ui/workspace')
+        data = response.json()
+        client.headers['X-Allfold-State-Context'] = response.headers['X-Allfold-State-Context']
+        revision = data['papers'][0]['abstract_revision']
+        assert revision and data['papers'][0]['abstract'] is None
+        request = dict(repository_id=str(paper.repository_id), csrf_token=data['csrf_token'], revision=revision)
+        route = f'/api/papers/{paper.id}'
+        assert client.post(route + '/abstract/input', json=request | {'abstract': '  '}).status_code == 422
+        saved = client.post(route + '/abstract/input', json=request | {'abstract': 'Entered by the reader'})
+        assert saved.status_code == 200, saved.text
+        assert saved.json()['paper']['abstract'] == 'Entered by the reader'
+        assert saved.json()['paper']['abstract_revision'] is None
+        assert client.post(route + '/abstract/input', json=request | {'abstract': 'Overwrite'}).status_code == 409
+        assert client.get(route + '/fields').status_code == 404
+        assert client.post(route + '/fields/reset', json=request | {'fields': ['abstract']}).status_code == 404
+
+
 def test_repository_reads_only_sqlite_and_keeps_shared_material(tmp_path):
     workspace = tmp_path / 'workspace'
     assert not load_repository(workspace).initialized
@@ -28,7 +54,7 @@ def test_repository_reads_only_sqlite_and_keeps_shared_material(tmp_path):
     assert (workspace / 'unrelated.md').read_text() == 'Existing standalone file'
 
 
-def test_rollback_journal_unlinked_during_a_public_fields_read_is_safe(tmp_path, monkeypatch):
+def test_rollback_journal_unlinked_during_a_public_paper_read_is_safe(tmp_path, monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
     import os
     from pathlib import Path
@@ -56,8 +82,8 @@ def test_rollback_journal_unlinked_during_a_public_fields_read_is_safe(tmp_path,
             return os.fstat(old_journal.fileno())
 
     with TestClient(app, base_url='http://localhost') as client, ThreadPoolExecutor(1) as reader:
-        endpoint = f'/api/papers/{paper.id}/fields'
-        params = {'repository_id': str(paper.repository_id)}
+        endpoint = '/api/papers'
+        params = {'repository_id': str(paper.repository_id), 'paper_id': str(paper.id)}
         original = client.get(endpoint, params=params)
         assert original.is_success
         connection = sqlite3.connect(workspace / 'papers.sqlite')
@@ -74,7 +100,7 @@ def test_rollback_journal_unlinked_during_a_public_fields_read_is_safe(tmp_path,
             connection.close()
             writer_closed.set()
         assert observed.is_success, observed.text
-        assert observed.json()['revision'] == original.json()['revision']
+        assert observed.json()['papers'][0]['abstract_revision'] == original.json()['papers'][0]['abstract_revision']
 
 
 def test_corrupt_library_get_returns_error_without_overwrite(tmp_path):
@@ -197,8 +223,9 @@ def test_batch_rejects_an_observed_database_replaced_with_the_same_uuid(tmp_path
     with TestClient(app, base_url='http://localhost') as client:
         assert app.state.workspace_tasks.peek() is None
         params = {'repository_id': str(paper.repository_id), 'paper_id': str(paper.id)}
-        assert client.get('/api/papers', params=params).status_code == 200
-        fields = client.get(f'/api/papers/{paper.id}/fields', params=params).json()
+        original = client.get('/api/papers', params=params)
+        assert original.status_code == 200
+        revision = original.json()['papers'][0]['abstract_revision']
         database = workspace / 'papers.sqlite'
         retired = workspace / 'retired.fixture'
         database.rename(retired)
@@ -207,7 +234,7 @@ def test_batch_rejects_an_observed_database_replaced_with_the_same_uuid(tmp_path
             assert response.status_code == 409 and response.json()['repository_invalidated'] is True
         denied = client.post(f'/api/papers/{paper.id}/abstract/input',
             json=dict(repository_id=str(paper.repository_id), csrf_token=app.state.csrf_token,
-                      revision=fields['revision'], abstract='Refused'))
+                      revision=revision, abstract='Refused'))
         assert denied.status_code == 409
         assert app.state.workspace_tasks.peek() is None
         with PaperRepository.open(workspace, read_only=True) as repository:
@@ -355,7 +382,7 @@ def test_workspace_reads_stay_on_old_path_until_context_advances(tmp_path, monke
     else:
         workspace.rename(replacement)
     with PaperRepository.open(replacement) as repository:
-        repository.edit_metadata(paper.token, {'title': 'Replacement Paper'})
+        repository.fill_missing_abstract(paper.token, 'Replacement Paper abstract')
     app = create_app(config, electron_bridge=OfflineBridge(), diagnostics_root=tmp_path / 'logs')
     published, finish = Event(), Event()
     settle = settings_guard.settle_settings_effects
@@ -381,18 +408,18 @@ def test_workspace_reads_stay_on_old_path_until_context_advances(tmp_path, monke
             current = client.get('/api/ui/workspace', headers=headers)
             assert current.status_code == 200, current.text
             assert current.json()['repository_id'] == original['repository_id']
-            assert [item['title'] for item in current.json()['papers']] == [item['title'] for item in original['papers']]
+            assert [item['abstract'] for item in current.json()['papers']] == [item['abstract'] for item in original['papers']]
             batch = client.get('/api/papers', params=params, headers=headers)
             if initialized:
-                assert batch.status_code == 200 and batch.json()['papers'][0]['title'] == paper.metadata.title
+                assert batch.status_code == 200 and batch.json()['papers'][0]['abstract'] == paper.metadata.abstract
             else:
                 assert batch.status_code == 409 and 'papers' not in batch.json()
         finally:
             finish.set()
         switching.result(5)
         assert client.get('/api/ui/workspace', headers=headers).status_code == 409
-        assert client.get('/api/ui/workspace').json()['papers'][0]['title'] == 'Replacement Paper'
-        assert client.get('/api/papers', params=params).json()['papers'][0]['title'] == 'Replacement Paper'
+        assert client.get('/api/ui/workspace').json()['papers'][0]['abstract'] == 'Replacement Paper abstract'
+        assert client.get('/api/papers', params=params).json()['papers'][0]['abstract'] == 'Replacement Paper abstract'
 
 
 def test_workspace_projection_uses_saved_primary_doi_with_multiple_direct_aliases(tmp_path):

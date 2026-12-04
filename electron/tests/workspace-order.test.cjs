@@ -71,13 +71,14 @@ test('only explicit missing IDs are removed and an older result cannot put them 
   assert.equal(store.get('hidden').body_present,false);
 });
 
-test('a field digest remains readable after other Paper updates and old-connection reads cannot enter the Store',async()=>{
+test('an unrelated Paper update preserves missing-abstract authority and old-connection reads cannot enter the Store',async()=>{
   const {api,store,requests,reconnect}=fixture();
   const initial=api.repository();requests.shift()(batch(3,3,[paper('a',1,3),paper('b',1,3)]));store.acceptSnapshot(await initial);
-  const fields=api.request('/api/papers/b/fields?repository_id=library-a');
+  const paperRead=api.request('/api/papers?repository_id=library-a&paper_id=b');
   store.accept(batch(5,5,[paper('a',2,5)]));
-  requests.shift()({repository_id,revision:'captured-digest',snapshot_revision:3});
-  assert.equal((await fields).revision,'captured-digest');
+  requests.shift()(batch(4,4,[paper('b',1,4,{abstract_revision:'captured-digest'})]));
+  store.accept(await paperRead);
+  assert.equal(store.get('b').abstract_revision,'captured-digest');
   const stale=api.request('/api/papers?repository_id=library-a&paper_id=b');
   reconnect();requests.shift()(batch(6,6,[paper('b',3,6)]));
   await assert.rejects(stale,error=>error.stale===true);

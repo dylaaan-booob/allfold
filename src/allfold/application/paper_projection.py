@@ -5,7 +5,7 @@ from dataclasses import asdict, dataclass
 from uuid import UUID
 
 from allfold.application.body_downloads import body_generations, body_qualification
-from allfold.application.paper_fields import fields_payload
+from allfold.application.paper_abstract import missing_abstract_revision
 from allfold.application.paper_task_state import PaperTaskState
 from allfold.application.workspace import (
     RepositoryPaper, RepositorySnapshot, repository_snapshot,
@@ -107,6 +107,8 @@ def material_page_payload(repository, paper_id, page, processing):
 def download_payload(paper, tasks, *, available, connected):
     permitted, reason = body_qualification(paper, occupied=tasks.occupancy.any, ended=tasks.ended,
         connected=connected, available=available)
+    repair = reason == 'repair-required' and body_qualification(paper, occupied=tasks.occupancy.any, ended=tasks.ended,
+        connected=connected, available=available, repair=True)[0]
     saved, current = paper.download, tasks.download
     ended = tasks.ended == 'body'
     records = [dict(item) for item in tasks.source_observations]
@@ -117,7 +119,7 @@ def download_payload(paper, tasks, *, available, connected):
         operation=saved.token.operation if saved else None, mode=saved.token.mode if saved else None,
         warning=_DOWNLOAD_WARNINGS.get(tasks.download_warning), source_observations=records,
         active=current is not None, cleaning_up=bool(current and current.cleaning_up),
-        available=permitted, unavailable_reason=reason,
+        available=permitted, repair_available=repair, unavailable_reason=reason,
         task_id=current.task_id if current else None, deadline_ms=current.deadline_ms if current else None,
         cancel_available=bool(current and current.cancel_available),
         received_bytes=current.received_bytes if current else 0, total_bytes=current.total_bytes if current else None,
@@ -140,7 +142,8 @@ def paper_payload(paper: RepositoryPaper, tasks: PaperTaskState, *, repository_o
         identities=[dict(namespace=identity.namespace, value=identity.value) for identity in paper.record.identities],
         primary_identity=(dict(namespace=paper.record.primary_identity.namespace,
                                value=paper.record.primary_identity.value) if paper.record.primary_identity else None),
-        publication_date=paper.publication_date, abstract=paper.abstract, journal=paper.journal,
+        publication_date=paper.publication_date, abstract=paper.abstract,
+        abstract_revision=missing_abstract_revision(paper.record), journal=paper.journal,
         conference=paper.conference, publication_type=paper.publication_type,
         first_public_at=paper.first_public_at, ordinary_dates=list(paper.ordinary_dates), preprints=preprints,
         preprint_relations=[ref.model_dump(mode='json', exclude_none=True) for ref in paper.preprint_relations],
@@ -206,16 +209,13 @@ class PaperProjection:
         sources = tuple(sorted(names.items(), key=lambda source: (source[1].casefold(), source[0])))
         return RepositoryView(snapshot, sources, items, observation)
 
-    def single(self, paper_id, repository_id, *, fields=False):
+    def single(self, paper_id, repository_id):
         accepted, epoch = self._capture_configuration()
         with self._open(accepted, repository_id) as repository:
             read = self._host.read_papers(accepted, epoch, repository, paper_id=paper_id)
         paper, = read.papers
         payload = self._project((RepositoryPaper(paper),), read, accepted)[paper_id]
-        result = dict(repository_id=paper.repository_id, revision=read.revision, observation=read.observation, paper=payload)
-        if fields:
-            result['fields'] = fields_payload(paper, read.revision)
-        return result
+        return dict(repository_id=paper.repository_id, revision=read.revision, observation=read.observation, paper=payload)
 
     def batch(self, repository_id, paper_ids):
         accepted, epoch = self._capture_configuration()
@@ -228,13 +228,6 @@ class PaperProjection:
         items = self._project((RepositoryPaper(paper) for paper in read.papers), read, accepted)
         return dict(repository_id=repository_id, revision=read.revision, observation=read.observation,
             papers=list(items.values()), missing=[paper_id for paper_id in paper_ids if paper_id not in items])
-
-    def fields(self, paper_id, repository_id):
-        accepted, epoch = self._capture_configuration()
-        with self._open(accepted, repository_id) as repository:
-            read = self._host.read_papers(accepted, epoch, repository, paper_id=paper_id)
-        paper, = read.papers
-        return fields_payload(paper, read.revision)
 
     def health(self):
         try:

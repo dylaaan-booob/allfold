@@ -17,6 +17,10 @@ test('Research Workspace uses shared Papers and preserves independent Library an
   const {stdout:result}=await run(t,require('electron'),[path.join(__dirname,'workspace-layout-dom.fixture.cjs'),workspace]);
   assert.match(result,/LAYOUT DOM PASS/);
 });
+test('Literature and Library share the Paper Reader while Workspace selection stays active',async t=>{
+  const {stdout}=await run(t,require('electron'),[path.join(__dirname,'workspace-layout-dom.fixture.cjs'),'--papers']);
+  assert.match(stdout,/SHARED PAPER PRESENTATION DOM PASS/);
+});
 test('a zero-Paper Journal supports normal-motion Inspection and Replay through Paper updates',{timeout:45000},async t=>{
   const {stdout}=await run(t,require('electron'),[path.join(__dirname,'workspace-layout-dom.fixture.cjs'),'--inspection-replay'],{timeout:35000});
   assert.match(stdout,/INSPECTION REPLAY DOM PASS/);

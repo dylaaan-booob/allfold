@@ -247,6 +247,7 @@ class ResearchService:
                 detail = repository.get_literature(workspace, **ref.model_dump())
                 paper = _record_detail(detail, query.fields)
                 if ref.paper_id is not None:
+                    paper['workspaces'] = repository.paper_workspaces(ref.paper_id)
                     page = self._materials.materials(repository, ref.paper_id, offset=query.offset, limit=query.limit)
                     paper['materials'] = material_page_payload(repository, ref.paper_id, page, self.host.document_processing)
             return {'paper': paper}

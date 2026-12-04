@@ -290,11 +290,14 @@ def test_europe_pmc_native_versions_share_one_selected_paper(tmp_path, separate_
         page = wait_read(ui, {'scope': 'current_results', **target, 'search_id': response.json()['search_id']})
         assert (page['search']['retrieved_count'], page['search']['new_count'], page['search']['reason']) == (2, 1, 'exhausted')
         staged, = ui.get(READ, params={'scope': 'staging', **target}).json()['items']
-        result = ui.post(ACTIONS + 'screen', json={'csrf_token': csrf, 'target': target, 'screening': {
-            'action': 'select', 'records': [{'staging_id': staged['staging_id']}],
-        }})
-        result.raise_for_status()
-        item, = result.json()['items']
+        access = mcp_action(ui, csrf, 'enable')
+
+        async def select():
+            async with mcp_session(access) as session:
+                return await call(session, 'screen', target=target,
+                                  request={'action': 'select', 'records': [{'staging_id': staged['staging_id']}]})
+
+        item, = asyncio.run(select())['items']
         paper = ui.get(READ, params={'scope': 'paper', **target, 'paper_id': item['paper_id'],
                                      'fields': ['dates', 'relations']}).json()['paper']
         expected = {('europe_pmc', 'PPR:PPR101'), ('europe_pmc', 'PPR:PPR102'), ('europe_pmc', 'PPR:PPR105')}

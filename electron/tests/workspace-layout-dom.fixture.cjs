@@ -4,6 +4,7 @@ const {app,BrowserWindow,ipcMain}=require('electron'),http=require('node:http'),
 const assert=require('node:assert/strict');
 const {attachBusinessSocket}=require('./business-socket.fixture.cjs');
 const gridOnly=process.argv.includes('--grid');
+const papersOnly=process.argv.includes('--papers');
 const sourcesOnly=process.argv.includes('--library-sources');
 const introFrames=process.argv.includes('--intro-frames');
 const introFailure=process.argv.includes('--intro-failure');
@@ -64,18 +65,29 @@ const paper=(i,body=false)=>({
 });
 const records=journals.map((j,i)=>({key:j.issn,name:j.name,papers:[paper(i*2),paper(i*2+1)]}));
 records.push(emptyJournal);
-const extractedPapers=process.argv[2] && !normalMotion && !styleOnly && !gridOnly && !resetOnly && !sourcesOnly?JSON.parse(fs.readFileSync(process.argv[2],'utf8')).papers:[];
+const extractedPapers=process.argv[2] && !normalMotion && !styleOnly && !gridOnly && !resetOnly && !sourcesOnly && !papersOnly?JSON.parse(fs.readFileSync(process.argv[2],'utf8')).papers:[];
 if(extractedPapers.length)records.at(-2).papers=extractedPapers.map(paper=>({...paper,repository_id:'fixture-library'}));
 const workspace={repository_id:'fixture-library',revision:0};
 records[0].papers.push(paper(100,true));
 records[1].papers.push(paper(101,true));
 const researchWorkspaces=new Map();
+const fixtureWorkspace={id:'fixture-topic',name:'Fixture topic',removed_at:null};
+if(!papersOnly)researchWorkspaces.set(fixtureWorkspace.id,{
+  workspace:fixtureWorkspace,
+  get paper_ids(){return workspacePapers().map(({paper})=>paper.id);},
+});
 let workspaceSequence=0,observation=0;
+let stagedFixture=true;
+const fixtureSearch={id:'fixture-search',query:{provider:'pubmed',expression:'causal inference',scope:'journal',issns:['0006-341X']},
+  started_at:'2026-12-01T10:00:00Z',ended_at:'2026-12-01T10:00:01Z',state:'finished',reason:'exhausted',
+  matched_count:3,retrieved_count:2,identified_count:2,new_count:1};
+const fixtureStaging={staging_id:'fixture-staging',title:'Staged evidence',source_name:'Fixture Journal',publication_date:'2026-10'};
 function workspacePapers() {
   return records.flatMap(journal=>journal.papers.map(paper=>({paper,journal})));
 }
+const abstractRevision=paper=>paper.body_acquired || paper.abstract?.trim()?null:'c'.repeat(64);
 function projected({paper,journal},stamp) {
-  return {admission:{repository:true,native:true},...paper,observation:stamp,
+  return {admission:{repository:true,native:true},abstract_revision:abstractRevision(paper),...paper,observation:stamp,
     source_key:journal.key,source_name:journal.name || paper.journal || journal.key};
 }
 function paperEnvelope(item,extra={},entry=workspacePapers().find(({paper})=>paper===item)) {
@@ -116,8 +128,8 @@ const scopeCandidates=[
   {source_id:'S101',name:'Synthetic Journal',identifiers:['0006-341X']},
   {source_id:'S102',name:'Synthetic Journal',identifiers:['0006-341X','1541-0420']},
 ];
-const fieldWrites=[],bodyActions=[],paperQueries=[];
-let holdFieldResponse,holdFieldRead,holdPaperBatchResponse,localRefreshFailure=false,failCoverDetailOnce=false,holdCoverDetail;
+const abstractWrites=[],bodyActions=[],paperQueries=[];
+let holdAbstractResponse,holdPaperBatchResponse,localRefreshFailure=false,failCoverDetailOnce=false,holdCoverDetail;
 const artworkRequests=[];
 let holdArtwork,sampleCover;
 const server=http.createServer((req,res)=>{
@@ -203,6 +215,31 @@ const server=http.createServer((req,res)=>{
       ...(followedRestoredSource?[restoredSource]:[])],
       repository_id:workspace.repository_id,revision,csrf_token:'fixture'});return;
   }
+  if(route==='/api/research/workspaces/views/read' || (papersOnly && route==='/api/research/workspaces/actions/reset-staging')){
+    const scope=url.searchParams.get('scope');
+    const repository_id=workspace.repository_id;
+    const send=payload=>{
+      res.writeHead(200,{'Content-Type':'application/json','X-Allfold-State-Context':businessSocket.stamp()});
+      res.end(JSON.stringify({repository_id,...payload}));
+    };
+    if(route.endsWith('reset-staging')){
+      stagedFixture=false;
+      send({removed:1});
+    }else if(scope==='context')send({revision:1,context:{topic:'Causal inference',questions:['How does interference affect estimates?'],
+      concepts:[{name:'Interference',terms:['Spillover'],database_identifiers:[{database:'MeSH',term_id:'D055808'}]}]}});
+    else if(scope==='paper'){
+      const paperId=url.searchParams.get('paper_id');
+      const related=[...researchWorkspaces.values()].filter(item=>item.paper_ids.includes(paperId));
+      send({paper:{metadata:{abstract:'Saved Staging abstract',authors:[{name:'Fixture Author'}]},
+        workspaces:related.map(item=>item.workspace),materials:{items:[],tasks:[],next_offset:null}}});
+    }else {
+      const items={staging:stagedFixture?[fixtureStaging]:[],exclusions:[{title:'Excluded title',identities:[{namespace:'pmid',value:'42'}]}],
+        search_history:[fixtureSearch],current_results:[fixtureStaging],new_records:[]};
+      const search=['current_results','new_records'].includes(scope)?fixtureSearch:undefined;
+      send({items:items[scope] || [],next_offset:null,search});
+    }
+    return;
+  }
   const cover=route.match(/^\/api\/ui\/library\/covers\/([^/]+)\/(detail|image)$/);
   if(cover){
     const [,id,type]=cover;
@@ -263,8 +300,12 @@ const server=http.createServer((req,res)=>{
   if(bodyAction){
     let text='';req.on('data',chunk=>{text+=chunk;});req.on('end',()=>{
       const body=JSON.parse(text),item=records.flatMap(journal=>journal.papers).find(paper=>paper.id===bodyAction[1]);
-      const action=bodyAction[2] || (bodyAction[3]?'download':'cancel');
+      const action=bodyAction[2] || (bodyAction[3]?body.material.operation:'cancel');
       bodyActions.push({id:bodyAction[1],action,body});
+      if(body.material?.kind==='supplement'){
+        res.writeHead(202,{'Content-Type':'application/json'});
+        res.end(JSON.stringify({repository_id:workspace.repository_id,outcome:'cancelled'}));return;
+      }
       if(localRefreshFailure&&action==='open'){
         res.writeHead(200,{'Content-Type':'application/json'});
         res.end(JSON.stringify({repository_id:workspace.repository_id,outcome:'opened',
@@ -280,29 +321,18 @@ const server=http.createServer((req,res)=>{
       res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(paperEnvelope(item,{outcome:{open:'opened',locate:'locate_requested'}[action] || 'accepted'})));
     });return;
   }
-  const field=route.match(/^\/api\/papers\/([^/]+)\/(fields|fields\/reset|abstract\/input)$/);
-  if(field){
-    const item=records.flatMap(journal=>journal.papers).find(paper=>paper.id===field[1]);
-    const fields=()=>({repository_id:workspace.repository_id,snapshot_revision:workspace.revision,
-      revision:JSON.stringify([item.abstract,item.authors,item.publication_date]),
-      abstract:item.abstract,authors:item.authors,publication_date:item.publication_date});
-    const send=value=>{res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(value));};
-    if(field[2]==='fields'){
-      const value=fields();
-      if(holdFieldRead){const hold=holdFieldRead;holdFieldRead=null;hold(()=>send(value));}
-      else send(value);
-      return;
-    }
+  const abstract=route.match(/^\/api\/papers\/([^/]+)\/abstract\/input$/);
+  if(abstract){
+    const item=workspacePapers().find(({paper})=>paper.id===abstract[1])?.paper;
     let text='';req.on('data',chunk=>{text+=chunk;});req.on('end',()=>{
-      const body=JSON.parse(text),valid=body.revision===fields().revision;
-      fieldWrites.push({id:item.id,action:field[2],valid,body});
-      if(!valid){res.writeHead(409,{'Content-Type':'application/json'});res.end(JSON.stringify({message:'stale field revision'}));return;}
-      if(field[2]==='fields/reset'){for(const name of body.fields)item[name]=name==='authors'?[]:null;}
-      else item.abstract=body.abstract;
-      item.revision++;workspace.revision++;
-      const value=paperEnvelope(item,{saved:true,fields:fields()});
-      const deliver=()=>send(value);
-      if(holdFieldResponse){const hold=holdFieldResponse;holdFieldResponse=null;hold(deliver);}else deliver();
+      const body=JSON.parse(text),revision=item && abstractRevision(item);
+      const valid=Boolean(revision && body.revision===revision && body.abstract?.trim());
+      abstractWrites.push({id:item.id,valid,body});
+      if(!valid){res.writeHead(409,{'Content-Type':'application/json'});res.end(JSON.stringify({message:'stale abstract revision'}));return;}
+      item.abstract=body.abstract;item.revision++;workspace.revision++;
+      const value=paperEnvelope(item,{saved:true});
+      const deliver=()=>{res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(value));};
+      if(holdAbstractResponse){const hold=holdAbstractResponse;holdAbstractResponse=null;hold(deliver);}else deliver();
     });return;
   }
   if(route==='/api/ui/settings/credentials'){
@@ -871,12 +901,12 @@ async function verifyWorkspaceDirectory() {
 
   const all=await ordered();
   assert.ok(all.includes('paper-unassigned'));
-  await filter(records[0].key);
+  await filter(await js("paperStore.get('paper-0').source_key"));
   const known=await ordered();
   assert.ok(known.length>0 && !known.includes('paper-unassigned'));
   await filter('unassigned');
   assert.deepEqual(await ordered(),['paper-unassigned']);
-  await filter(records[0].key);
+  await filter(await js("paperStore.get('paper-0').source_key"));
   await click('#search-open');
   await js("Object.assign(document.getElementById('s-search'),{value:'Aardvark result'}).dispatchEvent(new Event('input'))");
   await click('#workspace-search-option-0');
@@ -885,7 +915,7 @@ async function verifyWorkspaceDirectory() {
   records[0].papers=records[0].papers.filter(item=>item!==a);
   records[1].papers.push(a);a.revision++;workspace.revision++;
   businessSocket.change({domain:'paper',resource:a.id});
-  await ready(`workspaceReader.entry('${a.id}').sourceKey==='${records[1].key}'`);
+  await ready(`workspaceReader.entry('${a.id}').sourceKey===paperStore.get('paper-2').source_key`);
   assert.equal(await js(workspaceSelection),a.id,'Source reassignment displaced the current Paper');
   assert.ok((await ordered()).includes(a.id));
   for(const record of records)record.papers=record.papers.filter(item=>!added.includes(item.id));
@@ -1668,6 +1698,73 @@ async function verifyJournalCoverCrop() {
   await click('#s-dialog-actions button:first-child');
 }
 
+async function selectFixtureTopic() {
+  const picker="document.getElementById('research-workspace-select')";
+  await ready(`${picker}.querySelector('option[value="fixture-topic"]')`);
+  await js(`(()=>{const select=${picker};select.value='fixture-topic';select.dispatchEvent(new Event('change'));})()`);
+  await ready("workspaceReader.ids().includes('paper-1')");
+}
+
+async function verifySharedPaperPresentation() {
+  const picker="document.getElementById('research-workspace-select')";
+  const rows=()=>js("[...document.querySelectorAll('#list-index [data-index-id]')].map(row=>row.dataset.indexId)");
+  assert.deepEqual(await rows(),[]);
+  assert.equal(await js(`${picker}.options[0].textContent`),'No active Workspace');
+  await click('#list-new-workspace');
+  await js("document.getElementById('research-workspace-name').value='Current topic'");
+  await click('#research-workspace-submit');
+  await ready(`${picker}.value==='workspace-1' && document.querySelector('[data-research-view=reader]').getAttribute('aria-pressed')==='true'`);
+  researchWorkspaces.get('workspace-1').paper_ids=['paper-1'];workspace.revision++;
+  businessSocket.change({domain:'research-workspace',resource:'workspace-1'});
+  await ready("document.querySelector('#list-index [data-index-id=paper-1]')");
+  assert.deepEqual(await rows(),['paper-1']);
+  await click('[data-research-view=staging]');
+  await ready("document.querySelector('#research-content details summary')?.textContent==='Staged evidence'");
+  await click('#research-content details summary');
+  await ready("document.getElementById('research-content').textContent.includes('Saved Staging abstract')");
+  assert.equal(await js("document.getElementById('research-view').querySelectorAll('input').length"),0);
+  await js("window.confirm=()=>true");
+  await js("[...document.querySelectorAll('#research-content button')].find(button=>button.textContent==='Reset Staging').click()");
+  await ready("document.getElementById('research-content').textContent.includes('No records in this view')");
+  await click('[data-research-view=exclusions]');
+  await ready("document.getElementById('research-content').textContent.includes('pmid: 42')");
+  await click('[data-research-tab=context]');
+  await ready("document.getElementById('research-content').textContent.includes('MeSH: D055808')");
+  assert.equal(await js("document.querySelector('#research-content :is(form,input,textarea,button)')===null"),true);
+  await click('[data-research-tab=history]');
+  await ready("document.querySelector('#research-content button')?.textContent==='pubmed · exhausted'");
+  await click('#research-content button');
+  await ready("document.getElementById('research-content').textContent.includes('0006-341X')");
+  await js("[...document.querySelectorAll('#research-content button')].find(button=>button.textContent==='New Records').click()");
+  await ready("document.getElementById('research-content').textContent.includes('No records in this view')");
+  assert.equal(apiMutations.includes('/api/research/workspaces/actions/search'),false);
+  await click('[data-research-tab=literature]');
+  await click('[data-research-view=reader]');
+  await click('[data-index-id=paper-1]');
+  await js("window.sharedFixtureReader=document.getElementById('paper-detail');window.sharedFixturePaper=paperStore.get('paper-1')");
+  await click('#list-view [data-sidebar-trigger=info]');
+  await ready("document.getElementById('paper-workspaces').textContent==='Current topic'");
+  await js("workspaceNavigation.go('library',{section:'papers'})");
+  await ready("document.querySelector('#library-papers-view #paper-detail')===sharedFixtureReader");
+  assert.ok((await rows()).includes('paper-2'));
+  await js("window.dispatchEvent(new CustomEvent('allfold:source-papers',{detail:{sourceKey:paperStore.get('paper-1').source_key,sourceName:'Synthetic Journal 0'}}))");
+  await ready("[...document.querySelectorAll('#list-index [data-index-id]')].map(row=>row.dataset.indexId).join(',')==='paper-0,paper-1,paper-100'");
+  await click('[data-index-id=paper-100]');
+  assert.equal(await js("!document.getElementById('paper-locate').hidden && document.getElementById('paper-body-import').hidden"),true);
+  await js("document.getElementById('paper-materials').open=true");
+  await click('#paper-supplement-import');
+  assert.deepEqual(bodyActions.at(-1).body.material,{kind:'supplement',operation:'import'});
+  await navigate('workspace');
+  assert.equal(await js(`${picker}.value`),'workspace-1');
+  assert.deepEqual(await rows(),['paper-1']);
+  assert.equal(await js("document.querySelector('#selected-view #paper-detail')===sharedFixtureReader && paperStore.get('paper-1')===sharedFixturePaper"),true);
+  await click('#search-open');
+  await js("Object.assign(document.getElementById('s-search'),{value:'Synthetic Paper 101'}).dispatchEvent(new Event('input'))");
+  await click('#workspace-search-option-0');
+  await ready("workspaceNavigation.current()==='library' && document.getElementById('paper-detail').dataset.paperId==='paper-101'");
+  assert.equal(await js(`${picker}.value`),'workspace-1');
+}
+
 async function verifyWorkspaceManagement() {
   if(await js("document.getElementById('list-index-sidebar').hidden"))await click('#list-index-toggle');
   const picker='research-workspace-select';
@@ -1695,8 +1792,8 @@ async function verifyWorkspaceManagement() {
   await select('workspace-1');
   await ready("workspaceReader.ids().join(',')==='paper-1'");
   await save('delete',null,`document.getElementById('${picker}').value==='' && !document.getElementById('research-workspace-deleted').hidden`);
-  assert.deepEqual(await names(),['Repository','Applications']);
-  assert.ok((await rows()).includes('paper-1'));
+  assert.deepEqual(await names(),['Select a Workspace','Fixture topic','Applications']);
+  assert.deepEqual(await rows(),[]);
   await click('#research-workspace-deleted summary');
   await click('#research-workspace-deleted-list button');
   await ready(`document.getElementById('${picker}').value==='workspace-1' && workspaceReader.ids().join(',')==='paper-1'`);
@@ -1706,7 +1803,7 @@ async function verifyWorkspaceManagement() {
   researchWorkspaces.get('workspace-1').paper_ids=['paper-2'];workspace.revision++;
   await js('window.uiWorkspace.refresh()');
   assert.deepEqual(await rows(),['paper-2'],'An explicit refresh also rereads the selected Workspace membership');
-  await select('');
+  await select('fixture-topic');
 }
 
 async function verifySettingsReset() {
@@ -1759,6 +1856,13 @@ app.whenReady().then(async()=>{
     win=new BrowserWindow({width:1200,height:800,show:false,webPreferences:{sandbox:true,contextIsolation:true,backgroundThrottling:false,partition:'layout-test',preload:path.join(__dirname,'workspace-layout-preload.fixture.cjs')}});
     win.webContents.on('console-message',event=>{if(event.level==='error'){rendererErrors.push(event.message);console.error('RENDERER',event.message,event.lineNumber,event.sourceId);}});
     const url=`http://127.0.0.1:${server.address().port}/`;
+    if(papersOnly){
+      initialWorkspaceFailures=0;firstCAS=false;
+      await win.loadURL(url);await ready('window.uiWorkspace?.ready()');
+      await verifySharedPaperPresentation();
+      assert.deepEqual(rendererErrors,[]);
+      console.log('SHARED PAPER PRESENTATION DOM PASS');return;
+    }
     if(resetOnly){
       initialWorkspaceFailures=0;firstCAS=false;
       settings.saved_workspace='/fixture/外部 论文';
@@ -1884,6 +1988,7 @@ app.whenReady().then(async()=>{
         await ready("window.uiWorkspace?.ready() && !document.getElementById('list-index-toggle').disabled");
         await ready("document.querySelector('#startup-intro:modal > div')?.firstElementChild");
         await click('#startup-intro > button');
+        await selectFixtureTopic();
         assert.equal(await js("allfoldUIPreferences.skipStartupIntro()"),false);
         await navigate('settings');await click('#s-skip-startup-intro');
         assert.equal(await js("allfoldUIPreferences.skipStartupIntro()"),true);
@@ -1946,6 +2051,7 @@ app.whenReady().then(async()=>{
     await navigate('workspace');
     await js("window.dispatchEvent(new Event('focus'))");
     await ready("window.uiWorkspace?.ready() && !document.getElementById('list-index-toggle').disabled");
+    await selectFixtureTopic();
     await js("document.getElementById('message-close').click()");
     await verifyWorkspaceDirectory();
     for(const actual of extractedPapers) {
@@ -2150,33 +2256,30 @@ app.whenReady().then(async()=>{
     });
     await navigate('workspace');
     await capture('paper-identity');
-    // Resetting a date changes Reader fields and preserves the selected row and text.
-    const originalPublicationDate=records[0].papers[1].publication_date;
-    await js(`(()=>{window.workspaceList.openPaper('paper-1');const toggle=document.getElementById('s-developer-mode');toggle.checked=true;toggle.dispatchEvent(new Event('change'));})()`);
-    await ready("!document.querySelector('[data-paper-reset=publication_date]').disabled");
-    await js(`(()=>{
+    // An incremental date update preserves the selected row, text and reading position.
+    const datedPaper=records[0].papers[1],originalPublicationDate=datedPaper.publication_date;
+    await js("window.workspaceList.openPaper('paper-1')");
+    await check(()=>{
       window.dateRow=document.querySelector('[data-index-id="paper-1"]');
       window.dateReader=document.getElementById('paper-detail');window.dateAbstract=document.getElementById('paper-abstract');
       dateReader.scrollTop=160;window.dateScroll=dateReader.scrollTop;
       const range=document.createRange();range.selectNodeContents(dateAbstract);getSelection().removeAllRanges();getSelection().addRange(range);
-      const reset=document.querySelector('[data-paper-reset=publication_date]');reset.checked=true;reset.dispatchEvent(new Event('change',{bubbles:true}));
-    })()`);
-    await ready("!document.getElementById('paper-reset-fields').disabled");
-    const fieldWorkspaceReads=apiRequests.filter(route=>route==='/api/ui/workspace').length;
-    await js("document.getElementById('paper-reset-fields').click()");
-    await ready("window.paperStore.get('paper-1').publication_date===null && !window.workspaceReader.busy()");
-    if(apiRequests.filter(route=>route==='/api/ui/workspace').length!==fieldWorkspaceReads)throw Error('Fields Reset reread the Workspace');
-    await js(`(()=>{
-      const row=document.querySelector('[data-index-id="paper-1"]');
-      if(row!==dateRow || document.getElementById('paper-detail')!==dateReader ||
-        document.getElementById('paper-abstract')!==dateAbstract || dateReader.scrollTop!==dateScroll || !getSelection().toString())throw Error('Date reset remounted Reader/list or lost reading position/selection');
-      if(document.getElementById('paper-date').textContent!=='Unknown')throw Error('Date reset left stale Reader metadata');
-      getSelection().removeAllRanges();
-    })()`);
-    records[0].papers[1].publication_date=originalPublicationDate;records[0].papers[1].revision++;workspace.revision++;
+    });
+    const datedWorkspaceReads=workspaceReads();
+    datedPaper.publication_date='2027-03';datedPaper.revision++;workspace.revision++;
     businessSocket.change({domain:'paper',resource:'paper-1'});
-    await ready("window.paperStore.get('paper-1').publication_date==='2026-10'");
-    await js(`(()=>{if(dateRow!==document.querySelector('[data-index-id=paper-1]') || document.getElementById('paper-date').textContent!=='2026-10')throw Error('Background date did not update the selected Paper');const toggle=document.getElementById('s-developer-mode');toggle.checked=false;toggle.dispatchEvent(new Event('change'));window.workspaceList.openPaper('paper-0');})()`);
+    await ready("document.getElementById('paper-date').textContent==='2027-03'");
+    if(workspaceReads()!==datedWorkspaceReads)throw Error('A saved date update reread the Workspace');
+    await check(()=>{
+      if(document.querySelector('[data-index-id="paper-1"]')!==dateRow || document.getElementById('paper-detail')!==dateReader ||
+        document.getElementById('paper-abstract')!==dateAbstract || dateReader.scrollTop!==dateScroll || !getSelection().toString())
+        throw Error('Date evidence remounted the Reader or lost reading position or selection');
+      getSelection().removeAllRanges();
+    });
+    datedPaper.publication_date=originalPublicationDate;datedPaper.revision++;workspace.revision++;
+    businessSocket.change({domain:'paper',resource:'paper-1'});
+    await ready("document.getElementById('paper-date').textContent==='2026-10'");
+    await js("window.workspaceList.openPaper('paper-0')");
     // Same membership/revision increments retain actual Reader DOM, selection and Sidebar expansion.
     await js(`(()=>{
       const $=id=>document.getElementById(id);window.wf08Index=$('list-index').firstElementChild;
@@ -2192,7 +2295,7 @@ app.whenReady().then(async()=>{
       const $=id=>document.getElementById(id);
       if($('list-index').firstElementChild!==wf08Index || $('paper-detail')!==wf08Reader || $('paper-abstract')!==wf08Abstract ||
         $('paper-detail').scrollTop!==wf08Scroll || $('list-sidebar').hidden!==wf08InfoHidden || !getSelection().toString())throw Error('Completion state refresh rebuilt reading state');
-      if($('paper-completion-status').textContent!=='API Completion · 执行中' || !$('paper-complete-web').disabled)throw Error('Active API did not exclude Web Completion');
+      if($('paper-completion-status').textContent!=='API Completion · 执行中' || $('paper-completion-cancel').hidden)throw Error('Active completion lost its cancel control');
       getSelection().removeAllRanges();
     })()`);
     Object.assign(records[0].papers[0],{completion:completionState({operation:'web',status:'running',active:true})});
@@ -2210,7 +2313,7 @@ app.whenReady().then(async()=>{
     const discovered=paper('first-discovery');
     emptyJournal.papers.push(discovered);workspace.revision++;
     businessSocket.change({domain:'paper',resource:discovered.id});
-    await ready(`window.workspaceReader.entry('${discovered.id}')?.sourceKey==='${emptyJournal.key}'`);
+    await ready(`window.workspaceReader.entry('${discovered.id}')?.sourceName==='${emptyJournal.name}'`);
     await check(()=>{
       const row=document.querySelector('[data-index-id="paper-0"]');
       const replaced=[
@@ -2228,8 +2331,9 @@ app.whenReady().then(async()=>{
     emptyJournal.papers.pop();discovered.revision++;workspace.revision++;
     records[0].papers.push(discovered);
     businessSocket.change({domain:'paper',resource:discovered.id});
-    await ready(`window.workspaceReader.entry('${discovered.id}')?.sourceKey==='${records[0].key}'`);
-    assert.equal(await js(`workspaceReader.ids('${emptyJournal.key}').length`),0,'Reassignment kept the Paper in the old source filter');
+    await ready(`window.workspaceReader.entry('${discovered.id}')?.sourceKey===paperStore.get('paper-0').source_key`);
+    assert.equal(await js(`workspaceReader.sources(workspaceReader.ids()).some(source=>source.name==='${emptyJournal.name}')`),false,
+      'Reassignment kept the Paper in the old source filter');
     records[0].papers.pop();workspace.revision++;
     businessSocket.change({domain:'paper',resource:discovered.id});
     await ready(`!paperStore.get('${discovered.id}') && !document.querySelector('[data-index-id="${discovered.id}"]')`);
@@ -2242,11 +2346,11 @@ app.whenReady().then(async()=>{
       Object.assign(records[0].papers[0],{completion:completionState({status:'completed'})});
       businessSocket.change({domain:'paper',resource:'paper-0'});
     }finally{deliverPaperBatch();}
-    await ready("document.getElementById('paper-completion-status').textContent==='API Completion · 已完成'");
+    await ready("paperStore.get('paper-0').completion.status==='completed'");
     await js("window.dispatchEvent(new Event('focus'))");
     if(workspaceReads()!==progressWorkspaceReads)
       throw Error('Paper invalidation or healthy focus reread the Workspace');
-    await js(`(()=>{if(document.getElementById('paper-completion-status').textContent!=='API Completion · 已完成' || !document.getElementById('paper-completion-retry').hidden)throw Error('Completed metadata still offers Retry');})()`);
+    await js(`(()=>{if(!document.getElementById('paper-completion').hidden || document.getElementById('paper-completion-retry'))throw Error('Completed metadata still shows a task result or Retry');})()`);
     await capture('wf08-completion-completed');
     // Completion has settled: public Download drives resource invalidations,
     // while Reader and Workspace navigation stay available.
@@ -2274,7 +2378,7 @@ app.whenReady().then(async()=>{
     acquiredPaper.revision++;workspace.revision++;
     await js('window.uiWorkspace.refresh()');
     await js("window.workspaceList.openPaper('paper-100')");
-    await js(`(()=>{const status=document.getElementById('paper-download-status');if(status.hidden || !status.textContent.startsWith('下载成功') || !status.title.includes('尚未 Prepare') || !status.textContent.includes('临时文件清理失败'))throw Error('Later success lost earlier source evidence or cleanup warning');})()`);
+    await js(`(()=>{const status=document.getElementById('paper-download-status');if(status.hidden || !status.textContent.includes('已跳过') || !status.title.includes('尚未 Prepare') || !status.textContent.includes('临时文件清理失败'))throw Error('Later success lost earlier source evidence or cleanup warning');})()`);
     const previousDownload=acquiredPaper.download;
     acquiredPaper.download=downloadState({status:'failed',operation:'import',mode:'replace',reason:'non-pdf'});
     acquiredPaper.revision++;
@@ -2356,57 +2460,49 @@ app.whenReady().then(async()=>{
     bodyPaper.body_present=false;bodyPaper.revision++;workspace.revision++;
     await js('window.uiWorkspace.refresh()');
     await ready("paperStore.get('paper-0').body_acquired && document.getElementById('paper-locate').hidden");
-    await js("document.getElementById('s-developer-mode').click()");
-    assert.equal(await js("document.getElementById('paper-dev-tools').hidden"),true);
+    await check(()=>{
+      if(!document.getElementById('paper-abstract-input').hidden || document.getElementById('paper-body-fetch') ||
+        ['paper-download','paper-body-import'].some(id=>document.getElementById(id).hidden))
+        throw Error('Missing original did not expose the normal acquisition actions or unlocked the Abstract');
+    });
     await click('#list-sidebar [data-sidebar-close]');
 
-    // Background fields/status cannot replace an open Abstract draft or a pending save.
+    // A saved Abstract hides input. Independent date updates preserve an open draft.
     const editable=records[0].papers[1];
     const originalAbstract=editable.abstract,originalDates=[...editable.ordinary_dates];
     editable.abstract=null;editable.revision++;workspace.revision++;
     await js("window.uiWorkspace.refresh().then(()=>window.workspaceList.openPaper('paper-1'))");
-    await ready("!document.getElementById('paper-abstract-input').disabled");
+    await ready("document.getElementById('paper-abstract-input').checkVisibility() && !document.getElementById('paper-abstract-input').disabled");
     assert.ok(await js(`(()=>{
       const abstract=document.getElementById('paper-abstract');
       return abstract.textContent==='Unknown' && !abstract.childElementCount && abstract.offsetHeight<2*parseFloat(getComputedStyle(abstract).lineHeight);
     })()`),'Missing abstract must display one line of normal text');
-    const originalInputDate=editable.publication_date;
-    Object.assign(editable,{abstract:'Background supplied Abstract',publication_date:'2027-03'});
-    editable.revision++;workspace.revision++;
-    await js('window.uiWorkspace.refresh()');
-    await ready("document.getElementById('paper-abstract').textContent.includes('Background supplied Abstract') && document.getElementById('paper-abstract-input').disabled && !document.querySelector('[data-paper-reset=abstract]').disabled");
-    await js(`(()=>{for(const name of ['abstract','publication_date']){const input=document.querySelector('[data-paper-reset="'+name+'"]');input.checked=true;input.dispatchEvent(new Event('change',{bubbles:true}));}})()`);
-    await ready("!document.getElementById('paper-reset-fields').disabled");
-    await js("document.getElementById('paper-reset-fields').click()");
-    await ready("window.paperStore.get('paper-1').abstract===null && !window.workspaceReader.busy()");
-    if(fieldWrites.at(-1)?.id!==editable.id || fieldWrites.at(-1)?.action!=='fields/reset' || !fieldWrites.at(-1)?.valid ||
-      editable.publication_date!==null)throw Error('Idle field tools sent an obsolete revision after background fields changed');
-    editable.publication_date=originalInputDate;editable.revision++;workspace.revision++;
-    await js('window.uiWorkspace.refresh()');
-    await ready("!document.getElementById('paper-abstract-input').disabled");
-    const reconnectFields=new Promise(resolve=>{holdFieldRead=resolve;});
+    editable.abstract='Background supplied Abstract';editable.revision++;workspace.revision++;
+    businessSocket.change({domain:'paper',resource:editable.id});
+    await ready("document.getElementById('paper-abstract').textContent.includes('Background supplied Abstract') && document.getElementById('paper-abstract-input').hidden");
+    editable.abstract=null;editable.revision++;workspace.revision++;
+    businessSocket.change({domain:'paper',resource:editable.id});
+    await ready("!document.getElementById('paper-abstract-input').hidden");
+    await js(`(()=>{document.getElementById('paper-abstract-input').click();const input=document.getElementById('paper-input-text');input.value='Reader-supplied isolated Abstract';input.dispatchEvent(new Event('input'));window.abstractDraft=input;})()`);
     businessSocket.disconnect();
-    await ready("!businessState.connected()");
-    const releaseFieldRead=await reconnectFields;
-    try{
-      businessSocket.overflow();
-      await ready("businessState.connected() && !document.getElementById('paper-abstract-input').disabled");
-    }finally{releaseFieldRead();}
-    await js(`(()=>{document.getElementById('paper-abstract-input').click();const input=document.getElementById('paper-input-text');input.value='Unsubmitted WF08 draft';input.dispatchEvent(new Event('input'));window.wf08Draft=input;})()`);
-    businessSocket.disconnect();
-    await ready("!businessState.connected()");
+    await ready('!businessState.connected()');
     editable.ordinary_dates.push('2098-01-01');editable.revision++;workspace.revision++;
     await ready("businessState.connected() && paperStore.get('paper-1').ordinary_dates.includes('2098-01-01')");
-    await js(`(()=>{const input=document.getElementById('paper-input-text');if(input!==wf08Draft || input.value!=='Unsubmitted WF08 draft' || !document.getElementById('paper-tools-dialog').open)throw Error('background increment replaced local draft');})()`);
-    let deliverField;
-    const fieldHeld=new Promise(resolve=>{holdFieldResponse=send=>{deliverField=send;resolve();};});
-    await js("document.getElementById('paper-dialog-save').click()");await fieldHeld;
+    await check(()=>{
+      const input=document.getElementById('paper-input-text');
+      if(input!==abstractDraft || input.value!=='Reader-supplied isolated Abstract' || !document.getElementById('paper-abstract-dialog').open)
+        throw Error('Background date update replaced the Abstract draft');
+    });
+    let deliverAbstract;
+    const abstractHeld=new Promise(resolve=>{holdAbstractResponse=send=>{deliverAbstract=send;resolve();};});
+    await js("document.getElementById('paper-dialog-save').click()");await abstractHeld;
     await js('window.uiWorkspace.refresh()');
-    await js(`(()=>{if(document.getElementById('paper-input-text').value!=='Unsubmitted WF08 draft' || !document.getElementById('paper-tools-dialog').open)throw Error('status/snapshot disrupted pending save');})()`);
-    deliverField();
-    await ready("!document.getElementById('paper-tools-dialog').open && document.getElementById('paper-abstract').textContent.includes('Unsubmitted WF08 draft')");
+    await ready("document.getElementById('paper-abstract-dialog').open && document.getElementById('paper-input-text').value==='Reader-supplied isolated Abstract'");
+    deliverAbstract();
+    await ready("!document.getElementById('paper-abstract-dialog').open && document.getElementById('paper-abstract').textContent.includes('Reader-supplied isolated Abstract')");
+    assert.ok(abstractWrites.at(-1)?.valid && abstractWrites.at(-1)?.id===editable.id);
     editable.abstract=originalAbstract;editable.ordinary_dates=originalDates;editable.revision++;workspace.revision++;
-    await js("window.uiWorkspace.refresh().then(()=>{const toggle=document.getElementById('s-developer-mode');toggle.checked=false;toggle.dispatchEvent(new Event('change'));})");
+    await js('window.uiWorkspace.refresh()');
     editable.revision++;workspace.revision++;
     Object.assign(editable,{completion:completionState({status:'running',active:true,cancel_requested:true})});
     await js('window.uiWorkspace.refresh()');
@@ -2417,7 +2513,7 @@ app.whenReady().then(async()=>{
     await ready("document.getElementById('paper-completion-status').textContent.includes('数据库')");
     await check(()=>{
       const $=id=>document.getElementById(id);
-      if($('list-api-completion-open') || $('api-completion-dialog') || $('api-completion-open') || $('paper-preprint-lookup'))throw Error('Retired action UI is still present');
+      if($('paper-complete-api') || $('paper-complete-web') || $('paper-preprint-lookup') || $('paper-dev-tools') || $('paper-reset-fields'))throw Error('Retired action UI is still present');
       if($('list-sidebar').hidden)document.querySelector('#list-view [data-sidebar-trigger=info]').click();
       window.workspaceList.openPaper('paper-1');
       window.workspaceList.openPaper('paper-0');

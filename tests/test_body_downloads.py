@@ -18,7 +18,7 @@ def test_download_completion_keeps_manual_edits_and_never_replaces(tmp_path):
             # Native stream owns these synthetic bytes; no PDF content validation.
             (tmp_path / proof.temporary).write_bytes(b'synthetic body')
             repo.mark_download_running(token)
-            edited = repo.edit_metadata(paper.token, {'abstract': 'My abstract', 'title': 'Manual title'})
+            edited = repo.fill_missing_abstract(paper.token, 'My abstract')
             repo.require_download(token)
             size = files.publish(proof)
             saved = repo.complete_download(token, size_bytes=size, is_pdf=files.verify_published(proof, size), source_url='https://publisher.example/body')
