@@ -2171,6 +2171,8 @@ app.whenReady().then(async()=>{
     });
     const updatedCoverKey=journals[1].issn;
     await chooseGridJournal(updatedCoverKey);
+    // Finish the earlier Library-driven Workspace refresh before measuring cover requests.
+    await js('window.uiWorkspace.refresh()');
     const coverWorkspaceReads=workspaceReads();
     const heldCover=new Promise(resolve=>{holdCoverDetail=resolve;});
     covers[updatedCoverKey]={state:'Uploaded',width:600,height:600,sha256:'f'.repeat(64)};
@@ -2183,8 +2185,8 @@ app.whenReady().then(async()=>{
     assert.equal(await js(librarySelection),emptyJournal.key,'Late cover refreshed the wrong Journal');
     await chooseGridJournal(updatedCoverKey);
     await ready("document.querySelector('#s-source-file .s-card-art img')?.naturalWidth>0");
-    if(coverReads.length!==2 || coverReads.some(key=>key!==updatedCoverKey) || workspaceReads()!==coverWorkspaceReads)
-      throw Error('Cover invalidation queried unrelated covers or refreshed the Workspace');
+    assert.deepEqual(coverReads,[updatedCoverKey,updatedCoverKey],'Cover detail did not retry only the changed Journal');
+    assert.equal(workspaceReads(),coverWorkspaceReads,'Cover invalidation refreshed the Workspace');
     const newCover='a'.repeat(64);
     if(await js("document.getElementById('journal-sidebar').hidden"))await click('[data-sidebar-trigger=file]');
     await check(()=>{
