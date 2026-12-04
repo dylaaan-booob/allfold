@@ -336,7 +336,9 @@ def test_repository_path_change_drains_old_connections_before_save_and_rebinds_a
                 assert load_config(config).output_dir == workspace
                 assert app.state.settings_write_lock.acquire(timeout=1)
                 app.state.settings_write_lock.release()
-                assert client.post('/api/ui/run', json={'csrf_token': app.state.csrf_token}).status_code == 409
+                denied = client.post('/api/research/workspaces', json={
+                    'csrf_token': app.state.csrf_token, 'repository_id': str(paper.repository_id), 'name': 'Blocked'})
+                assert denied.status_code == 409, denied.text
                 if late_revision:
                     config.write_text(config.read_text() + '\n# external edit in the drain window\n')
                 release.set()
@@ -605,3 +607,33 @@ def test_service_change_cancels_only_matching_branch_and_does_not_renew_queued_e
     finally:
         cleanup_release.set(); api_release.set()
         host.shutdown(); host.join()
+
+
+def test_library_changes_invalidate_access_by_issn_without_changing_repository_structure(tmp_path):
+    from dataclasses import replace
+    from allfold.persistence.user_state import compare_write_user_state, load_user_state
+
+    config, _, _, _ = current_library(tmp_path)
+    changes = []
+    host = WorkspaceTaskHost(config, publish_change=lambda domain, resource=None: changes.append((domain, resource)))
+    try:
+        host.initialize()
+        changes.clear()
+        saved = load_user_state(config)
+        journal = saved.state.journals[0]
+        renamed = journal.model_copy(update={"name":"Another label"})
+        saved = compare_write_user_state(config, replace(saved.state, journals=(renamed,)), saved.revision)
+        host.publish_configuration(host.read_configuration())
+        assert ("library", None) in changes
+        assert ("paper-availability", None) not in changes
+        assert all(domain != "workspace-structure" for domain, _ in changes)
+
+        changes.clear()
+        aliased = renamed.model_copy(update={"eissn":"0090-5364"})
+        compare_write_user_state(config, replace(saved.state, journals=(aliased,)), saved.revision)
+        host.publish_configuration(host.read_configuration())
+        assert ("paper-availability", None) in changes
+        assert all(domain != "workspace-structure" for domain, _ in changes)
+    finally:
+        host.shutdown()
+        host.join()

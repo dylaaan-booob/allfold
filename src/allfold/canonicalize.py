@@ -640,6 +640,8 @@ def _build_paper(
     component: Sequence[int],
     records: Sequence[ProviderWorkEvidence],
     issues: list[CanonicalizationIssue],
+    *,
+    linked_evidence=False,
 ) -> CanonicalPaper | None:
     evidence = tuple(records[index] for index in component)
     record_ids = tuple(sorted({record.provenance.record_id for record in evidence}))
@@ -654,37 +656,47 @@ def _build_paper(
         record.provenance.role == "supplement",
         _record_key(record), evidence_key(record),
     ))
+    primary = next(record for record in ordered if evidence_identifiers(record))
+    direct_records = tuple(record for record in ordered if _is_preprint(record) == _is_preprint(primary))
+    if linked_evidence:
+        # Completion also receives relation-linked results. Only the component
+        # rooted at the selected Work contributes bibliography and direct IDs.
+        position = direct_records.index(primary)
+        group = next(group for group in _group_records(direct_records) if position in group)
+        direct_records = tuple(direct_records[index] for index in group)
+
     def field(name):
-        return next((getattr(record, name) for record in ordered if getattr(record, name)), None)
+        return next((getattr(record, name) for record in direct_records if getattr(record, name)), None)
 
     title = field("title")
+    if title is None and linked_evidence:
+        # Native publication-link responses can lack a formal title. The
+        # completion view can display the linked work's title.
+        title = next((record.title for record in ordered if record.title), None)
     if title is None:
         issues.append(CanonicalizationIssue("insufficient_metadata", "provider evidence lacks title", record_ids))
         return None
-    primary_is_formal = bool(ordered[0].journal or ordered[0].conference) and not _is_preprint(ordered[0])
-    doi = next((_record_doi(record) for record in ordered if _record_doi(record)
-                and (not primary_is_formal or not _is_preprint(record))), None)
-    abstract = next((record.abstract for record in ordered
+    doi = next((value for record in direct_records if (value := _record_doi(record))), None)
+    abstract = next((record.abstract for record in direct_records
                      if record.abstract and normalize_abstract(record.abstract)), None)
     if doi:
-        issues.extend(_doi_evidence_issues(doi, evidence))
-    same_form = tuple(record for record in ordered if _is_preprint(record) == _is_preprint(ordered[0]))
-    source_record = next((record for record in same_form
-                          if record.source_identity or record.journal or record.conference or record.source_name), ordered[0])
+        issues.extend(_doi_evidence_issues(doi, direct_records))
+    source_record = next((record for record in direct_records
+                          if record.source_identity or record.journal or record.conference or record.source_name), primary)
     source = _source_identity(source_record)
     if source is None:
         name = source_record.source_name or source_record.journal or source_record.conference
-        source = next((identity for record in same_form
+        source = next((identity for record in direct_records
                        if (record.source_name or record.journal or record.conference) == name
                        and (identity := _source_identity(record)) is not None), None)
     source_name = source_record.source_name or source_record.journal or source_record.conference
     journal, conference = source_record.journal, source_record.conference
     preprint_relations = tuple(dict.fromkeys(ref for record in ordered for ref in record.related_ids if ref.relation))
     related = tuple(dict.fromkeys(
-        ref for record in ordered for ref in (*record.related_works, *(ref for ref in record.related_ids if not ref.relation))))
+        ref for record in direct_records for ref in (*record.related_works, *record.related_ids) if not ref.relation))
     preprint_dois = {ref.record_id for ref in preprint_relations if ref.provider in {"doi", "biorxiv", "medrxiv"}}
     related += tuple(ProviderRecordRef(provider="doi", record_id=value)
-                     for value in sorted({value for record in ordered for value in record.related_dois}
+                     for value in sorted({value for record in direct_records for value in record.related_dois}
                                          - preprint_dois - ({doi} if doi else set()))
                      if ProviderRecordRef(provider="doi", record_id=value) not in related)
     dates, date_evidence = _finalize_dates(ordered)
@@ -695,25 +707,25 @@ def _build_paper(
             title=title,
             journal=journal,
             conference=conference,
-            publication_type=ordered[0].publication_type or ("conference" if conference else "journal" if journal else None),
-            publication_date=next((_publication_date(record) for record in ordered
-                if _is_preprint(record) == _is_preprint(ordered[0]) and _publication_date(record)), None),
+            publication_type=primary.publication_type or (
+                "preprint" if _is_preprint(primary) else "conference" if conference else "journal" if journal else None),
+            publication_date=next((value for record in direct_records if (value := _publication_date(record))), None),
             abstract=abstract,
             author_keywords=field("author_keywords") or (),
         ),
-        external_ids=_merged_external_ids(ordered[0], ordered).model_copy(
+        external_ids=_merged_external_ids(primary, direct_records).model_copy(
             update={"doi": doi},
         ),
         authors=field("authors") or (),
-        indexed_terms=tuple(dict.fromkeys(term for record in ordered for term in record.indexed_terms)),
-        topics=tuple(dict.fromkeys(term for record in ordered for term in record.provider_topics)),
+        indexed_terms=tuple(dict.fromkeys(term for record in direct_records for term in record.indexed_terms)),
+        topics=tuple(dict.fromkeys(term for record in direct_records for term in record.provider_topics)),
         sources=_deduplicate_sources(evidence),
         source_identity=source, source_name=source_name,
         journal_issns=source.identifiers if isinstance(source, SerialSource) else (),
         volume=source_record.volume, issue=source_record.issue, pages=source_record.pages,
         article_number=source_record.article_number,
-        references=tuple(dict.fromkeys(ref for record in ordered for ref in record.references)),
-        citations=tuple(dict.fromkeys(ref for record in ordered for ref in record.citations)),
+        references=tuple(dict.fromkeys(ref for record in direct_records for ref in record.references)),
+        citations=tuple(dict.fromkeys(ref for record in direct_records for ref in record.citations)),
         related_works=related, preprint_relations=preprint_relations,
     )
 
@@ -778,7 +790,7 @@ def completion_metadata(records: Sequence[ProviderWorkEvidence]) -> CanonicalPap
     response chain against its saved target and commits only eligible fields.
     """
     normalized, issues = _normalize_retrievals(records)
-    paper = _build_paper(tuple(range(len(normalized))), normalized, issues)
+    paper = _build_paper(tuple(range(len(normalized))), normalized, issues, linked_evidence=True)
     if paper is None:
         raise ValueError('Completion response has insufficient metadata')
     return paper
