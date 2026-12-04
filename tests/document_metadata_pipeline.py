@@ -21,10 +21,10 @@ from allfold.application.necessary_metadata import collect_necessary_metadata, n
 from allfold.application.task_clients import IndependentClientFactory
 from allfold.application.workspace_tasks import WorkspaceTaskHost
 from allfold.models import ExternalIds
-from allfold.persistence.paper_repository import IdentityConflict, PaperMetadata, PaperRepository, StaleWriteError
+from allfold.persistence.paper_repository import IdentityConflict, PaperMetadata, PaperRepository
 from allfold.web.app import create_app
 from electron_test_helpers import OfflineBridge
-from library_helpers import seed_paper
+from library_helpers import research_fixture, seed_paper, submit_test_collection
 from test_web_app import write_valid_config
 
 
@@ -99,7 +99,7 @@ def component_race(path, native, order, *, mutation=None, empty_api=False):
     registry = TransactionRaceRegistry(path, factory=factory, bridge=bridge)
     branches = (document_metadata_branch(), necessary_metadata_branch(providers=('crossref',)))
     base = '  Original base.\n\nMethods: keep  ' if mutation == 'base' else None
-    handle = registry.admit(direct_ids=ExternalIds(doi='10.5555/formal'),
+    handle = submit_test_collection(registry, register=False, direct_ids=ExternalIds(doi='10.5555/formal'),
         metadata=PaperMetadata(title='Formal', publication_type='journal', abstract=base), branches=branches)
     ready, release, first_done = Barrier(3), Event(), Event()
     first = 'document' if order == 'dom-first' else 'necessary-api'
@@ -149,38 +149,30 @@ def component_race(path, native, order, *, mutation=None, empty_api=False):
             ready.wait(timeout=10)
             with PaperRepository.open(path) as repository:
                 paper = repository.get(handle.paper_id)
-                repository.edit_metadata(paper.token, {'notes': 'Human notes survive.'})
                 if mutation in {'manual', 'clear'}:
                     repository.edit_metadata(paper.token, {'abstract': 'Human abstract.' if mutation == 'manual' else None})
-                elif mutation == 'reject-restore':
-                    repository.restore(repository.exclude(paper.token).token)
+                elif mutation == 'exclude':
+                    previous = research_fixture(repository)
+                    other = repository.create_workspace('Another research topic')
+                    ids = ExternalIds(doi='10.5555/formal')
+                    repository.admit_paper(other.id, direct_ids=ids, metadata=paper.metadata)
+                    repository.exclude(previous.id, direct_ids=ids)
+                    assert repository.workspace_snapshot(previous.id)[2] == ()
+                    assert repository.workspace_snapshot(other.id)[2] == (paper.id,)
             release.set()
-            if mutation == 'reject-restore':
-                for future in futures:
-                    try:
-                        future.result(15)
-                    except StaleWriteError:
-                        pass
-                    else:
-                        raise AssertionError('Reject→Restore renewed old service authority')
-            else:
-                for future in futures:
-                    future.result(15)
+            for future in futures:
+                future.result(15)
         assert len({row[0] for row in owners}) == 2
         assert len({row[1] for row in owners}) == len({row[2] for row in owners}) == 2
         assert len(events) == 2 and events[0][0] == 'opened' and events[1][0] == 'closed'
         with PaperRepository.open(path) as repository:
             paper = repository.get(handle.paper_id)
-            assert paper.metadata.notes == 'Human notes survive.'
-            if mutation == 'reject-restore':
-                assert paper.metadata.abstract is None and paper.metadata.ordinary_dates == ()
-                return
             assert paper.metadata.ordinary_dates == ('2020-05-02', '2026-01-02')
             assert {item.year for item in paper.metadata.preprint_evidence} == {2019, 2020}
             assert paper.metadata.first_public_at is None
             expected = (base if mutation == 'base' else 'Human abstract.' if mutation == 'manual' else None if mutation == 'clear'
                 else native['metadata']['abstract'] if order == 'dom-first' or empty_api else API_TEXT)
-            if order == 'simultaneous' and mutation is None and not empty_api:
+            if order == 'simultaneous' and mutation in {None, 'exclude'} and not empty_api:
                 assert paper.metadata.abstract in {native['metadata']['abstract'], API_TEXT}
             else:
                 assert paper.metadata.abstract == expected
@@ -227,7 +219,7 @@ def project_paper(path, native, *, api=False, with_dom=False):
     try:
         branch = necessary_metadata_branch(providers=('crossref',)) if api else document_metadata_branch()
         branches = (branch, document_metadata_branch()) if with_dom else (branch,)
-        task = registry.submit(direct_ids=ExternalIds(doi='10.5555/formal'),
+        task = submit_test_collection(registry, direct_ids=ExternalIds(doi='10.5555/formal'),
             metadata=PaperMetadata(title='API structured abstract' if api else 'DOM structured abstract',
                 journal='Biometrics', journal_issns=('0006-341X',), publication_type='journal'), branches=branches)
         result = task.future.result(15)
@@ -258,7 +250,7 @@ def main():
     root = output_path.parent
     for order in ('api-first', 'dom-first', 'simultaneous'):
         component_race(root / order, native, order)
-    for mutation in ('manual', 'clear', 'reject-restore', 'base'):
+    for mutation in ('manual', 'clear', 'exclude', 'base'):
         component_race(root / mutation, native, 'simultaneous', mutation=mutation)
     component_race(root / 'empty-api', native, 'api-first', empty_api=True)
     papers = [project_paper(root / source, native, api=source == 'api') for source in ('dom', 'api')]

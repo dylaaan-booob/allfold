@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 import httpx
 import pytest
 
+from allfold.application.browser_services import paper_access_scope
 from allfold.application.journal_covers import cover_details, save_crop, upload_cover
 from allfold.application.research_scope import confirm_research_scope, export_research_scope, preview_research_scope
 from allfold.config import AccessService, JournalConfig
@@ -56,14 +57,16 @@ def reopened_state(path):
         journal = config.journals[0]
         image = client.get(f'/api/ui/library/covers/{journal.key}/image')
         image.raise_for_status()
-        assignments = {row['journal_issns'][0]: (row['id'], row['journal_key'], row['collection']['retry_service_id'])
-                       for row in workspace['papers']}
         with PaperRepository.open(config.output_dir, read_only=True) as repo:
             stored_papers = repo.snapshot()
+        browser = app.state.workspace_tasks.accepted.browser
+        access_by_id = {str(paper.id): paper_access_scope(paper.metadata, browser)[0] for paper in stored_papers[1]}
+        assignments = {row['journal_issns'][0]: (row['id'], row['source_key'], access_by_id[row['id']])
+                       for row in workspace['papers']}
         return library['journal_metadata'], dict(
             library=library['library'], library_revision=library['library_revision_digest'],
             scope=export_research_scope(path), covers=library['covers'], cover_bytes=image.content,
-            workspace_id=workspace['workspace_id'], revision=workspace['revision'], papers=assignments,
+            repository_id=workspace['repository_id'], revision=workspace['revision'], papers=assignments,
             records=stored_papers, queries=provider_queries(config), config_bytes=path.read_bytes(),
         )
 
@@ -105,8 +108,8 @@ def test_replacing_registry_while_closed_preserves_library_workspace_and_actual_
     before, state = reopened_state(path)
     assert before[print_id]['publisher'] == 'First Publisher'
     assert state['covers'][print_id]['crop'] == crop
-    assert state['papers'][old_online][1:] == (print_id, service.id)
-    assert state['papers'][new_online][1:] == (None, None)
+    assert state['papers'][old_online][1:] == ('issn:' + old_online, service.id)
+    assert state['papers'][new_online][1:] == ('issn:' + new_online, None)
     assert '(9900-0016[ISSN] OR 9900-0024[ISSN] OR 9900-0040[ISSN])' in state['queries']['pubmed']
     assert 'primary_location.source.issn:9900-0016|9900-0024|9900-0040,' in state['queries']['openalex']
     assert 'IS=(9900-0016 OR 9900-0024 OR 9900-0040)' in state['queries']['wos']

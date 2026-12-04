@@ -138,7 +138,7 @@ async def main():
             state = (await client.get('/api/ui/workspace')).json()
             projected = paper_projection(state, paper.id)
             assert projected['download']['available'], kind
-            request = dict(csrf_token=state['csrf_token'], workspace_id=str(paper.workspace_id), qualification=download_qualification(projected['download']))
+            request = dict(csrf_token=state['csrf_token'], repository_id=str(paper.repository_id), qualification=download_qualification(projected['download']))
             accepted = await client.post(f'/api/papers/{paper.id}/body/download', json=request)
             assert accepted.status_code == 200, accepted.text
             current = host.current()
@@ -194,7 +194,7 @@ async def main():
                 assert not projected['body_present']
                 if kind == 'cancel':
                     cancel = await client.post(f'/api/papers/{paper.id}/body/cancel', json={
-                        'csrf_token': state['csrf_token'], 'workspace_id': str(paper.workspace_id),
+                        'csrf_token': state['csrf_token'], 'repository_id': str(paper.repository_id),
                         'task_id': task.task_id, 'attempt': task.download_token.attempt})
                     assert cancel.status_code == 200, cancel.text
                 else:
