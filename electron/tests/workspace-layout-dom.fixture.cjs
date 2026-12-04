@@ -2416,7 +2416,7 @@ app.whenReady().then(async()=>{
       trigger.click();tool.click();
       $('list-index').scrollTop=200;trigger.click();
       const filter=$('list-source-filter');
-      filter.value='0004-0000';filter.dispatchEvent(new Event('change'));
+      filter.value='issn:0004-0000';filter.dispatchEvent(new Event('change'));
       filter.value='';filter.dispatchEvent(new Event('change'));
       assert(index.hidden && !info.hidden,'Changing the source filter changed Docked expansion');
       trigger.click();
@@ -2465,7 +2465,7 @@ app.whenReady().then(async()=>{
       const none=$('s-entities').children[1];
       assert(!directory.hidden && document.activeElement===none && $('s-journals-title').textContent==='No Service',
         'Service Directory arrows did not select and focus the next filter');
-      all.click();firstCard.click();
+      all.click();cards()[0].click();
       $('s-entities').scrollTop=160;const directoryScroll=$('s-entities').scrollTop;
       assert(directoryScroll>0,'Service Directory fixture does not scroll');
       service.click();service.click();
@@ -2531,7 +2531,7 @@ app.whenReady().then(async()=>{
     });
     await js("document.getElementById('developer-inspector-measurements').open=true");
     await ready(`${measurement('rightSidebarWidth')}==='420 px'`);
-    await verifyMeasuredBounds('journalFileBounds','#journal-sidebar .sidebar-scroll');
+    await verifyMeasuredBounds('sourceFileBounds','#journal-sidebar .sidebar-scroll');
     await check(()=>{
       const $=id=>document.getElementById(id),panel=$('developer-inspector'),launcher=$('developer-inspector-open');
       const target=document.querySelector('[data-visual-value="workbench.sidebarPreferredWidth"]');
