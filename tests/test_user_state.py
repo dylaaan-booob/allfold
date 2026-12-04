@@ -133,22 +133,6 @@ def test_identity_conflicts_and_unsafe_paths_preserve_authoritative_state(tmp_pa
     assert held.read_bytes().startswith(b"SQLite format 3")
 
 
-def test_reset_preserves_database_and_refuses_data_directory(tmp_path):
-    from allfold.application.run_commit import capture_run_workspace
-    from allfold.application.workspace_reset import execute_reset, preview_reset, ResetRefused
-    config, legacy, journal, service = current_library(tmp_path)
-    snapshot = load_user_state(config)
-    workspace = tmp_path / "workspace"
-    with capture_run_workspace(config):
-        pass
-    (workspace / "paper.md").write_text("isolated paper")
-    assert execute_reset(config, preview_reset(config)).success
-    assert load_user_state(config).state == snapshot.state
-    config.write_text(config.read_text().replace("output_dir: workspace", "output_dir: .allfold"))
-    with pytest.raises(ResetRefused):
-        preview_reset(config)
-
-
 def test_statistics_and_machine_learning_keep_distinct_complete_scopes(tmp_path):
     from allfold.application.settings import load_settings, save_settings, SettingsSaveOutcome
     from allfold.config import AccessService, load_config
@@ -236,91 +220,6 @@ def test_covers_use_saved_db_journal_identifiers_without_markdown(tmp_path):
     compare_write_user_state(config, replace(snapshot.state, journals=(replacement,)), snapshot.revision)
     with pytest.raises(CoverError, match="does not exist"):
         upload_cover(legacy, journal.key, output.getvalue(), config_path=config)
-
-
-@pytest.mark.parametrize(("change_state", "expected_outcome"), [
-    (None, "empty"), ("groups", "empty"), ("journal_display", "empty"),
-    ("journal_scope", "empty"), ("access_services", "failed"),
-])
-def test_wos_uses_independent_sqlite_service_and_latches_accepted_access_changes(tmp_path, monkeypatch, change_state, expected_outcome):
-    from concurrent.futures import ThreadPoolExecutor
-    import threading
-    from allfold.config import AccessService
-    from allfold.application.browser_runtime import BrowserTaskLock
-    from allfold.application.coordinators.login import ServicePreparation
-    from allfold.application.coordinators.run_coordinator import RunCoordinator
-    from allfold.application.workspace_tasks import WorkspaceTaskHost
-    from allfold.application.wos_discovery import WoSDiscoveryStage
-    from allfold.persistence.paper_repository import PaperRepository
-    from electron_test_helpers import PendingBridge
-    from integrated_run_helpers import EmptyLookup, run_integrated
-
-    class Login:
-        def prepared_page(self, saved, service_id):
-            assert any(service.id == service_id and service.name == "Web of Science" for service in saved.services)
-            return 71
-        def prepared_authority(self, saved, service_id):
-            return ServicePreparation(status='Opened', page_id=self.prepared_page(saved, service_id))
-
-
-    config, legacy, journal, service = current_library(tmp_path)
-    config.write_text(config.read_text() + "\ninstitution:\n  name: Fixture University\nenabled_providers: [wos]\n")
-    original = load_user_state(config)
-    wos = AccessService.create("Web of Science")
-    saved = compare_write_user_state(config, replace(original.state, access_services=(service, wos)), original.revision)
-    legacy.unlink()
-    bridge = PendingBridge()
-    cancelled = threading.Event()
-    cancel = bridge.cancel_workflow
-
-    def cancel_native(workflow_id):
-        cancel(workflow_id)
-        cancelled.set()
-
-    bridge.cancel_workflow = cancel_native
-    slot, browser_lock = threading.Lock(), BrowserTaskLock()
-    host = WorkspaceTaskHost(config, browser_lock=browser_lock, bridge=bridge)
-    stage = WoSDiscoveryStage(Login(), bridge=bridge, browser_lock=browser_lock, workspace_tasks=host)
-    coordinator = RunCoordinator(config, run_slot=slot, wos_stage=stage, workspace_tasks=host)
-    monkeypatch.setattr('allfold.application.coordinators.run_coordinator.run_integrated',
-        lambda path, **kwargs: run_integrated(path, lookup_factory=EmptyLookup, **kwargs))
-    coordinator.start()
-    assert bridge.dispatched.wait(2)
-    if change_state:
-        changes = {
-            "groups": {"groups": ("Statistics", "Added")},
-            "journal_display": {"journals": (journal.model_copy(update={"name": "Updated journal"}),)},
-            "journal_scope": {"journals": (journal.model_copy(update={"issn": "0090-5364"}),)},
-            "access_services": {"access_services": (
-                service, wos.model_copy(update={"access_url": "https://www.webofscience.com/"}))},
-        }
-        compare_write_user_state(config, replace(saved.state, **changes[change_state]), saved.revision)
-    if change_state == 'access_services':
-        change = host.begin_change(services=(wos.id,))
-        with ThreadPoolExecutor(max_workers=1) as workers:
-            drain = workers.submit(host.drain_change, change)
-            try:
-                assert cancelled.wait(2)
-            finally:
-                bridge.future.set_result({'diagnostic': {'stage': 'navigation', 'code': 'canceled'}})
-            drain.result(timeout=2)
-        host.publish_configuration(host.read_configuration())
-        host.finish_change(change)
-    else:
-        host.publish_configuration(host.read_configuration())
-        bridge.future.set_result({"page_id": 71, "total": 0, "batch_limit": 100})
-    coordinator.join()
-    result = coordinator.snapshot().result
-    assert result.facts.details['discovery_status'] == expected_outcome
-    if expected_outcome == 'failed':
-        assert result.outcome.value == 'FAILED'
-        assert bridge.cancelled_workflows == [coordinator.snapshot().task_id]
-    assert [action for action, _ in bridge.calls] == ["wos_query", "release_workflow_pages"]
-    assert not slot.locked() and browser_lock.owner is None
-    with PaperRepository.open(tmp_path / "workspace") as repository:
-        assert repository.list_papers() == ()
-    host.shutdown()
-    host.join()
 
 
 def test_load_config_refuses_retired_seed_contract_without_creating_a_library(tmp_path):

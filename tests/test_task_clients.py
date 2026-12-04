@@ -62,15 +62,15 @@ def test_attempts_have_fresh_clients_cache_and_cancellation_and_close_owned_tran
         assert [request.path for request in origin.requests] == ['/first', '/second']
 
 
-def test_pacing_survives_run_and_independent_clients_and_new_attempts(tmp_path, monkeypatch):
+def test_pacing_survives_provider_queries_and_independent_attempts(tmp_path, monkeypatch):
     import httpx
-    from integrated_run_helpers import run_integrated
+    from allfold.keywords import parse_keyword_expression
+    from allfold.providers.integrated import SourceScope
     from allfold.application.provider_lookup import provider_client
     from library_application_helpers import create_paper
     from test_provider_resilience import Clock
 
     config, _, _ = create_paper(tmp_path)
-    config.write_text(config.read_text() + 'enabled_providers: [pubmed]\n')
     clock, calls, pacing = Clock(), [], new_provider_pacing()
     for provider in integrated.PROVIDERS:
         monkeypatch.setitem(integrated.BASE_URLS, provider, 'https://shared.example')
@@ -86,8 +86,11 @@ def test_pacing_survives_run_and_independent_clients_and_new_attempts(tmp_path, 
         return provider_client(provider, interval=1, transport=httpx.MockTransport(respond),
                                  **clock.options(), **kwargs)
 
-    options = dict(client_factory=clients, lookup_factory=clients, pacing_state=pacing)
-    assert run_integrated(config, **options).facts.created_papers == 0
+    def search():
+        with clients('pubmed', pacing_state=pacing) as client:
+            scope = SourceScope('journal', 'Fixture Journal', issns=('0006-341X',))
+            return client.discover(scope, parse_keyword_expression('causal'), '2026-01-01', '2026-01-31')
+    assert search().status == 'empty'
     factory = IndependentClientFactory(config, pacing_state=pacing, client_factory=clients)
     try:
         for _ in range(2):
@@ -95,7 +98,7 @@ def test_pacing_survives_run_and_independent_clients_and_new_attempts(tmp_path, 
                 assert attempt.provider('crossref').request('/factory', {}) == {'ok': True}
     finally:
         factory.close()
-    assert run_integrated(config, **options).facts.created_papers == 0
+    assert search().status == "empty"
     assert any(path.endswith('esearch.fcgi') for path, _ in calls)
     assert any(path == '/factory' for path, _ in calls)
     assert all(later - earlier >= 1 for (_, earlier), (_, later) in zip(calls, calls[1:]))

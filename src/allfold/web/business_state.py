@@ -20,11 +20,11 @@ from allfold.persistence.safe_write import ContentChangedError
 
 CONTEXT_HEADER = "X-Allfold-State-Context"
 _DOMAINS = {
-    "run", "login", "library", "library-cover-search", "library-cover-image", "settings", "history",
+    "login", "library", "library-cover-search", "library-cover-image", "settings", "history",
     "browser-services", "credentials", "workspace-structure", "paper", "paper-availability",
 }
 _STATE_PATHS = {
-    "/api/ui/run", "/api/login/state", "/api/ui/settings",
+    "/api/login/state", "/api/ui/settings",
     "/api/history", "/api/ui/browser-services", "/api/ui/workspace",
 }
 _RESOURCE = re.compile(r"[a-zA-Z0-9_-]{1,96}\Z")

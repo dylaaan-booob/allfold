@@ -19,10 +19,10 @@ const cover_search={phase:'Idle',busy:false,supported:false};
 const coverReads=[];
 const covers={};
 const settings={config_path:'/fixture/monitor.yaml',csrf_token:'fixture',issues:[],saved_workspace:'/fixture/workspace',values:{
-  name:'Synthetic Monitor',keyword_expression:'causal',from_month:'2026-01',to_month:'2026-01',output_dir:'workspace',log_level:'INFO',
+  name:'Synthetic Monitor',output_dir:'workspace',log_level:'INFO',
   monitor_revision_exists:'1',monitor_revision_digest:'fixture',library_revision_exists:'1',library_revision_digest:'fixture',
   institution_name:'',institution_idp_entity_id:'',
-  provider_aliases:{},provider_order:['pubmed','openalex','europe_pmc','crossref','arxiv','biorxiv','medrxiv','wos'],enabled_providers:['pubmed','openalex'],
+  provider_aliases:{},provider_order:['pubmed','openalex','europe_pmc','crossref','arxiv','biorxiv','medrxiv','wos'],
   library:{journals:[...journals,emptyJournalRow],groups:Array.from({length:20},(_,i)=>'Group '+i),
     custom_labels:['Label 0','Label 1','Label 2','Only this Journal'],access_services:[{id:'svc_fixture',name:'Synthetic Service',access_method:'manual',access_url:''}]},
 }};
@@ -88,8 +88,6 @@ function workspaceSnapshot() {
     counts:Object.fromEntries([['candidates','candidate'],['downloaded','downloaded'],['trash','trash']]
       .map(([key,status])=>[key,papers.filter(paper=>paper.status===status).length]))};
 }
-const run={snapshot:{status:'IDLE',task_id:null,inputs:null,resources_released:true},current_result:null,
-  latest_result:{availability:'not_found'},next_run:{available:false,message:'Offline fixture',inputs:null}};
 let loginState={active:false,phase:'idle',resources_released:true,cancel_requested:false,finished_at:null,services:[]};
 const mimes={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.woff2':'font/woff2','.ttf':'font/ttf','.otf':'font/otf','.png':'image/png','.jpg':'image/jpeg','.webp':'image/webp','.mp4':'video/mp4'};
 let initialWorkspaceFailures=2,rejectAutosave=false,holdWorkspaceResponse,holdPaperActionResponse,resolveInitialCAS,credentialState={ok:false,error:'cas_store_unreadable',configured:false,username:'',revision:'d'.repeat(64)};
@@ -261,7 +259,7 @@ const server=http.createServer((req,res)=>{
     let text='';req.on('data',chunk=>{text+=chunk;});req.on('end',()=>{
       const value=JSON.parse(text);credentialWrites.push(value);
       const matches=value.expected_revision===credentialState.revision;
-      if(matches){credentialState={ok:true,configured:true,username:value.username,revision:'f'.repeat(64)};businessSocket.change('credentials','login','run');}
+      if(matches){credentialState={ok:true,configured:true,username:value.username,revision:'f'.repeat(64)};businessSocket.change('credentials','login');}
       res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(matches?credentialState:{ok:false,error:'cas_revision_conflict'}));
     });return;
   }
@@ -272,8 +270,8 @@ const server=http.createServer((req,res)=>{
       const patch=JSON.parse(text);
       const send=data=>{res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify({...settings,...data}));};
       if(rejectAutosave){send({saved:false,outcome:'WRITE_FAILED',message:'Synthetic offline write'});return;}
-      if(patch.changes.keyword_expression==='lea*'){
-        send({saved:false,outcome:'INVALID_DRAFT',validation:{issues:[{field:'keyword_expression',message:'Prefix needs at least four characters'}]}});
+      if(patch.changes.name===' '){
+        send({saved:false,outcome:'INVALID_DRAFT',validation:{issues:[{field:'name',message:'Application name is required'}]}});
         return;
       }
       if(Object.entries(patch.base).some(([key,value])=>settings.values[key]!==value)){
@@ -293,7 +291,7 @@ const server=http.createServer((req,res)=>{
       if(library){
         settings.values.library=nextLibrary;settings.values.library_revision_digest+='x';
       }
-      businessSocket.change('settings','run',...(library?['library']:[]),...(servicesChanged?['login','browser-services']:[]),
+      businessSocket.change('settings',...(library?['library']:[]),...(servicesChanged?['login','browser-services']:[]),
         ...(sourcesChanged?['workspace-structure']:[]));
       const finish=()=>send({saved:true,outcome:'SAVED'});
       if(library && holdServiceAutosave){
@@ -373,7 +371,7 @@ const server=http.createServer((req,res)=>{
         library.access_services.push(service);
       }
       journal.access_service_id=service.id;settings.values.library_revision_digest+='x';
-      businessSocket.change('settings','library','login','run','browser-services');
+      businessSocket.change('settings','library','login','browser-services');
       send({...settings,saved:true});
     }).catch(error=>send({message:error.message},400));
     return;
@@ -389,7 +387,7 @@ const server=http.createServer((req,res)=>{
   }
   if(route.startsWith('/api/')){
     const data=route==='/api/ui/workspace'?workspaceSnapshot():route==='/api/ui/settings'?settings:route==='/api/ui/library'?librarySnapshot():
-      route==='/api/ui/run'?run:route==='/api/ui/run-expression'?{error:null,expressions:Object.fromEntries(['pubmed','openalex','wos'].map(id=>[id,{expression:'causal',error:null}]))}:route==='/api/ui/library/covers/search'?cover_search:
+      route==='/api/ui/library/covers/search'?cover_search:
       route==='/api/login/state'?loginState:route==='/api/history'?{records:[]}:
       route==='/api/ui/browser-services'?{services:settings.values.library.access_services}:{active:false,phase:'idle',navigation:null,can_cancel:false};
     res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(data));return;
@@ -445,7 +443,7 @@ async function size([width,height],condition){
   await ready(`innerWidth===${contentWidth} && innerHeight===${contentHeight} && (${condition})`);
 }
 async function navigateInRenderer(view) {
-  const section=['login','discover'].includes(view)?view:undefined;
+  const section=view==='login'?view:undefined;
   const page=section?'workflows':view;
   for(let attempt=0;attempt<150;attempt++){
     if(window.workspaceNavigation.go(page,{section,instant:true}))return;
@@ -1998,7 +1996,7 @@ app.whenReady().then(async()=>{
     await js("document.getElementById('s-journal-labels').open=false");
 
     await verifyLibraryManagement();
-    await ready("window.workspaceRun.available()");
+    await ready("window.uiWorkspace.ready()");
     const firstWorkspaceResponse=new Promise(resolve=>{holdWorkspaceResponse=resolve;});
     settings.values.library.journals[0].name='Earlier saved source name';
     businessSocket.change('library','workspace-structure');
@@ -2006,20 +2004,20 @@ app.whenReady().then(async()=>{
     settings.values.library.journals[0].name='Synthetic Journal 0';
     businessSocket.change('library','workspace-structure');
     releaseWorkspace();
-    await ready("window.workspaceRun.available() && window.workspaceReader.entry('paper-0')?.sourceName==='Synthetic Journal 0'");
+    await ready("window.uiWorkspace.ready() && window.workspaceReader.entry('paper-0')?.sourceName==='Synthetic Journal 0'");
     await navigate('workspace');
     await js("workspaceList.openPaper('paper-0')");
     await check(async navigate=>{
-      await navigate('discover');
-      const field=document.querySelector('[data-monitor="expression"]');field.value='lea*';field.dispatchEvent(new Event('input',{bubbles:true}));
+      await navigate('settings');
+      const field=document.querySelector('[data-monitor="name"]');field.value=' ';field.dispatchEvent(new Event('input',{bubbles:true}));
     });
-    await ready("document.querySelector('[data-monitor=expression]').getAttribute('aria-invalid')==='true' && document.activeElement.dataset.monitor==='expression' && workspaceNavigation.current()==='workflows'");
+    await ready("document.querySelector('[data-monitor=name]').getAttribute('aria-invalid')==='true' && document.activeElement.dataset.monitor==='name' && workspaceNavigation.current()==='settings'");
     await check(()=>{
-      const field=document.querySelector('[data-monitor="expression"]');field.value='causal';field.dispatchEvent(new Event('input',{bubbles:true}));
+      const field=document.querySelector('[data-monitor="name"]');field.value='Synthetic Monitor';field.dispatchEvent(new Event('input',{bubbles:true}));
     });
     await ready("window.allfoldAutosave.status==='Saved'");
     await check(()=>{
-      if(document.querySelector('.s-validation-error') || document.querySelector('[data-monitor="expression"]').getAttribute('aria-invalid')==='true' || document.getElementById('s-message').textContent.includes('Prefix needs'))throw Error('Saved expression retains obsolete validation errors');
+      if(document.querySelector('.s-validation-error') || document.querySelector('[data-monitor="name"]').getAttribute('aria-invalid')==='true' || document.getElementById('s-message').textContent.includes('Application name is required'))throw Error('Saved name retains obsolete validation errors');
     });
     await check(async navigate=>{
       await navigate('login');
@@ -2139,7 +2137,6 @@ app.whenReady().then(async()=>{
     businessSocket.change({domain:'paper',resource:'paper-0'});
     const deliverPaperBatch=await paperBatchHeld;
     try {
-      await js(`(()=>{if(!window.workspaceRun.available() || window.uiRun.active())throw Error('Paper query occupied foreground Run controls');})()`);
       Object.assign(records[0].papers[0],{occupancy:idleOccupancy(),collection:collectionState({status:'completed',attempt:1})});
       businessSocket.change({domain:'paper',resource:'paper-0'});
     }finally{deliverPaperBatch();}
@@ -2180,7 +2177,7 @@ app.whenReady().then(async()=>{
     await js("document.getElementById('paper-download').click()");
     await ready("!window.workspaceReader.busy() && document.getElementById('paper-download-status').textContent.includes('2 KB')");
     if(bodyActions.length!==1 || Object.keys(bodyActions[0].body).sort().join(',')!=='csrf_token,qualification,workspace_id' || bodyActions[0].body.qualification.attempt!==0)throw Error('Download request supplied network/file capabilities');
-    await js(`(()=>{if(document.getElementById('reject-paper').disabled || !window.workspaceRun.available())throw Error('Download locked unrelated reader or Run controls');})()`);
+    await js(`(()=>{if(document.getElementById('reject-paper').disabled || !window.uiWorkspace.ready())throw Error('Download locked unrelated reader or Run controls');})()`);
     const bodyBatchHeld=new Promise(resolve=>{holdPaperBatchResponse=resolve;});
     businessSocket.change({domain:'paper',resource:bodyPaper.id});
     const deliverBodyBatch=await bodyBatchHeld;
@@ -2334,11 +2331,11 @@ app.whenReady().then(async()=>{
     businessSocket.change('login');
     await navigate('login');
     await ready("!document.getElementById('login-cancel').hidden");
-    await ready("window.workspaceRun.available()");
+    await ready("window.uiWorkspace.ready()");
     retryAccessAvailable=true;
     loginState={...loginState,active:false,phase:'completed',resources_released:true,finished_at:new Date().toISOString(),services:loginState.services.map(service=>
       ({...service,preparation:{...service.preparation,status:'Opened'}}))};
-    businessSocket.change('login','run','paper-availability');
+    businessSocket.change('login','paper-availability');
     await ready("document.getElementById('login-status').textContent.includes('1 / 1 Services opened')");
     await navigate('workspace');
     await ready("!document.getElementById('paper-collection-retry').disabled");
@@ -2363,7 +2360,7 @@ app.whenReady().then(async()=>{
       window.workspaceList.openPaper('paper-0');
       document.querySelector('#list-sidebar [data-sidebar-close]').click();
     });
-    await ready("window.workspaceRun.available()");
+    await ready("window.uiWorkspace.ready()");
     await check(async navigate=>{
       const $=id=>document.getElementById(id),assert=(ok,message)=>{if(!ok)throw Error(message);},sleep=ms=>new Promise(r=>setTimeout(r,ms));
       assert([...$('paper-dates').querySelectorAll('dt')].map(node=>node.textContent).join('|')==='Dates|Preprint','Reader date labels differ');
@@ -2712,7 +2709,7 @@ app.whenReady().then(async()=>{
       }
       if(document.querySelector('[data-monitor="pdfConcurrency"]'))throw Error('Inactive PDF controls must stay hidden');
       if($('s-save') || document.querySelector('.header-browse #s-save'))throw Error('ordinary global SAVE remains');
-      if($('s-settings').querySelector('[data-monitor="name"], [data-monitor="displayName"], #s-institution'))throw Error('Settings contains task-owned fields');
+      if($('s-settings').querySelector('[data-monitor="displayName"], #s-institution'))throw Error('Settings contains task-owned fields');
       if($('s-settings').querySelector('.navigation-rail').getBoundingClientRect().width<36)throw Error('Settings navigation rail missing');
       const settings=$('s-settings'),main=settings.querySelector('.workspace-content'),system=$('settings-system-sidebar');
       const closed=main.clientWidth,tool=settings.querySelector('[data-sidebar-trigger]');
@@ -2725,14 +2722,13 @@ app.whenReady().then(async()=>{
       main.dispatchEvent(new MouseEvent('click',{bubbles:true,detail:1}));
       if(!system.hidden)throw Error('Outside pointer did not dismiss Settings System');
       window.visualDebug.inherit('workbench.sidebarMode');
-      await navigate('discover');
-      if($('workflows-page').querySelector('[data-sidebar],#workflow-nav') || !$('login-main').getClientRects().length ||
-          !$('s-run').getClientRects().length)throw Error('Workflows sections do not share the continuous page');
+      await navigate('settings');
+      if($('workflows-page').querySelector('[data-sidebar],#workflow-nav,#s-run') ||
+          !$('s-provider-heading').getClientRects().length)throw Error('Provider settings are not in Application settings');
       if($('s-providers').children.length!==8)throw Error('Provider selection is missing');
       $('s-providers').querySelector('[data-provider=crossref]').click();
-      if(!document.querySelector('[data-monitor=crossrefMailto]').getClientRects().length ||
-          !document.querySelector('[data-run-start]').getClientRects().length ||
-          !$('s-run-records').getClientRects().length)throw Error('Provider selection displaced Discover controls or results');
+      if(!document.querySelector('[data-monitor=crossrefMailto]').getClientRects().length)
+        throw Error('Crossref contact is unavailable');
       $('s-providers').querySelector('[data-provider=wos]').click();$('s-wos-access').click();
       if(document.activeElement.id!=='login-heading')throw Error('Open Login did not focus the Login section');
     });
@@ -2830,86 +2826,9 @@ app.whenReady().then(async()=>{
     if(apiMutations.length!==beforeArrayTuning)throw Error('ARRAY visual actions sent a business write');
     if(workspaceReads()!==arrayWorkspaceReads)throw Error('ARRAY visual actions reread Workspace');
     await verifyVisualExchange();
-    await navigate('discover');
-    await capture('workflows-discover');
-    await js("document.querySelector('#s-providers [data-provider=crossref]').click(),document.getElementById('s-provider-heading').scrollIntoView({block:'start'})");
-    await capture('workflows-provider');
-    const integratedSummary={availability:'available',provider:'integrated',status:'incomplete',
-      outcome:'COMPLETED_WITH_ERRORS',coverage_status:'partial',created_papers:2,existing_papers:1,
-      finished_at:'2026-11-07T01:00:00Z',resolved_date_range:{from_date:'2026-01-01',to_date:'2026-03-31'},
-      journals:[],statistics:{integrated_candidates:3,integrated_deduplicated:3,conflicts:1,identity_targets:2,identity_requests:3,collection_admitted:2,collection_registration_failed:1},
-      issues:[{category:'discovery',severity:'error',message:'pubmed / Synthetic Journal: request failed'}],
-      details:{provider_runs:[
-        {provider:'openalex',source:'Synthetic Journal',status:'complete',candidates:3,retained:3,limitations:[]},
-        {provider:'pubmed',source:'Synthetic Journal',status:'failed',candidates:0,retained:0,limitations:['request failed']}]}};
-    run.latest_result=integratedSummary;
-    await js("window.uiRunPage.refresh()");
-    await check(()=>{
-      const root=document.querySelector('#s-run-records .s-run-record');
-      root.querySelector('details').open=true;
-      const text=root.innerText;
-      for(const expected of ['完成，检索不完整','2 new papers','1 already saved','Provider Details','Candidates','Distinct Papers','Paper collection','Identity targets','Identity HTTP requests','Collection admitted','Registration failed','Identity conflicts','openalex','pubmed','request failed','检索'])if(!text.includes(expected))throw Error('Missing Integrated result: '+expected);
-      if(/Source Resolution|OpenAlex records/.test(text) || root.querySelector('.s-run-coverage'))throw Error('Obsolete OpenAlex result surface');
-      const content=document.getElementById('workflows-content');
-      if(content.scrollWidth>content.clientWidth+1)throw Error('Run result overflows constrained content');
-    });
-    await js("document.getElementById('s-run-records').scrollIntoView({block:'start'})");
-    await capture('run-results-partial');
-    await js("document.querySelector('#s-run-records .s-run-provider-details').scrollIntoView({block:'start'})");
-    await capture('run-results-partial-details');
-    for(const [status,retrieval,outcome] of [
-      ['completed','complete','COMPLETED'],['completed','empty','COMPLETED'],
-      ['failed','failed','FAILED'],['cancelled','cancelled','CANCELLED'],
-      ['capture_issues','complete','COMPLETED_WITH_ERRORS'],
-      ['completed_with_notices','complete','COMPLETED_WITH_WARNINGS']]){
-      const hasHits=['complete','partial'].includes(retrieval);
-      run.latest_result={...integratedSummary,status,outcome,coverage_status:retrieval,
-        created_papers:hasHits?2:0,existing_papers:hasHits?1:0,
-        statistics:{integrated_candidates:hasHits?6:0,integrated_deduplicated:hasHits?3:0},
-        issues:status==='capture_issues'?[{category:'write',severity:'error',message:'Synthetic Paper creation failed'}]:
-          status==='completed_with_notices'?[{category:'snapshot_write',severity:'warning',message:'Synthetic snapshot unavailable'}]:[],
-        details:{provider_runs:integratedSummary.details.provider_runs.map(row=>({...row,
-          status:retrieval,candidates:hasHits?3:0,retained:hasHits?3:0,limitations:[]}))}};
-      await js('window.uiRunPage.refresh()');
-      const rendered=await js("document.querySelector('#s-run-records [data-result-status]').dataset.resultStatus");
-      if(rendered!==status)throw Error('Run terminal status changed: '+status+' / '+rendered);
-    }
-    run.current_result={...integratedSummary,outcome:'COMPLETED_WITH_ERRORS',finished_at:'2026-11-29T12:00:00Z',
-      journals:[{key:'0006-341X',name:'Synthetic WoS Journal',status:'observed',records:2,identifiers:[]}],
-      statistics:{...integratedSummary.statistics,returned_records:2,eligible_records:1,unmatched_journal_records:1},
-      details:{...integratedSummary.details,query_finished:false,search_total:3,
-        provider_runs:[{provider:'wos',source:'Synthetic WoS Journal',status:'partial',candidates:3,
-          retained:2,created:1,existing:1,limitations:['batch_count_mismatch']},...integratedSummary.details.provider_runs],
-        batches:[{first:1,last:3,expected:3,exported:2,eligible:1,complete:false,issues:['batch_count_mismatch']}],
-        date_warnings:[{record_number:1,doi:'10.5555/wos',reasons:['PD_PY_year_conflict']}]},
-      issues:[{category:'snapshot_write',severity:'warning',message:'Synthetic result not saved'}]};
-    await js("window.uiRunPage.refresh().then(()=>{document.querySelector('#s-providers [data-provider=wos]').click();})");
-    await check(()=>{
-      const records=document.getElementById('s-run-records');
-      const root=records.querySelector('[data-run-record=current]');
-      root.querySelector('.s-run-provider-details').open=true;
-      root.querySelector('[data-result-detail=normal-journals]').open=true;
-      const text=root.innerText;
-      for(const expected of ['Journal Coverage','Synthetic WoS Journal','Export batches','Export 1–3','导出记录数与预期不一致','Publication date hints','出版日期与出版年份不一致','最近结果未保存','Unmatched Journal records','wos','openalex','pubmed'])if(!text.includes(expected))throw Error('Missing unified WoS result: '+expected);
-      if(records.querySelectorAll('.s-run-record').length!==2)throw Error('The unsaved Run must appear beside its separate saved predecessor');
-    });
-    await js("document.getElementById('s-run-records').scrollIntoView({block:'start'})");
-    await capture('run-results-wos');
-    await js("document.querySelector('#s-run-records .s-run-provider-details').scrollIntoView({block:'start'})");
-    await capture('run-results-wos-details');
-    run.current_result=null;
-    run.latest_result={availability:'unsupported',error:'旧版运行记录，请重新运行生成结果。'};
-    await js("window.uiRunPage.refresh()");
-    await check(()=>{
-      const rows=document.querySelectorAll('#s-run-records .s-run-record');
-      if(!rows[0].innerText.includes('旧版运行记录，请重新运行生成结果。'))throw Error('Missing old Integrated rerun prompt');
-      if(rows.length!==1)throw Error('Unsupported unified snapshot must not restore a separate legacy result');
-    });
-    await js("document.getElementById('s-run-records').scrollIntoView({block:'start'})");
-    await capture('run-results-unsupported');
     await navigate('settings');
     await capture('settings');
-    await ready("window.workspaceRun.available()");
+    await ready("window.uiWorkspace.ready()");
     const pendingWorkspaceSnapshot=new Promise(resolve=>{holdWorkspaceResponse=resolve;});
     businessSocket.change('workspace-structure');
     const releasePendingWorkspace=await pendingWorkspaceSnapshot;
@@ -2936,18 +2855,14 @@ app.whenReady().then(async()=>{
 
     await check(async navigate=>{
       const $=id=>document.getElementById(id),assert=(ok,message)=>{if(!ok)throw Error(message);};
-      await navigate('discover');
-      if(document.querySelectorAll('[data-discovery-provider]').length!==3)throw Error('Integrated Provider choices missing');
-      if(!document.querySelector('[data-provider="pubmed"]') || !document.querySelector('[data-monitor="pubmedKey"]'))throw Error('PubMed provider or optional credential missing');
-      if(document.querySelector('[data-discovery-provider="europe_pmc"]'))throw Error('Europe PMC must remain completion-only');
-      if(!document.querySelector('[data-discovery-provider="pubmed"]').checked || !document.querySelector('[data-discovery-provider="openalex"]').checked)throw Error('PubMed/OpenAlex Discovery defaults missing');
-      const starts=[...document.querySelectorAll('#s-run [data-run-start]')].filter(node=>!node.hidden && node.getClientRects().length);
-      if(starts.length!==1)throw Error('Run must expose one unified selected-source action');
-      if(document.querySelector('[data-discovery-provider="wos"]').checked)throw Error('WoS must not become enabled automatically');
-      const input=document.querySelector('#s-run [data-monitor="name"]');input.focus();input.value='First autosave';input.dispatchEvent(new Event('input',{bubbles:true}));
+      await navigate('settings');
+      if(!document.querySelector('[data-provider="pubmed"]') || !document.querySelector('[data-monitor="pubmedKey"]'))
+        throw Error('PubMed optional credential is missing');
+      if(document.querySelector('[data-discovery-provider],[data-run-start]'))throw Error('Retired search inputs remain');
+      const input=document.querySelector('#s-settings [data-monitor="name"]');input.focus();input.value='First autosave';input.dispatchEvent(new Event('input',{bubbles:true}));
       const pending=window.allfoldAutosave.flush();await new Promise(resolve=>setTimeout(resolve,20));
       input.value='Newer autosave';input.dispatchEvent(new Event('input',{bubbles:true}));
-      await navigate('settings');await navigate('discover');
+      await navigate('library');await navigate('settings');
       assert(input.value==='Newer autosave','workspace navigation overwrote newer input');
       assert(await pending,'autosave flush failed');assert(input.value==='Newer autosave','late response overwrote newer input');
       assert(await window.allfoldAutosave.flush(),'final autosave did not settle');assert(window.allfoldAutosave.status==='Saved','settled autosave not Saved');
@@ -3065,12 +2980,8 @@ app.whenReady().then(async()=>{
       if(panel.hidden)$('developer-inspector-open').click();
       if(document.querySelector('[data-visual-value="workbench.sidebarPreferredWidth"]').value!=='440' || $('developer-inspector-status').textContent!=='Saved')throw Error('Reload lost the saved visual snapshot');
       if(!$('developer-inspector-undo').disabled || !$('developer-inspector-redo').disabled)throw Error('Reload retained history from the previous session');
-      $('run-view').show();
     })()`);
     const inspectorSuspended="document.getElementById('developer-inspector').hidden && document.getElementById('developer-inspector-open').disabled";
-    await ready(inspectorSuspended);
-    await js("document.getElementById('run-view').close()");
-    await ready("!document.getElementById('developer-inspector').hidden");
     await js("document.getElementById('history-dialog').showModal()");
     await ready(inspectorSuspended);
     await js("document.getElementById('history-dialog').close()");

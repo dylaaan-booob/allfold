@@ -45,13 +45,13 @@ def test_slow_and_failed_clients_cannot_delay_other_clients_or_producers():
     async def exercise():
         changes = BusinessChanges(capacity=2)
         changes.start()
-        await asyncio.to_thread(changes.publish, "run")
+        await asyncio.to_thread(changes.publish, "settings")
         slow, fast, failed = Socket(), Socket(), Socket()
         tasks = [await socket.open(changes) for socket in (slow, fast, failed)]
         slow.block = failed.fail = True
-        await asyncio.to_thread(changes.publish, "run")
+        await asyncio.to_thread(changes.publish, "settings")
         await slow.sending.wait()
-        assert (await fast.outbound.get())["changes"] == [{"domain": "run"}]
+        assert (await fast.outbound.get())["changes"] == [{"domain": "settings"}]
         assert await failed.outbound.get() == 1011
 
         # The fast client's queue remains current while slow exceeds capacity.
@@ -59,7 +59,7 @@ def test_slow_and_failed_clients_cannot_delay_other_clients_or_producers():
             await asyncio.to_thread(changes.publish, "library-cover-image", key)
             assert (await fast.outbound.get())["changes"] == [{"domain": "library-cover-image", "resource": key}]
         slow.unblock.set()
-        assert (await slow.outbound.get())["changes"] == [{"domain": "run"}]
+        assert (await slow.outbound.get())["changes"] == [{"domain": "settings"}]
         overflow = await slow.outbound.get()
         assert (overflow["type"], overflow["reason"]) == ("resync", "overflow")
         changes.advance_context()

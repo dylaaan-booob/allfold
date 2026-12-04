@@ -30,53 +30,12 @@ def test_pdf_source_observations_export_without_worker_file_io_or_private_data(t
     assert 'pdf_source_result' not in bundle(DiagnosticStore(tmp_path/'config.yaml',root=tmp_path/'logs'))['events.jsonl']
 
 
-def test_pubmed_run_sources_survive_restart_and_export_without_credentials(tmp_path):
-    config, root = tmp_path / 'config.yaml', tmp_path / 'logs'
-    store = DiagnosticStore(config, root=root, runtime_id='first')
-    store.begin('run', 'pubmed_run', provider='pubmed')
-    store.finish('pubmed_run', 'completed', details={'run_sources': [
-        {'provider': 'pubmed', 'status': 'complete', 'candidates': 2, 'created': 1,
-         'existing': 1, 'problems': 0, 'api_key': 'PRIVATE_KEY', 'query': 'PRIVATE_QUERY'},
-    ]})
-    restarted = DiagnosticStore(config, root=root, runtime_id='second')
-    record = restarted.history()['records'][0]
-    assert record['provider'] == 'pubmed'
-    assert record['details']['run_sources'] == [
-        {'provider': 'pubmed', 'status': 'complete', 'candidates': 2, 'created': 1,
-         'existing': 1, 'problems': 0},
-    ]
-    exported = bundle(restarted, 'pubmed_run')
-    assert json.loads(exported['summary.json'])['records'][0] == record
-    assert 'PRIVATE_KEY' not in ''.join(exported.values())
-    assert 'PRIVATE_QUERY' not in ''.join(exported.values())
-
-
-def test_retired_wos_journal_hint_counts_only_survive_in_stored_history(tmp_path):
-    config, root = tmp_path / 'config.yaml', tmp_path / 'logs'
-    store = DiagnosticStore(config, root=root)
-    checks = {'batches': 2, 'completed_batches': 1}
-    assert store.begin('run', 'previous', provider='wos')
-    assert store.finish('previous', 'partial', details={'wos_checks': checks})
-    history = root / 'scopes' / store.scope_id / 'python' / 'history.json'
-    saved = json.loads(history.read_text())
-    saved['records'][0]['details']['wos_checks']['journal_hints'] = 1
-    history.write_text(json.dumps(saved))
-    restarted = DiagnosticStore(config, root=root)
-    old_checks = checks | {'journal_hints': 1}
-    assert restarted.begin('run', 'current', provider='wos', details={'wos_checks': old_checks})
-    assert restarted.finish('current', 'partial', details={'wos_checks': old_checks})
-    records = {row['task_id']: row for row in restarted.history()['records']}
-    assert records['previous']['details']['wos_checks'] == old_checks
-    assert records['current']['details']['wos_checks'] == checks
-    assert json.loads(bundle(restarted, 'previous')['summary.json'])['records'] == [records['previous']]
-
-
 def test_history_survives_restart_and_never_promotes_an_unfinished_prepare(tmp_path):
     config = tmp_path / 'monitor.yaml'
     config.write_text('keyword_expression: synthetic\n')
     root = tmp_path / 'logs'
     store = DiagnosticStore(config, root=root, runtime_id='runtime_first')
-    store.begin('run', 'run_1', provider='crossref')
+    store.begin('covers', 'run_1', provider='crossref')
     store.finish('run_1', 'partial', statistics={'retrieved': 12, 'created': 3})
     store.finish('run_1', 'completed')  # A terminal result is immutable.
     store.begin('prepare', 'save_1', workflow_id='login_1')
@@ -177,7 +136,7 @@ def test_logs_reset_is_one_use_configuration_and_file_identity_bound(tmp_path):
     config = tmp_path / 'config.yaml'
     config.write_text('keyword_expression: synthetic\n')
     store = DiagnosticStore(config, root=tmp_path / 'logs', runtime_id='runtime_one')
-    store.begin('run', 'run_one')
+    store.begin('covers', 'run_one')
     plan = store.preview_reset()
     config.write_text('keyword_expression: changed\n')
     with pytest.raises(DiagnosticRefused):
@@ -188,7 +147,7 @@ def test_logs_reset_is_one_use_configuration_and_file_identity_bound(tmp_path):
     assert store.history()['records'] == []
     with pytest.raises(DiagnosticRefused):
         store.reset(plan)
-    store.begin('run', 'after_reset')
+    store.begin('covers', 'after_reset')
     assert store.history()['records'][0]['task_id'] == 'after_reset'
     plan = store.preview_reset()
     history = store.root / 'scopes' / store.scope_id / 'python' / 'history.json'
@@ -209,7 +168,7 @@ def test_logs_confirmation_survives_wait_and_remains_single_use(tmp_path, monkey
     config = tmp_path / 'config.yaml'
     config.write_text('keyword_expression: synthetic\n')
     store = DiagnosticStore(config, root=tmp_path / 'logs')
-    store.begin('run', 'run_one')
+    store.begin('covers', 'run_one')
     plan = store.preview_reset()
     clock[0] += 90 * 24 * 60 * 60
     store.validate_reset(plan)
@@ -224,7 +183,7 @@ def test_bounded_history_rotation_and_native_failure_remain_visible_after_restar
                             max_file_bytes=1024, max_files=2, max_history=3)
     for index in range(20):
         task = f'run_{index}'
-        store.begin('run', task)
+        store.begin('covers', task)
         store.finish(task, 'completed', details={'results': [
             {'paper_id': '12345678-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'outcome': 'confirmed',
              'pdf_outcome': 'unverified', 'reason': 'pdf_unverified',
@@ -304,7 +263,7 @@ def test_concurrent_recording_and_reset_keep_other_configuration_and_exported_fi
     second.begin('prepare', 'other_save')
     second.finish('other_save', 'uncertain')
     def work(index):
-        first.begin('run', f'run_{index}')
+        first.begin('covers', f'run_{index}')
         first.finish(f'run_{index}', 'completed')
     with ThreadPoolExecutor(max_workers=6) as pool:
         list(pool.map(work, range(30)))
@@ -323,7 +282,7 @@ def test_effective_level_filters_optional_details_but_keeps_business_results(tmp
     assert store.level == 'error'
     store.set_level('debug')
     store.event('translator_http', {'status': 200}, level='info')
-    store.begin('run', 'run_one')
+    store.begin('covers', 'run_one')
     store.finish('run_one', 'completed')
     data = bundle(store)
     events = [json.loads(line) for line in data['events.jsonl'].splitlines()]
@@ -339,20 +298,20 @@ def test_recent_export_uses_one_seven_day_utc_window_but_task_export_keeps_older
     monkeypatch.setattr(diagnostics, '_now', lambda: clock[0])
     config, root = tmp_path / 'config.yaml', tmp_path / 'logs'
     store = DiagnosticStore(config, root=root, runtime_id='old_runtime')
-    store.begin('run', 'old_task')
+    store.begin('covers', 'old_task')
     store.finish('old_task', 'completed')
     clock[0] = '2026-10-27T09:59:59.999Z'
-    store.begin('run', 'before_boundary')
+    store.begin('covers', 'before_boundary')
     store.finish('before_boundary', 'completed')
     clock[0] = '2026-10-27T10:00:00.000Z'
-    store.begin('run', 'at_boundary')
+    store.begin('covers', 'at_boundary')
     store.finish('at_boundary', 'completed')
     clock[0] = '2026-11-03T09:00:00.000Z'
     restarted = DiagnosticStore(config, root=root, runtime_id='current_runtime')
-    restarted.begin('run', 'recent_task')
+    restarted.begin('covers', 'recent_task')
     restarted.finish('recent_task', 'partial')
     clock[0] = '2026-11-03T10:00:00.001Z'
-    restarted.begin('run', 'future_task')
+    restarted.begin('covers', 'future_task')
     restarted.finish('future_task', 'completed')
     export_times = []
     def export_time():
@@ -380,3 +339,24 @@ def test_recent_export_uses_one_seven_day_utc_window_but_task_export_keeps_older
     assert any(event['runtime_id'] == 'old_runtime' for event in
                (json.loads(line) for line in explicit['events.jsonl'].splitlines()))
     assert json.loads(explicit['manifest.json'])['collection_range'] is None
+
+
+def test_diagnostics_reopen_keeps_login_and_drops_retired_monitor_observations(tmp_path):
+    config, root = tmp_path / 'config.yaml', tmp_path / 'logs'
+    store = DiagnosticStore(config, root=root, runtime_id='previous')
+    assert store.begin('prepare', 'retained_service')
+    assert store.finish('retained_service', 'opened')
+    history_path = root / 'scopes' / store.scope_id / 'python' / 'history.json'
+    payload = json.loads(history_path.read_text())
+    old = {**payload['records'][0], 'kind': 'run', 'task_id': 'retired-search',
+           'details': {'run_sources': [{'provider': 'PRIVATE_LEGACY_INPUT'}]}}
+    payload['records'].append(old)
+    history_path.write_text(json.dumps(payload))
+
+    reopened = DiagnosticStore(config, root=root, runtime_id='current')
+    record, = reopened.history()['records']
+    assert record['task_id'] == 'retained_service' and record['outcome'] == 'opened'
+    assert not reopened.begin('run', 'new-monitor-run')
+    exported = bundle(reopened)
+    assert 'retired-search' not in exported['summary.json']
+    assert 'PRIVATE_LEGACY_INPUT' not in ''.join(exported.values())

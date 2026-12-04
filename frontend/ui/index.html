@@ -7,7 +7,6 @@
   <base href="/static/ui/">
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="style.css">
-  <link rel="stylesheet" href="run.css">
   <link rel="stylesheet" href="workspace-list.css">
   <link rel="stylesheet" href="library-array.css">
   <link rel="stylesheet" href="notifications.css">
@@ -46,7 +45,6 @@
   <script defer src="workspace.js"></script>
   <script defer src="workbench.js"></script>
   <script defer src="developer-inspector.js"></script>
-  <script type="module" src="run.js"></script>
   <script type="module" src="workspace-list-app.js"></script>
   <script type="module" src="login.js"></script>
   <script type="module" src="settings.js"></script>
@@ -330,7 +328,7 @@
     <p id="workspace-search-empty" role="status"></p>
   </dialog>
   <dialog id="history-dialog" class="s-dialog" aria-labelledby="history-title">
-    <h2 id="history-title">运行历史</h2>
+    <h2 id="history-title">任务历史</h2>
     <label>Service <select id="history-service-filter" aria-label="History Service"><option value="">All Services</option></select></label>
     <p class="s-help">最近任务与结果；历史仅供回顾。诊断包只含受限的结构化记录，在本地下载，不自动上传。</p>
     <p id="history-status" class="s-help" role="status" aria-live="polite"></p>
@@ -348,27 +346,6 @@
       <button id="paper-dialog-cancel" class="s-button" type="button">Cancel</button>
       <button id="paper-dialog-save" class="s-button s-primary" type="button">Save</button>
     </div>
-  </dialog>
-  <dialog id="run-view" aria-labelledby="run-title">
-    <div class="run-background" aria-hidden="true">
-      <img class="run-poster" src="assets/run/poster.png" alt="">
-      <video class="run-loop" src="assets/run/idle.mp4" poster="assets/run/poster.png" preload="auto" loop muted playsinline hidden></video>
-      <video class="run-intro" src="assets/run/intro.mp4" preload="auto" muted playsinline hidden></video>
-    </div>
-    <div id="run-stage-layer" class="run-stage-layer">
-      <h1 id="run-title" tabindex="-1">SELECTING FILES...</h1>
-      <div class="run-status-area">
-        <p class="run-time">ELAPSED <span id="run-elapsed">0:00</span></p>
-        <p id="run-stage" role="status">CHECKING MONITOR</p>
-        <p id="run-inputs" hidden></p>
-        <p id="run-description">Validating monitor settings</p>
-        <div class="run-controls">
-          <button id="run-cancel" class="s-button" hidden>取消 Run</button>
-          <button id="run-minimize" class="s-button" aria-label="收起 Run" hidden>收起</button>
-        </div>
-      </div>
-    </div>
-    <div id="run-wash" hidden aria-hidden="true"></div>
   </dialog>
 </body>
 </html>

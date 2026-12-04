@@ -35,23 +35,6 @@ def test_formal_and_related_binding_keep_distinct_waves_and_record_positions():
     assert rejected == [reverse_only]
 
 
-def test_verified_evidence_keeps_provider_capability_and_response_multiplicity():
-    from allfold.application.necessary_metadata import NecessaryRequest, VerifiedResponse
-    from allfold.application.run_evidence import VerifiedIndex
-
-    doi, related = '10.5555/root', '10.5555/related'
-    work = evidence('related Work', doi=related)
-    root = evidence('root', doi=doi, pmid='41', related=(related,))
-    partial = VerifiedResponse(NecessaryRequest('openalex', 'doi', related, 'work'), (work,), complete=False)
-    reverse = VerifiedResponse(NecessaryRequest('crossref', 'doi', doi, 'reverse'))
-    summary = VerifiedResponse(NecessaryRequest('pubmed', 'pmid', '41', 'summary'))
-    unrelated = VerifiedResponse(NecessaryRequest('openalex', 'doi', '10.5555/other', 'work'))
-    fetch = VerifiedResponse(NecessaryRequest('pubmed', 'pmid', '41', 'fetch'))
-
-    index = VerifiedIndex((partial, reverse, summary, unrelated, partial, fetch))
-    assert list(map(id, index.for_records((root, root)))) == list(map(id, (partial, reverse, summary, partial, fetch)))
-
-
 @pytest.mark.parametrize('status', ('complete', 'partial', 'failed', 'cancelled'))
 def test_openalex_shared_batch_retains_ordered_bindings_and_partial_rows(status):
     doi = '10.5555/root'
