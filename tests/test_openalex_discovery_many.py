@@ -321,3 +321,49 @@ def test_repeated_native_search_contacts_provider_and_hides_a_short_list_byline(
             assert result.reason == 'exhausted'
     assert calls == ['/works', '/works']
     assert batches[0][0][0].authors and not batches[1][0][0].authors
+
+
+def test_overlapping_issn_requests_keep_new_evidence_for_the_same_work():
+    from test_provider_retrieval_limits import _issn
+
+    first, last = A.issns[0], B.issns[0]
+    issns = (first, *(_issn(9900000 + offset) for offset in range(117)), last)
+    batches, matched_scopes = [], []
+
+    def respond(request):
+        scopes = request.url.params['filter'].split(',')[0].removeprefix('primary_location.source.issn:')
+        applicable = {first, last}.intersection(scopes.split('|'))
+        rows = []
+        if applicable:
+            matched_scopes.append(applicable)
+            abstract = {'Added': [0], 'evidence': [1]} if last in applicable else None
+            rows.append(work(11, (first, last), abstract_inverted_index=abstract))
+        return httpx.Response(200, json={'meta': {'count': len(rows), 'next_cursor': None}, 'results': rows})
+
+    with DiscoveryClient('openalex', interval=0, transport=httpx.MockTransport(respond)) as client:
+        result = search(client, issns=issns, batch=lambda *values: batches.append(values))
+
+    assert matched_scopes == [{first}, {last}]
+    assert [count for _, count, _ in batches] == [1, 1]
+    assert [[(row.external_ids.openalex, row.abstract) for row in rows] for rows, _, _ in batches] == [
+        [('https://openalex.org/W11', None)], [('https://openalex.org/W11', 'Added evidence')],
+    ]
+    assert (result.reason, result.matched_total) == ('exhausted', None)
+
+
+def test_later_access_denial_keeps_first_page_and_known_total():
+    batches = []
+
+    def respond(request):
+        if request.url.params['cursor'] == 'remaining':
+            return httpx.Response(403, text='Synthetic private provider error')
+        return httpx.Response(200, json={
+            'meta': {'count': 2, 'next_cursor': 'remaining'}, 'results': [work(11)],
+        })
+
+    with DiscoveryClient('openalex', api_key='fixture', interval=0, transport=httpx.MockTransport(respond)) as client:
+        result = search(client, batch=lambda *values: batches.append(values))
+
+    assert (result.reason, result.matched_total) == ('access_unavailable', 2)
+    assert [(records[0].external_ids.openalex, count) for records, count, _ in batches] == [('https://openalex.org/W11', 1)]
+    assert '403' in result.detail and 'Synthetic private' not in result.detail

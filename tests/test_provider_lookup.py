@@ -114,7 +114,7 @@ def test_search_openalex_exact_keeps_prior_work_on_failure_and_refuses_related_d
 
     assert len(calls) == 2
     assert all(url.path == "/works" for url in calls)
-    assert outcome.reason == "upstream_failure"
+    assert outcome.reason == "access_unavailable"
     [(records, retrieved, matched)] = batches
     assert [row.external_ids.doi for row in records] == ["10.5555/1"]
     assert (retrieved, matched) == (2, 3)

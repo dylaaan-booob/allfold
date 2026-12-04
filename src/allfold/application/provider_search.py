@@ -84,8 +84,11 @@ class _Acquisition:
             return SearchOutcome("provider_limit", self.matched_total, str(error))
         except ResultCountMismatch as error:
             return SearchOutcome("upstream_failure", None, str(error))
+        except ProviderFailure as error:
+            reason = "access_unavailable" if error.kind == "access" else "upstream_failure"
+            return SearchOutcome(reason, self.matched_total, str(error))
         except DiscoveryError as error:
-            detail = (str(error) if isinstance(error, (_InvalidResponse, ProviderFailure))
+            detail = (str(error) if isinstance(error, _InvalidResponse)
                       else f"{self.client.provider}: unreadable or incomplete response")
             return SearchOutcome("upstream_failure", self.matched_total, detail)
         if limited:
@@ -179,7 +182,6 @@ def _pubmed_keyword(run, expression, issns, start, end):
                 "retstart": 0, "term": term}
 
     groups = tuple(request_groups(issns, lambda group: params(group, start or date.min, end or date.max, _PUBMED_WINDOW)))
-    seen = set()
 
     def window(group, lower, upper, *, report_total=False):
         # A capped search requests only the necessary UIDs. A broader
@@ -229,7 +231,7 @@ def _pubmed_keyword(run, expression, issns, start, end):
             records = _pubmed_articles(run, {
                 "db": "pubmed", "retmode": "xml", "WebEnv": history, "query_key": key,
                 "retstart": offset, "retmax": size,
-            }, set(ids[offset:offset + size]), size, journals=set(group), seen=seen)
+            }, set(ids[offset:offset + size]), size, journals=set(group))
             found.update(record.external_ids.pmid for record in records)
         if wanted < total and not bounded:
             raise _ProviderLimit("PubMed: one publication date exceeds the 9,999-UID window. Narrow the native query.")
@@ -253,7 +255,7 @@ def _pubmed_uids(data, wanted):
     return ids
 
 
-def _pubmed_articles(run, params, expected, requested, *, journals=None, seen=None):
+def _pubmed_articles(run, params, expected, requested, *, journals=None):
     xml = run.client.request("/efetch.fcgi", params, response_format="xml")
     items = fetch_articles(xml)
     if len(items) > requested:
@@ -278,10 +280,8 @@ def _pubmed_articles(run, params, expected, requested, *, journals=None, seen=No
             run.problem = "PubMed: returned article does not match the followed journal scope"
             continue
         bound[pmid] = record
-    records = tuple(record for pmid, record in bound.items() if seen is None or pmid not in seen)
-    if seen is not None:
-        seen.update(bound)
-    run.emit(records, len(items))
+    # The same PMID can carry additional evidence in another History set.
+    run.emit(bound.values(), len(items))
     if len(items) != requested:
         raise _InvalidResponse("PubMed: EFetch returned a shortened batch")
     return tuple(bound.values())
@@ -301,16 +301,15 @@ def _openalex_keyword(run, expression, issns, start, end):
                 "cursor": "*", "per_page": 100}
 
     groups = tuple(request_groups(issns, params))
-    seen = set()
     for group in groups:
         if run.remaining == 0:
             return True
-        if _openalex_walk(run, params(group), report_total=len(groups) == 1, journals=set(group), seen=seen):
+        if _openalex_walk(run, params(group), report_total=len(groups) == 1, journals=set(group)):
             return True
     return False
 
 
-def _openalex_walk(run, params, *, report_total, journals=None, namespace=None, identifiers=None, seen):
+def _openalex_walk(run, params, *, report_total, journals=None, namespace=None, identifiers=None):
     cursor, previous, observed, fetched, advertised = "*", set(), set(), 0, None
     while True:
         size = run.page_size(100)
@@ -351,9 +350,7 @@ def _openalex_walk(run, params, *, report_total, journals=None, namespace=None, 
                 run.problem = "OpenAlex: duplicate Work within one cursor walk"
                 continue
             observed.add(native)
-            if native not in seen:
-                bound[native] = work
-        seen.update(bound)
+            bound[native] = work
         fetched += len(rows)
         if rows:
             run.emit(bound.values(), len(rows))
@@ -440,10 +437,9 @@ def _exact_openalex(run, namespace, values):
         return {"filter": field + ":" + "|".join(native), "cursor": "*", "per_page": 100}
 
     groups = tuple(request_groups(values, params))
-    seen = set()
     for group in groups:
         _openalex_walk(run, params(group), report_total=len(groups) == 1, namespace=namespace,
-                       identifiers=set(group), seen=seen)
+                       identifiers=set(group))
 
 
 def _exact_pubmed(run, namespace, values):

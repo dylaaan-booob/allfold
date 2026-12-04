@@ -384,8 +384,8 @@ def test_split_window_checks_distinct_child_pmids_and_parent_sample(parent_chang
 
     with DiscoveryClient('pubmed', interval=0, transport=httpx.MockTransport(response)) as client:
         result = search(client, end=date(2026, 10, 2), limit=None, batch=batch)
-    assert len(set(seen)) == len(seen) == 10000
-    assert sum(raw_counts) == 10001
+    assert set(seen) == set(left) | set(right)
+    assert len(seen) == sum(raw_counts) == len(left) + len(right)
     assert result.reason == ('upstream_failure' if parent_changed else 'exhausted')
     assert result.matched_total == (None if parent_changed else 10000)
     assert retmaxes == [1, 1, 5001, 1, 5000]
@@ -404,3 +404,37 @@ def test_pubmed_exact_results_are_not_restricted_to_a_followed_issn():
     assert outcome.reason == 'exhausted'
     [(rows, count, _)] = pages
     assert count == 1 and rows[0].journal_issns == B.issns
+
+
+def test_overlapping_issn_history_sets_keep_native_updates_for_the_same_pmid():
+    from test_provider_retrieval_limits import _issn
+
+    first, last = A.issns[0], B.issns[0]
+    issns = (first, *(_issn(9900000 + offset) for offset in range(117)), last)
+    batches, fetched_scopes = [], []
+
+    def respond(request):
+        if request.url.path.endswith('esearch.fcgi'):
+            term = request.url.params['term']
+            matches = [value for value in (first, last) if f'{value}[ISSN]' in term]
+            return httpx.Response(200, json={'esearchresult': {
+                'count': str(int(bool(matches))), 'idlist': ['41'] if matches else [],
+                'webenv': matches[0] if matches else 'empty', 'querykey': '1',
+            }})
+        scope = request.url.params['WebEnv']
+        fetched_scopes.append(scope)
+        row = article('41', first).replace('</MedlineCitation>',
+            f'<MedlineJournalInfo><ISSNLinking>{last}</ISSNLinking></MedlineJournalInfo></MedlineCitation>')
+        if scope == last:
+            row = row.replace('Study abstract', 'Added evidence')
+        return httpx.Response(200, text=f'<PubmedArticleSet>{row}</PubmedArticleSet>')
+
+    with DiscoveryClient('pubmed', interval=0, transport=httpx.MockTransport(respond)) as client:
+        result = search(client, issns=issns, limit=None, batch=lambda *values: batches.append(values))
+
+    assert fetched_scopes == [first, last]
+    assert [count for _, count, _ in batches] == [1, 1]
+    assert [[(row.external_ids.pmid, row.abstract) for row in rows] for rows, _, _ in batches] == [
+        [('41', 'METHODS: Study abstract')], [('41', 'METHODS: Added evidence')],
+    ]
+    assert (result.reason, result.matched_total) == ('exhausted', None)
