@@ -74,7 +74,7 @@ def _material_payload(material):
     if material is None:
         return None
     reference = material.reference
-    return dict(id=str(material.material_id), source_version=material.source_version,
+    return dict(id=material.material_id, original_task_id=str(material.original_task_id), source_version=material.source_version,
                 acquired_at=material.acquired_at.isoformat(), available=material.available,
                 size_bytes=reference.size_bytes, pdf_source=reference.pdf_source,
                 fallback_used=reference.fallback_used, source_url=reference.source_url,
@@ -82,7 +82,7 @@ def _material_payload(material):
                 is_pdf=material.is_pdf, processing=processing_payload(material))
 
 
-def material_page_payload(repository, paper_id, page):
+def material_page_payload(repository, paper_id, page, processing):
     items = []
     for material, available in zip(page.materials, page.availability, strict=True):
         result = (material.processing or {}).get('result')
@@ -99,7 +99,8 @@ def material_page_payload(repository, paper_id, page):
         facts = _material_payload(material)
         facts.pop('id')
         items.append(dict(facts, material_id=material.material_id, kind=material.kind, available=available,
-                          processing=processing_payload(material, result_available=result_available)))
+            processing=processing_payload(material, result_available=result_available,
+                ended_before_save=processing.ended_before_save(repository, paper_id, material))))
     return dict(items=items, tasks=page.tasks, next_offset=page.next_offset)
 
 

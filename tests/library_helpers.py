@@ -78,3 +78,8 @@ def read_papers(workspace):
 def read_paper(workspace, paper_id):
     with PaperRepository.open(workspace) as repository:
         return repository.get(paper_id)
+
+
+def read_material_acquisition(service, paper):
+    with service.host.research_repository(read_only=True, expected_repository_id=paper.repository_id) as repository:
+        return service.materials(repository, paper.id)

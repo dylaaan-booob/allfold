@@ -379,7 +379,8 @@ the Paper response's `completion` or the research Read scope `completion`.
 
 `POST /api/papers/{paper_uuid}/materials/acquire` takes a `material` request
 with `kind`, `operation` and optional `mode`. Repair and Body replacement require
-`expected_material_id`. Supplement Download requires the selected `url`.
+`expected_material_id` and `expected_original_task_id` from the observed
+material's `material_id` and `original_task_id`. Supplement Download requires the selected `url`.
 The renderer uses the native chooser for Import. A local client can request a
 private slot through `materials/handoff` and submit its `handoff_id`. An accepted
 acquisition returns the original task ID and attempt. `tasks/cancel` uses that

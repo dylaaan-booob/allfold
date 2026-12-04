@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import OrderedDict
+from contextlib import nullcontext
 from dataclasses import asdict, dataclass, field
 from functools import partial
 import logging
@@ -53,6 +54,7 @@ class MaterialRequest(BaseModel):
     operation: Literal['download', 'import']
     mode: Literal['initial', 'repair', 'replace'] = 'initial'
     expected_material_id: MaterialId | None = None
+    expected_original_task_id: UUID | None = None
     url: Annotated[str, StringConstraints(min_length=1, max_length=8192)] | None = None
     handoff_id: UUID | None = None
     filename: Annotated[str, StringConstraints(min_length=1, max_length=255)] | None = None
@@ -60,8 +62,9 @@ class MaterialRequest(BaseModel):
 
     @model_validator(mode='after')
     def validate_operation(self):
-        if (self.expected_material_id is None) != (self.mode == 'initial'):
-            raise ValueError('Repair or replacement requires the current material ID')
+        if any((value is None) != (self.mode == 'initial')
+               for value in (self.expected_material_id, self.expected_original_task_id)):
+            raise ValueError('Repair or replacement requires the observed material and original task IDs')
         if self.mode == 'replace' and self.kind != 'body':
             raise ValueError('Replacement requires a current body')
         if self.operation == 'import':
@@ -238,11 +241,14 @@ class ResearchService:
             ref = RecordRef(staging_id=query.staging_id, paper_id=query.paper_id)
             if ref.staging_id is not None and workspace is None:
                 raise ValueError('A staging record requires workspace_id')
-            detail = repository.get_literature(workspace, **ref.model_dump())
-            paper = _record_detail(detail, query.fields)
-            if ref.paper_id is not None:
-                page = self._materials.materials(ref.paper_id, repository.repository_id, offset=query.offset, limit=query.limit)
-                paper['materials'] = material_page_payload(repository, ref.paper_id, page)
+            registry = self.host.peek() if ref.paper_id is not None else None
+            gate = registry.paper_gate() if registry is not None and registry._identity == repository.database_identity else nullcontext()
+            with gate:
+                detail = repository.get_literature(workspace, **ref.model_dump())
+                paper = _record_detail(detail, query.fields)
+                if ref.paper_id is not None:
+                    page = self._materials.materials(repository, ref.paper_id, offset=query.offset, limit=query.limit)
+                    paper['materials'] = material_page_payload(repository, ref.paper_id, page, self.host.document_processing)
             return {'paper': paper}
         if workspace is None:
             raise ValueError('This Read scope requires workspace_id')

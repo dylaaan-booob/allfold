@@ -108,8 +108,10 @@ acquisition act on the shared Paper across Workspaces.
 Download a body with `kind: "body", operation: "download"`. For a Supplement,
 send `kind: "supplement", operation: "download"` and its selected public `url`.
 Use `<Paper UUID>-body` or `<Paper UUID>-supplement-N` from the Paper Read as
-the `expected_material_id` for repair or Body replacement. The ID stays the same
-when a new original is associated with that material.
+the `expected_material_id` for repair or Body replacement. Also supply the
+observed `original_task_id` as `expected_original_task_id` so the operation
+applies to the original you inspected. The material ID stays the same after
+a successful repair or replacement.
 
 For Import, call `research_material_handoff` on the intended Paper. Copy the
 source file into the returned `path` with the client's local file tools. The copy

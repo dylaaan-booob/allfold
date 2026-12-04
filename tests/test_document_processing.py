@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager
 import json
+import os
 from pathlib import Path
 import subprocess
 import time
@@ -15,7 +16,8 @@ from allfold.application.body_downloads import BodyDownloadService
 from allfold.application.research import PaperTarget, ReadRequest, ResearchService
 from allfold.application.workspace_tasks import WorkspaceTaskHost
 from allfold.models import ExternalIds
-from allfold.persistence.paper_database import UnsafePaperDatabase
+from allfold.persistence import document_files
+from allfold.persistence.paper_database import PaperDatabaseBusy, UnsafePaperDatabase
 from allfold.persistence.paper_repository import PaperRepository, StaleWriteError
 from test_body_downloads import application_host
 from test_material_acquisition import handoff
@@ -35,6 +37,8 @@ def _close(host):
 def _attach(service, target, kind, content, **options):
     acquisition = service._materials
     paper = _record(service.host, target)
+    if options.get('mode') in {'replace', 'repair'} and 'expected_original_task_id' not in options:
+        options['expected_original_task_id'] = _items(service, target)[options['expected_material_id']]['original_task_id']
     job = acquisition.start_material(paper.id, paper.repository_id, kind=kind, operation='import',
         handoff_id=handoff(acquisition, paper, content), **options)
     assert job.future.result(timeout=10).status == 'completed'
@@ -69,7 +73,7 @@ def _pdf(text):
         return pdf.tobytes()
 
 
-def test_first_processing_resumes_once_and_shares_files_independently_of_originals(tmp_path):
+def test_first_processing_resumes_once_and_shares_files_independently_of_originals(tmp_path, monkeypatch):
     host, workspace, paper, _, _ = application_host(tmp_path)
     target = PaperTarget(repository_id=paper.repository_id, paper_id=paper.id)
     body_bytes = _pdf('This is the digital native shared body.')
@@ -88,6 +92,7 @@ def test_first_processing_resumes_once_and_shares_files_independently_of_origina
         body = _attach(service, target, 'body', body_bytes, filename='body.pdf')
         assert body == f'{paper.id}-body'
         pending = _items(service, target)[body]['processing']
+        pending_paper = _record(host, target)
         assert pending['status'] == 'pending'
         assert service.locate_material(target, body, 'processed')['status'] == 'missing'
         assert Path(service.locate_material(target, body).path).read_bytes() == body_bytes
@@ -96,9 +101,17 @@ def test_first_processing_resumes_once_and_shares_files_independently_of_origina
 
     restarted = WorkspaceTaskHost(host.config_path)
     try:
+        def busy(_repository):
+            raise PaperDatabaseBusy('Repository temporarily busy at startup')
+
+        with monkeypatch.context() as patch:
+            patch.setattr(document_processing, 'recover_processing', busy)
+            assert restarted.initialize() is None and restarted.peek() is None
         service = _service(restarted)
         success = _settled(service, target, body, 'succeeded')
         assert success['task_id'] == pending['task_id']
+        with restarted.local_operation(pending_paper) as owner:
+            assert owner.guard().material.same_original(pending_paper.material)
         supplement = _attach(service, target, 'supplement', supplement_bytes)
         spreadsheet = _attach(service, target, 'supplement', b'spreadsheet data', filename='tables.xlsx')
         assert supplement == f'{paper.id}-supplement-1' and spreadsheet == f'{paper.id}-supplement-2'
@@ -122,7 +135,7 @@ def test_first_processing_resumes_once_and_shares_files_independently_of_origina
 
         prior = service.locate_material(target, supplement, 'processed')
         Path(service.locate_material(target, supplement).path).unlink()
-        assert service.locate_material(target, supplement).status == 'missing'
+        assert not _items(service, target)[supplement]['available']
         assert _attach(service, target, 'supplement', b'repaired as non-PDF', mode='repair',
                        expected_material_id=supplement, filename='data.txt') == supplement
         assert _items(service, target)[supplement]['processing'] is None
@@ -142,16 +155,24 @@ import time
 output_fd, control_fd, action = sys.argv[1:]
 assert os.read(int(control_fd), 1) == b'1'
 os.fchdir(int(output_fd))
+def identity(path):
+    info = Path(path).stat()
+    return [info.st_dev, info.st_ino]
+def receipt(error, warnings, images, files, assets):
+    with Path('receipt.json').open('x') as stream:
+        owned = {name: identity(name) for name in (*files, 'receipt.json')}
+        json.dump(dict(error=error, warnings=warnings, images=images,
+                       ownership=dict(assets=assets, files=owned)), stream)
 if action == 'hold':
     time.sleep(120)
 if action == 'fail':
-    Path('receipt.json').write_text(json.dumps(dict(error='Observed converter failure.', warnings=['Engine warning'])))
+    receipt('Observed converter failure.', ['Engine warning'], [], (), None)
     sys.exit(1)
 Path('document.md').write_text('Actual child process output.\\n')
 Path('pages.json').write_text('[{"page":1,"start_line":1,"end_line":1}]')
 Path('assets').mkdir()
 images = ['p001-formula-01.png'] if action == 'incomplete' else []
-Path('receipt.json').write_text(json.dumps(dict(error=None, warnings=[], images=images)))
+receipt(None, [], images, ('document.md', 'pages.json'), identity('assets'))
 """
 
 
@@ -214,12 +235,16 @@ def test_atomic_reprocessing_cancel_and_replacement_reap_the_exact_child(tmp_pat
 
             service.process_material(target, body, UUID(second['task_id']))
             stale = _settled(service, target, body, 'running')
+            prior_original = _items(service, target)[body]['original_task_id']
             assert _attach(service, target, 'body', b'%PDF-replacement', mode='replace', expected_material_id=body) == body
             replacement = _settled(service, target, body, 'succeeded')
             assert replacement['task_id'] != stale['task_id'] and replacement['result_id'] != stale['result_id']
             assert not second_location.exists() and all(child.poll() is not None for child in children)
             with pytest.raises(StaleWriteError):
                 service.locate_material(target, body, 'processed', UUID(second['result_id']))
+            with pytest.raises(StaleWriteError, match='observed original'):
+                _attach(service, target, 'body', b'%PDF-stale-confirmation', mode='replace',
+                        expected_material_id=body, expected_original_task_id=prior_original)
             assert Path(service.locate_material(target, body).path).read_bytes() == b'%PDF-replacement'
         finally:
             _close(host)
@@ -270,3 +295,59 @@ def test_publish_requires_every_image_and_locate_rejects_replaced_result_files(t
             assert service.locate_material(target, body).status == 'available'
         finally:
             _close(host)
+
+
+def test_ended_task_can_retry_after_terminal_storage_recovers(tmp_path, monkeypatch):
+    host, _, paper, _, _ = application_host(tmp_path)
+    target = PaperTarget(repository_id=paper.repository_id, paper_id=paper.id)
+    service = _service(host)
+    write = document_processing.save_processing
+
+    def unavailable(repository, paper_id, material, state):
+        if state['status'] in {'succeeded', 'failed'}:
+            raise PaperDatabaseBusy('Injected terminal write failure')
+        write(repository, paper_id, material, state)
+
+    with _controlled_children(monkeypatch, 'success', 'success'):
+        try:
+            with monkeypatch.context() as patch:
+                patch.setattr(document_processing, 'save_processing', unavailable)
+                body = _attach(service, target, 'body', b'%PDF-test')
+                ended = _settled(service, target, body, 'failed')
+                assert not ended['can_cancel'] and ended['result_id'] is None
+                assert 'ended before its status could be saved' in ended['reason']
+            service.process_material(target, body, UUID(ended['task_id']))
+            assert _settled(service, target, body, 'succeeded')['result_available']
+        finally:
+            _close(host)
+
+
+def test_reprocessing_preserves_a_foreign_file_substituted_during_retirement(tmp_path, monkeypatch):
+    host, _, paper, _, _ = application_host(tmp_path)
+    target = PaperTarget(repository_id=paper.repository_id, paper_id=paper.id)
+    service = _service(host)
+    with _controlled_children(monkeypatch, 'success', 'success'):
+        try:
+            body = _attach(service, target, 'body', b'%PDF-test')
+            first = _settled(service, target, body, 'succeeded')
+            old = Path(service.locate_material(target, body, 'processed')['directory'])
+            old_inode = old.stat().st_ino
+            move = document_files._move_exclusive
+
+            def swap_before_move(source, destination, source_fd, target_fd):
+                if source == 'document.md' and destination == '.discard-document.md' and os.fstat(source_fd).st_ino == old_inode:
+                    move(source, 'preserved.md', source_fd, source_fd)
+                    with os.fdopen(os.open(source, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600, dir_fd=source_fd), 'w') as foreign:
+                        foreign.write('Unrelated file')
+                move(source, destination, source_fd, target_fd)
+
+            monkeypatch.setattr(document_files, '_move_exclusive', swap_before_move)
+            service.process_material(target, body, UUID(first['task_id']))
+            second = _settled(service, target, body, 'succeeded')
+            assert second['result_id'] != first['result_id']
+            new = Path(service.locate_material(target, body, 'processed')['directory'])
+            assert new != old and (new / 'document.md').is_file()
+        finally:
+            _close(host)
+        assert (old / 'document.md').read_text() == 'Unrelated file'
+        assert (old / 'preserved.md').read_text() == 'Actual child process output.\n'

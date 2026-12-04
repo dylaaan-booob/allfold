@@ -23,7 +23,7 @@ from allfold.persistence.paper_models import (
     CreationResult, DirectIdentity, DownloadRecord, DownloadToken, LiteratureDetail, LiteratureRef,
     LiteratureSummary, MaterialRecord,
     OutputOwnership, PaperMetadata, PaperRecord, PreprintResult, ResearchContext, ResearchWorkspace,
-    ScreeningResult, SearchCandidate, SearchHistory, WorkspaceExclusion, WriteToken,
+    SavedDocumentProcessing, ScreeningResult, SearchCandidate, SearchHistory, WorkspaceExclusion, WriteToken,
     material_suffix, owns_original_path,
 )
 from allfold.paper_dates import collect_dates, first_public_date, merge_dates
@@ -332,9 +332,14 @@ class PaperRepository:
         paper_id, suffix = UUID(body["paper_id"]), body["suffix"]
         if not owns_original_path(paper_id, suffix, reference.relative_path):
             raise ValueError("Original path does not belong to the saved Paper material")
+        try:
+            processing = (SavedDocumentProcessing.model_validate_json(body['processing']).model_dump(
+                mode='json', exclude_none=True) if body['processing'] is not None else None)
+        except ValueError as error:
+            raise PaperDatabaseCorrupt('Invalid saved document processing state') from error
         return MaterialRecord(paper_id, suffix, reference, body["source_version"], acquired_at,
             bool(body["available"]), (int(body["file_device"]), int(body["file_inode"])),
-            bool(body["is_pdf"]), json.loads(body["processing"]) if body["processing"] else None,
+            bool(body["is_pdf"]), processing,
             body["display_name"], body["acquisition"])
 
     def _decode_download(self, paper_id, row):
@@ -1757,7 +1762,7 @@ class PaperRepository:
     def mark_material_missing(self, paper_id, material):
         with self._database.transaction(write=True) as connection:
             saved = self._material(connection, paper_id, material.material_id)
-            if saved.reference != material.reference or saved.file_identity != material.file_identity:
+            if not saved.same_original(material):
                 raise StaleWriteError("Original material association changed")
             if saved.available:
                 self._set_material_missing(connection, paper_id, saved)

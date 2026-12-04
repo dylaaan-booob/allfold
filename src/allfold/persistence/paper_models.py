@@ -8,7 +8,7 @@ import re
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from pydantic import ConfigDict, Field, StringConstraints, field_validator
+from pydantic import ConfigDict, Field, StrictInt, StringConstraints, field_validator
 
 from allfold.source_identity import PreprintPlatform, SerialSource, SourceIdentity, reliable_serial_identifiers
 from allfold.identifiers import normalize_external_id, strong_identifiers
@@ -220,8 +220,9 @@ class BodyReference(DomainModel):
 
 _MATERIAL_SUFFIX = r"(?:body|supplement-[1-9][0-9]{0,17})"
 _MATERIAL_ID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}-" + _MATERIAL_SUFFIX
-_ORIGINAL_NAME = r"original-[0-9a-f]{32}\.[a-z0-9]{1,12}"
+_ORIGINAL_NAME = r"original-(?P<task>[0-9a-f]{32})\.[a-z0-9]{1,12}"
 MaterialId = Annotated[str, StringConstraints(pattern=f"^{_MATERIAL_ID}$")]
+DocumentTaskId = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")]
 
 
 def material_suffix(paper_id, material_id: MaterialId) -> str:
@@ -253,6 +254,25 @@ def owns_original_path(paper_id, suffix, relative_path):
     return parent == material_directory(paper_id, suffix) and bool(re.fullmatch(_ORIGINAL_NAME, name))
 
 
+class DocumentOutputOwnership(DomainModel):
+    assets: tuple[StrictInt, StrictInt] | None
+    files: dict[str, tuple[StrictInt, StrictInt]]
+
+
+class DocumentResultOwnership(DocumentOutputOwnership):
+    task_id: DocumentTaskId
+    directory: tuple[StrictInt, StrictInt]
+    assets: tuple[StrictInt, StrictInt]
+
+
+class SavedDocumentProcessing(DomainModel):
+    status: Literal['pending', 'queued', 'running', 'succeeded', 'failed', 'cancelled', 'interrupted']
+    task_id: DocumentTaskId
+    result: DocumentResultOwnership | None = None
+    reason: Annotated[str, StringConstraints(max_length=240)] | None = None
+    warnings: list[Annotated[str, StringConstraints(max_length=240)]] | None = Field(default=None, max_length=8)
+
+
 @dataclass(frozen=True)
 class MaterialRecord:
     """The latest successfully associated original, including a confirmed missing original."""
@@ -271,6 +291,14 @@ class MaterialRecord:
     @property
     def material_id(self):
         return f"{self.paper_id}-{self.suffix}"
+
+    @property
+    def original_task_id(self):
+        return UUID(re.fullmatch(_ORIGINAL_NAME, self.reference.relative_path.rsplit('/', 1)[-1])['task'])
+
+    def same_original(self, other):
+        return other is not None and (self.material_id, self.reference.relative_path, self.file_identity) == (
+            other.material_id, other.reference.relative_path, other.file_identity)
 
     @property
     def kind(self):

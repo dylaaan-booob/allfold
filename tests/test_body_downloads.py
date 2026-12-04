@@ -2,7 +2,7 @@
 from uuid import uuid4
 from dataclasses import replace
 import pytest
-from library_helpers import admit_test_paper, seed_body, seed_paper
+from library_helpers import admit_test_paper, read_material_acquisition, seed_body, seed_paper
 from allfold.models import ExternalIds
 from allfold.persistence.paper_repository import InvalidPaperState, PaperRepository, PaperMetadata, StaleWriteError
 from allfold.persistence.body_files import ManagedBodyFiles
@@ -1109,7 +1109,7 @@ def test_explicit_repair_settles_only_the_interrupted_target(tmp_path, kind, pha
         imported = service.start_material(paper.id, paper.repository_id, kind=kind, operation='import',
             selected_path=selected)
         assert imported.future.result(3).status == 'completed'
-        material, = service.materials(paper.id, paper.repository_id).materials
+        material, = read_material_acquisition(service, paper).materials
         Path(service.locate(paper.id, paper.repository_id, material.material_id).path).unlink()
         assert service.locate(paper.id, paper.repository_id, material.material_id).status == 'missing'
     finally:
@@ -1138,7 +1138,8 @@ def test_explicit_repair_settles_only_the_interrupted_target(tmp_path, kind, pha
 
     def repair():
         return service.start_material(paper.id, paper.repository_id, kind=kind, operation='import',
-            mode='repair', expected_material_id=material.material_id, selected_path=selected)
+            mode='repair', expected_material_id=material.material_id,
+            expected_original_task_id=material.original_task_id, selected_path=selected)
 
     try:
         with pytest.raises(InvalidPaperState, match='Previous material output'):
@@ -1159,7 +1160,7 @@ def test_explicit_repair_settles_only_the_interrupted_target(tmp_path, kind, pha
         assert replacement.future.result(3).status == 'completed'
         assert replacement.download_token.attempt == interrupted.attempt + 1
         assert not previous_file.exists()
-        current, = service.materials(paper.id, paper.repository_id).materials
+        current, = read_material_acquisition(service, paper).materials
         assert current.material_id == material.material_id and current.available
         assert Path(service.locate(paper.id, paper.repository_id, current.material_id).path).read_bytes() == signature + b'repaired data'
     finally:

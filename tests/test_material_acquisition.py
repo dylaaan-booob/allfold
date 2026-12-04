@@ -15,6 +15,7 @@ from allfold.application.local_body import LocalBodyService
 from allfold.application.material_transfer import MaterialTransferError, PublicMaterialTransfer
 from allfold.persistence.paper_database import UnsafePaperDatabase
 from allfold.persistence.paper_repository import InvalidPaperState, PaperMetadata, PaperRepository, StaleWriteError
+from library_helpers import read_material_acquisition
 from test_body_downloads import application_host
 
 
@@ -35,14 +36,14 @@ def test_body_import_repair_preserves_freeze_and_previous_association(tmp_path):
         imported = service.start_material(paper.id, paper.repository_id, kind='body', operation='import',
             handoff_id=handoff(service, paper, b'%PDF-first'), filename='research.pdf')
         assert imported.future.result(timeout=5).status == 'completed'
-        first = service.materials(paper.id, paper.repository_id).materials[0]
+        first = read_material_acquisition(service, paper).materials[0]
         assert first.material_id == f'{paper.id}-body'
         assert Path(first.reference.relative_path).parts[:3] == ('Documents', str(paper.id), 'body')
-        assert first.is_pdf and first.processing['status'] == 'pending'
+        assert first.is_pdf and first.processing is not None
         located = service.locate(paper.id, paper.repository_id, first.material_id)
         assert located.status == 'available' and Path(located.path).read_bytes() == b'%PDF-first'
         Path(located.path).unlink()
-        assert service.materials(paper.id, paper.repository_id).availability == (False,)
+        assert read_material_acquisition(service, paper).availability == (False,)
         with PaperRepository.open(workspace) as repository:
             assert repository.get(paper.id).material.available
         assert service.locate(paper.id, paper.repository_id, first.material_id).status == 'missing'
@@ -51,17 +52,17 @@ def test_body_import_repair_preserves_freeze_and_previous_association(tmp_path):
             with pytest.raises(StaleWriteError, match='frozen'):
                 repository.edit_metadata(current.token, {'title': 'late write'})
         bad = service.start_material(paper.id, paper.repository_id, kind='body', operation='import', mode='repair',
-            expected_material_id=first.material_id, handoff_id=handoff(service, paper, b'false PDF'))
+            expected_material_id=first.material_id, expected_original_task_id=first.original_task_id, handoff_id=handoff(service, paper, b'false PDF'))
         assert bad.future.result(timeout=5).status == 'failed'
-        missing = service.materials(paper.id, paper.repository_id).materials[0]
+        missing = read_material_acquisition(service, paper).materials[0]
         assert not missing.available and missing.material_id == first.material_id
         with pytest.raises(StaleWriteError):
             service.start_material(paper.id, paper.repository_id, kind='body', operation='import', mode='repair',
-                expected_material_id=f'{uuid4()}-body', handoff_id=handoff(service, paper, b'%PDF-not-selected'))
+                expected_material_id=f'{uuid4()}-body', expected_original_task_id=first.original_task_id, handoff_id=handoff(service, paper, b'%PDF-not-selected'))
         repaired = service.start_material(paper.id, paper.repository_id, kind='body', operation='import', mode='repair',
-            expected_material_id=first.material_id, handoff_id=handoff(service, paper, b'%PDF-repaired'))
+            expected_material_id=first.material_id, expected_original_task_id=first.original_task_id, handoff_id=handoff(service, paper, b'%PDF-repaired'))
         assert repaired.future.result(timeout=5).status == 'completed'
-        current = service.materials(paper.id, paper.repository_id).materials[0]
+        current = read_material_acquisition(service, paper).materials[0]
         assert current.material_id == first.material_id and current.available
         assert current.reference.relative_path != first.reference.relative_path
         assert current.processing['task_id'] != first.processing['task_id']
@@ -80,7 +81,7 @@ def test_material_reads_refuse_a_substituted_regular_file(tmp_path, kind, extens
         task = service.start_material(paper.id, paper.repository_id, kind=kind, operation='import',
             filename=f'original.{extension}', handoff_id=handoff(service, paper, b'%PDF-original'))
         assert task.future.result(timeout=5).status == 'completed'
-        [material] = service.materials(paper.id, paper.repository_id).materials
+        [material] = read_material_acquisition(service, paper).materials
         path = Path(service.locate(paper.id, paper.repository_id, material.material_id).path)
         displaced = path.with_suffix('.displaced')
         path.rename(displaced)
@@ -88,7 +89,7 @@ def test_material_reads_refuse_a_substituted_regular_file(tmp_path, kind, extens
 
         with pytest.raises(UnsafePaperDatabase, match='file changed'):
             service.locate(paper.id, paper.repository_id, material.material_id)
-        assert service.materials(paper.id, paper.repository_id).availability == (None,)
+        assert read_material_acquisition(service, paper).availability == (None,)
         if kind == 'body':
             with PaperRepository.open(workspace) as repository:
                 saved = repository.get(paper.id)
@@ -97,7 +98,9 @@ def test_material_reads_refuse_a_substituted_regular_file(tmp_path, kind, extens
             with pytest.raises(UnsafePaperDatabase, match='file changed'):
                 service.start_material(paper.id, paper.repository_id, kind=kind, operation='download')
         with PaperRepository.open(workspace) as repository:
-            assert repository.material(paper.id, material.material_id) == material
+            current = repository.material(paper.id, material.material_id)
+            assert current.same_original(material) and current.available
+            assert current.processing['task_id'] == material.processing['task_id']
         assert not bridge.calls
         assert displaced.read_bytes() == b'%PDF-original'
         assert path.read_bytes() == b'Unrelated file at the managed location'
@@ -137,7 +140,7 @@ def test_concurrent_supplements_have_independent_tasks_and_paths(tmp_path):
         second = service.start_material(paper.id, paper.repository_id, kind='supplement', operation='download',
             filename='dataset.csv', url='https://publisher.example/bar?token=private-two')
         assert all(transfer.started.wait(2) for transfer in transfers)
-        tasks = service.materials(paper.id, paper.repository_id).tasks
+        tasks = read_material_acquisition(service, paper).tasks
         assert {task.task_id for task in tasks} == {first.task_id, second.task_id}
         assert all(task.status == 'running' and task.can_cancel for task in tasks)
         assert not service.cancel(paper.id, paper.repository_id, first.task_id, first.download_token.attempt + 1)
@@ -152,7 +155,7 @@ def test_concurrent_supplements_have_independent_tasks_and_paths(tmp_path):
         job = service.start_material(paper.id, paper.repository_id, kind='supplement', operation='import',
             filename='dataset.csv', handoff_id=handoff(service, paper, b'other dataset'))
         assert job.future.result(timeout=3).status == 'completed'
-        page = service.materials(paper.id, paper.repository_id)
+        page = read_material_acquisition(service, paper)
         locations = [service.locate(paper.id, paper.repository_id, item.material_id).path for item in page.materials]
         assert len(set(locations)) == 2
         assert all(item.display_name == 'dataset.csv' for item in page.materials)
@@ -175,20 +178,20 @@ def test_supplement_type_comes_from_associated_bytes_and_repair_keeps_its_identi
         data = service.start_material(paper.id, paper.repository_id, kind='supplement', operation='import',
             handoff_id=handoff(service, paper, b'ordinary data'), filename='misleading.pdf')
         assert pdf.future.result(3).status == data.future.result(3).status == 'completed'
-        first, second = service.materials(paper.id, paper.repository_id).materials
+        first, second = read_material_acquisition(service, paper).materials
         assert (first.material_id, second.material_id) == (f'{paper.id}-supplement-1', f'{paper.id}-supplement-2')
         assert first.reference.relative_path.endswith('.bin')
-        assert first.is_pdf and first.processing['status'] == 'pending'
+        assert first.is_pdf and first.processing is not None
         assert not second.is_pdf and second.processing is None
 
         old_path = Path(service.locate(paper.id, paper.repository_id, first.material_id).path)
         old_path.unlink()
-        assert service.locate(paper.id, paper.repository_id, first.material_id).status == 'missing'
+        assert read_material_acquisition(service, paper).availability == (False, True)
         repair = service.start_material(paper.id, paper.repository_id, kind='supplement', operation='import',
-            mode='repair', expected_material_id=first.material_id,
+            mode='repair', expected_material_id=first.material_id, expected_original_task_id=first.original_task_id,
             handoff_id=handoff(service, paper, b'now non-PDF'))
         assert repair.future.result(3).status == 'completed'
-        repaired, untouched = service.materials(paper.id, paper.repository_id).materials
+        repaired, untouched = read_material_acquisition(service, paper).materials
         assert repaired.material_id == first.material_id and repaired.available
         assert not repaired.is_pdf and repaired.processing is None
         assert repaired.reference.relative_path != first.reference.relative_path
@@ -213,7 +216,9 @@ def test_body_replacement_waits_for_transfer_and_retires_owned_old_body(tmp_path
         replacement = submit_body_download(host, saved, candidates=(candidate,), mode='replace',
             expected_material_id=saved.material.material_id)
         assert bridge.started.wait(2)
-        assert service.materials(paper.id, paper.repository_id).materials == (saved.material,)
+        current, = read_material_acquisition(service, paper).materials
+        assert current.same_original(saved.material) and current.available
+        assert current.processing['task_id'] == saved.material.processing['task_id']
         assert old.read_bytes() == b'%PDF-original'
         bridge.finish()
         material = replacement.future.result(timeout=3).paper.material
@@ -250,7 +255,7 @@ def test_handoff_refuses_unqualified_local_input(tmp_path, kind):
         with pytest.raises(InvalidPaperState, match='unsafe'):
             service.start_material(paper.id, paper.repository_id, kind='body', operation='import',
                 handoff_id=slot.handoff_id)
-        assert service.materials(paper.id, paper.repository_id).materials == ()
+        assert read_material_acquisition(service, paper).materials == ()
         assert original.read_bytes() == b'%PDF-private'
         assert not host.active and not list((workspace / 'Documents').rglob('*.pdf'))
     finally:

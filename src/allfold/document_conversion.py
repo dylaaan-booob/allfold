@@ -18,7 +18,12 @@ class ConversionError(RuntimeError):
     """The installed engine could not produce the required output."""
 
 
-def _save_crop(pymupdf, page, bbox, assets, name):
+def _identity(descriptor):
+    info = os.fstat(descriptor)
+    return [info.st_dev, info.st_ino]
+
+
+def _save_crop(pymupdf, page, bbox, assets, name, owned):
     pix = page.get_pixmap(
         clip=pymupdf.Rect(bbox),
         dpi=200,
@@ -27,10 +32,11 @@ def _save_crop(pymupdf, page, bbox, assets, name):
     )
     descriptor = os.open(name, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600, dir_fd=assets)
     with os.fdopen(descriptor, "wb") as output:
+        owned[name] = _identity(descriptor)
         output.write(pix.tobytes("png"))
 
 
-def _write_document(pymupdf, document, chunks, destination, assets, images):
+def _write_document(pymupdf, document, chunks, destination, assets, images, owned):
     if len(chunks) != len(document):
         raise ConversionError("Layout did not return a chunk for every PDF page.")
 
@@ -38,6 +44,7 @@ def _write_document(pymupdf, document, chunks, destination, assets, images):
     has_text = False
     next_line = 1
     with (destination / "document.md").open("x", encoding="utf-8", newline="\n") as markdown:
+        owned['document.md'] = _identity(markdown.fileno())
         for page_number, chunk in enumerate(chunks, start=1):
             if (chunk["metadata"].get("page_number") != page_number
                     or not isinstance(chunk.get("page_boxes"), list)):
@@ -58,7 +65,7 @@ def _write_document(pymupdf, document, chunks, destination, assets, images):
                 if kind in IMAGE_REGIONS:
                     image_number += 1
                     name = f"p{page_number:03}-{kind}-{image_number:02}.png"
-                    _save_crop(pymupdf, page, box["bbox"], assets, name)
+                    _save_crop(pymupdf, page, box["bbox"], assets, name, owned)
                     images.append(name)
                     parts.append(f"\n\n![](assets/{name})\n\n")
                 elif kind not in {"page-header", "page-footer"}:
@@ -75,17 +82,18 @@ def _write_document(pymupdf, document, chunks, destination, assets, images):
             line_count = rendered.count("\n")
             pages.append({"page": page_number, "start_line": next_line, "end_line": next_line + line_count - 1})
             next_line += line_count
-    _write_json(destination / "pages.json", pages)
+    _write_json(destination / "pages.json", pages, owned)
     return has_text
 
 
-def _write_json(path, data):
+def _write_json(path, data, owned):
     with path.open("x", encoding="utf-8", newline="\n") as output:
+        owned[path.name] = _identity(output.fileno())
         json.dump(data, output, ensure_ascii=False)
         output.write("\n")
 
 
-def _convert(original, destination, images):
+def _convert(original, destination, images, ownership):
     import pymupdf
     import pymupdf.layout  # Load the native Layout implementation and its ONNX model.
 
@@ -109,7 +117,8 @@ def _convert(original, destination, images):
         assets_path.mkdir(mode=0o700)
         assets = os.open(assets_path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
-            return _write_document(pymupdf, document, chunks, destination, assets, images)
+            ownership['assets'] = _identity(assets)
+            return _write_document(pymupdf, document, chunks, destination, assets, images, ownership['files'])
         finally:
             os.close(assets)
 
@@ -149,6 +158,7 @@ def main(argv=None):
     messages = io.StringIO()
     facts = []
     images = []
+    ownership = {'assets': None, 'files': {}}
     failure = None
     with warnings.catch_warnings(record=True) as emitted, redirect_stdout(messages):
         try:
@@ -158,7 +168,7 @@ def main(argv=None):
             pymupdf.set_messages(stream=messages)
             pymupdf.TOOLS.reset_mupdf_warnings()
             try:
-                if not _convert(original, destination, images):
+                if not _convert(original, destination, images, ownership):
                     facts.append("Conversion produced no readable text.")
             finally:
                 facts.extend(pymupdf.TOOLS.mupdf_warnings().splitlines())
@@ -169,7 +179,8 @@ def main(argv=None):
     facts.extend(line for line in messages.getvalue().splitlines() if line.startswith("Warning:"))
     observed = list(dict.fromkeys(filter(None, map(_bounded, facts))))[:8]
     try:
-        _write_json(destination / "receipt.json", {"warnings": observed, "images": images, "error": failure})
+        _write_json(destination / "receipt.json", {"warnings": observed, "images": images,
+                    "error": failure, "ownership": ownership}, ownership['files'])
     except OSError:
         print("Could not save the conversion receipt.", file=sys.stderr)
         return 1

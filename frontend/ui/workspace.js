@@ -223,11 +223,13 @@ async function acquireMaterial(kind,operation,url,missingSupplement) {
     if(paper.id!==missingSupplement.paperId)return;
     material.mode='repair';
     material.expected_material_id=missingSupplement.id;
+    material.expected_original_task_id=missingSupplement.originalTaskId;
   }
   if(isBody && paper.body_acquired){
     if(paper.body_present && !window.confirm('确认替换当前正文？新原件成功保存后才会取代当前文件。'))return;
     material.mode=paper.body_present?'replace':'repair';
     material.expected_material_id=paper.material.id;
+    material.expected_original_task_id=paper.material.original_task_id;
   }
   const epoch=allfoldUI.repositoryEpoch;
   if(isBody){bodyRequests.add(paper.id);renderMaterialControls(paper);renderBodyControls(paper);}
@@ -269,7 +271,8 @@ function showMaterials(page,paper) {
       processing && documentStatusLabels[processing.status],processing?.reason,...(processing?.warnings || [])].filter(Boolean).join(' · ');
     if(item.available!==false)row.append(materialButton('复制原件路径',()=>void copyMaterialLocation(paper,item)));
     else if(item.kind==='supplement' && paper.admission.repository && paper.admission.native){
-      row.append(materialButton('重新导入',()=>void acquireMaterial('supplement','import',null,{paperId:paper.id,id:item.material_id})));
+      row.append(materialButton('重新导入',()=>void acquireMaterial('supplement','import',null,{
+        paperId:paper.id,id:item.material_id,originalTaskId:item.original_task_id})));
     }
     if(processing?.result_available)row.append(materialButton('复制 Markdown 路径',()=>void copyMaterialLocation(paper,item,processing)));
     if(processing?.result_id && !processing.result_available)row.append(document.createTextNode(

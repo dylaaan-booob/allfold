@@ -53,7 +53,9 @@ def test_worker_converts_native_pdf_from_pinned_files_and_keeps_blank_page(tmp_p
     assert pages[1]["start_line"] == pages[1]["end_line"] == len(lines) == pages[0]["end_line"] + 1
     assert lines[-1] == ""
     assert (destination / "assets").is_dir()
-    assert json.loads((destination / "receipt.json").read_text()) == {"warnings": [], "images": [], "error": None}
+    receipt = json.loads((destination / "receipt.json").read_text())
+    assert receipt['warnings'] == receipt['images'] == [] and receipt['error'] is None
+    assert set(receipt['ownership']['files']) == {'document.md', 'pages.json', 'receipt.json'}
 
 
 def test_rotated_picture_uses_layout_page_coordinates(tmp_path):
@@ -181,11 +183,9 @@ def test_worker_publishes_an_image_even_if_layout_produces_no_text(tmp_path, mon
     destination.mkdir()
 
     assert main([str(source), str(destination)]) == 0
-    assert json.loads((destination / "receipt.json").read_text()) == {
-        "warnings": ["Conversion produced no readable text."],
-        "images": ["p001-picture-01.png"],
-        "error": None,
-    }
+    receipt = json.loads((destination / "receipt.json").read_text())
+    assert receipt['warnings'] == ['Conversion produced no readable text.']
+    assert receipt['images'] == ['p001-picture-01.png'] and receipt['error'] is None
     assert (destination / "assets" / "p001-picture-01.png").is_file()
 
 

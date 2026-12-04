@@ -949,11 +949,12 @@ class BodyDownloadService:
             http_options=self.http_options, require_abstract=True, on_body_acquired=self.on_body_acquired)
 
     def start_material(self, paper_id, repository_id, *, kind, operation, mode='initial', expected_material_id=None,
-                       filename=None, url=None, handoff_id=None, source_version=None, inputs=None,
+                       expected_original_task_id=None, filename=None, url=None, handoff_id=None, source_version=None, inputs=None,
                        selected_path=None, selected_identity=None):
         """Start one new acquisition. Selected paths are supplied only by trusted native code."""
         if (kind not in {'body', 'supplement'} or operation not in {'download', 'import'}
                 or mode not in {'initial', 'repair', 'replace'} or (expected_material_id is None) != (mode == 'initial')
+                or (expected_original_task_id is None) != (mode == 'initial')
                 or kind == 'supplement' and mode == 'replace'):
             raise ValueError('Invalid material target')
         if filename is None and selected_path is not None:
@@ -984,6 +985,15 @@ class BodyDownloadService:
         with self.host.settings_lock, registry.paper_gate():
             with registry._repository() as repository:
                 paper = repository.get(UUID(str(paper_id)))
+                if expected_material_id is not None:
+                    selected = repository.material(paper.id, expected_material_id)
+                    if selected.kind != kind or selected.original_task_id != UUID(str(expected_original_task_id)):
+                        raise StaleWriteError('The observed original material changed')
+                    if kind == 'supplement' and mode == 'repair' and selected.available:
+                        with CurrentBodyFile(repository.workspace, selected,
+                                expected_workspace=repository.database_identity[0]) as original:
+                            if not original.verify():
+                                repository.mark_material_missing(paper.id, selected)
                 if kind == 'body' and paper.body is not None and mode in {'initial', 'repair'}:
                     paper = self._observe_body(repository, paper)
             if kind == 'body' and mode == 'initial' and paper.body_acquired:
@@ -992,11 +1002,6 @@ class BodyDownloadService:
                 raise InvalidPaperState('A missing original requires explicit repair')
             if kind == 'body' and mode == 'initial' and not paper.metadata.abstract:
                 raise InvalidPaperState('Initial body acquisition requires an Abstract')
-            if expected_material_id is not None:
-                with registry._repository() as repository:
-                    selected = repository.material(paper.id, expected_material_id)
-                if selected.kind != kind:
-                    raise StaleWriteError('Original material kind changed')
             if kind == 'body' and operation == 'download':
                 service_id, reason, service_ids = self._service(paper, inputs.browser)
                 target, facts = saved_pdf_target(paper)
@@ -1036,39 +1041,37 @@ class BodyDownloadService:
             paper = repository.get(UUID(str(paper_id)))
             return create_handoff(repository.workspace, paper.id, repository.database_identity[0])
 
-    def materials(self, paper_id, repository_id, *, offset=0, limit=100, inputs=None):
+    def materials(self, repository, paper_id, *, offset=0, limit=100):
         if type(offset) is not int or not 0 <= offset < 2**63 or type(limit) is not int or not 1 <= limit <= 100:
             raise ValueError('Invalid material page bounds')
-        with self.host.research_repository(inputs, read_only=True,
-                expected_repository_id=UUID(str(repository_id))) as repository:
-            registry = self.host.peek()
-            if registry is not None and (registry.repository_id != repository.repository_id
-                    or registry._identity != repository.database_identity):
-                registry = None
-            with registry.paper_gate() if registry is not None else nullcontext():
-                materials, saved = repository.materials(paper_id, offset=offset, limit=limit + 1)
-                owners = {owner.task_id: owner for owner in registry._reservations.values()} if registry is not None else {}
-                tasks = []
-                for record in saved[:limit]:
-                    token = record.token
-                    owner = owners.get(token.task_id)
-                    status, reason = record.status, record.reason
-                    owner_key = token.paper_id if token.kind == 'body' else (token.paper_id, token.target_key)
-                    if registry is not None and registry._ended_attempts.get(owner_key) == token:
-                        status, reason = 'failed', 'storage-error'
-                    if owner is not None and record.active and owner.cancel_event.is_set():
-                        status, reason = 'cancelling', owner.cancel_reason
-                    if owner is not None and owner.cleanup_failed:
-                        status, reason = 'cleaning_up', 'cleanup-unconfirmed'
-                    progress = getattr(owner, 'progress', {})
-                    tasks.append(MaterialTask(token.task_id, token.attempt, token.kind, token.material_id,
-                        token.expected_material_id, token.operation, token.mode, status, reason,
-                        owner is not None and status in {'queued', 'running'},
-                        progress.get('received_bytes', 0), progress.get('total_bytes')))
-                availability = tuple(material_available(repository.workspace, item,
-                    expected_workspace=repository.database_identity[0]) for item in materials[:limit])
-                return MaterialPage(materials[:limit], availability, tuple(tasks),
-                    offset + limit if max(len(materials), len(saved)) > limit else None)
+        registry = self.host.peek()
+        if registry is not None and (registry.repository_id != repository.repository_id
+                or registry._identity != repository.database_identity):
+            registry = None
+        with registry.paper_gate() if registry is not None else nullcontext():
+            materials, saved = repository.materials(paper_id, offset=offset, limit=limit + 1)
+            owners = {owner.task_id: owner for owner in registry._reservations.values()} if registry is not None else {}
+            tasks = []
+            for record in saved[:limit]:
+                token = record.token
+                owner = owners.get(token.task_id)
+                status, reason = record.status, record.reason
+                owner_key = token.paper_id if token.kind == 'body' else (token.paper_id, token.target_key)
+                if registry is not None and registry._ended_attempts.get(owner_key) == token:
+                    status, reason = 'failed', 'storage-error'
+                if owner is not None and record.active and owner.cancel_event.is_set():
+                    status, reason = 'cancelling', owner.cancel_reason
+                if owner is not None and owner.cleanup_failed:
+                    status, reason = 'cleaning_up', 'cleanup-unconfirmed'
+                progress = getattr(owner, 'progress', {})
+                tasks.append(MaterialTask(token.task_id, token.attempt, token.kind, token.material_id,
+                    token.expected_material_id, token.operation, token.mode, status, reason,
+                    owner is not None and status in {'queued', 'running'},
+                    progress.get('received_bytes', 0), progress.get('total_bytes')))
+            availability = tuple(material_available(repository.workspace, item,
+                expected_workspace=repository.database_identity[0]) for item in materials[:limit])
+            return MaterialPage(materials[:limit], availability, tuple(tasks),
+                offset + limit if max(len(materials), len(saved)) > limit else None)
 
     def locate(self, paper_id, repository_id, material_id, *, inputs=None):
         """Check one current managed file and record only independently confirmed absence."""

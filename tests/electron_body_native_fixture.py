@@ -208,7 +208,7 @@ async def main():
             projected = paper_projection((await client.get('/api/ui/workspace')).json(), paper.id)
             assert projected['body_present'] is (expected == 'completed')
             assert not projected['download']['active'] and not projected['occupancy']['download']
-            assert not host.active
+            assert not task.registry.active
             with PaperRepository.open(workspace) as repo:
                 stored = repo.get(paper.id)
                 assert stored.download.status == ('failed' if expected == 'local_failure' else 'cancelled' if expected in {'stale', 'expired'} else expected)

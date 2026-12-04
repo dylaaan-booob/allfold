@@ -144,7 +144,8 @@ async def main():
 
         retried = await client.post(f'/api/papers/{public.id}/materials/acquire', json=dict(
             csrf_token=state['csrf_token'], repository_id=str(public.repository_id), material=dict(
-                kind='body', operation='download', mode='repair', expected_material_id=previous_material)))
+                kind='body', operation='download', mode='repair', expected_material_id=previous_material,
+                expected_original_task_id=projected['material']['original_task_id'])))
         assert retried.status_code == 202, retried.text
         with current.paper_gate():
             retry_task = current._reservations[public.id]
@@ -232,7 +233,7 @@ async def main():
                     task.registry._cancel_target(task)
             if path=='slow-writer':
                 assert await asyncio.to_thread(closing.wait,3)
-                assert not task.future.done() and host.active
+                assert not task.future.done() and task.registry.active
                 with PaperRepository.open(workspace) as repo:
                     assert repo.get(paper.id).body is None
             if path=='pending-challenge':
@@ -259,7 +260,7 @@ async def main():
                 assert 'Signature' not in saved.body.source_url
                 again = await asyncio.to_thread(submit_body_download, host, saved, candidates=(candidate,))
                 assert isinstance(again,BodyResult) and again.paper.body == saved.body
-            assert not host.active
+            assert not task.registry.active
             if path == 'completed-late-signals':
                 (root/'terminal-before-main-log').touch()
             projection = (await client.get('/api/ui/workspace')).json()
@@ -285,7 +286,7 @@ async def main():
         pair[0][1].registry._cancel_target(pair[0][1])
         values=await asyncio.gather(*(asyncio.to_thread(task.future.result,5) for _,task,_ in pair))
         assert [value.status for value in values]==['cancelled','completed']
-        assert not host.active
+        assert not any(task.registry.active for _, task, _ in pair)
         print(json.dumps({'type':'fixture_pair','statuses':[value.status for value in values]}),flush=True)
 
         # Same public operation, through an owned institution Browser record

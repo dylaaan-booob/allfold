@@ -11,7 +11,7 @@ from threading import Event
 from uuid import UUID, uuid4
 
 from allfold.persistence.document_files import DocumentFiles
-from allfold.persistence.document_state import ACTIVE_PROCESSING, recover_processing, same_original, save_processing
+from allfold.persistence.document_state import ACTIVE_PROCESSING, recover_processing, save_processing
 from allfold.persistence.local_body_files import CurrentBodyFile
 from allfold.persistence.paper_models import MaterialRecord
 from allfold.persistence.paper_repository import InvalidPaperState, PaperStorageError, StaleWriteError
@@ -124,10 +124,27 @@ class DocumentProcessing:
             previous.stop.set()
         with registry._repository() as repository:
             material = repository.material(paper_id, material_id)
-            if material.processing is not None:
-                self._queue(inputs, registry, paper_id, material)
-            if replaced is not None:
-                self._retire(DocumentFiles(repository, paper_id, material_id), replaced.processing)
+            try:
+                if material.processing is not None:
+                    self._queue(inputs, registry, paper_id, material)
+            finally:
+                if replaced is not None:
+                    self._retire(DocumentFiles(repository, paper_id, material_id), replaced.processing)
+
+    def _owner(self, registry, paper_id, material):
+        job = self._jobs.get((registry, paper_id, material.material_id))
+        if job is not None and job.task_id == material.processing['task_id']:
+            return job
+
+    def ended_before_save(self, repository, paper_id, material):
+        state = material.processing
+        if state is None or state['status'] not in {'running', 'queued'}:
+            return False
+        registry = self.host.peek()
+        if registry is not None and registry._identity == repository.database_identity:
+            with registry.paper_gate():
+                return self._owner(registry, paper_id, material) is None
+        return False
 
     def start(self, target, material_id, expected_task_id):
         with self.host.settings_lock:
@@ -138,7 +155,8 @@ class DocumentProcessing:
                 state = material.processing
                 if not material.available or state is None:
                     raise InvalidPaperState('A current PDF original is required for document processing')
-                if state['task_id'] != expected_task_id.hex or state['status'] in ACTIVE_PROCESSING:
+                if (state['task_id'] != expected_task_id.hex or state['status'] in ACTIVE_PROCESSING
+                        and self._owner(registry, target.paper_id, material) is not None):
                     raise StaleWriteError('The observed document task is no longer retryable')
                 with CurrentBodyFile(repository.workspace, material, expected_workspace=repository.database_identity[0]) as original:
                     if not original.verify():
@@ -161,14 +179,14 @@ class DocumentProcessing:
                 state = material.processing
                 if state is None or state['task_id'] != task_id.hex or state['status'] not in ACTIVE_PROCESSING:
                     return False
-                job = self._jobs.get((registry, target.paper_id, material_id))
-                if job is not None and job.task_id == task_id.hex:
+                job = self._owner(registry, target.paper_id, material)
+                if job is not None:
                     job.user_cancelled = True
                     job.stop.set()
                 if state['status'] != 'running':
                     save_processing(repository, target.paper_id, material, state | {'status': 'cancelled'})
                     return True
-                return job is not None and job.task_id == task_id.hex
+                return job is not None
 
     def locate(self, target, material_id, result_id):
         with self.host.research_repository(read_only=True, expected_repository_id=target.repository_id) as repository:
@@ -211,7 +229,7 @@ class DocumentProcessing:
     def _current(repository, job):
         material = repository.material(job.paper_id, job.material.material_id)
         state = material.processing
-        if (not same_original(material, job.material) or state is None or state['task_id'] != job.task_id
+        if (not material.same_original(job.material) or state is None or state['task_id'] != job.task_id
                 or state['status'] not in ACTIVE_PROCESSING):
             raise StaleWriteError('The captured original or processing task has changed')
         return material, state

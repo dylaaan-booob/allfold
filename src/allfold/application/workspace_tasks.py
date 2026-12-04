@@ -135,7 +135,7 @@ class _LocalOperation:
                 raise StaleWriteError('Local body lifetime changed')
             current = repository.get(self.paper.id)
             if (current.body_generation != self.paper.body_generation
-                    or current.material != self.paper.material or current.body is None):
+                    or current.body is None or not current.material.same_original(self.paper.material)):
                 raise StaleWriteError('Original body association changed')
             return current
 
@@ -455,8 +455,7 @@ class WorkspaceTaskHost:
                 if self._closed or self._change is not None and self._change.blocks_workspace:
                     raise InvalidPaperState('Repository task admission is closed for maintenance')
                 registry = self._registry
-                binding_required = registry is None
-                if binding_required:
+                if registry is None:
                     binding = self._registry_binding = object()
                     observed = self._paper_read_identity
                     expected = (observed[1:] if observed is not None and observed[0] == self._epoch
@@ -466,20 +465,22 @@ class WorkspaceTaskHost:
                             if not configuration.workspace_location.same_directory(
                                     self.inspect_workspace(configuration.config)):
                                 raise UnsafePaperDatabase('Workspace directory was replaced before binding')
-                            registry = self._registry = WorkspaceRegistry(workspace, factory=self.factory,
+                            registry = WorkspaceRegistry(workspace, factory=self.factory,
                                 browser_lock=self.browser_lock, bridge=self.bridge, diagnostics=self.diagnostics,
                                 authority_capture=self._capture_authority, inputs_capture=self.capture_inputs,
                                 expected_database=expected,
                                 on_original_associated=self.document_processing.original_associated,
                                 on_resources_changed=lambda source, domain, ids: self._registry_changes(binding, source, domain, ids))
+                            # The new gate is still private. Publish this binding
+                            # only after its initial recovery has succeeded.
+                            self.document_processing.bind(registry, inputs)
+                            self._registry = registry
                     except BaseException:
                         self._registry_binding = None
                         raise
             # Never wait on an existing Paper gate while holding the host mutex.
             if registry.workspace != workspace or registry.stopped:
                 raise InvalidPaperState('Repository lifetime changed; a fresh binding is required')
-            if binding_required:
-                self.document_processing.bind(registry, inputs)
             return registry
 
     @contextmanager
