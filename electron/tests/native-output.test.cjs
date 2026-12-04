@@ -8,11 +8,18 @@ function capability(t) {
   t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
   const documents=path.join(root,'Documents'),staging=path.join(documents,'.downloads'),disposal=path.join(staging,'.cleanup');
   fs.mkdirSync(disposal,{recursive:true,mode:0o700});
-  const nativeName=paper+'.1.'+randomUUID().replaceAll('-','')+'.native',directory=path.join(staging,nativeName);fs.mkdirSync(directory,{mode:0o700});
+  const paperDirectory=path.join(documents,paper),materialDirectory=path.join(paperDirectory,'body');
+  fs.mkdirSync(materialDirectory,{recursive:true,mode:0o700});
+  const task=randomUUID().replaceAll('-','');
+  const nativeName=`${paper}.1.${task}.${randomUUID().replaceAll('-','')}.native`;
+  const directory=path.join(staging,nativeName);fs.mkdirSync(directory,{mode:0o700});
   const temporary=`Documents/.downloads/${nativeName}/body.part`;
-  return {root,filename:path.join(root,temporary),output:new NativeOutput({workspace_root:root,paper_id:paper,attempt:1,deadline_ms:Date.now()+10000,
-    output:{temporary,target:`Documents/${paper}.pdf`,file:null,workspace:identity(root),documents:identity(documents),
+  return {root,filename:path.join(root,temporary),output:new NativeOutput({workspace_root:root,paper_id:paper,
+    task_id:task,attempt:1,deadline_ms:Date.now()+10000,
+    output:{temporary,target:`Documents/${paper}/body/original-${task}.pdf`,file:null,workspace:identity(root),
+      documents:identity(documents),paper_directory:identity(paperDirectory),material_directory:identity(materialDirectory),
       staging:identity(staging),disposal:identity(disposal),native_directory:identity(directory)}})};
+
 }
 test('actual native output uses one small prefix read and read failures stay local I/O',t=>{
   const {filename,output}=capability(t);fs.writeFileSync(filename,'%PDF-fixture');

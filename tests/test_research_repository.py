@@ -140,10 +140,11 @@ def test_shared_download_survives_exclusion_and_deleted_workspace_and_freezes_me
         token = repository.begin_download(paper.token, lifecycle_id=uuid4())
         repository.record_download_output(token, OutputOwnership(
             temporary="Documents/.test.pdf", target=token.relative_path, file=(1, 5),
-            workspace=(1, 1), documents=(1, 2), staging=(1, 3), disposal=(1, 4)))
+            workspace=(1, 1), documents=(1, 2), staging=(1, 3), disposal=(1, 4),
+            paper_directory=(1, 6), material_directory=(1, 7)))
         repository.exclude(first.id, direct_ids=doi)
         repository.delete_workspace(second.id)
-        saved = repository.complete_download(token, size_bytes=512, source_version="Version of Record")
+        saved = repository.complete_download(token, size_bytes=512, is_pdf=False, source_version="Version of Record")
         assert saved.material.available and saved.material.source_version == "Version of Record"
         with pytest.raises(StaleWriteError):
             repository.edit_metadata(saved.token, {"abstract":"Frozen"})
@@ -174,17 +175,20 @@ def test_supplement_materials_have_independent_ids_and_do_not_freeze_the_body(tm
         workspace = repository.create_workspace('Materials')
         paper = repository.admit_paper(workspace.id, direct_ids=ExternalIds(doi='10.1234/example'),
                                        metadata=PaperMetadata(title='Example')).paper
-    supplements = (str(uuid4()), str(uuid4()))
+    supplements = ('supplement-1', 'supplement-2')
     with closing(sqlite3.connect(tmp_path / 'papers.sqlite')) as db, db:
         db.executemany("""INSERT INTO paper_material
-            (material_id, paper_id, kind, relative_path, acquired_at, available, file_device, file_inode)
-            VALUES (?, ?, 'supplement', ?, '2026-12-04T01:00:00+00:00', 1, '0', '0')""",
-            [(material, str(paper.id), f'Documents/supplement-{index}.zip') for index, material in enumerate(supplements)])
+            (suffix, paper_id, relative_path, acquired_at, available, file_device, file_inode, is_pdf)
+            VALUES (?, ?, ?, '2026-12-04T01:00:00+00:00', 1, '0', '0', 0)""",
+            [(suffix, str(paper.id), f'Documents/{paper.id}/{suffix}/original-{uuid4().hex}.zip')
+             for suffix in supplements])
     with PaperRepository.open(tmp_path, verify_schema=True) as repository:
         unchanged = repository.get(paper.id)
         assert not unchanged.body_acquired and unchanged.material is None
         taken = seed_body(repository, unchanged.token, 'Documents/body.pdf')
-        assert taken.body_acquired and str(taken.material.material_id) not in supplements
+        assert taken.body_acquired and taken.material.material_id == f'{paper.id}-body'
+        materials, _ = repository.materials(paper.id, offset=0, limit=10)
+        assert tuple(item.material_id for item in materials[1:]) == tuple(f'{paper.id}-{suffix}' for suffix in supplements)
         assert repository.list_papers() == (taken,)
 
 

@@ -217,6 +217,7 @@ def test_library_and_paper_updates_and_refollow_keep_saved_paper_facts(tmp_path)
             metadata=PaperMetadata(title='Saved article', journal='Biometrics',
                                    journal_issns=('1541-0420',), abstract='Saved abstract'))
         saved_paper = seed_body(repository, paper.token, 'Documents/kept.pdf', size_bytes=len(content))
+        body = workspace / saved_paper.body.relative_path
 
     app = create_app(config, electron_bridge=OfflineBridge())
     origin = 'http://127.0.0.1:18767'

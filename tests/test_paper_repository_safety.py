@@ -155,7 +155,8 @@ def test_invalid_body_reference_does_not_write_or_touch_files(tmp_path, relative
         token = library.begin_download(paper.token, lifecycle_id=uuid4())
         queued = library.get(paper.id)
         output = dict(temporary="Documents/.isolated.pdf", target=relative_path,
-            workspace=(0, 0), documents=(0, 0), staging=(0, 0), disposal=(0, 0))
+            workspace=(0, 0), documents=(0, 0), staging=(0, 0), disposal=(0, 0),
+            paper_directory=(0, 0), material_directory=(0, 0))
         with pytest.raises(ValueError, match="managed Documents/ relative path"):
             library.record_download_output(token, output)
         assert library.get(paper.id) == queued
@@ -328,7 +329,8 @@ def test_full_snapshot_scans_each_relation_once_and_matches_point_reads(tmp_path
         pending = seed_paper(repository, direct_ids=ExternalIds(doi='10.5555/pending'), metadata=PaperMetadata(title='Pending'))
         attempt = repository.begin_download(pending.token, lifecycle_id=uuid4())
         ownership = OutputOwnership(temporary='Documents/.pending.pdf', target=attempt.relative_path,
-            workspace=(1, 2), documents=(1, 3), staging=(1, 4), disposal=(1, 5), file=(1, 6))
+            workspace=(1, 2), documents=(1, 3), staging=(1, 4), disposal=(1, 5), file=(1, 6),
+            paper_directory=(1, 7), material_directory=(1, 8))
         repository.record_download_output(attempt, ownership)
         revision = repository.revision
     with closing(sqlite3.connect(path)) as connection, connection:

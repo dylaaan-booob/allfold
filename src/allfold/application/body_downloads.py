@@ -14,10 +14,10 @@ from allfold.application.pdf_discovery import saved_pdf_target
 from allfold.pdf_discovery import CandidateResult, CurrentResponse, PdfDiscovery, PdfSourceReadError, SUPPORTED_PDF_TARGET_TYPES
 from allfold.pdf_rules import PdfCandidate, PdfTarget, PdfRuleInputs
 from allfold.pdf_responses import access_limited, parse_current_response, reader_context
-from allfold.persistence.body_files import ManagedBodyFiles
+from allfold.persistence.body_files import ManagedBodyFiles, PDF_SIGNATURE
 from allfold.persistence.local_body_files import CurrentBodyFile, material_available
 from allfold.persistence.material_imports import ImportSource, create_handoff
-from allfold.persistence.paper_models import MaterialRecord
+from allfold.persistence.paper_models import MaterialId, MaterialRecord
 from allfold.persistence.paper_repository import PaperRecord, StaleWriteError, InvalidPaperState, PaperStorageError
 from allfold.providers.provider_http import Cancelled, ProviderBudgetExceeded
 
@@ -45,7 +45,7 @@ class _BodyRequest:
     kind: str = 'body'
     operation: str = 'download'
     mode: str = 'initial'
-    expected_material_id: UUID | None = None
+    expected_material_id: MaterialId | None = None
     filename: str | None = None
     source_version: str | None = None
     url: str | None = field(default=None, repr=False)
@@ -68,8 +68,8 @@ class MaterialTask:
     task_id: str
     attempt: int
     kind: str
-    material_id: UUID
-    expected_material_id: UUID | None
+    material_id: MaterialId
+    expected_material_id: MaterialId | None
     operation: str
     mode: str
     status: str
@@ -105,7 +105,6 @@ def complete_attempt(reservation, repository, files, output, *, source_url=None,
     with registry.paper_gate():
         registry._require_live(reservation, check_deadline=False)
         registry._require_reservation(reservation, repository)
-        replaced = repository.material(reservation.paper_id, token.expected_material_id) if token.mode == 'replace' else None
     size_bytes = files.publish(output)
     for error in files.cleanup_errors:
         registry._fault(reservation, 'body-file-cleanup', error)
@@ -115,11 +114,17 @@ def complete_attempt(reservation, repository, files, output, *, source_url=None,
         # identity here; the transaction owns Paper/attempt eligibility.
         if registry._identity != registry._path_identity():
             raise StaleWriteError('Workspace path or database was replaced')
-        files.verify_published(output, size_bytes)
-        paper = repository.complete_download(token, size_bytes=size_bytes, source_url=source_url,
+        is_pdf = files.verify_published(output, size_bytes)
+        replaced = repository.material(reservation.paper_id, token.expected_material_id) if token.expected_material_id else None
+        paper = repository.complete_download(token, size_bytes=size_bytes, is_pdf=is_pdf, source_url=source_url,
             pdf_source=pdf_source, fallback_used=fallback_used, source_version=source_version,
             direct_identities=reservation.body_request.direct)
         reservation.committed = True
+        if registry.on_original_associated is not None:
+            try:
+                registry.on_original_associated(registry, paper.id, token.material_id, replaced)
+            except Exception as error:
+                registry._fault(reservation, 'document-processing-admission', error)
     if token.kind == 'body' and reservation.body_request.on_body_acquired is not None:
         try:
             reservation.body_request.on_body_acquired(paper.repository_id, paper.id)
@@ -127,7 +132,7 @@ def complete_attempt(reservation, repository, files, output, *, source_url=None,
             registry._fault(reservation, 'completion-stop', error)
     if replaced is not None:
         try:
-            files.retire_replaced_body(output, replaced)
+            files.retire_replaced_original(output, replaced)
         except (OSError, PaperStorageError) as error:
             registry._fault(reservation, 'body-file-cleanup', error)
     return paper
@@ -143,8 +148,7 @@ def _source_projection(url):
 
 def _managed_files(reservation):
     registry, token = reservation.registry, reservation.download_token
-    return ManagedBodyFiles(registry.workspace, reservation.paper_id, token.attempt, material_id=token.output_id,
-        extension=token.extension, expected_workspace=registry._identity[0])
+    return ManagedBodyFiles(registry.workspace, token, expected_workspace=registry._identity[0])
 
 
 def _start_reservation(reservation, repository):
@@ -199,7 +203,7 @@ def _copy_import(source, writer, kind, guard, progress):
             chunk = held.stream.read(256 * 1024)
             if not chunk:
                 break
-            if received == 0 and kind == 'body' and not chunk.startswith(b'%PDF-'):
+            if received == 0 and kind == 'body' and not chunk.startswith(PDF_SIGNATURE):
                 raise MaterialTransferError('non-pdf')
             writer.write(chunk)
             received += len(chunk)
@@ -378,8 +382,6 @@ def _consume(reservation, repository, files, candidate, progress, *, recover_ser
         url=candidate.url, referer=candidate.referer, deadline_ms=int((time.time()+remaining)*1000),
         workflow_id=reservation.workflow_id, task_id=reservation.task_id,
         parent_task_id=reservation.parent_task_id)
-    if reservation.download_token.output_id is not None:
-        payload['managed_material_id'] = str(reservation.download_token.output_id)
     if credential is not None:
         payload['pdf_credential'] = credential
     if candidate.referer is None and candidate.target.article_url:
@@ -954,8 +956,6 @@ class BodyDownloadService:
                 or mode not in {'initial', 'repair', 'replace'} or (expected_material_id is None) != (mode == 'initial')
                 or kind == 'supplement' and mode == 'replace'):
             raise ValueError('Invalid material target')
-        if expected_material_id is not None:
-            expected_material_id = UUID(str(expected_material_id))
         if filename is None and selected_path is not None:
             from pathlib import Path
             filename = Path(selected_path).name
@@ -1078,7 +1078,7 @@ class BodyDownloadService:
                     or registry._identity != repository.database_identity):
                 registry = None
             with registry.paper_gate() if registry is not None else nullcontext():
-                paper_id, material_id = UUID(str(paper_id)), UUID(str(material_id))
+                paper_id = UUID(str(paper_id))
                 material = repository.material(paper_id, material_id)
                 if not material.available:
                     return MaterialLocation('missing')

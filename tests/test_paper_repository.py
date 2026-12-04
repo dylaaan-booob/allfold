@@ -302,11 +302,11 @@ def test_concurrent_download_admissions_have_one_current_body_slot(library, tmp_
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         (attempt, name), = (result for result in pool.map(worker, ("first", "second")) if result is not None)
-    with ManagedBodyFiles(workspace, paper.id, attempt.attempt) as files:
+    with ManagedBodyFiles(workspace, attempt) as files:
         proof = files.prepare()
         library.record_download_output(attempt, proof)
         (workspace / proof.temporary).write_bytes(name.encode())
-        saved = library.complete_download(attempt, size_bytes=files.publish(proof))
+        saved = library.complete_download(attempt, size_bytes=files.publish(proof), is_pdf=False)
         files.cleanup(proof, associated=True)
         assert (workspace / saved.body.relative_path).read_bytes() == name.encode()
     assert library.get(paper.id) == saved
