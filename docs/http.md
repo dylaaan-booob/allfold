@@ -246,7 +246,28 @@ leaves the shared context intact.
 
 ## Library reads and edits
 
-`GET /api/ui/library` returns the accepted `library` collection of Journals, Groups, Labels and Access Services, Library revision fields, Journal Registry metadata and cover details. It can run before a Workspace exists. ARRAY, GRID and Journal File use the same editable draft. The shared Settings save and autosave responses use `values.library` and the `library_revision_exists` and `library_revision_digest` fields. Autosave sends only edited collection members under `changes.library`. The server applies those members to the revision-checked Library and validates the resulting Library as a whole.
+`GET /api/ui/library` returns the accepted `library` collection of Journals, Groups, Labels and Access Services, Library revision fields, Journal Registry metadata and cover details. It can run before a Workspace exists. ARRAY, GRID and Source File use the same editable draft. The shared Settings save and autosave responses use `values.library` and the `library_revision_exists` and `library_revision_digest` fields. Autosave sends only edited collection members under `changes.library`. The server applies those members to the revision-checked Library and validates the resulting Library as a whole.
+
+`GET /api/ui/library/sources` returns followed sources and sources derived from
+shared Paper metadata. Pass `followed=true` for the followed set. Each row has
+a `key`, a source identity when available, its `followed` state and a shared
+`paper_count`. `actual_identifiers` contains observed serial identifiers for
+Source browsing. A followed Journal's `identifiers` contains its saved ISSN
+range. Bibliography without a reliable identifier stays unverified and linked
+only to the reporting Paper. A missing or unreadable Repository still permits reading the
+followed set. `repository_issue` describes an unsuccessful Repository read.
+`GET /api/ui/library/sources/search?q=…` searches the Source Registry and the
+built-in arXiv, bioRxiv and medRxiv platforms. A Registry candidate reports its
+native type and any verified Journal `follow_options`.
+
+`POST /api/ui/library/sources/preferences` accepts `csrf_token`, `base_revision`
+from the Source directory, `source_key`, and a `followed` change or a list of
+native `categories` for a built-in preprint platform. A new Journal uses the
+explicit `journal_issn` and `journal_name` from a verified selection. Unfollowing
+keeps shared Papers and retained Journal associations. Re-following a retained
+Journal restores its saved ISSN scope and surviving Group, Label and access
+settings. The response returns the saved revision and canonical `source_key`
+for subsequent operations. An obsolete Library revision rejects the change.
 
 Journal search, resource lookup and Service choice use
 `/api/ui/library/journals/…`. Cover image, detail, crop, upload and search

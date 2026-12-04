@@ -17,6 +17,7 @@ from allfold.models import (
     Author,
     CanonicalMetadata,
     CanonicalPaper,
+    latest_citation_counts,
     EvidenceDate,
     EvidenceDateKind,
     ExternalIds,
@@ -692,13 +693,13 @@ def _build_paper(
     source_name = source_record.source_name or source_record.journal or source_record.conference
     journal, conference = source_record.journal, source_record.conference
     preprint_relations = tuple(dict.fromkeys(ref for record in ordered for ref in record.related_ids if ref.relation))
-    related = tuple(dict.fromkeys(
-        ref for record in direct_records for ref in (*record.related_works, *record.related_ids) if not ref.relation))
+    associations = tuple(dict.fromkeys(
+        ref for record in direct_records for ref in (*record.associations, *record.related_ids) if not ref.relation))
     preprint_dois = {ref.record_id for ref in preprint_relations if ref.provider in {"doi", "biorxiv", "medrxiv"}}
-    related += tuple(ProviderRecordRef(provider="doi", record_id=value)
+    associations += tuple(ProviderRecordRef(provider="doi", record_id=value)
                      for value in sorted({value for record in direct_records for value in record.related_dois}
                                          - preprint_dois - ({doi} if doi else set()))
-                     if ProviderRecordRef(provider="doi", record_id=value) not in related)
+                     if ProviderRecordRef(provider="doi", record_id=value) not in associations)
     dates, date_evidence = _finalize_dates(ordered)
     return CanonicalPaper(
         date_evidence=date_evidence,
@@ -720,13 +721,15 @@ def _build_paper(
         indexed_terms=tuple(dict.fromkeys(term for record in direct_records for term in record.indexed_terms)),
         topics=tuple(dict.fromkeys(term for record in direct_records for term in record.provider_topics)),
         sources=_deduplicate_sources(evidence),
-        source_identity=source, source_name=source_name,
+        source_identity=source, source_name=source_name, source_type=source_record.source_type,
         journal_issns=source.identifiers if isinstance(source, SerialSource) else (),
         volume=source_record.volume, issue=source_record.issue, pages=source_record.pages,
         article_number=source_record.article_number,
         references=tuple(dict.fromkeys(ref for record in direct_records for ref in record.references)),
         citations=tuple(dict.fromkeys(ref for record in direct_records for ref in record.citations)),
-        related_works=related, preprint_relations=preprint_relations,
+        related_works=tuple(dict.fromkeys(ref for record in direct_records for ref in record.related_works)),
+        associations=associations, preprint_relations=preprint_relations,
+        citation_counts=latest_citation_counts(fact for record in direct_records for fact in record.citation_counts),
     )
 
 

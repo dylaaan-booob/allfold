@@ -215,20 +215,27 @@
     const end = reason === 'waiting_for_authentication' ? 'Complete login or verification in Browser' : reason.replaceAll('_', ' ');
     return search.query.provider + ' · ' + end;
   }
+  function searchQueryText(query) {
+    const filters = [...(query.keyword_ids ?? []), ...(query.topic_ids ?? []), ...(query.primary_topic_ids ?? [])];
+    const seed = query.identifier ? [query.namespace, query.identifier].join(' · ') : null;
+    return query.effective_expression || query.expression || query.identifiers?.join(', ') || seed ||
+      query.category || filters.join(', ');
+  }
   function searchFacts(search) {
     const {query} = search;
     const section = node('section');
     section.append(node('h2', searchLabel(search)));
     const facts = node('dl', undefined, 'research-facts');
     const rows = [
-      ['Query', query.effective_expression || query.expression || query.identifiers?.join(', ')],
+      ['Query', searchQueryText(query)], ['Direction', query.direction?.replaceAll('_', ' ')],
       ['Started', new Date(search.started_at).toLocaleString()],
       ['Ended', search.ended_at ? new Date(search.ended_at).toLocaleString() : null],
-      ['Scope', query.issns ? query.issns.join(', ') || 'No followed ISSNs' : query.namespace],
+      ['Scope', query.issns ? query.issns.join(', ') || 'No followed ISSNs' : query.scope],
       ['Dates', query.from_date || query.to_date ? [query.from_date || 'Any', query.to_date || 'Any'].join(' – ') : null],
       ['Corpus', query.corpus],
       ['Acquisition', query.query_type === 'exact' ? 'Explicit identifiers' : query.limit ?? 'All accessible'],
-      ['Matched', search.matched_count ?? 'Unknown'], ['Retrieved', search.retrieved_count],
+      ['Matched', search.matched_count ?? 'Unknown'], ['Relation entries', search.relation_count],
+      ['Retrieved', search.retrieved_count],
       ['Identified', search.identified_count], ['New', search.new_count],
       ['Result', search.finding?.replaceAll('_', ' ')], ['Details', search.issue],
     ];
@@ -243,9 +250,9 @@
     const rows = node('ul', undefined, 'research-list');
     for (const search of data.items) {
       const row = node('li');
-      const query = search.query.expression || search.query.identifiers?.join(', ') || '';
-      row.append(button(searchLabel(search), () => navigate(() => {searchId = search.id; results = 'current_results';})),
-        node('span', query, 'research-row'));
+      const query = searchQueryText(search.query);
+      row.append(button(searchLabel(search), () => navigate(() => {searchId = search.id; results = 'current_results';})));
+      if (query) row.append(node('span', query, 'research-row'));
       rows.append(row);
     }
     content.replaceChildren(rows);

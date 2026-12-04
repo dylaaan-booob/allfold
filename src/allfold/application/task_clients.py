@@ -9,7 +9,7 @@ from threading import Condition, Lock
 
 from allfold.application.provider_lookup import provider_client
 from allfold.integrations.openalex_credentials import CREDENTIAL_PROVIDERS, read_credential
-from allfold.providers.integrated import PROVIDERS
+from allfold.providers.integrated import PROVIDERS, RESEARCH_ONLY_PROVIDERS
 
 
 def new_provider_pacing():
@@ -34,7 +34,7 @@ class AttemptClients:
         self._stack, self._clients = ExitStack(), {}
         self._closed = False
         self._providers = frozenset(PROVIDERS if providers is None else providers)
-        if not self._providers <= set(PROVIDERS):
+        if not self._providers <= set(PROVIDERS + RESEARCH_ONLY_PROVIDERS):
             raise ValueError('Unknown declared Provider')
         self._credential = credential
         request_guard()

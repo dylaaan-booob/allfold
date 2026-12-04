@@ -1,3 +1,4 @@
+-- The existing custom Journal Registry format.
 PRAGMA page_size=4096;
 PRAGMA foreign_keys=ON;
 PRAGMA application_id=1095125586;

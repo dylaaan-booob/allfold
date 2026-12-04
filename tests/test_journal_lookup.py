@@ -1,10 +1,12 @@
 """The shipped directory preserves Source identities independently of display limits."""
 from pathlib import Path
 
+import httpx
 import pytest
 
-from allfold.application.journal_lookup import search_journals
+from allfold.application.journal_lookup import search_journals, search_sources
 from allfold.config import ConfigurationError
+from allfold.providers.openalex import OpenAlexClient, OpenAlexRequestError
 from settings_api_helpers import registry
 
 
@@ -13,6 +15,76 @@ def test_real_openalex_catalog_preserves_source_identity_and_verified_alias():
     old, = [c for c in search_journals(path, 'Ganhanqu Yanjiu') if c['name'] == 'Arid Zone Research']
     assert '1001-4675' in old['identifiers']
     assert old['follow_options'] == [{'name': 'Ganhanqu Yanjiu', 'identifier': '1001-4675'}]
+
+
+def test_source_lookup_accepts_exact_source_id_in_existing_custom_registry(tmp_path):
+    path = registry(tmp_path)
+    before = path.read_bytes()
+    row, = search_sources(path, 'https://openalex.org/s1', client=object())
+    assert (row['source_id'], row['type'], row['name']) == ('S1', 'journal', 'Biometrics')
+    assert row['follow_options'] == [{'name': 'Biometrics', 'identifier': '0006-341X'}]
+    assert path.read_bytes() == before
+
+
+def test_source_lookup_checks_native_name_and_id_after_a_local_miss(tmp_path):
+    path = registry(tmp_path)
+    source = {'id': 'https://openalex.org/S965', 'type': 'repository',
+              'display_name': 'Public Repository', 'alternate_titles': ['Public Archive'], 'issn': None}
+    requests = []
+
+    def handle(request):
+        requests.append(request.url.path)
+        if request.url.path == '/sources':
+            assert request.url.params['search'] == 'Public Archive'
+            assert 'filter' not in request.url.params
+            return httpx.Response(200, json={'results': [source]})
+        if request.url.path == '/sources/S967':
+            return httpx.Response(404)
+        assert request.url.path in ('/sources/S965', '/sources/S966')
+        return httpx.Response(200, json=source)
+
+    with OpenAlexClient(interval=0, transport=httpx.MockTransport(handle)) as client:
+        by_name, = search_sources(path, 'Public Archive', client=client)
+        by_id, = search_sources(path, 'S965', client=client)
+        with pytest.raises(OpenAlexRequestError, match='exact lookup for S966'):
+            search_sources(path, 'S966', client=client)
+        assert search_sources(path, 'S967', client=client) == []
+    assert requests == ['/sources', '/sources/S965', '/sources/S966', '/sources/S967']
+    assert by_id == by_name
+    assert by_name['type'] == 'repository' and by_name['identifiers'] == []
+    assert by_name['aliases'] == [{'role': 'alias', 'name': 'Public Archive'}]
+    assert by_name['origin'] == 'openalex_live'
+
+
+@pytest.mark.parametrize(('source_id', 'kind', 'title'), [
+    ('S100000117', 'journal', 'Progress in Psychobiology and Physiological Psychology'),
+    ('S1001063841', 'book series', 'Künstliche Intelligenz'),
+    ('S104011845', 'conference', 'Nonlinear Optics'),
+    ('S4306462757', 'ebook platform', 'Aarhus University Press eBooks'),
+    ('S4393179698', 'metadata', 'DataCite API'),
+    ('S4306497529', 'other', '1 b. (flere pag.)'),
+    ('S2764384286', 'repository', 'EconStor Open Access Articles'),
+])
+def test_shipped_registry_resolves_every_snapshot_type_even_without_issn(source_id, kind, title):
+    catalog = Path(__file__).resolve().parents[1] / 'resources/journal-registry.sqlite'
+    row, = search_sources(catalog, source_id, client=object())
+    assert (row['name'], row['type'], row['identifiers']) == (title, kind, [])
+    assert row['origin'] == 'registry'
+
+
+def test_shipped_registry_keeps_non_journal_aliases_and_issns_outside_journal_verification():
+    catalog = Path(__file__).resolve().parents[1] / 'resources/journal-registry.sqlite'
+    by_issn, = search_sources(catalog, '0170-8643', client=object())
+    by_alias = search_sources(catalog, 'LNCIS (Berlin. Internet)', client=object())[0]
+    assert by_alias == by_issn
+    assert (by_issn['source_id'], by_issn['type'], by_issn['issn_l']) == ('S49978999', 'book series', '0170-8643')
+
+    def journals_only(request):
+        assert request.url.params['filter'] == 'type:journal,issn:0170-8643'
+        return httpx.Response(200, json={'meta': {'count': 0}, 'results': []})
+
+    with OpenAlexClient(interval=0, transport=httpx.MockTransport(journals_only)) as client:
+        assert search_journals(catalog, '0170-8643', client=client) == []
 
 
 @pytest.mark.parametrize('separator', ['\u2028', '\u2029'])

@@ -23,7 +23,7 @@ Setup installs locked dependencies and builds the UI. It creates a missing local
 
 1. Open **Workspace** to create or rename a research topic. Select a Workspace to browse its formal Papers, or choose **Repository** to browse all shared Papers. Deleted Workspaces can be restored with their research data and memberships. The application can have zero active Workspaces.
 2. Read the title, authors, Journal or Conference, dates and abstract in the Reader. Open **Info** for bibliography, identifiers, provenance and PDF actions. The same Paper and its body appear in each Workspace that includes it. Choose Download for an eligible Paper or open and locate a saved body.
-3. Open **Library** to manage followed Journals in ARRAY or GRID. Journal File shows the title, identifiers, crop and Registry profile. Groups, Labels, covers and Access Services are shared application resources. Follow a Journal individually or import a Research Scope through Preview / Confirm.
+3. Open **Library → Sources** to see followed sources and sources of shared Papers. **Source File** opens those Papers and manages Follow, Unfollow and preprint platform Category. ARRAY and GRID organize followed Journals by Groups, Labels, covers and Access Services. Import a Research Scope through Preview / Confirm.
 4. In **Workflows**, use **Login** to prepare saved CARSI Services. Finish verification in the corresponding Browser group while the task waits. Manual Services have their own **Visit** action.
 5. Open **Settings → Application** to review and save a **Repository Path** change. The default is `workspace` beside the configuration. Choose a dedicated empty directory or a verified Repository. Saving the path settles affected work and preserves the prior directory.
 
@@ -56,13 +56,13 @@ bounded set of Service targets. Prepare establishes a usable product page.
 Subscription decisions are reported by the resource when used. See
 [Browser page ownership](docs/browser-pages.md).
 
-Library reads its saved Journals and covers locally. Journal File shows publisher and identity source when the local OpenAlex Registry has a reliable match. Explicit Journal Search and Research Scope can query OpenAlex online after a successful local lookup finds no candidates. When several numbers have unknown carrier roles, select the ISSN to follow.
+Library reads its saved Journals and covers locally. Source File shows publisher and identity source when the local OpenAlex Registry has a reliable match. Explicit Source lookup and Research Scope can query OpenAlex online after a successful local lookup finds no candidates. When several numbers have unknown carrier roles, select the ISSN to follow.
 
 Choose bundled CARSI products in Library. **Discover GOKB** looks up a Journal
 on demand and preselects a unique reliable match for the ordinary Service save.
 See [Research Scope and Services](docs/research-scope.md).
 
-Workspace, Library, Browser and Settings share Docked Sidebars. Use a rail button to toggle the current panel or switch panels, and drag the inside edge to adjust its width. Paper and Journal selection updates Info and Journal File while preserving their open state. Library layouts size to the central Content area.
+Workspace, Library, Browser and Settings share Docked Sidebars. Use a rail button to toggle the current panel or switch panels, and drag the inside edge to adjust its width. Paper and Journal selection updates Info and Source File while preserving their open state. Library layouts size to the central Content area.
 
 **GRID** shows the current filter results by Group, with Ungrouped last. **GRID DENSITY** sets a local target of 12, 24, 48 or 80 covers per viewport. Focus a cover and use the arrow keys to browse. Drag it before or after another Journal to reorder it. Dropping into another Group also assigns that Group. Each drop autosaves the shared Library order, including when a filter hides other Journals. **Undo** reverses the last valid edit.
 
@@ -97,7 +97,7 @@ Saved preprint proof and provenance remain visible in Paper Info.
 | `examples/research-scope.md` | Importable Research Scope example | Yes |
 | `.allfold/user-data.sqlite` | Journals, Groups, Labels and Services, isolated by configuration | No |
 | `src/allfold/application/carsi-catalog.sqlite` | Read-only CARSI products and default entries | Yes |
-| `resources/journal-registry.sqlite` | Bundled read-only Journal Registry | Yes |
+| `resources/journal-registry.sqlite` | Bundled read-only OpenAlex Source Registry | Yes |
 | `workspace/papers.sqlite` | Repository, Research Workspaces, Paper identity, bibliography, memberships, exclusions and material facts | No |
 | `workspace/Documents/` | Managed body files and temporary downloads | No |
 | `journal-assets/` | Journal covers | No |
@@ -111,8 +111,9 @@ retain the Settings draft. Accepted Service access, Provider key or institution
 authentication changes revoke and drain affected work.
 
 A fresh configuration starts with an empty Library. The optional
-`journal_registry` and `cover_assets_dir` settings select the Registry file and
-cover directory. **Export User Data** transfers Research Scope between
+`journal_registry` and `cover_assets_dir` settings select the Source Registry
+file and cover directory. Existing custom OpenAlex Journal Registry files remain
+readable at their configured paths. **Export User Data** transfers Research Scope between
 configurations. Unfollowing narrows the followed ISSN scope while preserving
 Papers and their saved access mapping. Research Workspace changes leave the
 Library configuration scope, Service definitions and Browser Session intact.

@@ -1,26 +1,32 @@
 {
-  "dataset_id": "openalex-journal-identity",
+  "dataset_id": "openalex-source-registry",
   "release": "2026-10-14",
   "rows": {
-    "journals": 217114,
-    "identifiers": 255550,
-    "publishers": 10027,
-    "aliases": 100345,
-    "name_keys": 310770
+    "sources": 268629,
+    "identifiers": 269334,
+    "publishers": 10098,
+    "aliases": 124108,
+    "name_keys": 385909
   },
   "license": "CC0-1.0",
   "license_url": "https://openalex.s3.amazonaws.com/LICENSE.txt",
   "manifest_url": "https://openalex.s3.amazonaws.com/data/jsonl/sources/manifest.json",
+  "snapshot": {
+    "partitions": 136,
+    "compressed_bytes": 364324898,
+    "release_manifest_url": "https://openalex.s3.amazonaws.com/data/jsonl/manifest.json",
+    "release_manifest_sha256": "2b3d611b3ec93912b7b655ee139310936048a689c0f3508052a73af03a6c453f"
+  },
   "inputs": {
-    "journals.jsonl.gz": "165ae815c81d608af6b05fd1ca952643281e578bc8ad0e9528d40e34557ae799",
+    "sources.jsonl.gz": "1678ce142cc5bb3185d1d85fb652af530208baf96275feef4a14a75b09ba0149",
     "sources-manifest.json": "473e621c18693bb34cecdbe57bd14c42e56b1efcf85509100acbcb48075a7e83",
     "partition-sha256.json": "90045e615f5053dc51a3d9d7a51380bf3062298b998c39d7452adb4ed785a27c",
     "LICENSE-OpenAlex.txt": "6d489af6292662d9e36d34ce49423784984a5f6e41d7b58f49b01264df59fa03"
   },
   "artifact": {
     "filename": "journal-registry.sqlite",
-    "bytes": 43892736,
-    "sha256": "77870312f63a196b32daa290c43c6f7352ca255e247fadb51f460b101c46d55d"
+    "bytes": 56803328,
+    "sha256": "120d1d55de9c8fb53e93fa2b138d58214e2cb90c44528cd866c3d6412899899d"
   },
   "build": {
     "builder": "tools/build_journal_registry.py",
@@ -29,5 +35,23 @@
     "unicode": "15.0.0",
     "layout": "compact",
     "page_size": 4096
+  },
+  "source_types": {
+    "book series": 6951,
+    "conference": 12107,
+    "ebook platform": 25055,
+    "journal": 217114,
+    "metadata": 2,
+    "other": 132,
+    "repository": 7268
+  },
+  "sources_without_issn": {
+    "book series": 320,
+    "conference": 11176,
+    "ebook platform": 24314,
+    "journal": 48119,
+    "metadata": 2,
+    "other": 132,
+    "repository": 7256
   }
 }

@@ -5,7 +5,7 @@ Window Chrome and Status reserve space outside Workbench Content. A mounted host
 | Workspace | Left rail and Sidebar | Content | Right Sidebar and rail |
 | --- | --- | --- | --- |
 | Workspace | Research Workspace selector and Paper Index | Paper Reader | Paper Info and fixed Action Bar |
-| Library | Layout controls and Group, Service and Label directory | ARRAY and GRID | Journal File |
+| Library | Layout controls and Group, Service and Label directory | ARRAY and GRID | Source File |
 | Browser | New page and grouped Tabs | Address toolbar and native webpage | — |
 | Settings | Application, Data and Developer navigation | Settings fields | System and Diagnostics |
 | Workflows | — | Login and Prepare | — |
@@ -28,7 +28,7 @@ The two modes share expansion and width targets. An expanded Docked Sidebar cons
 
 - The left Sidebar starts open on pages with a directory. Right tools start folded. Activate a trigger to toggle its current panel or switch to another panel on the same side. Directory arrow keys move focus. Enter and Space activate buttons. Each open panel also has a close button.
 - In Overlay, a pointer click outside a panel and its triggers closes that panel and leaves focus with the destination. The Inspector and its launcher keep the current Sidebars available while editing layout. An unhandled Escape closes the focused or most recently opened Overlay and returns focus to its trigger. Modal interfaces and internal controls can consume Escape first.
-- Docked expansion follows its triggers and close button. Selecting a Paper, Journal, category or Browser Page updates business content. An open Info or Journal File panel shows an empty state when selection is cleared. Directory rows accept Journal drops to assign a Group or Service. Group ordering stays in the directory.
+- Docked expansion follows its triggers and close button. Selecting a Paper, Journal, category or Browser Page updates business content. An open Info or Source File panel shows an empty state when selection is cleared. Directory rows accept Journal drops to assign a Group or Service. Group ordering stays in the directory.
 - Leaving a view hides its host and retains Docked expansion in the Renderer session. Open Overlays can close on departure. Turning Developer Mode off returns to Docked and keeps the session working set.
 - Drag the inside edge of either Sidebar, or focus its separator and use the arrow keys, Home and End. Ordinary edits save the corresponding width independently. Developer gestures change the matching working override. Ending or interrupting the gesture settles the edit.
 
@@ -36,11 +36,11 @@ The two modes share expansion and width targets. An expanded Docked Sidebar cons
 
 GRID shows each filtered Journal once in its configured Group, followed by Ungrouped. Section counts reflect the current filter. All sections use the same columns and square crop. Hover or focus a cover to identify the Journal. GRID DENSITY selects a target of 12, 24 (default), 48 or 80 covers per viewport. Group headings and short rows affect the actual count. Large and Standard include captions. Compact includes them when space allows, and Dense reserves the space for covers. Density is a local Appearance preference independent of presets.
 
-With focus on a cover, Left and Right select adjacent Journals. Up and Down follow the displayed rows across Group boundaries. Page Up and Page Down move about one viewport. Home and End select the first and last filtered Journals. Enter and Space select the focused Journal for Journal File.
+With focus on a cover, Left and Right select adjacent Journals. Up and Down follow the displayed rows across Group boundaries. Page Up and Page Down move about one viewport. Home and End select the first and last filtered Journals. Enter and Space select the focused Journal for Source File.
 
 Drag a cover to the leading or trailing edge of a target to insert the Journal at that position in the full Library order. The target supplies the Group, including Ungrouped. Other Journals retain their relative order, including those hidden by a filter. Group and position autosave together. ARRAY uses that same order within its shelves. The Library Undo button reverses the most recent valid position or assignment edit. A change that invalidates its expected Journal order or classification discards that Undo.
 
-## Journal File and Paper Reader
+## Source File and Paper Reader
 
 Select a Journal in ARRAY or GRID to inspect the same File. A shelf can position its cursor before a Journal is selected. File stays empty in that case and when a filter removes the selected Journal. Its title and identifiers precede the cover and registry profile. Organization edits use the Library draft and autosave. Remove Journal unfollows the Journal and preserves its Papers, cover assets and registered Groups and Labels. Crop opens the original image. File, GRID and Inspection display the saved square crop or the centered square when no crop is saved.
 
@@ -69,7 +69,7 @@ ARRAY lays out the current Group, Service or Label filter results in Library Gro
 
 The ordinary scene starts at 37% of the center pane and 87 CSS px from its bottom. A central pane more than twice as wide as it is tall spreads the visible shelves horizontally. The shelf range uses the available space, scale and longest physical shelf. Selection scrolls within its rail as needed. In a wide scene it keeps the current range when possible and keeps the trailing range filled at the end.
 
-Hover outlines the case under the pointer and lifts it and nearby cases. Click a visible case on any shelf to select its Journal in Journal File. Click the selected case again, press Enter on the Canvas, or use **Inspect** to open the Inspection. The ruler selects within a shelf. Up and Down step through its Journals and Left and Right turn shelves while the Canvas has focus. A vertical wheel or trackpad gesture steps Journals and a horizontal gesture turns shelves.
+Hover outlines the case under the pointer and lifts it and nearby cases. Click a visible case on any shelf to select its Journal in Source File. Click the selected case again, press Enter on the Canvas, or use **Inspect** to open the Inspection. The ruler selects within a shelf. Up and Down step through its Journals and Left and Right turn shelves while the Canvas has focus. A vertical wheel or trackpad gesture steps Journals and a horizontal gesture turns shelves.
 
 Inspection starts with a 180 ms lift and a 420 ms turn by default. If its frames are still loading, the case holds its lifted pose and resumes when they arrive. Reduced motion shows the front pose when the frames are available. Retry and Return remain available during a failed load. Escape or **Return to ARRAY** brings the same Journal back to its shelf.
 
@@ -93,7 +93,7 @@ The left and right ordinary width preferences are stored separately from develop
 
 ### Measurements and component bounds
 
-Open **Measurements** to read the Renderer viewport and the current Content area in CSS pixels. Device pixel ratio comes from `devicePixelRatio`. The visual viewport scale is `visualViewport.scale` when available. Electron host zoom is a separate value used by Browser Presentation. Reader reports the actual reading column width. The Journal File viewport and Paper Action Bar report their visible bounds in the corresponding workspace. Library Content is the shared central container. GRID reports the scroll viewport, target density, columns, cover side and number of at least partially visible covers. Canvas reports its CSS size and draws at device pixel ratio. ARRAY reports composition, resolved case scale, origin, shelf and case offsets, and the visible range at rest.
+Open **Measurements** to read the Renderer viewport and the current Content area in CSS pixels. Device pixel ratio comes from `devicePixelRatio`. The visual viewport scale is `visualViewport.scale` when available. Electron host zoom is a separate value used by Browser Presentation. Reader reports the actual reading column width. The Source File viewport and Paper Action Bar report their visible bounds in the corresponding workspace. Library Content is the shared central container. GRID reports the scroll viewport, target density, columns, cover side and number of at least partially visible covers. Canvas reports its CSS size and draws at device pixel ratio. ARRAY reports composition, resolved case scale, origin, shelf and case offsets, and the visible range at rest.
 
 Workbench measurements show each existing rail and Sidebar. An expanded Sidebar reports its displayed width and a folded Sidebar reports **Closed**. Pages with no Sidebar still report their Content rectangle. In **Edit Layout**, the component selector highlights visible rails, Sidebars, Content or ARRAY controls in the active host. Bounds use viewport-relative CSS pixels. Scroll overflow reports content beyond the scroll box. **Preview** clears the outline. Measuring and highlighting leave overrides, layout and pointer input intact.
 
@@ -174,7 +174,7 @@ and access configuration.
 
 ### UI00 manual acceptance
 
-Use an isolated app profile, a followed Journal with cover artwork and a disposable Workspace with sample Papers. Open Info in Workspace or Journal File in Library.
+Use an isolated app profile, a followed Journal with cover artwork and a disposable Workspace with sample Papers. Open Info in Workspace or Source File in Library.
 
 1. With Developer Mode off, give the Sidebar an ordinary preferred width distinct from the source default so inheritance is visible. Note normal Sidebar and ARRAY geometry at a comfortable window size. Turn Developer Mode on. Open, move, collapse, hide and reopen the Inspector. Check that Content retains the same bounds as the Inspector moves, opens and closes. Toggle Sidebar mode with both sides expanded.
 2. Edit the Sidebar width with a continuous numeric input. In ARRAY, choose **Edit Layout** and drag a size or position handle through several values. Check that the target and presented geometry agree where space permits, and use Measurements and the component outline to compare actual bounds. Undo and redo each complete edit with one press. Try an arrow-key adjustment. Leave one ARRAY size on Auto, shrink the window and restore it. Preferred and Auto stay as set while Effective values follow the window.

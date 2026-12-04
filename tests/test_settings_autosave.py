@@ -622,3 +622,28 @@ def test_config_temp_fsync_failure_preserves_yaml_and_accepted_state(tmp_path, m
         saved = client.get('/api/ui/settings').json()['values']
         assert saved['monitor_revision_digest'] == original['values']['monitor_revision_digest']
         assert saved['name'] == app.state.workspace_tasks.accepted.config.name == original['values']['name']
+
+
+def test_adding_a_previously_followed_journal_restores_its_saved_range(tmp_path):
+    from allfold.config import AccessService, JournalConfig
+    from settings_api_helpers import registry, seed_library
+    from test_web_app import write_valid_config
+
+    config, _ = write_valid_config(tmp_path)
+    registry(tmp_path, [('Biometrics', ('0006-341X', '1541-0420'), 'Fixture Publisher', ())])
+    service = AccessService.create('Archive service', 'https://example.org/', access_method='manual')
+    journal = JournalConfig(name='Biometrics', issn='0006-341X', eissn='1541-0420', group='Statistics',
+                            labels=('Read',), access_service_id=service.id)
+    seed_library(config, journal, groups=('Statistics',), custom_labels=('Read',), access_services=(service,))
+    with TestClient(create_app(config, electron_bridge=OfflineBridge()), base_url='http://localhost') as client:
+        settings = '/api/ui/settings'
+        initial = client.get(settings).json()
+        archive = client.post(settings + '/autosave', json=patch_body(initial, journals=[])).json()
+        assert archive['saved'] and archive['values']['library']['journals'] == []
+        only_selected = {'name': 'Biometrics', 'issn': '1541-0420', 'eissn': '', 'group': '', 'labels': '',
+                         'access_service_id': ''}
+        restored = client.post(settings + '/autosave', json=patch_body(archive, journals=[only_selected])).json()
+        assert restored['saved']
+        assert restored['values']['library']['journals'] == initial['values']['library']['journals']
+        followed = client.get('/api/research/workspaces/views/read', params={'scope': 'followed_sources'}).json()
+        assert followed['followed_journal_issns'] == ['0006-341X', '1541-0420']

@@ -4,6 +4,7 @@ const {app,BrowserWindow,ipcMain}=require('electron'),http=require('node:http'),
 const assert=require('node:assert/strict');
 const {attachBusinessSocket}=require('./business-socket.fixture.cjs');
 const gridOnly=process.argv.includes('--grid');
+const sourcesOnly=process.argv.includes('--library-sources');
 const introFrames=process.argv.includes('--intro-frames');
 const introFailure=process.argv.includes('--intro-failure');
 const resetOnly=process.argv.includes('--settings-reset');
@@ -63,7 +64,7 @@ const paper=(i,body=false)=>({
 });
 const records=journals.map((j,i)=>({key:j.issn,name:j.name,papers:[paper(i*2),paper(i*2+1)]}));
 records.push(emptyJournal);
-const extractedPapers=process.argv[2] && !normalMotion && !styleOnly && !gridOnly && !resetOnly?JSON.parse(fs.readFileSync(process.argv[2],'utf8')).papers:[];
+const extractedPapers=process.argv[2] && !normalMotion && !styleOnly && !gridOnly && !resetOnly && !sourcesOnly?JSON.parse(fs.readFileSync(process.argv[2],'utf8')).papers:[];
 if(extractedPapers.length)records.at(-2).papers=extractedPapers.map(paper=>({...paper,repository_id:'fixture-library'}));
 const workspace={repository_id:'fixture-library',revision:0};
 records[0].papers.push(paper(100,true));
@@ -87,6 +88,17 @@ function workspaceSnapshot() {
   return {repository_id:workspace.repository_id,revision:workspace.revision,observation:stamp,initialized:true,csrf_token:'fixture',
     sources:[...new Map(papers.filter(paper=>paper.source_key).map(paper=>[paper.source_key,{key:paper.source_key,name:paper.source_name}])).values()],papers};
 }
+const arxivSource={key:'platform:arxiv',identity:{kind:'platform',platform:'arxiv'},name:'arXiv',source_type:'preprint',followed:false,categories:[],paper_count:0};
+const medrxivSource={key:'platform:medrxiv',identity:{kind:'platform',platform:'medrxiv'},name:'medRxiv',source_type:'preprint',followed:false,categories:[],paper_count:1};
+const journalSource={key:'issn:'+journals[0].issn,identity:{kind:'serial',issn:journals[0].issn},name:journals[0].name,
+  identifiers:[journals[0].issn],source_type:'journal',journal_key:journals[0].issn,followed:true,categories:[],paper_count:3};
+const archivedSource={key:'openalex:S8265502',identity:{kind:'openalex',source_id:'S8265502'},
+  name:'Biometrics',identifiers:['0006-341X','1541-0420'],source_type:'journal',registry_type:'journal',followed:false,
+  follow_options:[{identifier:'1541-0420',name:'Biometrics'}],paper_count:0};
+const restoredSource={...archivedSource,key:'issn:0006-341X',identity:{kind:'serial',issn:'0006-341X',eissn:'1541-0420'},
+  journal_key:'0006-341X',followed:true};
+let followedRestoredSource=false,restoredUnfollowGroup;
+const sourceWrites=[];
 let loginState={active:false,phase:'idle',resources_released:true,cancel_requested:false,finished_at:null,services:[]};
 const mimes={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.woff2':'font/woff2','.ttf':'font/ttf','.otf':'font/otf','.png':'image/png','.jpg':'image/jpeg','.webp':'image/webp','.mp4':'video/mp4'};
 let initialWorkspaceFailures=2,rejectAutosave=false,holdWorkspaceResponse,resolveInitialCAS,credentialState={ok:false,error:'cas_store_unreadable',configured:false,username:'',revision:'d'.repeat(64)};
@@ -96,7 +108,7 @@ const carsiResources=[
   {production:'First Catalog Product',url:'https://first.example/'},
   {production:'Matched Catalog Product',url:'https://matched.example/'},
 ];
-let gokbUnavailable=false,holdGokbResponse,holdServiceAutosave,holdImportPreview,holdImportConfirm;
+let gokbUnavailable=false,holdGokbResponse,holdServiceAutosave,holdImportPreview,holdImportConfirm,restoredJournal;
 const importPreviews=[],importConfirmations=[];
 const importMarkdown=['## Journals','| Journal | ISSN | eISSN |','| --- | --- | --- |',
   '| Synthetic Journal | | |','| Online Journal | | 0090-5364 |','| Dual Journal | 0003-1305 | 1537-2731 |'].join('\n');
@@ -141,6 +153,55 @@ const server=http.createServer((req,res)=>{
   if(req.method==='POST' && route.startsWith('/api/ui/library/') && req.headers['x-allfold-state-context']!==businessSocket.stamp()){
     res.writeHead(409,{'Content-Type':'application/json','X-Allfold-State-Context':businessSocket.stamp()});
     res.end(JSON.stringify({message:'Library context changed'}));return;
+  }
+  if(sourcesOnly && (route.startsWith('/api/ui/library/sources') || route==='/api/research/workspaces/views/read')){
+    const send=(payload,status=200)=>{
+      res.writeHead(status,{'Content-Type':'application/json','X-Allfold-State-Context':businessSocket.stamp()});
+      res.end(JSON.stringify(payload));
+    };
+    const revision=settings.values.library_revision_digest;
+    if(route.endsWith('/preferences')){
+      let text='';req.on('data',chunk=>{text+=chunk;});req.on('end',()=>{
+        const change=JSON.parse(text);
+        if(change.csrf_token!=='fixture' || change.base_revision!==revision){
+          send({message:'Stale Source fixture'},409);return;
+        }
+        sourceWrites.push(change);
+        let key=change.source_key;
+        if(key===arxivSource.key){
+          if(change.followed!==undefined)arxivSource.followed=change.followed;
+          if(change.categories!==undefined)arxivSource.categories=change.categories;
+        } else if(key===archivedSource.key && change.followed===true && change.journal_issn==='1541-0420'){
+          followedRestoredSource=true;
+          settings.values.library.journals.push({name:'Biometrics',issn:'0006-341X',eissn:'1541-0420',group:'',labels:''});
+          key=restoredSource.key;
+        } else if(key===restoredSource.key && change.followed===false){
+          followedRestoredSource=false;
+          restoredUnfollowGroup=settings.values.library.journals.find(row=>row.issn==='0006-341X')?.group;
+          settings.values.library.journals=settings.values.library.journals.filter(row=>row.issn!=='0006-341X');
+        } else {
+          send({message:'Wrong Source fixture'},409);return;
+        }
+        settings.values.library_revision_digest=revision+'x';
+        businessSocket.change('library');businessSocket.change('settings');
+        send({revision:settings.values.library_revision_digest,source_key:key});
+      });return;
+    }
+    if(route.endsWith('/search')){
+      const q=url.searchParams.get('q');
+      send({candidates:q==='arXiv'?[arxivSource]:q==='1541-0420'?[archivedSource]:[]});return;
+    }
+    if(route.endsWith('/views/read')){
+      if(url.searchParams.get('source_key')!==medrxivSource.key ||
+          url.searchParams.get('repository_id')!==workspace.repository_id){
+        send({message:'Wrong Paper scope'},409);return;
+      }
+      const {id,title}=records[0].papers[0];
+      send({repository_id:workspace.repository_id,items:[{paper_id:id,title}],next_offset:null});return;
+    }
+    send({items:[journalSource,medrxivSource,...(arxivSource.followed?[arxivSource]:[]),
+      ...(followedRestoredSource?[restoredSource]:[])],
+      repository_id:workspace.repository_id,revision,csrf_token:'fixture'});return;
   }
   const cover=route.match(/^\/api\/ui\/library\/covers\/([^/]+)\/(detail|image)$/);
   if(cover){
@@ -269,6 +330,10 @@ const server=http.createServer((req,res)=>{
       for(const service of library?.access_services || []){
         const resource=service.access_method==='carsi' && carsiResources.find(row=>row.production===service.name);
         if(resource)service.access_url=resource.url;
+      }
+      if(restoredJournal && library?.journals){
+        library.journals=library.journals.map(row=>row.issn===restoredJournal.eissn?{...row,...restoredJournal}:row);
+        restoredJournal=null;
       }
       const nextLibrary=library && {...settings.values.library,...library};
       const sourceList=value=>value.journals.map(({name,issn,eissn})=>[name,issn,eissn]).sort();
@@ -871,7 +936,7 @@ async function verifyLibraryManagement() {
   record.papers.push(item);records.push(record);workspace.revision++;
   businessSocket.change({domain:'paper',resource:item.id});
   await ready("workspaceReader.entry('paper-unfollow')?.sourceKey==='0003-1305'");
-  const attach=async()=>{
+  const attach=async(savedKey=key)=>{
     await click('#s-add-journal');
     await js("document.getElementById('s-add-query').value='New Synthetic Journal'");
     await js("Array.from(document.querySelectorAll('#s-dialog-actions button')).find(button=>button.textContent==='Search').click()");
@@ -889,10 +954,10 @@ async function verifyLibraryManagement() {
       await js(`window.addedJournalServiceButton=${serviceButton}`);
       assert.ok(await js('addedJournalServiceButton?.disabled'),'Service choice was enabled before save');
     }finally{release();}
-    await ready(`${librarySelection}==='${key}' && window.allfoldAutosave.status==='Saved'`);
-    const saved=settings.values.library.journals.find(row=>row.issn===key);
+    await ready(`${librarySelection}==='${savedKey}' && window.allfoldAutosave.status==='Saved'`);
+    const saved=settings.values.library.journals.find(row=>row.issn===savedKey);
     assert.equal(saved.name,'New Synthetic Journal');
-    assert.ok(!saved.eissn,'Follow assigned the other untyped ISSN to eISSN');
+    assert.equal(saved.eissn,savedKey===key?'':key,'A restored Journal uses its previously saved identifier pair');
     assert.ok(await js(`${serviceButton}===addedJournalServiceButton && !addedJournalServiceButton.disabled`),
       'Following a Journal did not enable Service choice in the existing Journal File');
     await ready(`workspaceReader.entry('paper-unfollow')?.sourceKey==='${key}'`);
@@ -946,7 +1011,8 @@ async function verifyLibraryManagement() {
   assert.equal(await js("document.getElementById('paper-source').textContent"),item.journal);
   assert.equal(await js("paperStore.get('paper-unfollow').body_present"),true);
   await navigate('library');
-  await attach();
+  restoredJournal={issn:'1552-681X',eissn:key};
+  await attach(restoredJournal.issn);
   await click('#s-remove-journal');
   await click('#s-dialog-actions .s-primary');
   await ready("window.allfoldAutosave.status==='Saved' && workspaceReader.entry('paper-unfollow')?.sourceKey==='0003-1305'");
@@ -1723,6 +1789,65 @@ app.whenReady().then(async()=>{
       await require('./startup-intro-frames.fixture.cjs')(win);
       assert.deepEqual(rendererErrors,[]);
       console.log('INTRO FRAMES PASS');return;
+    }
+    if(sourcesOnly){
+      initialWorkspaceFailures=0;firstCAS=false;
+      await win.loadURL(url);
+      await ready("!document.getElementById('library-open').disabled && window.workspaceReader?.ready() && !document.getElementById('s-library-page').inert");
+      await click('#library-open');
+      await click('[data-layout=sources]');
+      const rows=()=>js("Array.from(document.querySelectorAll('#s-source-rows [data-source-key]'), row=>row.dataset.sourceKey)");
+      const sourceFile=key=>'[data-source-key="'+key+'"]';
+      await ready("document.querySelectorAll('#s-source-rows > button').length===2");
+      assert.deepEqual(await rows(),[journalSource.key,medrxivSource.key]);
+      await click('[data-followed=true]');
+      assert.deepEqual(await rows(),[journalSource.key]);
+      await click('[data-followed=false]');
+      await click(sourceFile(medrxivSource.key));
+      await ready("!document.getElementById('journal-sidebar').hidden && !document.getElementById('s-source-file').hidden");
+      await click('#s-source-papers-toggle');
+      await ready("document.querySelector('#s-source-paper-rows button')");
+      await click('#s-source-paper-rows button');
+      await ready("workspaceNavigation.current()==='workspace' && document.getElementById('view-paper-title').textContent.includes('Synthetic Paper 0')");
+      await click('#library-open');
+      await js("document.querySelector('#s-source-search input').value='arXiv'");
+      await click('#s-source-search button');
+      await ready("document.querySelector('[data-source-key=\"platform:arxiv\"]')");
+      await click(sourceFile(arxivSource.key));
+      await click('#s-source-follow');
+      await ready("document.getElementById('s-source-follow').textContent==='Unfollow' && !document.getElementById('s-library-page').inert");
+      await js("(()=>{const input=document.querySelector('#s-source-categories textarea');input.value='stat.ML\\ncs.AI';input.dispatchEvent(new Event('input',{bubbles:true}));})()");
+      await click('#s-source-categories button');
+      await ready("document.querySelector('#s-source-categories button').disabled && !document.getElementById('s-library-page').inert");
+      assert.deepEqual(sourceWrites.map(change=>[change.followed,change.categories]),[
+        [true,undefined],[undefined,['stat.ML','cs.AI']],
+      ]);
+      await click('[data-followed=true]');
+      assert.deepEqual(await rows(),[journalSource.key,arxivSource.key]);
+      await click(sourceFile(arxivSource.key));
+      await capture('library-sources');
+      await click('#s-source-follow');
+      await ready("!document.querySelector('[data-source-key=\"platform:arxiv\"]') && !document.getElementById('s-library-page').inert");
+      assert.deepEqual(await rows(),[journalSource.key]);
+      await js("document.querySelector('#s-source-search input').value='1541-0420'");
+      await click('#s-source-search button');
+      await ready("document.querySelector('[data-source-key=\"openalex:S8265502\"]')");
+      await click(sourceFile(archivedSource.key));
+      await click('#s-source-follow');
+      await ready("document.querySelector('[data-source-key=\"issn:0006-341X\"][aria-current=\"true\"]') && document.getElementById('s-source-follow').textContent==='Unfollow' && !document.getElementById('s-library-page').inert");
+      await js(`(()=>{
+        const group=document.getElementById('s-journal-group');
+        group.value='group:Group 1';
+        group.dispatchEvent(new Event('change',{bubbles:true}));
+        document.getElementById('s-source-follow').click();
+      })()`);
+      await ready("document.getElementById('s-source-follow').textContent==='Follow' && !document.getElementById('s-library-page').inert");
+      assert.deepEqual(sourceWrites.slice(-2).map(change=>change.source_key),[archivedSource.key,restoredSource.key]);
+      assert.equal(restoredUnfollowGroup,'Group 1','Unfollow keeps the Group already saved by its own draft');
+      await click(gridSelector);
+      await ready("!document.getElementById('s-journals').hidden && document.querySelector('#s-journals [data-journal]')");
+      assert.deepEqual(rendererErrors,[]);
+      console.log('LIBRARY SOURCES DOM PASS');return;
     }
     if(gridOnly){
       initialWorkspaceFailures=0;firstCAS=false;

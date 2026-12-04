@@ -4,7 +4,7 @@ from calendar import monthrange
 import re
 
 from allfold.models import EvidenceDate, EvidenceDateKind, ProviderRecordRef
-from allfold.identifiers import normalize_external_id, strong_identifiers, related_identifiers
+from allfold.identifiers import evidence_identifiers, normalize_external_id, related_identifiers, strong_identifiers
 
 
 def source_date(value, kind=EvidenceDateKind.PUBLISHED, **fields):
@@ -102,7 +102,10 @@ def known_preprint_families(records):
                     or preprint and ref.relation == 'version'
                     or ref.provider == 'europe_pmc' and ref.record_id.startswith('PPR:')):
                 add({preprint_identity(ref.provider, ref.record_id), ref.version_family})
-        for namespace, value in related_identifiers(record):
+        # A hosting location in OpenAlex establishes neither a version
+        # chain nor an independent preprint-to-publication relationship.
+        keys = evidence_identifiers(record) if record.provenance.provider == 'openalex' and record.associations else related_identifiers(record)
+        for namespace, value in keys:
             if (namespace in {'arxiv', 'biorxiv', 'medrxiv'}
                     or namespace == 'doi' and value.startswith(('10.48550/arxiv.', '10.1101/'))
                     or namespace == 'europe_pmc' and value.startswith('PPR:')):
@@ -142,10 +145,14 @@ def collect_dates(records):
                 if family is None and record_type == 'preprint':
                     family = next((families[key] for ns, value in sorted(strong_identifiers(record.external_ids))
                         if (key := preprint_identity(ns, value)) in families), None)
+            version = item.version
+            if version is None and (record.provenance.provider != 'europe_pmc'
+                                    or item.record_id in (None, record.provenance.record_id)):
+                version = record.provenance.version
             evidence.append(item.model_copy(update={
                 "provider": item.provider or record.provenance.provider,
                 "record_id": item.record_id or record.provenance.record_id,
-                "version": item.version or record.provenance.version,
+                "version": version,
                 "version_family": family,
                 "publication_type": item.publication_type or record_type,
                 "url": item.url or record.provenance.url,

@@ -7,9 +7,10 @@ import re
 import xml.etree.ElementTree as ET
 
 from allfold.identifiers import normalize_external_id, valid_doi
-from allfold.models import Author, ExternalIds, MetadataSource, ProviderRecordRef, ProviderWorkEvidence
+from allfold.models import Author, ExternalIds, MetadataSource, ProviderRecordRef, ProviderTopic, ProviderWorkEvidence
 from allfold.paper_dates import source_date
 from allfold.providers.integrated import DiscoveryError, IdentityMismatch
+from allfold.source_identity import SerialSource, reliable_serial_identifiers
 
 MONTHS = {name.casefold(): index for index in range(1, 13) for name in (month_abbr[index], month_name[index], str(index), f'{index:02d}')}
 EVENTS = {'received':'received', 'accepted':'accepted', 'epublish':'published-online', 'ppublish':'published', 'aheadofprint':'published-online'}
@@ -95,9 +96,9 @@ def _event(value, kind, label, pmid, publication_type):
 
 def _relation(kind, identifier):
     key = re.sub(r'[^a-z]', '', str(kind).casefold())
-    relation = ('preprint' if key == 'preprintin' else 'version' if key in {'updatein','updateof','republishedin','republishedfrom'} else None)
+    relation = ('preprint' if key == 'preprintin' else 'version' if key in {'updatein','updateof','republishedin','republishedfrom'} else 'published' if key == 'preprintof' else None)
     pmid = normalize_external_id('pmid', identifier)
-    if pmid and (relation or key == 'preprintof'):
+    if pmid and relation:
         return ProviderRecordRef(provider='pubmed', record_id=pmid, relation=relation)
     return None
 
@@ -114,6 +115,69 @@ def fetch_articles(xml):
 
 def fetch_records(xml):
     return tuple(fetch_record(item) for item in fetch_articles(xml))
+
+
+
+def linked_pmids(xml, seed, linkname):
+    """Read a single ELink set scoped to the requested PubMed seed."""
+    try:
+        root = ET.fromstring(xml)
+    except ET.ParseError:
+        raise DiscoveryError('PubMed: invalid ELink XML') from None
+    sets = root.findall('LinkSet')
+    if (root.tag != 'eLinkResult' or len(sets) != 1
+            or any(node.tag.casefold() == 'error' for node in root.iter())):
+        raise DiscoveryError('PubMed: invalid or unsuccessful ELink response')
+    group = sets[0]
+    if group.findtext('DbFrom') != 'pubmed' or [_text(node) for node in group.findall('./IdList/Id')] != [seed]:
+        raise IdentityMismatch('PubMed: ELink response belongs to a different seed')
+    targets = group.findall('LinkSetDb')
+    if any(target.findtext('DbTo') != 'pubmed' or target.findtext('LinkName') != linkname for target in targets):
+        raise DiscoveryError('PubMed: ELink returned an unexpected relation')
+    links = tuple(normalize_external_id('pmid', node.findtext('Id'))
+                  for target in targets for node in target.findall('Link'))
+    if None in links:
+        raise DiscoveryError('PubMed: invalid PMID in ELink response')
+    return links
+
+
+def _pubmed_terms(citation):
+    authors, terms = [], []
+    for group in citation.findall('KeywordList'):
+        owner = group.get('Owner')
+        for node in group.findall('Keyword'):
+            if value := _text(node):
+                if owner == 'NOTNLM':
+                    authors.append(value)
+                else:
+                    terms.append(ProviderTopic(value=value, source='pubmed', kind='keyword'))
+    for heading in citation.findall('./MeshHeadingList/MeshHeading'):
+        descriptor = heading.find('DescriptorName')
+        if not (value := _text(descriptor)):
+            continue
+        parent = descriptor.get('UI')
+        terms.append(_mesh_term(descriptor, value, 'mesh_descriptor'))
+        for node in heading.findall('QualifierName'):
+            if value := _text(node):
+                terms.append(_mesh_term(node, value, 'mesh_qualifier', parent=parent))
+    return tuple(dict.fromkeys(authors)), tuple(dict.fromkeys(terms))
+
+
+def _mesh_term(node, value, namespace, *, parent=None):
+    return ProviderTopic(value=value, source='pubmed', kind='mesh', namespace=namespace,
+        identifier=node.get('UI'), role='major' if node.get('MajorTopicYN') == 'Y' else None,
+        parent_identifier=parent)
+
+
+def _pubmed_references(data):
+    if data is None:
+        return ()
+    refs = []
+    for node in data.findall('.//Reference/ArticleIdList/ArticleId'):
+        namespace = {'pubmed': 'pmid', 'pmc': 'pmcid', 'doi': 'doi'}.get(node.get('IdType'))
+        if namespace and (identifier := normalize_external_id(namespace, _text(node))):
+            refs.append(ProviderRecordRef(provider=namespace, record_id=identifier))
+    return tuple(dict.fromkeys(refs))
 
 
 def fetch_record(item):
@@ -168,10 +232,23 @@ def fetch_record(item):
     refs = tuple(ref for relation in citation.findall('./CommentsCorrectionsList/CommentsCorrections')
                  if (ref := _relation(relation.get('RefType'), relation.findtext('PMID'))))
     issns = tuple(dict.fromkeys(value.upper() for value in (article.findtext('./Journal/ISSN'), citation.findtext('./MedlineJournalInfo/ISSNLinking')) if value and re.fullmatch(r'\d{4}-\d{3}[\dXx]', value)))
+    author_keywords, indexed_terms = _pubmed_terms(citation)
+    serial = None
+    if not preprint and (reliable := reliable_serial_identifiers(issns)):
+        carrier = article.find('./Journal/ISSN')
+        carrier_value = _text(carrier).upper()
+        linking = (citation.findtext('./MedlineJournalInfo/ISSNLinking') or '').upper()
+        serial = SerialSource(issn=carrier_value if carrier is not None
+            and carrier_value in reliable and carrier.get('IssnType') == 'Print' else None,
+            eissn=carrier_value if carrier is not None
+            and carrier_value in reliable and carrier.get('IssnType') == 'Electronic' else None,
+            issn_l=linking if linking in reliable else None, other_issns=reliable)
     return ProviderWorkEvidence(provenance=MetadataSource(provider='pubmed', record_id=pmid,
         retrieved_at=datetime.now(timezone.utc), url=f'https://pubmed.ncbi.nlm.nih.gov/{pmid}/'),
         title=_article_text(article.find('ArticleTitle')) or None, journal=article.findtext('./Journal/Title'),
-        journal_issns=issns, publication_type=publication_type, publication_date=publication,
+        journal_issns=issns, source_identity=serial, source_type='journal' if serial else None,
+        publication_type=publication_type, publication_date=publication,
+        author_keywords=author_keywords, indexed_terms=indexed_terms, references=_pubmed_references(data),
         abstract='\n'.join(abstract) or None, authors=tuple(authors), external_ids=ExternalIds(**ids), dates=tuple(dates), related_ids=refs,
         volume=article.findtext('./Journal/JournalIssue/Volume'), issue=article.findtext('./Journal/JournalIssue/Issue'),
         pages=article.findtext('./Pagination/MedlinePgn'))

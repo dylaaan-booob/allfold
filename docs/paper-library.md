@@ -6,7 +6,8 @@ the device/inode checks that bind it to the accepted location. Each Research
 Workspace and Paper has its own durable UUID. Creating the first Workspace
 explicitly initializes an absent or empty dedicated root. Reads of an
 uninitialized root return an empty projection. An authorized writable open
-upgrades a verified AI01 (v6) database in one transaction. Unsupported,
+upgrades verified AI01 (v6) and AI02 (v7) Repositories to v8 in one transaction.
+Legacy ordinary associations retain their data under the corrected relationship field. Unsupported,
 unsafe and corrupt storage are refused.
 
 ## Research Workspaces
@@ -54,10 +55,12 @@ tokens fence stale work. Future derived Markdown, assets, page maps and
 processing facts belong to the current result for their specific original
 material.
 
-The Library has its own global configuration scope. Following defines the
-normalized journal ISSN scope. Actual sources come from Paper metadata.
-Service mappings resolve independently of membership and the followed set.
-Browsing by source and Library references supply no Paper retention authority.
+The Library has its own global configuration scope. Its Source directory combines
+explicit follows with actual sources from shared Paper metadata. Following a
+Journal sets an explicit normalized ISSN range. Category settings for arXiv,
+bioRxiv and medRxiv are stored on their platform identities. Service mappings
+resolve independently of membership and the followed set. Source browsing uses
+shared Papers across Workspaces and supplies no Paper retention authority.
 
 ## Read and write boundaries
 

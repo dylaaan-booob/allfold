@@ -3,14 +3,16 @@
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, timedelta
+from itertools import islice
+import math
 import re
 import unicodedata
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 from allfold.identifiers import normalize_external_id, normalize_journal_issn
 from allfold.models import ProviderWorkEvidence
-from allfold.providers.discovery_evidence import normalize_europe_pmc, normalize_openalex
-from allfold.providers.integrated import DiscoveryClient, ResultCountMismatch, request_groups
+from allfold.providers.discovery_evidence import normalize_openalex
+from allfold.providers.integrated import DiscoveryClient, ResultCountMismatch, request_groups, request_groups_by_unit
 from allfold.providers.provider_http import (
     Cancelled, DiscoveryError, ProviderBudgetExceeded, ProviderFailure,
 )
@@ -24,7 +26,7 @@ EXACT_NAMESPACES = {
     "pubmed": ("pmid", "doi"),
     "openalex": ("openalex", "doi"),
     "crossref": ("doi",),
-    "europe_pmc": ("europe_pmc",),
+    "europe_pmc": ("europe_pmc", "doi"),
     "arxiv": ("arxiv",),
     "biorxiv": ("doi",),
     "medrxiv": ("doi",),
@@ -57,6 +59,8 @@ class _Acquisition:
     retrieved: int = 0
     matched_total: int | None = None
     problem: str | None = None
+    relations: Callable | None = None
+    relation_count: int = 0
 
     @property
     def remaining(self):
@@ -74,6 +78,12 @@ class _Acquisition:
         self.retrieved += count
         self.batch(evidence, count, self.matched_total)
         self.client.check_deadline()
+
+    def note_relations(self, count, unresolved=(), *, truncated=False):
+        self.client.check_deadline()
+        self.relation_count += count
+        if self.relations is not None:
+            self.relations(count, tuple(islice(unresolved, 101)), truncated)
 
     def outcome(self, acquire):
         try:
@@ -95,7 +105,7 @@ class _Acquisition:
             return SearchOutcome("limit_reached", self.matched_total, self.problem)
         if self.problem:
             return SearchOutcome("upstream_failure", self.matched_total, self.problem)
-        return SearchOutcome("exhausted" if self.retrieved else "zero_matches", self.matched_total)
+        return SearchOutcome("exhausted" if self.retrieved or self.relation_count else "zero_matches", self.matched_total)
 
 
 def validate_pubmed_expression(expression: str) -> str:
@@ -130,25 +140,31 @@ def validate_pubmed_expression(expression: str) -> str:
     return expression
 
 
-def keyword_search(client: DiscoveryClient, *, expression: str, issns: tuple[str, ...], start: date | None,
-                   end: date | None, limit: int | None, batch: Batch) -> SearchOutcome:
-    """Intersect the native expression with followed ISSNs and stream within the raw quota."""
-    if client.provider not in {"pubmed", "openalex"}:
+def keyword_search(client: DiscoveryClient, *, expression: str | None, issns: tuple[str, ...], start: date | None,
+                   end: date | None, limit: int | None, batch: Batch, scope='journal',
+                   keyword_ids=(), topic_ids=(), primary_topic_ids=(), sort=None,
+                   category=None, sort_by=None, sort_order=None) -> SearchOutcome:
+    """Stream native records from the effective scope within the raw quota."""
+    if client.provider not in {"pubmed", "openalex", "europe_pmc", "arxiv", "biorxiv", "medrxiv"}:
         raise DiscoveryError("Selected Provider does not support Keyword Search")
     if limit is not None and (type(limit) is not int or limit < 1):
         raise DiscoveryError("Search limit must be a positive integer")
     if start and end and end < start:
         raise DiscoveryError("Search end precedes start")
-    expression = validate_pubmed_expression(expression) if client.provider == "pubmed" else expression.strip()
-    if not expression:
-        raise DiscoveryError("Keyword Search requires a native expression")
     issns = tuple(dict.fromkeys(normalize_journal_issn(value) for value in issns))
     client.check_deadline()
-    if not issns:
+    if scope == 'journal' and not issns:
         return SearchOutcome("zero_matches", 0)
     acquisition = _Acquisition(client, batch, limit)
-    search = _pubmed_keyword if client.provider == "pubmed" else _openalex_keyword
-    return acquisition.outcome(lambda: search(acquisition, expression, issns, start, end))
+    if client.provider == 'pubmed':
+        expression = validate_pubmed_expression(expression or '')
+        return acquisition.outcome(lambda: _pubmed_keyword(acquisition, expression, issns, start, end))
+    if client.provider == 'openalex':
+        return acquisition.outcome(lambda: _openalex_keyword(acquisition, expression, issns, start, end,
+            scope=scope, keyword_ids=keyword_ids, topic_ids=topic_ids, primary_topic_ids=primary_topic_ids, sort=sort))
+    from allfold.application.provider_search_extensions import keyword_search as acquire
+    return acquisition.outcome(lambda: acquire(acquisition, expression=expression, issns=issns,
+        start=start, end=end, scope=scope, category=category, sort_by=sort_by, sort_order=sort_order))
 
 
 def _count(value, field):
@@ -255,7 +271,7 @@ def _pubmed_uids(data, wanted):
     return ids
 
 
-def _pubmed_articles(run, params, expected, requested, *, journals=None):
+def _pubmed_articles(run, params, expected, requested, *, journals=None, ordered=False, allow_incomplete=False):
     xml = run.client.request("/efetch.fcgi", params, response_format="xml")
     items = fetch_articles(xml)
     if len(items) > requested:
@@ -281,35 +297,172 @@ def _pubmed_articles(run, params, expected, requested, *, journals=None):
             continue
         bound[pmid] = record
     # The same PMID can carry additional evidence in another History set.
-    run.emit(bound.values(), len(items))
+    records = tuple(bound[key] for key in expected if key in bound) if ordered else tuple(bound.values())
+    run.emit(records, len(items))
     if len(items) != requested:
-        raise _InvalidResponse("PubMed: EFetch returned a shortened batch")
-    return tuple(bound.values())
+        if not allow_incomplete:
+            raise _InvalidResponse("PubMed: EFetch returned a shortened batch")
+        run.problem = "PubMed: EFetch returned a shortened batch"
+    return records
 
 
-def _openalex_keyword(run, expression, issns, start, end):
-    search_key = "search.exact" if re.search(r"\w\*|\w\?\w", expression) else "search"
+def _openalex_queries(expression, issns, start, end, *, scope, keyword_ids=(), topic_ids=(), primary_topic_ids=(),
+                      sort=None, journal_issn_groups=()):
+    from allfold.application.research_vocabulary import concept_identifier
+
     dates = []
     if start:
         dates.append(f"from_publication_date:{start.isoformat()}")
     if end:
         dates.append(f"to_publication_date:{end.isoformat()}")
 
-    def params(group):
-        filters = [f"primary_location.source.issn:{'|'.join(group)}", "primary_location.source.type:journal", *dates]
-        return {search_key: expression, "filter": ",".join(filters), "corpus": "core",
-                "cursor": "*", "per_page": 100}
+    terms = []
+    for attribute, vocabulary, values in (("keywords.id", "keyword", keyword_ids), ("topics.id", "topic", topic_ids),
+                                           ("primary_topic.id", "topic", primary_topic_ids)):
+        if values:
+            native = tuple(dict.fromkeys(concept_identifier('openalex', vocabulary, value) for value in values))
+            if len(native) > 100:
+                raise _ProviderLimit('OpenAlex: more than 100 identifiers in a term filter')
+            terms.append(f"{attribute}:{'|'.join(native)}")
+    conditions = {"corpus": "core", "cursor": "*", "per_page": 100}
+    if expression:
+        field = "search.exact" if re.search(r"\w\*|\w\?\w", expression) else "search"
+        conditions[field] = expression
+    if sort:
+        conditions["sort"] = sort
 
-    groups = tuple(request_groups(issns, params))
-    for group in groups:
+    def params(group):
+        filters = (["type:preprint"] if scope == 'preprint' else [
+            f"primary_location.source.issn:{'|'.join(group)}", "primary_location.source.type:journal",
+            "type:!preprint|paratext", "primary_location.version:!submittedVersion",
+        ])
+        return dict(conditions, filter=','.join([*filters, *dates, *terms]))
+
+    if scope == 'preprint':
+        planned = params(())
+        if len(urlencode(planned)) > 6000:
+            raise _ProviderLimit('OpenAlex: effective query exceeds the URL budget')
+        return ((planned, None),)
+    groups = (request_groups_by_unit(journal_issn_groups, params) if journal_issn_groups
+              else request_groups(issns, params))
+    return tuple((params(group), set(group)) for group in groups)
+
+
+def _openalex_keyword(run, expression, issns, start, end, *, scope, **options):
+    queries = _openalex_queries(expression, issns, start, end, scope=scope, **options)
+    for params, journals in queries:
         if run.remaining == 0:
             return True
-        if _openalex_walk(run, params(group), report_total=len(groups) == 1, journals=set(group)):
+        if _openalex_walk(run, params, report_total=len(queries) == 1, journals=journals,
+                          preprint=scope == 'preprint'):
             return True
     return False
 
 
-def _openalex_walk(run, params, *, report_total, journals=None, namespace=None, identifiers=None):
+def keyword_aggregate(client, query, issns, *, journal_issn_groups=()):
+    """Aggregate the effective Works predicate without retrieving Paper metadata."""
+    result = {'matched_count': None}
+    if query.result == 'group_by':
+        result['groups'] = []
+    if query.effective_scope == 'journal' and not issns:
+        return result | {'matched_count': 0, 'reason': 'empty_scope'}
+    group_limit = (query.aggregate_limit or 25) if query.result == 'group_by' else None
+    try:
+        plans = _openalex_queries(query.expression, issns, query.from_date, query.to_date, scope=query.effective_scope,
+                                  keyword_ids=query.keyword_ids, topic_ids=query.topic_ids,
+                                  primary_topic_ids=query.primary_topic_ids, journal_issn_groups=journal_issn_groups)
+        results = [_openalex_aggregate_shard(client, params, group_limit) for params in
+                   _openalex_disjoint_shards(plans, query.group_by, group_limit)]
+    except _ProviderLimit as error:
+        return result | {'reason': 'provider_limit', 'detail': str(error)}
+
+    total = sum(count for count, _rows in results)
+    result.update(matched_count=total, reason='exhausted' if total else 'zero_matches')
+    if group_limit is None:
+        return result
+    if len(results) == 1:
+        groups = results[0][1]
+    elif any(len(groups) > group_limit for _, groups in results):
+        return result | {'reason': 'provider_limit',
+                         'detail': 'OpenAlex Group By needs every group in each ISSN shard. Increase aggregate_limit or narrow the query.'}
+    else:
+        groups = _merge_openalex_groups(results)
+    result['groups'] = groups[:group_limit]
+    if len(groups) > group_limit:
+        result['reason'] = 'limit_reached'
+    return result
+
+
+def _openalex_disjoint_shards(plans, group_by, limit):
+    shards, prior = [], []
+    for params, journals in plans:
+        params = dict(params)
+        del params['cursor']
+        if limit is None:
+            params.update(per_page=1, select='id')
+        else:
+            params.update(group_by=group_by, per_page=limit + 1)
+        # An OpenAlex source can use several followed ISSNs. Exclude all
+        # previous positive shards before combining native aggregate counts.
+        params['filter'] = ','.join([params['filter'], *prior])
+        if len(urlencode(params)) > 6000:
+            raise _ProviderLimit('OpenAlex: disjoint ISSN shards exceed the URL budget. Narrow the ISSN scope.')
+        shards.append(params)
+        if journals:
+            prior.append('primary_location.source.issn:!' + '|'.join(sorted(journals)))
+    return shards
+
+
+def _openalex_aggregate_shard(client, params, limit):
+    data = client.request('/works', params)
+    meta = data.get('meta')
+    if not isinstance(meta, dict):
+        raise _InvalidResponse('OpenAlex: invalid aggregation metadata')
+    if meta.get('timed_out') is True:
+        raise _ProviderLimit('OpenAlex returned a timed-out aggregation')
+    total = _count(meta.get('count'), 'OpenAlex count')
+    if limit is None:
+        return total, []
+    rows = data.get('group_by')
+    if not isinstance(rows, list) or len(rows) > limit + 1:
+        raise _InvalidResponse('OpenAlex: invalid Group By response')
+    if meta.get('groups_count') is not None and _count(meta['groups_count'], 'OpenAlex group count') != len(rows):
+        raise _InvalidResponse('OpenAlex: group count disagrees with the response page')
+    return total, _openalex_group_rows(rows, total)
+
+
+def _openalex_group_rows(rows, total):
+    groups, observed = [], set()
+    for raw in rows:
+        key = raw.get('key') if isinstance(raw, dict) else None
+        label = raw.get('key_display_name') if isinstance(raw, dict) else None
+        if (type(key) not in {str, int, float, bool} or key in observed or type(key) is float and not math.isfinite(key)
+                or not isinstance(label, (str, int, bool)) and (type(label) is not float or not math.isfinite(label))):
+            raise _InvalidResponse('OpenAlex: invalid or duplicate Group By key')
+        count = _count(raw.get('count'), 'OpenAlex group count')
+        if count > total:
+            raise _InvalidResponse('OpenAlex: group count exceeds the matched total')
+        observed.add(key)
+        groups.append({'key': key, 'label': label, 'count': count})
+    return groups
+
+
+def _merge_openalex_groups(results):
+    combined = {}
+    for _count_in_shard, groups in results:
+        for row in groups:
+            previous = combined.get(row['key'])
+            if previous is None:
+                combined[row['key']] = row
+            elif previous['label'] != row['label']:
+                raise _InvalidResponse('OpenAlex: Group By label changed across ISSN shards')
+            else:
+                previous['count'] += row['count']
+    return sorted(combined.values(), key=lambda item: (-item['count'], str(item['key'])))
+
+
+def _openalex_walk(run, params, *, report_total, journals=None, namespace=None, identifiers=None, preprint=False,
+                   after_page=None, ordered_ids=(), cites=None):
     cursor, previous, observed, fetched, advertised = "*", set(), set(), 0, None
     while True:
         size = run.page_size(100)
@@ -318,6 +471,8 @@ def _openalex_walk(run, params, *, report_total, journals=None, namespace=None, 
         if not isinstance(meta, dict) or not isinstance(rows, list):
             raise _InvalidResponse("OpenAlex: invalid Works response")
         total = _count(meta.get("count"), "OpenAlex count")
+        if ordered_ids and total > len(ordered_ids):
+            raise _InvalidResponse("OpenAlex: more Works matched than were requested")
         timed_out = meta.get("timed_out") is True
         if not timed_out and advertised is not None and total != advertised:
             run.matched_total = None
@@ -337,7 +492,7 @@ def _openalex_walk(run, params, *, report_total, journals=None, namespace=None, 
             except (ValueError, TypeError, KeyError, AttributeError):
                 run.problem = "OpenAlex: invalid Work in response"
                 continue
-            if work is None:
+            if work is None or preprint and work.publication_type != 'preprint':
                 run.problem = "OpenAlex: Work is outside the supported result scope"
                 continue
             identifier = normalize_external_id(namespace or "openalex", getattr(work.external_ids, namespace or "openalex"))
@@ -345,6 +500,9 @@ def _openalex_walk(run, params, *, report_total, journals=None, namespace=None, 
                 run.problem = "OpenAlex: Work does not directly match a requested identifier"
                 continue
             native = normalize_external_id("openalex", work.external_ids.openalex)
+            if cites is not None and (native == cites or not _openalex_confirms_citation(raw, cites)):
+                run.problem = 'OpenAlex: Work does not confirm the requested citation'
+                continue
             if native in observed:
                 bound.pop(native, None)
                 run.problem = "OpenAlex: duplicate Work within one cursor walk"
@@ -353,7 +511,10 @@ def _openalex_walk(run, params, *, report_total, journals=None, namespace=None, 
             bound[native] = work
         fetched += len(rows)
         if rows:
-            run.emit(bound.values(), len(rows))
+            records = (bound[value] for value in ordered_ids if value in bound) if ordered_ids else bound.values()
+            if after_page is not None:
+                after_page(rows, bound)
+            run.emit(records, len(rows))
         if timed_out:
             raise _ProviderLimit("OpenAlex: search timed out after returning a partial response")
         if fetched == total:
@@ -394,6 +555,117 @@ def _openalex_evidence(raw, journals):
     return work
 
 
+def relation_search(client: DiscoveryClient, *, query_type, direction, namespace, identifier, limit, batch: Batch,
+                    note) -> SearchOutcome:
+    """Retrieve one Provider's relationship facts and any directly resolved records."""
+    run = _Acquisition(client, batch, limit, relations=note)
+    if client.provider == 'openalex':
+        return run.outcome(lambda: _openalex_relation(run, query_type, direction, namespace, identifier))
+    from allfold.application.provider_search_extensions import relation_search as acquire
+    return run.outcome(lambda: acquire(run, query_type=query_type, direction=direction,
+                                       namespace=namespace, identifier=identifier))
+
+
+def _openalex_confirms_citation(raw, seed):
+    references = raw.get('referenced_works')
+    # The native cites filter is the relation fact. Discard a conflicting
+    # explicit list, except when OpenAlex's documented list cap may hide the seed.
+    if references is None:
+        return True
+    return isinstance(references, list) and (len(references) >= 5000 or any(
+        normalize_external_id('openalex', item) == seed for item in references))
+
+
+def _openalex_relation(run, query_type, direction, namespace, identifier):
+    native = identifier if namespace == 'openalex' else 'doi:' + quote(identifier, safe='')
+    try:
+        raw = run.client.request(f'/works/{native}', {'select': 'id,doi,referenced_works,related_works'})
+    except ProviderHTTPError as error:
+        if error.status != 404:
+            raise
+        run.matched_total = 0
+        return False
+    seed = normalize_external_id('openalex', raw.get('id'))
+    identity = seed if namespace == 'openalex' else normalize_external_id('doi', raw.get('doi'))
+    if seed is None or identity != identifier:
+        raise _InvalidResponse('OpenAlex: returned Work does not directly confirm the requested seed')
+
+    if direction == 'raw_references':
+        return _openalex_raw_references(run, seed)
+    if direction == 'citations':
+        def note_page(rows, bound):
+            unresolved = ({'relation': 'citations', 'namespace': 'openalex', 'identifier': value}
+                          for item in rows if isinstance(item, dict)
+                          if (value := normalize_external_id('openalex', item.get('id'))) and value not in bound)
+            run.note_relations(len(rows), unresolved)
+
+        return _openalex_walk(run, {'filter': f'cites:{seed}', 'corpus': 'core'}, report_total=True,
+                              after_page=note_page, cites=seed)
+    field, relation = ('related_works', 'related') if query_type == 'related' else ('referenced_works', 'references')
+    return _openalex_resolve_targets(run, raw.get(field), seed, relation)
+
+
+def _openalex_raw_references(run, seed):
+    data = run.client.request(f'/works/{seed}/references', {})
+    references = data.get('references')
+    if not isinstance(references, list):
+        raise _InvalidResponse('OpenAlex: invalid raw reference list')
+
+    def facts():
+        for item in islice(references, run.limit):
+            if not isinstance(item, dict):
+                run.problem = 'OpenAlex: invalid raw reference entry'
+                continue
+            fact = {'relation': 'raw_references'}
+            for field in ('raw_reference_string', 'raw_doi', 'work_id'):
+                value = item.get(field)
+                fact[field] = value[:2048] if isinstance(value, str) else None
+            yield fact
+
+    run.matched_total = len(references)
+    limited = run.limit is not None and len(references) > run.limit
+    run.note_relations(len(references), facts(), truncated=limited)
+    return limited
+
+
+def _openalex_resolve_targets(run, values, seed, relation):
+    if not isinstance(values, list):
+        raise _InvalidResponse('OpenAlex: invalid Work relationship IDs')
+    if not values:
+        run.matched_total = 0
+        return False
+    normalized = [normalize_external_id('openalex', value) for value in values]
+    identifiers = tuple(dict.fromkeys(value for value in normalized if value and value != seed))
+    if None in normalized or seed in normalized:
+        run.problem = 'OpenAlex: invalid or self-referencing Work ID in relationship list'
+    run.note_relations(len(values))
+    offset = 0
+    while offset < len(identifiers):
+        if run.remaining == 0:
+            _openalex_unresolved(run, identifiers[offset:], (), relation)
+            return True
+        group = identifiers[offset:offset + run.page_size(100)]
+        allowed, found = set(group), set()
+        try:
+            _openalex_walk(run, {'filter': 'ids.openalex:' + '|'.join(group), 'corpus': 'core'}, report_total=False,
+                          identifiers=allowed, ordered_ids=group, after_page=lambda _raw, bound: found.update(bound))
+        except (Cancelled, ProviderBudgetExceeded):
+            raise
+        except DiscoveryError:
+            _openalex_unresolved(run, group, found, relation)
+            raise
+        _openalex_unresolved(run, group, found, relation)
+        offset += len(group)
+    return False
+
+
+def _openalex_unresolved(run, group, found, relation):
+    unresolved = tuple({'relation': relation, 'namespace': 'openalex', 'identifier': value}
+                       for value in group if value not in found)
+    if unresolved:
+        run.note_relations(0, unresolved)
+
+
 def validate_exact_identifier(provider: str, namespace: str, identifier: str) -> str:
     """Normalize one identity supported by the selected native exact route."""
     if namespace not in EXACT_NAMESPACES.get(provider, ()):
@@ -401,10 +673,9 @@ def validate_exact_identifier(provider: str, namespace: str, identifier: str) ->
     value = normalize_external_id(namespace, identifier)
     if not value or not value.isprintable() or len(urlencode({"id": value})) > 5500:
         raise DiscoveryError("Invalid or oversized exact identifier")
-    if namespace == "europe_pmc" and not re.fullmatch(r"PPR:[A-Za-z0-9]+", value):
-        raise DiscoveryError("Europe PMC requires an explicit PPR identifier")
     if namespace == "doi":
-        reserved = {'pubmed': '"\\', 'openalex': ',|!+"\\', 'crossref': ',"\\'}.get(provider, "")
+        reserved = {'pubmed': '"\\', 'openalex': ',|!+"\\', 'crossref': ',"\\',
+                    'europe_pmc': '"\\'}.get(provider, "")
         if any(character in value for character in reserved):
             raise DiscoveryError("DOI contains syntax reserved by the selected Provider")
     return value
@@ -425,6 +696,9 @@ def _exact(run, namespace, values):
         _exact_openalex(run, namespace, values)
     elif client.provider == "pubmed":
         _exact_pubmed(run, namespace, values)
+    elif client.provider == "europe_pmc":
+        from allfold.application.provider_search_extensions import europe_pmc_exact
+        europe_pmc_exact(run, namespace, values)
     else:
         _exact_supplemental(run, values)
     return False
@@ -484,22 +758,6 @@ def _exact_supplemental(run, values):
                     if normalize_external_id("doi", raw.get("DOI")) not in allowed:
                         return ()
                     return client.crossref_record(raw)
-                _emit_exact_page(run, page, records, seen=seen)
-    elif client.provider == "europe_pmc":
-        def params(group):
-            terms = " OR ".join("EXT_ID:" + value.split(":", 1)[1] for value in group)
-            return {"query": f"SRC:PPR AND ({terms})", "resultType": "core", "format": "json"}
-        groups = tuple(request_groups(values, params))
-        for group in groups:
-            allowed = set(group)
-            seen = set()
-            for page, total in client.europe_pages(params(group)["query"]):
-                if len(groups) == 1:
-                    run.matched_total = total
-                def records(raw):
-                    if f"{raw.get('source')}:{raw.get('id')}" not in allowed:
-                        return ()
-                    return (normalize_europe_pmc(raw, None),)
                 _emit_exact_page(run, page, records, seen=seen)
     elif client.provider == "arxiv":
         for offset in range(0, len(values), 200):

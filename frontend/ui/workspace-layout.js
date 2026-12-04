@@ -173,6 +173,7 @@ window.allfoldLayout=(()=>{
         const side=sides.get(name);
         side?.open(side.triggers.find(button=>button.dataset.sidebarTrigger===view));
       },
+      close(name){sides.get(name)?.close();sync();},
     });
   }
 

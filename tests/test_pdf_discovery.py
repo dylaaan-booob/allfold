@@ -1922,3 +1922,29 @@ def test_query_doi_dispatch_compares_octets_and_preserves_signed_spelling(route,
     entries = tuple(PdfCandidate(paper, 'P3', 'GENERIC', 'generic', url) for url in [*foreign, signed, ambiguous, opaque])
     PdfDiscovery(paper, candidates=entries).run(lambda candidate: seen.append(candidate.url) or CandidateResult.failed())
     assert seen == [signed, ambiguous, opaque]
+
+
+@pytest.mark.parametrize('cached', [False, True])
+def test_openalex_formal_target_keeps_the_publisher_pdf_when_arxiv_hosts_a_copy(cached):
+    from allfold.pdf_facts import openalex_discovery_facts
+
+    paper = target('unrecognised.example.org')
+    published = 'https://publisher.example.org/alpha.pdf'
+    raw = {'doi': paper.doi, 'type': 'article',
+           'best_oa_location': {'pdf_url': 'https://arxiv.org/pdf/2401.12345v2?download=1',
+                                'version': 'submittedVersion'},
+           'locations': [{'pdf_url': published, 'version': 'publishedVersion'}]}
+
+    class IO:
+        def openalex(self, doi):
+            assert doi == paper.identity_doi
+            return raw
+
+    facts = (openalex_discovery_facts(raw, datetime.now(timezone.utc)),) if cached else ()
+    seen = []
+    result = PdfDiscovery(paper, io=IO(), facts=facts).run(
+        lambda candidate: seen.append(candidate.url) or CandidateResult.pdf(transfer_complete=True))
+    assert result.status == 'transferred'
+    assert seen == [published]
+    if cached:
+        assert [item.url for item in facts[0].candidates] == [published]

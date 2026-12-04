@@ -24,7 +24,7 @@ configuration, covers, Repository files and Zotero outside test fixtures.
 The [Repository](paper-library.md) uses standard-library SQLite. The first
 Workspace creation initializes `workspace/papers.sqlite`. Read-only projections
 keep an uninitialized root empty. The current schema is initialized directly.
-Application activation upgrades supported AI01 (v6) Repositories in place.
+Application activation upgrades verified AI01 (v6) and AI02 (v7) Repositories to v8 in place.
 Archived schemas, corrupt databases and unsafe paths receive distinct errors.
 Run the loopback protocol and controlled Provider scenarios with
 `uv run --locked pytest tests/test_research_mcp.py`. See
@@ -121,11 +121,16 @@ Use the parameter placeholders supported by
 are supplied from the active configuration at entry time. Review the resulting
 SQLite before committing it. `--output` directs a trial build to another file.
 
-### Journal Registry
+### Source Registry
 
-The bundled Registry is built offline from the frozen CC0 OpenAlex Sources
-projection. Its [release manifest](../resources/journal-registry-release.json)
-pins the snapshot date, four input digests, logical row counts and shipped file.
+The bundled Registry is built offline from the complete 2026-10-14 CC0
+OpenAlex Sources JSONL snapshot. Its [release manifest](../resources/journal-registry-release.json)
+pins the snapshot date, four input digests, logical row counts, counts by native
+type, counts without a valid ISSN and the shipped file. The snapshot has 268,629
+Sources across seven native types, including 91,319 without a valid ISSN. The
+OpenAlex [global JSONL manifest](https://openalex.s3.amazonaws.com/data/jsonl/manifest.json)
+and [entity manifest](../tools/openalex-sources/sources-manifest.json) agreed on
+the 136-file inventory, record counts and 364,324,898 compressed bytes for Sources.
 The 2026-10-14 release was built with CPython 3.12.14, SQLite 3.53.1 and
 Unicode 15.0.0. Use this command in a clean checkout to reproduce it:
 
@@ -139,22 +144,45 @@ in a separate database, then verifies the pinned artifact digest before replacin
 the destination. A different SQLite or Unicode build can produce different bytes.
 
 The [projector](../tools/openalex-sources/project.py) accepts a local mirror of
-the manifest's original S3 keys and an empty output directory. It checks each
-partition's SHA-256 and record count and emits the sorted journal projection.
-The checked-in projection permits offline rebuilding after upstream rotates the
-snapshot. Only journal Sources are included. A Publisher-typed host can supply
-the publisher name. Original aliases, ISSN-L and all valid ISSNs retain their
-relationships to the reversible Source ID. Exact name keys use Unicode NFKC,
-case folding and whitespace folding.
+the manifest's original S3 keys and an empty output directory. It checks the
+inventory, compressed sizes, partition SHA-256 digests, per-partition record
+counts and unique Source IDs before writing `sources.jsonl.gz`. The projection
+retains each Source's native type, title, aliases and validated ISSN facts,
+including Sources without any ISSN. A Publisher-typed host can supply the
+publisher name. The projection keeps the ISSN-L relationship independently
+of its list of valid ISSNs. Exact name keys use Unicode NFKC, case folding and
+whitespace folding. The checked-in projection supports offline rebuilding after
+OpenAlex rotates the original partitions.
 
-For a new edition, review the frozen open inputs, update their digests and expected
-row counts, then use `--candidate NEW_PATH` to create a file for comparison.
-Compare Sources, identifiers and names against the previous edition, independently
-rebuild, then pin the reviewed artifact size and digest. Replace the complete
-file with Allfold closed. Retain the preceding file for rollback. To return from
-an unsupported custom Registry, remove `journal_registry` from the YAML or point
-it at the bundled file, and reopen the configuration. Library and Workspace
-records live in separate databases.
+To rebuild the projection from the original files while the snapshot is
+available, mirror only the [entity manifest](../tools/openalex-sources/sources-manifest.json)'s
+objects. Each `s3://openalex/` suffix is a path relative to the cache directory.
+Use the public [OpenAlex S3 bucket](https://openalex.s3.amazonaws.com/README.txt)
+and a separate empty output directory, then compare the result with the pinned
+file.
+
+```sh
+uv run --locked python tools/openalex-sources/project.py "$source_cache" "$projection_dir"
+cmp "$projection_dir/sources.jsonl.gz" tools/openalex-sources/sources.jsonl.gz
+```
+
+For a new edition, compare the downloaded Sources manifest with the matching
+entry in the global release manifest. Recheck both manifests after acquisition.
+Record the compressed SHA-256 for each downloaded object in `partition-sha256.json`,
+keyed by its cache-relative S3 path. Regenerate the projection, update its input
+digests and expected counts, then use `--candidate NEW_PATH` to create a file for
+comparison. Compare Source IDs, types, identifiers and names against the previous
+edition, independently rebuild, then pin the reviewed artifact size and digest.
+Replace the complete file with Allfold closed and retain the preceding file for
+rollback.
+
+The `journal_registry` YAML setting and bundled resource path stay compatible.
+The read-only loader accepts v1 OpenAlex Journal Registry files at existing
+explicit paths. Those files continue to provide their journal data. Remove the
+setting to use the bundled full directory, or set it to a supported Registry
+file and reopen the configuration. Saved Library and Repository data remain in
+their respective databases. Journal verification and Research Scope keep using
+Journal candidates and the explicitly saved ISSN range.
 
 ## Checks
 
@@ -280,7 +308,7 @@ Use a disposable configuration and Workspace. Browser control, external accounts
 3. Open and dismiss the Browser Tabs Sidebar using pointer and keyboard. Collapse a Service group and verify scroll and focus on return. Search for local Papers, Journals, Services and tabs from the business pages; use `>` for commands.
 4. With an authorized task, check background page creation/navigation does not switch or focus the user's current page, while explicit **查看任务页面** reaches the existing task page. Check that a managed page rejects toolbar navigation and close, and allows reload when idle. Inspect popup and context-menu behavior in the main host.
 5. Open Search and History while Browser is visible; verify the native view is hidden while needed and restores the same page. During a Login manual handoff, Browser remains usable and returning restores the workflow controls.
-6. In an isolated desktop window, open shared Papers in different Research Workspaces and the Repository view. Exercise Paper links and missing targets. Inspect a followed Journal without Papers in Library ARRAY, switch to GRID, and verify the shared Journal File and Style choices.
+6. In an isolated desktop window, open shared Papers in different Research Workspaces and the Repository view. Exercise Paper links and missing targets. Inspect a followed Journal without Papers in Library ARRAY, switch to GRID, and verify the shared Source File and Style choices.
 7. With authorized CARSI and Manual Services, check one login, independent
 preparation pages, partial results and the exact manual verification page.
 Synthetic fixtures cover recovery paths when real services do not reproduce them.

@@ -15,7 +15,7 @@ from mcp.client.streamable_http import streamable_http_client
 from allfold.application.provider_lookup import provider_client
 from allfold.web.app import create_app
 from allfold.web.electron_bridge import ElectronBridge
-from safety_config_helpers import A, current_library
+from safety_config_helpers import A, current_library, monitor
 
 READ = '/api/research/workspaces/views/read'
 ACTIONS = '/api/research/workspaces/actions/'
@@ -33,18 +33,19 @@ def work(number):
 
 
 @contextmanager
-def research_server(tmp_path, handler):
-    config, _, _, _ = current_library(tmp_path)
+def research_server(tmp_path, handler, *, provider="openalex", followed=True):
+    config = current_library(tmp_path)[0] if followed else monitor(tmp_path)
     with socket.socket() as listener:
         listener.bind(('127.0.0.1', 0))
         authority = f'127.0.0.1:{listener.getsockname()[1]}'
         app = create_app(config, electron_bridge=ElectronBridge('isolated-bridge', authority),
                          ui_authority=authority, diagnostics_root=tmp_path / 'diagnostics')
 
-        def factory(provider, **kwargs):
-            assert provider == 'openalex'
-            return provider_client(provider, **(kwargs | {'api_key': 'isolated-openalex', 'interval': 0,
-                                                        'transport': httpx.MockTransport(handler)}))
+        def factory(requested, **kwargs):
+            assert requested == provider
+            if requested == 'openalex':
+                kwargs['api_key'] = 'isolated-openalex'
+            return provider_client(requested, **(kwargs | {'interval': 0, 'transport': httpx.MockTransport(handler)}))
 
         app.state.workspace_tasks.factory.client_factory = factory
         server = uvicorn.Server(uvicorn.Config(app, port=0, log_level='warning', access_log=False, proxy_headers=False))

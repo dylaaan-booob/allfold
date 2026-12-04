@@ -6,10 +6,10 @@ from allfold.models import ExternalIds, ProviderRecordRef, ProviderWorkEvidence
 
 
 def provider_client(provider, **kwargs):
-    from allfold.providers.integrated import DiscoveryClient, DISCOVERY_PROVIDERS
+    from allfold.providers.integrated import DiscoveryClient, DISCOVERY_PROVIDERS, RESEARCH_ONLY_PROVIDERS
     from allfold.providers.supplemental import SupplementalClient
 
-    if provider in DISCOVERY_PROVIDERS:
+    if provider in DISCOVERY_PROVIDERS + RESEARCH_ONLY_PROVIDERS:
         kwargs.pop('mailto', None)
         return DiscoveryClient(provider, **kwargs)
     kwargs.pop('api_key', None)

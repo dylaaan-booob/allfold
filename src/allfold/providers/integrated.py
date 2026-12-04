@@ -10,13 +10,17 @@ from allfold.identifiers import normalize_doi, normalize_external_id, valid_doi
 from allfold.progress import ProgressEvent, ActivityUpdate, ActivityKind
 from allfold.models import ProviderWorkEvidence
 from allfold.providers.provider_http import (
-    Cancelled, DiscoveryError, ProviderBudgetExceeded, ProviderFailure, ProviderHTTPError, ProviderReadClient, object_json,
+    Cancelled, DiscoveryError, ProviderBudgetExceeded, ProviderFailure, ProviderHTTPError, ProviderReadClient,
+    array_json, object_json,
 )
 
 DISCOVERY_PROVIDERS = ('pubmed', 'openalex')
 SUPPLEMENT_PROVIDERS = ('europe_pmc', 'crossref', 'arxiv', 'biorxiv', 'medrxiv')
 PROVIDERS = DISCOVERY_PROVIDERS + SUPPLEMENT_PROVIDERS
+RESEARCH_ONLY_PROVIDERS = ('mesh', 'lcsh', 'opencitations')
 BASE_URLS = {'pubmed':'https://eutils.ncbi.nlm.nih.gov/entrez/eutils', 'openalex':'https://api.openalex.org', 'europe_pmc':'https://www.ebi.ac.uk/europepmc/webservices/rest', 'crossref':'https://api.crossref.org', 'arxiv':'https://export.arxiv.org', 'biorxiv':'https://api.biorxiv.org', 'medrxiv':'https://api.biorxiv.org'}
+BASE_URLS.update(mesh='https://id.nlm.nih.gov/mesh', lcsh='https://id.loc.gov',
+                 opencitations='https://api.opencitations.net/index/v2')
 
 
 @dataclass(frozen=True)
@@ -101,14 +105,24 @@ def _positive(value, name):
 
 
 def request_groups(values, params, *, limit=100):
+    return request_groups_by_unit(([value] for value in dict.fromkeys(values)), params, limit=limit)
+
+
+def request_groups_by_unit(units, params, *, limit=100):
+    """Keep small units together within the native item and URL budgets."""
+    def fits(values):
+        return len(values) <= limit and len(urlencode(params(values))) <= 6000
+
     group = []
-    for value in dict.fromkeys(values):
-        if len(urlencode(params([value]))) > 6000:
-            raise DiscoveryError('Provider request exceeds URL budget')
-        if group and (len(group) >= limit or len(urlencode(params([*group, value]))) > 6000):
-            yield group
-            group = []
-        group.append(value)
+    for unit in units:
+        parts = (unit,) if fits(unit) else ([value] for value in unit)
+        for part in parts:
+            if not fits(part):
+                raise DiscoveryError('Provider request exceeds URL budget')
+            if group and not fits([*group, *part]):
+                yield group
+                group = []
+            group.extend(part)
     if group:
         yield group
 
@@ -117,7 +131,7 @@ class DiscoveryClient:
     """One provider/host owns rate limits, bounded retry and cancellation checks."""
     def __init__(self, provider, *, api_key=None, cancel_event=None, interval=None,
                  page_size=100, progress_callback=None, **http_options):
-        if provider not in PROVIDERS:
+        if provider not in PROVIDERS + RESEARCH_ONLY_PROVIDERS:
             raise ValueError('Unknown Discovery Provider')
         self.progress = progress_callback
         self._completing = False
@@ -262,6 +276,8 @@ class DiscoveryClient:
         def decode(response):
             if response_format == "xml":
                 return response.text
+            if response_format == "json_array":
+                return array_json(self.provider, response)
             data = object_json(self.provider, response)
             if self.provider == 'pubmed':
                 from allfold.providers.pubmed import has_entrez_error
@@ -270,8 +286,8 @@ class DiscoveryClient:
                                           code='http_error', outcome='responded')
             return data
 
-        return self._reader.read(prepare, operation, decode=decode,
-                                 follow_redirects=not keyed_pubmed and not final, final=final)
+        redirects = not keyed_pubmed and not final and self.provider not in RESEARCH_ONLY_PROVIDERS
+        return self._reader.read(prepare, operation, decode=decode, follow_redirects=redirects, final=final)
 
     def _exact_batches(self, namespace, identities, capability, params, *, limit=100):
         key = namespace, tuple(identities), capability
@@ -290,16 +306,17 @@ class DiscoveryClient:
             raise DiscoveryError('Provider normalization unavailable')
         return normalizer(raw, source)
 
-    def europe_pages(self, query, *, result_type="core"):
+    def europe_pages(self, query, *, result_type="core", page_size=None):
         cursor, seen, count, advertised = '*', set(), 0, None
         while True:
+            size = self.page_size if page_size is None else page_size()
             data = self.request('/search', {'query':query, 'format':'json', 'resultType':result_type,
-                'pageSize':self.page_size, 'cursorMark':cursor})
+                'pageSize':size, 'cursorMark':cursor})
             total = _positive(data.get('hitCount'), 'hitCount')
             container = data.get('resultList')
             rows = container.get('result') if isinstance(container, dict) else None
-            if not isinstance(rows, list):
-                raise DiscoveryError('Europe PMC response is missing resultList')
+            if not isinstance(rows, list) or len(rows) > size:
+                raise DiscoveryError('Europe PMC response is missing or exceeds its result page')
             if advertised is not None and advertised != total or count + len(rows) > total:
                 raise ResultCountMismatch('Europe PMC: result count changed across pages')
             advertised = total

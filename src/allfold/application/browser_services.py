@@ -3,7 +3,7 @@ from dataclasses import dataclass
 import hashlib
 from pathlib import Path
 
-from allfold.config import AccessService, InstitutionConfig, JournalConfig, load_config
+from allfold.config import AccessService, InstitutionConfig, JournalConfig, SourcePreference, load_config
 from allfold.persistence.safe_write import ContentChangedError, read_text_exact
 from allfold.persistence.user_state import ContentRevision, read_user_state
 
@@ -29,6 +29,8 @@ class BrowserServiceSnapshot:
     groups: tuple[str, ...] = ()
     custom_labels: tuple[str, ...] = ()
     detached_source_access: tuple[tuple[str, str], ...] = ()
+    source_preferences: tuple[SourcePreference, ...] = ()
+    unfollowed_journals: tuple[JournalConfig, ...] = ()
 
     @classmethod
     def read(cls, config_path: Path, *, config=None, contents=None):
@@ -44,7 +46,8 @@ class BrowserServiceSnapshot:
             raise ContentChangedError('Saved configuration changed while reading browser Services')
         snapshot = cls(config_path, contents, saved.revision,
                        saved.state.journals, saved.state.access_services, config.institution,
-                       saved.state.groups, saved.state.custom_labels, saved.state.detached_source_access)
+                       saved.state.groups, saved.state.custom_labels, saved.state.detached_source_access,
+                       saved.state.source_preferences, saved.state.unfollowed_journals)
         return snapshot
 
     @property

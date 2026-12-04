@@ -12,7 +12,8 @@ from uuid import UUID, uuid4
 
 from allfold.abstract_text import normalize_abstract_text
 from allfold.identifiers import normalize_external_id, strong_identifiers
-from allfold.models import ExternalIds
+from allfold.source_identity import SerialSource
+from allfold.models import ExternalIds, latest_citation_counts
 from allfold.persistence.paper_database import (
     PaperDatabaseBusy, PaperDatabaseCorrupt, PaperDatabase, PaperStorageError, PaperDatabaseExists,
     PaperDatabaseMissing, UnsafePaperDatabase, UnsupportedPaperSchema,
@@ -151,18 +152,31 @@ def _aliases_json(identities, primary):
 
 def _merge_search_metadata(saved, incoming, *, allow_abstract=True):
     """Reuse saved bibliography and merge independently qualified Provider facts."""
-    keys = ("authors", "author_keywords", "publication_type", "publication_date")
+    keys = ("authors", "publication_type", "publication_date")
     changes = {key: getattr(saved, key) or getattr(incoming, key) for key in keys}
-    for key in ("indexed_terms", "topics", "references", "citations", "related_works"):
+    for key in ("author_keywords", "indexed_terms", "topics", "references", "citations", "related_works", "associations"):
         changes[key] = tuple(dict.fromkeys(getattr(saved, key) + getattr(incoming, key)))
     saved_venue = saved.source_name or saved.journal or saved.conference
     incoming_venue = incoming.source_name or incoming.journal or incoming.conference
     same_venue = saved_venue is None or incoming_venue is None or saved_venue == incoming_venue
-    if saved.source_identity is None and same_venue:
+    saved_source, incoming_source = saved.source_identity, incoming.source_identity
+    same_serial = (isinstance(saved_source, SerialSource) and isinstance(incoming_source, SerialSource)
+                   and (not saved_source.openalex_source_id or not incoming_source.openalex_source_id
+                        or saved_source.openalex_source_id == incoming_source.openalex_source_id)
+                   and bool(set(saved_source.identifiers).intersection(incoming_source.identifiers)))
+    if same_serial:
+        changes["source_identity"] = SerialSource(
+            issn=saved_source.issn or incoming_source.issn,
+            eissn=saved_source.eissn or incoming_source.eissn,
+            issn_l=saved_source.issn_l or incoming_source.issn_l,
+            other_issns=saved_source.identifiers + incoming_source.identifiers,
+            openalex_source_id=saved_source.openalex_source_id or incoming_source.openalex_source_id,
+        )
+    if saved_source is None and same_venue:
         changes["source_identity"] = incoming.source_identity
-    if (saved.source_identity is not None and saved.source_identity == incoming.source_identity
+    if (same_serial or saved_source is not None and saved_source == incoming_source
             or same_venue and (saved.source_identity is None or incoming.source_identity is None)):
-        for key in ("journal", "conference", "journal_issns", "source_name", "volume", "issue", "pages", "article_number"):
+        for key in ("journal", "conference", "journal_issns", "source_name", "source_type", "volume", "issue", "pages", "article_number"):
             changes[key] = getattr(saved, key) or getattr(incoming, key)
 
     sources = {}
@@ -178,6 +192,7 @@ def _merge_search_metadata(saved, incoming, *, allow_abstract=True):
             incoming_snapshots.append(fact)
 
     changes.update(
+        citation_counts=latest_citation_counts((*saved.citation_counts, *incoming.citation_counts)),
         sources=tuple(sources.values()), ordinary_dates=saved.ordinary_dates + incoming.ordinary_dates,
         preprints=saved.preprints + incoming.preprints, date_evidence=merge_dates(saved.date_evidence, incoming.date_evidence),
         preprint_evidence=merge_dates(saved.preprint_evidence, incoming.preprint_evidence),
@@ -444,6 +459,10 @@ class PaperRepository:
                 WorkspaceExclusion(UUID(key), title, tuple(identities))
                 for (key, title), identities in exclusions.items())
 
+    def require_active_workspace(self, workspace_id: UUID):
+        with self._database.transaction() as connection:
+            self._read_workspace(connection, workspace_id, require_active=True)
+
     def create_workspace(self, name: str) -> ResearchWorkspace:
         name = self._workspace_name(name)
         workspace = ResearchWorkspace(uuid4(), name, None)
@@ -482,7 +501,8 @@ class PaperRepository:
             else:
                 connection.execute(f"""DELETE FROM workspace_membership AS member
                     WHERE member.workspace_id = ? AND {_MEMBER_IS_EXCLUDED}""", (str(workspace_id),))
-                stages = connection.execute("""SELECT workspace_id, staging_id, suggested_paper_id FROM workspace_staging
+                stages = connection.execute("""SELECT workspace_id, staging_id, suggested_paper_id,
+                    json_extract(metadata, '$.publication_type') AS publication_type FROM workspace_staging
                     WHERE workspace_id = ? AND quarantined = 0 ORDER BY rowid""", (str(workspace_id),)).fetchall()
                 self._requalify_staging_rows(connection, stages)
             self._workspace_changed(connection, workspace_id)
@@ -545,9 +565,15 @@ class PaperRepository:
             query = json.loads(row["query"])
             if not isinstance(query, dict):
                 raise ValueError("Search query facts must be an object")
+            relation_count = None
+            if query.get('query_type') in ('citation', 'related'):
+                execution = json.loads(row["execution"])
+                relation_count = execution.get('relation_count') if isinstance(execution, dict) else None
+            if relation_count is not None and (type(relation_count) is not int or relation_count < 0):
+                raise ValueError("Invalid relation count")
             return SearchHistory(UUID(row["search_id"]), UUID(row["workspace_id"]), query,
                 time("started_at"), time("ended_at"), row["reason"], row["issue"], row["retrieved_count"],
-                row["matched_count"], row["identified_count"], row["new_count"])
+                row["matched_count"], row["identified_count"], row["new_count"], relation_count)
         except ValueError as error:
             raise PaperDatabaseCorrupt("Invalid saved Search History") from error
 
@@ -555,12 +581,13 @@ class PaperRepository:
         if not isinstance(query, dict):
             raise ValueError("Search query facts must be an object")
         payload = json.dumps(query, allow_nan=False, separators=(",", ":"))
+        execution = '{"relation_count":0}' if query.get('query_type') in ('citation', 'related') else '{}'
         search_id = uuid4()
         with self._database.transaction(write=True) as connection:
             self._read_workspace(connection, workspace_id, require_active=True)
             connection.execute("""INSERT INTO workspace_search_history
-                (search_id, workspace_id, query, execution, started_at) VALUES (?, ?, ?, '{}', ?)""",
-                (str(search_id), str(workspace_id), payload, _now()))
+                (search_id, workspace_id, query, execution, started_at) VALUES (?, ?, ?, ?, ?)""",
+                (str(search_id), str(workspace_id), payload, execution, _now()))
             self._workspace_changed(connection, workspace_id)
         return search_id
 
@@ -630,9 +657,10 @@ class PaperRepository:
 
     def save_search_batch(self, workspace_id: UUID, search_id: UUID, rows: tuple[SearchCandidate, ...], *,
                           retrieved_count: int, matched_count: int | None = None,
-                          issue: str | None = None) -> SearchHistory:
+                          issue: str | None = None, relation_count: int | None = None) -> SearchHistory:
         if (type(retrieved_count) is not int or retrieved_count < 0 or len(rows) > retrieved_count
-                or matched_count is not None and (type(matched_count) is not int or matched_count < 0)):
+                or matched_count is not None and (type(matched_count) is not int or matched_count < 0)
+                or relation_count is not None and (type(relation_count) is not int or relation_count < 0)):
             raise ValueError("Invalid Search batch counts")
         prepared = []
         for row in rows:
@@ -649,6 +677,8 @@ class PaperRepository:
             new_count = identified_count = 0
             batch_issue = _join_issues(history["issue"], issue)
             for identities, metadata, titleless in prepared:
+                kind = metadata.publication_type if metadata is not None else (
+                    titleless.publication_type if titleless is not None else None)
                 staging, known = self._related_staging(connection, workspace_key, identities)
                 try:
                     owner = self._match(connection, known)
@@ -659,12 +689,18 @@ class PaperRepository:
                     for row in staging:
                         prior = self._staging_identities(connection, workspace_key, row["staging_id"])
                         quarantined = row["quarantined"] and not set(identities).issubset(previous)
-                        if quarantined or not row["quarantined"] and self._conflicting_claims(prior, combined, verified):
+                        preprint_versions = kind == row["publication_type"] == "preprint"
+                        if quarantined or not row["quarantined"] and self._conflicting_claims(
+                                prior, combined, verified, preprint_versions=preprint_versions):
                             raise IdentityConflict("Conflicting direct identities for a staged record")
                         if not row["quarantined"]:
                             combined.update(prior)
                     if self._conflicting_anchors(previous, identities, previous, namespaces={"wos"}):
                         raise IdentityConflict("Conflicting direct identifiers for a WoS record")
+                    if (self._paper_family_conflict(connection, owner, kind)
+                            or any(self._different_publication_families(kind, row["publication_type"]) for row in staging)):
+                        batch_issue = _join_issues(batch_issue, "Conflicting preprint and formal publication identities")
+                        continue
                     exclusions = self._exclusion_ids(connection, workspace_id, known)
                     if len(exclusions) > 1:
                         raise IdentityConflict("Direct identities match different Workspace exclusions")
@@ -707,8 +743,10 @@ class PaperRepository:
 
             connection.execute("""UPDATE workspace_search_history SET retrieved_count = retrieved_count + ?,
                 matched_count = coalesce(?, matched_count), identified_count = identified_count + ?,
-                new_count = new_count + ?, issue = ? WHERE search_id = ?""",
-                (retrieved_count, matched_count, identified_count, new_count, batch_issue, search_key))
+                new_count = new_count + ?, issue = ?, execution = CASE WHEN ? IS NULL THEN execution ELSE
+                    json_set(execution, '$.relation_count', coalesce(json_extract(execution, '$.relation_count'), 0) + ?)
+                    END WHERE search_id = ?""",
+                (retrieved_count, matched_count, identified_count, new_count, batch_issue, relation_count, relation_count, search_key))
             self._workspace_changed(connection, workspace_id)
             return self._history(self._read_search(connection, workspace_id, search_id))
 
@@ -731,7 +769,8 @@ class PaperRepository:
         while known - inspected:
             for identity in known - inspected:
                 inspected.add(identity)
-                row = connection.execute("""SELECT s.staging_id, s.rowid, s.quarantined FROM workspace_staging_identity AS i
+                row = connection.execute("""SELECT s.staging_id, s.rowid, s.quarantined,
+                    json_extract(s.metadata, '$.publication_type') AS publication_type FROM workspace_staging_identity AS i
                     JOIN workspace_staging AS s USING (workspace_id, staging_id)
                     WHERE i.workspace_id = ? AND i.namespace = ? AND i.normalized_value = ?""",
                     (workspace_key, identity.namespace, identity.value)).fetchone()
@@ -747,6 +786,19 @@ class PaperRepository:
         return tuple(sorted(stages.values(), key=lambda row: row["rowid"])), known
 
     @staticmethod
+    def _different_publication_families(left, right):
+        return bool(left and right and (left == "preprint") != (right == "preprint"))
+
+    def _paper_family_conflict(self, connection, paper_id, kind):
+        if paper_id is None or kind is None:
+            return False
+        row = connection.execute("SELECT json_extract(payload, '$.publication_type') FROM paper_metadata WHERE paper_id = ?",
+                                 (str(paper_id),)).fetchone()
+        if row is None:
+            raise PaperDatabaseCorrupt("Paper metadata is missing")
+        return self._different_publication_families(kind, row[0])
+
+    @staticmethod
     def _conflicting_anchors(prior, incoming, verified, *, namespaces=None):
         shared = set(prior).intersection(incoming)
         if not shared or namespaces is not None and not any(identity.namespace in namespaces for identity in shared):
@@ -754,11 +806,16 @@ class PaperRepository:
         return PaperRepository._conflicting_claims(prior, incoming, verified)
 
     @staticmethod
-    def _conflicting_claims(prior, incoming, verified):
+    def _conflicting_claims(prior, incoming, verified, *, preprint_versions=False):
         for namespace in ("doi", "pmid"):
             left = {key for key in prior if key.namespace == namespace}
             right = {key for key in incoming if key.namespace == namespace}
             if left and right and left.isdisjoint(right) and not left.union(right).issubset(verified):
+                if namespace == "doi" and preprint_versions:
+                    old = {key for key in prior if key.namespace == "europe_pmc" and key.value.startswith("PPR:")}
+                    new = {key for key in incoming if key.namespace == "europe_pmc" and key.value.startswith("PPR:")}
+                    if old & new and len(old | new) > 1:
+                        continue  # Direct aliases of an explicit native version family can have different DOIs.
                 return True
         return False
 
@@ -918,12 +975,34 @@ class PaperRepository:
         except ValueError as error:
             raise PaperDatabaseCorrupt("Invalid saved literature summary") from error
 
-    def list_library(self, *, limit: int = 50, offset: int = 0) -> tuple[LiteratureSummary, ...]:
+    def library_source_facts(self):
+        """Return only saved bibliography needed by the Source directory."""
+        with self._database.transaction() as connection:
+            return tuple(self._library_source_facts(connection))
+
+    @staticmethod
+    def _library_source_facts(connection):
+        return connection.execute("""SELECT paper_id,
+            coalesce(json_extract(payload, '$.source_name'), json_extract(payload, '$.journal'),
+                     json_extract(payload, '$.conference')) AS name,
+            coalesce(json_extract(payload, '$.source_type'), json_extract(payload, '$.publication_type')) AS source_type,
+            json_extract(payload, '$.source_identity') AS identity,
+            json_extract(payload, '$.journal_issns') AS issns
+            FROM paper_metadata ORDER BY rowid""")
+
+    def list_library(self, *, limit: int = 50, offset: int = 0, select_source_papers=None) -> tuple[LiteratureSummary, ...]:
         pagination = _page(limit, offset)
         with self._database.transaction() as connection:
+            where, parameters = '', pagination
+            if select_source_papers is not None:
+                paper_ids = select_source_papers(self._library_source_facts(connection))
+                if not paper_ids:
+                    return ()
+                where = 'WHERE p.paper_id IN (SELECT value FROM json_each(?))'
+                parameters = (json.dumps(paper_ids), *pagination)
             return tuple(self._literature_summary(row) for row in connection.execute(f"""SELECT {_PAPER_SUMMARY},
                 'shared' AS state FROM paper_projection AS p {_PAPER_SUMMARY_JOINS}
-                ORDER BY p.rowid DESC LIMIT ? OFFSET ?""", pagination))
+                {where} ORDER BY p.rowid DESC LIMIT ? OFFSET ?""", parameters))
 
     def _staging_page(self, connection, workspace_id, limit, offset):
         return tuple(self._literature_summary(row) for row in connection.execute(f"""SELECT {_STAGING_SUMMARY}
@@ -1096,8 +1175,10 @@ class PaperRepository:
         if not identities:
             raise IdentityConflict("This staged record has no reliable identity")
         owner = self._match(connection, identities)
-        return self._apply_screening(connection, workspace_id, item, owner, identities,
-                                     self._literature_metadata(row["metadata"]), exclude=exclude)
+        metadata = self._literature_metadata(row["metadata"])
+        if self._paper_family_conflict(connection, owner, metadata.publication_type):
+            raise IdentityConflict("Conflicting preprint and formal publication identities")
+        return self._apply_screening(connection, workspace_id, item, owner, identities, metadata, exclude=exclude)
 
     @staticmethod
     def _screening_replay(connection, workspace_id, item, *, exclude):
@@ -1144,8 +1225,8 @@ class PaperRepository:
 
     def _matching_staging(self, connection, workspace_id, identities, owner):
         workspace_key = str(workspace_id)
-        stages = {row["staging_id"]: row for identity in identities for row in connection.execute("""SELECT s.staging_id
-            FROM workspace_staging_identity AS i JOIN workspace_staging AS s USING (workspace_id, staging_id)
+        stages = {row["staging_id"]: row for identity in identities for row in connection.execute("""SELECT s.staging_id,
+            json_extract(s.metadata, '$.publication_type') AS publication_type FROM workspace_staging_identity AS i JOIN workspace_staging AS s USING (workspace_id, staging_id)
             WHERE i.workspace_id = ? AND i.namespace = ? AND i.normalized_value = ? AND s.quarantined = 0""",
             (workspace_key, identity.namespace, identity.value))}
         matching = []
@@ -1155,7 +1236,8 @@ class PaperRepository:
                 actual_owner = self._match(connection, aliases)
             except IdentityConflict:
                 continue
-            if actual_owner is None or actual_owner == owner:
+            if (actual_owner is None or actual_owner == owner) and not self._paper_family_conflict(
+                    connection, owner, stage["publication_type"]):
                 matching.append(stage)
         return matching
 
@@ -1173,7 +1255,8 @@ class PaperRepository:
             owner = self._match(connection, identities)
             if owner is not None:
                 confirmed = self._paper_identities(connection, owner)
-                if self._conflicting_anchors(identities, confirmed, confirmed):
+                if (self._conflicting_anchors(identities, confirmed, confirmed)
+                        or self._paper_family_conflict(connection, owner, stage["publication_type"])):
                     raise IdentityConflict("A shared Paper contradicts the staged identities")
                 identities.update(confirmed)
             exclusions = self._exclusion_ids(connection, workspace_key, identities)
@@ -1195,7 +1278,8 @@ class PaperRepository:
         return False, owner
 
     def _requalify_paper_staging(self, connection, paper_id):
-        stages = connection.execute("""SELECT DISTINCT s.workspace_id, s.staging_id, s.suggested_paper_id, s.rowid
+        stages = connection.execute("""SELECT DISTINCT s.workspace_id, s.staging_id, s.suggested_paper_id, s.rowid,
+            json_extract(s.metadata, '$.publication_type') AS publication_type
             FROM paper_identities AS p JOIN workspace_staging_identity AS i USING (namespace, normalized_value)
             JOIN workspace_staging AS s USING (workspace_id, staging_id) JOIN research_workspace AS w USING (workspace_id)
             WHERE p.paper_id = ? AND s.quarantined = 0 AND w.deleted_at IS NULL ORDER BY s.rowid""", (str(paper_id),)).fetchall()
@@ -1395,13 +1479,13 @@ class PaperRepository:
         self._require_discovery_targets(metadata.discovery_facts, identities)
         paper_id = uuid4()
         connection.execute("INSERT INTO paper_core (paper_id) VALUES (?)", (str(paper_id),))
-        self._add_identities(connection, paper_id, identities)
         primary = self._primary(direct_ids, identities)
         connection.execute("INSERT INTO paper_projection VALUES (?, ?, ?, 1)",
                            (str(paper_id), primary.namespace, primary.value))
         connection.execute("UPDATE repository_state SET revision = revision + 1 WHERE singleton = 1")
         connection.execute("INSERT INTO paper_metadata (paper_id, payload) VALUES (?, ?)",
                            (str(paper_id), metadata.model_dump_json()))
+        self._add_identities(connection, paper_id, identities)
         self._database.record_paper_change(paper_id)
         return self._read(connection, paper_id)
 
