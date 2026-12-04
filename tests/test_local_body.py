@@ -243,7 +243,7 @@ def test_unconfirmed_local_terminal_retains_the_original_occupancy(tmp_path, ter
             assert app.state.workspace_tasks.active and registry.busy(paper.id)
     finally:
         # Assert shutdown separately so its expected error cannot hide a failed
-        # collection/occupancy assertion above.
+        # occupancy assertion above.
         with pytest.raises(RuntimeError, match='resources or state could not be settled'):
             client.__exit__(None, None, None)
 

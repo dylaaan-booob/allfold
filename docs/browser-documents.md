@@ -186,11 +186,10 @@ Retained host adaptations keep their [third-party notices](third-party.md).
 
 ## Internal combined Document operation
 
-The internal authenticated Bridge action is `extract_paper_metadata`, called by a
-captured Workspace branch through `BranchContext.execute_native()` after base
-Paper admission. It has no standalone public extraction button. Date/Abstract and
-independent PDF clues share one detached snapshot. The parallel necessary-API branch
-has separate resources; only all planned branch results and actual cleanup settle the Paper.
+Web Completion calls the authenticated `extract_paper_metadata` Bridge action for
+a shared Paper. Date and Abstract extraction and independent PDF clues share one
+detached snapshot. The native operation owns its article page through cleanup.
+A simultaneous body Download uses its own page under the same Session limits.
 
 The payload carries the existing workflow/task/Paper association,
 `workspace_identity` (the existing 64-hex live Workspace path/inode hash, **not**
@@ -242,7 +241,8 @@ size/work failures and malformed JSON-LD remain local diagnostics.
 A valid empty DTO is `retrieved`. Fixed local diagnostics distinguish JSON-LD or
 abstract failure from empty success. An independent PDF-reader failure can leave
 valid Date/Abstract data and vice versa; Web Completion reports partial failure while retaining the qualified increment. Page changes and normal owned-page cleanup do not
-retroactively revoke a returned result; Python commits using original Workspace/Paper/attempt eligibility.
+retroactively revoke a returned result. The shared Repository checks the exact
+Paper and Completion task, including the body acquisition freeze, at commit.
 
 ### Independent PDF clues and refresh
 

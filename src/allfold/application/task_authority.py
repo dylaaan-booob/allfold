@@ -39,13 +39,13 @@ class TaskAuthority:
     def from_inputs(cls, inputs, login, service_id, providers):
         providers = tuple(sorted(set(providers)))
         if not set(providers) <= set(PROVIDERS):
-            raise ValueError('Unknown collection Provider')
+            raise ValueError('Unknown Provider')
         entry, scope, authentication = None, None, False
         if service_id is not None:
             saved = inputs.browser
             service = next((row for row in saved.services if row.id == service_id), None)
             if service is None:
-                raise ServiceAccessUnavailable('Collection Service must be a saved Service', 'service-missing')
+                raise ServiceAccessUnavailable('Access requires a saved Service', 'service-missing')
             authentication = service.access_method == 'carsi'
             inputs.verify(service_ids=(service_id,), providers=providers, authentication=authentication)
             if service.access_method == 'manual' and (not login or login.prepared_authority(saved, service_id) is None):

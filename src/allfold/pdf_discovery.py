@@ -1,8 +1,9 @@
-"""Result-driven, lazy PDF source discovery, without collection or file writes.
+"""Result-driven PDF source discovery for a current material acquisition.
 
 The consumer owns the current transfer and reports its actual result. Merely
 returning a response with a PDF Content-Type does not complete a transfer here.
-IO capabilities are task-owned and are called only at their reached stage.
+The task owns transfer and publication. Discovery invokes source capabilities
+only when their stage is reached.
 """
 from __future__ import annotations
 
