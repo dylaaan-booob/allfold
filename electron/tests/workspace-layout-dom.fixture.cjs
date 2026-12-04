@@ -505,8 +505,8 @@ async function size([width,height],condition){
   await ready(`innerWidth===${contentWidth} && innerHeight===${contentHeight} && (${condition})`);
 }
 async function navigateInRenderer(view) {
-  const section=view==='login'?view:undefined;
-  const page=section?'workflows':view;
+  const section={login:'access',appearance:'appearance',settings:'application',library:'sources'}[view];
+  const page=['login','appearance'].includes(view)?'settings':view;
   for(let attempt=0;attempt<150;attempt++){
     if(window.workspaceNavigation.go(page,{section,instant:true}))return;
     await new Promise(resolve=>setTimeout(resolve,50));
@@ -1089,14 +1089,14 @@ async function verifyStyle() {
   const reads=()=>apiRequests.filter(route=>route==='/api/ui/workspace').length;
   const workspaceReads=reads();
   await click('#search-open');
-  await js("(()=>{const input=document.getElementById('s-search');input.value='>style';input.dispatchEvent(new Event('input'));})()");
+  await js("(()=>{const input=document.getElementById('s-search');input.value='>appearance';input.dispatchEvent(new Event('input'));})()");
   await click('#workspace-search-option-0');
-  await ready("workspaceNavigation.current()==='style' && document.querySelector('#style-preview-case img')?.naturalWidth>0");
-  assert.equal(await js("document.querySelectorAll('#style-content [data-case-id]').length"),12);
+  await ready("workspaceNavigation.current()==='settings' && !document.getElementById('settings-appearance').hidden && document.querySelector('#style-preview-case img')?.naturalWidth>0");
+  assert.equal(await js("document.querySelectorAll('#settings-appearance [data-case-id]').length"),12);
   assert.deepEqual(await js("Array.from(document.querySelectorAll('.style-section>h2'),node=>node.textContent)"),
     ['ARRAY CASE','COLOUR SCHEME','DISPLAY','PRESETS']);
-  assert.equal(await js("document.querySelectorAll('#style-content .style-display select').length"),7);
-  assert.equal(await js("document.querySelector('#style-view [data-sidebar],[data-style-group]')"),null);
+  assert.equal(await js("document.querySelectorAll('#settings-appearance .style-display select').length"),7);
+  assert.equal(await js("document.querySelector('#settings-appearance [data-sidebar],[data-style-group]')"),null);
   const before=await js("allfoldAppearance.preference('caseId')");
   await withChromiumInput(async cdp=>{
     await mouse(cdp,'mouseMoved',await pointerPoint('[data-case-id=blackout]'),false);
@@ -1145,16 +1145,16 @@ async function verifyStyle() {
   await ready(`${canvasCorner}==='${surface.slice(1)}'`);
   assert.equal(await js(canvasCorner),surface.slice(1));
   const scaled=await js(canvasSignature);
-  await navigate('style');await group('display');await select('arrayScale',100);await navigate('library');
+  await navigate('appearance');await group('display');await select('arrayScale',100);await navigate('library');
   await ready(`${canvasSignature}!==${scaled}`);
   await click('#open-journal-more');
   await ready(inspectionOpen);
   const expanded=await js(canvasSignature);
-  await navigate('style');await group('display');await select('inspectionScale',100);await navigate('library');
+  await navigate('appearance');await group('display');await select('inspectionScale',100);await navigate('library');
   if(!await js(inspectionOpen))await click('#open-journal-more');
   await ready(`${inspectionOpen} && ${canvasSignature}!==${expanded}`);
   await capture('library-inspection-style');
-  await navigate('style');await group('presets');await click('[data-delete-preset]');
+  await navigate('appearance');await group('presets');await click('[data-delete-preset]');
   assert.equal(await js("document.querySelectorAll('#style-user-presets [data-preset-id]').length"),0);
   assert.equal(reads(),workspaceReads,'Style actions fetched the Workspace again');
   await reloadWorkspace();
@@ -1164,7 +1164,7 @@ async function verifyStyle() {
 }
 
 async function verifyCustomCase() {
-  await navigate('style');
+  await navigate('appearance');
   const customCard='[data-case-id="custom"]',apply='#style-case-apply';
   const current="allfoldAppearance.preference('customCase')";
   const isCustom="allfoldAppearance.preference('caseId')==='custom'";
@@ -1239,7 +1239,7 @@ async function verifyCustomCase() {
   assert.equal(inspections(),before,'CUSTOM Browse generated Inspection frames in advance');
   await capture('ui03-custom-frost');
   const frosted=await js(canvasSignature);
-  await navigate('style');
+  await navigate('appearance');
   await click('#style-frost');
   await navigate('library');
   await ready(`${arrayReady} && ${canvasSignature}!==${frosted}`);
@@ -1260,7 +1260,7 @@ async function verifyCustomCase() {
   await capture('ui03-custom-inspection');
   await click('#back');
 
-  await navigate('style');
+  await navigate('appearance');
   await edit(second);
   assert.equal(await js(match(first)),true,'Editing replaced the saved CUSTOM recipe');
   const staleMask=new Promise(resolve=>{holdArtwork={resolve,path:'assets/cases/custom-masks/array-clear-m1.webp'};});
@@ -1277,7 +1277,7 @@ async function verifyCustomCase() {
   assert.equal(await js("allfoldAppearance.preference('frost')"),false,'Preset restored Frost');
   await reloadWorkspace();
   assert.ok(await js(`${isCustom} && ${match(first)}`));
-  await navigate('style');
+  await navigate('appearance');
   await ready(`${hero}?.naturalWidth>0`);
   await click('[data-case-id="white"]');
   const pendingPreset=new Promise(resolve=>{holdArtwork={resolve,path:'assets/cases/custom-masks/array-clear-m2.webp'};});
@@ -2053,7 +2053,7 @@ app.whenReady().then(async()=>{
         const abstractSize=parseFloat(getComputedStyle(abstract).fontSize);
         const controlSize=getComputedStyle($('next-paper')).fontSize;
         const palette=getComputedStyle(document.body).backgroundColor;
-        await navigate('style');
+        await navigate('appearance');
         const select=(name,value)=>{
           const field=$('style-'+name);field.value=value;field.dispatchEvent(new Event('change',{bubbles:true}));
         };
@@ -2581,7 +2581,7 @@ app.whenReady().then(async()=>{
       if(input!==$('s-entity-detail').querySelector('[data-service-field=url]') || document.activeElement!==input ||
         input.value!=='https://synthetic.test/draft')throw Error('Appearance change displaced the live Service draft');
       for(const name of ['palette','uiFont'])allfoldAppearance.setPreference(name,allfoldAppearance.selections.find(item=>item.name===name).defaultValue);
-      await navigate('style');await navigate('library');
+      await navigate('appearance');await navigate('library');
       assert(!directory.hidden && !details.hidden && input===$('s-entity-detail').querySelector('[data-service-field=url]') &&
         input.value==='https://synthetic.test/draft','Page round trip discarded Docked state or the Service draft');
       input.focus();window.layoutDraft=input;
@@ -2783,7 +2783,7 @@ app.whenReady().then(async()=>{
     assert.deepEqual(await js(visualObservation),beforeObservingResize,'Resize and observation changed visual history or preferences');
     await clickInspector('revert');
     await check(async navigate=>{
-      const $=id=>document.getElementById(id);await navigate('settings');
+      const $=id=>document.getElementById(id);await navigate('login');
       if($('s-settings').clientHeight<100)throw Error('Settings lost its parent height');
       for(const [key,min,max,label] of [['managedPageGlobalLimit','4','64','Managed pages total'],['managedPageServiceLimit','3','16','Pages per Service']]) {
         const input=document.querySelector(`[data-monitor="${key}"]`);
@@ -2791,7 +2791,7 @@ app.whenReady().then(async()=>{
       }
       if(document.querySelector('[data-monitor="pdfConcurrency"]'))throw Error('Inactive PDF controls must stay hidden');
       if($('s-save') || document.querySelector('.header-browse #s-save'))throw Error('ordinary global SAVE remains');
-      if($('s-settings').querySelector('[data-monitor="displayName"], #s-institution'))throw Error('Settings contains task-owned fields');
+      if($('s-settings').querySelector('[data-monitor="displayName"]') || !$('login-access-settings').contains($('s-institution')))throw Error('Institution fields are outside Settings Access');
       if($('s-settings').querySelector('.navigation-rail').getBoundingClientRect().width<36)throw Error('Settings navigation rail missing');
       const settings=$('s-settings'),main=settings.querySelector('.workspace-content'),system=$('settings-system-sidebar');
       const closed=main.clientWidth,tool=settings.querySelector('[data-sidebar-trigger]');
@@ -2805,7 +2805,7 @@ app.whenReady().then(async()=>{
       if(!system.hidden)throw Error('Outside pointer did not dismiss Settings System');
       window.visualDebug.inherit('workbench.sidebarMode');
       await navigate('settings');
-      if($('workflows-page').querySelector('[data-sidebar],#workflow-nav,#s-run') ||
+      if(document.querySelector('#workflows-page,#workflow-nav,#s-run') ||
           !$('s-provider-heading').getClientRects().length)throw Error('Provider settings are not in Application settings');
       if($('s-providers').children.length!==8)throw Error('Provider selection is missing');
       $('s-providers').querySelector('[data-provider=crossref]').click();
@@ -2927,12 +2927,12 @@ app.whenReady().then(async()=>{
           throw Error('Institution parameter is unavailable: '+key);
       }
     });
-    await capture('workflows-login-access');
+    await capture('settings-login-access');
     await clickInspector('edit');
-    await verifyViewportAndContent('#workflows-content');
+    await verifyViewportAndContent('#s-settings .s-settings-main');
     await selectComponent('content');
-    await highlightMatches('#workflows-content');
-    assert.equal(await js("Array.from(document.getElementById('developer-inspector-component').options,option=>option.value).join('|')"),'|content','Workflows reported nonexistent layout components');
+    await highlightMatches('#s-settings .s-settings-main');
+    assert.equal(await js("Array.from(document.getElementById('developer-inspector-component').options).some(option=>option.value==='leftSidebar')"),false,'Access reported a nonexistent left Sidebar');
     await clickInspector('preview');
 
     await check(async navigate=>{
