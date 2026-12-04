@@ -79,8 +79,6 @@ export async function requestDiagnosticBundle(taskId,csrf,fetcher=fetch) {
   }
   return response.blob();
 }
-export function resetImpact(scope,plan={}) {
-  return scope==='logs'
-    ? `将清除当前配置的 ${plan.history_records ?? 0} 条运行历史及技术诊断。Workspace、配置、Journals/Services、浏览器登录与已下载的诊断包保留。活动任务期间无法清除。`
-    : `将永久删除整个目录 ${plan.workspace || '已保存 Workspace'} 及其中全部文件，包括 Paper 库、Documents和你后来放入的文件。独立日志保留，旧任务将标记为重置前历史。`;
+export function resetImpact(plan={}) {
+  return `将清除当前配置的 ${plan.history_records ?? 0} 条任务历史及技术诊断。Repository、配置、Journals/Services、浏览器登录与已下载的诊断包保留。活动任务期间无法清除。`;
 }

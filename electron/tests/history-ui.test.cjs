@@ -70,13 +70,11 @@ test('diagnostic download carries CSRF and does not turn JSON errors into ZIP do
     JSON.stringify({message:'Task no longer retained'}),{status:409,headers:{'Content-Type':'application/json'}})),/Task no longer retained/);
 });
 
-test('reset scope descriptions have separate deletion boundaries',async()=>{
+test('the Logs Reset preview identifies the scope without offering Repository deletion',async()=>{
   const {resetImpact}=await import('../../frontend/ui/history-view.js');
-  assert.match(resetImpact('workspace',{workspace:'/synthetic/workspace'}),/Paper/);
-  assert.match(resetImpact('workspace',{workspace:'/synthetic/workspace'}),/日志保留/);
-  assert.match(resetImpact('logs',{history_records:3}),/3/);
-  assert.match(resetImpact('logs',{history_records:3}),/Workspace/);
-  assert.doesNotMatch(resetImpact('logs',{history_records:3}),/输入|Type RESET/);
+  assert.match(resetImpact({history_records:3}),/3/);
+  assert.match(resetImpact({history_records:3}),/Repository/);
+  assert.doesNotMatch(resetImpact({history_records:3}),/输入|Type RESET|永久删除/);
 });
 
 test('history filters by execution Service and exposes stable Paper identities and bounded Service totals',async()=>{

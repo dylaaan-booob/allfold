@@ -8,10 +8,10 @@ const rowIds=f=>items(f).map(row=>row.dataset.indexId);
 const selection=f=>f.get('paper-detail').dataset.paperId;
 const changeSource=async(f,id)=>{const input=f.get('list-source-filter');input.value=id;await input.emit('change');};
 const request=async()=>{throw Error('LIST has no direct workflow reads');};
-function entry(id,status,journal=first,title=id){return {paper:{id,status,title,identity_label:'pmid: 1234'},journal};}
+function entry(id,journal=first,title=id){return {paper:{id,title,identity_label:'pmid: 1234'},journal};}
 
-test('the Candidate Index opens Papers across followed sources and includes identity fallback',async()=>{
- const papers=[entry('paper-a','candidate'),entry('paper-b','candidate',second,null)];
+test('the Repository Index opens Papers across followed sources and includes identity fallback',async()=>{
+ const papers=[entry('paper-a'),entry('paper-b',second,null)];
  const f=await taskUI('workspace-list.js',{page:'workspace',papers,request});
  assert.deepEqual(rowIds(f),['paper-a','paper-b']);
  assert.match(items(f)[1].textContent,/pmid: 1234/);
@@ -20,23 +20,24 @@ test('the Candidate Index opens Papers across followed sources and includes iden
  assert.equal(items(f)[1].getAttribute('aria-current'),'true');
 });
 
-test('LIST opens identity-only Downloaded and Trash entries with no independent reads or timers',async()=>{
- const papers=['downloaded','trash'].map(status=>entry(status+'-identity',status,unassigned,null));
- const f=await taskUI('workspace-list.js',{page:'workspace',papers,request});
- for(const status of ['downloaded','trash']){
-   await f.get('list-'+status).emit('click');
-   assert.equal(f.get('list-view').dataset.status,status);
-   assert.deepEqual(rowIds(f),[status+'-identity']);
-   assert.equal(items(f)[0].textContent,'01pmid: 1234');
-   await items(f)[0].emit('click');
-   assert.equal(selection(f),status+'-identity');
- }
+test('a Workspace switch filters membership while the shared Reader can still open a Paper in Repository',async()=>{
+ const papers=[entry('first'),entry('shared',second),entry('third',second)];
+ const f=await taskUI('workspace-list.js',{page:'workspace',papers,membership:['first','shared'],request});
+ assert.deepEqual(rowIds(f),['first','shared']);
+ await items(f)[1].emit('click');
+ f.setMembership(['shared','third']);
+ await f.window.emit('workspace-data-changed');
+ assert.deepEqual(rowIds(f),['shared','third']);
+ assert.equal(selection(f),'shared');
+ assert.equal(f.window.workspaceList.openPaper('first'),true);
+ assert.deepEqual(rowIds(f),['first','shared','third']);
+ assert.equal(selection(f),'first');
  await f.tick();assert.equal(f.calls.length,0);
 });
 
-test('the selected source filters all statuses, and an empty followed source can be cleared explicitly',async()=>{
- const papers=[entry('a','candidate'),entry('b','candidate',unassigned),entry('c','downloaded',unassigned),entry('d','trash',unassigned)];
- const f=await taskUI('workspace-list.js',{page:'workspace',papers,sources:[first,second],request});
+test('source filtering applies to the selected Workspace and can be cleared explicitly',async()=>{
+ const papers=[entry('a'),entry('b',unassigned),entry('c',second),entry('d',unassigned)];
+ const f=await taskUI('workspace-list.js',{page:'workspace',papers,membership:['a','b','d'],sources:[first,second],request});
  assert.deepEqual(f.get('list-source-filter').children.map(option=>option.value),['',first.key,second.key,'unassigned']);
  await changeSource(f,first.key);
  assert.equal(selection(f),'a');
@@ -48,14 +49,9 @@ test('the selected source filters all statuses, and an empty followed source can
  assert.equal(f.get('list-source-filter').value,second.key);
  await f.get('list-clear-source').emit('click');
  assert.equal(f.get('list-source-filter').value,'');
- assert.deepEqual(rowIds(f),['a','b']);
+ assert.deepEqual(rowIds(f),['a','b','d']);
  await changeSource(f,'unassigned');
- assert.deepEqual(rowIds(f),['b']);
- await f.get('list-downloaded').emit('click');
- assert.equal(f.get('list-source-filter').value,'unassigned');
- assert.deepEqual(rowIds(f),['c']);
- await f.get('list-trash').emit('click');
- assert.deepEqual(rowIds(f),['d']);
+ assert.deepEqual(rowIds(f),['b','d']);
 });
 
 test('an unchanged LIST Paper update keeps the selected row and Reader position',async()=>{
@@ -69,22 +65,21 @@ test('an unchanged LIST Paper update keeps the selected row and Reader position'
  assert.equal(f.get('list-reader').hidden,false);
 });
 
-test('Reader follows a selected Paper into its current status and source, then clears when it becomes invisible',async()=>{
- const chosen=entry('chosen','candidate');
- const papers=[chosen,entry('other','downloaded',unassigned)];
+test('Reader follows the current source, then clears selection when a Paper leaves this Workspace',async()=>{
+ const chosen=entry('chosen');
+ const papers=[chosen,entry('other',unassigned)];
  const f=await taskUI('workspace-list.js',{page:'workspace',papers,sources:[first,second],request});
  await changeSource(f,first.key);
  assert.equal(selection(f),'chosen');
- chosen.paper.status='downloaded';chosen.journal=second;
+ chosen.journal=second;
  await f.window.emit('workspace-data-changed');
- assert.equal(f.get('list-view').dataset.status,'downloaded');
  assert.equal(f.get('list-source-filter').value,second.key);
  assert.deepEqual(rowIds(f),['chosen']);
  chosen.journal=unassigned;
  await f.window.emit('workspace-data-changed');
  assert.equal(f.get('list-source-filter').value,'unassigned');
  assert.equal(selection(f),'chosen');
- chosen.paper.status=null;
+ f.setMembership(['other']);
  await f.window.emit('workspace-data-changed');
  assert.equal(selection(f),undefined);
  assert.deepEqual(rowIds(f),['other']);
@@ -92,7 +87,7 @@ test('Reader follows a selected Paper into its current status and source, then c
 });
 
 test('Reader keys retain the current Paper and the stepper wraps through filtered results',async()=>{
- const papers=[entry('a','candidate'),entry('b','candidate',second),entry('c','candidate')];
+ const papers=[entry('a'),entry('b',second),entry('c')];
  const f=await taskUI('workspace-list.js',{page:'workspace',papers,request});
  await changeSource(f,first.key);
  assert.deepEqual(rowIds(f),['a','c']);
@@ -106,30 +101,27 @@ test('Reader keys retain the current Paper and the stepper wraps through filtere
  assert.equal(selection(f),'c');
 });
 
-test('Paper lookup returns from Library and reveals the target’s current status and source',async()=>{
- const papers=[entry('candidate-1','candidate'),entry('downloaded-1','downloaded',second),entry('trash-1','trash',unassigned)];
+test('Paper lookup returns from Library and reveals the target source',async()=>{
+ const papers=[entry('paper-1'),entry('paper-2',second),entry('paper-3',unassigned)];
  const f=await taskUI('workspace-list.js',{page:'workspace',papers,request});
  await changeSource(f,first.key);
  f.setPage('library');
- assert.equal(f.window.workspaceList.openPaper('downloaded-1'),true);
+ assert.equal(f.window.workspaceList.openPaper('paper-2'),true);
  assert.equal(f.page(),'workspace');
- assert.equal(f.get('list-view').dataset.status,'downloaded');
  assert.equal(f.get('list-source-filter').value,second.key);
- assert.equal(selection(f),'downloaded-1');
- assert.equal(f.window.workspaceList.openPaper('trash-1'),true);
- assert.equal(f.get('list-view').dataset.status,'trash');
- assert.deepEqual(rowIds(f),['trash-1']);
- assert.equal(selection(f),'trash-1');
+ assert.equal(selection(f),'paper-2');
+ assert.equal(f.window.workspaceList.openPaper('paper-3'),true);
+ assert.deepEqual(rowIds(f),['paper-3']);
+ assert.equal(selection(f),'paper-3');
 });
 
-test('a deep link waits for Workspace readiness and selects the actual Paper status',async()=>{
- const f=await taskUI('workspace-list.js',{page:'workspace',papers:[entry('trash-1','trash')],request,bridgeReady:false,
-   initialLink:{view:'candidates',paper:'trash-1'}});
+test('a deep link waits for Repository readiness and opens the Paper',async()=>{
+ const f=await taskUI('workspace-list.js',{page:'workspace',papers:[entry('paper-3')],request,bridgeReady:false,
+   initialLink:{view:'list',paper:'paper-3'}});
  assert.equal(selection(f),undefined);
  f.setBridgeReady(true);
  await f.window.emit('workspace-ready');
- assert.equal(f.get('list-view').dataset.status,'trash');
- assert.equal(selection(f),'trash-1');
+ assert.equal(selection(f),'paper-3');
 });
 
 test('a missing linked Paper clears selection and reports the missing target',async()=>{
@@ -137,6 +129,6 @@ test('a missing linked Paper clears selection and reports the missing target',as
  assert.equal(selection(f),undefined);
  assert.deepEqual(rowIds(f),['paper-1']);
  assert.equal(f.get('list-empty').hidden,false);
- assert.match(f.get('list-empty').textContent,/Paper.*不在当前/);
- assert.match(f.calls.find(call=>call[0]==='notice')[1],/Paper.*不在当前/);
+ assert.match(f.get('list-empty').textContent,/Repository.*没有该 Paper/);
+ assert.match(f.calls.find(call=>call[0]==='notice')[1],/Repository.*没有该 Paper/);
 });

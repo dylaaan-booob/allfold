@@ -12,10 +12,10 @@ function renderer({workspace='library',paperIds=[],servicePaperIds={}}={}) {
     onChange(name,callback){listeners.set(name,callback);},
   };
   window.paperStore={*ids(){yield* paperIds;},*idsForService(id){yield* servicePaperIds[id] || [];},onConflict(){}};
-  const allfoldUI={workspaceId:undefined,request(path,body,{signal}) {
+  const allfoldUI={repositoryId:undefined,request(path,body,{signal}) {
     assert.equal(body,undefined);
     const query=new URL(path,'http://127.0.0.1').searchParams;
-    return deferred({workspace:query.get('workspace_id'),ids:query.getAll('paper_id'),signal});
+    return deferred({workspace:query.get('repository_id'),ids:query.getAll('paper_id'),signal});
   }};
   function deferred(values) {
     return new Promise((resolve,reject)=>calls.push({...values,resolve,reject}));
@@ -27,7 +27,7 @@ function renderer({workspace='library',paperIds=[],servicePaperIds={}}={}) {
   const updates=window.createPaperUpdates({
     async sync(signal){
       const value=await deferred({full:true,signal});
-      if(!signal.aborted)allfoldUI.workspaceId=value;
+      if(!signal.aborted)allfoldUI.repositoryId=value;
     },
     apply:value=>applied.push(value),report:error=>reports.push(error.message),
   });
@@ -114,7 +114,7 @@ test('a disconnected initial read stays unready until the new connection establi
   assert.equal(ready,false);assert.equal(first.signal.aborted,true);
   page.connected(true);page.notify('workspace-structure',[],'reconnect');await flush();
   assert.equal(calls.length,1);calls.shift().resolve('current');await initialized;
-  assert.equal(page.allfoldUI.workspaceId,'current');
+  assert.equal(page.allfoldUI.repositoryId,'current');
 });
 
 test('fresh hints recover a healthy but still focused connection with no periodic retries',async()=>{

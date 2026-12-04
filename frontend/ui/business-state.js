@@ -7,6 +7,7 @@
     settings: '/api/ui/settings?accepted=true',
     history: '/api/history',
     'browser-services': '/api/ui/browser-services',
+    'research-workspace': '/api/research/workspaces',
   };
   const domains = new Map(Object.keys(paths).map(domain => [domain, {listeners: new Set(), dirty: true}]));
   const changes = new Map();
