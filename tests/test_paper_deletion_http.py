@@ -55,6 +55,29 @@ def paper_directory(path, paper, contents=b'fixture'):
     return directory
 
 
+@pytest.mark.parametrize('action', ['preview', 'confirm'])
+def test_deletion_requires_current_renderer_context(tmp_path, action):
+    config, path = write_valid_config(tmp_path)
+    path.mkdir()
+    with PaperRepository.create(path) as repository:
+        workspace = repository.create_workspace('Methods')
+        paper = add_paper(repository, workspace, 'unreferenced')
+        repository.remove_membership(workspace.id, paper.id)
+
+    app = create_app(config, electron_bridge=OfflineBridge())
+    with connect(app) as client:
+        request = bind(client, app)
+        if action == 'confirm':
+            plan = review(client, request)
+            request |= dict(confirmation_token=plan['confirmation_token'], disposition='permanent')
+        url = f'{DELETION}/{action}'
+        context = client.headers.pop(CONTEXT_HEADER)
+        missing = client.post(url, json=request)
+        assert missing.status_code == 409 and missing.headers[CONTEXT_HEADER] == context
+        client.headers[CONTEXT_HEADER] = context
+        assert client.post(url, json=request).status_code == 200
+
+
 def test_removed_workspace_deletes_only_its_final_memberships_and_complete_directories(tmp_path):
     config, path = write_valid_config(tmp_path)
     path.mkdir()
@@ -202,6 +225,42 @@ def test_stale_confirmation_and_replaced_directory_grant_no_new_deletion_authori
         plan = review(client, request)
         shutil.rmtree(directory)
         assert confirm(client, request, plan).json()['deleted_paper_ids'] == [str(first.id)]
+
+
+def test_directory_replaced_during_disposal_move_returns_to_original_path(tmp_path, monkeypatch):
+    from allfold.persistence import paper_deletion_files
+
+    config, path = write_valid_config(tmp_path)
+    path.mkdir()
+    with PaperRepository.create(path) as repository:
+        workspace = repository.create_workspace('Methods')
+        paper = add_paper(repository, workspace, 'replaced-during-move')
+        repository.remove_membership(workspace.id, paper.id)
+    directory = paper_directory(path, paper, b'original files')
+    held = tmp_path / 'held'
+    replacement = tmp_path / 'replacement'
+    replacement.mkdir()
+    (replacement / 'keep.txt').write_bytes(b'replacement files')
+    move = paper_deletion_files._move_exclusive
+
+    def replace_before_move(source, destination, source_directory, destination_directory):
+        if source == directory.name:
+            directory.rename(held)
+            replacement.rename(directory)
+        return move(source, destination, source_directory, destination_directory)
+
+    app = create_app(config, electron_bridge=OfflineBridge())
+    with connect(app) as client:
+        request = bind(client, app)
+        plan = review(client, request)
+        monkeypatch.setattr(paper_deletion_files, '_move_exclusive', replace_before_move)
+        result = confirm(client, request, plan).json()
+        assert result['deleted_paper_ids'] == []
+        assert result['failures'][0]['paper_id'] == str(paper.id)
+        assert (held / 'body' / 'processed' / 'leftover.md').read_bytes() == b'original files'
+        assert (directory / 'keep.txt').read_bytes() == b'replacement files'
+        preview = review(client, request)
+        assert preview['paper_count'] == 1 and preview['unavailable_directories'] == 0
 
 
 def test_unreferenced_deletion_preserves_staging_exclusions_and_history_facts(tmp_path):

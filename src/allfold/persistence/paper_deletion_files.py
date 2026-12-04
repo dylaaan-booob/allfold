@@ -164,12 +164,15 @@ class ManagedPaperDeletionFiles:
             if target.slot is None:
                 target.slot = _open_child(stack, name, target.disposal, create=True, private=True)
             self._verify_location(root, name, target)
+            moved_without_proof = False
             try:
                 if target.staged is None:
                     target.staged = self._stage_name(name, target.fd)
                     _require_directory(name, target.documents, target.fd)
                     _move_exclusive(name, target.staged, target.documents, target.slot)
+                    moved_without_proof = True
                 _require_directory(target.staged, target.slot, target.fd)
+                moved_without_proof = False
                 self._verify_location(root, name, target)
                 if trash is None:
                     _walk(target.fd, remove=True)
@@ -188,7 +191,10 @@ class ManagedPaperDeletionFiles:
                 try:
                     self._verify_location(root, name, target)
                     if _entry(target.staged, target.slot) is not None:
-                        _require_directory(target.staged, target.slot, target.fd)
+                        # Undo our rename even if the public entry changed during it.
+                        # A prior or already verified slot still needs the expected inode.
+                        if not moved_without_proof:
+                            _require_directory(target.staged, target.slot, target.fd)
                         _move_exclusive(target.staged, name, target.slot, target.documents)
                     os.rmdir(name, dir_fd=target.disposal)
                 except (OSError, UnsafePaperDatabase):

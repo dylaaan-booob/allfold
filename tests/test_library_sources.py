@@ -244,6 +244,44 @@ def test_configured_issn_does_not_merge_distinct_openalex_sources(tmp_path):
             assert [item['title'] for item in result['items']] == expected
 
 
+def test_serial_with_two_saved_journals_has_its_own_paper_scope(tmp_path):
+    from allfold.config import AccessService
+    from allfold.models import ExternalIds
+    from allfold.persistence.paper_models import PaperMetadata
+    from allfold.persistence.paper_repository import PaperRepository
+    from allfold.source_identity import SerialSource
+    from library_helpers import research_fixture
+
+    config, workspace = write_valid_config(tmp_path)
+    print_service = AccessService.create('Print service')
+    online_service = AccessService.create('Online service')
+    seed_library(config,
+        JournalConfig(name='Saved print journal', issn='0006-341X', access_service_id=print_service.id),
+        JournalConfig(name='Saved online journal', eissn='1541-0420', access_service_id=online_service.id),
+        access_services=(print_service, online_service))
+    workspace.mkdir()
+    with PaperRepository.create(workspace) as repository:
+        workspace_id = research_fixture(repository).id
+        stored = repository.admit_paper(workspace_id, direct_ids=ExternalIds(doi='10.5555/ambiguous-serial'),
+            metadata=PaperMetadata(title='Paper with conflicting configured aliases', source_name='Reported journal',
+                source_identity=SerialSource(issn_l='0006-341X', eissn='1541-0420')))
+        paper_id = str(stored.paper.id)
+
+    with TestClient(create_app(config, electron_bridge=OfflineBridge()), base_url='http://localhost') as client:
+        directory = client.get('/api/ui/library/sources').json()
+        configured = {row['key']: (row['service_id'], row['paper_count'])
+                      for row in directory['items'] if row['configured']}
+        assert configured == {'issn:0006-341X': (print_service.id, 0), 'issn:1541-0420': (online_service.id, 0)}
+        actual, = [row for row in directory['items'] if row['paper_count']]
+        assert not actual['configured'] and actual['service_id'] is None
+        assert set(actual['actual_identifiers']) == {'0006-341X', '1541-0420'}
+        paper, = client.get('/api/ui/workspace').json()['papers']
+        assert paper['id'] == paper_id and paper['source_key'] == actual['key']
+        result = client.get('/api/research/workspaces/views/read', params=dict(
+            scope='library_papers', repository_id=directory['repository_id'], source_key=actual['key'])).json()
+        assert [row['paper_id'] for row in result['items']] == [paper_id]
+
+
 def test_a_known_openalex_journal_requires_explicit_issn_to_configure(tmp_path):
     from allfold.models import ExternalIds
     from allfold.persistence.paper_models import PaperMetadata

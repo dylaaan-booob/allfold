@@ -325,7 +325,7 @@
     }
     launcher.setAttribute('aria-expanded',String(!panel.hidden));
     $('context').textContent=context;
-    groups.get('reader').details.hidden=!document.getElementById('list-view').checkVisibility();
+    groups.get('reader').details.hidden=!document.getElementById('list-view').checkVisibility({visibilityProperty:true});
     groups.get('grid').details.hidden=!gridViewport();
     for(const key of ['array','arrayPositions','shelves'])groups.get(key).details.hidden=!array;
     preview.setAttribute('aria-pressed',String(!editingLayout));edit.setAttribute('aria-pressed',String(editingLayout));

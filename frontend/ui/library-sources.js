@@ -145,7 +145,7 @@ export function mountLibrarySources({editor,visible}) {
       candidates.replaceChildren(...options.map((option,i)=>new Option(`${option.identifier} · ${option.name}`,String(i))));
     }
     candidates.parentElement.hidden=row.configured || options.length<=1;
-    configure.hidden=(!row.configured && (!row.identity || row.identity.kind==='platform'));
+    configure.hidden=!row.configured && (!row.identity || row.identity.kind==='platform' || row.key.startsWith('serial:'));
     configure.disabled=!editable || (!row.configured && requiresIssn && !options.length);
     configure.textContent=row.configured?'Remove Source':'Add Source';
     if(!row.configured && requiresIssn && !options.length && !fileStatus.textContent)
@@ -389,7 +389,16 @@ export function mountLibrarySources({editor,visible}) {
 
 
   const sourceReadsActive=()=>visible() || $('workspace-search').open;
-  window.addEventListener('quick-open-shown',()=>{business.activate('library-sources');business.activate('library');});
+  function activateReads(){
+    business.activate('library-sources');business.activate('library');
+  }
+  let sourcesVisible=visible();
+  window.addEventListener('quick-open-shown',activateReads);
+  window.addEventListener('workspace-navigation-state',()=>{
+    const wasVisible=sourcesVisible;
+    sourcesVisible=visible();
+    if(sourcesVisible && !wasVisible)activateReads();
+  });
   business.watch('library-sources',(data,{error}={})=>{
     if(error){directoryIssue=error.message;render();return;}
     const previous=snapshot?.association_revision;
@@ -424,9 +433,9 @@ export function mountLibrarySources({editor,visible}) {
     },
   });
   function activate(){
-    if(visible()){
-      business.activate('library-sources');business.activate('library');
-    }else lookup?.abort();
+    sourcesVisible=visible();
+    if(sourcesVisible)activateReads();
+    else lookup?.abort();
     coverView.show();
   }
   return {root,activate,render,focus:()=>coverView.focus(),focusAdd:()=>$('s-add-journal').focus(),invalidate};

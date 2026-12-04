@@ -107,16 +107,26 @@ def _current_state(raw):
     ), allow_legacy_names=True)
 
 
+def _old_journals(rows, field):
+    if not isinstance(rows, list):
+        raise ValueError(f"Invalid old Library collection: {field}")
+    journals = []
+    for journal in rows:
+        if not isinstance(journal, dict):
+            raise ValueError("Invalid Library Journal")
+        journals.append(JournalConfig.model_validate({
+            key: value for key, value in journal.items() if key not in {"group", "labels"}
+        }))
+    return journals
+
+
 def _convert_old_state(raw):
     required = {"journals", "access_services", "groups", "custom_labels"}
     optional = {"source_preferences", "unfollowed_journals", "detached_source_access"}
-    if set(raw) - optional != required or any(not isinstance(raw[key], list) for key in required):
+    if set(raw) - optional != required or any(not isinstance(raw[key], list) for key in required - {"journals"}):
         raise ValueError("Invalid Library schema")
-    journals = []
-    for journal in raw["journals"]:
-        if not isinstance(journal, dict):
-            raise ValueError("Invalid Library Journal")
-        journals.append({key: value for key, value in journal.items() if key not in {"group", "labels"}})
+    journals = _old_journals(raw["journals"], "journals")
+    validate_journal_configs(_old_journals(raw.get("unfollowed_journals", []), "unfollowed_journals"))
 
     preferences = raw.get("source_preferences", [])
     if not isinstance(preferences, list):

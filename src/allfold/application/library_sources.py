@@ -188,7 +188,10 @@ class RepositorySources:
         for key, group, identifiers, configured in groups:
             # A Paper belongs to exactly one Source. Explicit Source IDs cannot
             # merge across reused ISSNs or be copied into two configured rows.
-            if key in sources:
+            if key.startswith('issn:') and len(configured) > 1:
+                # The canonical ISSN may belong to one of several configured rows.
+                target = 'serial:' + key.removeprefix('issn:')
+            elif key in sources:
                 target = key
             else:
                 matches = configured - ambiguous_journals if key.startswith('openalex:') else configured

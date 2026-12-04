@@ -267,7 +267,7 @@ app.whenReady().then(async()=>{
       if(control.value!=='docked' || !control.checkVisibility() || control.disabled)throw Error('Browser cannot edit resolved Sidebar mode');
       control.value='overlay';control.dispatchEvent(new Event('change',{bubbles:true}));
     })()`);
-    await ready(()=>host("!document.getElementById('developer-inspector').hidden && document.getElementById('developer-inspector-context').textContent==='Browser' && document.querySelector('[data-visual-group=array]').hidden"),'Browser Inspector active context');
+    await ready(()=>host("!document.getElementById('developer-inspector').hidden && document.getElementById('developer-inspector-context').textContent==='Browser' && document.querySelector('[data-visual-group=array]').hidden && document.querySelector('[data-visual-group=reader]').hidden"),'Browser Inspector active context');
     assert(await host("!document.getElementById('browser-tabs-sidebar').hidden"),'Changing mode closed Browser Tabs');
     await ready(()=>Promise.resolve(browser.presentation.suspended && browser.presentation.bounds.x===closed.x),'Overlay releases Docked width while covered');
     const overlayBounds={...browser.presentation.bounds};
@@ -295,6 +295,19 @@ app.whenReady().then(async()=>{
     await page("code.value='' ");await completeChallenge();await page('scrollTo(0,0)');await capture('shipped-docked-tabs-zoom125');
     await click(win.webContents,'#browser-return');await ready(()=>host("workspaceNavigation.current()==='workspace'&&document.getElementById('view-paper-title').textContent==='Synthetic downloaded paper'"),'Browser returns to the same Paper');
     win.webContents.setZoomFactor(1);await size(...windowSize);
+    await search('Synthetic Journal 0000-0001');await key(win.webContents,'Enter');
+    await ready(()=>host("!document.getElementById('journal-sidebar').hidden && document.getElementById('s-source-name').textContent==='Synthetic Journal'"),'Source File before opening Browser');
+    await click(win.webContents,'#browser-open');await measured('Browser from Source File');
+    await host("(businessState.onChange('library',()=>{window.sourceChangeReceived=true;}),true)");
+    const sourceReads=()=>requests.filter(request=>request.route==='/api/ui/library/sources').length;
+    const beforeSourceChange=sourceReads();
+    sourceDirectory.items[0].name='Updated Synthetic Journal';
+    businessSocket.change('library');
+    await ready(()=>host('window.sourceChangeReceived===true'),'Library invalidation received while covered by Browser');
+    assert(sourceReads()===beforeSourceChange,'A hidden Library Sources surface started a new read');
+    await click(win.webContents,'#browser-return');
+    await ready(()=>host("workspaceNavigation.current()==='library' && !document.getElementById('journal-sidebar').hidden && document.getElementById('s-source-file').dataset.sourceKey==='issn:0000-0001' && document.getElementById('s-source-name').textContent==='Updated Synthetic Journal'"),'Browser return refreshes the selected Source File');
+
     await click(win.webContents,'#settings-open');
     await click(win.webContents,'[data-settings-open="appearance"]');
     win.webContents.focus();

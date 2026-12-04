@@ -272,6 +272,7 @@ def install_business_state(app: FastAPI, changes: BusinessChanges, *, authority:
         path = request.url.path
         paper_path = path == "/api/papers" or path.startswith("/api/papers/")
         research_path = path == "/api/research/workspaces" or path.startswith("/api/research/workspaces/")
+        deletion_path = path in ("/api/papers/deletion/preview", "/api/papers/deletion/confirm")
         repository_request = paper_path or research_path or path == "/api/ui/workspace"
         library_request = path == "/api/ui/library" or path.startswith("/api/ui/library/")
         guarded = repository_request or library_request
@@ -279,7 +280,7 @@ def install_business_state(app: FastAPI, changes: BusinessChanges, *, authority:
             stamp = changes.context_stamp
             expected = request.headers.get(CONTEXT_HEADER) if guarded else None
             message = "Library context changed" if library_request else "Repository context changed"
-            must_supply_context = research_path and request.method == "POST"
+            must_supply_context = request.method == "POST" and (research_path or deletion_path)
             if (must_supply_context or expected is not None) and expected != stamp:
                 return _context_conflict(message, stamp)
             if paper_path or research_path:

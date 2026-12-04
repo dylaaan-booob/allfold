@@ -72,3 +72,25 @@ def test_conversion_reports_retired_mappings_before_commit_and_preserves_active_
         revision, payload = connection.execute('SELECT revision, payload FROM user_scopes').fetchone()
     assert revision == 8
     assert set(json.loads(payload)) == {'journals', 'access_services', 'sources', 'platform_categories'}
+
+
+@pytest.mark.parametrize('archive', [
+    {'name': 'Removed journal', 'issn': '0090-5364'},
+    ['Removed journal'],
+    [{'name': 'Removed journal'}],
+], ids=['not-a-list', 'not-a-row', 'missing-issn'])
+def test_invalid_archived_journals_block_library_conversion(tmp_path, archive):
+    path = tmp_path / 'allfold.yaml'
+    database = user_state_path(path)
+    database.parent.mkdir()
+    raw = json.dumps({'journals': [], 'groups': [], 'custom_labels': [], 'access_services': [],
+                      'unfollowed_journals': archive})
+    with sqlite3.connect(database) as connection:
+        connection.execute('CREATE TABLE user_scopes ' + USER_SCOPES_SCHEMA)
+        connection.execute('INSERT INTO user_scopes VALUES (?, 7, ?)', (str(path.resolve()), raw))
+
+    with pytest.raises(UserStateError, match='Unable to read user state'):
+        load_user_state(path)
+
+    with sqlite3.connect(database) as connection:
+        assert connection.execute('SELECT revision, payload FROM user_scopes').fetchone() == (7, raw)
