@@ -70,7 +70,7 @@ function renderReadingControls({background=false}={}) {
   if(collection.cleaning_up)collectionStatus='正在清理采集资源…';
   else if(!collection.active && paper.occupancy.collection)collectionStatus='正在等待此前的采集资源释放…';
   else if(!collection.active && ['queued','running'].includes(collection.status))collectionStatus='上次采集未结束';
-  else if(collection.status==='failed' && collection.reason==='storage-error')collectionStatus='采集已结束，但数据库终态保存失败；存储恢复后可重试。';
+  else if(collection.status==='failed' && collection.reason==='storage-error')collectionStatus='采集已结束，但数据库终态保存失败。';
   else if(collection.reason && ['failed','cancelled'].includes(collection.status))
     collectionStatus+=' · '+collection.reason;
   if(collection.warning)collectionStatus=[collectionStatus,collection.warning].filter(Boolean).join(' ');
@@ -126,13 +126,13 @@ function renderBodyControls(paper) {
 }
 async function bodyAction(action) {
   const paper=currentPaper();if(!paper || bodyRequests.has(paper.id))return;
-  const workspace=paper.repository_id,epoch=allfoldUI.repositoryEpoch,id=paper.id;
+  const repositoryId=paper.repository_id,epoch=allfoldUI.repositoryEpoch,id=paper.id;
   const qualification=action==='cancel'?{task_id:paper.download.task_id,attempt:paper.download.attempt}:
     ['open','locate'].includes(action)?{body_generation:paper.download.qualification.body_generation}:
       {qualification:{...paper.download.qualification,attempt:paper.download.attempt}};
   bodyRequests.add(id);renderBodyControls(paper);
   try {
-    const result=await allfoldUI.request(`/api/papers/${id}/body/${action}`,{repository_id:workspace,...qualification});
+    const result=await allfoldUI.request(`/api/papers/${id}/body/${action}`,{repository_id:repositoryId,...qualification});
     const message=confirmPaperCommand(result,id,epoch);
     if(epoch===allfoldUI.repositoryEpoch){
       if(message)allfoldUI.notice(message);
@@ -396,7 +396,7 @@ const paperUpdates=window.createPaperUpdates({
 window.uiWorkspace={
   ready:()=>ready,
   async refresh(){
-    const work=paperUpdates.synchronize();
+    const work=paperUpdates.synchronize().then(()=>researchWorkspaces.refresh());
     explicitSync=work;syncNavigation();
     try{
       await work;

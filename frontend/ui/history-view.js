@@ -12,7 +12,7 @@ const fieldNames={abstract:'摘要',authors:'作者',publication_date:'出版日
 const reasons={runtime_interrupted:'上次运行未留下可确认的最终结果。',connection_lost:'连接中断，最终结果可能未确认。',
   cancelled:'任务已取消。',partial:'部分工作未完成，请展开查看结果。',failed:'任务未完成，请查看问题并导出诊断。',
   needs_attention:'需要人工处理后再继续。',
-  configuration_changed:'配置已变化，任务已停止；请检查当前设置。',workspace_changed:'Workspace 已变化，请核对当前 Paper。',
+  configuration_changed:'配置已变化，任务已停止；请检查当前设置。',workspace_changed:'Repository 已变化，请核对当前 Paper。',
   service_unassigned:'尚未匹配到已保存的 Service。',no_candidates:'当前范围没有候选记录。',
   blocked:'任务被安全检查阻止，请检查当前状态。',browser_unavailable:'Electron 未连接，请重新启动应用后检查任务。',
   invalid_configuration:'配置需要修正，请检查 Settings。',write_failed:'本地写入未完成，请检查文件状态。',unknown:'任务需要进一步检查。'};
@@ -51,7 +51,7 @@ export function renderHistoryRecord(record) {
   const serviceCounts=(details.service_statistics || []).map(service=>`<p>${esc(service.service_id || service.service_assignment)} · ${Object.entries(service).filter(([key,value])=>metrics[key] && Number.isInteger(value)).map(([key,value])=>`${esc(metrics[key])} ${value}`).join(' · ')}</p>`).join('');
   return `<article class="history-record" data-history-task="${esc(record.task_id)}">
     <div class="history-record-title"><h3>${esc(title)}</h3><strong>${esc(status)}</strong></div>
-    <p class="s-help">${esc(time(record.started_at))} → ${esc(time(record.ended_at))}${record.before_workspace_reset?' · Workspace 重置前的历史任务':''}</p>
+    <p class="s-help">${esc(time(record.started_at))} → ${esc(time(record.ended_at))}</p>
     ${counts.length?`<p class="history-counts">${counts.map(esc).join(' · ')}</p>`:''}
     ${[...new Set(messages.filter(Boolean))].map(message=>`<p class="history-impact">${esc(message)}</p>`).join('')}
     <details><summary>业务详情</summary>

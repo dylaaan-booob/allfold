@@ -156,8 +156,8 @@ function openPaper(id) {
 window.workspaceList={
   openPaper,
   enter(){
-    if(reader.ready()){$('mode-label').textContent=`LIST / ${status.toUpperCase()}`;renderSelection();}
-    else $('mode-label').textContent='LIST';
+    $('mode-label').textContent='LIST';
+    if(reader.ready())renderSelection();
     $('list-content').focus({preventScroll:true});
   },
 };
