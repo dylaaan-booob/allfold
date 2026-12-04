@@ -73,20 +73,19 @@ def test_native_import_stops_only_current_web_completion_after_body_commit(tmp_p
 
 
 def test_older_repository_remains_intact_when_settings_bind_a_fresh_directory(tmp_path):
-    from contextlib import closing
-    import sqlite3
     from electron_test_helpers import OfflineBridge
-    from settings_api_helpers import form
+    from safety_config_helpers import current_library
+    from settings_api_helpers import form, retired_repository
 
-    config, repository_path, paper = create_paper(tmp_path)
+    config = current_library(tmp_path)[0]
+    repository_path = config.parent / 'workspace'
+    retired_id, _ = retired_repository(repository_path)
     previous = repository_path / 'papers.sqlite'
-    with closing(sqlite3.connect(previous)) as connection:
-        connection.execute('PRAGMA user_version = 8')
     before = previous.read_bytes()
     app = create_app(config, electron_bridge=OfflineBridge(), diagnostics_root=tmp_path / 'logs')
     with TestClient(app, base_url='http://localhost') as client:
         refused = client.get('/api/ui/workspace')
-        assert refused.status_code == 409 and 'schema 8' in refused.json()['message']
+        assert refused.status_code == 409 and 'retired structure' in refused.json()['message']
         assert previous.read_bytes() == before
         settings = client.get('/api/ui/settings').json()
         saved = client.post('/settings/save', data=form(settings) | {'output_dir': 'fresh-repository'})
@@ -96,5 +95,5 @@ def test_older_repository_remains_intact_when_settings_bind_a_fresh_directory(tm
         created = client.post('/api/research/workspaces',
             headers={'X-Allfold-State-Context': new.headers['X-Allfold-State-Context']},
             json=dict(csrf_token=app.state.csrf_token, repository_id=None, name='Fresh Repository'))
-        assert created.status_code == 200 and created.json()['repository_id'] != str(paper.repository_id)
+        assert created.status_code == 200 and created.json()['repository_id'] != retired_id
         assert previous.read_bytes() == before

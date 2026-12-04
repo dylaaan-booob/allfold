@@ -3,17 +3,19 @@
 import os
 import sqlite3
 import time
+from contextlib import closing
 from uuid import uuid4
 
 import pytest
 
 from allfold.models import ExternalIds
 from allfold.persistence.paper_database import (
-    DATABASE_NAME, SCHEMA_VERSION, PaperDatabaseBusy, PaperDatabaseCorrupt, PaperStorageError,
+    DATABASE_NAME, PaperDatabaseBusy, PaperDatabaseCorrupt, PaperStorageError,
     PaperDatabaseExists, PaperDatabaseMissing, UnsafePaperDatabase, UnsupportedPaperSchema,
 )
 from allfold.persistence.paper_repository import DirectIdentity, PaperMetadata, PaperRepository
 from library_helpers import begin_test_completion, merge_test_completion, research_fixture, seed_paper
+from settings_api_helpers import retired_repository
 
 
 def test_missing_and_explicit_creation_never_touch_other_state(tmp_path):
@@ -48,28 +50,39 @@ def test_corrupt_or_uninitialized_library_is_never_replaced(tmp_path, contents):
     assert path.read_bytes() == contents
 
 
-@pytest.mark.parametrize("version", [1, 2, 3, 4, 5, 6, 7, 8, SCHEMA_VERSION + 1])
-def test_unknown_schema_is_refused_without_modification(tmp_path, version):
-    with PaperRepository.create(tmp_path):
-        pass
-    path = tmp_path / DATABASE_NAME
-    with sqlite3.connect(path) as connection:
-        connection.execute(f"PRAGMA user_version = {version}")
+def test_recognized_retired_structure_is_refused_without_modification(tmp_path):
+    root = tmp_path / 'retired'
+    retired_repository(root)
+    path = root / DATABASE_NAME
     before = path.read_bytes()
     with pytest.raises(UnsupportedPaperSchema):
-        PaperRepository.open(tmp_path)
+        PaperRepository.open(root)
     with pytest.raises(UnsupportedPaperSchema):
-        PaperRepository.open(tmp_path, read_only=True, verify_schema=True)
+        PaperRepository.open(root, read_only=True, verify_schema=True)
+    assert path.read_bytes() == before
+
+
+def test_current_structure_is_independent_of_the_sqlite_application_version_slot(tmp_path):
+    with PaperRepository.create(tmp_path) as library:
+        repository_id = library.repository_id
+    path = tmp_path / DATABASE_NAME
+    with closing(sqlite3.connect(path)) as connection, connection:
+        connection.execute('PRAGMA user_version = 77')
+    before = path.read_bytes()
+    with PaperRepository.open(tmp_path, read_only=True, verify_schema=True) as library:
+        assert library.repository_id == repository_id and library.list_papers() == ()
     assert path.read_bytes() == before
 
 
 def test_explicit_full_validation_refuses_incomplete_current_schema_without_repair(tmp_path):
-    with PaperRepository.create(tmp_path):
-        pass
+    with PaperRepository.create(tmp_path) as library:
+        identity = library.database_identity
     with sqlite3.connect(tmp_path / DATABASE_NAME) as connection:
         connection.execute("DROP TABLE paper_metadata")
     before = (tmp_path / DATABASE_NAME).read_bytes()
-    with PaperRepository.open(tmp_path) as library:
+    with pytest.raises(PaperDatabaseCorrupt):
+        PaperRepository.open(tmp_path)
+    with PaperRepository.open(tmp_path, expected_database_identity=identity) as library:
         with pytest.raises(PaperDatabaseCorrupt):
             library.validate()
     assert (tmp_path / DATABASE_NAME).read_bytes() == before
@@ -261,6 +274,7 @@ def test_open_and_reads_do_not_wait_for_another_connection_reserved_write_lock(t
 def test_current_open_qualifies_identity_without_write_or_full_database_scans(tmp_path, monkeypatch):
     with PaperRepository.create(tmp_path) as library:
         repository_id = library.repository_id
+        identity = library.database_identity
     statements = []
     connect = sqlite3.connect
     def observed_connection(*args, **kwargs):
@@ -268,11 +282,12 @@ def test_current_open_qualifies_identity_without_write_or_full_database_scans(tm
         connection.set_trace_callback(statements.append)
         return connection
     monkeypatch.setattr(sqlite3, "connect", observed_connection)
-    with PaperRepository.open(tmp_path, expected_repository_id=repository_id) as library:
+    with PaperRepository.open(tmp_path, expected_repository_id=repository_id,
+                              expected_database_identity=identity) as library:
         assert library.list_papers() == ()
     sql = "\n".join(statements).lower()
     assert "pragma foreign_keys = on" in sql
-    assert "pragma application_id" in sql and "pragma user_version" in sql
+    assert "pragma application_id" in sql and "pragma user_version" not in sql
     assert "begin immediate" not in sql
     assert all(value not in sql for value in ("sqlite_schema", "quick_check", "foreign_key_check"))
 
@@ -342,11 +357,12 @@ def test_full_snapshot_scans_each_relation_once_and_matches_point_reads(tmp_path
 def test_malformed_current_metadata_columns_fail_at_the_storage_boundary(tmp_path):
     with PaperRepository.create(tmp_path) as repository:
         paper = seed_paper(repository, direct_ids=ExternalIds(pmid='47'), metadata=PaperMetadata(title='Saved'))
+        identity = repository.database_identity
     path = tmp_path / DATABASE_NAME
     with sqlite3.connect(path) as connection:
         connection.execute('ALTER TABLE paper_metadata RENAME COLUMN payload TO missing_payload')
     before = path.read_bytes()
-    with PaperRepository.open(tmp_path, read_only=True) as reader:
+    with PaperRepository.open(tmp_path, read_only=True, expected_database_identity=identity) as reader:
         with pytest.raises(PaperStorageError, match='no such column'):
             reader.get(paper.id)
         with pytest.raises(PaperStorageError, match='no such column'):

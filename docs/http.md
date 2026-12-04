@@ -338,6 +338,15 @@ maintenance drains bound work before rebinding and producing a new read context.
 Credential, authentication, Access Service and Browser changes keep distinct
 targeted scopes.
 
+`GET /api/ui/settings` reports `repository_rebuildable` for the accepted
+Repository. `GET /api/ui/settings/repository-rebuild` previews the exact
+recognized retired Repository, eligible originals and a confirmation token.
+Send the token as `rebuild_token` with `csrf_token` in a JSON POST to that
+route. The current configured path is retained, the previous Repository
+context is revoked, and the response reports the new Repository UUID, original
+cleanup count and any cleanup warnings. A changed configuration, database or
+original list requires a new preview.
+
 ## Browser resource configuration and native maintenance
 
 Settings projection/autosave uses `managed_page_global_limit` (16, 4–64) and

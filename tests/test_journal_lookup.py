@@ -165,10 +165,11 @@ def test_custom_retired_and_corrupt_directories_fail_without_a_remote_query(tmp_
         def search_sources(self, query):
             pytest.fail(f'unexpected OpenAlex request {query}')
     path = tmp_path / 'custom.sqlite'
+    fixture = Path(__file__).parent / 'fixtures/open_registry_v1.sql'
     with sqlite3.connect(path) as connection:
-        connection.execute('CREATE TABLE journals(title,issn,eissn,publisher,source,status)')
+        connection.executescript(fixture.read_text())
     original = path.read_bytes()
-    with pytest.raises(ConfigurationError, match='Unsupported Journal Registry format.*Remove the journal_registry'):
+    with pytest.raises(ConfigurationError, match='Unsupported Source Registry format.*Remove the journal_registry'):
         search_journals(path, 'Biometrics', client=Offline())
     assert original == path.read_bytes()
     path.write_bytes(b'broken SQLite')
@@ -181,5 +182,5 @@ def test_incomplete_registry_schema_is_an_error_even_for_an_absent_title(tmp_pat
     path = registry(tmp_path)
     with sqlite3.connect(path) as db:
         db.execute('DROP TABLE aliases')
-    with pytest.raises(ConfigurationError, match='Unsupported Journal Registry format'):
+    with pytest.raises(ConfigurationError, match='Unsupported Source Registry format'):
         search_journals(path, 'No local match', client=object())

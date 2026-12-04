@@ -79,22 +79,11 @@ def _read_candidate(connection, key, snapshot):
 
 
 def _snapshot_date(connection, path):
-    unsupported = 'Unsupported Journal Registry format. Remove the journal_registry setting to use the bundled OpenAlex directory.'
-    version = connection.execute('PRAGMA user_version').fetchone()[0]
-    formats = {1: 'allfold-openalex-journals-v1', 2: 'allfold-openalex-sources-v2'}
+    unsupported = 'Unsupported Source Registry format. Remove the journal_registry setting to use the bundled OpenAlex directory.'
     if (connection.execute('PRAGMA application_id').fetchone()[0] != 0x41464A52
-            or version not in formats):
+            or connection.execute('PRAGMA user_version').fetchone()[0] != 2):
         raise ConfigurationError(unsupported, field='journal_registry', path=path)
     try:
-        if version == 1:
-            # Retain custom journal-only registries without modifying the file.
-            connection.executescript("""
-                CREATE TEMP VIEW sources AS
-                    SELECT id,title,issn_l,publisher_id,'journal' AS type FROM main.journals;
-                CREATE TEMP VIEW identifiers AS SELECT issn,journal_id AS source_id FROM main.identifiers;
-                CREATE TEMP VIEW aliases AS SELECT journal_id AS source_id,role,name FROM main.aliases;
-                CREATE TEMP VIEW name_keys AS SELECT norm,journal_id AS source_id FROM main.name_keys;
-            """)
         # Prepare the required columns before reporting a miss, even when no record was read.
         connection.execute(
             'SELECT s.id,s.title,s.issn_l,s.publisher_id,s.type,p.id,p.name,i.issn,i.source_id,'
@@ -104,7 +93,7 @@ def _snapshot_date(connection, path):
     except sqlite3.OperationalError as error:
         raise ConfigurationError(unsupported, field='journal_registry', path=path) from error
     snapshot = metadata.get('snapshot_date')
-    if (metadata.get('format') != formats[version] or not isinstance(snapshot, str)
+    if (metadata.get('format') != 'allfold-openalex-sources-v2' or not isinstance(snapshot, str)
             or not snapshot.strip() or metadata.get('license') != 'CC0-1.0'):
         raise ConfigurationError('Invalid OpenAlex Journal Registry metadata. Remove the journal_registry '
                                  'setting to use the bundled directory.', field='journal_registry', path=path)

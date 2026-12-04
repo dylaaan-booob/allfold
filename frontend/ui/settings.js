@@ -350,6 +350,9 @@ function concurrencyGroup(fields,legend) {
 }
 const applicationGroup=settingsPage.querySelector('.s-settings-main fieldset');applicationGroup.dataset.settingsSection='application';
 const workspaceApply=document.createElement('button');workspaceApply.id='s-workspace-apply';workspaceApply.className='s-button';workspaceApply.textContent='Review Repository Path change';applicationGroup.append(workspaceApply);
+const workspaceRebuild=document.createElement('button');
+workspaceRebuild.id='s-workspace-rebuild';workspaceRebuild.type='button';workspaceRebuild.className='s-button';
+workspaceRebuild.textContent='Review Repository rebuild';workspaceRebuild.hidden=true;applicationGroup.append(workspaceRebuild);
 const pageLimitsGroup=concurrencyGroup(pageLimitFields,'Browser pages');pageLimitsGroup.dataset.settingsSection='application';settingsPage.querySelector('.s-settings-main').append(pageLimitsGroup);
 const developerGroup=document.createElement('fieldset');developerGroup.className='s-setting-group';developerGroup.dataset.settingsSection='developer';developerGroup.innerHTML='<legend>Developer</legend>';
 const developerToggle=$('s-developer-mode').closest('label');
@@ -453,6 +456,8 @@ function updateDirty() {
   const unsaved=dirty();
   $('settings-open').setAttribute('aria-label',unsaved?'Settings · Pending changes':'Settings');
   $('s-workspace-apply').disabled=loading || maintenance || operationPending || draft?.monitor.workspace===saved?.monitor.workspace;
+  workspaceRebuild.hidden=!serverState?.repository_rebuildable;
+  workspaceRebuild.disabled=loading || maintenance || operationPending;
   for(const button of document.querySelectorAll('#s-cas-save,[data-secret-provider]'))button.disabled=maintenance || operationPending;
   $('s-undo').hidden=window.workspaceNavigation.current()!=='library';
   $('s-undo').disabled=loading || operationPending || reconcileRequired || Boolean(preview) || !assignmentUndo;
@@ -1770,6 +1775,25 @@ $('s-workspace-apply').addEventListener('click',()=>{
     if(!await autosave?.flush())return false;
     const source=copy(saved);source.monitor.workspace=next;return applyExplicit(source);
   });
+});
+workspaceRebuild.addEventListener('click',async()=>{
+  const route='/api/ui/settings/repository-rebuild';
+  let preview;
+  setOperationPending(true);
+  try {preview=await allfoldUI.request(route);}
+  catch(error) {message(error.message,'error');return;}
+  finally {setOperationPending(false);}
+  confirm('Rebuild Repository',
+    `永久清空 ${preview.path} 中的科研记录和 ${preview.original_count} 份已确认的原件，并在原目录建立空的 Repository。`,
+    async()=>{
+      setOperationPending(true);
+      try {
+        const result=await allfoldUI.request(route,{rebuild_token:preview.rebuild_token},{businessSnapshot:true});
+        setServerState({...serverState,repository_rebuildable:false});
+        message([`Repository 已重建。已清理 ${result.deleted_originals} 份原件。`,...(result.warnings || [])].join(' '),
+          result.warnings?.length?'error':'normal');
+      }finally {setOperationPending(false);}
+    },'清空并重建');
 });
 const casSaveButton=document.createElement('button');casSaveButton.id='s-cas-save';casSaveButton.className='s-button';casSaveButton.textContent='Review credential change';$('s-institution-auth').append(casSaveButton);
 const casRefresh=document.createElement('button');casRefresh.className='s-button';casRefresh.textContent='Re-read credential status';$('s-institution-auth').append(casRefresh);

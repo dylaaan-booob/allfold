@@ -202,7 +202,7 @@
 #s-settings .s-reset-confirm{display:grid;gap:16px;padding-top:16px;overflow-wrap:anywhere}
 #s-settings .s-reset-confirm .s-actions{justify-content:flex-start;flex-wrap:wrap}
 #s-settings .s-setting-group{grid-template-columns:minmax(0,1fr)}
-#s-workspace-apply{justify-self:start}
+#s-workspace-apply,#s-workspace-rebuild{justify-self:start}
 .s-domain-save-status{font-size:var(--text-caption);line-height:1.6}
 
 #workflows-content{overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;padding:0 var(--workspace-gutter) 28px}

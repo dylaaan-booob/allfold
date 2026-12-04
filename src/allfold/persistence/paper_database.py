@@ -1,9 +1,11 @@
-"""Bounded SQLite connections and versioned schema for the shared Paper Repository."""
+"""Bounded SQLite connections and the current shared Paper Repository schema."""
 
 from __future__ import annotations
 
 from contextlib import contextmanager
 from dataclasses import dataclass
+from hashlib import sha256
+import json
 import os
 from pathlib import Path
 import sqlite3
@@ -12,8 +14,11 @@ from uuid import UUID, uuid4
 
 
 DATABASE_NAME = "papers.sqlite"
-SCHEMA_VERSION = 9
 APPLICATION_ID = 0x41464C44  # AFLD; unrelated to configuration-level UserState.
+_SIDECARS = ("-journal", "-wal", "-shm")
+# Positive identification for destructive rebuild only. The runtime never
+# opens this format for business reads or writes.
+_RETIRED_SCHEMA = "66c5b69a6721827bd25ee53785abc07b7479402dc10d28c821c9e3c1ba24a1e5"
 
 
 @dataclass(frozen=True)
@@ -45,7 +50,7 @@ class PaperDatabaseCorrupt(PaperStorageError):
 
 
 class UnsupportedPaperSchema(PaperStorageError):
-    pass
+    """Exactly recognized retired storage, eligible for an explicit rebuild."""
 
 
 class PaperDatabaseBusy(PaperStorageError):
@@ -210,16 +215,23 @@ SCHEMA = PAPER_SCHEMA + PROJECTION_SCHEMA + COMPLETION_SCHEMA + WORKSPACE_SCHEMA
 
 
 def _schema_definitions(connection):
-    return {row["name"]: " ".join(row["sql"].split()) for row in connection.execute(
-        "SELECT name, sql FROM sqlite_schema WHERE type IN ('table', 'index') AND sql IS NOT NULL")}
+    return {(row["type"], row["name"]): " ".join(row["sql"].split()) for row in connection.execute(
+        "SELECT type, name, sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*' AND sql IS NOT NULL")}
 
 
 def _expected_schema(statements):
     definitions = {}
     for statement in statements:
         words = statement.split()
-        definitions[words[3] if words[1] == 'UNIQUE' else words[2]] = ' '.join(words)
+        kind, name = ('index', words[3]) if words[1] == 'UNIQUE' else (words[1].lower(), words[2])
+        definitions[(kind, name)] = ' '.join(words)
     return definitions
+
+
+def _schema_fingerprint(definitions):
+    canonical = json.dumps(sorted((kind, name, sql) for (kind, name), sql in definitions.items()),
+                           separators=(',', ':'))
+    return sha256(canonical.encode()).hexdigest()
 
 
 def _validate_paths(workspace: Path) -> Path:
@@ -228,7 +240,7 @@ def _validate_paths(workspace: Path) -> Path:
         raise UnsafePaperDatabase("Paper database path and parents must not contain symlinks")
     if not workspace.is_dir():
         raise PaperDatabaseMissing("An existing Workspace directory is required")
-    for candidate in (path, *(path.with_name(path.name + suffix) for suffix in ("-journal", "-wal", "-shm"))):
+    for candidate in (path, *(path.with_name(path.name + suffix) for suffix in _SIDECARS)):
         try:
             info = candidate.lstat()
             # macOS can return the old inode after a concurrent SQLite commit
@@ -240,6 +252,17 @@ def _validate_paths(workspace: Path) -> Path:
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
             raise UnsafePaperDatabase("Paper database and sidecars must be single-link regular files")
     return path
+
+
+def require_settled_database(workspace):
+    """An explicit rebuild does not take ownership of pending SQLite recovery."""
+    path = _validate_paths(workspace)
+    for suffix in _SIDECARS:
+        try:
+            path.with_name(path.name + suffix).lstat()
+        except FileNotFoundError:
+            continue
+        raise PaperDatabaseBusy('SQLite sidecars are present. Close any older Allfold instance before rebuilding.')
 
 
 def _sqlite_error(error: sqlite3.Error) -> PaperStorageError:
@@ -255,7 +278,8 @@ class PaperDatabase:
     """One thread-confined connection. Concurrent workers open separate repositories."""
 
     def __init__(self, workspace: Path, *, create: bool, timeout: float, read_only=False, on_paper_commit=None,
-                 expected_identity=None, workspace_directory: int | None = None, verify_schema: bool = False):
+                 expected_identity=None, workspace_directory: int | None = None, verify_schema: bool = False,
+                 immutable: bool = False):
         if not 0 <= timeout <= 5:
             raise ValueError("SQLite timeout must be between zero and five seconds")
         workspace = Path(workspace).absolute()
@@ -269,7 +293,7 @@ class PaperDatabase:
         self._paper_changes = self._workspace_changes = None
         try:
             if create:
-                if any(self.path.with_name(self.path.name + suffix).exists() for suffix in ("-journal", "-wal", "-shm")):
+                if any(self.path.with_name(self.path.name + suffix).exists() for suffix in _SIDECARS):
                     raise PaperDatabaseExists("Creation refuses existing SQLite sidecars")
                 workspace_info = os.fstat(workspace_directory) if workspace_directory is not None else workspace.stat()
                 if not os.path.samestat(workspace_info, workspace.stat()):
@@ -295,7 +319,7 @@ class PaperDatabase:
             mode = "ro" if read_only else "rw"
             uri = self.path.as_uri() + f"?mode={mode}"
             qualifying = read_only and verify_schema
-            immutable = qualifying and self._uses_wal()
+            immutable = read_only and (immutable or qualifying and self._uses_wal())
             if immutable:
                 # An ordinary read-only WAL connection can create or write
                 # sidecars even if this database is rejected. Qualify only the
@@ -305,14 +329,7 @@ class PaperDatabase:
             if create:
                 self._connect(uri, timeout)
                 with self.transaction(write=True) as connection:
-                    for statement in SCHEMA:
-                        connection.execute(statement)
-                    connection.execute("INSERT INTO repository_info VALUES (1, ?)", (str(uuid4()),))
-                    connection.execute("INSERT INTO repository_state VALUES (1, 0)")
-                    connection.execute(f"PRAGMA application_id = {APPLICATION_ID}")
-                    connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
-                    self.repository_id = self._validate_schema(connection)
-                    self.schema_version = SCHEMA_VERSION
+                    self.repository_id = self._initialize_schema(connection)
             else:
                 try:
                     self._connect_existing(uri, timeout, verify_schema=verify_schema)
@@ -321,15 +338,14 @@ class PaperDatabase:
                     if (not qualifying or immutable
                             or getattr(original, "sqlite_errorcode", None) != sqlite3.SQLITE_READONLY_ROLLBACK):
                         raise
-                    # A hot rollback journal can leave uncommitted schema pages
-                    # in the main file. Check its Allfold identity and supported
-                    # version without recovery. The authorized writable open
-                    # verifies the committed schema after SQLite rolls back.
+                    # Keep qualification read-only even when SQLite asks to
+                    # recover a rollback journal. A writable bind verifies the
+                    # committed structure again after SQLite recovery.
                     self.close()
                     _validate_paths(workspace)
                     if self._identity() != self._file_identity:
                         raise UnsafePaperDatabase("Workspace or database was replaced before checking its schema")
-                    self._connect_existing(uri + "&immutable=1", timeout, verify_schema=False)
+                    self._connect_existing(uri + "&immutable=1", timeout, verify_schema=True)
         except BaseException as error:
             self.close()
             if isinstance(error, sqlite3.Error):
@@ -345,10 +361,18 @@ class PaperDatabase:
     def _connect_existing(self, uri, timeout, *, verify_schema):
         self._connect(uri, timeout)
         with self.transaction() as connection:
-            self.schema_version = self._schema_version(connection)
+            self._require_application(connection)
             self.repository_id = self._repository_identity(connection)
             if verify_schema:
                 self._verify_schema_definitions(connection)
+
+    def _initialize_schema(self, connection):
+        for statement in SCHEMA:
+            connection.execute(statement)
+        connection.execute("INSERT INTO repository_info VALUES (1, ?)", (str(uuid4()),))
+        connection.execute("INSERT INTO repository_state VALUES (1, 0)")
+        connection.execute(f"PRAGMA application_id = {APPLICATION_ID}")
+        return self._validate_schema(connection)
 
     def _identity(self):
         return tuple((info.st_dev, info.st_ino) for info in (self.workspace.stat(), self.path.stat()))
@@ -368,13 +392,10 @@ class PaperDatabase:
     def identity(self):
         return self._file_identity
 
-    def _schema_version(self, connection):
+    @staticmethod
+    def _require_application(connection):
         if connection.execute("PRAGMA application_id").fetchone()[0] != APPLICATION_ID:
             raise PaperDatabaseCorrupt("Not an Allfold Paper database")
-        version = connection.execute("PRAGMA user_version").fetchone()[0]
-        if version != SCHEMA_VERSION:
-            raise UnsupportedPaperSchema(f"Unsupported Paper database schema {version}. Choose a dedicated Repository directory for schema {SCHEMA_VERSION}.")
-        return version
 
     def _repository_identity(self, connection):
         try:
@@ -387,17 +408,51 @@ class PaperDatabase:
 
     @staticmethod
     def _verify_schema_definitions(connection):
-        if _schema_definitions(connection) != _expected_schema(SCHEMA):
-            raise PaperDatabaseCorrupt("Paper database schema does not match its recorded version")
+        definitions = _schema_definitions(connection)
+        if definitions == _expected_schema(SCHEMA):
+            return
+        if _schema_fingerprint(definitions) == _RETIRED_SCHEMA:
+            PaperDatabase._verify_integrity(connection)
+            raise UnsupportedPaperSchema("This Allfold Repository uses a retired structure. Review Rebuild Repository in Settings.")
+        raise PaperDatabaseCorrupt("Unrecognized Allfold Paper database structure")
 
-    def _validate_schema(self, connection):
-        self._schema_version(connection)
-        self._verify_schema_definitions(connection)
-        if connection.execute("PRAGMA quick_check").fetchall()[0][0] != "ok":
+    @staticmethod
+    def _verify_integrity(connection):
+        if [row[0] for row in connection.execute("PRAGMA quick_check")] != ["ok"]:
             raise PaperDatabaseCorrupt("Paper database integrity check failed")
         if connection.execute("PRAGMA foreign_key_check").fetchone() is not None:
             raise PaperDatabaseCorrupt("Paper database contains broken references")
+
+    def _validate_schema(self, connection):
+        self._require_application(connection)
+        self._verify_schema_definitions(connection)
+        self._verify_integrity(connection)
         return self._repository_identity(connection)
+
+    def require_retired(self, connection):
+        """Prove ownership and recognized retirement without interpreting business state."""
+        self._require_application(connection)
+        if _schema_fingerprint(_schema_definitions(connection)) != _RETIRED_SCHEMA:
+            raise PaperDatabaseCorrupt("Repository rebuild requires the recognized retired Allfold structure")
+        self._verify_integrity(connection)
+        if self._repository_identity(connection) != self.repository_id:
+            raise UnsafePaperDatabase("Repository identity changed")
+
+    def rebuild_retired(self, verify_target):
+        """Replace the retired schema as one SQLite transaction, with a new UUID."""
+        self.connection.execute("PRAGMA foreign_keys = OFF")
+        self.connection.execute("PRAGMA secure_delete = ON")
+        with self.transaction(write=True) as connection:
+            self.require_retired(connection)
+            verify_target(connection)
+            tables = connection.execute(
+                "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT GLOB 'sqlite_*'").fetchall()
+            for (name,) in tables:
+                # The exact retired definitions above authenticate every table name.
+                connection.execute(f'DROP TABLE "{name}"')
+            repository_id = self._initialize_schema(connection)
+        self.repository_id = repository_id
+        return repository_id
 
     def validate(self):
         """Explicit full diagnostic; ordinary current-format opens only read identity."""

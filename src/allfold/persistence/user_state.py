@@ -18,7 +18,7 @@ from allfold.config import (
 from allfold.persistence.safe_write import ContentChangedError
 
 
-USER_SCOPES_SCHEMA = '(config_path TEXT PRIMARY KEY, revision INTEGER NOT NULL, payload TEXT NOT NULL, migration_source TEXT, migration_digest TEXT, migrated_at TEXT)'
+USER_SCOPES_SCHEMA = '(config_path TEXT PRIMARY KEY, revision INTEGER NOT NULL, payload TEXT NOT NULL)'
 
 
 @dataclass(frozen=True)

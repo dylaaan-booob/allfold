@@ -16,11 +16,11 @@ associations do not count as formal membership.
 Each HTTP handler or worker owns a thread-confined connection and closes it
 in that context. Short rollback-safe transactions contain no network or native
 wait. Database operations verify safe paths, physical identity, the application
-ID, supported schema version and Repository UUID. Initialization, Settings
-qualification and explicit integrity diagnostics keep their independent schema
-checks. Unsafe files, corruption, unsupported formats and busy or commit failures
-do not grant authority to clear or replace storage. Business snapshots read
-without recovery or initialization.
+ID and Repository UUID. Initialization, Settings qualification, binding and
+explicit integrity diagnostics verify the actual schema. A bound snapshot
+uses its qualified database identity. Unsafe files, corruption, unknown
+structures and busy or commit failures grant no authority to clear storage.
+Business snapshots read without recovery or initialization.
 
 Async writes keep the original Repository, Paper or material, attempt and
 relevant generation. A late result cannot obtain fresh authority by rereading
@@ -35,8 +35,8 @@ A Search uses the originally captured Repository and Workspace for every
 batch. Reset Staging and Workspace Delete end old Search History in the same
 transaction as the corresponding workspace mutation. Repository switch and
 shutdown revoke batch authority through the task host. Terminal settlement
-can finish the original, physically qualified History row. Normal activation and reads refuse an older schema. Select an empty dedicated
-Repository directory in Settings to start with the current schema.
+can finish the original, physically qualified History row. A recognized retired
+Repository can be rebuilt in place through explicit Settings confirmation.
 
 Research MCP accepts Streamable HTTP on the existing loopback listener.
 Host, optional Origin and the actual peer are checked. Each request needs a
@@ -81,7 +81,13 @@ credentials, profiles and diagnostic trees are protected from overlap.
 Path changes stop admission and settle owned work before rebinding, preserving
 the prior directory. External locks cover the requested name and physical
 directory. Initialization holds the namespace guard through the transition and
-checks the root and database identities for substitution. Workspace Delete and
+checks the root and database identities for substitution. Explicit in-place
+rebuild checks a retired structure fingerprint, Allfold ownership, SQLite
+integrity, the confirmed path and file identities. After draining the
+Repository, one SQLite transaction creates the current structure with a
+fresh UUID. Cleanup then retires only verified original files recorded by
+the retired database. Unproven files remain, and incomplete cleanup is
+reported. Workspace Delete and
 Restore are database commands and leave the managed directory intact.
 
 Browser Session Reset drains Browser work before clearing its managed data and
