@@ -31,6 +31,10 @@ matching source identifiers. See [GOKB contract](gokb-api.md).
 
 **Export User Data** generates Markdown from the current configuration's saved SQLite scope. It includes all Journals, their order, Groups, Labels, Services and assignments, including independent Services such as Web of Science. It excludes credentials, institution passwords, API keys, sessions, Workspace papers, Zotero data, and Registry data.
 
+Source preferences for arXiv, bioRxiv, medRxiv and OpenAlex identities without
+an explicit Journal ISSN scope stay in the local configuration. Confirming a
+Markdown import preserves those preferences.
+
 For backup at the same configuration paths, preserve the private `.allfold/` directory along with YAML and other user data. For transfer to another location or configuration, export and import Markdown. Renaming a configuration changes its canonical scope identity.
 
 A new Library starts empty. To try the format below, import the [example Research Scope](../examples/research-scope.md) through Preview and Confirm.

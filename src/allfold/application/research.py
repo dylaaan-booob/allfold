@@ -194,8 +194,9 @@ class ResearchService:
         if scope == 'library_papers':
             if query.source_key is not None:
                 configuration, _ = self.host.capture_paper_configuration()
-                projection = RepositorySources.read(configuration.browser, repository)
-                return _page(repository.list_library(paper_ids=projection.papers.get(query.source_key, ()), **paging), query)
+                def select_source(facts):
+                    return RepositorySources.read(configuration.browser, facts).papers.get(query.source_key, ())
+                return _page(repository.list_library(select_source_papers=select_source, **paging), query)
             return _page(repository.list_library(**paging), query)
         if scope in {'paper', 'material'}:
             ref = RecordRef(staging_id=query.staging_id, paper_id=query.paper_id)

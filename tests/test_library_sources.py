@@ -160,3 +160,49 @@ def test_mcp_reads_the_same_saved_followed_categories_as_http(tmp_path):
         assert asyncio.run(exercise()) == http
         assert next(item for item in http['items'] if item['key'] == 'platform:biorxiv')['categories'] == [
             'scientific communication and education']
+
+
+def test_repository_sources_join_reported_serial_aliases_and_qualify_unverified_names(tmp_path):
+    from allfold.models import ExternalIds
+    from allfold.persistence.paper_models import PaperMetadata
+    from allfold.persistence.paper_repository import PaperRepository
+    from allfold.source_identity import SerialSource
+    from library_helpers import research_fixture
+
+    config, workspace = write_valid_config(tmp_path)
+    seed_library(config)
+    workspace.mkdir()
+    with PaperRepository.create(workspace) as repository:
+        workspace_id = research_fixture(repository).id
+        for index, metadata in enumerate((
+            PaperMetadata(title='With reported ISSN roles', source_name='Journal of Library Studies',
+                          source_identity=SerialSource(issn_l='0090-5364', eissn='2168-8966')),
+            PaperMetadata(title='With electronic identifier', journal='Journal of Library Studies',
+                          journal_issns=('2168-8966',)),
+            PaperMetadata(title='Unverified A', conference='Proceedings'),
+            PaperMetadata(title='Unverified B', conference='Proceedings'),
+        )):
+            repository.admit_paper(workspace_id, direct_ids=ExternalIds(doi=f'10.5555/alias-{index}'),
+                                   metadata=metadata)
+
+    with TestClient(create_app(config, electron_bridge=OfflineBridge()), base_url='http://localhost') as client:
+        sources = client.get('/api/ui/library/sources').json()
+        related = [row for row in sources['items'] if row['identity']]
+        assert len(related) == 1, related
+        serial = related[0]
+        assert set(serial['identifiers']) == {'0090-5364', '2168-8966'}
+        assert serial['paper_count'] == 2
+        unverified = [row for row in sources['items'] if not row['identity']]
+        assert len(unverified) == 2
+        assert all(row['paper_count'] == 1 and row['key'].startswith('unverified:') for row in unverified)
+        query = dict(scope='library_papers', repository_id=sources['repository_id'], source_key=serial['key'])
+        assert [row['title'] for row in client.get('/api/research/workspaces/views/read', params=query).json()['items']] == [
+            'With electronic identifier', 'With reported ISSN roles']
+
+    seed_library(config, JournalConfig(name='Journal of Library Studies', issn='0090-5364'))
+    with TestClient(create_app(config, electron_bridge=OfflineBridge()), base_url='http://localhost') as client:
+        source, = client.get('/api/ui/library/sources', params={'followed': True}).json()['items']
+        assert source['identifiers'] == ['0090-5364']
+        assert source['actual_identifiers'] == ['0090-5364', '2168-8966'] and source['paper_count'] == 2
+        followed = client.get('/api/research/workspaces/views/read', params={'scope': 'followed_sources'}).json()
+        assert followed['followed_journal_issns'] == ['0090-5364']
