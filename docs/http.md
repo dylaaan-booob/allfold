@@ -329,8 +329,31 @@ Workspace mutations require the UI token and the `X-Allfold-State-Context`
 obtained from the current Repository snapshot, including first creation.
 `POST /api/research/workspaces` creates a Workspace and can initialize an absent
 Repository. `POST /api/research/workspaces/{workspace_id}/{action}` targets an
-existing Workspace for Rename, Delete or Restore. Restore retains its
-memberships subject to its saved exclusions. The renderer owns the current selection.
+existing Workspace for `rename`, `remove` or `restore`. Remove preserves its
+data and ends its Searches. The Workspace's `removed_at` timestamp identifies
+the Removed state. Restore retains its memberships subject to its saved
+exclusions. The renderer owns the current selection.
+
+### Confirmed deletion
+
+`POST /api/papers/deletion/preview` takes `repository_id` and an optional
+`workspace_id`. With a Workspace, the preview covers that Removed
+Workspace and Papers for which it is the only formal reference. Without one,
+the preview covers every unreferenced Paper. The response contains
+`repository_id`, `workspace`, `confirmation_token`, `paper_count`,
+`estimated_bytes` and `unavailable_directories`.
+
+`POST /api/papers/deletion/confirm` takes `repository_id`, the single-use
+`confirmation_token` and the chosen `disposition` (`trash` or `permanent`).
+Both routes require `csrf_token` and the current `X-Allfold-State-Context`.
+Confirmation closes write admission, verifies the original Repository and exact
+Paper set, and refuses a busy or stale operation. Take a new preview before
+retrying. The former Workspace `delete` action is retired.
+
+The confirmation receipt reports `workspace_deleted`, `deleted_paper_ids`
+and any `failures` with `paper_id` and `message`. The Removed Workspace command
+commits the Workspace deletion before disposing of any Paper files. A failed
+Paper can be retried from Settings Data.
 
 ## Local task cancellation and configuration writes
 

@@ -42,6 +42,7 @@
   <script defer src="paragraph-layout.js"></script>
   <script defer src="assets/vendor/cropperjs-1.7.0/cropper.min.js"></script>
   <script defer src="paper-dates.js"></script>
+  <script defer src="paper-deletion.js"></script>
   <script defer src="research-workspaces.js"></script>
   <script defer src="research.js"></script>
   <script defer src="workspace.js"></script>
@@ -128,11 +129,11 @@
         <div class="research-workspace-actions">
           <button id="research-workspace-create" class="s-button" type="button" disabled>New Workspace</button>
           <button id="research-workspace-rename" class="s-button" type="button" disabled>Rename</button>
-          <button id="research-workspace-delete" class="s-button" type="button" disabled>Delete</button>
+          <button id="research-workspace-remove" class="s-button" type="button" disabled>Remove</button>
         </div>
-        <details id="research-workspace-deleted" hidden>
-          <summary>Deleted Workspaces</summary>
-          <ul id="research-workspace-deleted-list"></ul>
+        <details id="research-workspace-removed" hidden>
+          <summary>Removed Workspaces</summary>
+          <ul id="research-workspace-removed-list"></ul>
         </details>
       </div>
       <select id="list-source-filter" aria-label="Filter by source" disabled><option value="">All sources</option></select>
@@ -391,12 +392,32 @@
     <form id="research-workspace-form">
       <div class="s-dialog-body">
         <label id="research-workspace-name-label">Name <input id="research-workspace-name" maxlength="120" autocomplete="off" required></label>
-        <p id="research-workspace-delete-message" hidden></p>
+        <p id="research-workspace-remove-message" hidden></p>
         <p id="research-workspace-error" class="s-field-error" role="status" aria-live="polite"></p>
       </div>
       <div class="s-actions">
         <button id="research-workspace-cancel" class="s-button" type="button">Cancel</button>
         <button id="research-workspace-submit" class="s-button s-primary" type="submit">Save</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="paper-deletion-dialog" class="s-dialog" aria-labelledby="paper-deletion-title">
+    <h2 id="paper-deletion-title">Delete Unreferenced Papers</h2>
+    <form id="paper-deletion-form">
+      <div class="s-dialog-body">
+        <p id="paper-deletion-summary"></p>
+        <fieldset id="paper-deletion-options" class="s-setting-group" disabled hidden>
+          <legend>Managed files</legend>
+          <label><input id="paper-deletion-trash" type="radio" name="disposition" value="trash" checked> Move to Trash</label>
+          <label><input type="radio" name="disposition" value="permanent"> Delete Permanently</label>
+          <p id="paper-deletion-hint" class="s-help"></p>
+          <p class="s-help">Close these materials in other apps and stop any external AI tools using them before deleting.</p>
+        </fieldset>
+        <p id="paper-deletion-status" role="status" aria-live="polite"></p>
+      </div>
+      <div class="s-actions">
+        <button id="paper-deletion-close" class="s-button" type="button" autofocus>Cancel</button>
+        <button id="paper-deletion-submit" class="s-button s-primary" type="submit" disabled>Delete</button>
       </div>
     </form>
   </dialog>

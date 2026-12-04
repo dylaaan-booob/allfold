@@ -536,6 +536,22 @@ class WorkspaceTaskHost:
         if commit.workspace_ids:
             self._publish_paper_changes('research-workspace', map(str, commit.workspace_ids))
 
+    @contextmanager
+    def idle_repository(self, change, *, repository_id, database_identity):
+        """Let only the current idle maintenance owner write outside settings admission."""
+        with self.settings_lock, self._lock:
+            if self._closed or self._change is not change or not change.idle_only:
+                raise InvalidPaperState('Idle Workspace maintenance authority is unavailable')
+            accepted = self._accepted
+            if (accepted is None or accepted.workspace_issue is not None
+                    or accepted.workspace_database != database_identity):
+                raise StaleWriteError('Repository changed. Review deletion again.')
+            workspace = accepted.config.output_dir
+        with workspace_path_lock(workspace), PaperRepository.open(
+                workspace, expected_database_identity=database_identity,
+                expected_repository_id=repository_id, on_paper_commit=self._research_committed) as repository:
+            yield repository
+
     def settle_search(self, inputs, repository_id, workspace_id, search_id, **facts):
         """Settle only an admitted History row, even after batch authority closes."""
         with self.settings_lock:
@@ -563,7 +579,8 @@ class WorkspaceTaskHost:
                 or authentication and epochs[3] != captured[3]
                 or any(epochs[4].get(key, 0) != captured[4].get(key, 0) for key in service_ids)
                 or any(epochs[5].get(key, 0) != captured[5].get(key, 0) for key in providers)
-                or change is not None and (change.blocks_workspace and workspace or change.browser and browser
+                or change is not None and (change.blocks_workspace and workspace
+                    or (change.browser or change.idle_only) and browser
                     or change.authentication and authentication or change.all_access and service_ids
                     or not change.services.isdisjoint(service_ids) or not change.providers.isdisjoint(providers))):
             raise InvalidPaperState('Captured Workspace/Service/Provider authority was revoked')

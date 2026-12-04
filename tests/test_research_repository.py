@@ -30,16 +30,16 @@ def test_two_research_workspaces_share_a_paper_but_not_exclusions(tmp_path):
         missing = repository.exclude(first.id, direct_ids=ExternalIds(pmid="123"), title="Future")
         assert repository.match(ExternalIds(pmid="123")) is None
         assert first.id != second.id and repository_id not in {first.id, second.id}
-        repository.delete_workspace(second.id)
+        repository.remove_workspace(second.id)
 
     with PaperRepository.open(tmp_path, expected_repository_id=repository_id) as repository:
         assert repository.workspace_snapshot(first.id)[3] == (missing,)
         _, deleted, member_ids, _ = repository.workspace_snapshot(second.id)
-        assert deleted.deleted_at is not None and member_ids == (paper.id,)
+        assert deleted.removed_at is not None and member_ids == (paper.id,)
         with pytest.raises(InvalidPaperState):
             repository.admit_paper(second.id, direct_ids=doi, metadata=PaperMetadata(title="Shared"))
         restored = repository.restore_workspace(second.id)
-        assert restored.id == second.id and restored.deleted_at is None
+        assert restored.id == second.id and restored.removed_at is None
         renamed = repository.rename_workspace(first.id, "Renamed")
         assert renamed.name == "Renamed" and renamed.id == first.id
 
@@ -110,7 +110,7 @@ def test_new_alias_honors_existing_exclusion_in_its_workspace(tmp_path, deleted)
         paper = repository.admit_paper(first.id, direct_ids=doi, metadata=metadata).paper
         exclusion = repository.exclude(first.id, direct_ids=ExternalIds(pmid='123'))
         if deleted:
-            repository.delete_workspace(first.id)
+            repository.remove_workspace(first.id)
 
         shared = repository.admit_paper(second.id,
             direct_ids=ExternalIds(doi=doi.doi, pmid='123'), metadata=metadata).paper
@@ -143,7 +143,7 @@ def test_shared_download_survives_exclusion_and_deleted_workspace_and_freezes_me
             workspace=(1, 1), documents=(1, 2), staging=(1, 3), disposal=(1, 4),
             paper_directory=(1, 6), material_directory=(1, 7)))
         repository.exclude(first.id, direct_ids=doi)
-        repository.delete_workspace(second.id)
+        repository.remove_workspace(second.id)
         saved = repository.complete_download(token, size_bytes=512, is_pdf=False, source_version="Version of Record")
         assert saved.material.available and saved.material.source_version == "Version of Record"
         with pytest.raises(StaleWriteError):
@@ -265,7 +265,7 @@ def test_context_is_scoped_and_survives_workspace_soft_deletion(tmp_path):
         first = repository.create_workspace("First")
         second = repository.create_workspace("Second")
         repository.set_research_context(first.id, context)
-        repository.delete_workspace(first.id)
+        repository.remove_workspace(first.id)
         with pytest.raises(InvalidPaperState):
             repository.set_research_context(first.id, ResearchContext(topic="Unexpected"))
     with PaperRepository.open(tmp_path) as repository:

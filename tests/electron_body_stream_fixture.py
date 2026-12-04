@@ -120,7 +120,7 @@ async def main():
             else:
                 raise AssertionError('Body association did not freeze late Completion facts')
             repo.finish_completion(public.id, captured.completion.task_id, status='cancelled')
-            repo.delete_workspace(b.id)
+            repo.remove_workspace(b.id)
         reading = await client.post(f'/api/papers/{public.id}/body/open', json=local_request)
         assert reading.status_code == 200 and reading.json()['outcome'] == 'opened', reading.text
 

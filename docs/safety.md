@@ -9,8 +9,8 @@ requirements to preserve when those modules change.
 Production Paper reads and writes use one [SQLite Repository](paper-library.md),
 with stable Repository, Paper and Research Workspace UUIDs and unique reliable
 direct identities. Conflicting owners roll back admission and membership changes.
-Membership and exclusion affect an explicit Workspace. Soft deletion keeps its
-formal memberships and blocks new research writes. Library and Staging
+Membership and exclusion affect an explicit Workspace. Remove keeps its formal
+memberships and blocks new research writes there. Library and Staging
 associations do not count as formal membership.
 
 Each HTTP handler or worker owns a thread-confined connection and closes it
@@ -32,7 +32,7 @@ browsing and membership changes neither change that context nor revoke shared
 Paper tasks.
 
 A Search uses the originally captured Repository and Workspace for every
-batch. Reset Staging and Workspace Delete end old Search History in the same
+batch. Reset Staging and Workspace Remove end old Search History in the same
 transaction as the corresponding workspace mutation. Repository switch and
 shutdown revoke batch authority through the task host. Terminal settlement
 can finish the original, physically qualified History row. A recognized retired
@@ -88,8 +88,27 @@ Repository, one SQLite transaction creates the current structure with a
 fresh UUID. Cleanup then retires only verified original files recorded by
 the retired database. Unproven files remain, and incomplete cleanup is
 reported. Each write transaction checks its captured Repository UUID before
-mutating the database, including after an in-place rebuild. Workspace Delete and
-Restore are database commands and leave the managed directory intact.
+mutating the database, including after an in-place rebuild. Workspace Remove and
+Restore change Workspace records and membership eligibility.
+
+Permanent Workspace Delete and Settings Data deletion require a single-use
+preview and an idle maintenance reservation. Active tasks or unsettled
+resources refuse admission. The reservation blocks new Repository writes and
+holds Browser admission while native disposal settles. The executor rechecks
+the Repository UUID and physical database, Workspace removal state and exact
+Paper set. Every formal membership retains its Paper, including in Removed
+Workspaces.
+
+Managed deletion checks the Repository and `Documents` directories and the
+individual Paper directory for substitutions. It moves that directory into a
+private slot under `Documents/.paper-deletion` for disposal. Direct deletion
+uses directory-relative traversal and unlinks symlinks without following them.
+The authenticated native action derives its Trash target from the Paper UUID
+and rechecks the private slot's physical identity. A failed disposal restores
+the directory's normal location when possible or leaves the matching private
+slot available on retry. SQLite transactions commit independently of file
+operations. Failed Papers stay eligible for another preview. See
+[Paper deletion](paper-library.md#paper-deletion).
 
 Browser Session Reset drains Browser work before clearing its managed data and
 caches. Repository files, business databases, saved credentials and local

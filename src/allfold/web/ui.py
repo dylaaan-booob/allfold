@@ -11,6 +11,7 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictInt
 
+from allfold.application.paper_deletion import Disposition, PaperDeletion
 from allfold.application.research import ResearchTarget, WorkspaceName
 from allfold.config import ConfigurationError
 from allfold.persistence.paper_database import UnsafePaperDatabase
@@ -46,6 +47,17 @@ class _WorkspaceAction(_Action):
     name: WorkspaceName | None = None
 
 
+class _DeletionPreview(_Action):
+    repository_id: UUID
+    workspace_id: UUID | None = None
+
+
+class _DeletionConfirmation(_Action):
+    repository_id: UUID
+    confirmation_token: str = Field(min_length=43, max_length=43, pattern=r'^[a-zA-Z0-9_-]+$')
+    disposition: Disposition
+
+
 class _BodyQualification(BaseModel):
     model_config = ConfigDict(extra='forbid')
     metadata_generation: StrictInt = Field(ge=1)
@@ -70,6 +82,8 @@ class _LocalBody(_Action):
 
 
 def install_ui(app: FastAPI, csrf_token: str) -> None:
+    deletion = PaperDeletion(app.state.workspace_tasks, app.state.browser_task_lock)
+
     def valid(body: _Action) -> bool:
         return secrets.compare_digest((body.csrf_token or "").encode(), csrf_token.encode())
 
@@ -149,13 +163,34 @@ def install_ui(app: FastAPI, csrf_token: str) -> None:
         return mutate_workspace(request, body, lambda: app.state.research.create_workspace(body.name, body.repository_id))
 
     @app.post('/api/research/workspaces/{workspace_id}/{action}')
-    def change_workspace(request: Request, workspace_id: UUID, action: Literal['rename', 'delete', 'restore'],
+    def change_workspace(request: Request, workspace_id: UUID, action: Literal['rename', 'remove', 'restore'],
                          body: _WorkspaceAction):
         if (action == 'rename') != (body.name is not None):
             return response({'message': 'Only renaming requires a Workspace name.'}, 422)
 
         target = ResearchTarget(repository_id=body.repository_id, workspace_id=workspace_id)
         return mutate_workspace(request, body, lambda: app.state.research.change_workspace(target, action, body.name))
+
+    def deletion_request(body, execute):
+        if not valid(body):
+            return response({'message': 'Invalid or missing CSRF token; refresh the page.'}, 403)
+        try:
+            accept_task_configuration(app)
+            return response(execute())
+        except WorkspaceNotFoundError:
+            return response({'message': 'Workspace no longer exists.'}, 404)
+        except (ConfigurationError, PaperStorageError, RuntimeError, ValueError, OSError) as error:
+            return response({'message': str(error)}, 409)
+
+    @app.post('/api/papers/deletion/preview')
+    def preview_deletion(request: Request, body: _DeletionPreview):
+        return deletion_request(body, lambda: deletion.preview(
+            body.repository_id, body.workspace_id, lambda: require_paper_context(request)))
+
+    @app.post('/api/papers/deletion/confirm')
+    def confirm_deletion(request: Request, body: _DeletionConfirmation):
+        return deletion_request(body, lambda: deletion.confirm(
+            body.repository_id, body.confirmation_token, body.disposition, lambda: require_paper_context(request)))
 
     @app.get('/api/papers')
     def paper_batch(repository_id: UUID, paper_id: Annotated[list[UUID], Query(min_length=1, max_length=64)]):

@@ -18,7 +18,7 @@ def test_repository_reads_only_sqlite_and_keeps_shared_material(tmp_path):
             metadata=PaperMetadata(title='A real paper', abstract='Saved'))
         paper = seed_body(repository, paper.token, 'Documents/retained.pdf')
         topic, = repository.list_workspaces()
-        repository.delete_workspace(topic.id)
+        repository.remove_workspace(topic.id)
 
     snapshot = load_repository(workspace)
     assert snapshot.initialized

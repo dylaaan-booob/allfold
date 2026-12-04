@@ -352,16 +352,18 @@ class ResearchService:
             with self.host.research_repository(inputs, initialize=True, expected_repository_id=repository_id) as repository:
                 return dict(repository_id=repository.repository_id, workspace=repository.create_workspace(name))
 
-    def change_workspace(self, target: ResearchTarget, action, name):
+    def change_workspace(self, target: ResearchTarget, action: Literal['rename', 'remove', 'restore'], name):
         with self.host.research_repository(expected_repository_id=target.repository_id) as repository:
             if action == 'rename':
                 workspace = repository.rename_workspace(target.workspace_id, name)
             elif action == 'restore':
                 workspace = repository.restore_workspace(target.workspace_id)
+            elif action == 'remove':
+                workspace = repository.remove_workspace(target.workspace_id)
+                jobs = self._stop_workspace(target, 'workspace_removed')
             else:
-                workspace = repository.delete_workspace(target.workspace_id)
-                jobs = self._stop_workspace(target, 'workspace_deleted')
-        if action == 'delete':
+                raise ValueError('Unsupported Workspace action')
+        if action == 'remove':
             for job in jobs:
                 self._cancel_native(job)
         return dict(repository_id=target.repository_id, workspace=workspace)

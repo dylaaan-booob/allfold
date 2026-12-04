@@ -83,6 +83,6 @@
 .research-workspace-controls{display:grid;gap:6px;margin:0 16px 12px;font:var(--text-small) var(--font-ui)}
 .research-workspace-controls select{width:100%;margin:0}
 .research-workspace-actions{display:flex;flex-wrap:wrap;gap:4px}
-#research-workspace-deleted summary{cursor:pointer;color:var(--text-muted);padding:4px 0}
-#research-workspace-deleted-list{display:grid;gap:4px;max-height:6rem;overflow:auto;list-style:none;margin:4px 0;padding:0}
-#research-workspace-deleted-list li{display:flex;justify-content:space-between;align-items:center;gap:8px;overflow-wrap:anywhere}
+#research-workspace-removed summary{cursor:pointer;color:var(--text-muted);padding:4px 0}
+#research-workspace-removed-list{display:grid;gap:4px;max-height:6rem;overflow:auto;list-style:none;margin:4px 0;padding:0}
+#research-workspace-removed-list li{display:flex;justify-content:space-between;align-items:center;gap:8px;overflow-wrap:anywhere}
