@@ -222,10 +222,10 @@ class MaterialRecord:
     source_version: str | None
     acquired_at: datetime
     available: bool
+    file_identity: tuple[int, int] = field(repr=False)
     kind: Literal["body", "supplement"] = "body"
     display_name: str | None = None
     acquisition: Literal["download", "import"] = "download"
-    file_identity: tuple[int, int] | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True)

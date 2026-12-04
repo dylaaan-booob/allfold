@@ -108,6 +108,8 @@ async function completionAction(path,body) {
 function renderBodyControls(paper) {
   const download=paper.download;
   const active=download.active;
+  const replacing=download.mode==='replace',cancelled=download.status==='cancelled';
+  const unsuccessful=(!paper.body_present || replacing) && ['failed','queued','running','cancelled'].includes(download.status);
   $('paper-download').hidden=!paper.body_present && (active || paper.body_acquired);
   $('paper-download').textContent=paper.body_present?'打开 PDF':'下载正文';
   $('paper-download').disabled=bodyRequests.has(paper.id) || !paper.admission.repository || (paper.body_present?!paper.admission.native:!download.available);
@@ -125,9 +127,12 @@ function renderBodyControls(paper) {
     text=download.cleaning_up?'正在释放材料获取资源…':download.status==='queued'?'等待获取正文':download.operation==='import'?'正在导入正文':'正在下载正文';
     if(download.received_bytes>0)text+=' · '+bytes(download.received_bytes)+(download.total_bytes?' / '+bytes(download.total_bytes):'');
   }else if(paper.occupancy.download)text='正在等待此前的下载资源释放…';
-  else if(!paper.body_present && ['failed','queued','running','cancelled'].includes(download.status))text=download.status==='cancelled'?'下载已取消':'下载未完成';
+  else if(unsuccessful){
+    const action=replacing?'正文替换':download.mode==='repair'?'正文修复':download.operation==='import'?'导入':'下载';
+    text=action+(cancelled?'已取消':'未完成');
+  }
   else if(!paper.body_present && paper.body_acquired)text='PDF 原件当前不可用。';
-  if(!active && !paper.body_present && download?.reason){
+  if(!active && unsuccessful && download.reason && !(replacing && cancelled)){
     const reasons={'storage-error':'数据库写入失败；存储恢复后可重新下载。','path-conflict':'目标 PDF 已存在，未覆盖文件。',
       'output-cleanup':'下载已结束，但临时文件清理失败。','file-io':'正文文件写入失败。',
       'native-output':'原生下载输出文件无法安全使用。','local-completion':'正文文件发布或关联失败。',
@@ -141,7 +146,8 @@ function renderBodyControls(paper) {
       ...serviceReasons,
       'response-loop':'当前来源重复返回相同响应。','expired':'下载已到达父任务期限。',
       'cancelled':'下载已取消。','stale':'本次下载的 Paper 或任务资格已失效。'};
-    text=reasons[download.reason] || [text,download.reason].filter(Boolean).join(' · ');
+    const reason=reasons[download.reason];
+    text=!replacing && reason?reason:[text,reason || download.reason].filter(Boolean).join(' · ');
   }
   if(!active && !paper.body_present && download?.source_observations?.some(item=>item.subsequent_attempted))text+=' 已尝试后续来源。';
   if(!active && paper.body_present && download?.status==='completed' && accessIssues.length)text='下载成功。已跳过无法使用的机构访问来源。';

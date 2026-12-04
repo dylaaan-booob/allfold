@@ -191,7 +191,7 @@ const {BrowserRuntime}=require('../src/browser/browser-runtime.cjs');
     const payload={...data,...extra,deadline_ms:Date.now()+6000};if(action==='extract_paper_pdf_clues')delete payload.wantAbstract;
     await native.execute({id,action,data:payload});
     const result=messages.find(item=>item.type==='result' && item.id===id)?.data;
-    assert.ok(result);assert.equal(browser.paperPages.size,0);assert.equal([...browser.tabs.values()].filter(tab=>tab.taskOwner).length,0);
+    assert.ok(result);assert.equal(browser.operations.size,0);assert.equal([...browser.tabs.values()].filter(tab=>tab.taskOwner).length,0);
     return result;};
   const article=(head='',body='')=>'<!doctype html><head>'+head+'</head><body><article><h1>Paper</h1><p>Published 2020-05-02</p><div class="abstract">A complete result.</div>'+body+'</article></body>';
   async function checkDocumentClues() {

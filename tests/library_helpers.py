@@ -31,17 +31,23 @@ def merge_test_completion(repository, captured, *, identities=(), **fields):
 
 
 def seed_body(repository, token, relative_path, *, source_url=None, size_bytes=None, source_version=None):
-    """Record an already-settled fixture association without opening any file."""
+    """Record an already-settled fixture association, with file proof when present."""
     paper = repository.get(token.paper_id)
     mode = 'initial' if paper.material is None else 'replace' if paper.material.available else 'repair'
     attempt = repository.begin_download(token, lifecycle_id=uuid4(), mode=mode,
         expected_material_id=paper.material.material_id if paper.material else None)
+    try:
+        info = (repository.workspace / relative_path).stat(follow_symlinks=False)
+        device, inode = str(info.st_dev), str(info.st_ino)
+    except FileNotFoundError:
+        device, inode = '0', '0'
     with repository._database.transaction(write=True) as connection:
         connection.execute("DELETE FROM paper_material WHERE paper_id = ? AND kind = 'body'", (str(paper.id),))
         connection.execute("""INSERT INTO paper_material
-            (material_id, paper_id, kind, relative_path, source_url, source_version, size_bytes, acquired_at, available)
-            VALUES (?, ?, 'body', ?, ?, ?, ?, ?, 1)""", (str(attempt.material_id), str(paper.id), relative_path,
-                source_url, source_version, size_bytes, datetime.now(timezone.utc).isoformat()))
+            (material_id, paper_id, kind, relative_path, source_url, source_version, size_bytes, acquired_at, available,
+             file_device, file_inode)
+            VALUES (?, ?, 'body', ?, ?, ?, ?, ?, 1, ?, ?)""", (str(attempt.material_id), str(paper.id), relative_path,
+                source_url, source_version, size_bytes, datetime.now(timezone.utc).isoformat(), device, inode))
         connection.execute('UPDATE paper_core SET body_generation = body_generation + 1 WHERE paper_id = ?', (str(paper.id),))
         connection.execute("""UPDATE paper_download SET status = 'completed', reason = NULL, output = NULL
             WHERE paper_id = ? AND target_key = 'body'""", (str(paper.id),))

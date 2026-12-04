@@ -31,14 +31,14 @@ app.whenReady().then(async()=>{
     const result=nativeMessages.find(message=>message.type==='result' && message.id===id)?.data;
     assert.ok(result,'Main must settle the fixed action');
     if(result.diagnostic){const error=Error(result.diagnostic.code);error.diagnostic=result.diagnostic;throw error;}
-    assert.equal(browser.paperPages.size,0,'Main sends its result only after actual native owner cleanup');
+    assert.equal(browser.tabs.size,0,'Main sends its result only after actual native page cleanup');
     return result;
   };
   try {
     await browser.ready;
     const actual=await extract(article('<p>Published 2020-05-02</p><section id="abstract"><h2>Abstract</h2><h3>Background</h3><p>β &lt; 0.05 and x².</p><h3>Methods</h3><p>Measured H<sub>2</sub>O.</p><h3>Results</h3><p>Short complete finding.</p></section>'));
     assert.deepEqual(actual.metadata,{dates:[{value:'2020-05-02',precision:'day'}],abstract:'Background\nβ < 0.05 and x².\nMethods\nMeasured H2O.\nResults\nShort complete finding.'});
-    assert.equal(actual.outcome,'retrieved');assert.equal(browser.paperPages.size,0);
+    assert.equal(actual.outcome,'retrieved');assert.equal(browser.operations.size,0);
     if(process.argv[4]==='--sample-only') {
       assert.ok(process.argv[3]);fs.writeFileSync(process.argv[3],JSON.stringify(actual));
       console.log('DOCUMENT EXTRACTION PASS');return;

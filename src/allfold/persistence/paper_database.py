@@ -182,11 +182,10 @@ MATERIAL_SCHEMA = (
         available INTEGER NOT NULL CHECK (available IN (0, 1)),
         display_name TEXT CHECK (display_name IS NULL OR length(display_name) BETWEEN 1 AND 240),
         acquisition TEXT NOT NULL DEFAULT 'download' CHECK (acquisition IN ('download', 'import')),
-        file_device TEXT, file_inode TEXT,
+        file_device TEXT NOT NULL, file_inode TEXT NOT NULL,
         pdf_source TEXT CHECK (pdf_source IN ('P1', 'P2', 'P3', 'P4', 'P5')),
         fallback_used INTEGER CHECK (fallback_used IN (0, 1)),
-        CHECK ((pdf_source IS NULL) = (fallback_used IS NULL)),
-        CHECK ((file_device IS NULL) = (file_inode IS NULL)))""",
+        CHECK ((pdf_source IS NULL) = (fallback_used IS NULL)))""",
     "CREATE UNIQUE INDEX current_body_by_paper ON paper_material(paper_id) WHERE kind = 'body'",
     "CREATE INDEX materials_by_paper ON paper_material(paper_id, acquired_at, material_id)",
     """CREATE TABLE paper_download (

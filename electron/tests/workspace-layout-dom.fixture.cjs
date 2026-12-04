@@ -2275,6 +2275,16 @@ app.whenReady().then(async()=>{
     await js('window.uiWorkspace.refresh()');
     await js("window.workspaceList.openPaper('paper-100')");
     await js(`(()=>{const status=document.getElementById('paper-download-status');if(status.hidden || !status.textContent.startsWith('下载成功') || !status.title.includes('尚未 Prepare') || !status.textContent.includes('临时文件清理失败'))throw Error('Later success lost earlier source evidence or cleanup warning');})()`);
+    const previousDownload=acquiredPaper.download;
+    acquiredPaper.download=downloadState({status:'failed',operation:'import',mode:'replace',reason:'non-pdf'});
+    acquiredPaper.revision++;
+    businessSocket.change({domain:'paper',resource:acquiredPaper.id});
+    await ready("document.getElementById('paper-download-status').textContent.includes('正文替换未完成') && document.getElementById('paper-download').textContent==='打开 PDF'");
+    acquiredPaper.download=downloadState({status:'cancelled',operation:'import',mode:'replace',reason:'cancelled'});
+    acquiredPaper.revision++;
+    businessSocket.change({domain:'paper',resource:acquiredPaper.id});
+    await ready("document.getElementById('paper-download-status').textContent==='正文替换已取消'");
+    acquiredPaper.download=previousDownload;acquiredPaper.revision++;
     await js("window.workspaceList.openPaper('paper-0')");
     bodyPaper.download.reason=null;
     bodyPaper.download.source_observations=[];

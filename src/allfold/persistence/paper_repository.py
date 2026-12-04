@@ -333,8 +333,8 @@ class PaperRepository:
         if acquired_at.utcoffset() is None:
             raise ValueError("Material acquisition requires a timezone")
         return MaterialRecord(UUID(body["material_id"]), reference, body["source_version"], acquired_at,
-            bool(body["available"]), body["kind"], body["display_name"], body["acquisition"],
-            (int(body["file_device"]), int(body["file_inode"])) if body["file_inode"] is not None else None)
+            bool(body["available"]), (int(body["file_device"]), int(body["file_inode"])),
+            body["kind"], body["display_name"], body["acquisition"])
 
     def _decode_download(self, paper_id, row):
         if row is None:

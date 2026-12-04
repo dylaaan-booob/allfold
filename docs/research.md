@@ -117,6 +117,9 @@ the returned `handoff_id`. An optional `filename` is a display name.
 Call `research_locate_material` on the same Paper and the current `material_id`.
 Use your host's local file tool to open the returned path if available. Managed
 files stay on the machine. MCP returns facts, task results and exact file locations.
+The material catalogue checks current availability without writing to the
+Repository. An unverifiable path reports a null availability. Locate requires
+the verified original and can record confirmed absence.
 
 ## Native queries
 

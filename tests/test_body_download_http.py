@@ -579,6 +579,9 @@ def test_workspace_exclusion_preserves_local_access_to_shared_original(tmp_path,
 
     config, workspace, paper = create_paper(tmp_path)
     doi = ExternalIds(doi=paper.primary_identity.value)
+    local = workspace / 'Documents' / 'retained.pdf'
+    local.parent.mkdir()
+    local.write_bytes(b'%PDF-retained')
     with PaperRepository.open(workspace) as repository:
         first = research_fixture(repository)
         second = repository.create_workspace('Other study')
@@ -614,7 +617,7 @@ def test_workspace_exclusion_preserves_local_access_to_shared_original(tmp_path,
             assert repository.get(paper.id) == paper
 
 
-def test_public_download_refuses_preprint_before_reserving_or_reading_sources(tmp_path):
+def test_public_download_refuses_preprint_without_a_verified_platform_entrance(tmp_path):
     import httpx
     from allfold.persistence.paper_models import PaperMetadata
     from library_helpers import seed_paper

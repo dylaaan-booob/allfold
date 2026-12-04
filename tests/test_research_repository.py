@@ -177,8 +177,8 @@ def test_supplement_materials_have_independent_ids_and_do_not_freeze_the_body(tm
     supplements = (str(uuid4()), str(uuid4()))
     with closing(sqlite3.connect(tmp_path / 'papers.sqlite')) as db, db:
         db.executemany("""INSERT INTO paper_material
-            (material_id, paper_id, kind, relative_path, acquired_at, available)
-            VALUES (?, ?, 'supplement', ?, '2026-12-04T01:00:00+00:00', 1)""",
+            (material_id, paper_id, kind, relative_path, acquired_at, available, file_device, file_inode)
+            VALUES (?, ?, 'supplement', ?, '2026-12-04T01:00:00+00:00', 1, '0', '0')""",
             [(material, str(paper.id), f'Documents/supplement-{index}.zip') for index, material in enumerate(supplements)])
     with PaperRepository.open(tmp_path, verify_schema=True) as repository:
         unchanged = repository.get(paper.id)

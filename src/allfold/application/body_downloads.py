@@ -15,7 +15,7 @@ from allfold.pdf_discovery import CandidateResult, CurrentResponse, PdfDiscovery
 from allfold.pdf_rules import PdfCandidate, PdfTarget, PdfRuleInputs
 from allfold.pdf_responses import access_limited, parse_current_response, reader_context
 from allfold.persistence.body_files import ManagedBodyFiles
-from allfold.persistence.local_body_files import CurrentBodyFile
+from allfold.persistence.local_body_files import CurrentBodyFile, material_available
 from allfold.persistence.material_imports import ImportSource, create_handoff
 from allfold.persistence.paper_models import MaterialRecord
 from allfold.persistence.paper_repository import PaperRecord, StaleWriteError, InvalidPaperState, PaperStorageError
@@ -82,6 +82,7 @@ class MaterialTask:
 @dataclass(frozen=True)
 class MaterialPage:
     materials: tuple[MaterialRecord, ...]
+    availability: tuple[bool | None, ...]
     tasks: tuple[MaterialTask, ...]
     next_offset: int | None
 
@@ -899,6 +900,14 @@ class BodyDownloadService:
         service_id, assignment, related = paper_access_scope(paper.metadata, browser)
         return service_id, {'ambiguous': 'service-ambiguous', 'unassigned': 'service-unassigned'}.get(assignment), related
 
+    @staticmethod
+    def _observe_body(repository, paper):
+        with CurrentBodyFile(repository.workspace, paper.material,
+                             expected_workspace=repository.database_identity[0]) as current:
+            if not current.verify():
+                return repository.mark_body_missing(paper.token, paper.body)
+        return paper
+
     def start(self, paper_id, repository_id, *, qualification=None, inputs=None):
         inputs = inputs if inputs is not None else self.host.capture_inputs()
         registry = self.host.current(inputs=inputs)
@@ -907,29 +916,28 @@ class BodyDownloadService:
         with registry.paper_gate():
             with registry._repository() as repository:
                 paper = repository.get(paper_id)
-            qualification = dict(qualification or {})
-            attempt = qualification.pop('attempt', None)
-            if qualification != body_generations(paper) or type(attempt) is not int:
-                raise StaleWriteError('Original Download qualification changed')
-            saved_attempt = paper.download.token.attempt if paper.download else 0
-            if paper.body is not None:
-                if attempt != saved_attempt:
-                    raise StaleWriteError('Original local body changed')
-                local = True
-            else:
-                local = False
-                if (existing := registry.reuse_body_attempt(paper, attempt)) is not None:
-                    return existing
-                if attempt != saved_attempt:
+                qualification = dict(qualification or {})
+                attempt = qualification.pop('attempt', None)
+                if qualification != body_generations(paper) or type(attempt) is not int:
                     raise StaleWriteError('Original Download qualification changed')
-                permitted, _ = body_qualification(paper, occupied=registry.body_busy(paper.id),
-                    connected=bool(registry.bridge and registry.bridge.connected), available=not registry.stopped,
-                    ended=registry.ended_kind(paper))
-                if not permitted:
-                    raise InvalidPaperState('Paper is unavailable for Download')
-                registry.settle_ended(paper_id)
-        if local:
-            return BodyResult('existing', paper)
+                saved_attempt = paper.download.token.attempt if paper.download else 0
+                if paper.body is not None:
+                    if attempt != saved_attempt:
+                        raise StaleWriteError('Original local body changed')
+                    paper = self._observe_body(repository, paper)
+                    if paper.body is None:
+                        raise InvalidPaperState('A missing original requires explicit repair')
+                    return BodyResult('existing', paper)
+            if (existing := registry.reuse_body_attempt(paper, attempt)) is not None:
+                return existing
+            if attempt != saved_attempt:
+                raise StaleWriteError('Original Download qualification changed')
+            permitted, _ = body_qualification(paper, occupied=registry.body_busy(paper.id),
+                connected=bool(registry.bridge and registry.bridge.connected), available=not registry.stopped,
+                ended=registry.ended_kind(paper))
+            if not permitted:
+                raise InvalidPaperState('Paper is unavailable for Download')
+            registry.settle_ended(paper_id)
         service_id, service_reason, service_ids = self._service(paper, inputs.browser)
         target, facts = saved_pdf_target(paper)
         return submit_body_download(self.host, paper, target=target, facts=facts, service_id=service_id,
@@ -975,9 +983,7 @@ class BodyDownloadService:
             with registry._repository() as repository:
                 paper = repository.get(UUID(str(paper_id)))
                 if kind == 'body' and paper.body is not None and mode in {'initial', 'repair'}:
-                    with CurrentBodyFile(registry.workspace, paper.body, expected_workspace=registry._identity[0]) as current:
-                        if not current.verify():
-                            paper = repository.mark_body_missing(paper.token, paper.body)
+                    paper = self._observe_body(repository, paper)
             if kind == 'body' and mode == 'initial' and paper.body_acquired:
                 if paper.body is not None:
                     return BodyResult('existing', paper)
@@ -1057,7 +1063,9 @@ class BodyDownloadService:
                         token.expected_material_id, token.operation, token.mode, status, reason,
                         owner is not None and status in {'queued', 'running'},
                         progress.get('received_bytes', 0), progress.get('total_bytes')))
-                return MaterialPage(materials[:limit], tuple(tasks),
+                availability = tuple(material_available(repository.workspace, item,
+                    expected_workspace=repository.database_identity[0]) for item in materials[:limit])
+                return MaterialPage(materials[:limit], availability, tuple(tasks),
                     offset + limit if max(len(materials), len(saved)) > limit else None)
 
     def locate(self, paper_id, repository_id, material_id, *, inputs=None):
@@ -1072,7 +1080,7 @@ class BodyDownloadService:
                 material = repository.material(paper_id, material_id)
                 if not material.available:
                     return MaterialLocation('missing')
-                with CurrentBodyFile(repository.workspace, material.reference,
+                with CurrentBodyFile(repository.workspace, material,
                         expected_workspace=repository.database_identity[0]) as current:
                     if current.verify():
                         return MaterialLocation('available', str(current.workspace.joinpath(*current.parts)))

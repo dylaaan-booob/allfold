@@ -11,7 +11,9 @@ from uuid import uuid4
 import pytest
 
 from allfold.application.body_downloads import BodyDownloadService, submit_body_download
+from allfold.application.local_body import LocalBodyService
 from allfold.application.material_transfer import MaterialTransferError, PublicMaterialTransfer
+from allfold.persistence.paper_database import UnsafePaperDatabase
 from allfold.persistence.paper_repository import InvalidPaperState, PaperMetadata, PaperRepository, StaleWriteError
 from test_body_downloads import application_host
 
@@ -37,6 +39,9 @@ def test_body_import_repair_preserves_freeze_and_previous_association(tmp_path):
         located = service.locate(paper.id, paper.repository_id, first.material_id)
         assert located.status == 'available' and Path(located.path).read_bytes() == b'%PDF-first'
         Path(located.path).unlink()
+        assert service.materials(paper.id, paper.repository_id).availability == (False,)
+        with PaperRepository.open(workspace) as repository:
+            assert repository.get(paper.id).material.available
         assert service.locate(paper.id, paper.repository_id, first.material_id).status == 'missing'
         with PaperRepository.open(workspace) as repository:
             current = repository.get(paper.id)
@@ -57,6 +62,41 @@ def test_body_import_repair_preserves_freeze_and_previous_association(tmp_path):
         assert current.material_id != first.material_id and current.available
         assert current.reference.relative_path != first.reference.relative_path
         assert Path(service.locate(paper.id, paper.repository_id, current.material_id).path).read_bytes() == b'%PDF-repaired'
+    finally:
+        host.shutdown()
+        host.join()
+
+
+@pytest.mark.parametrize('kind,extension', [('body', 'pdf'), ('supplement', 'txt')])
+def test_material_reads_refuse_a_substituted_regular_file(tmp_path, kind, extension):
+    host, workspace, paper, bridge, _ = application_host(tmp_path,
+        metadata=PaperMetadata(title='Original Paper', abstract='Existing abstract'))
+    service = BodyDownloadService(host)
+    try:
+        task = service.start_material(paper.id, paper.repository_id, kind=kind, operation='import',
+            filename=f'original.{extension}', handoff_id=handoff(service, paper, b'%PDF-original'))
+        assert task.future.result(timeout=5).status == 'completed'
+        [material] = service.materials(paper.id, paper.repository_id).materials
+        path = Path(service.locate(paper.id, paper.repository_id, material.material_id).path)
+        displaced = path.with_suffix('.displaced')
+        path.rename(displaced)
+        path.write_bytes(b'Unrelated file at the managed location')
+
+        with pytest.raises(UnsafePaperDatabase, match='file changed'):
+            service.locate(paper.id, paper.repository_id, material.material_id)
+        assert service.materials(paper.id, paper.repository_id).availability == (None,)
+        if kind == 'body':
+            with PaperRepository.open(workspace) as repository:
+                saved = repository.get(paper.id)
+            with pytest.raises(UnsafePaperDatabase, match='file changed'):
+                LocalBodyService(host)(saved)
+            with pytest.raises(UnsafePaperDatabase, match='file changed'):
+                service.start_material(paper.id, paper.repository_id, kind=kind, operation='download')
+        with PaperRepository.open(workspace) as repository:
+            assert repository.material(paper.id, material.material_id) == material
+        assert not bridge.calls
+        assert displaced.read_bytes() == b'%PDF-original'
+        assert path.read_bytes() == b'Unrelated file at the managed location'
     finally:
         host.shutdown()
         host.join()

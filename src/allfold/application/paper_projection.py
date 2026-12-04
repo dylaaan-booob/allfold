@@ -89,7 +89,7 @@ def download_payload(paper, tasks, *, available, connected):
         item['subsequent_attempted'] = any(later['pdf_attempt'] > item['pdf_attempt'] for later in records[index+1:])
     return dict(status='failed' if ended else saved.status if saved else 'not_started',
         attempt=saved.token.attempt if saved else 0, reason='storage-error' if ended else saved.reason if saved else None,
-        operation=saved.token.operation if saved else None,
+        operation=saved.token.operation if saved else None, mode=saved.token.mode if saved else None,
         warning=_DOWNLOAD_WARNINGS.get(tasks.download_warning), source_observations=records,
         active=current is not None, cleaning_up=bool(current and current.cleaning_up),
         available=permitted, unavailable_reason=reason,

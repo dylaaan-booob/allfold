@@ -327,8 +327,6 @@ class ManagedBodyFiles:
             self._remove_native(staging, disposal, proof)
 
     def retire_replaced_body(self, proof, original):
-        if original.file_identity is None:
-            return
         relative_path = original.reference.relative_path
         if not re.fullmatch(r'Documents/[a-f0-9-]{36}\.pdf', relative_path) or relative_path == proof.target:
             raise UnsafePaperDatabase('Replaced body is not an independent managed original')

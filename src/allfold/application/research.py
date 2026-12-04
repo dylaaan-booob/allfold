@@ -22,7 +22,7 @@ from allfold.application.workspace_tasks import CapturedTaskInputs, WorkspaceTas
 from allfold.application.wos_discovery import WoSBrowserQuery
 from allfold.identifiers import strong_identifiers
 from allfold.integrations.openalex_credentials import OpenAlexCredentialError
-from allfold.persistence.local_body_files import CurrentBodyFile
+from allfold.persistence.local_body_files import material_available
 from allfold.persistence.paper_database import PaperDatabaseMissing
 from allfold.persistence.paper_models import DirectIdentity, ResearchContext, SearchCandidate
 from allfold.persistence.paper_repository import PaperStorageError, StaleWriteError
@@ -186,14 +186,7 @@ def _material_detail(repository, detail):
     material = detail.material
     if material is None:
         return None
-    available = material.available
-    if available:
-        try:
-            with CurrentBodyFile(repository.workspace, material.reference,
-                                 expected_workspace=repository.database_identity[0]) as body:
-                available = body.verify()
-        except (OSError, PaperStorageError):
-            available = None
+    available = material_available(repository.workspace, material, expected_workspace=repository.database_identity[0])
     return dict(paper_id=detail.summary.paper_id, material_id=material.material_id,
                 source_version=material.source_version, acquired_at=material.acquired_at,
                 size_bytes=material.reference.size_bytes, available=available)
@@ -230,8 +223,8 @@ class ResearchService:
                         tasks=page.tasks, items=[dict(material_id=item.material_id, kind=item.kind,
                             display_name=item.display_name, acquisition=item.acquisition,
                             source_url=item.reference.source_url, source_version=item.source_version,
-                            acquired_at=item.acquired_at, available=item.available, size_bytes=item.reference.size_bytes)
-                            for item in page.materials])
+                            acquired_at=item.acquired_at, available=available, size_bytes=item.reference.size_bytes)
+                            for item, available in zip(page.materials, page.availability, strict=True)])
         try:
             with self.host.research_repository(read_only=True, expected_repository_id=query.repository_id) as repository:
                 return {'repository_id': repository.repository_id, **self._read(repository, query)}

@@ -43,7 +43,8 @@ Host, optional Origin and the actual peer are checked. Each request needs a
 separate process-local bearer token, enabled through the trusted renderer.
 The research tool surface uses Repository and Workspace identities and
 qualified Paper records. It exposes material facts through bounded local reads
-and locates an exact current original after checking its association and path.
+and locates an exact current original after checking its association, managed
+path and saved file identity.
 MCP imports require a private same-user handoff. The renderer uses the native
 file chooser. The selected source is copied through the managed publication boundary. See [Research MCP](research.md).
 

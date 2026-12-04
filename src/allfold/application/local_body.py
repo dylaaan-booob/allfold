@@ -58,7 +58,7 @@ class LocalBodyService:
         registry, paper = owner.registry, owner.paper
         result = None
         try:
-            with CurrentBodyFile(registry.workspace, paper.body, expected_workspace=registry._identity[0]) as file:
+            with CurrentBodyFile(registry.workspace, paper.material, expected_workspace=registry._identity[0]) as file:
                 result = LocalBodyService._apply(owner, action, file)
         except OSError as error:
             if result is None:

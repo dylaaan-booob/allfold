@@ -85,7 +85,6 @@ class BrowserRuntime {
         net_code:loadFailure(netError,details.errorCode).diagnostic.net_code});
     });
     this.tabs = new Map();
-    this.paperPages=new Map();
     this.accessContexts=new Map();
     this.serviceEntryStarts=new ServiceEntryStarts(recoveryTiming);
     this.serviceRecoveries=new Map();
@@ -155,7 +154,7 @@ class BrowserRuntime {
       tab.destroyedCleanup=cleanup;
       this.closedPages.add(cleanup);
       cleanup.then(()=>this.closedPages.delete(cleanup),()=>{});
-      if(this.paperPages.get(tab.paperKey)===tab)this.paperPages.delete(tab.paperKey);
+      this.forgetPaperPage(tab);
       if (tab.taskOwner?.taskTab === tab)tab.taskOwner.taskTab=null;
       for(const page of this.tabs.values()) {
         if(page.opener===tab)page.opener=null;
@@ -606,7 +605,7 @@ class BrowserRuntime {
   async runTask(signal,data,run) {
     if(this.destroying || this.resetting)throw new BrowserFailure('navigation','canceled');
     const owner={signal,phase:'loading',authenticationRevision:this.authenticationRevision,association:operationAssociation(data),
-      taskTab:null,navigationAbort:null};
+      taskTab:null,navigationAbort:null,paperPages:new Map()};
     this.operations.add(owner);
     try {
       const result=await this.runInOperation(owner,run);
@@ -675,6 +674,10 @@ class BrowserRuntime {
     const controller=new AbortController();
     return {id:randomBytes(16).toString('hex'),owner,controller,signal:AbortSignal.any([controller.signal,...(signal?[signal]:[])])};
   }
+  forgetPaperPage(tab) {
+    const pages=tab.taskOwner?.paperPages;
+    if(pages?.get(tab.paperKey)===tab)pages.delete(tab.paperKey);
+  }
   async retirePageAttempt(attempt) {
     const owner=this.operation;
     if(attempt.owner!==owner || !this.operations.has(owner) || owner.phase!=='loading')
@@ -685,7 +688,7 @@ class BrowserRuntime {
       tab.navigation.dispose();
       tab.authContext=null;
       tab.paperDocument=null;
-      if(this.paperPages.get(tab.paperKey)===tab)this.paperPages.delete(tab.paperKey);
+      this.forgetPaperPage(tab);
       if(owner.taskTab===tab)owner.taskTab=null;
     }
     attempt.controller.abort(new BrowserFailure('navigation','document_changed'));
@@ -824,8 +827,8 @@ class BrowserRuntime {
       throw Error('Invalid managed Paper identity');
     await waitFor(()=>this.ready,signal,deadline);
     checkCanceled(signal);
-    const owner=this.operation,key=workspace+':'+paper.toLowerCase();
-    let tab=this.paperPages.get(key),firstFailure,sourcePageId,previousOrigin;
+    const owner=this.operation,pages=owner.paperPages,key=workspace+':'+paper.toLowerCase();
+    let tab=pages.get(key),firstFailure,sourcePageId,previousOrigin;
     const paperIdentity=typeof identity==='string'?{doi:identity}:{doi:identity?.doi,confirmed_article_url:identity?.confirmed_article_url};
     const doi=validDOI(paperIdentity.doi),established=articleURL(paperIdentity.confirmed_article_url);
     if(paperIdentity.doi && !doi || !doi && !established)throw new BrowserFailure('navigation','document_operation_failed');
@@ -838,7 +841,7 @@ class BrowserRuntime {
       try {
         if(index) {
           const validate=()=>{
-            if(this.paperPages.has(key) || !this.operations.has(owner) || owner.phase!=='loading'
+            if(pages.has(key) || !this.operations.has(owner) || owner.phase!=='loading'
               || data.workspace_identity!==workspace || data.paper_id!==paper)
               throw new BrowserFailure('navigation','document_changed');
             if(Date.now()>=deadline)throw timeoutFailure('navigation','request');
@@ -851,7 +854,7 @@ class BrowserRuntime {
         if(!tab) {
           tab=await this.newTaskPage({signal:attempt.signal,deadline,managed:true,pageAttempt:attempt});
           tab.paperKey=key;
-          this.paperPages.set(key,tab);
+          pages.set(key,tab);
         }
         this.bindTaskPage(tab,attempt.signal);
         tab.pageAttempt=attempt;
@@ -868,7 +871,7 @@ class BrowserRuntime {
         }
         tab.paperDocument=null;
         const doc=await this.navigateServiceTarget(data,target,{tab,signal:attempt.signal,deadline,onWaiting,documentOnly});
-        if(!matches(doc) || this.paperPages.get(key)!==tab)throw new BrowserFailure('navigation','document_changed');
+        if(!matches(doc) || pages.get(key)!==tab)throw new BrowserFailure('navigation','document_changed');
         this.finishPageLoad(tab);
         const confirmed={...doc,identity:paperIdentity};
         tab.paperDocument={identityKey,doc:confirmed};
@@ -877,7 +880,7 @@ class BrowserRuntime {
       } catch(error) {
         if(index)record('recovery_exhausted',error,{page_id:tab?.id,recovery_stop:recoveryStop(error,signal)});
         if(index || !error.rebuildPage || signal?.aborted || owner.phase!=='loading'
-          || !this.ownsPage(owner,tab?.id) || this.paperPages.get(key)!==tab)throw error;
+          || !this.ownsPage(owner,tab?.id) || pages.get(key)!==tab)throw error;
         if(Date.now()>=deadline)throw timeoutFailure('navigation','request');
         firstFailure=error;sourcePageId=tab.id;previousOrigin=origin(tab.navigation.current?.url);
         record('recovery_scheduled',error,{page_id:tab.id,dispatch_outcome:'not_dispatched'});
