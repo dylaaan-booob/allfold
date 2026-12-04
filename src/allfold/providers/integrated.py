@@ -105,14 +105,24 @@ def _positive(value, name):
 
 
 def request_groups(values, params, *, limit=100):
+    return request_groups_by_unit(([value] for value in dict.fromkeys(values)), params, limit=limit)
+
+
+def request_groups_by_unit(units, params, *, limit=100):
+    """Keep small units together within the native item and URL budgets."""
+    def fits(values):
+        return len(values) <= limit and len(urlencode(params(values))) <= 6000
+
     group = []
-    for value in dict.fromkeys(values):
-        if len(urlencode(params([value]))) > 6000:
-            raise DiscoveryError('Provider request exceeds URL budget')
-        if group and (len(group) >= limit or len(urlencode(params([*group, value]))) > 6000):
-            yield group
-            group = []
-        group.append(value)
+    for unit in units:
+        parts = (unit,) if fits(unit) else ([value] for value in unit)
+        for part in parts:
+            if not fits(part):
+                raise DiscoveryError('Provider request exceeds URL budget')
+            if group and not fits([*group, *part]):
+                yield group
+                group = []
+            group.extend(part)
     if group:
         yield group
 

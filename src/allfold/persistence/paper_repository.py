@@ -161,6 +161,8 @@ def _merge_search_metadata(saved, incoming, *, allow_abstract=True):
     same_venue = saved_venue is None or incoming_venue is None or saved_venue == incoming_venue
     saved_source, incoming_source = saved.source_identity, incoming.source_identity
     same_serial = (isinstance(saved_source, SerialSource) and isinstance(incoming_source, SerialSource)
+                   and (not saved_source.openalex_source_id or not incoming_source.openalex_source_id
+                        or saved_source.openalex_source_id == incoming_source.openalex_source_id)
                    and bool(set(saved_source.identifiers).intersection(incoming_source.identifiers)))
     if same_serial:
         changes["source_identity"] = SerialSource(
@@ -675,6 +677,8 @@ class PaperRepository:
             new_count = identified_count = 0
             batch_issue = _join_issues(history["issue"], issue)
             for identities, metadata, titleless in prepared:
+                kind = metadata.publication_type if metadata is not None else (
+                    titleless.publication_type if titleless is not None else None)
                 staging, known = self._related_staging(connection, workspace_key, identities)
                 try:
                     owner = self._match(connection, known)
@@ -685,14 +689,14 @@ class PaperRepository:
                     for row in staging:
                         prior = self._staging_identities(connection, workspace_key, row["staging_id"])
                         quarantined = row["quarantined"] and not set(identities).issubset(previous)
-                        if quarantined or not row["quarantined"] and self._conflicting_claims(prior, combined, verified):
+                        preprint_versions = kind == row["publication_type"] == "preprint"
+                        if quarantined or not row["quarantined"] and self._conflicting_claims(
+                                prior, combined, verified, preprint_versions=preprint_versions):
                             raise IdentityConflict("Conflicting direct identities for a staged record")
                         if not row["quarantined"]:
                             combined.update(prior)
                     if self._conflicting_anchors(previous, identities, previous, namespaces={"wos"}):
                         raise IdentityConflict("Conflicting direct identifiers for a WoS record")
-                    kind = metadata.publication_type if metadata is not None else (
-                        titleless.publication_type if titleless is not None else None)
                     if (self._paper_family_conflict(connection, owner, kind)
                             or any(self._different_publication_families(kind, row["publication_type"]) for row in staging)):
                         batch_issue = _join_issues(batch_issue, "Conflicting preprint and formal publication identities")
@@ -802,11 +806,16 @@ class PaperRepository:
         return PaperRepository._conflicting_claims(prior, incoming, verified)
 
     @staticmethod
-    def _conflicting_claims(prior, incoming, verified):
+    def _conflicting_claims(prior, incoming, verified, *, preprint_versions=False):
         for namespace in ("doi", "pmid"):
             left = {key for key in prior if key.namespace == namespace}
             right = {key for key in incoming if key.namespace == namespace}
             if left and right and left.isdisjoint(right) and not left.union(right).issubset(verified):
+                if namespace == "doi" and preprint_versions:
+                    old = {key for key in prior if key.namespace == "europe_pmc" and key.value.startswith("PPR:")}
+                    new = {key for key in incoming if key.namespace == "europe_pmc" and key.value.startswith("PPR:")}
+                    if old & new and len(old | new) > 1:
+                        continue  # Direct aliases of an explicit native version family can have different DOIs.
                 return True
         return False
 

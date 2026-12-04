@@ -1,7 +1,7 @@
 """Configuration-local follows and the sources actually present in a Repository."""
 
 import json
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass, replace
 from typing import Annotated
 
@@ -162,16 +162,26 @@ class RepositorySources:
                                             for journal in saved.unfollowed_journals)}
         retained_by_issn = {issn: row.key for row in retained.values() for issn in row.identifiers}
 
+        groups = []
+        explicit_matches = Counter()
         for key, group in _group_papers(facts, preferences).items():
-            actual, _ = group[0]
             identifiers = tuple(sorted({issn for row, _ in group for issn in row.identifiers}))
             configured = {journals_by_issn[issn] for issn in identifiers if issn in journals_by_issn}
+            if key.startswith('openalex:'):
+                explicit_matches.update(configured)
+            groups.append((key, group, identifiers, configured))
+        ambiguous_journals = {key for key, count in explicit_matches.items() if count > 1}
+
+        for key, group, identifiers, configured in groups:
+            actual, _ = group[0]
             if key in sources:
                 configured.add(key)
             archived = {retained_by_issn[issn] for issn in identifiers if issn in retained_by_issn}
             archived_row = retained[next(iter(archived))] if len(archived) == 1 else None
             if key.startswith('issn:') and archived_row is not None:
                 targets = configured or {archived_row.key}
+            elif key.startswith('openalex:') and configured & ambiguous_journals:
+                targets = (configured - ambiguous_journals) | {key}
             else:
                 targets = configured or {key}
             representative = next((row for row, _ in group if isinstance(row.identity, SerialSource)), actual)
@@ -215,7 +225,7 @@ def read_library_sources(host, *, include_repository=True):
 def search_library_sources(configuration, query, local_sources):
     folded = query.strip().casefold()
     if not folded:
-        return []
+        return [], None
     saved = configuration.browser
     preferences = {row.identity: row for row in saved.source_preferences}
     builtin = [_platform_source(key, preferences) for key, name in PLATFORM_NAMES.items()
@@ -307,6 +317,9 @@ def change_source(state, change, registry_path, projection):
         identity = OpenAlexSource(source_id=value)
         previous = next((row for row in state.source_preferences if row.identity == identity), None)
         known = projection.sources.get(_identity_key(identity))
+        if (change.followed and known and known.source_type == 'journal'
+                and (known.identifiers or known.actual_identifiers)):
+            raise ConfigurationError('Choose an explicit ISSN to follow this Journal')
         if previous or known:
             record = previous or known
             preference = SourcePreference(identity=identity, name=record.name, source_type=record.source_type,
@@ -333,6 +346,15 @@ def change_source(state, change, registry_path, projection):
     return replace(state, source_preferences=tuple(entries))
 
 
+def restore_journal_configuration(journal, state):
+    return journal.model_copy(update={
+        'group': journal.group if journal.group in state.groups else None,
+        'labels': tuple(label for label in journal.labels if label in state.custom_labels),
+        'access_service_id': (journal.access_service_id if any(
+            service.id == journal.access_service_id for service in state.access_services) else None),
+    })
+
+
 def _change_journal(state, change, registry_path, key):
     if change.categories is not None:
         raise ConfigurationError('Category is available for built-in preprint platforms')
@@ -344,12 +366,7 @@ def _change_journal(state, change, registry_path, key):
     retained = next((row for row in state.unfollowed_journals
                      if row.key == key or change.journal_issn in row.identifiers), None)
     if retained is not None:
-        journal = retained.model_copy(update={
-            'group': retained.group if retained.group in state.groups else None,
-            'labels': tuple(label for label in retained.labels if label in state.custom_labels),
-            'access_service_id': (retained.access_service_id if any(
-                service.id == retained.access_service_id for service in state.access_services) else None),
-        })
+        journal = restore_journal_configuration(retained, state)
     else:
         journal = JournalConfig(name=change.journal_name or '', issn=change.journal_issn or key)
         journal = journal_lookup.verify_journal(registry_path, journal)

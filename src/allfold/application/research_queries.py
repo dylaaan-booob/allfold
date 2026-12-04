@@ -240,6 +240,7 @@ class SearchPlan:
     scope: dict
     issns: tuple[str, ...] = ()
     wos_expression: str | None = None
+    journal_issn_groups: tuple[tuple[str, ...], ...] = ()
 
 
 def prepare_search(query: SearchQuery, saved) -> SearchPlan:
@@ -286,7 +287,12 @@ def prepare_search(query: SearchQuery, saved) -> SearchPlan:
         if expression != query.expression:
             facts['effective_expression'] = expression
     if query.provider != 'wos':
-        return SearchPlan(facts, {'providers': (query.provider,)}, issns)
+        groups = ()
+        if query.provider == 'openalex' and query.result != 'records':
+            selected = set(issns)
+            groups = tuple(sorted(numbers for journal in saved.journals
+                                  if (numbers := tuple(sorted(selected.intersection(journal.identifiers))))))
+        return SearchPlan(facts, {'providers': (query.provider,)}, issns, journal_issn_groups=groups)
 
     service = next((item for item in saved.services if item.id == query.service_id
                     and item.name == 'Web of Science'), None)

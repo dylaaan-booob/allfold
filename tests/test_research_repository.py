@@ -268,3 +268,23 @@ def test_context_is_scoped_and_survives_workspace_soft_deletion(tmp_path):
         assert repository.get_research_context(first.id) == context
         repository.restore_workspace(first.id)
         assert repository.get_research_context(first.id) == context
+
+
+@pytest.mark.parametrize('source_id, expected', [('S101', ('0006-341X', '1541-0420')), ('S102', ('0006-341X',))])
+def test_search_merges_serial_numbers_only_for_compatible_source_ids(tmp_path, source_id, expected):
+    from allfold.persistence.paper_models import SearchCandidate
+    from allfold.source_identity import SerialSource
+
+    with PaperRepository.create(tmp_path) as repository:
+        workspace = repository.create_workspace('Serial evidence')
+        ids = ExternalIds(doi='10.5555/fixed-paper')
+        paper = repository.admit_paper(workspace.id, direct_ids=ids, metadata=PaperMetadata(
+            title='Example', source_name='Journal', source_identity=SerialSource(issn='0006-341X',
+                openalex_source_id='S101'))).paper
+        search_id = repository.start_search(workspace.id, {'provider': 'openalex'})
+        repository.save_search_batch(workspace.id, search_id, (SearchCandidate(ids, PaperMetadata(
+            title='Example', source_name='Journal', source_identity=SerialSource(issn='0006-341X',
+                eissn='1541-0420', openalex_source_id=source_id))),), retrieved_count=1)
+        metadata = repository.get(paper.id).metadata
+        assert metadata.source_identity.openalex_source_id == 'S101'
+        assert metadata.actual_journal_issns == expected

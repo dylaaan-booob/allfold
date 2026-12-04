@@ -206,3 +206,63 @@ def test_repository_sources_join_reported_serial_aliases_and_qualify_unverified_
         assert source['actual_identifiers'] == ['0090-5364', '2168-8966'] and source['paper_count'] == 2
         followed = client.get('/api/research/workspaces/views/read', params={'scope': 'followed_sources'}).json()
         assert followed['followed_journal_issns'] == ['0090-5364']
+
+
+def test_followed_issn_does_not_merge_distinct_openalex_sources(tmp_path):
+    from allfold.models import ExternalIds
+    from allfold.persistence.paper_models import PaperMetadata
+    from allfold.persistence.paper_repository import PaperRepository
+    from allfold.source_identity import SerialSource
+    from library_helpers import research_fixture
+
+    config, workspace = write_valid_config(tmp_path)
+    seed_library(config, JournalConfig(name='Biometrics', issn='0006-341X'))
+    workspace.mkdir()
+    with PaperRepository.create(workspace) as repository:
+        workspace_id = research_fixture(repository).id
+        for suffix, source_id, title in [('first', 'S101', 'First article'), ('second', 'S102', 'Second article')]:
+            repository.admit_paper(workspace_id, direct_ids=ExternalIds(doi=f'10.5555/{suffix}'),
+                metadata=PaperMetadata(title=title, source_name=f'Source {source_id}',
+                    source_identity=SerialSource(issn='0006-341X', openalex_source_id=source_id)))
+
+    with TestClient(create_app(config, electron_bridge=OfflineBridge()), base_url='http://localhost') as client:
+        directory = client.get('/api/ui/library/sources').json()
+        assert {row['key']: row['paper_count'] for row in directory['items']} == {
+            'issn:0006-341X': 0, 'openalex:S101': 1, 'openalex:S102': 1,
+        }
+        read = '/api/research/workspaces/views/read'
+        assert client.get(read, params={'scope': 'followed_sources'}).json()['followed_journal_issns'] == ['0006-341X']
+        for source_key, expected in [('openalex:S101', ['First article']), ('openalex:S102', ['Second article']),
+                                     ('issn:0006-341X', [])]:
+            result = client.get(read, params=dict(scope='library_papers', repository_id=directory['repository_id'],
+                                                  source_key=source_key)).json()
+            assert [item['title'] for item in result['items']] == expected
+
+
+def test_a_known_openalex_journal_requires_explicit_issn_to_follow(tmp_path):
+    from allfold.models import ExternalIds
+    from allfold.persistence.paper_models import PaperMetadata
+    from allfold.persistence.paper_repository import PaperRepository
+    from allfold.source_identity import OpenAlexSource, SerialSource
+    from library_helpers import research_fixture
+
+    config, workspace = write_valid_config(tmp_path)
+    seed_library(config)
+    workspace.mkdir()
+    with PaperRepository.create(workspace) as repository:
+        workspace_id = research_fixture(repository).id
+        repository.admit_paper(workspace_id, direct_ids=ExternalIds(doi='10.5555/serial-article'), metadata=PaperMetadata(
+            title='Serial article', source_type='journal',
+            source_identity=SerialSource(issn='0006-341X', openalex_source_id='S101')))
+        repository.admit_paper(workspace_id, direct_ids=ExternalIds(doi='10.5555/openalex-article'), metadata=PaperMetadata(
+            title='Article from a journal without ISSN', source_type='journal', source_identity=OpenAlexSource(source_id='S102')))
+
+    with TestClient(create_app(config, electron_bridge=OfflineBridge()), base_url='http://localhost') as client:
+        url = '/api/ui/library/sources'
+        before = client.get(url).json()
+        command = dict(csrf_token=before['csrf_token'], base_revision=before['revision'], followed=True)
+        unqualified = client.post(url + '/preferences', json=command | {'source_key': 'openalex:S101'})
+        assert unqualified.status_code == 409
+        assert 'explicit ISSN' in unqualified.text
+        assert client.post(url + '/preferences', json=command | {'source_key': 'openalex:S102'}).status_code == 200
+        assert [item['key'] for item in client.get(url, params={'followed': True}).json()['items']] == ['openalex:S102']
