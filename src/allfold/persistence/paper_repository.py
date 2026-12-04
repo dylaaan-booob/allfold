@@ -549,8 +549,10 @@ class PaperRepository:
             query = json.loads(row["query"])
             if not isinstance(query, dict):
                 raise ValueError("Search query facts must be an object")
-            execution = json.loads(row["execution"])
-            relation_count = execution.get('relation_count') if isinstance(execution, dict) else None
+            relation_count = None
+            if query.get('query_type') in ('citation', 'related'):
+                execution = json.loads(row["execution"])
+                relation_count = execution.get('relation_count') if isinstance(execution, dict) else None
             if relation_count is not None and (type(relation_count) is not int or relation_count < 0):
                 raise ValueError("Invalid relation count")
             return SearchHistory(UUID(row["search_id"]), UUID(row["workspace_id"]), query,

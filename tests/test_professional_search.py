@@ -1,9 +1,18 @@
 """Professional Research queries through the application's loopback HTTP boundary."""
 
-import httpx
+import asyncio
+import time
 
+import httpx
+import pytest
+
+from allfold.application.provider_search import keyword_aggregate
+from allfold.application.research_queries import ConceptSearch, KeywordSearch
+from allfold.application.research_vocabulary import concept_lookup
+from allfold.providers.integrated import DiscoveryClient
 from safety_config_helpers import A
-from test_research_mcp import ACTIONS, READ, research_server
+from test_provider_retrieval_limits import _issn
+from test_research_mcp import ACTIONS, READ, call, mcp_action, mcp_session, research_server, work
 
 
 def workspace_target(ui, csrf):
@@ -16,6 +25,18 @@ def workspace_target(ui, csrf):
 
 def search(ui, csrf, target, **query):
     return ui.post(ACTIONS + 'search', json={'csrf_token': csrf, 'target': target, 'query': query})
+
+
+def wait_read(ui, params):
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline:
+        response = ui.get(READ, params=params)
+        response.raise_for_status()
+        page = response.json()
+        if page['search']['ended_at']:
+            return page
+        time.sleep(.02)
+    pytest.fail(f'Search did not settle: {page}')
 
 
 def test_openalex_filter_only_count_uses_followed_scope_and_core_without_history(tmp_path):
@@ -64,13 +85,7 @@ def test_openalex_raw_references_preserve_conflicting_ids_without_followup(tmp_p
                           identifier='W12', direction='raw_references')
         assert response.status_code == 202, response.text
         params = {'scope': 'relation_facts', **target, 'search_id': response.json()['search_id'], 'limit': 1}
-        import time
-        deadline = time.monotonic() + 3
-        while time.monotonic() < deadline:
-            first = ui.get(READ, params=params).json()
-            if first.get('search', {}).get('ended_at'):
-                break
-            time.sleep(.02)
+        first = wait_read(ui, params)
         assert first['search']['relation_count'] == 2
         assert first['search']['retrieved_count'] == first['search']['identified_count'] == 0
         assert first['items'][0]['raw_doi'] == 'https://doi.org/10.5555/claimed'
@@ -81,3 +96,159 @@ def test_openalex_raw_references_preserve_conflicting_ids_without_followup(tmp_p
         assert second['next_offset'] is None
         assert ui.get(READ, params={'scope': 'staging', **target}).json()['items'] == []
     assert calls == ['/works/W12', '/works/W12/references']
+
+
+def test_openalex_related_search_stages_confirmed_works_and_reports_unresolved_targets(tmp_path):
+    def provider(request):
+        if request.url.path == '/works/W12':
+            return httpx.Response(200, json={'id': 'https://openalex.org/W12',
+                                              'related_works': ['https://openalex.org/W15', 'https://openalex.org/W16']})
+        assert request.url.path == '/works'
+        assert request.url.params['filter'] == 'ids.openalex:W15|W16'
+        return httpx.Response(200, json={'meta': {'count': 1}, 'results': [work(15)]})
+
+    with research_server(tmp_path, provider) as (ui, csrf):
+        target = workspace_target(ui, csrf)
+        response = search(ui, csrf, target, query_type='related', provider='openalex', namespace='openalex', identifier='W12')
+        assert response.status_code == 202, response.text
+        lookup = {**target, 'search_id': response.json()['search_id']}
+        facts = wait_read(ui, {'scope': 'relation_facts', **lookup})
+        assert facts['search']['relation_count'] == 2
+        assert facts['search']['retrieved_count'] == facts['search']['identified_count'] == 1
+        assert facts['items'] == [{'relation': 'related', 'namespace': 'openalex', 'identifier': 'W16'}]
+        rows = ui.get(READ, params={'scope': 'current_results', **lookup}).json()['items']
+        assert [row['title'] for row in rows] == ['Controlled Paper 15']
+
+
+@pytest.mark.parametrize('overflow', [False, True])
+def test_openalex_group_by_merges_disjoint_complete_shards_only(overflow):
+    issns = tuple(_issn(9900000 + offset) for offset in range(101))
+    calls = []
+
+    def provider(request):
+        params = request.url.params
+        calls.append(params['filter'])
+        assert (params['group_by'], params['per_page'], params['corpus']) == ('publication_year', '3', 'core')
+        assert params['search'] == 'causality OR interference'
+        rows = ([{'key': '2025', 'key_display_name': '2025', 'count': 9},
+                 {'key': '2024', 'key_display_name': '2024', 'count': 8}] if len(calls) == 1 else
+                [{'key': '2024', 'key_display_name': '2024', 'count': 6}])
+        if overflow and len(calls) == 2:
+            rows.extend([{'key': '2022', 'key_display_name': '2022', 'count': 5},
+                         {'key': '2021', 'key_display_name': '2021', 'count': 4}])
+        return httpx.Response(200, json={'meta': {'count': sum(row['count'] for row in rows), 'groups_count': len(rows)},
+                                          'group_by': rows})
+
+    query = KeywordSearch(query_type='keyword', provider='openalex', expression='causality OR interference',
+                          result='group_by', group_by='publication_year', aggregate_limit=2)
+    with DiscoveryClient('openalex', transport=httpx.MockTransport(provider), interval=0) as client:
+        result = keyword_aggregate(client, query, issns)
+    assert calls[1].split(',')[0] == f'primary_location.source.issn:{issns[-1]}'
+    assert f"primary_location.source.issn:!{'|'.join(issns[:100])}" in calls[1]
+    if overflow:
+        assert (result['matched_count'], result['reason'], result['groups']) == (32, 'provider_limit', [])
+    else:
+        assert result == {'matched_count': 23, 'reason': 'exhausted',
+                          'groups': [{'key': '2024', 'label': '2024', 'count': 14},
+                                     {'key': '2025', 'label': '2025', 'count': 9}]}
+
+
+def test_openalex_preprints_apply_native_date_and_sort_without_followed_issns(tmp_path):
+    calls = []
+
+    def provider(request):
+        params = request.url.params
+        calls.append(params['cursor'])
+        assert params['filter'] == 'type:preprint,from_publication_date:2025-01-01'
+        assert (params['per_page'], params['sort'], params['corpus']) == ('1', 'publication_date:desc', 'core')
+        row = {**work(35), 'type': 'preprint', 'primary_location': {'source': {
+            'id': 'https://openalex.org/S4306400194', 'type': 'repository', 'display_name': 'arXiv'}}}
+        return httpx.Response(200, json={'meta': {'count': 3, 'next_cursor': 'beyond limit'}, 'results': [row]})
+
+    with research_server(tmp_path, provider) as (ui, csrf):
+        target = workspace_target(ui, csrf)
+        response = search(ui, csrf, target, query_type='keyword', provider='openalex', scope='preprint',
+                          from_date='2025-01-01', sort='publication_date:desc', limit=1)
+        assert response.status_code == 202, response.text
+        page = wait_read(ui, {'scope': 'current_results', **target, 'search_id': response.json()['search_id']})
+        assert page['search']['reason'] == 'limit_reached'
+        assert [row['title'] for row in page['items']] == ['Controlled Paper 35']
+    assert calls == ['*']
+
+
+def test_topic_detail_via_mcp_returns_native_keyword_objects(tmp_path):
+    def provider(request):
+        assert request.url.path == '/topics/T10286'
+        return httpx.Response(200, json={'id': 'https://openalex.org/T10286', 'display_name': 'Information Retrieval',
+            'keywords': [{'id': 'https://openalex.org/keywords/information-retrieval',
+                          'display_name': 'information retrieval', 'score': .6}]})
+
+    with research_server(tmp_path, provider) as (ui, csrf):
+        target = workspace_target(ui, csrf)
+        access = mcp_action(ui, csrf, 'enable')
+
+        async def exercise():
+            async with mcp_session(access) as session:
+                return await call(session, 'search', target=target, query={'query_type': 'concept', 'provider': 'openalex',
+                    'vocabulary': 'topic', 'identifier': 'https://openalex.org/T10286'})
+
+        result = asyncio.run(exercise())
+        assert result['items'][0]['keywords'] == [{'id': 'https://openalex.org/keywords/information-retrieval',
+                                                  'label': 'information retrieval', 'score': .6}]
+        assert ui.get(READ, params={'scope': 'search_history', **target}).json()['items'] == []
+
+
+def test_mesh_prefix_and_descriptor_details_use_the_nlm_authority():
+    resource = 'http://id.nlm.nih.gov/mesh/D015242'
+
+    def provider(request):
+        if request.url.path == '/mesh/lookup/descriptor':
+            assert request.url.params['match'] == 'startswith'
+            return httpx.Response(200, json=[{'resource': resource, 'label': 'Ofloxacin'}])
+        if request.url.path == '/mesh/D015242.json':
+            return httpx.Response(200, json={'@id': resource, 'label': {'@value': 'Ofloxacin'},
+                'broaderDescriptor': 'http://id.nlm.nih.gov/mesh/D024841',
+                'preferredConcept': 'http://id.nlm.nih.gov/mesh/M0023430'})
+        if request.url.path == '/mesh/lookup/details':
+            assert request.url.params['descriptor'] == 'D015242'
+            return httpx.Response(200, json={'descriptor': resource,
+                'terms': [{'resource': 'http://id.nlm.nih.gov/mesh/T044626', 'label': 'Ru-43280', 'preferred': False}],
+                'qualifiers': [], 'seealso': []})
+        assert request.url.path == '/mesh/M0023430.json'
+        return httpx.Response(200, json={'@id': 'http://id.nlm.nih.gov/mesh/M0023430',
+                                         'scopeNote': {'@value': 'An antibacterial agent.'}})
+
+    with DiscoveryClient('mesh', transport=httpx.MockTransport(provider), interval=0) as client:
+        concept = {'query_type': 'concept', 'provider': 'mesh', 'vocabulary': 'descriptor'}
+        possible = concept_lookup(client, ConceptSearch(**concept, prefix='oflox'))['items']
+        assert [entry['term_id'] for entry in possible] == ['D015242']
+        detail, = concept_lookup(client, ConceptSearch(**concept, identifier=possible[0]['term_id']))['items']
+    assert detail['broader'] == ['http://id.nlm.nih.gov/mesh/D024841']
+    assert detail['aliases'] == ['Ru-43280']
+    assert detail['scope_note'] == 'An antibacterial agent.'
+
+
+def test_lcsh_prefix_and_detail_keep_the_authorized_heading():
+    resource = 'http://id.loc.gov/authorities/subjects/sh2014002839'
+    mads = 'http://www.loc.gov/mads/rdf/v1#'
+
+    def provider(request):
+        if request.url.path == '/authorities/subjects/suggest2/':
+            assert request.url.params['searchtype'] == 'leftanchored'
+            assert request.url.params['memberOf'].endswith('/collection_LCSHAuthorizedHeadings')
+            return httpx.Response(200, json={'hits': [{'uri': resource, 'aLabel': 'Quantum computing',
+                                                      'vLabel': 'Quantum computation'}]})
+        assert request.url.path == '/authorities/subjects/sh2014002839.jsonld'
+        return httpx.Response(200, json=[
+            {'@id': '_:variant', mads + 'variantLabel': [{'@value': 'Quantum computation'}]},
+            {'@id': resource, mads + 'authoritativeLabel': [{'@language': 'en', '@value': 'Quantum computing'}],
+             mads + 'hasVariant': [{'@id': '_:variant'}]},
+        ])
+
+    with DiscoveryClient('lcsh', transport=httpx.MockTransport(provider), interval=0) as client:
+        concept = {'query_type': 'concept', 'provider': 'lcsh', 'vocabulary': 'subject'}
+        entry, = concept_lookup(client, ConceptSearch(**concept, prefix='quantum comp'))['items']
+        detail, = concept_lookup(client, ConceptSearch(**concept, identifier=entry['term_id']))['items']
+    assert detail['database'] == 'LCSH'
+    assert detail['label'] == 'Quantum computing'
+    assert detail['aliases'] == ['Quantum computation']
