@@ -42,7 +42,7 @@
 .research-facts dd {margin: 0;white-space: pre-wrap}
 .research-context {display: grid;gap: 12px;max-width: var(--reader-max-width)}
 .research-context label {display: grid;gap: 5px}
-.research-context :is(textarea,input) {
+.research-context textarea {
   width: 100%;
   box-sizing: border-box;
   padding: 6px 8px;
@@ -50,6 +50,15 @@
   background: var(--bg);
   color: var(--fg);
   font: var(--text-body) var(--font-ui);
+  field-sizing: content;
+  min-height: 2lh;
+  max-height: 8lh;
+  resize: vertical;
 }
-.research-concept {display: grid;gap: 8px;border: var(--rule-thin) solid var(--line-faint)}
+.research-values,.research-concept {display: grid;gap: 8px}
+.research-values > button,.research-concept > button {justify-self: start}
+.research-entry,.research-vocabulary {display: grid;gap: 8px}
+.research-entry {grid-template-columns: minmax(0,1fr) auto;align-items: end}
+.research-vocabulary {grid-template-columns: repeat(2,minmax(0,1fr))}
+.research-concept {padding: 8px;border: var(--rule-thin) solid var(--line-faint)}
 #research-navigation[hidden],#research-view[hidden],#research-literature-tabs[hidden] {display: none}

@@ -104,6 +104,10 @@ with PaperRepository.open(config.output_dir) as repository:
 async function checkResearchLiterature(evaluate, workspace, capture) {
   const click=selector=>evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
   const text=selector=>evaluate(`document.querySelector(${JSON.stringify(selector)}).textContent`);
+  const topicField='.research-context :is(input,textarea)';
+  const initialContext={topic:'MCP fixture topic',questions:['First line\ncontinued question','Second question'],
+    concepts:[{name:'Concept',terms:['multiline\r\nterm','single term'],
+      database_identifiers:[{database:'Fixture: vocabulary',term_id:'T:1'}]}]};
   await evaluate('window.workspaceNavigation.go("settings",{instant:true})');
   await until(()=>evaluate('!document.querySelector("#research-mcp-toggle").disabled'),Boolean);
   assert.equal(await text('#research-mcp-status'),'Disabled');
@@ -113,10 +117,10 @@ async function checkResearchLiterature(evaluate, workspace, capture) {
   assert.ok(token);
   await evaluate('window.workspaceNavigation.go("workspace",{instant:true})');
   await click('[data-research-tab="context"]');
-  await until(()=>evaluate('Boolean(document.querySelector(".research-context input"))'),Boolean);
+  await until(()=>evaluate(`Boolean(document.querySelector(${JSON.stringify(topicField)}))`),Boolean);
 
   execFileSync(path.join(root,'.venv','bin','python'),['-c',`
-import asyncio, os, sys
+import asyncio, json, os, sys
 from pathlib import Path
 from uuid import UUID
 import httpx
@@ -146,11 +150,32 @@ async def context():
                 saved = await session.call_tool("research_read", {"request": {"scope": "context", **target}})
                 assert not saved.isError
                 changed = await session.call_tool("research_update_context", {"target": target,
-                    "update": {"revision": saved.structuredContent["revision"], "context": {"topic": "MCP fixture topic"}}})
+                    "update": {"revision": saved.structuredContent["revision"], "context": json.loads(sys.argv[3])}})
                 assert not changed.isError
 asyncio.run(context())
-`,config,workspace],{cwd:root,stdio:'pipe',env:{...process.env,ALLFOLD_SMOKE_MCP_TOKEN:token}});
-  await until(()=>evaluate('document.querySelector(".research-context input")?.value'),value=>value==='MCP fixture topic');
+`,config,workspace,JSON.stringify(initialContext)],{cwd:root,stdio:'pipe',env:{...process.env,ALLFOLD_SMOKE_MCP_TOKEN:token}});
+  await until(()=>evaluate(`document.querySelector(${JSON.stringify(topicField)})?.value`),value=>value===initialContext.topic);
+  const nextTopic='Renamed fixture topic';
+  await evaluate(`(()=>{const topic=document.querySelector(${JSON.stringify(topicField)});
+    topic.value=${JSON.stringify(nextTopic)};
+    topic.dispatchEvent(new Event('input',{bubbles:true}));
+    topic.form.requestSubmit();})()`);
+  const readContext=()=>evaluate(`window.allfoldUI.request('/api/research/workspaces/views/read?'+new URLSearchParams({
+    scope:'context',workspace_id:${JSON.stringify(workspace)},repository_id:window.allfoldUI.repositoryId,
+  })).then(({context})=>context)`);
+  const saved=await until(readContext,value=>value.topic===nextTopic);
+  assert.deepEqual(saved,{...initialContext,topic:nextTopic});
+  await until(()=>evaluate(`Boolean(document.querySelector('[aria-label="Remove question"]:not(:disabled)'))`),Boolean);
+  await evaluate(`(()=>{const form=document.querySelector('#research-content form');
+    const fill=(field,value)=>{field.value=value;field.dispatchEvent(new Event('input',{bubbles:true}));};
+    form.querySelector('[aria-label="Remove question"]').click();
+    [...form.querySelectorAll('button')].find(button=>button.textContent==='Add vocabulary identifier').click();
+    const [database,identifier]=[...form.querySelectorAll('.research-vocabulary textarea')].slice(-2);
+    fill(database,'Second: database');fill(identifier,'ID:2');
+    form.requestSubmit();})()`);
+  const edited=await until(readContext,value=>value.concepts[0].database_identifiers.length===2);
+  assert.deepEqual(edited,{...saved,questions:['Second question'],concepts:[{...saved.concepts[0],
+    database_identifiers:[...saved.concepts[0].database_identifiers,{database:'Second: database',term_id:'ID:2'}]}]});
   await capture('research-context');
   await click('[data-research-tab="literature"]');
   await click('[data-research-view="staging"]');

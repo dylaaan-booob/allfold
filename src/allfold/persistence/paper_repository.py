@@ -639,7 +639,7 @@ class PaperRepository:
             identities = tuple(sorted(set(_identities(row.direct_ids) + _extra_identities(row.additional_identities))))
             if identities:
                 metadata = PaperMetadata.model_validate(row.metadata) if row.metadata is not None else None
-                prepared.append((identities, metadata))
+                prepared.append((identities, metadata, row.titleless_evidence))
         with self._database.transaction(write=True) as connection:
             history = self._read_search(connection, workspace_id, search_id)
             if history["started_at"] is None or history["ended_at"] is not None:
@@ -648,7 +648,7 @@ class PaperRepository:
             workspace_key, search_key = str(workspace_id), str(search_id)
             new_count = identified_count = 0
             batch_issue = _join_issues(history["issue"], issue)
-            for identities, metadata in prepared:
+            for identities, metadata, titleless in prepared:
                 staging, known = self._related_staging(connection, workspace_key, identities)
                 try:
                     owner = self._match(connection, known)
@@ -674,19 +674,24 @@ class PaperRepository:
                     continue
                 blocked_staging = any(row["quarantined"] for row in staging)
                 staging = tuple(row for row in staging if not row["quarantined"])
-                if metadata is not None:
+                exclusion = next(iter(exclusions), None)
+                if exclusion is None and titleless is not None:
+                    saved_title = self._search_match_title(connection, owner, staging)
+                    if saved_title is not None:
+                        metadata = SearchCandidate.normalize_evidence(titleless.model_copy(update={"title": saved_title}))
+                if exclusion is None and metadata is not None:
                     try:
                         self._require_discovery_targets(metadata.discovery_facts, known)
                     except IdentityConflict:
                         batch_issue = _join_issues(batch_issue, "Provider discovery facts could not be matched to their direct identities")
                         continue
-                if owner is not None and self._update_search_paper(connection, owner, previous, known, metadata):
+                if owner is not None and self._update_search_paper(
+                        connection, owner, previous, known, metadata if exclusion is None else None):
                     refreshed, _ = self._related_staging(connection, workspace_key, identities)
                     blocked_staging = blocked_staging or any(row["quarantined"] for row in refreshed)
                     staging = tuple(row for row in refreshed if not row["quarantined"])
-                exclusion = next(iter(exclusions), None)
-                if exclusion is not None:
-                    self._extend_exclusion(connection, workspace_key, exclusion, known)
+                if exclusion is not None and self._extend_exclusion(connection, workspace_key, exclusion, known):
+                    self._note_excluded_results(connection, workspace_key, exclusion, known)
                 formal = owner is not None and self._has_membership(connection, workspace_id, owner)
                 stage_id, created, title = None, False, metadata.title if metadata is not None else None
                 primary = self._primary(ExternalIds(), known)
@@ -761,6 +766,20 @@ class PaperRepository:
     def _quarantine_staging(connection, staging):
         connection.executemany("UPDATE workspace_staging SET quarantined = 1 WHERE staging_id = ? AND quarantined = 0",
                                [(row["staging_id"],) for row in staging])
+
+    @staticmethod
+    def _search_match_title(connection, paper_id, staging):
+        if paper_id is not None:
+            row = connection.execute("SELECT json_extract(payload, '$.title') FROM paper_metadata WHERE paper_id = ?",
+                                     (str(paper_id),)).fetchone()
+        elif staging:
+            row = connection.execute("SELECT json_extract(metadata, '$.title') FROM workspace_staging WHERE staging_id = ?",
+                                     (staging[0]["staging_id"],)).fetchone()
+        else:
+            return None
+        if row is None:
+            raise PaperDatabaseCorrupt("Matched literature lacks saved metadata")
+        return row[0]
 
     def _update_search_paper(self, connection, paper_id, previous, identities, metadata):
         added = set(identities).difference(previous)
@@ -959,7 +978,8 @@ class PaperRepository:
         with self._database.transaction() as connection:
             self._read_search(connection, workspace_id, search_id)
             return tuple(self._literature_summary(row) for row in connection.execute(f"""
-                SELECT s.staging_id, CASE WHEN e.exclusion_id IS NULL THEN p.paper_id END AS paper_id,
+                SELECT CASE WHEN e.exclusion_id IS NULL THEN s.staging_id END AS staging_id,
+                    CASE WHEN e.exclusion_id IS NULL THEN p.paper_id END AS paper_id,
                     {_summary_fields('CASE WHEN e.exclusion_id IS NULL THEN coalesce(m.payload, s.metadata) END', 'coalesce(e.title, r.title)')},
                     coalesce(p.primary_namespace, json_extract(r.identities, '$[0][0]')) AS primary_namespace,
                     coalesce(p.primary_value, json_extract(r.identities, '$[0][1]')) AS primary_value,
@@ -969,10 +989,20 @@ class PaperRepository:
                         ELSE 'unavailable' END AS state
                 FROM search_history_result AS r
                 LEFT JOIN workspace_staging AS s ON s.staging_id = r.staging_id AND s.workspace_id = :workspace
-                LEFT JOIN paper_projection AS p ON p.paper_id = coalesce(r.paper_id, {_STAGING_OWNER})
+                LEFT JOIN paper_projection AS p ON p.paper_id = CASE WHEN s.staging_id IS NULL
+                    THEN r.paper_id ELSE {_STAGING_OWNER} END
                 LEFT JOIN paper_metadata AS m ON m.paper_id = p.paper_id
                 LEFT JOIN paper_material AS body ON body.paper_id = p.paper_id AND body.kind = 'body'
-                LEFT JOIN workspace_exclusion AS e ON e.workspace_id = :workspace AND e.exclusion_id = r.exclusion_id
+                LEFT JOIN workspace_exclusion AS saved_exclusion ON saved_exclusion.workspace_id = :workspace
+                    AND saved_exclusion.exclusion_id = r.exclusion_id
+                LEFT JOIN workspace_exclusion AS e ON e.workspace_id = :workspace AND e.exclusion_id = coalesce(
+                    saved_exclusion.exclusion_id, (SELECT min(exclusion.exclusion_id) FROM paper_identities AS alias
+                        JOIN workspace_exclusion_identity AS exclusion USING (namespace, normalized_value)
+                        WHERE exclusion.workspace_id = :workspace AND alias.paper_id = coalesce(p.paper_id,
+                            (SELECT CASE WHEN count(DISTINCT owner.paper_id) = 1 THEN min(owner.paper_id) END
+                             FROM search_history_result_identity AS observed
+                             JOIN paper_identities AS owner USING (namespace, normalized_value)
+                             WHERE observed.search_id = r.search_id AND observed.position = r.position))))
                 LEFT JOIN workspace_membership AS member ON member.workspace_id = :workspace AND member.paper_id = p.paper_id
                 WHERE r.search_id = :search AND (:is_new = 0 OR r.created_new = 1)
                     AND (s.staging_id IS NULL OR s.quarantined = 0)
@@ -981,7 +1011,7 @@ class PaperRepository:
                     AND (s.staging_id IS NULL OR NOT EXISTS (SELECT 1 FROM search_history_result AS duplicate
                         WHERE duplicate.search_id = r.search_id AND duplicate.staging_id = r.staging_id
                             AND duplicate.position < r.position AND (:is_new = 0 OR duplicate.created_new = 1)))
-                    AND (p.paper_id IS NULL OR s.staging_id IS NOT NULL OR e.exclusion_id IS NOT NULL
+                    AND (p.paper_id IS NULL OR s.staging_id IS NOT NULL OR saved_exclusion.exclusion_id IS NOT NULL
                         OR NOT EXISTS (SELECT 1 FROM search_history_result AS duplicate
                             WHERE duplicate.search_id = r.search_id AND duplicate.paper_id = r.paper_id
                                 AND duplicate.position < r.position AND (:is_new = 0 OR duplicate.created_new = 1)))
@@ -1155,6 +1185,9 @@ class PaperRepository:
         if exclusions:
             self._discard_staging(connection, (stage,), paper_id=owner, exclusion_id=next(iter(exclusions)))
             return True, None
+        if owner is not None and self._has_membership(connection, workspace_key, owner):
+            self._discard_staging(connection, (stage,), paper_id=owner, admitted=True)
+            return True, None
         paper_key = str(owner) if owner is not None else None
         if stage["suggested_paper_id"] != paper_key:
             connection.execute("UPDATE workspace_staging SET suggested_paper_id = ? WHERE staging_id = ?", (paper_key, stage_key))
@@ -1276,12 +1309,7 @@ class PaperRepository:
         removed = owner is not None and self._remove_membership(connection, workspace_id, owner)
         stages = self._matching_staging(connection, workspace_id, identities, owner)
         self._discard_staging(connection, stages, paper_id=owner, exclusion_id=exclusion_id)
-        relationships = connection.executemany("""UPDATE search_history_result SET exclusion_id = ?
-            WHERE exclusion_id IS NOT ? AND (search_id, position) IN (
-                SELECT ref.search_id, ref.position FROM workspace_search_history AS search
-                JOIN search_history_result_identity AS ref USING (search_id)
-                WHERE search.workspace_id = ? AND ref.namespace = ? AND ref.normalized_value = ?)""",
-            [(exclusion_id, exclusion_id, workspace_key, item.namespace, item.value) for item in identities]).rowcount
+        relationships = self._note_excluded_results(connection, workspace_key, exclusion_id, identities)
         changed = bool(changed or added or removed or stages or relationships)
         if changed:
             self._workspace_changed(connection, workspace_id)
@@ -1289,6 +1317,15 @@ class PaperRepository:
             FROM workspace_exclusion_identity WHERE workspace_id = ? AND exclusion_id = ? ORDER BY namespace, normalized_value""",
             (workspace_key, exclusion_id)))
         return WorkspaceExclusion(UUID(exclusion_id), title, saved), changed
+
+    @staticmethod
+    def _note_excluded_results(connection, workspace_key, exclusion_id, identities):
+        return connection.executemany("""UPDATE search_history_result SET exclusion_id = ?
+            WHERE exclusion_id IS NOT ? AND (search_id, position) IN (
+                SELECT ref.search_id, ref.position FROM workspace_search_history AS search
+                JOIN search_history_result_identity AS ref USING (search_id)
+                WHERE search.workspace_id = ? AND ref.namespace = ? AND ref.normalized_value = ?)""",
+            [(exclusion_id, exclusion_id, workspace_key, item.namespace, item.value) for item in identities]).rowcount
 
     def remove_exclusion(self, workspace_id: UUID, exclusion_id: UUID) -> bool:
         with self._database.transaction(write=True) as connection:

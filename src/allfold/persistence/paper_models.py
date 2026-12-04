@@ -298,6 +298,20 @@ class SearchCandidate:
     direct_ids: ExternalIds
     metadata: PaperMetadata | None = None
     additional_identities: tuple[DirectIdentity, ...] = ()
+    titleless_evidence: ProviderWorkEvidence | None = None
+
+    @staticmethod
+    def normalize_evidence(record: ProviderWorkEvidence) -> PaperMetadata | None:
+        from allfold.canonicalize import canonicalize_records
+
+        try:
+            papers = canonicalize_records((record,)).papers
+            if papers:
+                return PaperMetadata.from_canonical(papers[0], records=(record,), first_public_complete=False).model_copy(
+                    update={"discovered_at": None})
+        except ValueError:
+            pass
+        return None
 
 
 @dataclass(frozen=True)

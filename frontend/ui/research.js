@@ -252,16 +252,48 @@
     if (!data.items.length) content.append(node('p', 'No searches yet.'));
     if (offset || data.next_offset !== null) content.append(page(data));
   }
-  function field(label, value, lines = false) {
+  function contextField(label, item, key, changed, {rows = 1, required = true} = {}) {
     const wrapper = node('label', label);
-    const field = node(lines ? 'textarea' : 'input');
-    if (lines) field.rows = 3;
-    field.value = value;
-    wrapper.append(field);
-    return [wrapper, field];
+    const input = node('textarea');
+    input.rows = rows;
+    input.required = required;
+    input.value = item[key] ?? '';
+    input.addEventListener('input', () => {
+      // Textareas normalize line endings in their DOM value. Only replace the
+      // original structured value after an edit to this specific field.
+      item[key] = input.value;
+      changed();
+    });
+    wrapper.append(input);
+    return wrapper;
   }
-  function lines(value) {
-    return value.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  function contextList(label, items, create, render, changed, rowClass = 'research-entry') {
+    const list = node('div', undefined, 'research-values');
+    function append(item) {
+      const row = node('div', undefined, rowClass);
+      const remove = button('Remove', () => {
+        items.splice(items.indexOf(item), 1);
+        row.remove();
+        changed();
+      });
+      remove.setAttribute('aria-label', `Remove ${label}`);
+      row.append(...render(item), remove);
+      list.insertBefore(row, add);
+      return row;
+    }
+    const add = button(`Add ${label}`, () => {
+      const item = create();
+      items.push(item);
+      append(item).querySelector('textarea').focus();
+      changed();
+    });
+    list.append(add);
+    items.forEach(append);
+    return list;
+  }
+  function contextTextList(label, items, changed, rows) {
+    return contextList(label.toLowerCase(), items, () => ({value: ''}),
+      item => [contextField(label, item, 'value', changed, {rows})], changed);
   }
   function renderContext(data) {
     const id = target.workspace_id;
@@ -271,74 +303,60 @@
       if (contextForm?.isConnected) return;
     } else if (entry?.revision === data.revision && contextForm?.isConnected) return;
     const draft = entry?.dirty ? entry : {revision: data.revision, values: {
-      topic: data.context.topic ?? '', questions: data.context.questions.join('\n'),
+      topic: data.context.topic, questions: data.context.questions.map(value => ({value})),
       concepts: data.context.concepts.map(concept => ({
-        name: concept.name, terms: concept.terms.join('\n'),
-        identifiers: concept.database_identifiers.map(item => item.database + ': ' + item.term_id).join('\n'),
+        name: concept.name, terms: concept.terms.map(value => ({value})),
+        database_identifiers: concept.database_identifiers.map(item => ({...item})),
       })),
     }, dirty: false};
     drafts.set(id, draft);
     const form = node('form', undefined, 'research-context');
     contextForm = form;
-    const [topicLabel, topic] = field('Research Topic', draft.values.topic);
-    const [questionLabel, questions] = field('Research questions (one per line)', draft.values.questions, true);
-    const concepts = node('div', undefined, 'research-context');
-    const sync = () => {
-      draft.dirty = true;
-      draft.values = {
-        topic: topic.value, questions: questions.value,
-        concepts: [...concepts.children].map(group => ({
-          name: group.querySelector('[data-concept-name]').value,
-          terms: group.querySelector('[data-concept-terms]').value,
-          identifiers: group.querySelector('[data-concept-ids]').value,
-        })),
-      };
-      save.disabled = pending;
-    };
-    const add = (value = {name: '', terms: '', identifiers: ''}) => {
-      const group = node('fieldset', undefined, 'research-concept');
-      const [nameLabel, name] = field('Concept', value.name);
-      const [termLabel, terms] = field('Terms (one per line)', value.terms, true);
-      const [idLabel, ids] = field('Vocabulary identifiers (database: identifier)', value.identifiers, true);
-      name.dataset.conceptName = ''; name.required = true;
-      terms.dataset.conceptTerms = ''; ids.dataset.conceptIds = '';
-      group.append(nameLabel, termLabel, idLabel, button('Remove concept', () => {group.remove(); sync();}));
-      concepts.append(group);
-      return name;
-    };
     const save = node('button', 'Save Context', 's-button s-primary');
     save.type = 'submit'; save.disabled = !draft.dirty || pending;
+    const changed = () => {
+      draft.dirty = true;
+      save.disabled = pending;
+    };
     const reload = button('Reload saved Context', () => {
       drafts.delete(id); contextForm = undefined; void refresh();
     });
-    draft.values.concepts.forEach(add);
-    form.append(topicLabel, questionLabel, concepts, actions(
-      button('Add concept', () => {add().focus(); sync();}), save, reload));
-    form.addEventListener('input', sync);
+    const topic = contextField('Research Topic', draft.values, 'topic', changed, {required: false});
+    const questions = contextTextList('Question', draft.values.questions, changed, 2);
+    const concepts = contextList('concept', draft.values.concepts,
+      () => ({name: '', terms: [], database_identifiers: []}), concept => {
+        const identifiers = contextList('vocabulary identifier', concept.database_identifiers,
+          () => ({database: '', term_id: ''}), identifier => {
+            const fields = node('div', undefined, 'research-vocabulary');
+            fields.append(contextField('Database', identifier, 'database', changed),
+              contextField('Identifier', identifier, 'term_id', changed));
+            return [fields];
+          }, changed);
+        return [contextField('Concept', concept, 'name', changed),
+          contextTextList('Term', concept.terms, changed, 1), identifiers];
+      }, changed, 'research-concept');
+    form.append(topic, questions, concepts, actions(save, reload));
     form.addEventListener('submit', async event => {
       event.preventDefault();
       if (pending || !draft.dirty) return;
-      const context = {topic: topic.value.trim() || null, questions: lines(questions.value), concepts: []};
-      for (const concept of draft.values.concepts) {
-        const database_identifiers = [];
-        for (const value of lines(concept.identifiers)) {
-          const colon = value.indexOf(':');
-          if (colon <= 0 || !value.slice(colon + 1).trim()) {
-            status.textContent = 'Enter each vocabulary identifier as database: identifier.';
-            return;
-          }
-          database_identifiers.push({database: value.slice(0, colon).trim(), term_id: value.slice(colon + 1).trim()});
-        }
-        context.concepts.push({name: concept.name.trim(), terms: lines(concept.terms), database_identifiers});
-      }
+      const context = {
+        topic: draft.values.topic?.trim() || null,
+        questions: draft.values.questions.map(item => item.value),
+        concepts: draft.values.concepts.map(concept => ({
+          ...concept, terms: concept.terms.map(item => item.value),
+        })),
+      };
       const payload = {update: {revision: draft.revision, context}};
       for (const element of form.elements) element.disabled = true;
+      let committed = false;
       try {
-        if (await mutate('context', payload)) {
+        committed = await mutate('context', payload);
+        if (committed) {
           drafts.delete(id); contextForm = undefined; void refresh();
         }
       } finally {
-        for (const element of form.elements) element.disabled = false;
+        if (committed) reload.disabled = false;
+        else for (const element of form.elements) element.disabled = false;
       }
     });
     content.replaceChildren(form);

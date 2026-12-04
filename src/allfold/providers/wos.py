@@ -300,6 +300,16 @@ def record_evidence(record: dict, *, warnings: list | None = None, selected_fiel
     )
 
 
+def direct_search_ids(record: ProviderWorkEvidence) -> ExternalIds:
+    """Keep reported PM as evidence on DOI-bearing records until confirmed."""
+    ids = record.external_ids
+    if not ids.doi or not getattr(ids, 'pmid', None):
+        return ids
+    direct = ids.model_dump(exclude_none=True)
+    del direct['pmid']
+    return ExternalIds(**direct)
+
+
 def read_export(filename: str, relative_name: str, root: Path | None = None) -> tuple[str, Path]:
     """Read only the server-issued random suffix, without following any symlinks."""
     path, relative = Path(filename), Path(relative_name)

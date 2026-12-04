@@ -177,7 +177,7 @@ _RESEARCH_COLUMNS = {
         "new_count INTEGER NOT NULL DEFAULT 0 CHECK (new_count >= 0)",
     ),
     "search_history_result": (
-        "title TEXT", "staging_id TEXT", "paper_id TEXT REFERENCES paper_core(paper_id) ON DELETE RESTRICT",
+        "title TEXT", "staging_id TEXT", "paper_id TEXT REFERENCES paper_core(paper_id) ON DELETE SET NULL",
         "exclusion_id TEXT", "created_new INTEGER NOT NULL DEFAULT 0 CHECK (created_new IN (0, 1))",
         "admitted INTEGER NOT NULL DEFAULT 0 CHECK (admitted IN (0, 1))",
         "identified INTEGER NOT NULL DEFAULT 0 CHECK (identified IN (0, 1))",

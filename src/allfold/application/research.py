@@ -13,16 +13,16 @@ from allfold.application.browser_runtime import ElectronDisconnected
 from allfold.application.research_queries import ExactSearch, KeywordSearch, SearchPlan, prepare_search, provider_query_guide
 from allfold.application.workspace_tasks import CapturedTaskInputs, WorkspaceTaskHost
 from allfold.application.wos_discovery import WoSBrowserQuery
-from allfold.canonicalize import canonicalize_records
 from allfold.identifiers import strong_identifiers
 from allfold.integrations.openalex_credentials import OpenAlexCredentialError
 from allfold.persistence.local_body_files import CurrentBodyFile
 from allfold.persistence.paper_database import PaperDatabaseMissing
-from allfold.persistence.paper_models import PaperMetadata, ResearchContext
+from allfold.persistence.paper_models import ResearchContext, SearchCandidate
 from allfold.persistence.paper_repository import PaperStorageError, StaleWriteError
 from allfold.persistence.safe_write import ContentChangedError
 from allfold.progress import ActivityKind
 from allfold.providers.provider_http import Cancelled, ProviderBudgetExceeded, ProviderHTTPError
+from allfold.providers.wos import direct_search_ids
 
 
 class ResearchTarget(BaseModel):
@@ -117,17 +117,13 @@ _SEARCH_READS = {'search', 'current_results', 'new_records'}
 
 
 def _candidate(record):
-    from allfold.persistence.paper_models import SearchCandidate
-
+    if record.provenance.provider == 'wos':
+        record = record.model_copy(update={'external_ids': direct_search_ids(record)})
     if not strong_identifiers(record.external_ids):
         return None
-    try:
-        papers = canonicalize_records((record,)).papers
-        metadata = (PaperMetadata.from_canonical(papers[0], records=(record,), first_public_complete=False)
-                    .model_copy(update={'discovered_at': None})) if papers else None
-    except ValueError:
-        metadata = None
-    return SearchCandidate(record.external_ids, metadata)
+    if record.title is None:
+        return SearchCandidate(record.external_ids, titleless_evidence=record)
+    return SearchCandidate(record.external_ids, SearchCandidate.normalize_evidence(record))
 
 
 def _record_detail(detail, fields):
@@ -390,7 +386,8 @@ class ResearchService:
             return SearchOutcome(reason, outcome.total, '; '.join(outcome.limitations)[:800] or None)
 
         with self.host.factory.open(cancel_event=job.cancel, request_guard=lambda: self._guard(job),
-                                    deadline=None, providers=(query.provider,), credential=job.inputs.credential) as clients:
+                                    deadline=None, mailto=job.inputs.config.crossref_mailto,
+                                    providers=(query.provider,), credential=job.inputs.credential) as clients:
             client = clients.provider(query.provider)
             if isinstance(query, ExactSearch):
                 return exact_lookup(client, namespace=query.namespace, identifiers=job.plan.facts['identifiers'], batch=batch)

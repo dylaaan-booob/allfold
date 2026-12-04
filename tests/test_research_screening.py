@@ -292,6 +292,111 @@ def test_reset_erases_temporary_relationships_even_when_they_link_to_a_shared_pa
         assert connection.execute("SELECT normalized_value FROM search_history_result_identity").fetchall() == [("103",)]
 
 
+def test_alias_requalifies_another_workspaces_staging_as_formal(tmp_path):
+    with PaperRepository.create(tmp_path) as repository:
+        first = repository.create_workspace("First")
+        second = repository.create_workspace("Second")
+        doi = ExternalIds(doi="10.1234/paper")
+        pmid = ExternalIds(pmid="81")
+        metadata = PaperMetadata(title="Study")
+        paper = repository.admit_paper(first.id, direct_ids=doi, metadata=metadata).paper
+        earlier = repository.start_search(first.id, {"provider": "pubmed"})
+        repository.save_search_batch(first.id, earlier, (SearchCandidate(pmid, metadata),), retrieved_count=1)
+        assert len(repository.list_staging(first.id)) == 1
+        saved_history = repository.finish_search(first.id, earlier)
+
+        search = repository.start_search(second.id, {"provider": "pubmed"})
+        repository.save_search_batch(second.id, search, (
+            SearchCandidate(ExternalIds(doi=doi.doi, pmid="81"), metadata),
+        ), retrieved_count=1)
+
+        assert repository.list_staging(first.id) == ()
+        result, = repository.list_search_results(first.id, earlier, view="new")
+        assert result.state == "formal" and result.staging_id is None and result.paper_id == paper.id
+        assert repository.get_search_history(first.id, earlier) == saved_history
+
+
+def test_excluded_search_settles_direct_aliases_without_writing_shared_bibliography(tmp_path):
+    with PaperRepository.create(tmp_path) as repository:
+        first = repository.create_workspace("First")
+        second = repository.create_workspace("Second")
+        doi = ExternalIds(doi="10.1234/shared")
+        pmid = ExternalIds(pmid="82")
+        metadata = PaperMetadata(title="Shared")
+        saved = repository.admit_paper(second.id, direct_ids=doi, metadata=metadata).paper
+        exclusion = repository.exclude(first.id, direct_ids=pmid)
+        search = repository.start_search(first.id, {"provider": "pubmed"})
+        repository.save_search_batch(first.id, search, (
+            SearchCandidate(ExternalIds(doi=doi.doi, pmid="82"),
+                            PaperMetadata(title="Incoming", abstract="New abstract", author_keywords=("term",))),
+        ), retrieved_count=1)
+
+        assert repository.match_id(pmid) == saved.id
+        assert repository.get(saved.id).metadata == saved.metadata
+        assert repository.workspace_snapshot(second.id)[2] == (saved.id,)
+        assert repository.list_staging(first.id) == ()
+        hit, = repository.list_search_results(first.id, search)
+        assert hit.state == "excluded" and hit.exclusion_id == exclusion.id
+
+
+def test_history_reflects_a_later_exclusion_alias_and_current_membership(tmp_path):
+    with PaperRepository.create(tmp_path) as repository:
+        first = repository.create_workspace("First")
+        second = repository.create_workspace("Second")
+        doi = ExternalIds(doi="10.1234/paper")
+        metadata = PaperMetadata(title="Study")
+        paper = repository.admit_paper(first.id, direct_ids=doi, metadata=metadata).paper
+        earlier = repository.start_search(first.id, {"provider": "openalex"})
+        repository.save_search_batch(first.id, earlier, (SearchCandidate(doi, metadata),), retrieved_count=1)
+        saved_history = repository.finish_search(first.id, earlier)
+        assert repository.list_search_results(first.id, earlier)[0].state == "formal"
+        exclusion = repository.exclude(first.id, direct_ids=ExternalIds(pmid="83"))
+
+        search = repository.start_search(second.id, {"provider": "pubmed"})
+        repository.save_search_batch(second.id, search, (
+            SearchCandidate(ExternalIds(doi=doi.doi, pmid="83"), metadata),
+        ), retrieved_count=1)
+
+        hit, = repository.list_search_results(first.id, earlier)
+        assert hit.state == "excluded" and hit.exclusion_id == exclusion.id and hit.paper_id is None
+        repository.remove_exclusion(first.id, exclusion.id)
+        hit, = repository.list_search_results(first.id, earlier)
+        assert hit.state == "shared" and hit.paper_id == paper.id
+        assert repository.get_search_history(first.id, earlier) == saved_history
+
+
+def test_temporary_history_does_not_keep_unowned_paper_and_staging_can_be_selected(tmp_path):
+    with PaperRepository.create(tmp_path) as repository:
+        first = repository.create_workspace("First")
+        second = repository.create_workspace("Second")
+        doi = ExternalIds(doi="10.1234/temporary")
+        paper = repository.admit_paper(second.id, direct_ids=doi, metadata=PaperMetadata(title="Shared")).paper
+        search = repository.start_search(first.id, {"provider": "openalex"})
+        repository.save_search_batch(first.id, search, (
+            SearchCandidate(doi, PaperMetadata(title="Own Search evidence")),
+        ), retrieved_count=1, matched_count=1)
+        saved_history = repository.finish_search(first.id, search)
+        hit, = repository.list_search_results(first.id, search)
+        assert hit.state == "staging" and hit.paper_id == paper.id
+        assert repository.remove_membership(second.id, paper.id)
+
+        # There is no public Paper cleanup command. Model removal of the
+        # unowned Paper while keeping SQLite's foreign key checks enabled.
+        with closing(sqlite3.connect(tmp_path / DATABASE_NAME)) as connection, connection:
+            connection.execute("PRAGMA foreign_keys = ON")
+            for table in ("paper_metadata", "paper_identities", "paper_projection", "paper_core"):
+                connection.execute(f"DELETE FROM {table} WHERE paper_id = ?", (str(paper.id),))
+
+        staged, = repository.list_staging(first.id)
+        assert staged.staging_id == hit.staging_id and staged.paper_id is None
+        selected, = repository.select_batch(first.id, (LiteratureRef(staging_id=staged.staging_id),))
+        assert selected.status == "selected" and selected.paper_id != paper.id
+        assert repository.get(selected.paper_id).metadata.title == "Own Search evidence"
+        final, = repository.list_search_results(first.id, search)
+        assert final.state == "formal" and final.paper_id == selected.paper_id
+        assert repository.get_search_history(first.id, search) == saved_history
+
+
 @pytest.mark.parametrize("restore", [False, True])
 def test_one_shared_identity_consolidates_two_pending_rows_in_another_workspace(tmp_path, restore):
     with PaperRepository.create(tmp_path) as repository:

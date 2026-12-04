@@ -2,6 +2,7 @@
 import os
 import re
 import threading
+import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
@@ -11,9 +12,13 @@ import pytest
 
 from allfold.application.browser_runtime import BrowserTaskLock
 from allfold.application.coordinators.login import ServicePreparation
+from allfold.application.research import ReadRequest, ResearchService, ResearchTarget
+from allfold.application.research_queries import KeywordSearch
 from allfold.application.wos_discovery import WoSBrowserQuery
 from allfold.application.workspace_tasks import WorkspaceTaskHost
 from allfold.config import AccessService
+from allfold.models import ExternalIds
+from allfold.persistence.paper_models import PaperMetadata
 from allfold.persistence.user_state import load_user_state, compare_write_user_state
 from allfold.providers.wos import build_native_query, read_export
 from electron_test_helpers import OfflineBridge
@@ -335,6 +340,81 @@ def test_wos_conflicts_do_not_spread_through_a_doi_bearing_records_reported_pmid
     kept, = result.records
     assert kept.external_ids.doi == '10.5555/independent'
     assert kept.external_ids.model_dump()['pmid'] == '42'
+
+
+def research_search_fixture(tmp_path, rows):
+    config = wos_config(tmp_path)
+    bridge, lock = ExportBridge(rows, batch_limit=2), BrowserTaskLock()
+    host = WorkspaceTaskHost(config, bridge=bridge, browser_lock=lock)
+    service = ResearchService(host, login=PreparedWoS(), bridge=bridge, browser_lock=lock, publish=lambda *_: None)
+    created = service.create_workspace('Research', None)
+    target = ResearchTarget(repository_id=created['repository_id'], workspace_id=created['workspace'].id)
+    return host, service, target
+
+
+def run_research_search(host, service, target):
+    query = KeywordSearch(query_type='keyword', provider='wos', expression='TS=(causal)',
+                         service_id=wos_arguments(host)['service_id'])
+    search_id = service.start(target, query)['search_id']
+    request = ReadRequest(scope='current_results', search_id=search_id, **target.model_dump())
+    deadline = time.monotonic() + 5
+    while True:
+        observed = service.read(request)
+        if observed['search']['ended_at']:
+            break
+        assert time.monotonic() < deadline, observed['search']
+        time.sleep(.01)
+    return observed
+
+
+def test_research_search_matches_only_direct_wos_identifiers(tmp_path):
+    rows = [record(doi='10.5555/unrelated', ut='WOS:1', PM='41'),
+            record(doi=[], ut='WOS:2', PM='42')]
+    host, service, target = research_search_fixture(tmp_path, rows)
+    with host.research_repository(expected_repository_id=target.repository_id) as repository:
+        unrelated = repository.admit_paper(target.workspace_id, direct_ids=ExternalIds(pmid='41'),
+                                          metadata=PaperMetadata(title='Different Paper')).paper
+        doi_free = repository.admit_paper(target.workspace_id, direct_ids=ExternalIds(pmid='42'),
+                                        metadata=PaperMetadata(title='DOI-free Paper')).paper
+    observed = run_research_search(host, service, target)
+    staged, formal = observed['items']
+    assert staged.state == 'staging' and staged.identity.value == '10.5555/unrelated'
+    assert formal.state == 'formal' and formal.paper_id == doi_free.id
+    with host.research_repository(read_only=True, expected_repository_id=target.repository_id) as repository:
+        assert repository.get(unrelated.id) == unrelated
+        assert repository.match_id(ExternalIds(wos='WOS:2')) == doi_free.id
+
+
+def test_titleless_search_hit_merges_evidence_only_when_direct_identity_requalifies_a_title(tmp_path):
+    from allfold.persistence.paper_models import SearchCandidate
+
+    rows = [record(doi='10.5555/formal', ut='WOS:1', TI=[], DE='new keyword', PD='OCT 11'),
+            record(doi='10.5555/staged', ut='WOS:2', TI=[], DE='staged keyword'),
+            record(doi='10.5555/unknown', ut='WOS:3', TI=[], DE='unknown keyword')]
+    host, service, target = research_search_fixture(tmp_path, rows)
+    with host.research_repository(expected_repository_id=target.repository_id) as repository:
+        saved = repository.admit_paper(target.workspace_id, direct_ids=ExternalIds(doi='10.5555/formal'),
+                                      metadata=PaperMetadata(title='Saved Formal Title')).paper
+        previous_search = repository.start_search(target.workspace_id, {'provider': 'wos'})
+        repository.save_search_batch(target.workspace_id, previous_search, (
+            SearchCandidate(ExternalIds(doi='10.5555/staged'), PaperMetadata(title='Saved Staging Title')),
+        ), retrieved_count=1)
+        repository.finish_search(target.workspace_id, previous_search)
+
+    observed = run_research_search(host, service, target)
+
+    formal, staged, unknown = observed['items']
+    assert formal.paper_id == saved.id and staged.staging_id is not None
+    assert unknown.state == 'unavailable' and unknown.title is None
+    assert observed['search']['new_count'] == 0
+    with host.research_repository(read_only=True, expected_repository_id=target.repository_id) as repository:
+        updated = repository.get(saved.id).metadata
+        assert updated.title == 'Saved Formal Title'
+        assert updated.abstract == 'Original abstract' and updated.author_keywords == ('new keyword',)
+        assert updated.ordinary_dates == ('2026-10-11',)
+        stage = repository.get_literature(target.workspace_id, staging_id=staged.staging_id).metadata
+        assert stage.title == 'Saved Staging Title'
+        assert stage.author_keywords == ('staged keyword',)
 
 
 def test_wos_application_owner_survives_repository_maintenance(tmp_path):

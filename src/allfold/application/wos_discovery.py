@@ -20,7 +20,7 @@ from allfold.persistence.safe_write import ContentChangedError
 from allfold.progress import ActivityKind, ActivityUpdate, ProgressEvent
 from allfold.providers.provider_http import Cancelled, ProviderBudgetExceeded
 from allfold.providers.wos import (
-    WoSRecords, parse_tagged, read_export, record_evidence,
+    WoSRecords, direct_search_ids, parse_tagged, read_export, record_evidence,
 )
 from allfold.recovery_diagnostics import merge_recovery, normalize_recovery_action, recovery_progress_message
 
@@ -393,10 +393,7 @@ class WoSBrowserQuery:
 
     @staticmethod
     def _conflict_keys(record):
-        keys = strong_identifiers(record.external_ids)
-        # For a DOI-bearing WoS record, PM is evidence until independently confirmed.
-        return (frozenset(key for key in keys if key[0] != 'pmid')
-                if record.external_ids.doi else keys)
+        return strong_identifiers(direct_search_ids(record))
 
     def _eligible_records(self, task, records):
         union = task['records']
