@@ -6,92 +6,70 @@ requirements to preserve when those modules change.
 
 ## Paper storage and Library data
 
-Production Paper reads and writes use one [SQLite Paper database](paper-library.md),
-with stable Workspace/Paper UUIDs and reliable direct-identity uniqueness. A Run
-uses the repository-returned UUID. Repeat full matches preserve saved metadata;
-excluded records stay excluded; only an actual Run hit can rebuild an unexcluded
-identity placeholder. Conflicting identity owners remain explicit failures.
+Production Paper reads and writes use one [SQLite Repository](paper-library.md),
+with stable Repository, Paper and Research Workspace UUIDs and unique reliable
+direct identities. Conflicting owners roll back admission and membership changes.
+Membership and exclusion affect an explicit Workspace. Soft deletion keeps its
+formal memberships and blocks new research writes. Library and Staging
+associations do not count as formal membership.
 
-Each HTTP handler/worker owns a thread-confined connection and closes it in that
-context. Short rollback-safe transactions contain no network/browser wait.
-Unsafe paths, missing/corrupt/unsupported libraries and busy/commit failures do
-not authorize replacement or clearing. Schema v5 supports the documented v4/v3
-forward changes without retired-format or Markdown fallback. Ordinary current-format
-open verifies file/Workspace identity, application ID, supported version and
-Workspace UUID using a read transaction with foreign keys enabled. Creation,
-supported migrations and explicit full diagnostics retain write transactions and
-schema/integrity/reference validation. Business projections open SQLite read-only
-and validate supported older libraries for reading without a migration.
-Actual writes keep short rollback-safe transactions and reject replaced
-files/Workspaces.
+Each HTTP handler or worker owns a thread-confined connection and closes it
+in that context. Short rollback-safe transactions contain no network or native
+wait. Database operations verify safe paths, physical identity, the application
+ID, supported schema version and Repository UUID. Initialization, Settings
+qualification and explicit integrity diagnostics keep their independent schema
+checks. Unsafe files, corruption, unsupported formats and busy or commit failures
+do not grant authority to clear or replace storage. Business snapshots read
+without recovery or initialization.
 
-The Run startup read captures Paper qualification as of that read. It checks
-the Workspace and database identity and the required library revision row. It
-reads exclusion, metadata presence and write generations. When Run needs a
-matched Paper for planning or an operation, the full read still decodes and
-validates that Paper before the operation can write. Recovery also validates
-the affected Papers before settling interrupted Collection or Download attempts.
-Payload problems on unrelated Papers can surface later on a full Paper or
-Workspace read. Explicit database diagnostics still check SQLite schema,
-integrity and references independently of Paper payload decoding.
+Async writes keep the original Repository, Paper or material, attempt and
+relevant generation. A late result cannot obtain fresh authority by rereading
+tokens. A durable successful body acquisition freezes metadata, including
+when the original is later missing. Manual abstract edits before acquisition
+protect that field against stale results. Repository context, Paper revision and
+live observation order the renderer's saved and task projections. Workspace
+browsing and membership changes neither change that context nor revoke shared
+Paper tasks.
 
-Task network guards check captured in-process authorization, cancellation and
-deadlines. The application accepts configuration differences at settings writes,
-explicit Reload and independent task initialization. Normal task execution uses
-captured values. Read projections can inspect configuration without accepting
-changes or revoking work. Ordinary Run inputs can change while the original Run
-and its derived Collection still use their captured inputs.
+The configuration-scoped Library stores followed journals, Groups, Labels and
+Access Services. Compare-and-write protects newer edits and surfaces corruption.
+Unfollowing a journal retains its saved access mapping and leaves Paper
+bibliography, membership and body files intact. CARSI entry choices are
+validated against the bundled catalog. Research Scope Markdown exchange uses
+explicit user operations.
 
-Async writes retain the original Workspace/Paper/attempt and relevant field
-eligibility. A late result cannot obtain fresh authority by rereading current
-tokens. Manual abstract edits/clears protect that field independently of legal
-date/source increments. The renderer fences responses by Workspace identity,
-context and connection generation. [Paper ordering](http.md#workspace-paper-reads)
-uses the same ID's `revision` and `observation`, with separate snapshot watermarks
-for confirming absence. Write authority remains bound to the captured token.
+## Managed files and storage path changes
 
-Reject persists exclusion before exact-Paper cancellation outside write locks.
-Deferred signals retain their captured task, so they cannot cancel a replacement
-after Restore. Restore is local and does not renew old write authority or fetch
-content. Clearing metadata waits for actual conflicting work and preserves UUID,
-reliable identities, exclusion and body association. Exclusion has no expiry.
-
-The canonical-configuration-scoped Library stores Journals, Groups, Labels and Services. Compare-and-write protects newer edits and corruption is surfaced. A fresh configuration starts empty. Research Scope import and export use explicit user operations. Unfollowing changes the accepted source mapping without writing Paper records or body files. CARSI selections validate the
-exact product in the bundled directory before saving. The directory supplies the
-resource URL for new selections. Existing Service identities and Journal
-associations stay in UserState. GOKB queries gather evidence for the current
-operation. Setup preserves configuration, credentials and existing vendor trees.
-
-## Files and destructive operations
-
-A body association classifies Downloaded but grants no physical file authority.
 [Body downloads](body-downloads.md) owns managed path/object checks, no-clobber
-publication, local open/locate and Trash deletion. Relative body paths reject
-traversal and absolute paths. Only confirmed absence clears the captured current
-association; permission, shell and unsafe-path errors preserve it. Filesystem and
-SQLite changes are not one atomic transaction. Clearing metadata leaves bytes intact.
+publication and local open/locate. Relative body paths reject traversal and
+absolute paths. Confirmed absence marks only the captured material's current
+availability and advances its generation. Permission, shell and unsafe-path
+errors preserve the association. Filesystem and SQLite commits have independent
+failure boundaries.
 
 Original DownloadItem output retains the measured
 [native cancellation limitation](body-downloads.md#native-output-and-accepted-cancellation-risk).
-Chromium may delete an externally replaced private staging pathname after
-`done(cancelled)`; item terminal is not proof of file-worker closure. Application
-cleanup touches only proven owned output, and final publication stays no-clobber.
-Actual transport/output type identification reads one five-byte `%PDF-` prefix,
-independent of MIME. The stream reuses its original bytes/pipeline; native output
-uses its verified no-follow descriptor after actual completion. Source-local
-access, parsing and entry failures may advance only after that source's resources
-settle. Cancellation, stale authority, unfinished writers and actual file/SQLite
-failure retain their task boundaries. Shared cooldowns never dispatch early and
-use the real parent's remaining deadline; waiting holds no SQLite write lock.
+Chromium can delete a privately staged pathname that another process replaces
+during cancellation. Application cleanup touches only proven owned output, and
+final publication stays no-clobber. Actual response type uses the five-byte
+`%PDF-` prefix independently of MIME. Candidate-local failures can advance only
+after their resources settle. Stale or cancelled authority, unfinished writers
+and actual file/SQLite failure retain their task boundaries.
 
-Workspace paths are relative to their saved YAML or absolute. Startup, Settings, Reload and independent task admission check the original path without following Workspace symlinks. The target must be absent, empty or contain a verified Paper library before normal binding or recovery. Configuration, source, Library, Registry, covers, credentials, native profiles and diagnostic trees are protected from overlap. Switching stops admission and drains owned work before rebinding. The prior directory is preserved. External locks cover the requested name and the opened directory's physical identity. Managed creation and detachment also hold a namespace guard through the transition. Directory and database identities fence binding and writes.
+Repository paths are relative to their configured YAML or absolute.
+Startup, Settings, Reload and independent task admission qualify the original
+path without following symlinks. The target must be absent, empty or contain a
+verified Repository. Configuration, source, Library, Registry, covers,
+credentials, profiles and diagnostic trees are protected from overlap.
+Path changes stop admission and settle owned work before rebinding, preserving
+the prior directory. External locks cover the requested name and physical
+directory. Initialization holds the namespace guard through the transition and
+checks the root and database identities for substitution. Workspace Delete and
+Restore are database commands and leave the managed directory intact.
 
-Workspace Reset is a Developer Mode tool for the saved, accepted directory. Its preview identifies the target and confirmation permanently deletes the entire tree after task and file settlement, including user-added files. Eligible project directories can be reset with broken Paper data. An external directory requires the physical identity-bound marker written only during explicit initialization of an empty or newly created directory. The marker is independent of database health and is rechecked under the external lock. An unmarked external Paper library can be used without being eligible for Reset. After successful Reset a subsequent Run can initialize it again. Logs Reset and Browser Session Reset have separate targets and admission rules.
-
-The Browser Session stores site data in a stable Electron profile directory.
-Its explicit Reset cancels and drains Browser work before clearing native site
-data and caches. Electron keeps Workspace files, business databases, ordinary
-configuration and saved school credentials outside its target.
+Browser Session Reset drains Browser work before clearing its managed data and
+caches. Repository files, business databases, saved credentials and local
+configuration remain outside that target.
 
 ## Native requests and access
 
@@ -150,7 +128,7 @@ protect the captured Journal and managed asset while allowing unrelated edits.
 Download Service changes revoke and drain only the currently dependent access
 operation. Its captured binding follows dependent continuations and is released
 after actual native settlement; independent candidates inherit no Service scope
-or explicit credentials. Workspace/Paper/attempt cancellation remains terminal.
+or explicit credentials. Repository/Paper/attempt cancellation remains terminal.
 Completed transfers receive no later Service qualification; see
 [body admission](body-downloads.md#public-input-and-admission).
 The narrow native callback before local Open/Locate still verifies the actual
@@ -159,51 +137,28 @@ native cancellation signal and Page/Document checks.
 
 ## Cancellation and task release
 
-Run, Login, Covers and Paper cancellation address the captured task/attempt.
-The Host latches stop for the captured foreground execution and invokes
-cancellation and waits outside write locks. Business completion and cancellation
-can precede actual resource release. Shutdown closes admission permanently,
-joins captured resources, then closes shared clients. Maintenance reserves and
-drains its original scope and releases the reservation. Shared Run requests
-and independent branches keep serving
-unaffected work. Page capacity follows actual resource ownership; see
+Login, Covers and Paper cancellation address the captured task or attempt.
+Business completion and cancellation can precede actual resource release.
+Shutdown closes admission, waits for captured owners and then closes shared
+clients. Maintenance reserves and drains its original scope and releases its
+reservation. Page capacity follows actual native ownership. See
 [Browser pages](browser-pages.md) and [Session events](browser-session.md).
 
-Business notifications record lightweight invalidations under existing locks.
-Delivery uses independent bounded queues. A slow or disconnected subscriber
-cannot extend resource ownership. Overflow and reconnect recover through current
-snapshots. Closing business subscriptions leaves the native receive channel
-available for existing settlement. Workspace Switch and confirmed Reset
-invalidation reject prior-context reads, including a Reset that invalidated the
-old directory before a subsequent cleanup failure. Paper notifications are bound
-to the captured Workspace, physical database and Registry lifecycle. Committed
-Paper IDs are published after COMMIT and failures in notification do not change
-the command result. Read-only full and bounded ID snapshots do not acquire
-task authority, repair failed attempts or create a Paper database. Paper and
-live observation revisions only order presentation. Writes still require
-their original task, generation, file identity or field digest.
+Business notifications record lightweight invalidations after commit. A slow
+or disconnected subscriber cannot extend resource ownership. Overflow and
+reconnect recover through snapshots. Closing business subscriptions leaves
+the native receive channel available for settlement. A genuine Repository
+path change invalidates prior-context reads, but Research Workspace selection
+updates local projection state only. Paper and Workspace events identify their
+own resources. The bound Repository and physical database fence notification
+publication. Notification failures do not change command results.
 
-[Workspace runtime](collection-runtime.md) owns atomic base/queued admission,
-independent branch resources, retry and maintenance. Explicit Retry retains the
-original Workspace/Paper, failed attempt and metadata/operation generations through
-its final Paper gate and SQLite admission transaction. Notes/abstract/body edits
-and projection revisions do not revoke admission; stale attempts, Reject/Restore,
-metadata clear/rebuild, replacement Workspaces and unfinished resources still do.
-Field-specific write generations continue protecting later manual edits. Foreground
-Run ends separately from accepted Paper collection. Branch-specific access failure
-must not revoke unrelated work. Successful increments survive a later failure; startup records
-interrupted attempts without replaying queues, network or page actions.
+A legitimate shared task can finish with no remaining formal membership.
+Exact end-state writes only settle their original attempt. No queue or native
+action is replayed on startup. Successful transport and local Open/Locate
+results remain valid after late cancellation or refresh failure. The original
+physical and task qualification still protects actual file and SQLite writes.
 
-Actual unfinished I/O still needs its original owner. Finished work is released
-despite logging, terminal-record or auxiliary cleanup faults. A failed required
-terminal transaction remains a storage error; only its exact ended token is kept
-for settlement on the next explicit Paper operation, never for automatic replay
-or whole-Workspace recovery. Successful transport/open/locate results are not
-revoked by late cancellation, expiry or repeated qualification. Original-target
-protection remains at actual file/SQLite writes. There is no local completion
-phase, state or extra deadline.
-
-[Logging](logging.md) owns diagnostic privacy and retention. Logging failure cannot
-change business results. Use isolated SQLite, files, HTTP and Electron profiles;
-source/fixture checks do not prove live-provider, institution, user-library or
-system-PDF behavior. Select verification through [development](development.md#checks).
+[Logging](logging.md) describes diagnostic privacy and retention. Use isolated
+SQLite, filesystem, HTTP and Electron profiles in tests. See
+[development checks](development.md#checks).

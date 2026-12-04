@@ -78,17 +78,12 @@ defines the macOS SOCKS configuration format.
 The deadline transport uses HTTPX's asynchronous transport and the already
 locked AnyIO [shared blocking portal](https://anyio.readthedocs.io/en/stable/threads.html#starting-an-on-demand-shared-blocking-portal).
 
-## Journal Run and native preprint APIs
+## Provider HTTP and native preprint APIs
 
-Run and independent necessary collection attempts use owned
-clients over the shared HTTP policy and application-owned pacing. The application
-injects the same pacing state into each creation path; another Run, client or
-attempt does not reset the actual-origin spacing. Request and adapter caches stay
-within their owning operation/attempt, rather than becoming global caches.
-Network requests hold no Workspace write lock.
-Run reuses verified DOI/Work evidence across Discovery and necessary identities.
-It batches quoted PubMed article identifiers after saved-Paper exclusion,
-checking each returned PMID against its direct DOI and reusing fetched records.
+Provider clients use owned transports and shared application pacing. The
+application injects the same pacing state for each independent operation.
+Request and adapter caches stay inside the captured operation. Network work
+holds no Repository write lock.
 
 Exact identifier batches use capability-aware caches. PubMed EFetch can satisfy
 ESummary goals, and ESummary supports date/relationship lookups. OpenAlex full
@@ -98,7 +93,7 @@ across parallel producers and locators. PubMed uses 0.35-second anonymous or
 OpenAlex basic first-page access reports incomplete coverage if further cursor
 paging needs a key.
 
-Run discovery, necessary collection queries and Download's exact OpenAlex lookup
+Provider discovery primitives, necessary lookups and Download's exact OpenAlex lookup
 use one request policy.
 Safe reads include PubMed's existing read-only form POST. Connect, read and
 write timeouts, ordinary connect/read/write transport failures, and HTTP
@@ -150,8 +145,7 @@ transient. Invalid envelopes, Entrez application errors, wrong identities and
 shortened pages are explicit failures or incomplete results. Valid empty exact
 responses count as no-match.
 
-PDF discovery requests have their own task-scoped capability rather than new
-Run Provider IDs. They reuse host pacing/cooldown and the captured guard,
+PDF discovery requests have their own task-scoped capability with its own Provider registry. They reuse host pacing/cooldown and the captured guard,
 cancellation and absolute parent deadline. P2 queries only missing identifiers or
 fields at the reached stage. Typed existing Crossref landing/resource fields can
 supply a qualified article route/internal ID before querying; they never become
@@ -193,8 +187,7 @@ See [Provider contracts and limits](providers.md).
 `IndependentClientFactory.open` creates one worker-owned context with its own
 clients, request cache, captured cancellation/authority and absolute deadline.
 The runtime owns the corresponding thread-confined repository connections and
-Workspace/Paper/attempt checks; the HTTP factory never borrows a returned Run's
-connection, cancellation event or `ExitStack`. A delayed Provider client uses
+Repository/Paper/attempt checks. Each HTTP owner captures its own scope and resources. A delayed Provider client uses
 the credentials and authorization captured for the task. Network guards check
 the applicable in-memory validity and deadlines. Actual Paper reads and writes
 retain their own resource and token checks. Related credential changes cancel
@@ -232,25 +225,24 @@ The authenticated `ready` marks where the page can first request its snapshots.
 `changed` contains a list of affected domains, optionally with a resource such
 as a Journal key. `resync` signals overflow or configuration context advance. A
 context frame may include hints produced after rebinding. Each has a process
-`stream`, an ephemeral Workspace `context` and a coalesced `sequence` watermark.
+`stream`, an ephemeral Repository `context` and a coalesced `sequence` watermark.
 Numbers can skip. Reconnection starts with a fresh bootstrap and sync boundary.
 Business snapshots and Paper command responses are stamped with
 `X-Allfold-State-Context` at entry. A renderer can send its current stamp on
 Workspace, Paper and Library requests to reject an obsolete context before work starts.
-Paper commands recheck that context at admission. A read crossing a Workspace
+Paper commands recheck that context at admission. A read crossing a Repository
 context change returns HTTP 409 with the new context and omits the superseded payload.
-Save, Reload and Workspace Reset receipts can also report the current context.
+Save and Reload receipts can also report the current context.
 These values are transport metadata, separate from stored Paper and History
 identities. Commands continue to return their own outcomes.
 
 The shared page cache serializes reads by domain and follows an overlapping
 invalidation with another read. A failed transfer can be retried once for that
-invalidation. Reopening a view can also recheck a failed snapshot. Run is shared
-by Workflows and Settings. Login, Library, Library cover search, saved Settings, the Browser Service directory and History use their own snapshots. A closed History dialog may defer reads until reopening.
-One Workspace owner coordinates the first full read, explicit Sync, structural
-changes, Workspace Switch or Reset, and reconnect or overflow recovery. The
-first Run that creates a Paper database triggers a full read to establish its UUID.
-Ordinary Run completion and healthy focus only confirm pending Paper work.
+invalidation. Reopening a view can also recheck a failed snapshot. Login, Library, Library cover search, saved Settings, the Browser Service directory and History use their own snapshots. A closed History dialog may defer reads until reopening.
+The Workspace view coordinates initial Repository reads, explicit Sync,
+resource changes and reconnect or overflow recovery. Repository context
+resynchronizes after a real path change. Topic selection is renderer state and
+leaves the shared context intact.
 
 ## Library reads and edits
 
@@ -272,90 +264,33 @@ the Library snapshot. A change to accepted source identities or names invalidate
 
 ## Workspace Paper reads
 
-`GET /api/ui/workspace` returns the Workspace identity, initialization
-state, Workspace `revision`, live `observation`, one flat `papers` array, summary counts and `sources` as accepted Journal `{key, name}` entries. The Paper array includes stored identity records whose `status` is `null`. Workspace source filtering treats a missing `journal_key` as Unassigned.
+Workspace and Repository snapshots distinguish the shared Paper envelope
+(Repository ID, revision, observation and Paper records) from the list of
+Research Workspaces and their membership and exclusion projections. A Research
+Workspace selection filters visible IDs. Absence from that list is only a
+membership fact. The shared Paper cache keeps its own snapshot revision and
+the connection's Repository context.
 
-`GET /api/papers?workspace_id=<uuid>&paper_id=<uuid>&paper_id=<uuid>` takes
-one to 64 distinct Paper UUIDs. It returns `workspace_id`, `revision`,
-`observation`, `papers` for found IDs and `missing` for requested absent IDs.
-An unrequested ID is unaffected. An unsuccessful request supplies no missing
-confirmation. Invalid UUIDs, duplicate IDs and empty or oversized requests
-are rejected before reading Paper data. The read uses accepted configuration,
-the current physical database identity and one SQLite snapshot for the batch.
-The batch is read-only against the accepted Workspace and configuration.
+Bounded Paper reads require the Repository ID and unique Paper IDs. They can
+confirm changes and report absent IDs at the read revision. A stale Repository
+or physical database cannot supply a new context implicitly. Individual Paper
+revisions order durable changes. The host observation orders task changes that
+share a durable revision. Successful command receipts remain meaningful even
+if a subsequent projection cannot be read.
 
-The full read indexes the accepted Journals by ISSN/eISSN for that request.
-A Paper gets a `journal_key` when exactly one Journal matches. A pending document
-Retry can use a Service when all matching Journals share that Service.
-
-The same Paper projection appears in full, batch and command responses. The
-successful full read serializes these public JSON values directly. Each Paper’s
-`revision` orders its persistent changes. `admission` exposes Workspace admission and
-native connection for the relevant controls. The store accepts a newer projection
-for that ID when neither its Paper `revision` nor `observation` regresses.
-If their order conflicts, it queues a fresh read for that ID. Workspace `revision`
-and `observation` mark the scope of explicit missing confirmations and the
-latest complete snapshot. An older snapshot cannot remove a Paper received from
-a later read. Updates for different IDs are accepted independently.
-The store also checks the Workspace UUID, and the requester fences responses by
-the active connection generation and Workspace context. A command's HTTP
-outcome can succeed even when its accompanying projection cannot be read or
-is already obsolete. Field editing keeps its own compare-and-write digest.
-
-`GET /api/papers/{paper_uuid}/fields` reads Abstract, Authors and Date through
-the read-only Paper projection. It returns the Workspace UUID, the read's
-`snapshot_revision` and the field digest as `revision`. Abstract Input
-(`POST /api/papers/{paper_uuid}/abstract/input`) and selected fields Reset
-(`POST /api/papers/{paper_uuid}/fields/reset`) use that digest with Workspace
-identity and CSRF. Successful writes return `saved: true`, with the projected
-fields and Paper when available or `refresh_error` when the follow-up read fails.
-
-The `paper` domain carries the changed UUID as `resource`. The
-`paper-availability` domain asks the renderer to recheck applicable Paper
-operations in bounded batches without a full Workspace read. A Manual Service
-readiness hint carries its Service ID and rechecks the Papers whose Retry depends
-on that Service. Change hints are coalesced and an ID received during an active
-read remains queued. A fresh hint can recover a failed read with capped backoff.
+Workspace mutations require the UI token and business context. Create may
+initialize an absent Repository. Rename, Delete and Restore target an explicit
+Workspace. Soft deletion leaves its memberships available on Restore. Listing
+and changing a Workspace do not assign a server-side current selection.
 
 ## Local task cancellation and configuration writes
 
-The loopback `GET /api/ui/run` returns four independent views.
-
-| Field | Source |
-| --- | --- |
-| `snapshot` and `progress` | The current process execution, with exact task ID, captured inputs, cancellation, resource release and progress. |
-| `current_result` | This process's completed result, including startup and execution failures or a recent-result save warning. It is null while the Run is active. |
-| `latest_result` | The accepted Workspace's saved result, with availability `available`, `not_found`, `invalid` or `unsupported`. |
-| `next_run` | Saved input preview and current start availability. The next independent admission checks the actual inputs and authority again. |
-
-Current and saved results use the same summary with real Discovery Provider facts.
-`POST /api/ui/run-expression` compiles the supplied draft for PubMed,
-OpenAlex and WoS and reports shared expression errors. `POST /api/ui/run`
-starts the saved Discovery selection and requires CSRF. The optional
-`enabled_providers` must match the accepted selection. `POST /api/ui/run/cancel` requires CSRF and a nonempty captured `task_id`.
-Missing identity is a validation error; a stale/nonrunning identity returns 409
-with `accepted: false`. The coordinator compares and sets cancellation under one
-lock and forwards the captured same ID to WoS after releasing it. Shutdown has its
-own internal drain. An accepted receipt can precede Run settlement. A candidate
-already inside the checked Workspace commit boundary may finish its atomic
-Paper admission and hand off its Collection. Each subsequent candidate checks
-cancellation again before entering. Registered Collections continue under their
-own authority after the parent Run ends.
-Login and Covers continue to require their captured workflow/request identities.
-
-Ordinary settings autosave preserves revision checks and retained drafts during
-Run and background collection. A conflicting maintenance reservation can return
-`TASK_ACTIVE`. Save, Autosave, Research Scope Import, Journal Service selection,
-Reload and independent task admission share the accepted configuration boundary.
-Settings reads leave that boundary unchanged. External differences are accepted
-after validation. An admissible access change revokes affected authorizations and
-drains their captured tasks outside configuration and SQLite locks. Late save
-conflicts are reported against the actual persisted state. Affected saved access
-changes close their native targets under scoped admission.
-Authenticated `access_pages_closed` notifications retire exact Page handles.
-`release_workflow_pages` confirms release of the captured WoS results loan
-before Python releases its owner. A missing release confirmation uses the
-existing disconnect drain.
+A cancellation uses the exact task ID and attempt. Login, Cover Search and shared
+Paper operations retain their independent owners. Settings Save and Reload bind
+changes to the current configuration and Library revision. True Repository Path
+maintenance drains bound work before rebinding and producing a new read context.
+Credential, authentication, Access Service and Browser changes keep distinct
+targeted scopes.
 
 ## Browser resource configuration and native maintenance
 
@@ -374,63 +309,16 @@ the captured task and waits for its native stage and parent to settle. It
 reserves Browser admission through cleanup and returns after the site-data APIs
 finish. Active API-only Runs can continue. [Browser pages](browser-pages.md)
 
-## Workspace collection and explicit Paper operations
+## Shared Paper operations
 
-`WorkspaceRegistry.admit` commits the complete Paper/queued decision under the
-Run's captured inputs and authorization; `register` uses that captured owner.
-Production Run registers the complete Document/API plan and ends after foreground
-cleanup, without waiting for Paper Futures. Each branch declares its Service and
-Provider capabilities. The necessary branch registers Provider subwork when used,
-under the inherited authorization. Each thread opens independent connection,
-client and cache scopes. The application shares pacing with Run; the branches
-own their resources and cancellation signals.
-
-`POST /api/papers/{paper_uuid}/collection/retry` retains CSRF and exact
-Workspace/Paper/attempt association. Its request carries `workspace_id`, `attempt`
-and a token containing only `metadata_generation` and `operation_generation`,
-alongside CSRF. An accepted command returns `outcome: "accepted"` and the current
-Paper envelope when available. A follow-up read failure returns the accepted
-outcome with `refresh_error`. Qualification and pending-only retry are owned by
-[Workspace runtime](collection-runtime.md#explicit-retry).
-There is no public collection-start or batch-retry route.
-
-The standalone Info Preprint state/start/cancel routes are removed. Old paths
-receive the ordinary unmatched-API response. Necessary background evidence and
-existing read-only history remain; see [Providers](providers.md#preprint-evidence).
-
-Workspace, Paper operations and field writes use one application Paper response.
-The primary DOI appears at `external_ids.doi` when present.
-`collection.status` holds the saved state or an exact ended-attempt storage
-failure. `collection.active` and `collection.cleaning_up` describe the matching
-live attempt. The command uses `collection.attempt` and `collection.retry.token`
-from the same Paper response. `occupancy` contains the real Paper's
-`collection` and `download` reservations and `local` (`read`, `delete`,
-`cleaning_up` or null). It includes older owners still releasing resources.
-The Retry button uses saved eligibility and conflicting occupancy. The command
-checks current access and the pending branch plan.
-
-The application matches live observations to the accepted Workspace, physical
-library and original attempt. Reports use the accepted physical library, and a
-database that appears later at an uninitialized path remains outside that
-binding. Exclusion persists
-before precise cancellation; Restore cannot revive old work.
-Workspace switching and confirmed Workspace Reset stop and drain the old
-lifecycle before save/deletion, then bind only the actually saved path. Invalid
-drafts, unapproved deletion previews and stale Reset confirmations do not drain
-work. Logs Reset refuses active registry work, including API-only and queued
-attempts; native Reset waits hold no configuration/reset lock. Actual unfinished
-resources drain before their owner is released. Finished work releases Paper
-occupancy even if logging, terminal-record or auxiliary cleanup fails; a failed
-required terminal write remains an explicit storage error. See
-[resource cleanup and fault settlement](collection-runtime.md#complete-plans-and-independent-branches).
-During normal exit, authenticated `invalidate_access` and
-`release_workflow_pages` may still settle captured resources after execution
-admission closes. They grant no new navigation or credential authority.
-
+Paper actions use the captured Repository identity and relevant field or
+material generations. Metadata writes obey the durable body-acquisition freeze.
+The internal task runtime can operate on already admitted Papers. See
+[collection runtime](collection-runtime.md) for ownership and actual settlement.
 
 ## Single-Paper body service
 
-`POST /api/papers/{paper_uuid}/body/download` accepts CSRF, Workspace identity and
+`POST /api/papers/{paper_uuid}/body/download` accepts CSRF, Repository identity and
 finite `qualification` containing captured metadata/operation/body generations
 and observed download attempt. It accepts no URL, path, header, cookie or script.
 An existing body takes the local-file path with its captured qualification.
@@ -457,10 +345,7 @@ Other unsupported native entries are skipped before dispatch. Dispatched actions
 are never replayed or converted into replacement GETs. Native output retains the
 [accepted Chromium cancellation risk](body-downloads.md#native-output-and-accepted-cancellation-risk).
 
-`POST /api/papers/{paper_uuid}/body/open`, `body/locate` and `body/delete`
-carry CSRF, Workspace identity and captured `body_generation`. Delete requires
-Trash and real Paper cleanup; open/locate may read an identity-only or Trash
-body while collection runs. Trusted services resolve the current association;
-there is no renderer path or shell-command capability. Local reading needs no
-Prepare or download eligibility. Native waiting occurs outside settings/reset/
-SQLite locks, and maintenance sees its actual host-owned lifetime.
+`POST /api/papers/{paper_uuid}/body/open` and `body/locate` carry a UI token
+and the captured Repository and body qualification. The trusted application
+and native owner resolve the managed association. Native waiting happens
+outside the settings and SQLite write locks.
