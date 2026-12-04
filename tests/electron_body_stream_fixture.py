@@ -132,6 +132,7 @@ async def main():
         assert missing.status_code == 200 and missing.json()['outcome'] == 'missing', missing.text
         missing_paper = missing.json()['paper']
         assert not missing_paper['body_present'] and missing_paper['body_acquired']
+        assert missing_paper['download']['repair_available']
         assert missing_paper['material']['id'] == previous_material and not missing_paper['material']['available']
         with PaperRepository.open(workspace) as repo:
             saved = repo.get(public.id)

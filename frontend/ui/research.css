@@ -22,7 +22,7 @@
 }
 #list-content[data-research-panel] > :is(#load-status,#list-empty-state,#list-reader),
 #list-view:has(#list-content[data-research-panel])
-  :is(#list-source-filter,#list-index,#paper-info,#paper-action-bar,#list-info-empty,.tool-rail) {
+  :is(#list-source-filter,#list-index,#list-sidebar,.tool-rail) {
   display: none;
 }
 #research-result {font-size: var(--text-small);color: var(--text-muted)}
