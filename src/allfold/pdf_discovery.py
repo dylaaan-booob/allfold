@@ -701,8 +701,9 @@ class PdfDiscovery:
                 self._failed = True
             else:
                 if candidate.source_version is not None:
-                    # A different link discovered from a Reader or response needs its own version evidence.
-                    following = tuple(replace(item, source_version=None) for item in following)
+                    source_key = body_resource_key(candidate.url)
+                    following = tuple(replace(item, source_version=candidate.source_version
+                        if body_resource_key(item.url) == source_key else None) for item in following)
                 eligible = tuple(item for item in following
                     if _request_key(item) != key or fresh_reader
                     or result.response is not None and result.response.context_changed)

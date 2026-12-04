@@ -1614,6 +1614,31 @@ def test_reader_progress_keeps_distinct_entry_and_reader_cookie_contexts():
     assert (result.status, result.pdf_source, result.fallback_used) == ('transferred', 'P2', False)
 
 
+@pytest.mark.parametrize('same_link', [True, False])
+def test_reader_recovery_retains_only_the_original_links_reported_pdf_version(same_link):
+    from types import SimpleNamespace
+
+    from allfold.pdf_rules import PdfCandidate
+
+    paper = target('publisher.example.org', article_url='https://publisher.example.org/article')
+    entry = 'https://publisher.example.org/body.pdf'
+    recovered = entry if same_link else 'https://publisher.example.org/other.pdf'
+    initial = PdfCandidate(paper, 'P2', 'API02', 'unknown', entry, source_version='am')
+
+    class IO:
+        def reader(self, candidate, response):
+            return SimpleNamespace(current_candidates=(replace(candidate, url=recovered, recover_access=True),))
+
+    def consume(candidate):
+        if candidate.recover_access:
+            return CandidateResult.pdf(transfer_complete=True)
+        return CandidateResult.current(CurrentResponse(entry, 'text/html', status=403, access='challenge'))
+
+    result = PdfDiscovery(paper, io=IO(), candidates=(initial,)).run(consume)
+    assert result.status == 'transferred' and result.candidate.url == recovered
+    assert result.candidate.source_version == ('am' if same_link else None)
+
+
 def test_observed_redirect_keeps_cookie_progress_when_it_has_no_context_key():
     from allfold.pdf_rules import PdfCandidate
     paper = target('publisher.example.org')
