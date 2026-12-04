@@ -5,8 +5,9 @@ The configurable Repository root contains `papers.sqlite` and managed
 the device/inode checks that bind it to the accepted location. Each Research
 Workspace and Paper has its own durable UUID. Creating the first Workspace
 explicitly initializes an absent or empty dedicated root. Reads of an
-uninitialized root return an empty projection. The new database uses a single
-formal schema and refuses older, unknown, unsafe or corrupt storage.
+uninitialized root return an empty projection. An authorized writable open
+upgrades a verified AI01 (v6) database in one transaction. Unsupported,
+unsafe and corrupt storage are refused.
 
 ## Research Workspaces
 
@@ -29,9 +30,11 @@ in the identity transaction. For a Deleted Workspace it applies on Restore.
 Research Topic, Concepts & Vocabulary, Staging and Search History are
 Workspace-owned. Staging has a separate record ID and can refer to an existing
 Paper temporarily. That association is outside formal membership and retention
-accounting. Search History records actual execution and lightweight result
-relationships. The Search, Select, Staging and Context workflows build on these
-ownership boundaries in a later phase.
+accounting. Indexed direct aliases qualify Staging and shared Paper matches.
+Select rechecks exclusions and identities before admitting a Paper and clearing
+its staging record. Alias expansion can revoke excluded membership. Scoped
+Reset clears temporary records and their temporary History relationships.
+[Research Search](research.md) describes the actual Search counts and reads.
 
 ## Shared Paper fields and materials
 

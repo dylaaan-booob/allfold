@@ -68,6 +68,9 @@ from allfold.web.settings_form import (
 )
 from allfold.application.coordinators.login import LoginCoordinator
 from allfold.web.ui import install_ui, ui_page
+from allfold.application.research import ResearchService
+from allfold.web.research_api import install_research_api
+from allfold.web.research_mcp import install_research_mcp
 
 _UI_DIR = Path(__file__).resolve().parent / "static" / "ui"
 _ALLOWED_HOSTS = ["localhost", "127.0.0.1"]
@@ -179,7 +182,8 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
     async def lifespan(application: FastAPI):
         changes.start()
         try:
-            yield
+            async with mcp_manager.run():
+                yield
         finally:
             from allfold.web.electron_server import drain_application
             electron_bridge.finish_disconnected()
@@ -757,5 +761,13 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
 
     install_settings_api(app, resolved_config_path, csrf_token,
                          reset_preview=logs_reset_preview)
+    def valid_csrf(submitted):
+        return _csrf_valid(submitted, csrf_token)
+
+    app.state.research = ResearchService(app.state.workspace_tasks, login=app.state.login, bridge=electron_bridge,
+                                         browser_lock=app.state.browser_task_lock, publish=changes.publish)
+    install_research_api(app, app.state.research, valid_csrf)
     install_ui(app, csrf_token)
+    mcp_manager = install_research_mcp(app, app.state.research,
+        authority=ui_authority, valid_csrf=valid_csrf, publish=changes.publish)
     return app

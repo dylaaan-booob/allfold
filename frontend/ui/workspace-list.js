@@ -123,6 +123,7 @@ function renderIndex({preserveViewport=false,reordered}={}) {
 }
 function selectPaper(id) {
   if(busy() || !ids.includes(id))return;
+  window.researchPanel?.showPapers();
   selected=id;missingPaper=false;
   renderSelection({reveal:true});
 }
@@ -142,6 +143,7 @@ function revealEntry(entry) {
 }
 function openPaper(id) {
   if(busy() || !window.workspaceNavigation.go('workspace'))return false;
+  window.researchPanel?.showPapers();
   const entry=reader.entry(id);
   missingPaper=!entry;
   selected=entry?id:null;

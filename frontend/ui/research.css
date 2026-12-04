@@ -1,0 +1,55 @@
+#research-navigation {
+  flex: none;
+  display: grid;
+  gap: 6px;
+  margin: 0 var(--reader-gutter) 14px;
+}
+.research-tabs,.research-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+#research-navigation .s-button[aria-pressed="true"],
+#research-view .s-button[aria-pressed="true"] {background: var(--fg); color: var(--bg)}
+#research-view {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 var(--reader-gutter) 32px;
+  scrollbar-width: thin;
+  overflow-wrap: anywhere;
+}
+#list-content[data-research-panel] > :is(#load-status,#list-empty-state,#list-reader),
+#list-view:has(#list-content[data-research-panel]) :is(#paper-info,#paper-action-bar,#list-info-empty) {
+  display: none;
+}
+#research-result {font-size: var(--text-small);color: var(--text-muted)}
+#research-result:empty {display: none}
+.research-list {list-style: none;padding: 0;margin: 12px 0}
+.research-list > li {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  border-bottom: var(--rule-thin) solid var(--line-faint);
+  padding: 8px 0;
+}
+.research-list .research-row {text-align: left;min-width: 0}
+.research-row summary,.research-list button.research-row {cursor: pointer}
+.research-row p {white-space: pre-wrap}
+.research-facts {margin: 10px 0;display: grid;grid-template-columns: max-content 1fr;gap: 5px 12px}
+.research-facts dt,.research-secondary {color: var(--text-muted);font-size: var(--text-small)}
+.research-facts dd {margin: 0;white-space: pre-wrap}
+.research-context {display: grid;gap: 12px;max-width: var(--reader-max-width)}
+.research-context label {display: grid;gap: 5px}
+.research-context :is(textarea,input) {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px 8px;
+  border: var(--rule-thin) solid var(--line-faint);
+  background: var(--bg);
+  color: var(--fg);
+  font: var(--text-body) var(--font-ui);
+}
+.research-concept {display: grid;gap: 8px;border: var(--rule-thin) solid var(--line-faint)}
+#research-navigation[hidden],#research-view[hidden],#research-literature-tabs[hidden] {display: none}

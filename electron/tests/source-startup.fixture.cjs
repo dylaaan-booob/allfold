@@ -99,7 +99,75 @@ with PaperRepository.open(config.output_dir) as repository:
   await until(indexText,text=>text.includes('Shared Paper fixture')&&!text.includes('Paper from Fixture A'));
   await evaluate(`document.querySelector(${JSON.stringify(`#list-index [data-index-id="${ids[0]}"]`)}).click()`);
   await until(()=>evaluate('document.querySelector("#view-paper-title").textContent'),title=>title==='Shared Paper fixture');
+  return b;
 }
+async function checkResearchLiterature(evaluate, workspace, capture) {
+  const click=selector=>evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
+  const text=selector=>evaluate(`document.querySelector(${JSON.stringify(selector)}).textContent`);
+  await evaluate('window.workspaceNavigation.go("settings",{instant:true})');
+  await until(()=>evaluate('!document.querySelector("#research-mcp-toggle").disabled'),Boolean);
+  assert.equal(await text('#research-mcp-status'),'Disabled');
+  await click('#research-mcp-toggle');
+  await until(()=>text('#research-mcp-status'),value=>value.includes('Enabled'));
+  const token=await evaluate('window.allfoldUI.request("/api/ui/mcp/access",{action:"reveal"}).then(state=>state.token)');
+  assert.ok(token);
+  await evaluate('window.workspaceNavigation.go("workspace",{instant:true})');
+  await click('[data-research-tab="context"]');
+  await until(()=>evaluate('Boolean(document.querySelector(".research-context input"))'),Boolean);
+
+  execFileSync(path.join(root,'.venv','bin','python'),['-c',`
+import asyncio, os, sys
+from pathlib import Path
+from uuid import UUID
+import httpx
+from mcp import ClientSession
+from mcp.client.streamable_http import streamable_http_client
+from allfold.config import load_config
+from allfold.models import ExternalIds
+from allfold.persistence.paper_models import PaperMetadata, SearchCandidate
+from allfold.persistence.paper_repository import PaperRepository
+
+workspace = UUID(sys.argv[2])
+config = load_config(Path(sys.argv[1]), read_only=True)
+with PaperRepository.open(config.output_dir) as repository:
+    target = dict(repository_id=str(repository.repository_id), workspace_id=str(workspace))
+    search = repository.start_search(workspace, dict(query_type="keyword", provider="openalex",
+        expression="Fixture query", issns=["0006-341X"], corpus="core", limit=None))
+    row = SearchCandidate(ExternalIds(doi="10.5555/smoke-stage"), PaperMetadata(title="Staging fixture"))
+    repository.save_search_batch(workspace, search, (row,), retrieved_count=1, matched_count=1)
+    repository.finish_search(workspace, search, reason="exhausted")
+
+async def context():
+    headers = {"Authorization": "Bearer " + os.environ["ALLFOLD_SMOKE_MCP_TOKEN"]}
+    async with httpx.AsyncClient(headers=headers, trust_env=False) as http:
+        async with streamable_http_client("http://127.0.0.1:18767/mcp", http_client=http) as (rx, tx, _):
+            async with ClientSession(rx, tx) as session:
+                await session.initialize()
+                saved = await session.call_tool("research_read", {"request": {"scope": "context", **target}})
+                assert not saved.isError
+                changed = await session.call_tool("research_update_context", {"target": target,
+                    "update": {"revision": saved.structuredContent["revision"], "context": {"topic": "MCP fixture topic"}}})
+                assert not changed.isError
+asyncio.run(context())
+`,config,workspace],{cwd:root,stdio:'pipe',env:{...process.env,ALLFOLD_SMOKE_MCP_TOKEN:token}});
+  await until(()=>evaluate('document.querySelector(".research-context input")?.value'),value=>value==='MCP fixture topic');
+  await capture('research-context');
+  await click('[data-research-tab="literature"]');
+  await click('[data-research-view="staging"]');
+  await until(()=>text('#research-content'),value=>value.includes('Staging fixture'));
+  await capture('research-staging');
+  await click('#research-content input[type="checkbox"]');
+  await evaluate('[...document.querySelectorAll("#research-content button")].find(button=>button.textContent==="Select").click()');
+  await until(()=>text('#research-content'),value=>value.includes('No records in this view.'));
+  await click('[data-research-tab="history"]');
+  await until(()=>text('#research-content'),value=>value.includes('Fixture query'));
+  await click('#research-content .research-list button');
+  await until(()=>text('#research-content'),value=>value.includes('Staging fixture') && value.includes('Current Results'));
+  await capture('research-history');
+  await click('[data-research-tab="literature"]');
+  await click('[data-research-view="reader"]');
+}
+
 app.on('web-contents-created',(_event,contents)=>{
   contents.on('console-message',details=>{if(details.level==='error')errors.push(details.message);});
 });
@@ -137,7 +205,10 @@ app.on('browser-window-created',(_event,window)=>{
     assert.equal(await page.executeJavaScript('document.querySelector("h1").textContent'),'Local page');
     await until(()=>evaluate('Boolean(window.uiWorkspace?.ready() && document.querySelector("#research-workspace-select"))'),Boolean);
     await evaluate('document.querySelector("#startup-intro button")?.click()');
-    await checkResearchWorkspaces(evaluate);
+    const workspaceId=await checkResearchWorkspaces(evaluate);
+    await checkResearchLiterature(evaluate,workspaceId,async name=>{
+      fs.writeFileSync(path.join(profile,name+'.png'),(await window.webContents.capturePage()).toPNG());
+    });
     assert.ok((await evaluate('window.allfoldDesktop.browserState()')).tabs.some(tab=>tab.id===id));
     assert.equal(page.getURL(),url);
     await evaluate(`window.allfoldDesktop.browserCommand(${JSON.stringify({action:'close',id})})`);
@@ -159,6 +230,6 @@ app.on('will-quit',event=>{
     return;
   }
   assert.ok(!server.listening);
-  console.log('SOURCE STARTUP PASS: Main → Python health → shared Papers and Research Workspace views → BrowserRuntime → normal quit');
+  console.log('SOURCE STARTUP PASS: Main → Python health → shared Papers, Research views and local MCP Context → BrowserRuntime → normal quit');
 });
 require('../src/main.cjs');

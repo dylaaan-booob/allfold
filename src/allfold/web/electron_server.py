@@ -58,7 +58,7 @@ def main():
     if log_level == 'warn':
         log_level = 'warning'
     server = uvicorn.Server(uvicorn.Config(application, host="127.0.0.1", port=port,
-        access_log=False, log_level=log_level, ws_max_size=8 * 1024 * 1024))
+        access_log=False, proxy_headers=False, log_level=log_level, ws_max_size=8 * 1024 * 1024))
 
     async def drain():
         await drain_application(application)

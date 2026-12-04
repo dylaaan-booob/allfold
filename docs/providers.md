@@ -8,12 +8,13 @@ evidence where supported. A Provider identifies the response origin. It is
 independent of a Paper's actual bibliographic Source and of the Access Service
 that authorizes a request.
 
-Queries and necessary lookups share pacing, capability-aware caches,
-cancellation and explicit incomplete-result handling. See
+Native Search and necessary lookups share task-owned clients, pacing,
+cancellation and explicit incomplete-result handling. Search handlers
+save verified batches and raw counts. An explicit Search always starts
+a fresh Provider request. Necessary metadata capability caches stay
+scoped to their owning attempt. See [Research Search](research.md),
 [HTTP policy](http.md#provider-http-and-native-preprint-apis) and
-[WoS Plain Text export](wos-export.md). The desktop app currently exposes
-Login and Prepare alongside the Repository and Research Workspaces. Search
-and formal selection will use these adapters in a later phase.
+[WoS Plain Text export](wos-export.md).
 
 ## Necessary Provider services
 

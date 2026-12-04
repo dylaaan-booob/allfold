@@ -1,0 +1,432 @@
+"""Application-owned Research Search, progressive Read and Workspace screening."""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field
+import logging
+from threading import Event, Thread
+from typing import Annotated, Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from allfold.application.browser_runtime import ElectronDisconnected
+from allfold.application.research_queries import ExactSearch, KeywordSearch, SearchPlan, prepare_search, provider_query_guide
+from allfold.application.workspace_tasks import CapturedTaskInputs, WorkspaceTaskHost
+from allfold.application.wos_discovery import WoSBrowserQuery
+from allfold.canonicalize import canonicalize_records
+from allfold.identifiers import strong_identifiers
+from allfold.integrations.openalex_credentials import OpenAlexCredentialError
+from allfold.persistence.local_body_files import CurrentBodyFile
+from allfold.persistence.paper_database import PaperDatabaseMissing
+from allfold.persistence.paper_models import PaperMetadata, ResearchContext
+from allfold.persistence.paper_repository import PaperStorageError, StaleWriteError
+from allfold.persistence.safe_write import ContentChangedError
+from allfold.progress import ActivityKind
+from allfold.providers.provider_http import Cancelled, ProviderBudgetExceeded, ProviderHTTPError
+
+
+class ResearchTarget(BaseModel):
+    model_config = ConfigDict(extra='forbid', frozen=True)
+
+    repository_id: UUID
+    workspace_id: UUID
+
+
+class RecordRef(BaseModel):
+    model_config = ConfigDict(extra='forbid', frozen=True)
+
+    staging_id: UUID | None = None
+    paper_id: UUID | None = None
+
+    @model_validator(mode='after')
+    def one_identity(self):
+        if (self.staging_id is None) == (self.paper_id is None):
+            raise ValueError('Choose one staging_id or paper_id')
+        return self
+
+
+class ReadRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid', frozen=True)
+
+    scope: Literal['workspaces', 'context', 'staging', 'papers', 'exclusions', 'library_papers',
+                   'search_history', 'search', 'current_results', 'new_records', 'paper', 'material', 'query_guide']
+    repository_id: UUID | None = None
+    workspace_id: UUID | None = None
+    search_id: UUID | None = None
+    paper_id: UUID | None = None
+    staging_id: UUID | None = None
+    fields: tuple[Literal['abstract', 'terms', 'dates', 'relations', 'sources'], ...] = ()
+    offset: int = Field(default=0, ge=0, le=2**63 - 102)
+    limit: int = Field(default=40, ge=1, le=100)
+
+
+class ScreeningRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid', frozen=True)
+
+    action: Literal['select', 'exclude', 'undo_exclusion', 'reset_staging']
+    records: tuple[RecordRef, ...] = Field(default=(), max_length=100)
+    exclusion_ids: tuple[UUID, ...] = Field(default=(), max_length=100)
+
+    @model_validator(mode='after')
+    def validate_items(self):
+        if bool(self.records) != (self.action in {'select', 'exclude'}):
+            raise ValueError('Supply records for Select or Exclude')
+        if bool(self.exclusion_ids) != (self.action == 'undo_exclusion'):
+            raise ValueError('Supply exclusion_ids for Undo Exclusion')
+        return self
+
+
+class ContextUpdate(BaseModel):
+    model_config = ConfigDict(extra='forbid', frozen=True)
+
+    revision: int = Field(ge=0, strict=True)
+    context: ResearchContext
+
+
+WorkspaceName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+
+
+@dataclass
+class _SearchJob:
+    target: ResearchTarget
+    inputs: CapturedTaskInputs
+    plan: SearchPlan
+    search_id: UUID
+    cancel: Event = field(default_factory=Event)
+    settled: Event = field(default_factory=Event)
+    stop_reason: str | None = None
+    state: str = 'running'
+
+    def stop(self, reason):
+        if self.stop_reason is None:
+            self.stop_reason = reason
+            self.cancel.set()
+
+
+_BIBLIOGRAPHY = {'title', 'authors', 'publication_type', 'publication_date', 'journal', 'conference',
+                 'source_identity', 'source_name', 'journal_issns', 'volume', 'issue', 'pages', 'article_number'}
+_DETAIL_FIELDS = {
+    'abstract': {'abstract'},
+    'terms': {'author_keywords', 'indexed_terms', 'topics'},
+    'dates': {'date_evidence', 'ordinary_dates', 'preprint_evidence', 'first_public_at', 'preprints'},
+    'relations': {'references', 'citations', 'related_works', 'preprint_relations'},
+    'sources': {'sources'},
+}
+_WORKSPACE_LISTS = {'staging': 'list_staging', 'exclusions': 'list_exclusions', 'search_history': 'list_search_history'}
+_SEARCH_READS = {'search', 'current_results', 'new_records'}
+
+
+def _candidate(record):
+    from allfold.persistence.paper_models import SearchCandidate
+
+    if not strong_identifiers(record.external_ids):
+        return None
+    try:
+        papers = canonicalize_records((record,)).papers
+        metadata = (PaperMetadata.from_canonical(papers[0], records=(record,), first_public_complete=False)
+                    .model_copy(update={'discovered_at': None})) if papers else None
+    except ValueError:
+        metadata = None
+    return SearchCandidate(record.external_ids, metadata)
+
+
+def _record_detail(detail, fields):
+    data = {'summary': detail.summary, 'identities': detail.identities, 'metadata': None}
+    if detail.metadata is not None:
+        include = _BIBLIOGRAPHY.union(*(_DETAIL_FIELDS[name] for name in fields))
+        data['metadata'] = detail.metadata.model_dump(mode='json', include=include)
+    return data
+
+
+def _material_detail(repository, detail):
+    material = detail.material
+    if material is None:
+        return None
+    available = material.available
+    if available:
+        try:
+            with CurrentBodyFile(repository.workspace, material.reference,
+                                 expected_workspace=repository.database_identity[0]) as body:
+                available = body.verify()
+        except (OSError, PaperStorageError):
+            available = None
+    return dict(paper_id=detail.summary.paper_id, material_id=material.material_id,
+                source_version=material.source_version, acquired_at=material.acquired_at,
+                size_bytes=material.reference.size_bytes, available=available)
+
+
+def _page(items, query):
+    return dict(items=items[:query.limit], next_offset=query.offset + query.limit if len(items) > query.limit else None)
+
+
+class ResearchService:
+    def __init__(self, host: WorkspaceTaskHost, *, login, bridge, browser_lock, publish):
+        self.host, self._publish = host, publish
+        self._wos = WoSBrowserQuery(login, bridge=bridge, browser_lock=browser_lock, workspace_tasks=host)
+        # The Host's settings admission lock also orders Search admission, batch
+        # commits, cancellation and Workspace screening.
+        self._jobs = {}
+
+    def read(self, query: ReadRequest) -> dict:
+        if query.scope == 'query_guide':
+            configuration = self.host.accepted
+            return provider_query_guide(configuration.browser if configuration else None)
+        if query.scope != 'workspaces' and query.repository_id is None:
+            raise ValueError('Supply repository_id from the Workspace list')
+        try:
+            with self.host.research_repository(read_only=True, expected_repository_id=query.repository_id) as repository:
+                return {'repository_id': repository.repository_id, **self._read(repository, query)}
+        except PaperDatabaseMissing:
+            accepted, epoch = self.host.capture_paper_configuration()
+            if (query.scope != 'workspaces' or query.repository_id is not None
+                    or accepted is not None and (accepted.workspace_database is not None
+                                                  or self.host.has_observed_database(accepted, epoch))):
+                raise
+            return dict(repository_id=None, items=[], next_offset=None)
+
+    def _read(self, repository, query):
+        scope, workspace, search = query.scope, query.workspace_id, query.search_id
+        paging = dict(limit=query.limit + 1, offset=query.offset)
+        if scope == 'workspaces':
+            return _page(repository.list_workspaces(active_only=True, **paging), query)
+        if scope == 'library_papers':
+            return _page(repository.list_library(**paging), query)
+        if scope in {'paper', 'material'}:
+            ref = RecordRef(staging_id=query.staging_id, paper_id=query.paper_id)
+            if ref.staging_id is not None and workspace is None:
+                raise ValueError('A staging record requires workspace_id')
+            detail = repository.get_literature(workspace, **ref.model_dump())
+            if scope == 'material':
+                return {'material': _material_detail(repository, detail)}
+            return {'paper': _record_detail(detail, query.fields)}
+        if workspace is None:
+            raise ValueError('This Read scope requires workspace_id')
+        if scope == 'context':
+            revision, context = repository.get_context_snapshot(workspace)
+            return dict(context=context, revision=revision)
+        if scope == 'papers':
+            return _page(repository.list_literature(workspace, formal_only=True, **paging), query)
+        if scope in _WORKSPACE_LISTS:
+            items = getattr(repository, _WORKSPACE_LISTS[scope])(workspace, **paging)
+            if scope == 'search_history':
+                items = [self._history(item) for item in items]
+            return _page(items, query)
+        if scope in _SEARCH_READS:
+            if search is None:
+                raise ValueError('This Read scope requires search_id')
+            history = self._history(repository.get_search_history(workspace, search))
+            if scope == 'search':
+                return {'search': history}
+            items = repository.list_search_results(workspace, search,
+                view='new' if scope == 'new_records' else 'current', **paging)
+            return {'search': history, **_page(items, query)}
+        raise ValueError('Unsupported Read scope')
+
+    def _history(self, history):
+        job = self._jobs.get(history.id)
+        state = 'finished' if history.ended_at is not None else job.state if job else 'interrupted'
+        if job is not None and history.ended_at is None and job.cancel.is_set():
+            state = 'cancelling'
+        if history.ended_at is None:
+            finding = None
+        elif history.reason == 'zero_matches' or (history.reason == 'exhausted' and history.matched_count == 0):
+            finding = 'zero_matches'
+        elif history.retrieved_count and not history.identified_count:
+            finding = 'no_usable_records'
+        elif history.identified_count and not history.new_count:
+            finding = 'no_new_records'
+        else:
+            finding = None
+        return asdict(history) | dict(state=state, finding=finding,
+                                      retrieved_from=[history.query['provider']]
+                                      if history.retrieved_count and history.query.get('provider') else [])
+
+    def create_workspace(self, name: str, repository_id: UUID | None):
+        with self.host.settings_lock:
+            inputs = self.host.capture_inputs(credentials=False)
+            if repository_id is None and inputs.workspace_database is not None:
+                raise StaleWriteError('Repository was initialized; refresh before creating a Workspace')
+            with self.host.research_repository(inputs, initialize=True, expected_repository_id=repository_id) as repository:
+                return dict(repository_id=repository.repository_id, workspace=repository.create_workspace(name))
+
+    def change_workspace(self, target: ResearchTarget, action, name):
+        with self.host.research_repository(expected_repository_id=target.repository_id) as repository:
+            if action == 'rename':
+                workspace = repository.rename_workspace(target.workspace_id, name)
+            elif action == 'restore':
+                workspace = repository.restore_workspace(target.workspace_id)
+            else:
+                workspace = repository.delete_workspace(target.workspace_id)
+                jobs = self._stop_workspace(target, 'workspace_deleted')
+        if action == 'delete':
+            for job in jobs:
+                self._cancel_native(job)
+        return dict(repository_id=target.repository_id, workspace=workspace)
+
+    def update_context(self, target: ResearchTarget, update: ContextUpdate):
+        with self.host.research_repository(expected_repository_id=target.repository_id) as repository:
+            revision = repository.set_research_context(target.workspace_id, update.context,
+                                                       expected_revision=update.revision)
+            return dict(repository_id=target.repository_id, revision=revision, context=update.context)
+
+    def screen(self, target: ResearchTarget, request: ScreeningRequest):
+        from allfold.persistence.paper_models import LiteratureRef
+
+        with self.host.research_repository(expected_repository_id=target.repository_id) as repository:
+            workspace = target.workspace_id
+            if request.action == 'reset_staging':
+                result = dict(removed=repository.reset_staging(workspace))
+                jobs = self._stop_workspace(target, 'staging_reset')
+            elif request.action == 'undo_exclusion':
+                result = {'items': [dict(exclusion_id=key, removed=repository.remove_exclusion(workspace, key))
+                                    for key in request.exclusion_ids]}
+            else:
+                items = tuple(LiteratureRef(**ref.model_dump()) for ref in request.records)
+                operation = repository.select_batch if request.action == 'select' else repository.exclude_batch
+                result = {'items': operation(workspace, items)}
+        if request.action == 'reset_staging':
+            for job in jobs:
+                self._cancel_native(job)
+        return {'repository_id': target.repository_id, **result}
+
+    def start(self, target: ResearchTarget, query: KeywordSearch | ExactSearch):
+        # Captured configuration supplies the actual followed range and the
+        # Provider credential snapshot. Reads and previous queries supply neither.
+        with self.host.settings_lock:
+            inputs = self.host.capture_inputs()
+            plan = prepare_search(query, inputs.browser)
+            empty_scope = isinstance(query, KeywordSearch) and not plan.issns
+            if not empty_scope:
+                inputs.verify(**plan.scope)
+            with self.host.research_repository(inputs, expected_repository_id=target.repository_id) as repository:
+                if not empty_scope:
+                    # Bind the Repository once before starting new work. Its
+                    # initialization settles only histories from past lifetimes.
+                    self.host.current(inputs=inputs)
+                search_id = repository.start_search(target.workspace_id, plan.facts)
+                if empty_scope:
+                    history = repository.finish_search(target.workspace_id, search_id, reason='empty_scope')
+                    return dict(repository_id=target.repository_id, search_id=search_id, search=self._history(history))
+
+                job = _SearchJob(target, inputs, plan, search_id=search_id)
+                registration = self.host.register_foreground(inputs, **plan.scope,
+                    cancel=lambda: self._cancel_native(job), wait=job.settled.wait,
+                    request_cancel=lambda: job.stop('interrupted'))
+                self._jobs[search_id] = job
+                try:
+                    Thread(target=self._run, args=(job, query, registration), name=f'research-{search_id.hex[:8]}').start()
+                except (RuntimeError, OSError):
+                    self._jobs.pop(search_id)
+                    registration.release()
+                    repository.finish_search(target.workspace_id, search_id, reason='application_error',
+                                             issue='Search worker could not start')
+                    raise
+        return dict(repository_id=target.repository_id, search_id=search_id)
+
+    def cancel(self, target: ResearchTarget, search_id: UUID):
+        with self.host.research_repository(read_only=True, expected_repository_id=target.repository_id) as repository:
+            history = repository.get_search_history(target.workspace_id, search_id)
+            job = self._jobs.get(search_id)
+            accepted = job is not None and job.target == target and history.ended_at is None
+            if accepted:
+                job.stop('cancelled')
+                self._publish('research-search', str(target.workspace_id))
+        if accepted:
+            self._cancel_native(job)
+        return dict(repository_id=target.repository_id, search_id=search_id, cancellation_requested=accepted)
+
+    def _stop_workspace(self, target, reason):
+        jobs = [job for job in self._jobs.values() if job.target == target]
+        for job in jobs:
+            job.stop(reason)
+        return jobs
+
+    def _cancel_native(self, job):
+        if job.plan.wos_expression is not None:
+            self._wos.cancel(job.search_id.hex)
+
+    @staticmethod
+    def _guard(job):
+        if job.cancel.is_set():
+            raise Cancelled('Search cancelled')
+        job.inputs.verify(**job.plan.scope)
+
+    def _progress(self, job, progress):
+        activity = progress.activity
+        waiting = activity.kind == ActivityKind.WAITING and activity.detail == 'Complete login or verification in BROWSER'
+        state = 'waiting_for_authentication' if waiting else 'running'
+        if job.state != state:
+            job.state = state
+            self._publish('research-search', str(job.target.workspace_id))
+
+    def _save(self, job, records, retrieved, matched_total):
+        candidates = tuple(candidate for record in records if (candidate := _candidate(record)) is not None)
+        target = job.target
+        with self.host.research_repository(job.inputs, expected_repository_id=target.repository_id) as repository:
+            self._guard(job)
+            repository.save_search_batch(target.workspace_id, job.search_id, candidates,
+                                         retrieved_count=retrieved, matched_count=matched_total)
+
+    def _retrieve(self, job, query):
+        from allfold.application.provider_search import SearchOutcome, exact_lookup, keyword_search
+
+        def batch(records, retrieved, matched_total):
+            self._save(job, records, retrieved, matched_total)
+
+        if job.plan.wos_expression is not None:
+            try:
+                outcome = self._wos.execute(inputs=job.inputs, service_id=query.service_id, query=job.plan.wos_expression,
+                    cancel_event=job.cancel, workflow_id=job.search_id.hex, limit=query.limit, records_callback=batch,
+                    followed_issns=job.plan.issns, progress_callback=lambda event: self._progress(job, event))
+            except Cancelled:
+                raise
+            except (ElectronDisconnected, ValueError):
+                return SearchOutcome('access_unavailable',
+                    detail='WoS access is unavailable. Prepare or Visit the saved Web of Science Service.')
+            reasons = {'caller_limit': 'limit_reached', 'export_failed': 'upstream_failure',
+                       'query_failed': 'upstream_failure', 'timeout': 'budget_exhausted',
+                       'authority_revoked': 'interrupted', 'cleanup_unconfirmed': 'application_error'}
+            reason = reasons.get(outcome.reason, outcome.reason)
+            return SearchOutcome(reason, outcome.total, '; '.join(outcome.limitations)[:800] or None)
+
+        with self.host.factory.open(cancel_event=job.cancel, request_guard=lambda: self._guard(job),
+                                    deadline=None, providers=(query.provider,), credential=job.inputs.credential) as clients:
+            client = clients.provider(query.provider)
+            if isinstance(query, ExactSearch):
+                return exact_lookup(client, namespace=query.namespace, identifiers=job.plan.facts['identifiers'], batch=batch)
+            return keyword_search(client, expression=query.expression, issns=job.plan.issns,
+                                  start=query.from_date, end=query.to_date, limit=query.limit, batch=batch)
+
+    def _run(self, job, query, registration):
+        reason, issue = 'application_error', None
+        counts = {}
+        try:
+            outcome = self._retrieve(job, query)
+            reason, issue = outcome.reason, outcome.detail
+            counts['matched_count'] = outcome.matched_total
+        except Cancelled:
+            reason = 'cancelled'
+        except ProviderBudgetExceeded:
+            reason, issue = 'budget_exhausted', 'Provider request budget expired'
+        except ProviderHTTPError as error:
+            reason, issue = 'upstream_failure', f'Provider HTTP failure ({error.status})'
+        except OpenAlexCredentialError:
+            reason, issue = 'access_unavailable', 'Provider credentials are unavailable'
+        except (PaperStorageError, ContentChangedError):
+            reason, issue = 'storage_error', 'Repository batch could not be saved'
+        except (OSError, ValueError, RuntimeError) as error:
+            reason, issue = 'upstream_failure', type(error).__name__
+        except Exception as error:
+            issue = type(error).__name__
+            logging.getLogger(__name__).error('Search worker failed with %s', issue)
+        finally:
+            with self.host.settings_lock:
+                try:
+                    self.host.settle_search(job.inputs, job.target.repository_id, job.target.workspace_id, job.search_id,
+                        reason=job.stop_reason or reason, issue=issue, **counts)
+                except (PaperStorageError, ContentChangedError, OSError) as error:
+                    logging.getLogger(__name__).error('Search History could not be settled: %s', type(error).__name__)
+                finally:
+                    self._jobs.pop(job.search_id, None)
+                    registration.release()
+                    job.settled.set()

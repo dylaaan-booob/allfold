@@ -33,8 +33,12 @@ and shared bibliographic and material facts. A confirmed missing body clears
 current availability while retaining past acquisition and the metadata freeze.
 See [Paper storage](docs/paper-library.md) and the [body service](docs/body-downloads.md).
 
-Monitor Run has been retired. Search and Select will provide the next paper
-discovery and admission workflow. Opening a Paper starts no provider query.
+Use **Literature** to screen Staging, work with formal Papers or undo Exclusions.
+**Context** stores research questions and concept vocabulary. **Search History**
+shows queries and the results acquired for that Workspace. Opening a Paper
+reads saved facts. Connect a local AI client through
+[Research MCP](docs/research.md) to run native Search and use the same screening
+and Context operations.
 
 **Browser**, **Quick Open** and **History** are available from the header. Press
 Cmd/Ctrl+K to open a Paper, Journal, saved Service or existing Browser tab.
