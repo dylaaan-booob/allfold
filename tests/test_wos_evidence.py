@@ -1,7 +1,6 @@
 """Synthetic WoS source facts survive canonicalization and durable reuse."""
 from datetime import datetime, timezone
 
-from allfold.config import JournalConfig
 from allfold.providers import wos
 
 
@@ -15,7 +14,7 @@ def test_wos_preserves_source_fields_and_distinct_formal_and_online_dates():
     }.items()}
     raw['AF'] = ['Second, Ada', 'First, Ben']
     raw['AU'] = ['Second A', 'First B']
-    evidence = wos.record_evidence(raw, JournalConfig(name='Saved label', issn='0006-341X'))
+    evidence = wos.record_evidence(raw)
     assert evidence.journal == 'Actual source journal'
     assert evidence.external_ids.pmid == '12345'
     assert [author.name for author in evidence.authors] == ['Second, Ada', 'First, Ben']

@@ -9,11 +9,9 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 
 from allfold.persistence.safe_write import _open_directory_nofollow
-from allfold.config import JournalConfig, normalize_journal_issn
 
-from allfold.identifiers import normalize_doi, normalize_external_id
+from allfold.identifiers import normalize_external_id, normalize_journal_issn
 from allfold.models import Author, CanonicalPaper, ExternalIds, MetadataSource, ProviderWorkEvidence, ProviderTopic, EvidenceDateKind, SourceFieldEvidence, parse_publication_date
-from allfold.canonicalize import canonicalize_records
 
 
 class WoSQueryError(ValueError):
@@ -36,20 +34,6 @@ def combined_query(compiled: str, journals, from_date, to_date) -> str:
     if not issns:
         raise ValueError('No configured Journals')
     return f"{compiled} AND IS=({' OR '.join(sorted(issns))}) AND DOP={from_date}/{to_date}"
-
-
-def match_journal(record: dict, identifiers: dict[str, JournalConfig]) -> JournalConfig | None:
-    matches = {}
-    for tag in ('SN', 'EI'):
-        for value in record.get(tag, []):
-            try:
-                identifier = normalize_journal_issn(value)
-            except ValueError:
-                continue
-            journal = identifiers.get(identifier)
-            if journal is not None:
-                matches[journal.key] = journal
-    return next(iter(matches.values())) if len(matches) == 1 else None
 
 
 @dataclass
@@ -205,8 +189,7 @@ WOS_SELECTED_FIELDS = frozenset({
 })
 
 
-def record_evidence(record: dict, journal: JournalConfig | None = None, warnings: list | None = None,
-                    *, selected_fields=WOS_SELECTED_FIELDS) -> ProviderWorkEvidence:
+def record_evidence(record: dict, *, warnings: list | None = None, selected_fields=WOS_SELECTED_FIELDS) -> ProviderWorkEvidence:
     """Preserve independently reusable WoS facts before selecting Paper metadata."""
     from allfold.paper_dates import source_date
 
@@ -235,7 +218,7 @@ def record_evidence(record: dict, journal: JournalConfig | None = None, warnings
         if raw and parsed is None:
             invalid.add(tag)
     if warnings is not None and (date_issues or invalid):
-        warnings.append(dict(journal=journal.key if journal else None, doi=ids.get('doi'), ut=ids.get('wos'),
+        warnings.append(dict(doi=ids.get('doi'), ut=ids.get('wos'),
             PD=pd, PY=py, EA=ea, EY=ey, selected=selected,
             reasons=[*date_issues, *(f'unusable_{tag}' for tag in sorted(invalid))]))
     authors = []
@@ -274,17 +257,8 @@ def record_evidence(record: dict, journal: JournalConfig | None = None, warnings
         abstract=text('AB') or None, publication_date=selected, dates=dates, authors=tuple(authors),
         author_keywords=keywords('DE'),
         indexed_terms=tuple(ProviderTopic(value=value, source='wos', kind='Keywords Plus') for value in keywords('ID')),
-        external_ids=ExternalIds(**ids), monitor_journal_issns=(journal.key,) if journal else (),
+        external_ids=ExternalIds(**ids),
     )
-
-
-def record_paper(record: dict, journal: JournalConfig, warnings: list | None = None) -> CanonicalPaper:
-    evidence = record_evidence(record, journal, warnings)
-    result = canonicalize_records([evidence])
-    if not result.papers:
-        raise ValueError('Record has no title')
-    return result.papers[0]
-
 
 
 def read_export(filename: str, relative_name: str, root: Path | None = None) -> tuple[str, Path]:
