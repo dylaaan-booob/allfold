@@ -1,4 +1,4 @@
-"""Location and Paper library checks before accepting a Workspace for business use."""
+"""Location and database checks for the global Repository."""
 
 from __future__ import annotations
 
@@ -89,7 +89,7 @@ def inspect_workspace_location(
                 or any(part in _PROTECTED_COMPONENTS for part in candidate.parts)
                 or any(_protected_overlap(workspace, root) for root in protected)
                 or os.path.ismount(workspace)):
-            raise ValueError('Workspace target is a dangerous location. Choose a dedicated directory.')
+            raise ValueError('Repository target is a dangerous location. Choose a dedicated directory.')
 
         # Retain the closest existing parent and the missing suffix. An absent
         # target under a substituted parent must fail the same acceptance check.
@@ -107,23 +107,23 @@ def inspect_workspace_location(
             info = os.fstat(directory)
             identity = (info.st_dev, info.st_ino)
             if not os.access(ancestor, os.R_OK | os.W_OK | os.X_OK):
-                raise PermissionError(f'Workspace directory is not readable and writable: {ancestor}')
+                raise PermissionError(f'Repository directory is not readable and writable: {ancestor}')
             if not missing:
                 try:
                     os.stat('.git', dir_fd=directory, follow_symlinks=False)
                 except FileNotFoundError:
                     pass
                 else:
-                    raise ValueError('Workspace cannot be a Git working tree.')
+                    raise ValueError('Repository storage cannot be a Git working tree.')
         finally:
             os.close(directory)
         if _path_identity(ancestor) != identity:
-            raise ValueError('Workspace directory changed while checking its location')
+            raise ValueError('Repository directory changed while checking its location')
         ancestors = {_path_identity(parent) for parent in (ancestor, *ancestor.parents)} - {None}
         if (any(_path_identity(root) in ancestors for root in protected)
                 or not missing and any(identity == _path_identity(parent)
                     for root in (*protected, *forbidden_roots) for parent in (root, *root.resolve().parents))):
-            raise ValueError('Workspace target is a dangerous location. Choose a dedicated directory.')
+            raise ValueError('Repository target is a dangerous location. Choose a dedicated directory.')
         external = _path_identity(PROJECT_ROOT) not in ancestors
         return WorkspaceLocation(workspace, None if missing else identity, external,
                                  (identity, tuple(missing)))
@@ -132,7 +132,7 @@ def inspect_workspace_location(
 
 
 def validate_workspace_contents(location: WorkspaceLocation):
-    """Return the verified database identity, or None for a new Workspace."""
+    """Return the verified database identity, or None for an uninitialized Repository."""
     if location.identity is None:
         return None
     try:
@@ -140,12 +140,12 @@ def validate_workspace_contents(location: WorkspaceLocation):
         try:
             info = os.fstat(directory)
             if (info.st_dev, info.st_ino) != location.identity:
-                raise ValueError('Workspace directory changed while checking its contents')
+                raise ValueError('Repository directory changed while checking its contents')
             try:
                 database = os.stat(DATABASE_NAME, dir_fd=directory, follow_symlinks=False)
             except FileNotFoundError:
                 if os.listdir(directory):
-                    raise ValueError('Workspace directory is not empty and has no Allfold Paper library. '
+                    raise ValueError('Repository directory is not empty and has no Allfold Paper database. '
                                      'Choose a new dedicated directory.')
                 return None
             if not stat.S_ISREG(database.st_mode) or database.st_nlink != 1:
