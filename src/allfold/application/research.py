@@ -2,15 +2,22 @@
 
 from __future__ import annotations
 
+from collections import OrderedDict
 from dataclasses import asdict, dataclass, field
+from functools import partial
 import logging
 from threading import Event, Thread
+import time
 from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 from allfold.application.browser_runtime import ElectronDisconnected
-from allfold.application.research_queries import ExactSearch, KeywordSearch, SearchPlan, prepare_search, provider_query_guide
+from allfold.application.library_sources import RepositorySources, followed_scope
+from allfold.application.research_queries import (
+    ConceptSearch, ExactSearch, KeywordSearch, RelationSearch, SearchPlan, SearchQuery,
+    is_short_search, prepare_search, provider_query_guide,
+)
 from allfold.application.workspace_tasks import CapturedTaskInputs, WorkspaceTaskHost
 from allfold.application.wos_discovery import WoSBrowserQuery
 from allfold.identifiers import strong_identifiers
@@ -21,7 +28,7 @@ from allfold.persistence.paper_models import ResearchContext, SearchCandidate
 from allfold.persistence.paper_repository import PaperStorageError, StaleWriteError
 from allfold.persistence.safe_write import ContentChangedError
 from allfold.progress import ActivityKind
-from allfold.providers.provider_http import Cancelled, ProviderBudgetExceeded, ProviderHTTPError
+from allfold.providers.provider_http import Cancelled, DiscoveryError, ProviderBudgetExceeded, ProviderFailure, ProviderHTTPError
 from allfold.providers.wos import direct_search_ids
 
 
@@ -49,12 +56,14 @@ class ReadRequest(BaseModel):
     model_config = ConfigDict(extra='forbid', frozen=True)
 
     scope: Literal['workspaces', 'context', 'staging', 'papers', 'exclusions', 'library_papers',
-                   'search_history', 'search', 'current_results', 'new_records', 'paper', 'material', 'query_guide']
+                   'search_history', 'search', 'current_results', 'new_records', 'paper', 'material', 'query_guide',
+                   'relation_facts', 'followed_sources']
     repository_id: UUID | None = None
     workspace_id: UUID | None = None
     search_id: UUID | None = None
     paper_id: UUID | None = None
     staging_id: UUID | None = None
+    source_key: Annotated[str, StringConstraints(min_length=1, max_length=1024)] | None = None
     fields: tuple[Literal['abstract', 'terms', 'dates', 'relations', 'sources'], ...] = ()
     offset: int = Field(default=0, ge=0, le=2**63 - 102)
     limit: int = Field(default=40, ge=1, le=100)
@@ -104,16 +113,18 @@ class _SearchJob:
 
 
 _BIBLIOGRAPHY = {'title', 'authors', 'publication_type', 'publication_date', 'journal', 'conference',
-                 'source_identity', 'source_name', 'journal_issns', 'volume', 'issue', 'pages', 'article_number'}
+                 'source_identity', 'source_name', 'source_type', 'journal_issns', 'volume', 'issue', 'pages', 'article_number'}
 _DETAIL_FIELDS = {
     'abstract': {'abstract'},
     'terms': {'author_keywords', 'indexed_terms', 'topics'},
     'dates': {'date_evidence', 'ordinary_dates', 'preprint_evidence', 'first_public_at', 'preprints'},
-    'relations': {'references', 'citations', 'related_works', 'preprint_relations'},
+    'relations': {'references', 'citations', 'related_works', 'preprint_relations', 'associations', 'citation_counts'},
     'sources': {'sources'},
 }
 _WORKSPACE_LISTS = {'staging': 'list_staging', 'exclusions': 'list_exclusions', 'search_history': 'list_search_history'}
-_SEARCH_READS = {'search', 'current_results', 'new_records'}
+_SEARCH_READS = {'search', 'current_results', 'new_records', 'relation_facts'}
+_TEMP_RELATION_SEARCHES = 32
+_TEMP_RELATION_FACTS = 100
 
 
 def _candidate(record):
@@ -162,11 +173,15 @@ class ResearchService:
         # The Host's settings admission lock also orders Search admission, batch
         # commits, cancellation and Workspace screening.
         self._jobs = {}
+        self._relation_facts = OrderedDict()
 
     def read(self, query: ReadRequest) -> dict:
         if query.scope == 'query_guide':
             configuration = self.host.accepted
             return provider_query_guide(configuration.browser if configuration else None)
+        if query.scope == 'followed_sources':
+            configuration = self.host.accepted
+            return followed_scope(configuration.browser if configuration else None, offset=query.offset, limit=query.limit)
         if query.scope != 'workspaces' and query.repository_id is None:
             raise ValueError('Supply repository_id from the Workspace list')
         try:
@@ -186,6 +201,10 @@ class ResearchService:
         if scope == 'workspaces':
             return _page(repository.list_workspaces(active_only=True, **paging), query)
         if scope == 'library_papers':
+            if query.source_key is not None:
+                configuration, _ = self.host.capture_paper_configuration()
+                projection = RepositorySources.read(configuration.browser, repository)
+                return _page(repository.list_library(paper_ids=projection.papers.get(query.source_key, ()), **paging), query)
             return _page(repository.list_library(**paging), query)
         if scope in {'paper', 'material'}:
             ref = RecordRef(staging_id=query.staging_id, paper_id=query.paper_id)
@@ -213,6 +232,11 @@ class ResearchService:
             history = self._history(repository.get_search_history(workspace, search))
             if scope == 'search':
                 return {'search': history}
+            if scope == 'relation_facts':
+                retained = self._relation_facts.get((repository.repository_id, search))
+                items, truncated = retained if retained is not None else ((), False)
+                return {'search': history, 'available': retained is not None, 'truncated': truncated,
+                        **_page(items[query.offset:query.offset + query.limit + 1], query)}
             items = repository.list_search_results(workspace, search,
                 view='new' if scope == 'new_records' else 'current', **paging)
             return {'search': history, **_page(items, query)}
@@ -285,13 +309,22 @@ class ResearchService:
                 self._cancel_native(job)
         return {'repository_id': target.repository_id, **result}
 
-    def start(self, target: ResearchTarget, query: KeywordSearch | ExactSearch):
+    def start(self, target: ResearchTarget, query: SearchQuery):
+        return self.resolve_admitted(self.admit_search(target, query))
+
+    @staticmethod
+    def resolve_admitted(admitted):
+        return admitted() if callable(admitted) else admitted
+
+    def admit_search(self, target: ResearchTarget, query: SearchQuery):
         # Captured configuration supplies the actual followed range and the
         # Provider credential snapshot. Reads and previous queries supply neither.
         with self.host.settings_lock:
             inputs = self.host.capture_inputs()
             plan = prepare_search(query, inputs.browser)
-            empty_scope = isinstance(query, KeywordSearch) and not plan.issns
+            empty_scope = isinstance(query, KeywordSearch) and query.effective_scope == 'journal' and not plan.issns
+            if is_short_search(query):
+                return self._admit_short(target, query, inputs, plan, empty_scope)
             if not empty_scope:
                 inputs.verify(**plan.scope)
             with self.host.research_repository(inputs, expected_repository_id=target.repository_id) as repository:
@@ -318,6 +351,51 @@ class ResearchService:
                                              issue='Search worker could not start')
                     raise
         return dict(repository_id=target.repository_id, search_id=search_id)
+
+    def _admit_short(self, target, query, inputs, plan, empty_scope):
+        with self.host.research_repository(inputs, read_only=True, expected_repository_id=target.repository_id) as repository:
+            repository.require_active_workspace(target.workspace_id)
+        cancel, settled = Event(), Event()
+        registration = self.host.register_foreground(inputs, **plan.scope, cancel=cancel.set, wait=settled.wait,
+                                                     request_cancel=cancel.set)
+        return partial(self._short_result, target, query, inputs, plan, empty_scope, cancel, settled, registration)
+
+    def _short_result(self, target, query, inputs, plan, empty_scope, cancel, settled, registration):
+        from allfold.application.provider_search import keyword_aggregate
+        from allfold.application.research_vocabulary import concept_lookup
+
+        def guard():
+            if cancel.is_set():
+                raise Cancelled('Search cancelled')
+            inputs.verify(**plan.scope)
+
+        result = {'repository_id': target.repository_id, 'query': plan.facts}
+        try:
+            guard()
+            if empty_scope:
+                return result | keyword_aggregate(None, query, plan.issns)
+            with self.host.factory.open(cancel_event=cancel, request_guard=guard, deadline=time.monotonic() + 30,
+                                        mailto=inputs.config.crossref_mailto, providers=(query.provider,),
+                                        credential=inputs.credential) as clients:
+                client = clients.provider(query.provider)
+                outcome = (concept_lookup(client, query) if isinstance(query, ConceptSearch)
+                           else keyword_aggregate(client, query, plan.issns))
+                guard()
+                return result | outcome
+        except Cancelled:
+            return result | {'reason': 'cancelled'}
+        except ProviderBudgetExceeded:
+            return result | {'reason': 'budget_exhausted'}
+        except OpenAlexCredentialError:
+            return result | {'reason': 'access_unavailable', 'detail': 'Provider credentials are unavailable'}
+        except ProviderFailure as error:
+            reason = 'access_unavailable' if error.kind == 'access' else 'upstream_failure'
+            return result | {'reason': reason, 'detail': str(error)}
+        except (DiscoveryError, ValueError):
+            return result | {'reason': 'upstream_failure', 'detail': 'Provider returned an unreadable or incomplete response'}
+        finally:
+            registration.release()
+            settled.set()
 
     def cancel(self, target: ResearchTarget, search_id: UUID):
         with self.host.research_repository(read_only=True, expected_repository_id=target.repository_id) as repository:
@@ -363,8 +441,23 @@ class ResearchService:
             repository.save_search_batch(target.workspace_id, job.search_id, candidates,
                                          retrieved_count=retrieved, matched_count=matched_total)
 
+    def _save_relations(self, job, count, unresolved, truncated):
+        target = job.target
+        key = (target.repository_id, job.search_id)
+        with self.host.research_repository(job.inputs, expected_repository_id=target.repository_id) as repository:
+            self._guard(job)
+            if count:
+                repository.save_search_batch(target.workspace_id, job.search_id, (), retrieved_count=0, relation_count=count)
+            previous, previous_truncated = self._relation_facts.get(key, ((), False))
+            remaining = _TEMP_RELATION_FACTS - len(previous)
+            sample = unresolved[:remaining]
+            self._relation_facts[key] = previous + sample, previous_truncated or truncated or len(unresolved) > remaining
+            self._relation_facts.move_to_end(key)
+            while len(self._relation_facts) > _TEMP_RELATION_SEARCHES:
+                self._relation_facts.popitem(last=False)
+
     def _retrieve(self, job, query):
-        from allfold.application.provider_search import SearchOutcome, exact_lookup, keyword_search
+        from allfold.application.provider_search import SearchOutcome, exact_lookup, keyword_search, relation_search
 
         def batch(records, retrieved, matched_total):
             self._save(job, records, retrieved, matched_total)
@@ -391,8 +484,15 @@ class ResearchService:
             client = clients.provider(query.provider)
             if isinstance(query, ExactSearch):
                 return exact_lookup(client, namespace=query.namespace, identifiers=job.plan.facts['identifiers'], batch=batch)
+            if isinstance(query, RelationSearch):
+                return relation_search(client, query_type=query.query_type, direction=query.direction,
+                    namespace=query.namespace, identifier=job.plan.facts['identifier'], limit=query.limit,
+                    batch=batch, note=lambda count, rows, truncated: self._save_relations(job, count, rows, truncated))
             return keyword_search(client, expression=query.expression, issns=job.plan.issns,
-                                  start=query.from_date, end=query.to_date, limit=query.limit, batch=batch)
+                                  start=query.from_date, end=query.to_date, limit=query.limit, batch=batch,
+                                  scope=query.effective_scope, keyword_ids=query.keyword_ids, topic_ids=query.topic_ids,
+                                  primary_topic_ids=query.primary_topic_ids, sort=query.sort, category=query.category,
+                                  sort_by=query.sort_by, sort_order=query.sort_order)
 
     def _run(self, job, query, registration):
         reason, issue = 'application_error', None

@@ -54,10 +54,12 @@ tokens fence stale work. Future derived Markdown, assets, page maps and
 processing facts belong to the current result for their specific original
 material.
 
-The Library has its own global configuration scope. Following defines the
-normalized journal ISSN scope. Actual sources come from Paper metadata.
-Service mappings resolve independently of membership and the followed set.
-Browsing by source and Library references supply no Paper retention authority.
+The Library has its own global configuration scope. Its Source directory combines
+explicit follows with actual sources from shared Paper metadata. Following a
+Journal sets an explicit normalized ISSN range. Category settings for arXiv,
+bioRxiv and medRxiv are stored on their platform identities. Service mappings
+resolve independently of membership and the followed set. Source browsing uses
+shared Papers across Workspaces and supplies no Paper retention authority.
 
 ## Read and write boundaries
 

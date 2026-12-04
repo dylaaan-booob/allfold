@@ -10,13 +10,17 @@ from allfold.identifiers import normalize_doi, normalize_external_id, valid_doi
 from allfold.progress import ProgressEvent, ActivityUpdate, ActivityKind
 from allfold.models import ProviderWorkEvidence
 from allfold.providers.provider_http import (
-    Cancelled, DiscoveryError, ProviderBudgetExceeded, ProviderFailure, ProviderHTTPError, ProviderReadClient, object_json,
+    Cancelled, DiscoveryError, ProviderBudgetExceeded, ProviderFailure, ProviderHTTPError, ProviderReadClient,
+    array_json, object_json,
 )
 
 DISCOVERY_PROVIDERS = ('pubmed', 'openalex')
 SUPPLEMENT_PROVIDERS = ('europe_pmc', 'crossref', 'arxiv', 'biorxiv', 'medrxiv')
 PROVIDERS = DISCOVERY_PROVIDERS + SUPPLEMENT_PROVIDERS
+RESEARCH_ONLY_PROVIDERS = ('mesh', 'lcsh', 'opencitations')
 BASE_URLS = {'pubmed':'https://eutils.ncbi.nlm.nih.gov/entrez/eutils', 'openalex':'https://api.openalex.org', 'europe_pmc':'https://www.ebi.ac.uk/europepmc/webservices/rest', 'crossref':'https://api.crossref.org', 'arxiv':'https://export.arxiv.org', 'biorxiv':'https://api.biorxiv.org', 'medrxiv':'https://api.biorxiv.org'}
+BASE_URLS.update(mesh='https://id.nlm.nih.gov/mesh', lcsh='https://id.loc.gov',
+                 opencitations='https://api.opencitations.net/index/v2')
 
 
 @dataclass(frozen=True)
@@ -117,7 +121,7 @@ class DiscoveryClient:
     """One provider/host owns rate limits, bounded retry and cancellation checks."""
     def __init__(self, provider, *, api_key=None, cancel_event=None, interval=None,
                  page_size=100, progress_callback=None, **http_options):
-        if provider not in PROVIDERS:
+        if provider not in PROVIDERS + RESEARCH_ONLY_PROVIDERS:
             raise ValueError('Unknown Discovery Provider')
         self.progress = progress_callback
         self._completing = False
@@ -262,6 +266,8 @@ class DiscoveryClient:
         def decode(response):
             if response_format == "xml":
                 return response.text
+            if response_format == "json_array":
+                return array_json(self.provider, response)
             data = object_json(self.provider, response)
             if self.provider == 'pubmed':
                 from allfold.providers.pubmed import has_entrez_error
@@ -270,8 +276,8 @@ class DiscoveryClient:
                                           code='http_error', outcome='responded')
             return data
 
-        return self._reader.read(prepare, operation, decode=decode,
-                                 follow_redirects=not keyed_pubmed and not final, final=final)
+        redirects = not keyed_pubmed and not final and self.provider not in RESEARCH_ONLY_PROVIDERS
+        return self._reader.read(prepare, operation, decode=decode, follow_redirects=redirects, final=final)
 
     def _exact_batches(self, namespace, identities, capability, params, *, limit=100):
         key = namespace, tuple(identities), capability

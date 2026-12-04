@@ -5,17 +5,19 @@ from dataclasses import replace
 import os
 import hmac
 
-from fastapi import Request
+from fastapi import Query, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 
 from allfold.application.journal_covers import cover_details, cover_details_for_journals
 from allfold.application.settings import accepted_settings, load_settings, SettingsIssueSource, SettingsIssue
 from allfold.application.journal_lookup import local_journal_metadata, search_journals
+from allfold.application.library_sources import SourceChange, change_source, read_library_sources, search_library_sources
 from allfold.providers.openalex import OpenAlexError
 from allfold.config import ConfigurationError, WORKFLOW_CONCURRENCY_FIELDS, resolve_workspace_path
 from allfold.persistence.paper_repository import PaperStorageError
-from allfold.persistence.safe_write import ContentChangedError
+from allfold.persistence.safe_write import ContentChangedError, read_text_exact
+from allfold.persistence.user_state import compare_write_user_state, read_user_state
 from allfold.web.settings_form import settings_form_from_draft
 from allfold.web.business_state import require_library_context
 from allfold.web.settings_guard import (
@@ -121,6 +123,61 @@ def install_settings_api(app, config_path, csrf_token, *, reset_preview):
                                       else 'Library configuration has not been accepted.', 409)
             disk = accepted_settings(configuration)
         return json_response(library_state(disk, csrf_token))
+
+    @app.get('/api/ui/library/sources')
+    def source_directory(request: Request, followed: bool = False):
+        try:
+            accepted, projection, repository_id, issue = read_library_sources(app.state.workspace_tasks)
+            require_library_context(request)
+            items = sorted((row for row in projection.sources.values() if not followed or row.followed),
+                           key=lambda row: (row.name.casefold(), row.key))
+            return json_response(dict(items=items, repository_id=repository_id, repository_issue=issue,
+                                      revision=accepted.browser.revision.digest, csrf_token=csrf_token))
+        except (ConfigurationError, ContentChangedError) as error:
+            return settings_error(str(error), 409)
+
+    @app.get('/api/ui/library/sources/search')
+    def search_sources(request: Request, q: str = Query(min_length=1, max_length=300)):
+        try:
+            accepted, projection, _, _ = read_library_sources(app.state.workspace_tasks)
+            candidates, issue = search_library_sources(accepted, q, projection.sources)
+            require_library_context(request)
+            return json_response({'candidates': candidates, 'registry_issue': issue})
+        except (ConfigurationError, ContentChangedError, OpenAlexError, OSError, ValueError) as error:
+            return settings_error(str(error), 409)
+
+    @app.post('/api/ui/library/sources/preferences')
+    def save_source(request: Request, body: SourceChange):
+        if not body.csrf_token or not body.csrf_token.isascii() or not hmac.compare_digest(body.csrf_token, csrf_token):
+            return settings_error('Invalid CSRF token')
+        try:
+            accepted, projection, _, _ = read_library_sources(app.state.workspace_tasks,
+                include_repository=body.source_key.startswith('openalex:'))
+            revision = accepted.browser.revision
+            if revision.digest != body.base_revision:
+                raise ContentChangedError('Library changed. Review the saved Sources and try again.')
+
+            def preflight():
+                if read_text_exact(config_path) != accepted.browser.config_contents:
+                    raise ContentChangedError('Library configuration changed. Reload Settings.')
+                current = read_user_state(config_path)
+                if current.revision != revision:
+                    raise ContentChangedError('Library changed. Review the saved Sources and try again.')
+                return current
+
+            require_library_context(request)
+            proposed = change_source(preflight().state, body, accepted.config.journal_registry, projection)
+
+            def write():
+                preflight()
+                return compare_write_user_state(config_path, proposed, revision)
+
+            saved = commit_user_state(app, services=proposed.access_services, preflight=preflight, write=write,
+                                      verify_context=lambda: require_library_context(request))
+            return json_response(dict(revision=saved.revision.digest))
+        except (ConfigurationError, ContentChangedError, OpenAlexError, OSError, RuntimeError,
+                PaperStorageError, ValueError) as error:
+            return settings_error(str(error), 409)
 
     @app.get('/api/ui/library/covers/{journal_key}/detail')
     def saved_cover_detail(journal_key: str):

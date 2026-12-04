@@ -730,7 +730,7 @@ def prepare_settings_save(
         config_path,
         source=SettingsIssueSource.MONITOR_CONFIG,
     )
-    _, library_revision, library_issue = _read_library(config_path)
+    library, library_revision, library_issue = _read_library(config_path)
     read_issues = tuple(
         issue
         for issue in (monitor_snapshot.issue, library_issue)
@@ -854,7 +854,8 @@ def prepare_settings_save(
         protected_paths=tuple(protected_paths),
         monitor_snapshot=monitor_snapshot,
         monitor_target=_render_monitor_yaml(draft, storage_fields=storage_fields) if monitor_changed else None,
-        library_target=LibraryState(draft.journals, draft.groups, draft.custom_labels, draft.access_services)
+        library_target=replace(library, journals=draft.journals, groups=draft.groups,
+                               custom_labels=draft.custom_labels, access_services=draft.access_services)
         if library_changed else None,
     )
 

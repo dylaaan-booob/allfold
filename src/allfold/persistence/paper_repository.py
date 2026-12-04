@@ -457,6 +457,10 @@ class PaperRepository:
                 WorkspaceExclusion(UUID(key), title, tuple(identities))
                 for (key, title), identities in exclusions.items())
 
+    def require_active_workspace(self, workspace_id: UUID):
+        with self._database.transaction() as connection:
+            self._read_workspace(connection, workspace_id, require_active=True)
+
     def create_workspace(self, name: str) -> ResearchWorkspace:
         name = self._workspace_name(name)
         workspace = ResearchWorkspace(uuid4(), name, None)
@@ -558,9 +562,13 @@ class PaperRepository:
             query = json.loads(row["query"])
             if not isinstance(query, dict):
                 raise ValueError("Search query facts must be an object")
+            execution = json.loads(row["execution"])
+            relation_count = execution.get('relation_count') if isinstance(execution, dict) else None
+            if relation_count is not None and (type(relation_count) is not int or relation_count < 0):
+                raise ValueError("Invalid relation count")
             return SearchHistory(UUID(row["search_id"]), UUID(row["workspace_id"]), query,
                 time("started_at"), time("ended_at"), row["reason"], row["issue"], row["retrieved_count"],
-                row["matched_count"], row["identified_count"], row["new_count"])
+                row["matched_count"], row["identified_count"], row["new_count"], relation_count)
         except ValueError as error:
             raise PaperDatabaseCorrupt("Invalid saved Search History") from error
 
@@ -568,12 +576,13 @@ class PaperRepository:
         if not isinstance(query, dict):
             raise ValueError("Search query facts must be an object")
         payload = json.dumps(query, allow_nan=False, separators=(",", ":"))
+        execution = '{"relation_count":0}' if query.get('query_type') in ('citation', 'related') else '{}'
         search_id = uuid4()
         with self._database.transaction(write=True) as connection:
             self._read_workspace(connection, workspace_id, require_active=True)
             connection.execute("""INSERT INTO workspace_search_history
-                (search_id, workspace_id, query, execution, started_at) VALUES (?, ?, ?, '{}', ?)""",
-                (str(search_id), str(workspace_id), payload, _now()))
+                (search_id, workspace_id, query, execution, started_at) VALUES (?, ?, ?, ?, ?)""",
+                (str(search_id), str(workspace_id), payload, execution, _now()))
             self._workspace_changed(connection, workspace_id)
         return search_id
 
@@ -643,9 +652,10 @@ class PaperRepository:
 
     def save_search_batch(self, workspace_id: UUID, search_id: UUID, rows: tuple[SearchCandidate, ...], *,
                           retrieved_count: int, matched_count: int | None = None,
-                          issue: str | None = None) -> SearchHistory:
+                          issue: str | None = None, relation_count: int | None = None) -> SearchHistory:
         if (type(retrieved_count) is not int or retrieved_count < 0 or len(rows) > retrieved_count
-                or matched_count is not None and (type(matched_count) is not int or matched_count < 0)):
+                or matched_count is not None and (type(matched_count) is not int or matched_count < 0)
+                or relation_count is not None and (type(relation_count) is not int or relation_count < 0)):
             raise ValueError("Invalid Search batch counts")
         prepared = []
         for row in rows:
@@ -720,8 +730,10 @@ class PaperRepository:
 
             connection.execute("""UPDATE workspace_search_history SET retrieved_count = retrieved_count + ?,
                 matched_count = coalesce(?, matched_count), identified_count = identified_count + ?,
-                new_count = new_count + ?, issue = ? WHERE search_id = ?""",
-                (retrieved_count, matched_count, identified_count, new_count, batch_issue, search_key))
+                new_count = new_count + ?, issue = ?, execution = CASE WHEN ? IS NULL THEN execution ELSE
+                    json_set(execution, '$.relation_count', coalesce(json_extract(execution, '$.relation_count'), 0) + ?)
+                    END WHERE search_id = ?""",
+                (retrieved_count, matched_count, identified_count, new_count, batch_issue, relation_count, relation_count, search_key))
             self._workspace_changed(connection, workspace_id)
             return self._history(self._read_search(connection, workspace_id, search_id))
 
@@ -931,12 +943,27 @@ class PaperRepository:
         except ValueError as error:
             raise PaperDatabaseCorrupt("Invalid saved literature summary") from error
 
-    def list_library(self, *, limit: int = 50, offset: int = 0) -> tuple[LiteratureSummary, ...]:
+    def library_source_facts(self):
+        """Return only saved bibliography needed by the Source directory."""
+        with self._database.transaction() as connection:
+            return tuple(connection.execute("""SELECT paper_id,
+                coalesce(json_extract(payload, '$.source_name'), json_extract(payload, '$.journal'),
+                         json_extract(payload, '$.conference')) AS name,
+                coalesce(json_extract(payload, '$.source_type'), json_extract(payload, '$.publication_type')) AS source_type,
+                json_extract(payload, '$.source_identity') AS identity,
+                json_extract(payload, '$.journal_issns') AS issns
+                FROM paper_metadata ORDER BY rowid"""))
+
+    def list_library(self, *, limit: int = 50, offset: int = 0, paper_ids=None) -> tuple[LiteratureSummary, ...]:
         pagination = _page(limit, offset)
+        if paper_ids is not None and not paper_ids:
+            return ()
+        where = '' if paper_ids is None else 'WHERE p.paper_id IN (SELECT value FROM json_each(?))'
+        parameters = pagination if paper_ids is None else (json.dumps(paper_ids), *pagination)
         with self._database.transaction() as connection:
             return tuple(self._literature_summary(row) for row in connection.execute(f"""SELECT {_PAPER_SUMMARY},
                 'shared' AS state FROM paper_projection AS p {_PAPER_SUMMARY_JOINS}
-                ORDER BY p.rowid DESC LIMIT ? OFFSET ?""", pagination))
+                {where} ORDER BY p.rowid DESC LIMIT ? OFFSET ?""", parameters))
 
     def _staging_page(self, connection, workspace_id, limit, offset):
         return tuple(self._literature_summary(row) for row in connection.execute(f"""SELECT {_STAGING_SUMMARY}

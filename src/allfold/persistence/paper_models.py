@@ -330,6 +330,7 @@ class SearchHistory:
     matched_count: int | None
     identified_count: int
     new_count: int
+    relation_count: int | None = None
 
 
 @dataclass(frozen=True)

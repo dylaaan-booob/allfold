@@ -1,6 +1,7 @@
 // RhinE / RhineLabUI MIT adaptation; see SOURCES.md and licenses/.
 import {groupJournals} from './library-groups.js';
 import {createLibraryGrid} from './library-grid.js';
+import {createLibrarySources} from './library-sources.js';
 import {createAutosave} from './settings-autosave.js';
 import {readImportChoices,renderImportRows} from './research-scope-import.js';
 import {providerNames as providerDefaults} from './business-results.js';
@@ -191,7 +192,7 @@ markup.innerHTML=`<header class="s-header">
 </aside>
 </section>
 <section id="s-library-page" class="s-panel workbench-layout" aria-labelledby="library-open" hidden>
-<nav class="navigation-rail" aria-label="Library navigation"><div id="s-journal-scope" class="rail-group" role="group" aria-label="Journal scope"><button class="rail-button" data-sidebar-trigger="subject" title="GROUP" aria-label="Group"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h7l2 3h9v12H3z"/></svg></button><button class="rail-button" data-sidebar-trigger="access" title="SERVICE" aria-label="Service"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10h16v11H4zM8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg></button><button class="rail-button" data-sidebar-trigger="custom" title="LABEL" aria-label="Label"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 3 9 1 9 9-8 8-9-9z"/><circle cx="8" cy="8" r="1"/></svg></button></div><div id="s-journal-layout" class="rail-group" role="group" aria-label="Journal layout"><button class="rail-button" data-layout="array" title="ARRAY" aria-label="ARRAY"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 15l6-9h10l-6 9zM4 15v3h10l6-9V6M14 15v3"/></svg></button><button class="rail-button" data-layout="grid" title="GRID" aria-label="GRID"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"/></svg></button></div></nav><aside id="journal-directory-sidebar" class="workspace-sidebar" data-sidebar="left" aria-label="Journal directory" tabindex="-1" hidden><div class="sidebar-resize" role="separator" tabindex="0" aria-label="Resize Directory" aria-orientation="vertical"></div><div class="sidebar-heading"><span id="journal-directory-title">GROUP</span><button data-sidebar-close aria-label="Close Directory">×</button></div>
+<nav class="navigation-rail" aria-label="Library navigation"><div id="s-journal-scope" class="rail-group" role="group" aria-label="Journal scope"><button class="rail-button" data-sidebar-trigger="subject" title="GROUP" aria-label="Group"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h7l2 3h9v12H3z"/></svg></button><button class="rail-button" data-sidebar-trigger="access" title="SERVICE" aria-label="Service"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10h16v11H4zM8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg></button><button class="rail-button" data-sidebar-trigger="custom" title="LABEL" aria-label="Label"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 3 9 1 9 9-8 8-9-9z"/><circle cx="8" cy="8" r="1"/></svg></button></div><div id="s-journal-layout" class="rail-group" role="group" aria-label="Library layout"><button class="rail-button" data-layout="sources" title="Sources" aria-label="Sources"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18M3 12h18M3 19h18"/></svg></button><button class="rail-button" data-layout="array" title="ARRAY" aria-label="ARRAY"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 15l6-9h10l-6 9zM4 15v3h10l6-9V6M14 15v3"/></svg></button><button class="rail-button" data-layout="grid" title="GRID" aria-label="GRID"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"/></svg></button></div></nav><aside id="journal-directory-sidebar" class="workspace-sidebar" data-sidebar="left" aria-label="Journal directory" tabindex="-1" hidden><div class="sidebar-resize" role="separator" tabindex="0" aria-label="Resize Directory" aria-orientation="vertical"></div><div class="sidebar-heading"><span id="journal-directory-title">GROUP</span><button data-sidebar-close aria-label="Close Directory">×</button></div>
 <div id="s-entities" class="s-directory-list" data-sidebar-list></div>
 <div class="s-directory-order"><button id="s-edit-entity" class="s-button" title="Edit Group" aria-label="Edit Group">Edit</button><button id="s-new-entity" class="s-button">+</button><button id="s-delete-entity" class="s-button" disabled>−</button><button id="s-entity-up" class="s-button">↑</button><button id="s-entity-down" class="s-button">↓</button></div>
 <div id="s-entity-detail" hidden></div>
@@ -199,12 +200,33 @@ markup.innerHTML=`<header class="s-header">
 <div class="s-browser workspace-content" tabindex="-1"><div class="s-browser-head s-journals-head"><h2 id="s-journals-title" data-journal-title>All Journals</h2>
 <div class="s-journal-add"><button id="s-add-journal" class="s-button">+ JOURNAL</button></div></div>
 <p id="s-library-feedback" class="s-help" role="status" hidden></p>
-<div id="library-center"><div id="s-journals" class="s-journal-grid" hidden></div></div></div>
-<aside id="journal-sidebar" class="workspace-sidebar" data-sidebar="right" aria-label="Journal File" hidden>
-<div class="sidebar-resize" role="separator" tabindex="0" aria-label="Resize Journal File" aria-orientation="vertical"></div>
-<div class="sidebar-heading"><span>JOURNAL FILE</span><button data-sidebar-close aria-label="Close Journal File">×</button></div>
+<div id="library-center"><div id="s-journals" class="s-journal-grid" hidden></div></div>
+<section id="s-source-directory" aria-label="Sources" hidden>
+<div class="s-source-controls">
+<div id="s-source-scope" role="group" aria-label="Source scope"><button type="button" class="s-button" data-followed="false">All</button><button type="button" class="s-button" data-followed="true">Followed</button></div>
+<form id="s-source-search" role="search"><input name="q" type="search" maxlength="300" autocomplete="off" aria-label="Search Sources" placeholder="Name / ISSN / Source ID"><button type="submit" class="s-button">Search</button></form>
+</div>
+<p id="s-source-status" class="s-help" role="status"></p>
+<div id="s-source-rows"></div>
+</section></div>
+<aside id="journal-sidebar" class="workspace-sidebar" data-sidebar="right" aria-label="Source File" hidden>
+<div class="sidebar-resize" role="separator" tabindex="0" aria-label="Resize Source File" aria-orientation="vertical"></div>
+<div class="sidebar-heading"><span>SOURCE FILE</span><button data-sidebar-close aria-label="Close Source File">×</button></div>
 <div class="sidebar-scroll">
-<p id="s-journal-file-empty" class="s-help">选择 Journal 查看资料。</p>
+<p id="s-journal-file-empty" class="s-help">选择 Source 查看资料。</p>
+<article id="s-source-file" hidden>
+<header id="s-source-summary"><h2 id="s-source-name"></h2><p id="s-source-identifiers"></p></header>
+<div class="s-source-file-actions">
+<label hidden>ISSN<select id="s-source-issn"></select></label>
+<button id="s-source-follow" type="button" class="s-button">Follow</button>
+<button id="s-source-papers-toggle" type="button" class="s-button" aria-controls="s-source-paper-rows" aria-expanded="false">Papers</button>
+</div>
+<form id="s-source-categories" hidden><label>Category<textarea name="categories" rows="3" aria-label="Category" placeholder="每行一个原生分类"></textarea></label>
+<button type="submit" class="s-button">Save Category</button></form>
+<p id="s-source-file-status" class="s-help" role="status"></p>
+<div id="s-source-paper-rows" hidden></div>
+<button id="s-source-papers-more" type="button" class="s-button" hidden>Load more</button>
+</article>
 <article id="s-journal-file" hidden>
 <header>
 <p class="s-file-context">Library / <span id="s-file-group"></span></p>
@@ -226,7 +248,7 @@ markup.innerHTML=`<header class="s-header">
 <div class="s-label-options" role="group" aria-label="Label assignments"></div></details></div></section>
 <section aria-labelledby="s-file-actions-heading"><h3 id="s-file-actions-heading">Actions</h3>
 <button id="s-remove-journal" class="s-button">Remove Journal</button></section>
-</article></div></aside><nav class="tool-rail" aria-label="Library tools"><button class="rail-button" data-sidebar-trigger="file" aria-controls="journal-sidebar" title="Journal File" aria-label="Journal File"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3h16v18H4zM8 7h8M8 12h8M8 17h4"/></svg></button></nav></section>
+</article></div></aside><nav class="tool-rail" aria-label="Library tools"><button class="rail-button" data-sidebar-trigger="file" aria-controls="journal-sidebar" title="Source File" aria-label="Source File"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3h16v18H4zM8 7h8M8 12h8M8 17h4"/></svg></button></nav></section>
     <section id="s-file-preview" class="s-file-preview" hidden aria-label="Full file preview">
 <div class="s-preview-head">
 <div>
@@ -360,7 +382,8 @@ const casAPI=typeof window.allfoldDesktop?.casStatus==='function'?window.allfold
 let casSaved={configured:false,username:'',revision:null},casDraft={username:'',password:''},casError='',casReadVersion=0,casHasBaseline=false;
 const casEditVersions={username:0,password:0};
 let selectedProvider;
-let libraryLayout='array',gridDirty=true,shelvesDirty=true;
+let libraryLayout='array',lastJournalLayout='array',gridDirty=true,shelvesDirty=true;
+let restoreJournalDirectory=false,lastJournalSelection=null;
 let journalTitleScroll=null;
 const ui={scope:'subject',directory:{subject:'all',access:'all',custom:'all'},journal:null};
 let assignmentUndo=null;
@@ -375,6 +398,29 @@ let entityEditor=null;
 const libraryLayoutHost=window.allfoldLayout.create({root:$('s-library-page'),onViewChange:(_,scope)=>setLibraryScope(scope)});
 libraryShelves.mount($('library-center'),selectJournal);
 const journalGrid=createLibraryGrid($('s-journals'),{select:selectJournal,coverOf:j=>covers.get(j.id),coverStyle});
+const viewingSources=()=>libraryLayout==='sources' && window.workspaceNavigation.current()==='library';
+const sourcePane=createLibrarySources({
+  visible:viewingSources,
+  showFile:()=>libraryLayoutHost.open('right','file'),
+  showJournal:(id,hasSource)=>{
+    ui.journal=draft && id && journal(id)?id:null;
+    if(draft)renderJournalFile();
+    $('s-journal-file-empty').hidden=Boolean(ui.journal || hasSource);
+    return Boolean(ui.journal);
+  },
+  async saveSource(body){
+    if(!await window.allfoldAutosave?.flush())throw Error('请先保存或核对当前配置草稿。');
+    setOperationPending(true);
+    try {
+      await allfoldUI.request(libraryPath+'/sources/preferences',body);
+    } finally {
+      setOperationPending(false);
+    }
+    const checks=await Promise.allSettled(['settings','library','library-sources'].map(key=>window.businessState.refresh(key)));
+    if(checks.some(result=>result.status==='rejected'))message('来源已保存。部分 Library 状态需要刷新。','error');
+    return true;
+  },
+});
 window.allfoldLayout.create({root:settingsPage});
 let cropEditor=null;
 const configurationDirty=()=>Boolean(saved && draft && !same(saved,draft));
@@ -524,7 +570,10 @@ for(const page of ['library','settings'])window.workspaceNavigation.register(pag
     const next=page==='library'?'library-page':page;
     if(page==='library')$('s-library-page').querySelector('.s-journal-add')?.append(files);else dataGroup.prepend(files);
     if(next===view)transitions.get(view).show(instant || reduced());else switchView(next,instant);
-    if(page==='library' && draft && (libraryLayout==='grid'?gridDirty:shelvesDirty))presentLibraryLayout();
+    if(page==='library'){
+      sourcePane.activate();
+      if(draft)presentLibraryLayout();
+    }
     updateDirty();restoreScroll();syncLibraryLayoutControls();
   },
 });
@@ -564,10 +613,23 @@ window.allfoldAppearance.subscribe(({motionChanged,fontsChanged,uiTextSizeChange
 });
 function closeLabelPicker() {const picker=$('s-journal-labels');if(picker)picker.open=false;}
 function setLibraryLayout(layout) {
-  if(!['array','grid'].includes(layout) || layout===libraryLayout)return;
+  if(!['array','grid','sources'].includes(layout) || layout===libraryLayout)return;
+  const wasSources=libraryLayout==='sources',isSources=layout==='sources';
   stopJournalTitleScroll();libraryLayout=layout;
+  if(!isSources)lastJournalLayout=layout;
+  $('library-center').hidden=$('s-add-journal').hidden=$('s-journal-scope').hidden=isSources;
+  $('s-library-page').dataset.layout=layout;
+  if(isSources){
+    lastJournalSelection=ui.journal;
+    restoreJournalDirectory=!$('journal-directory-sidebar').hidden;
+    libraryLayoutHost.close('left');
+  }else if(wasSources){
+    ui.journal??=lastJournalSelection;
+    if(restoreJournalDirectory)libraryLayoutHost.open('left',ui.scope);
+  }
+  sourcePane.activate();
   if(draft){
-    presentLibraryLayout();
+    renderFilteredJournals();
     if(layout==='grid')journalGrid.reveal(ui.journal);
   }
   syncLibraryLayoutControls();
@@ -619,6 +681,7 @@ workspaceSearch.register('library',{
   }) || [],
   select:item=>{
     if(!draft || !journal(item.id) || !window.workspaceNavigation.go('library',{instant:true}))return false;
+    if(viewingSources())setLibraryLayout(lastJournalLayout);
     if(!matchesEntity(journal(item.id))){
       ui.directory[ui.scope]='all';entityEditor=null;ui.journal=item.id;
       updateDirectorySelection();renderFilteredJournals();
@@ -839,7 +902,7 @@ function coverStyle(cover) {
   return `width:${cover.width/crop.size*100}%;left:${-crop.x/crop.size*100}%;top:${-crop.y/crop.size*100}%`;
 }
 function presentLibraryLayout() {
-  if(window.workspaceNavigation.current()!=='library')return;
+  if(window.workspaceNavigation.current()!=='library' || viewingSources())return;
   const grid=libraryLayout==='grid';
   $('s-journals').hidden=!grid;
   if(grid)libraryShelves.show('grid');
@@ -1089,6 +1152,7 @@ async function journalResources(j) {
 function renderFilterTitle() {
   stopJournalTitleScroll();
   const id=ui.directory[ui.scope];
+  if(viewingSources()){$('s-journals-title').textContent=$('s-journals-title').title='Sources';return;}
   $('s-journals-title').textContent=$('s-journals-title').title=id==='all'?'All '+sourceName():id==='none'?scopeInfo().empty:selectedEntity()?.name || 'All '+sourceName();
 }
 function renderFilterChange(previousScope,previousId) {
@@ -1098,6 +1162,7 @@ function renderFilterChange(previousScope,previousId) {
 }
 function renderFilteredJournals() {
   renderFilterTitle();
+  if(viewingSources()){sourcePane.render();return;}
   const current=journal(ui.journal);
   if(!current || !matchesEntity(current))ui.journal=null;
   gridDirty=shelvesDirty=true;

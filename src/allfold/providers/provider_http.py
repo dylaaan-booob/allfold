@@ -453,9 +453,17 @@ class ProviderReadClient:
 
 
 def object_json(provider, response):
+    return _typed_json(provider, response, dict)
+
+
+def array_json(provider, response):
+    return _typed_json(provider, response, list)
+
+
+def _typed_json(provider, response, expected):
     try:
         data = response.json()
-        if isinstance(data, dict):
+        if isinstance(data, expected):
             return data
     except (ValueError, UnicodeDecodeError):
         pass

@@ -23,7 +23,7 @@ Setup installs locked dependencies and builds the UI. It creates a missing local
 
 1. Open **Workspace** to create or rename a research topic. Select a Workspace to browse its formal Papers, or choose **Repository** to browse all shared Papers. Deleted Workspaces can be restored with their research data and memberships. The application can have zero active Workspaces.
 2. Read the title, authors, Journal or Conference, dates and abstract in the Reader. Open **Info** for bibliography, identifiers, provenance and PDF actions. The same Paper and its body appear in each Workspace that includes it. Choose Download for an eligible Paper or open and locate a saved body.
-3. Open **Library** to manage followed Journals in ARRAY or GRID. Journal File shows the title, identifiers, crop and Registry profile. Groups, Labels, covers and Access Services are shared application resources. Follow a Journal individually or import a Research Scope through Preview / Confirm.
+3. Open **Library → Sources** to see followed sources and sources of shared Papers. **Source File** opens those Papers and manages Follow, Unfollow and preprint platform Category. ARRAY and GRID organize followed Journals by Groups, Labels, covers and Access Services. Import a Research Scope through Preview / Confirm.
 4. In **Workflows**, use **Login** to prepare saved CARSI Services. Finish verification in the corresponding Browser group while the task waits. Manual Services have their own **Visit** action.
 5. Open **Settings → Application** to review and save a **Repository Path** change. The default is `workspace` beside the configuration. Choose a dedicated empty directory or a verified Repository. Saving the path settles affected work and preserves the prior directory.
 

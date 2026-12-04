@@ -21,6 +21,12 @@ def normalize_journal_issn(raw: str) -> str:
     return issn
 
 
+def normalize_openalex_source_id(raw: str) -> str | None:
+    """Recognize a native Source ID or its canonical OpenAlex URL."""
+    match = re.fullmatch(r"(?:https://openalex[.]org/)?(S[1-9][0-9]*)", raw.strip(), re.I)
+    return match[1].upper() if match else None
+
+
 def normalize_doi(value: Any) -> str | None:
     """Normalize a DOI without imposing syntax beyond the existing provider contract."""
 

@@ -16,6 +16,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator, model_validator
 
 from allfold.identifiers import normalize_journal_issn
+from allfold.source_identity import OpenAlexSource, PreprintPlatform
 from allfold.url_safety import normalize_public_http_url
 
 NonEmptyStr = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
@@ -760,6 +761,29 @@ def parse_access_services_text(contents: str, *, path: Path) -> tuple[AccessServ
     return validate_access_services(result)
 
 
+class SourcePreference(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    identity: Annotated[OpenAlexSource | PreprintPlatform, Field(discriminator="kind")]
+    name: NonEmptyStr
+    source_type: NonEmptyStr | None = None
+    followed: bool = True
+    categories: tuple[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=240)], ...] = Field(default=(), max_length=100)
+
+    @field_validator("categories")
+    @classmethod
+    def native_categories(cls, values):
+        if any(not value.isprintable() for value in values):
+            raise ValueError("Category values must be printable")
+        return tuple(dict.fromkeys(values))
+
+    @model_validator(mode="after")
+    def category_scope(self):
+        if self.categories and not isinstance(self.identity, PreprintPlatform):
+            raise ValueError("Category is available for built-in preprint platforms")
+        return self
+
+
 @dataclass(frozen=True)
 class LibraryState:
     journals: tuple[JournalConfig, ...]
@@ -767,6 +791,8 @@ class LibraryState:
     custom_labels: tuple[str, ...]
     access_services: tuple[AccessService, ...]
     detached_source_access: tuple[tuple[str, str], ...] = ()
+    source_preferences: tuple[SourcePreference, ...] = ()
+    unfollowed_journals: tuple[JournalConfig, ...] = ()
 
     @property
     def followed_journal_issns(self) -> frozenset[str]:
