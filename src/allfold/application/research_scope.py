@@ -11,7 +11,7 @@ from pathlib import Path
 
 from allfold.application.carsi_catalog import validate_carsi_service
 from allfold.application.journal_lookup import (
-    identity_candidates, matches_identity, matches_saved_journal, reliable_range, uniquely_identifies,
+    identity_candidates, matches_identity, matches_saved_journal, reliable_range, retain_live_journal_identity, uniquely_identifies,
 )
 from allfold.persistence.journal_registry import configuration_name, title_matches
 from allfold.persistence.safe_write import ContentChangedError
@@ -144,7 +144,7 @@ def _identity(registry_path, row, *, client, choice):
     saved_ids = tuple(value for value in (issn, eissn) if value)
     if not matches_identity(candidate, label, saved_ids) or not reliable_range(candidate, saved_ids, explicit=choice is not None):
         return candidates, None
-    # A Source ID is ephemeral. Reject a selection that its saved title and IDs cannot distinguish.
+    # A selection must be qualified by the title and ISSNs that the scope will save.
     if not uniquely_identifies(candidate, label, saved_ids, candidates):
         return candidates, None
     if not identifiers:
@@ -277,6 +277,7 @@ def preview_research_scope(config_path: Path, registry_path: Path, contents: str
                     if service and all(s.id != service.id for s in services):
                         services.append(service)
                     journal = journal.model_copy(update=dict(access_service_id=service.id if service else None))
+                    journal = retain_live_journal_identity(journal, candidate)
                     journals.append(journal)
                     verified_sources[journal.key] = candidate['source_id']
                     status = 'add'

@@ -67,6 +67,7 @@ class JournalConfig(BaseModel):
     issn: str | None = None
     eissn: str | None = None
     access_service_id: str | None = None
+    openalex_source_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @field_validator("issn", "eissn")
     @classmethod
@@ -77,6 +78,11 @@ class JournalConfig(BaseModel):
     @classmethod
     def normalize_service_id(cls, value: str | None) -> str | None:
         return validate_access_service_id(value) if value else None
+
+    @field_validator("openalex_source_id")
+    @classmethod
+    def normalize_source_id(cls, value: str | None) -> str | None:
+        return OpenAlexSource(source_id=value).source_id if value is not None else None
 
     @model_validator(mode="after")
     def require_identifier(self):

@@ -15,6 +15,8 @@ associated with the selected source in Library.
 
 An alternate ISSN that resolves to an already configured Journal opens the same
 Source File. A Paper can join that source through a verified OpenAlex Source ID.
+When the local Registry is missing the Journal, Allfold saves the verified online
+Source ID with that Journal for later reads.
 The Journal's saved ISSN and eISSN still define the default search range and
 qualify the saved Service assignment.
 
@@ -97,4 +99,4 @@ Export User Data writes this portable format, preserving Journal and Service ord
 
 Preview offers per-row Skip, identity candidates with source evidence, editable names/ISSNs and CARSI/Manual/Unresolved corrections. Choose **Update Preview** after edits; Confirm uses only that verified Preview. Imported identifiers that overlap multiple saved Journals are conflicts requiring correction. A single existing identity is skipped before lookup, preserving its saved fields. Preview tokens are temporary and are invalidated by changed source, choices or Settings revisions; they do not survive application restart.
 
-The Preview form's `import_choices` JSON maps row indices to corrections. Its `candidate` value identifies the displayed OpenAlex Source and one selected identifier, for example `{"source_id":"S123","identifier":"0006-341X"}`. Preview checks that the Source contains every supplied ISSN/eISSN and that the saved name and numbers distinguish it. The supplied identifier columns are preserved. For a name-only row, the selected number is saved in the ISSN column. The Source ID is used only for the selection. Explicit CARSI/Manual corrections remain selected across subsequent **Update Preview** operations.
+The Preview form's `import_choices` JSON maps row indices to corrections. Its `candidate` value identifies the displayed OpenAlex Source and one selected identifier, for example `{"source_id":"S123","identifier":"0006-341X"}`. Preview checks that the Source contains every supplied ISSN/eISSN and that the saved name and numbers distinguish it. The supplied identifier columns are preserved. For a name-only row, the selected number is saved in the ISSN column. Explicit CARSI/Manual corrections remain selected across subsequent **Update Preview** operations.

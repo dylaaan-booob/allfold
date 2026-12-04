@@ -193,13 +193,20 @@ def verify_journal(registry_path: Path, journal: JournalConfig, *, client=None) 
 
 
 def matches_saved_journal(registry_path, candidate, journal, *, source_id=None, client=None):
+    source_id = source_id or journal.openalex_source_id
+    if source_id is not None:
+        return source_id == candidate['source_id']
     if (not reliable_range(candidate, journal.identifiers, explicit=True)
             or not matches_identity(candidate, journal.name, journal.identifiers)):
         return False
-    if source_id is not None:
-        return source_id == candidate['source_id']
     peers = identity_candidates(registry_path, journal.name, journal.identifiers, client=client)
     return uniquely_identifies(candidate, journal.name, journal.identifiers, peers)
+
+
+def retain_live_journal_identity(journal, candidate):
+    if candidate.get('origin') == 'openalex_live':
+        return journal.model_copy(update={'openalex_source_id': candidate['source_id']})
+    return journal
 
 
 def local_journal_metadata(registry_path: Path, journal: JournalConfig, *, explicit=False) -> dict:
@@ -210,9 +217,12 @@ def local_journal_metadata(registry_path: Path, journal: JournalConfig, *, expli
     return dict(publisher=None, aliases=[], identity_source=None)
 
 
-def local_journal_source_ids(registry_path, journals):
+def journal_source_ids(registry_path, journals):
     sources = []
     for journal in journals:
+        if journal.openalex_source_id is not None:
+            sources.append((journal.key, journal.openalex_source_id))
+            continue
         try:
             evidence = local_journal_metadata(registry_path, journal, explicit=True)['identity_source']
         except ConfigurationError:

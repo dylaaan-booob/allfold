@@ -540,7 +540,7 @@ def test_substring_requires_user_selection_and_preserves_the_selected_full_title
     assert load_user_state(config).state.journals == (JournalConfig(name='Biometrics', issn='0006-341X'),)
 
 
-def test_live_name_choice_and_follow_require_distinguishable_saved_identifiers(tmp_path):
+def test_live_name_choice_and_add_require_distinguishable_saved_identifiers(tmp_path):
     from allfold.application.journal_lookup import search_journals, verify_journal
     from allfold.config import ConfigurationError
     from allfold.providers.openalex import OpenAlexClient
@@ -580,7 +580,7 @@ def test_live_name_choice_and_follow_require_distinguishable_saved_identifiers(t
         assert ambiguous.rows[0].status == 'unresolved'
         plan = preview_research_scope(*args, filename='scope.md', choices=select(precise), client=provider)
         assert plan.rows[0].status == 'add'
-        assert confirm_research_scope(plan).state.journals == (JournalConfig(name=name, issn=precise),)
+        assert confirm_research_scope(plan).state.journals == (JournalConfig(name=name, issn=precise, openalex_source_id='S987'),)
 
         calls.clear()
         result, = search_journals(path, name, client=provider)

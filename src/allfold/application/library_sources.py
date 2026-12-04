@@ -100,7 +100,11 @@ def _paper_source(facts, categories):
     return None
 
 
-def _group_papers(facts, categories):
+def _configured_journals(identifiers, journals_by_issn):
+    return {journals_by_issn[issn] for issn in identifiers if issn in journals_by_issn}
+
+
+def _group_papers(facts, categories, journals_by_issn, journal_ids):
     groups = defaultdict(list)
     serial_only = []
     direct_sources = defaultdict(set)
@@ -141,7 +145,14 @@ def _group_papers(facts, categories):
     for group in by_serial_root.values():
         numbers = {issn for source, _ in group for issn in source.identifiers}
         matches = {key for issn in numbers for key in direct_sources.get(issn, ())}
-        # A reused ISSN cannot merge two independently identified OpenAlex Sources.
+        configured = _configured_journals(numbers, journals_by_issn)
+        if len(configured) > 1:
+            matches.clear()
+        elif configured:
+            journal, = configured
+            if journal in journal_ids:
+                matches.intersection_update((journal_ids[journal],))
+        # Preserve the serial group when the observed Source IDs disagree with its saved identity.
         if len(matches) == 1:
             key, = matches
         else:
@@ -149,6 +160,16 @@ def _group_papers(facts, categories):
             key = 'issn:' + min(linking or numbers)
         groups[key].extend(group)
     return groups
+
+
+def _split_verified_carriers(group, key, journals, journals_by_issn):
+    """Preserve unambiguous carrier ownership in existing configurations of one Source."""
+    carriers = defaultdict(list)
+    for row, paper_id in group:
+        actual = journals.intersection(_configured_journals(row.identifiers, journals_by_issn))
+        carrier = next(iter(actual)) if len(actual) == 1 else key
+        carriers[carrier].append((row, paper_id))
+    return carriers
 
 
 @dataclass(frozen=True)
@@ -176,23 +197,27 @@ class RepositorySources:
         papers = defaultdict(list)
         paper_keys = {}
         journals_by_issn = {issn: row.key for row in sources.values() for issn in row.identifiers}
-        journal_ids = {'issn:' + issn: source_id for issn, source_id in saved.journal_source_ids}
+        journal_ids = {'issn:' + issn: 'openalex:' + source_id for issn, source_id in saved.journal_source_ids}
         journals_by_source_id = defaultdict(set)
         for key, source_id in journal_ids.items():
-            journals_by_source_id['openalex:' + source_id].add(key)
+            journals_by_source_id[source_id].add(key)
 
         groups = []
         explicit_matches = Counter()
-        for key, group in _group_papers(facts, categories).items():
-            identifiers = tuple(sorted({issn for row, _ in group for issn in row.identifiers}))
-            configured = {journals_by_issn[issn] for issn in identifiers if issn in journals_by_issn}
-            if key.startswith('openalex:'):
-                if verified := journals_by_source_id.get(key):
-                    configured.update(verified)
-                else:
+        for key, group in _group_papers(facts, categories, journals_by_issn, journal_ids).items():
+            verified = journals_by_source_id.get(key, ())
+            carriers = (_split_verified_carriers(group, key, verified, journals_by_issn)
+                        if len(verified) > 1 and key not in sources else {key: group})
+            for carrier, entries in carriers.items():
+                identifiers = tuple(sorted({issn for row, _ in entries for issn in row.identifiers}))
+                configured = _configured_journals(identifiers, journals_by_issn)
+                if carrier != key:
+                    configured = {carrier}
+                elif key.startswith('openalex:'):
                     configured.difference_update(journal_ids)
-                explicit_matches.update(configured.difference(journal_ids))
-            groups.append((key, group, identifiers, configured))
+                    explicit_matches.update(configured)
+                    configured.update(verified)
+                groups.append((carrier, entries, identifiers, configured))
         ambiguous_journals = {key for key, count in explicit_matches.items() if count > 1}
 
         for key, group, identifiers, configured in groups:
@@ -368,23 +393,29 @@ def _add_journal(state, registry_path, projection, journal, *, source_id=None):
     if existing is not None:
         existing_key = 'issn:' + existing.key
         existing_id = projection.sources[existing_key].identity.openalex_source_id
-        if source_id is not None and existing_id is not None and existing_id != source_id:
-            raise ConfigurationError('This ISSN belongs to a different saved Source.')
-        return state, existing_key
+        if source_id is None or existing_id is not None:
+            if source_id is not None and existing_id != source_id:
+                raise ConfigurationError('This ISSN belongs to a different saved Source.')
+            return state, existing_key
     candidate = journal_lookup.verified_journal_candidate(registry_path, journal)
     if source_id is not None and candidate['source_id'] != source_id:
         raise ConfigurationError('The verified Journal differs from the selected Source.')
-    existing_keys = []
-    for saved in state.journals:
-        key = 'issn:' + saved.key
-        projected = projection.sources[key].identity
-        if journal_lookup.matches_saved_journal(registry_path, candidate, saved, source_id=projected.openalex_source_id):
-            existing_keys.append(key)
+    matches = [saved for saved in state.journals if journal_lookup.matches_saved_journal(registry_path, candidate, saved,
+                source_id=projection.sources['issn:' + saved.key].identity.openalex_source_id)]
+    if existing is not None and existing not in matches:
+        raise ConfigurationError('This ISSN belongs to a different saved Source.')
     direct_key = 'openalex:' + candidate['source_id']
-    if direct_key in projection.sources and projection.sources[direct_key].configured:
-        existing_keys.append(direct_key)
-    if len(existing_keys) > 1:
+    direct = direct_key in projection.sources and projection.sources[direct_key].configured
+    if len(matches) + direct > 1:
         raise ConfigurationError('Multiple saved Sources match this Journal. Review the existing Source configurations.')
-    if existing_keys:
-        return state, existing_keys[0]
+    if direct:
+        return state, direct_key
+    if matches:
+        saved, = matches
+        key = 'issn:' + saved.key
+        if projection.sources[key].identity.openalex_source_id is None:
+            verified = journal_lookup.retain_live_journal_identity(saved, candidate)
+            state = replace(state, journals=tuple(verified if row.key == saved.key else row for row in state.journals))
+        return state, key
+    journal = journal_lookup.retain_live_journal_identity(journal, candidate)
     return replace(state, journals=(*state.journals, journal)), 'issn:' + journal.key
