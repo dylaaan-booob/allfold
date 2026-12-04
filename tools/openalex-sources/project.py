@@ -1,4 +1,4 @@
-"""Recreate the frozen journal projection from verified OpenAlex Sources partitions."""
+"""Recreate the full frozen Source projection from verified OpenAlex partitions."""
 import argparse
 import gzip
 import hashlib
@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 
 ROOT = Path(__file__).resolve().parent
+PARTITION_URL = re.compile(r"s3://openalex/(data/jsonl/sources/updated_date=\d{4}-\d{2}-\d{2}/part_\d+\.gz)")
 
 
 def canonical_issn(raw):
@@ -34,45 +35,55 @@ def write_gzip(path, values):
 def project(cache, manifest, checksum, output):
     m = json.loads(manifest.read_bytes())
     expected_hash = json.loads(checksum.read_bytes())
-    journals, seen = {}, set()
+    if (m["entity"], m["format"]) != ("sources", "jsonl"):
+        raise ValueError("Expected an OpenAlex JSONL Sources manifest")
+    partitions = {}
     for entry in m["files"]:
-        key = entry["url"].removeprefix("s3://openalex/")
+        match = PARTITION_URL.fullmatch(entry["url"])
+        if not match or match[1] in partitions:
+            raise ValueError(f"Unexpected or duplicate Sources partition: {entry['url']}")
+        partitions[match[1]] = entry["meta"]
+    if (set(partitions) != set(expected_hash)
+            or sum(meta["content_length"] for meta in partitions.values()) != m["content_length"]
+            or sum(meta["record_count"] for meta in partitions.values()) != m["record_count"]):
+        raise ValueError("Sources manifest and partition inventory disagree")
+    sources = {}
+    for key, meta in partitions.items():
         source = cache / key
-        if hashlib.sha256(source.read_bytes()).hexdigest() != expected_hash[key]:
-            raise ValueError(f"Incorrect bytes: {key}")
+        with source.open("rb") as raw:
+            if (source.stat().st_size != meta["content_length"]
+                    or hashlib.file_digest(raw, "sha256").hexdigest() != expected_hash[key]):
+                raise ValueError(f"Incorrect bytes: {key}")
         count = 0
         with gzip.open(source) as part:
             for line in part:
                 count += 1
                 record = json.loads(line)
                 sid = openalex_id(record["id"])
-                if not re.fullmatch(r"S\d+", sid) or sid in seen:
+                if not sid or not re.fullmatch(r"S[1-9][0-9]*", sid) or sid in sources:
                     raise ValueError(f"Invalid or duplicate OpenAlex source id: {sid}")
-                seen.add(sid)
-                kind = record.get("type") or "(unknown)"
-                if kind != "journal":
-                    continue
+                kind = record.get("type")
+                title = clean(record.get("display_name"))
+                if not clean(kind) or not title:
+                    raise ValueError(f"Missing Source type or display name for {sid}")
                 raw_issns = record.get("issn") or []
+                raw_aliases = record.get("alternate_titles") or []
+                if not isinstance(raw_issns, list) or not isinstance(raw_aliases, list):
+                    raise ValueError(f"Invalid ISSN or alias list for {sid}")
                 issns = set(filter(None, map(canonical_issn, raw_issns)))
                 issn_l = canonical_issn(record.get("issn_l"))
                 if issn_l is not None:
                     issns.add(issn_l)
-                topics = [t for t in record.get("topics") or [] if isinstance(t.get("count"), int) and t.get("domain")]
-                top = min(topics, key=lambda t: (-t["count"], t["id"]), default={})
-                domain = top.get("domain", {}).get("display_name")
                 host = openalex_id(record.get("host_organization"))
                 host_name = clean(record.get("host_organization_name"))
-                aliases = sorted({a.strip() for a in record.get("alternate_titles") or [] if clean(a)})
-                journals[sid] = dict(id=sid, title=clean(record.get("display_name")), issn_l=issn_l, issns=sorted(issns),
-                                     aliases=aliases, abbreviation=clean(record.get("abbreviated_title")),
-                                     host_id=host, host_name=host_name, domain=domain,
-                                     first_year=record.get("first_publication_year"), last_year=record.get("last_publication_year"),
-                                     updated=record.get("updated_date"))
-        if count != entry["meta"]["record_count"]:
+                aliases = sorted({alias for value in raw_aliases if (alias := clean(value))})
+                sources[sid] = dict(id=sid, type=kind, title=title, issn_l=issn_l, issns=sorted(issns), aliases=aliases,
+                                    abbreviation=clean(record.get("abbreviated_title")), host_id=host, host_name=host_name)
+        if count != meta["record_count"]:
             raise ValueError("Wrong record count in " + key)
-    if len(seen) != m["record_count"]:
+    if len(sources) != m["record_count"]:
         raise ValueError("Overall count mismatch")
-    write_gzip(output / "journals.jsonl.gz", (journals[key] for key in sorted(journals)))
+    write_gzip(output / "sources.jsonl.gz", (sources[key] for key in sorted(sources)))
 
 
 if __name__ == "__main__":

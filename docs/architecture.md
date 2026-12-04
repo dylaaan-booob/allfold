@@ -55,7 +55,7 @@ exact workflow/task loan across Query and Export. Its final
 `release_workflow_pages` request follows native settlement, including
 cancellation or input loss. Shutdown stops admission and drains Login, Covers and the Repository task host before closing shared resources.
 
-The application uses the local Journal Registry for Library snapshots. Explicit identity lookup can use online OpenAlex after a successful local miss. WoS export parsing continues to reuse safe file-reading helpers.
+The application uses the local Source Registry for Library metadata. The full OpenAlex directory supports explicit lookup by title, alias, Source ID and ISSN. A successful local miss permits online OpenAlex lookup. Journal verification and Research Scope use Journal candidates and explicit ISSN ranges. WoS export parsing continues to reuse safe file-reading helpers.
 
 Paper native requests release their temporary pages/items before Main sends the
 terminal DTO. Their Python owners await that actual terminal and do not send a
