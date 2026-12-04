@@ -32,7 +32,7 @@ from allfold.config import (
     parse_application_definition,
     validate_exchange_journals,
 )
-from allfold.application.journal_lookup import verify_journal
+from allfold.application.journal_lookup import matches_saved_journal, verified_journal_candidate
 from allfold.application.workspace_paths import (
     WorkspaceLocation, inspect_workspace_location, resolve_workspace_path, validate_workspace_contents,
 )
@@ -508,7 +508,7 @@ def validate_settings(
         validate_access_mapping(draft.journals, draft.access_services)
         config = build_loaded_config(config_path, definition, draft.journals)
         _workspace_selection(config_path, config, protected_paths)
-        # New or renamed Journals receive the strict exchange check in verify_journal.
+        # New or renamed Journals receive the strict exchange check during verification.
         validate_exchange_journals(config.journals, allow_legacy_names=True)
     except ConfigurationError as error:
         return SettingsValidationResult(
@@ -982,11 +982,15 @@ def _resolve_settings_targets(draft: SettingsDraft, stored: SettingsLoadResult,
         elif service.access_method == "manual" and service != old and not service.access_url:
             raise ConfigurationError("Manual Service requires a public HTTP(S) URL", field="access_services")
         services.append(service)
-    journals = []
+    candidates = {}
     for journal in draft.journals:
         old = saved.get((journal.issn, journal.eissn))
-        if old is not None and journal.name == old.name:
-            journals.append(journal)
-        else:
-            journals.append(verify_journal(stored.journal_registry, journal, client=client))
-    return replace(draft, journals=tuple(journals), access_services=tuple(services))
+        if old is None or journal.name != old.name:
+            candidates[journal.key] = verified_journal_candidate(stored.journal_registry, journal, client=client)
+    for key, candidate in candidates.items():
+        if any(journal.key != key and matches_saved_journal(stored.journal_registry, candidate, journal,
+                   source_id=candidates.get(journal.key, {}).get('source_id'), client=client)
+               for journal in draft.journals):
+            raise ConfigurationError(f"Journal {key}: another configured Journal has the same verified Source",
+                                     field="journals")
+    return replace(draft, access_services=tuple(services))

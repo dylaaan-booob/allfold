@@ -12,6 +12,7 @@ import threading
 
 from allfold.application.browser_services import BrowserServiceSnapshot, service_access
 from allfold.application.document_processing import DocumentProcessing
+from allfold.application.journal_lookup import local_journal_source_ids
 from allfold.application.workspace_registry import WorkspaceRegistry
 from allfold.application.paper_task_state import PaperAdmission, PaperRead
 from allfold.application.task_authority import TaskAuthority
@@ -327,6 +328,7 @@ class WorkspaceTaskHost:
                         and self.inspect_workspace(config, path=before.config.output_dir).same_directory(location)):
                     config = replace(config, output_dir=before.config.output_dir)
         browser = BrowserServiceSnapshot.read(self.config_path, config=config, contents=contents)
+        browser = replace(browser, journal_source_ids=local_journal_source_ids(config.journal_registry, browser.journals))
         credentials, unavailable = self._read_credentials(allow_unavailable_credentials)
         if (contents != read_text_exact(self.config_path)
                 or browser.revision != read_user_state(self.config_path, allow_missing=True).revision
@@ -372,6 +374,7 @@ class WorkspaceTaskHost:
         journals = actual.browser.journals
         previous_journals = before.browser.journals if before is not None else ()
         if (before is None or before.browser.revision != actual.browser.revision
+                or before.browser.journal_source_ids != actual.browser.journal_source_ids
                 or before.config.journal_registry != actual.config.journal_registry):
             self._publish_change('library')
         if before is not None and before.config.cover_assets_dir != actual.config.cover_assets_dir:

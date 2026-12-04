@@ -177,19 +177,46 @@ def reliable_range(candidate, identifiers, *, explicit=False):
     return len(candidate['identifiers']) <= 2 or (explicit and len(set(identifiers)) == 1)
 
 
-def verify_journal(registry_path: Path, journal: JournalConfig, *, client=None) -> JournalConfig:
+def verified_journal_candidate(registry_path: Path, journal: JournalConfig, *, client=None) -> dict:
     validate_exchange_journals((journal,))
     candidates = identity_candidates(registry_path, journal.name, journal.identifiers, client=client)
     matches = [c for c in candidates if matches_identity(c, journal.name, journal.identifiers)]
     if len(matches) != 1 or not reliable_range(matches[0], journal.identifiers, explicit=True):
         raise ConfigurationError(f"Journal {journal.key}: name differs or ISSN/eISSN range is ambiguous or unsupported",
                                  field="journals")
+    return matches[0]
+
+
+def verify_journal(registry_path: Path, journal: JournalConfig, *, client=None) -> JournalConfig:
+    verified_journal_candidate(registry_path, journal, client=client)
     return journal
 
 
-def local_journal_metadata(registry_path: Path, journal: JournalConfig) -> dict:
+def matches_saved_journal(registry_path, candidate, journal, *, source_id=None, client=None):
+    if (not reliable_range(candidate, journal.identifiers, explicit=True)
+            or not matches_identity(candidate, journal.name, journal.identifiers)):
+        return False
+    if source_id is not None:
+        return source_id == candidate['source_id']
+    peers = identity_candidates(registry_path, journal.name, journal.identifiers, client=client)
+    return uniquely_identifies(candidate, journal.name, journal.identifiers, peers)
+
+
+def local_journal_metadata(registry_path: Path, journal: JournalConfig, *, explicit=False) -> dict:
     rows = local_candidates(registry_path, journal.key)
     matches = [row for row in rows if matches_identity(row, journal.name, journal.identifiers)]
-    if len(matches) == 1 and reliable_range(matches[0], journal.identifiers):
+    if len(matches) == 1 and reliable_range(matches[0], journal.identifiers, explicit=explicit):
         return {field: matches[0][field] for field in ('name', 'aliases', 'publisher', 'identity_source')}
     return dict(publisher=None, aliases=[], identity_source=None)
+
+
+def local_journal_source_ids(registry_path, journals):
+    sources = []
+    for journal in journals:
+        try:
+            evidence = local_journal_metadata(registry_path, journal, explicit=True)['identity_source']
+        except ConfigurationError:
+            continue
+        if evidence is not None:
+            sources.append((journal.key, evidence['source_id']))
+    return tuple(sources)

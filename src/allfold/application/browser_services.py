@@ -29,6 +29,7 @@ class BrowserServiceSnapshot:
     sources: tuple[ConfiguredSource, ...] = ()
     platform_categories: tuple[tuple[str, tuple[str, ...]], ...] = ()
     retired_access: tuple[tuple[str, str], ...] = ()
+    journal_source_ids: tuple[tuple[str, str], ...] = ()
 
     @classmethod
     def read(cls, config_path: Path, *, config=None, contents=None):

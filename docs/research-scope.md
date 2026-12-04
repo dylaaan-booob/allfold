@@ -13,6 +13,11 @@ Workspace memberships and Access Service remain available. Select a built-in
 platform in Sources to edit its Category. **View Papers** opens the papers actually
 associated with the selected source in Library.
 
+An alternate ISSN that resolves to an already configured Journal opens the same
+Source File. A Paper can join that source through a verified OpenAlex Source ID.
+The Journal's saved ISSN and eISSN still define the default search range and
+qualify the saved Service assignment.
+
 The first open converts older Library rows in SQLite. If obsolete detached
 assignments would be retired, **Review Library conversion** lists their ISSNs
 and Service names before you confirm. Current Sources, Categories, Services and

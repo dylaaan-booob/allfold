@@ -1,4 +1,5 @@
 from fastapi.testclient import TestClient
+import pytest
 
 from allfold.config import JournalConfig
 from allfold.web.app import create_app
@@ -280,6 +281,98 @@ def test_serial_with_two_saved_journals_has_its_own_paper_scope(tmp_path):
         result = client.get('/api/research/workspaces/views/read', params=dict(
             scope='library_papers', repository_id=directory['repository_id'], source_key=actual['key'])).json()
         assert [row['paper_id'] for row in result['items']] == [paper_id]
+
+
+@pytest.mark.parametrize('other_issns', [(), ('0090-5364',)], ids=['two-identifiers', 'historical-range'])
+def test_registry_journal_aliases_share_source_without_expanding_access_or_search(tmp_path, other_issns):
+    from allfold.config import AccessService
+    from allfold.models import ExternalIds
+    from allfold.persistence.paper_models import PaperMetadata
+    from allfold.persistence.paper_repository import PaperRepository
+    from allfold.source_identity import SerialSource
+    from library_helpers import research_fixture
+
+    config, workspace = write_valid_config(tmp_path)
+    print_issn, online_issn = '0006-341X', '1541-0420'
+    registry(tmp_path, [('Biometrics', (print_issn, online_issn, *other_issns), None, ('Online Biometrics',))])
+    service = AccessService.create('Saved archive')
+    seed_library(config, JournalConfig(name='Biometrics', issn=print_issn, access_service_id=service.id),
+                 access_services=(service,))
+    workspace.mkdir()
+    with PaperRepository.create(workspace) as repository:
+        workspace_id = research_fixture(repository).id
+        for title, identity in (
+            ('Print Paper', SerialSource(issn=print_issn)),
+            ('Online Paper', SerialSource(eissn=online_issn, openalex_source_id='S1')),
+        ):
+            repository.admit_paper(workspace_id, direct_ids=ExternalIds(doi=f'10.5555/{title.split()[0]}'),
+                metadata=PaperMetadata(title=title, source_name='Biometrics', source_identity=identity))
+
+    with TestClient(create_app(config, electron_bridge=OfflineBridge()), base_url='http://localhost') as client:
+        url = '/api/ui/library/sources'
+        read = '/api/research/workspaces/views/read'
+        print_key = f'issn:{print_issn}'
+        directory = client.get(url).json()
+        journal, = (row for row in directory['items'] if row['paper_count'])
+        assert journal['key'] == print_key and journal['paper_count'] == 2
+        assert journal['identifiers'] == [print_issn] and journal['service_id'] == service.id
+        assert set(journal['actual_identifiers']) == {print_issn, online_issn}
+        workspace_papers = client.get('/api/ui/workspace').json()['papers']
+        assert {row['source_key'] for row in workspace_papers} == {print_key}
+        assert {row['title']: row['access_service_ids'] for row in workspace_papers} == {
+            'Print Paper': [service.id], 'Online Paper': []}
+        result = client.get(read, params=dict(scope='library_papers', repository_id=directory['repository_id'],
+                                              source_key=print_key)).json()
+        assert {row['title'] for row in result['items']} == {'Print Paper', 'Online Paper'}
+        aliased = client.get(url + '/search', params={'q': online_issn}).json()['candidates']
+        assert [(row['key'], row['configured']) for row in aliased] == [(print_key, True)]
+
+        for key in ('openalex:S1', f'issn:{online_issn}'):
+            duplicate = client.post(url + '/configuration', json={
+                'action': 'add', 'source_key': key, 'base_revision': directory['revision'],
+                'csrf_token': directory['csrf_token'], 'journal_name': 'Online Biometrics',
+                'journal_issn': online_issn,
+            })
+            assert duplicate.status_code == 200, duplicate.text
+            assert duplicate.json() == {'revision': directory['revision'], 'source_key': print_key}
+        configured = client.get(read, params={'scope': 'configured_sources'}).json()
+        assert [row['key'] for row in configured['items']] == [print_key]
+        assert configured['default_journal_issns'] == [print_issn]
+
+
+def test_add_an_online_verified_alias_keeps_existing_journal_after_local_miss(tmp_path, monkeypatch):
+    import httpx
+
+    from allfold.providers import openalex
+
+    config, _ = write_valid_config(tmp_path)
+    registry(tmp_path, [])
+    title, print_issn, online_issn = 'Online verification fixture', '0006-341X', '1541-0420'
+    seed_library(config, JournalConfig(name=title, issn=print_issn))
+    source = dict(id='S199', display_name=title, type='journal', issn=[print_issn, online_issn])
+    calls = []
+
+    def fixture(request):
+        assert request.url.path == '/sources'
+        filter_value = request.url.params['filter']
+        calls.append(filter_value)
+        assert filter_value in {f'type:journal,issn:{print_issn}', f'type:journal,issn:{online_issn}'}
+        return httpx.Response(200, json={'meta': {'count': 1}, 'results': [source]})
+
+    constructor = openalex.OpenAlexClient
+    monkeypatch.setattr(openalex, 'OpenAlexClient',
+        lambda **options: constructor(**options, interval=0, transport=httpx.MockTransport(fixture)))
+    with TestClient(create_app(config, electron_bridge=OfflineBridge()), base_url='http://localhost') as client:
+        url = '/api/ui/library/sources'
+        directory = client.get(url).json()
+        assert calls == []
+        duplicate = client.post(url + '/configuration', json={
+            'action': 'add', 'source_key': f'issn:{online_issn}', 'base_revision': directory['revision'],
+            'csrf_token': directory['csrf_token'], 'journal_name': title,
+        })
+        assert duplicate.status_code == 200, duplicate.text
+        assert duplicate.json() == {'revision': directory['revision'], 'source_key': f'issn:{print_issn}'}
+    assert calls == [f'type:journal,issn:{online_issn}', f'type:journal,issn:{print_issn}']
 
 
 def test_a_known_openalex_journal_requires_explicit_issn_to_configure(tmp_path):

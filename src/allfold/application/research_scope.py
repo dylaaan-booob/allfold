@@ -10,7 +10,9 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from allfold.application.carsi_catalog import validate_carsi_service
-from allfold.application.journal_lookup import identity_candidates, matches_identity, reliable_range, uniquely_identifies
+from allfold.application.journal_lookup import (
+    identity_candidates, matches_identity, matches_saved_journal, reliable_range, uniquely_identifies,
+)
 from allfold.persistence.journal_registry import configuration_name, title_matches
 from allfold.persistence.safe_write import ContentChangedError
 from allfold.application.journal_resolver import JournalResolution, resolve_journal
@@ -149,7 +151,7 @@ def _identity(registry_path, row, *, client, choice):
         peers = identity_candidates(registry_path, label, saved_ids, client=client)
         if not uniquely_identifies(candidate, label, saved_ids, peers):
             return candidates, None
-    return candidates, JournalConfig(name=label, issn=issn, eissn=eissn)
+    return candidates, (JournalConfig(name=label, issn=issn, eissn=eissn), candidate)
 
 
 def _service(source, existing):
@@ -190,6 +192,8 @@ def preview_research_scope(config_path: Path, registry_path: Path, contents: str
     if not any(parsed.values()):
         raise ConfigurationError('No recognized Journal list or scope tables found')
     journals, services = list(snapshot.state.journals), list(snapshot.state.access_services)
+    verified_sources = {}
+    saved_source_ids = {source.identity.source_id for source in snapshot.state.sources}
     reports, service_reports, changes = [], [], []
     definitions = {}
     for index, definition in enumerate(parsed['access services']):
@@ -229,12 +233,18 @@ def preview_research_scope(config_path: Path, registry_path: Path, contents: str
                 continue
             candidates, selected = _identity(registry_path, row, client=client, choice=choice.get('candidate'))
             if selected:
-                journal = selected
+                journal, candidate = selected
                 overlaps = [old for old in journals if set(journal.identifiers) & set(old.identifiers)]
-                if overlaps:
-                    status = 'conflict' if len(overlaps) > 1 else 'skip'
-                    messages.append('Identifiers overlap multiple saved Journals; correct the identity' if len(overlaps) > 1
-                                    else 'Existing identity; name and Service preserved')
+                if not overlaps:
+                    overlaps = [old for old in journals if matches_saved_journal(registry_path, candidate, old,
+                                source_id=verified_sources.get(old.key), client=client)]
+                existing_count = len(overlaps) + (candidate['source_id'] in saved_source_ids)
+                if existing_count:
+                    status = 'conflict' if existing_count > 1 else 'skip'
+                    journal = overlaps[0] if len(overlaps) == existing_count == 1 else None
+                    service_status = 'preserved'
+                    messages.append('Multiple saved Sources match this Journal; correct the identity' if existing_count > 1
+                                    else 'Existing identity; saved identifiers and Service preserved')
                 elif choice.get('skip'):
                     status = 'skip'
                     messages.append('Skipped by user')
@@ -268,6 +278,7 @@ def preview_research_scope(config_path: Path, registry_path: Path, contents: str
                         services.append(service)
                     journal = journal.model_copy(update=dict(access_service_id=service.id if service else None))
                     journals.append(journal)
+                    verified_sources[journal.key] = candidate['source_id']
                     status = 'add'
                     changes.append(f'Add Journal: {journal.name} ({journal.key}); Service {service.name if service else "Unresolved"}')
             else:

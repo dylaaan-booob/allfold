@@ -319,3 +319,44 @@ def test_preview_cannot_authorize_a_replacement_database_with_the_same_repositor
         assert directory.is_dir()
         with PaperRepository.open(path) as repository:
             assert str(repository.get(paper.id).repository_id) == request['repository_id']
+
+
+@pytest.mark.parametrize('replace_public', [False, True], ids=['confirmed', 'require-fresh-preview'])
+def test_unreferenced_deletion_can_finish_after_interrupted_disposal_and_body_repair(tmp_path, replace_public):
+    config, path = write_valid_config(tmp_path)
+    path.mkdir()
+    with PaperRepository.create(path) as repository:
+        workspace = repository.create_workspace('Methods')
+        paper = add_paper(repository, workspace, 'repair-after-disposal')
+        repository.remove_membership(workspace.id, paper.id)
+
+    old_bytes, new_bytes = b'interrupted disposal', b'repaired body files'
+    directory = paper_directory(path, paper, old_bytes)
+    identity = directory.stat()
+    disposal = directory.parent / '.paper-deletion'
+    disposal.mkdir(mode=0o700)
+    slot = disposal / directory.name
+    slot.mkdir(mode=0o700)
+    staged = slot / f'{directory.name}.{identity.st_dev}-{identity.st_ino}'
+    directory.rename(staged)
+    assert paper_directory(path, paper, new_bytes) == directory
+
+    app = create_app(config, electron_bridge=OfflineBridge())
+    with connect(app) as client:
+        request = bind(client, app)
+        plan = review(client, request)
+        assert plan['paper_count'] == 1 and plan['unavailable_directories'] == 0
+        assert plan['estimated_bytes'] == len(old_bytes) + len(new_bytes)
+        if replace_public:
+            kept = tmp_path / 'kept'
+            directory.rename(kept)
+            paper_directory(path, paper, b'new generation')
+            rejected = confirm(client, request, plan).json()
+            assert rejected['deleted_paper_ids'] == [] and rejected['failures'][0]['paper_id'] == str(paper.id)
+            assert (staged / 'body' / 'processed' / 'leftover.md').read_bytes() == old_bytes
+            assert (kept / 'body' / 'processed' / 'leftover.md').read_bytes() == new_bytes
+            plan = review(client, request)
+        result = confirm(client, request, plan).json()
+        assert result['deleted_paper_ids'] == [str(paper.id)] and result['failures'] == []
+        assert not directory.exists() and not slot.exists()
+        assert review(client, request)['paper_count'] == 0

@@ -43,8 +43,8 @@ def _identity_key(identity):
     return 'issn:' + identity.identifiers[0]
 
 
-def _journal_source(journal):
-    identity = SerialSource(issn=journal.issn, eissn=journal.eissn)
+def _journal_source(journal, source_id):
+    identity = SerialSource(issn=journal.issn, eissn=journal.eissn, openalex_source_id=source_id)
     return LibrarySource(_identity_key(identity), identity, journal.name, 'journal',
                          configured=True, identifiers=journal.identifiers, journal_key=journal.key,
                          service_id=journal.access_service_id)
@@ -62,7 +62,9 @@ def _platform_source(platform, categories):
 
 
 def _configured_sources(saved):
-    return [*map(_journal_source, saved.journals), *map(_configured_source, saved.sources)]
+    identities = dict(saved.journal_source_ids)
+    return [_journal_source(journal, identities.get(journal.key)) for journal in saved.journals] + [
+        _configured_source(source) for source in saved.sources]
 
 
 def configured_scope(saved, *, offset, limit):
@@ -174,6 +176,10 @@ class RepositorySources:
         papers = defaultdict(list)
         paper_keys = {}
         journals_by_issn = {issn: row.key for row in sources.values() for issn in row.identifiers}
+        journal_ids = {'issn:' + issn: source_id for issn, source_id in saved.journal_source_ids}
+        journals_by_source_id = defaultdict(set)
+        for key, source_id in journal_ids.items():
+            journals_by_source_id['openalex:' + source_id].add(key)
 
         groups = []
         explicit_matches = Counter()
@@ -181,7 +187,11 @@ class RepositorySources:
             identifiers = tuple(sorted({issn for row, _ in group for issn in row.identifiers}))
             configured = {journals_by_issn[issn] for issn in identifiers if issn in journals_by_issn}
             if key.startswith('openalex:'):
-                explicit_matches.update(configured)
+                if verified := journals_by_source_id.get(key):
+                    configured.update(verified)
+                else:
+                    configured.difference_update(journal_ids)
+                explicit_matches.update(configured.difference(journal_ids))
             groups.append((key, group, identifiers, configured))
         ambiguous_journals = {key for key, count in explicit_matches.items() if count > 1}
 
@@ -252,6 +262,7 @@ def search_library_sources(configuration, query, local_sources):
         if results:
             return list(results.values()), str(error)
         raise
+    serials = [source for source in local_sources.values() if isinstance(source.identity, SerialSource)]
     for item in registry:
         identity = OpenAlexSource(source_id=item['source_id'])
         key = _identity_key(identity)
@@ -261,12 +272,15 @@ def search_library_sources(configuration, query, local_sources):
             # A Registry candidate can expose several identifiers. Saved Journal
             # rows and retrieval ranges keep the explicit number(s) they own.
             options = tuple(item.get('add_options', ()))
-            matching = [source for source in local_sources.values() if isinstance(source.identity, SerialSource)
-                        and (source.identity.openalex_source_id == identity.source_id
-                             or journal_lookup.uniquely_identifies(item, source.name, source.identifiers, registry))]
+            verified = [source for source in serials if source.configured
+                        and source.identity.openalex_source_id == identity.source_id]
+            matching = verified or [source for source in serials
+                        if source.identity.openalex_source_id == identity.source_id
+                        or (source.identity.openalex_source_id is None
+                            and journal_lookup.uniquely_identifies(item, source.name, source.identifiers, registry))]
             if len(matching) == 1:
                 row = matching[0]
-            results[row.key] = _candidate(row, options=options, registry=item)
+            results[row.key] = _candidate(row, options=() if verified else options, registry=item)
         else:
             results[key] = _candidate(row, registry=item)
     return list(results.values()), None
@@ -322,7 +336,7 @@ def change_source(state, change, registry_path, projection):
                                 issn=change.journal_issn or value)
         if journal.key != value and (row is None or journal.key not in row.identifiers):
             raise ConfigurationError('The ISSN does not identify the selected Source')
-        return _add_journal(state, registry_path, journal)
+        return _add_journal(state, registry_path, projection, journal)
     if kind != 'openalex':
         raise ConfigurationError('Source has no verified identity for configuration')
 
@@ -339,7 +353,7 @@ def change_source(state, change, registry_path, projection):
         journal = JournalConfig(name=change.journal_name or '', issn=change.journal_issn)
         if candidate is None or not journal_lookup.matches_identity(candidate, journal.name, journal.identifiers):
             raise ConfigurationError('The name and ISSN do not identify this Registry Journal')
-        return _add_journal(state, registry_path, journal)
+        return _add_journal(state, registry_path, projection, journal, source_id=identity.source_id)
     if change.journal_issn or change.journal_name:
         raise ConfigurationError('ISSN selection is only available for verified Journals')
     if candidate is None and row is None:
@@ -349,9 +363,28 @@ def change_source(state, change, registry_path, projection):
     return replace(state, sources=(*state.sources, source)), key
 
 
-def _add_journal(state, registry_path, journal):
+def _add_journal(state, registry_path, projection, journal, *, source_id=None):
     existing = next((row for row in state.journals if journal.key in row.identifiers), None)
     if existing is not None:
-        return state, 'issn:' + existing.key
-    journal = journal_lookup.verify_journal(registry_path, journal)
+        existing_key = 'issn:' + existing.key
+        existing_id = projection.sources[existing_key].identity.openalex_source_id
+        if source_id is not None and existing_id is not None and existing_id != source_id:
+            raise ConfigurationError('This ISSN belongs to a different saved Source.')
+        return state, existing_key
+    candidate = journal_lookup.verified_journal_candidate(registry_path, journal)
+    if source_id is not None and candidate['source_id'] != source_id:
+        raise ConfigurationError('The verified Journal differs from the selected Source.')
+    existing_keys = []
+    for saved in state.journals:
+        key = 'issn:' + saved.key
+        projected = projection.sources[key].identity
+        if journal_lookup.matches_saved_journal(registry_path, candidate, saved, source_id=projected.openalex_source_id):
+            existing_keys.append(key)
+    direct_key = 'openalex:' + candidate['source_id']
+    if direct_key in projection.sources and projection.sources[direct_key].configured:
+        existing_keys.append(direct_key)
+    if len(existing_keys) > 1:
+        raise ConfigurationError('Multiple saved Sources match this Journal. Review the existing Source configurations.')
+    if existing_keys:
+        return state, existing_keys[0]
     return replace(state, journals=(*state.journals, journal)), 'issn:' + journal.key

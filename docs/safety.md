@@ -107,8 +107,10 @@ uses directory-relative traversal and unlinks symlinks without following them.
 The authenticated native action derives its Trash target from the Paper UUID
 and rechecks the private slot's physical identity. A failed disposal restores
 the directory's normal location when possible or leaves the matching private
-slot available on retry. SQLite transactions commit independently of file
-operations. Failed Papers stay eligible for another preview. See
+slot available on retry. If a repair has recreated the normal directory, the
+next preview checks both directories and disposes of the staged one first.
+SQLite transactions commit independently of file operations. Failed Papers
+stay eligible for another preview. See
 [Paper deletion](paper-library.md#paper-deletion).
 
 Browser Session Reset drains Browser work before clearing its managed data and

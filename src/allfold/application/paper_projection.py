@@ -236,7 +236,7 @@ class PaperProjection:
         return read, sources
 
     def _read_sources(self, repository, revision, browser):
-        key = (repository.repository_id, repository.database_identity, revision, browser.revision)
+        key = (repository.repository_id, repository.database_identity, revision, browser.revision, browser.journal_source_ids)
         cached = self._source_snapshot
         if cached is not None and cached[0] == key:
             return cached[1]

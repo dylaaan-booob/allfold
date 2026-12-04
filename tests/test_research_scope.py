@@ -39,6 +39,20 @@ def test_incremental_alias_scope_preserves_verified_pair_and_saved_state(tmp_pat
     assert saved.journals == (initial.journals[0], JournalConfig(name='Old title', issn='0006-341X', eissn='1541-0420'))
 
 
+def test_import_skips_second_verified_carrier_and_keeps_saved_service(tmp_path):
+    from settings_api_helpers import seed_library
+
+    catalog = registry(tmp_path, [('Biometrics', ('0006-341X', '1541-0420'), None, ('Online Biometrics',))])
+    config = tmp_path / 'library.yaml'
+    service = AccessService.create('Saved archive')
+    journal = JournalConfig(name='Biometrics', issn='0006-341X', access_service_id=service.id)
+    before = seed_library(config, journal, access_services=(service,))
+    exchange = '| Journal | eISSN |\n| --- | --- |\n| Online Biometrics | 1541-0420 |'
+    plan = preview_research_scope(config, catalog, exchange, filename='scope.md')
+    assert plan.rows[0].status == 'skip'
+    assert confirm_research_scope(plan) == before
+
+
 def forbid_gokb():
     def unexpected(request):
         pytest.fail(f'Unexpected GOKB request: {request.url}')

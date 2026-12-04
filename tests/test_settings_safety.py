@@ -135,6 +135,20 @@ def test_monitor_cas_conflict_reports_committed_library(tmp_path: Path, monkeypa
     assert result.state.draft.name != "Edited Monitor"
 
 
+def test_settings_rejects_a_second_verified_carrier_without_changing_the_library(tmp_path):
+    from allfold.persistence.user_state import read_user_state
+    from settings_api_helpers import registry
+
+    config, _, draft = start(tmp_path)
+    registry(tmp_path, [('Biometrics', ('0006-341X', '1541-0420'), None, ('Online Biometrics',))])
+    before = read_user_state(config)
+    duplicate = JournalConfig(name='Online Biometrics', eissn='1541-0420')
+    changed = replace(draft, journals=(*draft.journals, duplicate))
+    result = save_settings(config, changed)
+    assert result.outcome is SettingsSaveOutcome.INVALID_DRAFT
+    assert read_user_state(config) == before
+
+
 @pytest.mark.parametrize('save_path', ['autosave', 'explicit'])
 def test_settings_resolve_journal_before_claiming_write_admission(tmp_path, monkeypatch, save_path):
     from concurrent.futures import ThreadPoolExecutor
@@ -147,12 +161,12 @@ def test_settings_resolve_journal_before_claiming_write_admission(tmp_path, monk
     config, _, _ = start(tmp_path)
     entered, release = Event(), Event()
 
-    def verify_journal(_path, journal, *, client=None):
+    def verify_candidate(_path, journal, *, client=None):
         entered.set()
         assert release.wait(5)
-        return journal
+        return dict(source_id='S1', name=journal.name, identifiers=journal.identifiers, aliases=[])
 
-    monkeypatch.setattr(settings_module, 'verify_journal', verify_journal)
+    monkeypatch.setattr(settings_module, 'verified_journal_candidate', verify_candidate)
     app = create_app(config, electron_bridge=OfflineBridge())
     with TestClient(app, base_url='http://localhost') as client, ThreadPoolExecutor(max_workers=1) as pool:
         opened = client.get('/api/ui/settings').json()
