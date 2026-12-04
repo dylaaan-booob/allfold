@@ -62,8 +62,9 @@ electron/node_modules/.bin/electron electron/tests/source-startup.fixture.cjs \
 
 The opt-in fixture requires the normal Main entry without replacing its Python
 bootstrap, HTTP origin, bridge or shutdown. It checks an uninitialized empty
-Repository, built UI, authenticated bridge, native Browser navigation/closure
-against its own local HTTP server and normal quit. Profile/Session/logs and a
+Repository, built UI, authenticated bridge, shared Paper browsing across two synthetic Workspaces,
+Workspace deletion and restoration, native Browser navigation against its own
+loopback server, and normal quit. Profile/Session/logs and a
 QA screenshot belong to this disposable copy. It adds no product configuration
 or port policy. If a personal instance occupies 18767, leave it running and
 defer this smoke. The complete collection/stream/original-item compositions run
@@ -274,8 +275,8 @@ Use a disposable configuration and Workspace. Browser control, external accounts
 3. Open and dismiss the Browser Tabs Sidebar using pointer and keyboard. Collapse a Service group and verify scroll and focus on return. Search for local Papers, Journals, Services and tabs from the business pages; use `>` for commands.
 4. With an authorized task, check background page creation/navigation does not switch or focus the user's current page, while explicit **查看任务页面** reaches the existing task page. Check that a managed page rejects toolbar navigation and close, and allows reload when idle. Inspect popup and context-menu behavior in the main host.
 5. Open Search and History while Browser is visible; verify the native view is hidden while needed and restores the same page. During a Login manual handoff, Browser remains usable and returning restores the workflow controls.
-6. In an isolated desktop window, open Papers in all three Workspace states and exercise the source filter, Paper links and missing targets. Inspect a followed Journal without Papers in Library ARRAY, switch to GRID, and verify the shared Journal File and Style choices.
-8. With authorized CARSI and Manual Services, check one login, independent
+6. In an isolated desktop window, open shared Papers in different Research Workspaces and the Repository view. Exercise Paper links and missing targets. Inspect a followed Journal without Papers in Library ARRAY, switch to GRID, and verify the shared Journal File and Style choices.
+7. With authorized CARSI and Manual Services, check one login, independent
 preparation pages, partial results and the exact manual verification page.
 Synthetic fixtures cover recovery paths when real services do not reproduce them.
 
