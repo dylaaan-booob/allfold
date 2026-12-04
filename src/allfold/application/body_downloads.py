@@ -797,20 +797,22 @@ def submit_body_download(host, paper, *, candidates=None, service_id=None, calle
         target = candidates[0].target
         if any(not isinstance(candidate, PdfCandidate) or candidate.target != target for candidate in candidates):
             raise ValueError('Candidates must share one original Paper target')
-    is_preprint = paper.metadata.publication_type == 'preprint'
+    is_preprint = paper.metadata.effective_publication_type == 'preprint'
     if (not isinstance(target, PdfTarget) or target.paper_id != str(paper.id) or target.direct_identities != direct
             or target.identity_doi != primary_doi or target.content_type not in SUPPORTED_PDF_TARGET_TYPES
             or (target.content_type == 'preprint') != is_preprint):
         raise ValueError('Original saved Paper target is required')
     if is_preprint and (service_id is not None or service_ids):
         raise ValueError('Native preprint access does not use institutions')
+    if is_preprint and target.preprint_identity is None:
+        raise InvalidPaperState('Preprint Download requires a verified native entrance')
     if registry.bridge is None or not registry.bridge.connected:
         raise InvalidPaperState('Selected Session bridge is unavailable')
     reservation = registry.reserve_body_download(paper.id, expected_token=paper.token,
         caller_deadline=caller_deadline, inputs=inputs,
         body_request=_BodyRequest(primary, candidates, progress, target, tuple(facts), http_options, direct,
             paper.download.token.attempt if paper.download else 0, service_id,
-            service_reason or ('service-unassigned' if service_id is None else None),
+            service_reason or ('service-unassigned' if service_id is None and not is_preprint else None),
             tuple(service_ids or ((service_id,) if service_id else ())), mode=mode,
             expected_material_id=expected_material_id, filename=filename, captured_paper=paper, require_abstract=require_abstract,
             on_body_acquired=on_body_acquired))
@@ -872,7 +874,7 @@ def body_qualification(paper, *, occupied=False, connected=False, available=True
         return False, 'repair-required'
     if paper.primary_identity is None or not paper.metadata.abstract:
         return False, 'metadata-required'
-    if paper.metadata.publication_type == 'preprint' and saved_pdf_target(paper)[0].preprint_identity is None:
+    if paper.metadata.effective_publication_type == 'preprint' and saved_pdf_target(paper)[0].preprint_identity is None:
         return False, 'unsupported-content-type'
     if occupied or paper.download is not None and paper.download.active and ended != 'body':
         return False, 'paper-busy'
@@ -894,7 +896,7 @@ class BodyDownloadService:
         self.supplement_transport = supplement_transport
 
     def _service(self, paper, browser):
-        if paper.metadata.publication_type == 'preprint':
+        if paper.metadata.effective_publication_type == 'preprint':
             return None, None, ()
         from allfold.application.browser_services import paper_access_scope
         service_id, assignment, related = paper_access_scope(paper.metadata, browser)

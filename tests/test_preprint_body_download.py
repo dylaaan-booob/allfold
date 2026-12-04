@@ -88,6 +88,19 @@ def test_standalone_arxiv_body_records_only_the_settled_version(tmp_path, use_sa
     assert body.source_version == version
 
 
+def test_preprint_platform_identifies_a_paper_without_a_publication_type(tmp_path):
+    from allfold.source_identity import PreprintPlatform
+
+    def respond(url):
+        assert url == 'https://arxiv.org/pdf/2401.12345'
+        return 'pdf', url
+
+    body, _ = download(tmp_path, ExternalIds(arxiv='2401.12345'),
+        PaperMetadata(title='Native preprint', abstract='Abstract', source_identity=PreprintPlatform(platform='arxiv')),
+        respond)
+    assert body.source_version is None
+
+
 @pytest.mark.parametrize('platform', ['biorxiv', 'medrxiv'])
 def test_native_rxiv_landing_falls_back_to_the_current_pdf_without_service(tmp_path, platform):
     from allfold.providers.discovery_evidence import normalize_europe_pmc

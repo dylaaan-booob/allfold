@@ -24,7 +24,7 @@ def saved_pdf_target(paper):
     primary = paper.primary_identity
     doi = primary.value if primary is not None and primary.namespace == 'doi' else None
     content_type = {'journal': 'journal-article', 'conference': 'conference-paper',
-                    'preprint': 'preprint'}.get(paper.metadata.publication_type, 'unknown')
+                    'preprint': 'preprint'}.get(paper.metadata.effective_publication_type, 'unknown')
     formal = content_type in ARTICLE_TYPES
     facts = tuple(fact for fact in paper.metadata.discovery_facts if discovery_target_matches(fact, direct)
         and not (formal and (fact.content_type == 'preprint' or hosted_preprint_url(fact.landing_url)))

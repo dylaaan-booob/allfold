@@ -26,12 +26,12 @@ app.whenReady().then(async()=>{
   const main=fs.readFileSync(path.join(__dirname,'../src/main.cjs'),'utf8');
   vm.runInContext(main.slice(main.indexOf('const CONTROL_ACTIONS='),main.indexOf('async function startPython(')),native);
   const extract=async(body,wantAbstract=true)=>{
-    page=body;const id=randomUUID();
+    page=body;const id=randomUUID(),retainedPages=[...browser.tabs.keys()];
     await native.execute({id,action:'extract_paper_metadata',data:{...data,wantAbstract,deadline_ms:deadline}});
     const result=nativeMessages.find(message=>message.type==='result' && message.id===id)?.data;
     assert.ok(result,'Main must settle the fixed action');
     if(result.diagnostic){const error=Error(result.diagnostic.code);error.diagnostic=result.diagnostic;throw error;}
-    assert.equal(browser.tabs.size,0,'Main sends its result only after actual native page cleanup');
+    assert.deepEqual([...browser.tabs.keys()],retainedPages,'Main settles its own pages and retains independent ones');
     return result;
   };
   try {

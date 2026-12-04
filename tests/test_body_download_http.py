@@ -648,6 +648,10 @@ def test_public_download_refuses_preprint_without_a_verified_platform_entrance(t
             csrf_token=snapshot['csrf_token'], repository_id=snapshot['repository_id'],
             qualification=dict(body_downloads.body_generations(paper), attempt=0)))
         assert response.status_code == 409 and not app.state.workspace_tasks.active
+        explicit = client.post(f'/api/papers/{paper.id}/materials/acquire', json=dict(
+            csrf_token=snapshot['csrf_token'], repository_id=snapshot['repository_id'],
+            material={'kind': 'body', 'operation': 'download'}))
+        assert explicit.status_code == 409 and not app.state.workspace_tasks.active
         assert not bridge.calls and not requests
         with PaperRepository.open(workspace, read_only=True) as repository:
             assert repository.snapshot(paper_id=paper.id) == before
