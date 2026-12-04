@@ -264,7 +264,9 @@ def test_europe_pmc_native_versions_share_one_selected_paper(tmp_path, separate_
                  {'type': 'Preprint in', 'source': 'PPR', 'id': 'PPR104'},
              ]}}
     earlier = {'source': 'PPR', 'id': 'PPR101', 'title': 'Earlier preprint', 'versionNumber': '1',
-               'firstPublicationDate': '2025-01-09'}
+               'firstPublicationDate': '2025-01-09', 'versionList': {'version': [
+                   {'source': 'PPR', 'id': 'PPR105', 'firstPublishDate': '2025-04-14'},
+               ]}}
     if separate_dois:
         later['doi'] = '10.5555/version-two'
         earlier['doi'] = '10.5555/version-one'
@@ -292,12 +294,14 @@ def test_europe_pmc_native_versions_share_one_selected_paper(tmp_path, separate_
         item, = result.json()['items']
         paper = ui.get(READ, params={'scope': 'paper', **target, 'paper_id': item['paper_id'],
                                      'fields': ['dates', 'relations']}).json()['paper']
-        expected = {('europe_pmc', 'PPR:PPR101'), ('europe_pmc', 'PPR:PPR102')}
+        expected = {('europe_pmc', 'PPR:PPR101'), ('europe_pmc', 'PPR:PPR102'), ('europe_pmc', 'PPR:PPR105')}
         if separate_dois:
             expected |= {('doi', '10.5555/version-one'), ('doi', '10.5555/version-two')}
         assert {(identity['namespace'], identity['value']) for identity in paper['identities']} == expected
         dates = paper['metadata']['preprint_evidence']
         assert {(date['record_id'], date['version']) for date in dates if date['first_version']} == {('PPR:PPR101', '1')}
+        unnumbered, = [date for date in dates if date['record_id'] == 'PPR:PPR105']
+        assert unnumbered['version'] is None and not unnumbered['first_version']
         assert any(ref['record_id'] == 'MED:103' and ref['relation'] == 'published'
                    for ref in paper['metadata']['preprint_relations'])
 
