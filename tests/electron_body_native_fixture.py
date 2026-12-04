@@ -218,7 +218,7 @@ async def main():
                     # must retain the exact completed Paper/attempt association.
                     assert stored.body is not None
                     assert stored.download.token == task.download_token
-                    assert (workspace / 'Documents' / f'{paper.id}.pdf').is_file()
+                    assert (workspace / stored.body.relative_path).is_file()
                 if expected == 'completed':
                     assert stored.body.pdf_source == ('P5' if fallback else 'P2' if science else 'P4')
                     assert stored.body.fallback_used is (fallback or institutional), kind
@@ -238,6 +238,7 @@ async def main():
             if institutional:
                 assert task.access_operation is None and not host.browser_lock.owners
             print(json.dumps({'type': 'fixture_public_native', 'case': kind, 'status': result.status, 'paper': str(paper.id),
+                              'original_path': stored.body.relative_path if stored.body else None,
                 **({'body_associated': stored.body is not None, 'attempt': stored.download.token.attempt} if science else {})}), flush=True)
         print(json.dumps({'type': 'fixture_complete'}), flush=True)
     finally:

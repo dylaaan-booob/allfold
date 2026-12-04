@@ -11,16 +11,15 @@ const {publicClueURL}=require('../browser/pdf-clues.cjs');
 const {readPartitionCookies}=require('../browser/request-cookies.cjs');
 const {checkCanceled,timeoutFailure,waitFor}=require('../browser/browser-task.cjs');
 const {BrowserFailure}=require('../browser/browser-errors.cjs');
-const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const {bodyOutputNames,publishedDirectories}=require('./native-output.cjs');
 const same=(info,pair)=>Array.isArray(pair)&&pair.length===2&&info.dev===pair[0]&&info.ino===pair[1];
 const failure=code=>Object.assign(Error(code),{bodyLocal:true});
 function capability(data) {
-  const output=data.output;
-  const managedId=data.managed_material_id??data.paper_id;
-  if(!UUID.test(data.paper_id)||!UUID.test(managedId)||!Number.isSafeInteger(data.attempt)||data.attempt<1||!output
+  const output=data.output,names=bodyOutputNames(data);
+  if(!names||!output||typeof data.workspace_root!=='string'
     ||!path.isAbsolute(data.workspace_root)||path.normalize(data.workspace_root)!==data.workspace_root
-    ||output.temporary!==`Documents/.downloads/${managedId}.${data.attempt}.part`
-    ||output.target!==`Documents/${managedId}.pdf`||!Number.isSafeInteger(data.deadline_ms))throw failure('invalid-output');
+    ||output.temporary!==`Documents/.downloads/${names.stem}.part`
+    ||output.target!==names.target||!Number.isSafeInteger(data.deadline_ms))throw failure('invalid-output');
   return output;
 }
 function directories(root,output) {
@@ -33,7 +32,7 @@ function directories(root,output) {
     if(!info.isDirectory()||info.isSymbolicLink())throw failure('output-directory');
   }
   for(const [name,pair] of [[root,output.workspace],[path.join(root,'Documents'),output.documents],
-    [path.join(root,'Documents/.downloads'),output.staging]]) {
+    ...publishedDirectories(root,output),[path.join(root,'Documents/.downloads'),output.staging]]) {
     const info=fs.lstatSync(name);if(!info.isDirectory()||!same(info,pair))throw failure('output-directory');
   }
   }catch(error){error.bodyLocal=true;throw error;}

@@ -24,6 +24,7 @@ from allfold.persistence.paper_models import (
     LiteratureSummary, MaterialRecord,
     OutputOwnership, PaperMetadata, PaperRecord, PreprintResult, ResearchContext, ResearchWorkspace,
     ScreeningResult, SearchCandidate, SearchHistory, WorkspaceExclusion, WriteToken,
+    material_suffix, owns_original_path,
 )
 from allfold.paper_dates import collect_dates, first_public_date, merge_dates
 from allfold.pdf_facts import discovery_target_matches, merge_discovery_facts
@@ -62,7 +63,7 @@ __all__ = [
 _CORE = "SELECT paper_id, metadata_generation, operation_generation, body_generation FROM paper_core"
 _IDENTITIES = "SELECT paper_id, namespace, normalized_value FROM paper_identities"
 _METADATA = "SELECT paper_id, payload, abstract_generation FROM paper_metadata"
-_BODY = "SELECT * FROM paper_material WHERE kind = 'body'"
+_BODY = "SELECT * FROM paper_material WHERE suffix = 'body'"
 _PROJECTION = "SELECT paper_id, primary_namespace, primary_value, revision FROM paper_projection"
 _DOWNLOAD = "SELECT * FROM paper_download WHERE target_key = 'body'"
 _COMPLETION = "SELECT * FROM paper_completion"
@@ -86,14 +87,14 @@ def _summary_fields(payload, fallback_title="NULL"):
 _PAPER_SUMMARY = f"""NULL AS staging_id, p.paper_id, {_summary_fields('m.payload')}, p.primary_namespace,
     p.primary_value, NULL AS exclusion_id, body.available AS body_available"""
 _PAPER_SUMMARY_JOINS = """JOIN paper_metadata AS m USING (paper_id)
-    LEFT JOIN paper_material AS body ON body.paper_id = p.paper_id AND body.kind = 'body'"""
+    LEFT JOIN paper_material AS body ON body.paper_id = p.paper_id AND body.suffix = 'body'"""
 _STAGING_SUMMARY = f"""s.staging_id, p.paper_id, {_summary_fields('coalesce(m.payload, s.metadata)')},
     coalesce(p.primary_namespace, json_extract(s.identities, '$[0][0]')) AS primary_namespace,
     coalesce(p.primary_value, json_extract(s.identities, '$[0][1]')) AS primary_value,
     NULL AS exclusion_id, body.available AS body_available, 'staging' AS state"""
 _STAGING_SUMMARY_FROM = f"""FROM workspace_staging AS s LEFT JOIN paper_projection AS p ON p.paper_id = {_STAGING_OWNER}
     LEFT JOIN paper_metadata AS m ON m.paper_id = p.paper_id
-    LEFT JOIN paper_material AS body ON body.paper_id = p.paper_id AND body.kind = 'body'"""
+    LEFT JOIN paper_material AS body ON body.paper_id = p.paper_id AND body.suffix = 'body'"""
 
 
 def _identities(direct_ids: ExternalIds) -> tuple[DirectIdentity, ...]:
@@ -332,22 +333,24 @@ class PaperRepository:
         acquired_at = datetime.fromisoformat(body["acquired_at"])
         if acquired_at.utcoffset() is None:
             raise ValueError("Material acquisition requires a timezone")
-        return MaterialRecord(UUID(body["material_id"]), reference, body["source_version"], acquired_at,
+        paper_id, suffix = UUID(body["paper_id"]), body["suffix"]
+        if not owns_original_path(paper_id, suffix, reference.relative_path):
+            raise ValueError("Original path does not belong to the saved Paper material")
+        return MaterialRecord(paper_id, suffix, reference, body["source_version"], acquired_at,
             bool(body["available"]), (int(body["file_device"]), int(body["file_inode"])),
-            body["kind"], body["display_name"], body["acquisition"])
+            bool(body["is_pdf"]), json.loads(body["processing"]) if body["processing"] else None,
+            body["display_name"], body["acquisition"])
 
     def _decode_download(self, paper_id, row):
         if row is None:
             return None
-        captured = WriteToken(self.repository_id, paper_id, row["metadata_generation"],
-            row["operation_generation"], None, row["body_generation"])
+        captured = WriteToken(self.repository_id, paper_id, row["metadata_generation"], row["operation_generation"],
+                              None, row["body_generation"])
         token = DownloadToken(captured, row["attempt"], UUID(row["lifecycle_id"]),
             DirectIdentity(row["primary_namespace"], row["primary_value"]), row["target_key"],
-            UUID(row["material_id"]), row["task_id"],
-            UUID(row["expected_material_id"]) if row["expected_material_id"] else None,
-            row["operation"], row["mode"], row["display_name"])
-        return DownloadRecord(token, row["status"], row["reason"],
-            OutputOwnership.model_validate_json(row["output"]) if row["output"] else None)
+            row["task_id"], row["operation"], row["mode"], row["display_name"])
+        output = OutputOwnership.model_validate_json(row["output"]) if row["output"] else None
+        return DownloadRecord(token, row["status"], row["reason"], output)
 
     def get(self, paper_id: UUID) -> PaperRecord:
         with self._database.transaction() as connection:
@@ -832,7 +835,7 @@ class PaperRepository:
         changed_metadata = False
         if metadata is not None or added and not allow_frozen_aliases:
             row = connection.execute("""SELECT payload, abstract_generation,
-                EXISTS (SELECT 1 FROM paper_material WHERE paper_id = metadata.paper_id AND kind = 'body') AS acquired
+                EXISTS (SELECT 1 FROM paper_material WHERE paper_id = metadata.paper_id AND suffix = 'body') AS acquired
                 FROM paper_metadata AS metadata WHERE paper_id = ?""", (str(paper_id),)).fetchone()
             if row is None:
                 raise PaperDatabaseCorrupt("Paper metadata is missing")
@@ -1062,7 +1065,7 @@ class PaperRepository:
                 LEFT JOIN paper_projection AS p ON p.paper_id = CASE WHEN s.staging_id IS NULL
                     THEN r.paper_id ELSE {_STAGING_OWNER} END
                 LEFT JOIN paper_metadata AS m ON m.paper_id = p.paper_id
-                LEFT JOIN paper_material AS body ON body.paper_id = p.paper_id AND body.kind = 'body'
+                LEFT JOIN paper_material AS body ON body.paper_id = p.paper_id AND body.suffix = 'body'
                 LEFT JOIN workspace_exclusion AS saved_exclusion ON saved_exclusion.workspace_id = :workspace
                     AND saved_exclusion.exclusion_id = r.exclusion_id
                 LEFT JOIN workspace_exclusion AS e ON e.workspace_id = :workspace AND e.exclusion_id = coalesce(
@@ -1722,7 +1725,7 @@ class PaperRepository:
         with self._database.transaction() as connection:
             self._read(connection, paper_id)
             material_rows = connection.execute("""SELECT * FROM paper_material WHERE paper_id = ?
-                ORDER BY kind, acquired_at, material_id LIMIT ? OFFSET ?""", (str(paper_id), limit, offset))
+                ORDER BY CAST(substr(suffix, 12) AS INTEGER) LIMIT ? OFFSET ?""", (str(paper_id), limit, offset))
             task_rows = connection.execute("""SELECT * FROM paper_download WHERE paper_id = ?
                 ORDER BY (status IN ('queued', 'running')) DESC, rowid DESC LIMIT ? OFFSET ?""",
                 (str(paper_id), limit, offset))
@@ -1730,8 +1733,12 @@ class PaperRepository:
                     tuple(self._decode_download(paper_id, row) for row in task_rows))
 
     def _material(self, connection, paper_id, material_id):
-        row = connection.execute("SELECT * FROM paper_material WHERE paper_id = ? AND material_id = ?",
-                                 (str(paper_id), str(material_id))).fetchone()
+        try:
+            suffix = material_suffix(paper_id, material_id)
+        except ValueError as error:
+            raise StaleWriteError("Material ID does not identify an original of the captured Paper") from error
+        row = connection.execute("SELECT * FROM paper_material WHERE paper_id = ? AND suffix = ?",
+                                 (str(paper_id), suffix)).fetchone()
         if row is None:
             raise StaleWriteError("Original material association changed")
         return self._decode_material(row)
@@ -1754,13 +1761,14 @@ class PaperRepository:
     def mark_material_missing(self, paper_id, material):
         with self._database.transaction(write=True) as connection:
             saved = self._material(connection, paper_id, material.material_id)
-            if saved == material and saved.available:
-                self._set_material_missing(connection, paper_id, saved)
-            elif saved.reference != material.reference:
+            if saved.reference != material.reference or saved.file_identity != material.file_identity:
                 raise StaleWriteError("Original material association changed")
+            if saved.available:
+                self._set_material_missing(connection, paper_id, saved)
 
     def _set_material_missing(self, connection, paper_id, saved):
-        connection.execute("UPDATE paper_material SET available = 0 WHERE material_id = ?", (str(saved.material_id),))
+        connection.execute("UPDATE paper_material SET available = 0 WHERE paper_id = ? AND suffix = ?",
+                           (str(paper_id), saved.suffix))
         if saved.kind == "body":
             connection.execute("UPDATE paper_core SET body_generation = body_generation + 1 WHERE paper_id = ?",
                                (str(paper_id),))
@@ -1777,7 +1785,7 @@ class PaperRepository:
 
     def supplement_repair_attempt(self, paper_id, material_id):
         with self._database.transaction() as connection:
-            return self._download_record(connection, paper_id, str(material_id))
+            return self._download_record(connection, paper_id, material_suffix(paper_id, material_id))
 
     def _require_material_target(self, connection, paper, kind, mode, expected_material_id):
         if kind == 'body' and mode == 'initial':
@@ -1793,15 +1801,23 @@ class PaperRepository:
             if mode == 'replace' and (kind != 'body' or not original.available):
                 raise InvalidPaperState("Replacement requires a current body")
 
+    @staticmethod
+    def _next_supplement_suffix(connection, paper_id):
+        # Reserve numbers in admission order so simultaneous acquisitions never
+        # share a writable path or a material that has already been associated.
+        highest = connection.execute("""SELECT max(number) FROM (
+            SELECT CAST(substr(suffix, 12) AS INTEGER) AS number
+                FROM paper_material WHERE paper_id = ?
+            UNION ALL SELECT CAST(substr(target_key, 12) AS INTEGER)
+                FROM paper_download WHERE paper_id = ?)""", (str(paper_id), str(paper_id))).fetchone()[0]
+        return f"supplement-{(highest or 0) + 1}"
+
     def begin_download(self, token, *, lifecycle_id, kind='body', operation='download', mode='initial',
                        expected_material_id=None, display_name=None, require_abstract=False):
         if (kind not in {'body', 'supplement'} or operation not in {'download', 'import'}
                 or mode not in {'initial', 'repair', 'replace'} or (expected_material_id is None) != (mode == 'initial')
                 or kind == 'supplement' and mode == 'replace'):
             raise ValueError('Invalid material target')
-        material_id = uuid4()
-        expected_material_id = UUID(str(expected_material_id)) if expected_material_id is not None else None
-        target_key = 'body' if kind == 'body' else str(expected_material_id or material_id)
         with self._database.transaction(write=True) as connection:
             if token.repository_id != self.repository_id:
                 raise StaleWriteError("Different material Repository")
@@ -1811,26 +1827,31 @@ class PaperRepository:
             if kind == 'body' and mode == 'initial' and require_abstract and not paper.metadata.abstract:
                 raise InvalidPaperState("Initial body acquisition requires an Abstract")
             self._require_material_target(connection, paper, kind, mode, expected_material_id)
+            if kind == 'body':
+                target_key = 'body'
+            elif expected_material_id is None:
+                target_key = self._next_supplement_suffix(connection, paper.id)
+            else:
+                target_key = material_suffix(paper.id, expected_material_id)
             saved = self._download_record(connection, paper.id, target_key)
             if saved is not None and saved.active:
                 raise InvalidPaperState("Material target already has an acquisition")
-            if saved is not None and saved.token.output_id is not None and saved.output is not None:
+            if saved is not None and saved.output is not None and (kind != 'body' or mode != 'initial'):
                 raise InvalidPaperState("Previous material output must settle before retry")
             attempt = saved.token.attempt + 1 if saved else 1
             primary = paper.primary_identity
             if primary is None:
                 raise InvalidPaperState("Material acquisition requires a primary identity")
-            connection.execute("""INSERT INTO paper_download VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+            connection.execute("""INSERT INTO paper_download VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                 'queued', NULL, NULL) ON CONFLICT(paper_id, target_key) DO UPDATE SET
                 metadata_generation=excluded.metadata_generation, operation_generation=excluded.operation_generation,
                 body_generation=excluded.body_generation, attempt=excluded.attempt, lifecycle_id=excluded.lifecycle_id,
                 primary_namespace=excluded.primary_namespace, primary_value=excluded.primary_value,
-                material_id=excluded.material_id, task_id=excluded.task_id, expected_material_id=excluded.expected_material_id,
+                task_id=excluded.task_id,
                 operation=excluded.operation, mode=excluded.mode, display_name=excluded.display_name,
                 status='queued', reason=NULL, output=NULL""", (str(paper.id), target_key, paper.metadata_generation,
                 paper.operation_generation, paper.body_generation, attempt, str(lifecycle_id), primary.namespace, primary.value,
-                str(material_id), uuid4().hex, str(expected_material_id) if expected_material_id else None,
-                operation, mode, display_name))
+                uuid4().hex, operation, mode, display_name))
             self._changed(connection, paper.id)
             return self._download_record(connection, paper.id, target_key).token
 
@@ -1909,8 +1930,10 @@ class PaperRepository:
                 self._changed(connection, paper.id)
             return self._read(connection, paper.id)
 
-    def complete_download(self, token, *, size_bytes, source_url=None, pdf_source=None, fallback_used=None,
+    def complete_download(self, token, *, size_bytes, is_pdf, source_url=None, pdf_source=None, fallback_used=None,
                           direct_identities=None, source_version: str | None = None):
+        if type(is_pdf) is not bool:
+            raise ValueError("Original PDF type must be observed at association")
         if source_version is not None:
             if not isinstance(source_version, str) or not source_version.strip() or len(source_version) > 240:
                 raise ValueError("Material source version requires bounded explicit text")
@@ -1918,7 +1941,8 @@ class PaperRepository:
         with self._database.transaction(write=True) as connection:
             paper, saved = self._require_download(connection, token, settlement=True)
             if saved.status == 'completed':
-                if not self._material(connection, paper.id, token.material_id).available:
+                original = self._material(connection, paper.id, token.material_id)
+                if not original.available or original.reference.relative_path != token.relative_path:
                     raise StaleWriteError("The completed acquisition is no longer the available original")
                 return paper
             self._require_download(connection, token)
@@ -1931,16 +1955,24 @@ class PaperRepository:
                 pdf_source=pdf_source, fallback_used=fallback_used)
             if (pdf_source is None) != (fallback_used is None):
                 raise ValueError('Successful provenance is either finite and complete or unknown')
-            if token.expected_material_id is not None:
-                connection.execute("DELETE FROM paper_material WHERE material_id = ?", (str(token.expected_material_id),))
+            processing = json.dumps({"status": "pending", "task_id": uuid4().hex}) if is_pdf else None
             connection.execute("""INSERT INTO paper_material
-                (paper_id, material_id, kind, relative_path, source_url, source_version, size_bytes,
-                 acquired_at, available, pdf_source, fallback_used, display_name, acquisition, file_device, file_inode)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)""", (
-                    str(paper.id), str(token.material_id), token.kind, original.relative_path, original.source_url,
+                (paper_id, suffix, relative_path, source_url, source_version, size_bytes,
+                 acquired_at, available, pdf_source, fallback_used, display_name, acquisition,
+                 file_device, file_inode, is_pdf, processing)
+                VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(paper_id, suffix) DO UPDATE SET
+                    relative_path=excluded.relative_path, source_url=excluded.source_url,
+                    source_version=excluded.source_version, size_bytes=excluded.size_bytes,
+                    acquired_at=excluded.acquired_at, available=1,
+                    pdf_source=excluded.pdf_source, fallback_used=excluded.fallback_used,
+                    display_name=excluded.display_name, acquisition=excluded.acquisition,
+                    file_device=excluded.file_device, file_inode=excluded.file_inode,
+                    is_pdf=excluded.is_pdf, processing=excluded.processing""", (
+                    str(paper.id), token.target_key, original.relative_path, original.source_url,
                     source_version, original.size_bytes, datetime.now(timezone.utc).isoformat(), original.pdf_source,
                     None if original.fallback_used is None else int(original.fallback_used),
-                    token.display_name, token.operation, *map(str, saved.output.file)))
+                    token.display_name, token.operation, *map(str, saved.output.file), int(is_pdf), processing))
             if token.kind == 'body':
                 connection.execute('UPDATE paper_core SET body_generation = body_generation + 1 WHERE paper_id = ?',
                                    (str(paper.id),))

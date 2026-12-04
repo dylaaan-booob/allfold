@@ -678,7 +678,7 @@ def test_confirmed_missing_original_refuses_stale_download_and_preserves_metadat
             saved = seed_body(repository, paper.token, 'Documents/shared.pdf', source_version='Version of Record')
         saved_view = client.get('/api/ui/workspace').json()['papers'][0]
         download = request | dict(qualification=download_qualification(saved_view['download']))
-        file.unlink()
+        (workspace / saved.body.relative_path).unlink()
 
         checked = client.post(f'{endpoint}/body/open', json=request | dict(body_generation=saved.body_generation))
         assert checked.status_code == 200 and checked.json()['outcome'] == 'missing'

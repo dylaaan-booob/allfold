@@ -349,8 +349,8 @@ process.once('uncaughtException',failFixture);
     assert.equal(localCases.length,1);
     const {repaired_path:repairedPath,...local}=localCases[0];
     assert.deepEqual(local,{type:'fixture_local',status:'settled',retry_attempt:2});
-    assert.match(repairedPath,/^Documents\/[a-f0-9-]{36}\.pdf$/);
-    assert.notEqual(repairedPath,`Documents/${publicCases[0].paper}.pdf`);
+    assert.match(repairedPath,/^Documents\/[a-f0-9-]{36}\/body\/original-[a-f0-9]{32}\.pdf$/);
+    assert.notEqual(repairedPath,publicCases[0].original_path);
     assert.deepEqual(shellCalls,['open','locate','open','open','open']);
     assert.equal(requests.filter(r=>r.url==='/public').length,1,'the new Download after Restore reuses the eligible large cached response');
     assert.deepEqual(fs.readFileSync(path.join(profile,'workspace',repairedPath)),cacheablePDF);
@@ -364,7 +364,7 @@ process.once('uncaughtException',failFixture);
     assert.equal(requests.filter(r=>r.url==='/private-leak'||r.url==='/unsafe-leak').length,0);
     assert.deepEqual(drains,[{type:'fixture_drain',status:'settled'}]);
     assert.equal(ebscoCase?.status,'completed');
-    assert.deepEqual(fs.readFileSync(path.join(profile,'workspace/Documents',ebscoCase.paper+'.pdf')),licensedBytes);
+    assert.deepEqual(fs.readFileSync(path.join(profile,'workspace',ebscoCase.original_path)),licensedBytes);
     assert.equal(requests.filter(r=>r.url==='/fixture-publisher-pdf' || r.url==='/fixture-publisher').length,0,
       'the prepared EBSCO body completes before publisher discovery');
     assert.equal(requests.filter(r=>r.url==='/fixture-preprint').length,0);
@@ -391,7 +391,7 @@ process.once('uncaughtException',failFixture);
     assert.equal(requests.filter(r=>r.url.startsWith('/blocked.pdf')).length,0,'private CDN DNS is refused before headers');
     assert.equal(requests.filter(r=>r.headers.host.startsWith('ieeexplore.ieee.org:')).length,2,'reader response and its qualified PDF only');
     assert.equal(requests.filter(r=>r.url==='/body?Signature=A%2FB').length,1);
-    const first=cases[0];assert.deepEqual(fs.readFileSync(path.join(profile,'workspace/Documents',first.paper+'.pdf')),payload);
+    const first=cases[0];assert.deepEqual(fs.readFileSync(path.join(profile,'workspace',first.original_path)),payload);
     console.log('BODY STREAM PASS '+JSON.stringify(cases.map(({path,status})=>({path,status}))));
   }finally {Readable.fromWeb=realFromWeb;fs.openSync=realOpen;fs.write=realWrite;fs.fsync=realFsync;fs.close=realClose;await browser.close();window.destroy();
     await Promise.all([server,secureServer].map(listener=>{listener.closeAllConnections();return new Promise(resolve=>listener.close(resolve));}));}

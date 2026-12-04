@@ -2,17 +2,32 @@
 const fs=require('node:fs'),path=require('node:path');
 const same=(info,pair)=>Array.isArray(pair)&&pair.length===2&&info.dev===pair[0]&&info.ino===pair[1];
 const failure=()=>Object.assign(Error('native-output'),{bodyLocal:true});
+const UUID=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+const TASK=/^[a-f0-9]{32}$/;
+
+function bodyOutputNames({paper_id: paper,task_id: task,parent_task_id: parent,attempt}){
+  // The Browser operation can be a child of the acquisition that owns the file.
+  const acquisition=parent??task;
+  if(typeof paper!=='string'||typeof task!=='string'||typeof acquisition!=='string'
+    ||!UUID.test(paper)||!TASK.test(task)||!TASK.test(acquisition)
+    ||!Number.isSafeInteger(attempt)||attempt<1)return null;
+  return {stem:`${paper}.${attempt}.${acquisition}`,target:`Documents/${paper}/body/original-${acquisition}.pdf`};
+}
+
+function publishedDirectories(root,output){
+  const material=path.dirname(path.join(root,output.target));
+  return [[path.dirname(material),output.paper_directory],[material,output.material_directory]];
+}
+
 class NativeOutput {
   constructor(data) {
     this.root=data.workspace_root;this.proof=data.output;
-    const p=this.proof, managedId=data.managed_material_id??data.paper_id;
-    const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
-    if(!uuid.test(data.paper_id)||!uuid.test(managedId)
-      ||!Number.isSafeInteger(data.attempt)||data.attempt<1||!Number.isSafeInteger(data.deadline_ms)
-      ||!path.isAbsolute(this.root)||path.normalize(this.root)!==this.root||!p||p.file!==null
+    const p=this.proof,names=bodyOutputNames(data);
+    if(!names||!Number.isSafeInteger(data.deadline_ms)
+      ||typeof this.root!=='string'||!path.isAbsolute(this.root)||path.normalize(this.root)!==this.root||!p||p.file!==null
       ||typeof p.temporary!=='string'
-      ||!new RegExp(`^Documents/\\.downloads/${data.paper_id}\\.${data.attempt}\\.[a-f0-9]{32}\\.native/body\\.part$`).test(p.temporary)
-      ||p.target!==`Documents/${managedId}.pdf`)throw failure();
+      ||!new RegExp(`^Documents/\\.downloads/${names.stem.replaceAll('.','\\.')}\\.[a-f0-9]{32}\\.native/body\\.part$`).test(p.temporary)
+      ||p.target!==names.target)throw failure();
     this.filename=path.join(this.root,p.temporary);this.directory=path.dirname(this.filename);this.file=null;
     this.check();this.absent();
   }
@@ -23,7 +38,8 @@ class NativeOutput {
         current=path.join(current,part);if(!fs.lstatSync(current).isDirectory())throw failure();
       }
       for(const [name,pair,privateDirectory] of [[this.root,this.proof.workspace],
-        [path.join(this.root,'Documents'),this.proof.documents],[path.join(this.root,'Documents/.downloads'),this.proof.staging],
+        [path.join(this.root,'Documents'),this.proof.documents],...publishedDirectories(this.root,this.proof),
+        [path.join(this.root,'Documents/.downloads'),this.proof.staging],
         [path.join(this.root,'Documents/.downloads/.cleanup'),this.proof.disposal,true],[this.directory,this.proof.native_directory,true]]) {
         const info=fs.lstatSync(name);
         if(!info.isDirectory()||!same(info,pair)||privateDirectory&&((info.mode&0o777)!==0o700||info.uid!==process.getuid()))throw failure();
@@ -70,4 +86,4 @@ class NativeOutput {
     }
   }
 }
-module.exports={NativeOutput};
+module.exports={NativeOutput,bodyOutputNames,publishedDirectories};
