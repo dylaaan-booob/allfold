@@ -2,14 +2,58 @@
 from concurrent.futures import Future
 from pathlib import Path
 from time import monotonic, sleep
-from uuid import UUID
 
 from fastapi.testclient import TestClient
+import pytest
 
-from allfold.persistence.paper_repository import PaperRepository
+from allfold.application.research import PaperTarget
+from allfold.persistence.paper_repository import InvalidPaperState, PaperRepository
 from allfold.web.app import create_app
 from electron_test_helpers import PendingBridge
 from library_application_helpers import create_paper
+
+
+def test_desktop_can_reset_staging_without_screening_or_editing_context(tmp_path):
+    from allfold.models import ExternalIds
+    from allfold.persistence.paper_models import PaperMetadata, SearchCandidate
+    from electron_test_helpers import OfflineBridge
+
+    config, workspace, paper = create_paper(tmp_path)
+    with PaperRepository.open(workspace) as repository:
+        topic, = repository.list_workspaces()
+        search = repository.start_search(topic.id, {'provider': 'openalex', 'expression': 'isolated sample'})
+        repository.save_search_batch(topic.id, search, (
+            SearchCandidate(ExternalIds(pmid='102'), PaperMetadata(title='Staged Paper')),
+        ), retrieved_count=1)
+        repository.finish_search(topic.id, search, reason='exhausted')
+
+    app = create_app(config, electron_bridge=OfflineBridge(), diagnostics_root=tmp_path / 'logs')
+    with TestClient(app, base_url='http://localhost') as client:
+        state = client.get('/api/ui/workspace')
+        client.headers['X-Allfold-State-Context'] = state.headers['X-Allfold-State-Context']
+        path = '/api/research/workspaces'
+        target = dict(repository_id=str(paper.repository_id), workspace_id=str(topic.id))
+        body = dict(csrf_token=state.json()['csrf_token'], target=target)
+
+        def read(scope, **params):
+            response = client.get(path + '/views/read', params=dict(target, scope=scope, **params))
+            assert response.is_success, response.text
+            return response.json()
+
+        assert read('staging')['items'][0]['title'] == 'Staged Paper'
+        reset = client.post(path + '/actions/reset-staging', json=body)
+        assert reset.status_code == 200, reset.text
+        assert read('staging')['items'] == []
+        assert read('search', search_id=str(search))['search']['retrieved_count'] == 1
+        assert read('papers')['items'][0]['paper_id'] == str(paper.id)
+        screening = {'action': 'exclude', 'records': [{'paper_id': str(paper.id)}]}
+        assert not client.post(path + '/actions/screen', json=body | {'screening': screening}).is_success
+        context = read('context')
+        update = {'revision': context['revision'], 'context': {'topic': 'Obsolete desktop edit'}}
+        assert not client.post(path + '/actions/context', json=body | {'update': update}).is_success
+        assert read('context') == context
+        detail = read('paper', paper_id=str(paper.id))['paper']
+        assert [item['name'] for item in detail['workspaces']] == [topic.name]
 
 
 def test_native_import_stops_only_current_web_completion_after_body_commit(tmp_path):
@@ -37,13 +81,17 @@ def test_native_import_stops_only_current_web_completion_after_body_commit(tmp_p
         client.headers['X-Allfold-State-Context'] = snapshot.headers['X-Allfold-State-Context']
         body = dict(csrf_token=app.state.csrf_token, repository_id=str(paper.repository_id))
         route = f'/api/papers/{paper.id}'
-        started = client.post(f'{route}/completion', json=body | dict(operation='web'))
-        assert started.status_code == 202, started.text
+        target = PaperTarget(repository_id=paper.repository_id, paper_id=paper.id)
+        assert client.post(f'{route}/completion', json=body | dict(operation='web')).status_code == 404
+        started = app.state.research.complete_metadata(target, 'web')
         assert bridge.dispatched.wait(2)
-        task = UUID(started.json()['task_id']).hex
+        task = started.task_id.hex
         try:
-            refused = client.post(f'{route}/completion', json=body | dict(operation='api'))
-            assert refused.status_code == 409
+            with pytest.raises(InvalidPaperState):
+                app.state.research.complete_metadata(target, 'api')
+            professional = client.post(f'{route}/materials/acquire', json=body | dict(
+                material=dict(kind='supplement', operation='download', url='https://public.example/appendix.pdf')))
+            assert professional.status_code == 422
             injected = client.post(f'{route}/materials/acquire', json=body | dict(
                 material=dict(kind='body', operation='import', path=str(original))))
             assert injected.status_code == 422

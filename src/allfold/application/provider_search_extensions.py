@@ -61,7 +61,7 @@ def _europe_keyword(run, expression, issns, start, end, scope):
         raise _ProviderLimit('Europe PMC: expression exceeds the native GET request budget')
     groups = ((),) if scope == 'preprint' else tuple(request_groups(issns, params))
     for group in groups:
-        followed = set(group)
+        effective_issns = set(group)
         for rows, total in run.client.europe_pages(params(group)['query'], page_size=lambda: run.page_size(1000)):
             if len(groups) == 1:
                 run.matched_total = total
@@ -75,7 +75,7 @@ def _europe_keyword(run, expression, issns, start, end, scope):
                     continue
                 if ((scope == 'preprint' and record.publication_type != 'preprint') or
                         (scope == 'journal' and (record.publication_type != 'journal'
-                         or not followed.intersection(record.journal_issns)))):
+                         or not effective_issns.intersection(record.journal_issns)))):
                     run.problem = 'Europe PMC: returned publication is outside the effective scope'
                     continue
                 accepted.append(record)

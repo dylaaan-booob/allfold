@@ -19,7 +19,7 @@
   <link rel="stylesheet" href="workbench.css">
   <link rel="stylesheet" href="workspace-layout.css">
   <link rel="stylesheet" href="developer-inspector.css">
-  <link rel="stylesheet" href="style-page.css">
+  <link rel="stylesheet" href="appearance-panel.css">
   <script defer src="ui-diagnostics.js"></script>
   <script defer src="ui-preferences.js"></script>
   <script defer src="appearance.js"></script>
@@ -34,7 +34,6 @@
   <script defer src="workspace-navigation.js"></script>
   <script defer src="workspace-layout.js"></script>
   <script defer src="case-artwork.js"></script>
-  <script defer src="style-page.js"></script>
   <script defer src="array-debug.js"></script>
   <script defer src="array-scene.js"></script>
   <script defer src="library-canvas.js"></script>
@@ -43,6 +42,7 @@
   <script defer src="paragraph-layout.js"></script>
   <script defer src="assets/vendor/cropperjs-1.7.0/cropper.min.js"></script>
   <script defer src="paper-dates.js"></script>
+  <script defer src="paper-deletion.js"></script>
   <script defer src="research-workspaces.js"></script>
   <script defer src="research.js"></script>
   <script defer src="workspace.js"></script>
@@ -56,18 +56,15 @@
 <body data-workbench="allfold">
   <header class="masthead">
     <div class="identity"><svg class="identity-mark" viewBox="0 0 66 46" aria-hidden="true"><path d="M9 8h18v30H9zM39 8h18v30H39zM27 8l12 4v26l-12-4z" fill="none" stroke="currentColor"/><path d="M33 4v38" stroke="var(--accent)"/></svg><div><strong>ALLFOLD</strong><small>研究档案馆 / Local journal archive</small></div></div>
-    <div class="header-browse"><div class="view-nav-scroll"><nav class="view-nav" aria-label="Workspace views">
+    <div class="header-browse"><div class="view-nav-scroll"><nav class="view-nav" aria-label="Allfold views">
       <span id="view-nav-plate" aria-hidden="true"><span class="nav-clip"><span class="nav-inverse"></span></span></span>
       <button id="workspace-open" aria-current="page" disabled><small>01</small><span class="nav-label">WORKSPACE</span></button>
-      <button id="workflows-open" disabled><small>02</small><span class="nav-label">WORKFLOWS</span></button>
-      <button id="library-open" disabled><small>03</small><span class="nav-label">LIBRARY</span></button>
-      <button id="style-open" disabled><small>04</small><span class="nav-label">STYLE</span></button>
-      <button id="settings-open" disabled><small>05</small><span class="nav-label">SETTINGS</span></button>
+      <button id="library-open" disabled><small>02</small><span class="nav-label">LIBRARY</span></button>
+      <button id="browser-open" disabled><small>03</small><span class="nav-label">BROWSER</span></button>
+      <button id="settings-open" disabled><small>04</small><span class="nav-label">SETTINGS</span></button>
     </nav></div></div>
     <div class="header-utilities" role="group" aria-label="Allfold tools">
-      <button id="browser-open" class="s-button" type="button" aria-pressed="false">BROWSER</button>
       <button id="search-open" class="s-button" type="button" aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K">QUICK OPEN</button>
-      <button id="history-open" class="s-button" type="button" aria-haspopup="dialog">HISTORY</button>
       <button id="developer-inspector-open" class="s-button" type="button" aria-controls="developer-inspector" aria-expanded="false" hidden>INSPECTOR</button>
     </div>
   </header>
@@ -119,24 +116,6 @@
   </aside>
   <div id="workbench-content">
   <div id="allfold-pane">
-  <section id="workflows-page" class="workbench-layout configuration-ui" hidden inert aria-label="Workflows">
-    <div id="workflows-content" class="workspace-content">
-      <section id="login-main" class="workflow-section" aria-labelledby="login-heading">
-        <header class="workflow-heading"><h2 id="login-heading" tabindex="-1">Login</h2>
-          <div class="workflow-actions">
-            <button id="login-start" type="button" class="s-button" disabled>Prepare</button>
-            <button id="login-cancel" type="button" class="s-button" hidden>Cancel</button>
-          </div>
-        </header>
-        <p id="login-status" role="status" aria-live="polite">正在读取已保存的 Services…</p>
-        <div id="login-services" aria-label="Saved Access Services"></div>
-        <details id="login-access">
-          <summary>Institution access</summary>
-          <div id="login-access-settings"></div>
-        </details>
-      </section>
-    </div>
-  </section>
   <main id="selected-view" aria-label="Workspace">
   <section id="list-view" class="workbench-layout" aria-label="Workspace LIST">
     <nav class="navigation-rail" aria-label="LIST navigation">
@@ -146,15 +125,15 @@
       <div class="sidebar-resize" role="separator" tabindex="0" aria-label="Resize Index" aria-orientation="vertical"></div>
       <div class="sidebar-heading"><span>INDEX</span><button data-sidebar-close aria-label="Close Index">×</button></div>
       <div class="research-workspace-controls">
-        <select id="research-workspace-select" aria-label="Research Workspace" disabled><option value="">Repository</option></select>
+        <select id="research-workspace-select" aria-label="Active Workspace" disabled><option value="">Select a Workspace</option></select>
         <div class="research-workspace-actions">
           <button id="research-workspace-create" class="s-button" type="button" disabled>New Workspace</button>
           <button id="research-workspace-rename" class="s-button" type="button" disabled>Rename</button>
-          <button id="research-workspace-delete" class="s-button" type="button" disabled>Delete</button>
+          <button id="research-workspace-remove" class="s-button" type="button" disabled>Remove</button>
         </div>
-        <details id="research-workspace-deleted" hidden>
-          <summary>Deleted Workspaces</summary>
-          <ul id="research-workspace-deleted-list"></ul>
+        <details id="research-workspace-removed" hidden>
+          <summary>Removed Workspaces</summary>
+          <ul id="research-workspace-removed-list"></ul>
         </details>
       </div>
       <select id="list-source-filter" aria-label="Filter by source" disabled><option value="">All sources</option></select>
@@ -168,11 +147,9 @@
           <button type="button" class="s-button" data-research-tab="history" aria-pressed="false">Search History</button>
         </nav>
         <nav id="research-literature-tabs" aria-label="Literature" class="research-tabs">
-          <button type="button" class="s-button" data-research-view="staging">Staging</button>
           <button type="button" class="s-button" data-research-view="reader" aria-pressed="true">Papers</button>
+          <button type="button" class="s-button" data-research-view="staging" aria-pressed="false">Staging</button>
           <button type="button" class="s-button" data-research-view="exclusions">Exclusions</button>
-          <button type="button" class="s-button" data-research-view="library_papers">Add from Library</button>
-          <button type="button" class="s-button" data-research-view="papers">Screen Papers</button>
         </nav>
       </div>
       <section id="research-view" hidden aria-label="Research Workspace content">
@@ -182,6 +159,7 @@
       <p id="load-status" role="status">正在载入 Workspace…</p>
       <div id="list-empty-state" hidden>
         <p id="list-empty" role="status"></p>
+        <button id="list-new-workspace" class="s-button" type="button" hidden>New Workspace</button>
         <button id="list-clear-source" class="s-button" type="button" hidden>Clear filter</button>
       </div>
       <div id="list-reader" hidden>
@@ -194,8 +172,9 @@
               <div><dt>Dates</dt><dd data-date-set="ordinary"></dd></div>
               <div><dt>Preprint</dt><dd data-date-set="preprint"></dd></div>
             </dl>
-            <h2 id="paper-abstract-heading">Abstract</h2>
+            <h2 id="paper-abstract-heading" tabindex="-1">Abstract</h2>
             <div id="paper-abstract"></div>
+            <button id="paper-abstract-input" class="s-button" type="button" hidden>Add Abstract</button>
           </div>
         </article>
       </div>
@@ -225,31 +204,23 @@
             <dl><dt>Providers</dt><dd id="paper-providers"></dd></dl>
           </section>
           <section>
+            <h2>Workspaces</h2>
+            <p id="paper-workspaces" role="status"></p>
+          </section>
+          <section>
             <h2>Preprint Evidence</h2>
             <ol id="paper-date-evidence"></ol>
           </section>
-          <section id="paper-completion">
-            <h2>Metadata Completion</h2>
-            <div class="paper-action-row">
-              <button id="paper-complete-api" class="s-button" type="button">API Completion</button>
-              <button id="paper-complete-web" class="s-button" type="button">Web Completion</button>
-              <button id="paper-completion-retry" class="s-button" type="button" hidden>重试</button>
-              <button id="paper-completion-cancel" class="s-button" type="button" hidden>取消补全</button>
-            </div>
+          <section id="paper-completion" hidden>
             <p id="paper-completion-status" role="status" hidden></p>
+            <button id="paper-completion-cancel" class="s-button" type="button" hidden>取消补全</button>
           </section>
           <section>
             <details id="paper-materials">
               <summary>Materials</summary>
               <div class="paper-action-row">
-                <button id="paper-body-import" class="s-button" type="button">导入正文</button>
-                <button id="paper-body-fetch" class="s-button" type="button" hidden>重新下载正文</button>
                 <button id="paper-supplement-import" class="s-button" type="button">导入 Supplement</button>
               </div>
-              <form id="paper-supplement-download" class="paper-action-row">
-                <input id="paper-supplement-url" type="url" aria-label="Supplement URL" placeholder="Supplement URL" required>
-                <button class="s-button" type="submit">下载 Supplement</button>
-              </form>
               <ul id="paper-material-list"></ul>
               <ul id="paper-material-tasks" aria-label="Supplement tasks"></ul>
               <div class="paper-action-row">
@@ -269,45 +240,43 @@
         </nav>
         <div class="paper-action-row">
           <button id="paper-download" class="s-button" type="button">Download</button>
+          <button id="paper-body-import" class="s-button" type="button">导入正文</button>
           <button id="paper-download-cancel" class="s-button" type="button" hidden>Cancel</button>
           <button id="paper-locate" class="s-button" type="button" hidden>定位 PDF</button>
         </div>
         <div class="paper-action-status">
           <p id="paper-download-status" role="status"></p>
         </div>
-        <div class="paper-destructive-actions" role="group" aria-label="Destructive actions">
-        </div>
       </section>
     </aside>
     <nav class="tool-rail" aria-label="LIST tools"><button class="rail-button" data-sidebar-trigger="info" aria-controls="list-sidebar" title="INFO" aria-label="Info"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7v1"/></svg></button></nav>
   </section>
   </main>
-  <section id="style-view" class="workbench-layout" hidden inert aria-labelledby="style-title">
-    <div id="style-content" class="workspace-content">
-      <header class="style-heading">
-        <h1 id="style-title">Style</h1>
-        <span id="style-status" role="status"></span>
-      </header>
-    </div>
-  </section>
   <section id="configuration-workspace" hidden class="configuration-ui" aria-label="Workspace configuration">
     <div class="s-content">
-      <section id="library-view" hidden class="configuration-page" aria-label="Library"></section>
+      <section id="library-view" hidden class="configuration-page" aria-label="Library">
+        <nav id="library-view-navigation" aria-label="Library views">
+          <button id="library-sources-tab" type="button" class="s-button" aria-controls="library-sources-view" aria-pressed="true">Sources</button>
+          <button id="library-papers-tab" type="button" class="s-button" aria-controls="library-papers-view" aria-pressed="false">Papers</button>
+        </nav>
+        <div id="library-sources-view" class="library-surface"></div>
+        <div id="library-papers-view" class="library-surface" hidden></div>
+      </section>
       <template id="library-array-template">
-        <section id="library-array" data-inspection="browse" aria-label="Journal ARRAY">
-          <canvas id="array" tabindex="0" aria-label="期刊档案架"></canvas>
+        <section id="library-array" data-inspection="browse" aria-label="Source ARRAY">
+          <canvas id="array" tabindex="0" aria-label="来源档案架"></canvas>
           <div id="library-array-status" role="status" hidden></div>
           <p id="array-empty" class="s-empty" role="status" hidden></p>
           <div class="collection" hidden>
             <div id="journal-tick-label" role="tooltip" hidden></div>
             <div class="collection-bottom">
-              <div class="selection-count"><i class="array-widget-handle" data-widget="count" role="button" tabindex="0" aria-label="移动期刊计数">⠿</i><span>JOURNAL</span><div><strong id="selection-number">00</strong><small id="selection-total">/ 00</small></div></div>
-              <div class="journal-navigation"><i class="array-widget-handle" data-widget="ruler" role="button" tabindex="0" aria-label="移动期刊刻度">⠿</i><button id="previous-journal" aria-label="上一本期刊">↑</button><div id="journal-ticks" aria-label="期刊刻度"></div><button id="next-journal" aria-label="下一本期刊">↓</button></div>
+              <div class="selection-count"><i class="array-widget-handle" data-widget="count" role="button" tabindex="0" aria-label="移动来源计数">⠿</i><span>SOURCE</span><div><strong id="selection-number">00</strong><small id="selection-total">/ 00</small></div></div>
+              <div class="journal-navigation"><i class="array-widget-handle" data-widget="ruler" role="button" tabindex="0" aria-label="移动来源刻度">⠿</i><button id="previous-journal" aria-label="上一个来源">↑</button><div id="journal-ticks" aria-label="来源刻度"></div><button id="next-journal" aria-label="下一个来源">↓</button></div>
               <div class="group-navigation"><i class="array-widget-handle" data-widget="group" role="button" tabindex="0" aria-label="移动货架导航">⠿</i><button id="previous-group" aria-label="上一货架">←</button><div><small id="group-number"></small><strong id="group-name"></strong></div><button id="next-group" aria-label="下一货架">→</button></div>
               <button id="open-journal-more" class="s-button" type="button" disabled>Inspect</button>
             </div>
           </div>
-          <section id="journal-view" aria-label="Journal Inspection" inert hidden>
+          <section id="journal-view" aria-label="Source Inspection" inert hidden>
             <div class="inspection-controls">
               <div class="inspection-heading" data-journal-widget="inspectionHeading"><i class="array-widget-handle" data-widget="inspectionHeading" role="button" tabindex="0" aria-label="移动 Inspection 标题">⠿</i><span>INSPECTION</span></div>
               <div class="review-back" data-journal-widget="inspectionBack"><i class="array-widget-handle" data-widget="inspectionBack" role="button" tabindex="0" aria-label="移动 Return 按钮">⠿</i><button id="back" class="s-button" type="button">← RETURN TO ARRAY</button></div>
@@ -316,7 +285,28 @@
           <div class="array-debug-handle" id="debug-bottom" role="separator" tabindex="0" aria-label="调整 ARRAY 高度" aria-orientation="horizontal"></div>
         </section>
       </template>
-      <section id="settings-view" hidden class="configuration-page" aria-label="Settings"></section>
+      <section id="settings-view" hidden class="configuration-page" aria-label="Settings">
+        <section id="login-main" class="workflow-section" data-settings-section="access" aria-labelledby="login-heading" hidden>
+          <header class="workflow-heading"><h2 id="login-heading" tabindex="-1">Login</h2>
+            <div class="workflow-actions">
+              <button id="login-start" type="button" class="s-button" disabled>Prepare</button>
+              <button id="login-cancel" type="button" class="s-button" hidden>Cancel</button>
+            </div>
+          </header>
+          <p id="login-status" role="status" aria-live="polite">正在读取已保存的 Services…</p>
+          <div id="login-services" aria-label="Saved Access Services"></div>
+          <details id="login-access">
+            <summary>Institution access</summary>
+            <div id="login-access-settings"></div>
+          </details>
+        </section>
+        <section id="settings-appearance" data-settings-section="appearance" aria-labelledby="appearance-title" hidden>
+          <header class="style-heading">
+            <h2 id="appearance-title">Appearance</h2>
+            <span id="style-status" role="status"></span>
+          </header>
+        </section>
+      </section>
     </div>
   </section>
   </div>
@@ -358,15 +348,6 @@
       </section>
     </aside>
     <div id="settings-shell" hidden></div>
-    <div id="paper-dev-tools" hidden role="group" aria-label="Paper developer tools">
-      <span>PAPER</span>
-      <label><input type="checkbox" data-paper-reset="abstract"> Abstract</label>
-      <label><input type="checkbox" data-paper-reset="authors"> Authors</label>
-      <label><input type="checkbox" data-paper-reset="publication_date"> Date</label>
-      <button id="paper-reset-fields" type="button" disabled>REST</button>
-      <button id="paper-abstract-input" type="button" disabled>INPUT</button>
-      <span id="paper-tools-status" role="status" aria-live="polite"></span>
-    </div>
     <span id="snapshot-label">WORKSPACE</span></footer>
   <section id="app-notice-popover" popover aria-label="消息详情">
     <p id="app-notice-popover-summary"></p><div id="app-notice-popover-messages"></div>
@@ -381,8 +362,8 @@
     <p id="workspace-search-empty" role="status"></p>
   </dialog>
   <dialog id="history-dialog" class="s-dialog" aria-labelledby="history-title">
-    <h2 id="history-title">任务历史</h2>
-    <label>Service <select id="history-service-filter" aria-label="History Service"><option value="">All Services</option></select></label>
+    <h2 id="history-title">Task History</h2>
+    <label>Service <select id="history-service-filter" aria-label="Task History Service"><option value="">All Services</option></select></label>
     <p class="s-help">最近任务与结果；历史仅供回顾。诊断包只含受限的结构化记录，在本地下载，不自动上传。</p>
     <p id="history-status" class="s-help" role="status" aria-live="polite"></p>
     <div id="history-records"></div>
@@ -393,7 +374,7 @@
     <form id="research-workspace-form">
       <div class="s-dialog-body">
         <label id="research-workspace-name-label">Name <input id="research-workspace-name" maxlength="120" autocomplete="off" required></label>
-        <p id="research-workspace-delete-message" hidden></p>
+        <p id="research-workspace-remove-message" hidden></p>
         <p id="research-workspace-error" class="s-field-error" role="status" aria-live="polite"></p>
       </div>
       <div class="s-actions">
@@ -402,17 +383,39 @@
       </div>
     </form>
   </dialog>
-  <dialog id="paper-tools-dialog" class="s-dialog" aria-labelledby="paper-tools-title">
-    <h2 id="paper-tools-title">Input Abstract</h2>
-    <div class="s-dialog-body">
-      <p id="paper-tools-paper"></p>
-      <label id="paper-input-label">Abstract<textarea id="paper-input-text" rows="12"></textarea></label>
-      <p id="paper-dialog-error" class="s-field-error" role="status" aria-live="polite"></p>
-    </div>
-    <div class="s-actions">
-      <button id="paper-dialog-cancel" class="s-button" type="button">Cancel</button>
-      <button id="paper-dialog-save" class="s-button s-primary" type="button">Save</button>
-    </div>
+  <dialog id="paper-deletion-dialog" class="s-dialog" aria-labelledby="paper-deletion-title">
+    <h2 id="paper-deletion-title">Delete Unreferenced Papers</h2>
+    <form id="paper-deletion-form">
+      <div class="s-dialog-body">
+        <p id="paper-deletion-summary"></p>
+        <fieldset id="paper-deletion-options" class="s-setting-group" disabled hidden>
+          <legend>Managed files</legend>
+          <label><input id="paper-deletion-trash" type="radio" name="disposition" value="trash" checked> Move to Trash</label>
+          <label><input type="radio" name="disposition" value="permanent"> Delete Permanently</label>
+          <p id="paper-deletion-hint" class="s-help"></p>
+          <p class="s-help">Close these materials in other apps and stop any external AI tools using them before deleting.</p>
+        </fieldset>
+        <p id="paper-deletion-status" role="status" aria-live="polite"></p>
+      </div>
+      <div class="s-actions">
+        <button id="paper-deletion-close" class="s-button" type="button" autofocus>Cancel</button>
+        <button id="paper-deletion-submit" class="s-button s-primary" type="submit" disabled>Delete</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="paper-abstract-dialog" class="s-dialog" aria-labelledby="paper-abstract-title">
+    <h2 id="paper-abstract-title">Add Abstract</h2>
+    <form id="paper-abstract-form">
+      <div class="s-dialog-body">
+        <p id="paper-abstract-paper"></p>
+        <label id="paper-input-label">Abstract<textarea id="paper-input-text" rows="12" required></textarea></label>
+        <p id="paper-dialog-error" class="s-field-error" role="status" aria-live="polite"></p>
+      </div>
+      <div class="s-actions">
+        <button id="paper-dialog-cancel" class="s-button" type="button">Cancel</button>
+        <button id="paper-dialog-save" class="s-button s-primary" type="submit">Save</button>
+      </div>
+    </form>
   </dialog>
 </body>
 </html>

@@ -122,9 +122,18 @@ test('sandbox preload enforces the shared wire bounds, including required and li
   }
   for(const [view,viewName] of fields.ui_view.enum.entries()){
     for(const [layout,layoutName] of fields.ui_layout.enum.entries()){
-      submit({...base,ui_view:view,ui_layout:layout},viewName===(layoutName==='list'?'workspace':'library'));
+      submit({...base,ui_view:view,ui_layout:layout},viewName==='library' || (viewName==='workspace' && layoutName==='list'));
     }
   }
+});
+
+test('Library Papers reports its shared LIST layout through the sandbox bridge',()=>{
+  const {renderer,output}=start(),page=renderer({workspaceNavigation:{current:()=>'library'}},{libraryPapers:true});
+  page.emit('error',new ErrorEvent({error:new TypeError('fixture'),filename:origin+'/static/ui/library-navigation.js'}));
+  assert.equal(page.packets.length,1);
+  assert.equal(output[0].ui_script,'library-navigation.js');
+  assert.equal(output[0].ui_view,'library');
+  assert.equal(output[0].ui_layout,'list');
 });
 
 test('a reloaded renderer cannot replenish the startup budget or repeat an earlier fingerprint',()=>{

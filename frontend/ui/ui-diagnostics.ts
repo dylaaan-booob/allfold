@@ -42,7 +42,8 @@ if (typeof deliver === 'function') {
       return window.workspaceNavigation?.current();
     });
     const layout = view === 'workspace' ? 'list' : view === 'library'
-      ? read(() => document.querySelector('#s-journal-layout [aria-pressed="true"]')?.dataset.layout) : undefined;
+      ? read(() => document.getElementById('library-papers-view')?.hidden === false
+        ? 'list' : document.querySelector('#s-journal-layout [aria-pressed="true"]')?.dataset.layout) : undefined;
     const appearance = read(() => window.allfoldAppearance?.current);
     return {
       ui_view: view, ui_layout: layout, ui_palette: read(() => appearance?.palette),

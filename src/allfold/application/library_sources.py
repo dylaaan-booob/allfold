@@ -1,14 +1,16 @@
-"""Configuration-local follows and the sources actually present in a Repository."""
+"""One Library source directory and its Paper associations."""
 
+import hashlib
 import json
 from collections import Counter, defaultdict
 from dataclasses import dataclass, replace
-from typing import Annotated
+from functools import cached_property
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter
 
 from allfold.application import journal_lookup
-from allfold.config import ConfigurationError, JournalConfig, SourcePreference
+from allfold.config import CategoryValues, ConfigurationError, ConfiguredSource, JournalConfig, configured_journal_issns
 from allfold.persistence.paper_database import PaperDatabaseMissing, PaperStorageError
 from allfold.providers.openalex import OpenAlexError
 from allfold.source_identity import OpenAlexSource, PreprintPlatform, SerialSource, SourceIdentity
@@ -24,12 +26,13 @@ class LibrarySource:
     identity: SourceIdentity | None
     name: str
     source_type: str | None
-    followed: bool = False
+    configured: bool = False
     categories: tuple[str, ...] = ()
     identifiers: tuple[str, ...] = ()
     actual_identifiers: tuple[str, ...] = ()
     journal_key: str | None = None
     paper_count: int = 0
+    service_id: str | None = None
 
 
 def _identity_key(identity):
@@ -40,35 +43,36 @@ def _identity_key(identity):
     return 'issn:' + identity.identifiers[0]
 
 
-def _journal_source(journal, *, followed):
-    identity = SerialSource(issn=journal.issn, eissn=journal.eissn)
+def _journal_source(journal, source_id):
+    identity = SerialSource(issn=journal.issn, eissn=journal.eissn, openalex_source_id=source_id)
     return LibrarySource(_identity_key(identity), identity, journal.name, 'journal',
-                         followed=followed, identifiers=journal.identifiers, journal_key=journal.key)
+                         configured=True, identifiers=journal.identifiers, journal_key=journal.key,
+                         service_id=journal.access_service_id)
 
 
-def _preferred_source(preference):
-    identity = preference.identity
-    name = PLATFORM_NAMES[identity.platform] if isinstance(identity, PreprintPlatform) else preference.name
-    return LibrarySource(_identity_key(identity), identity, name, preference.source_type, preference.followed,
-                         categories=preference.categories)
+def _configured_source(source):
+    return LibrarySource(_identity_key(source.identity), source.identity, source.name, source.source_type,
+                         configured=True)
 
 
-def _platform_source(platform, preferences):
+def _platform_source(platform, categories):
     identity = PreprintPlatform(platform=platform)
-    return _preferred_source(preferences.get(identity) or SourcePreference(
-        identity=identity, name=PLATFORM_NAMES[platform], source_type='preprint', followed=False))
+    return LibrarySource(_identity_key(identity), identity, PLATFORM_NAMES[platform], 'preprint',
+                         categories=categories.get(platform, ()))
 
 
-def _followed_sources(saved):
-    items = [_journal_source(journal, followed=True) for journal in saved.journals]
-    items.extend(_preferred_source(preference) for preference in saved.source_preferences if preference.followed)
-    return items
+def _configured_sources(saved):
+    identities = dict(saved.journal_source_ids)
+    return [_journal_source(journal, identities.get(journal.key)) for journal in saved.journals] + [
+        _configured_source(source) for source in saved.sources]
 
 
-def followed_scope(saved, *, offset, limit):
-    items = _sort_sources(_followed_sources(saved)) if saved is not None else []
-    issns = sorted({issn for journal in saved.journals for issn in journal.identifiers}) if saved is not None else []
-    return dict(items=items[offset:offset + limit], followed_journal_issns=issns,
+def configured_scope(saved, *, offset, limit):
+    items = _sort_sources(_configured_sources(saved)) if saved is not None else []
+    issns = sorted(configured_journal_issns(saved.journals)) if saved is not None else []
+    categories = dict(saved.platform_categories) if saved is not None else {}
+    return dict(items=items[offset:offset + limit], default_journal_issns=issns,
+                platform_categories={platform: categories.get(platform, ()) for platform in PLATFORM_NAMES},
                 next_offset=offset + limit if len(items) > offset + limit else None)
 
 
@@ -76,7 +80,7 @@ def _sort_sources(items):
     return sorted(items, key=lambda row: (row.name.casefold(), row.key))
 
 
-def _paper_source(facts, preferences):
+def _paper_source(facts, categories):
     identity = _SOURCE_IDENTITY.validate_json(facts['identity']) if facts['identity'] is not None else None
     if identity is None and facts['issns']:
         issns = json.loads(facts['issns'])
@@ -85,7 +89,7 @@ def _paper_source(facts, preferences):
     name = facts['name']
     source_type = facts['source_type']
     if isinstance(identity, PreprintPlatform):
-        return _platform_source(identity.platform, preferences)
+        return _platform_source(identity.platform, categories)
     if isinstance(identity, OpenAlexSource):
         return LibrarySource(_identity_key(identity), identity, name or identity.source_id, source_type)
     if isinstance(identity, SerialSource):
@@ -96,7 +100,11 @@ def _paper_source(facts, preferences):
     return None
 
 
-def _group_papers(facts, preferences):
+def _configured_journals(identifiers, journals_by_issn):
+    return {journals_by_issn[issn] for issn in identifiers if issn in journals_by_issn}
+
+
+def _group_papers(facts, categories, journals_by_issn, journal_ids):
     groups = defaultdict(list)
     serial_only = []
     direct_sources = defaultdict(set)
@@ -111,7 +119,7 @@ def _group_papers(facts, preferences):
         return issn
 
     for fact in facts:
-        source = _paper_source(fact, preferences)
+        source = _paper_source(fact, categories)
         if source is None:
             continue
         entry = source, fact['paper_id']
@@ -136,69 +144,108 @@ def _group_papers(facts, preferences):
         by_serial_root[root(entry[0].identifiers[0])].append(entry)
     for group in by_serial_root.values():
         numbers = {issn for source, _ in group for issn in source.identifiers}
-        matches = {key for issn in numbers for key in direct_sources.get(issn, ())}
-        # A reused ISSN cannot merge two independently identified OpenAlex Sources.
-        if len(matches) == 1:
+        matches = set()
+        for issn in numbers:
+            observed = direct_sources.get(issn, ())
+            bound = journal_ids.get(journals_by_issn.get(issn))
+            # A verified assignment constrains evidence for its own ISSN.
+            if bound is None:
+                matches.update(observed)
+            elif bound in observed:
+                matches.add(bound)
+        configured = _configured_journals(numbers, journals_by_issn)
+        identities = {journal_ids.get(journal) for journal in configured}
+        verified = identities - {None}
+        qualified = matches == identities or (len(configured) < 2 and not verified)
+        if len(matches) == 1 and qualified:
             key, = matches
         else:
             linking = {source.identity.issn_l for source, _ in group if source.identity.issn_l}
-            key = 'issn:' + min(linking or numbers)
+            conflicting = bool(verified) and not matches.issubset(verified)
+            prefix = 'serial:' if len(configured) > 1 or conflicting else 'issn:'
+            key = prefix + min(linking or numbers)
         groups[key].extend(group)
     return groups
 
 
-@dataclass
+def _split_verified_carriers(group, key, journals, journals_by_issn):
+    """Preserve unambiguous carrier ownership in existing configurations of one Source."""
+    carriers = defaultdict(list)
+    for row, paper_id in group:
+        actual = journals.intersection(_configured_journals(row.identifiers, journals_by_issn))
+        carrier = next(iter(actual)) if len(actual) == 1 else key
+        carriers[carrier].append((row, paper_id))
+    return carriers
+
+
+@dataclass(frozen=True)
 class RepositorySources:
     sources: dict[str, LibrarySource]
     papers: dict[str, list[str]]
+    paper_keys: dict[str, str]
+
+    def source_for_paper(self, paper_id):
+        return self.sources.get(self.paper_keys.get(str(paper_id)))
+
+    @cached_property
+    def association_revision(self):
+        identities = {key: self.sources[key].name for key in self.papers}
+        payload = json.dumps((self.paper_keys, identities), sort_keys=True)
+        return hashlib.sha256(payload.encode()).hexdigest()
 
     @classmethod
     def read(cls, saved, facts=()):
-        sources = {row.key: row for row in _followed_sources(saved)}
+        categories = dict(saved.platform_categories)
+        sources = {row.key: row for row in _configured_sources(saved)}
+        for platform in PLATFORM_NAMES:
+            row = _platform_source(platform, categories)
+            sources[row.key] = row
         papers = defaultdict(list)
-        preferences = {row.identity: row for row in saved.source_preferences}
+        paper_keys = {}
         journals_by_issn = {issn: row.key for row in sources.values() for issn in row.identifiers}
-        retained = {row.key: row for row in (_journal_source(journal, followed=False)
-                                            for journal in saved.unfollowed_journals)}
-        retained_by_issn = {issn: row.key for row in retained.values() for issn in row.identifiers}
+        journal_ids = {'issn:' + issn: 'openalex:' + source_id for issn, source_id in saved.journal_source_ids}
+        journals_by_source_id = defaultdict(set)
+        for key, source_id in journal_ids.items():
+            journals_by_source_id[source_id].add(key)
 
         groups = []
         explicit_matches = Counter()
-        for key, group in _group_papers(facts, preferences).items():
-            identifiers = tuple(sorted({issn for row, _ in group for issn in row.identifiers}))
-            configured = {journals_by_issn[issn] for issn in identifiers if issn in journals_by_issn}
-            if key.startswith('openalex:'):
-                explicit_matches.update(configured)
-            groups.append((key, group, identifiers, configured))
+        for key, group in _group_papers(facts, categories, journals_by_issn, journal_ids).items():
+            verified = journals_by_source_id.get(key, ())
+            carriers = (_split_verified_carriers(group, key, verified, journals_by_issn)
+                        if len(verified) > 1 and key not in sources else {key: group})
+            for carrier, entries in carriers.items():
+                identifiers = tuple(sorted({issn for row, _ in entries for issn in row.identifiers}))
+                configured = _configured_journals(identifiers, journals_by_issn)
+                if carrier != key:
+                    configured = {carrier}
+                elif key.startswith('openalex:'):
+                    configured.difference_update(journal_ids)
+                    explicit_matches.update(configured)
+                    configured.update(verified)
+                groups.append((carrier, entries, identifiers, configured))
         ambiguous_journals = {key for key, count in explicit_matches.items() if count > 1}
 
         for key, group, identifiers, configured in groups:
-            actual, _ = group[0]
-            if key in sources:
-                configured.add(key)
-            archived = {retained_by_issn[issn] for issn in identifiers if issn in retained_by_issn}
-            archived_row = retained[next(iter(archived))] if len(archived) == 1 else None
-            if key.startswith('issn:') and archived_row is not None:
-                targets = configured or {archived_row.key}
-            elif key.startswith('openalex:') and configured & ambiguous_journals:
-                targets = (configured - ambiguous_journals) | {key}
+            # A Paper belongs to exactly one Source. Explicit Source IDs cannot
+            # merge across reused ISSNs or be copied into two configured rows.
+            if key.startswith('serial:') or key in sources:
+                target = key
             else:
-                targets = configured or {key}
-            representative = next((row for row, _ in group if isinstance(row.identity, SerialSource)), actual)
+                matches = configured - ambiguous_journals if key.startswith('openalex:') else configured
+                target = next(iter(matches)) if len(matches) == 1 else key
+            representative = next((row for row, _ in group if isinstance(row.identity, SerialSource)), group[0][0])
             identity = representative.identity
             if isinstance(identity, SerialSource):
-                identity = identity.model_copy(update={'other_issns': identifiers})
+                source_id = key.removeprefix('openalex:') if key.startswith('openalex:') else identity.openalex_source_id
+                identity = identity.model_copy(update={'other_issns': identifiers, 'openalex_source_id': source_id})
+            row = sources.get(target) or replace(representative, key=target, identity=identity, identifiers=identifiers)
             paper_ids = [paper_id for _, paper_id in group]
-            if key not in targets:
-                papers[key].extend(paper_ids)
-            for target in targets:
-                row = sources.get(target) or retained.get(target) or replace(
-                    actual, key=target, identity=identity, identifiers=identifiers,
-                    journal_key=archived_row.journal_key if archived_row else None)
-                papers[target].extend(paper_ids)
-                sources[target] = replace(row, paper_count=len(papers[target]),
-                    actual_identifiers=tuple(sorted(set(row.actual_identifiers).union(identifiers))))
-        return cls(sources, papers)
+            papers[target].extend(paper_ids)
+            paper_keys.update((paper_id, target) for paper_id in paper_ids)
+            sources[target] = replace(row, paper_count=len(papers[target]),
+                actual_identifiers=tuple(sorted(set(row.actual_identifiers).union(identifiers))))
+        return cls(sources, dict(papers), paper_keys)
 
 
 def read_library_sources(host, *, include_repository=True):
@@ -227,12 +274,12 @@ def search_library_sources(configuration, query, local_sources):
     if not folded:
         return [], None
     saved = configuration.browser
-    preferences = {row.identity: row for row in saved.source_preferences}
-    builtin = [_platform_source(key, preferences) for key, name in PLATFORM_NAMES.items()
+    categories = dict(saved.platform_categories)
+    builtin = [_platform_source(key, categories) for key, name in PLATFORM_NAMES.items()
                if folded in name.casefold()]
     local = {row.key: row for row in local_sources.values()
              if folded in row.name.casefold() or folded in row.key.casefold()
-             or folded in {number.casefold() for number in row.identifiers}}
+             or folded in {number.casefold() for number in (*row.identifiers, *row.actual_identifiers)}}
     if folded in PLATFORM_NAMES:
         return [_candidate(local.get(row.key, row)) for row in builtin], None
 
@@ -244,32 +291,36 @@ def search_library_sources(configuration, query, local_sources):
         if results:
             return list(results.values()), str(error)
         raise
+    serials = [source for source in local_sources.values() if isinstance(source.identity, SerialSource)]
     for item in registry:
         identity = OpenAlexSource(source_id=item['source_id'])
         key = _identity_key(identity)
         row = local_sources.get(key) or LibrarySource(
             key, identity, item['name'], item['type'], identifiers=tuple(item['identifiers']))
-        if item['type'] == 'journal' and item['identifiers']:
+        if item['type'] == 'journal' and item['identifiers'] and not row.configured:
             # A Registry candidate can expose several identifiers. Saved Journal
             # rows and retrieval ranges keep the explicit number(s) they own.
-            options = tuple(item.get('follow_options', ()))
-            matching = [source for source in local_sources.values() if isinstance(source.identity, SerialSource)
-                        and (getattr(source.identity, 'openalex_source_id', None) == identity.source_id
-                             or journal_lookup.uniquely_identifies(item, source.name, source.identifiers, registry))]
+            options = tuple(item.get('add_options', ()))
+            verified = [source for source in serials if source.configured
+                        and source.identity.openalex_source_id == identity.source_id]
+            matching = verified or [source for source in serials
+                        if source.identity.openalex_source_id == identity.source_id
+                        or (source.identity.openalex_source_id is None
+                            and journal_lookup.uniquely_identifies(item, source.name, source.identifiers, registry))]
             if len(matching) == 1:
                 row = matching[0]
-            results[row.key] = _candidate(row, options=options, registry=item)
+            results[row.key] = _candidate(row, options=() if verified else options, registry=item)
         else:
             results[key] = _candidate(row, registry=item)
     return list(results.values()), None
 
 
 def _candidate(row, *, options=(), registry=None):
-    result = dict(vars(row), follow_options=options)
+    result = dict(vars(row), add_options=options)
     if registry:
         result.update(source_id=registry['source_id'], aliases=registry['aliases'],
                       publisher=registry['publisher'], identity_source=registry['identity_source'],
-                      registry_type=registry['type'])
+                      registry_type=registry['type'], origin=registry['origin'])
     return result
 
 
@@ -279,95 +330,96 @@ class SourceChange(BaseModel):
     csrf_token: str | None = None
     base_revision: str
     source_key: Annotated[str, StringConstraints(min_length=1, max_length=1024)]
-    followed: bool | None = None
-    categories: tuple[str, ...] | None = Field(default=None, max_length=100)
+    action: Literal['add', 'remove', 'categories']
+    categories: CategoryValues | None = None
     journal_name: str | None = None
     journal_issn: str | None = None
 
-    @model_validator(mode='after')
-    def validate_change(self):
-        if self.followed is None and self.categories is None:
-            raise ValueError('Supply Follow/Unfollow or Category')
-        return self
-
 
 def change_source(state, change, registry_path, projection):
-    kind, sep, value = change.source_key.partition(':')
+    key = change.source_key
+    kind, sep, value = key.partition(':')
     if not sep or not value:
         raise ValueError('Invalid Source key')
-    if kind == 'issn':
-        return _change_journal(state, change, registry_path, value)
-    if kind == 'openalex' and change.journal_issn is not None:
-        if not change.followed:
-            raise ConfigurationError('Use the saved Journal Source to Unfollow')
-        identity = OpenAlexSource(source_id=value)
-        sources = journal_lookup.search_sources(registry_path, identity.source_id)
-        candidate = next((row for row in sources if row['source_id'] == identity.source_id), None)
-        choice = JournalConfig(name=change.journal_name or '', issn=change.journal_issn)
-        if (candidate is None or candidate['type'] != 'journal' or
-                not journal_lookup.matches_identity(candidate, choice.name, choice.identifiers)):
-            raise ConfigurationError('The specified name and ISSN do not identify this Registry Journal')
-        return _change_journal(state, change, registry_path, None)
-
-    if kind == 'platform':
-        identity = PreprintPlatform(platform=value)
-        preference = SourcePreference(identity=identity, name=PLATFORM_NAMES[value],
-                                      source_type='preprint', followed=False)
-    elif kind == 'openalex':
-        identity = OpenAlexSource(source_id=value)
-        previous = next((row for row in state.source_preferences if row.identity == identity), None)
-        known = projection.sources.get(_identity_key(identity))
-        if (change.followed and known and known.source_type == 'journal'
-                and (known.identifiers or known.actual_identifiers)):
-            raise ConfigurationError('Choose an explicit ISSN to follow this Journal')
-        if previous or known:
-            record = previous or known
-            preference = SourcePreference(identity=identity, name=record.name, source_type=record.source_type,
-                                          followed=bool(previous and previous.followed))
-        else:
-            result = journal_lookup.search_sources(registry_path, identity.source_id)
-            candidate = next((row for row in result if row['source_id'] == identity.source_id), None)
-            if candidate is None:
-                raise ConfigurationError('Registry Source is unavailable')
-            if candidate['type'] == 'journal' and candidate['identifiers']:
-                raise ConfigurationError('Choose an explicit ISSN to follow this Journal')
-            preference = SourcePreference(identity=identity, name=candidate['name'],
-                                          source_type=candidate['type'], followed=False)
-    else:
-        raise ConfigurationError('Source has no verified follow identity')
-
-    previous = next((row for row in state.source_preferences if row.identity == identity), preference)
-    edited = SourcePreference(identity=identity, name=previous.name, source_type=previous.source_type,
-        followed=previous.followed if change.followed is None else change.followed,
-        categories=previous.categories if change.categories is None else change.categories)
-    entries = [row for row in state.source_preferences if row.identity != identity]
-    if edited.followed or edited.categories:
-        entries.append(edited)
-    return replace(state, source_preferences=tuple(entries)), _identity_key(identity)
-
-
-def restore_journal_configuration(journal, state):
-    return journal.model_copy(update={
-        'group': journal.group if journal.group in state.groups else None,
-        'labels': tuple(label for label in journal.labels if label in state.custom_labels),
-        'access_service_id': (journal.access_service_id if any(
-            service.id == journal.access_service_id for service in state.access_services) else None),
-    })
-
-
-def _change_journal(state, change, registry_path, key):
+    row = projection.sources.get(key)
+    if change.action == 'categories':
+        if kind != 'platform' or change.categories is None:
+            raise ConfigurationError('Category is available for built-in preprint platforms')
+        platform = PreprintPlatform(platform=value).platform
+        categories = dict(state.platform_categories)
+        categories[platform] = change.categories
+        return replace(state, platform_categories=tuple(categories.items())), key
     if change.categories is not None:
-        raise ConfigurationError('Category is available for built-in preprint platforms')
-    active = next((row for row in state.journals if row.key == key), None)
-    if not change.followed:
-        return replace(state, journals=tuple(row for row in state.journals if row.key != key)), change.source_key
-    if active is not None:
-        return state, 'issn:' + active.key
-    retained = next((row for row in state.unfollowed_journals
-                     if row.key == key or change.journal_issn in row.identifiers), None)
-    if retained is not None:
-        journal = restore_journal_configuration(retained, state)
-    else:
-        journal = JournalConfig(name=change.journal_name or '', issn=change.journal_issn or key)
-        journal = journal_lookup.verify_journal(registry_path, journal)
+        raise ConfigurationError('Save platform Category separately from Source configuration')
+    if change.action == 'remove':
+        if row is None or not row.configured:
+            raise ConfigurationError('Configured Source is unavailable')
+        if row.journal_key is not None:
+            return replace(state, journals=tuple(journal for journal in state.journals if journal.key != row.journal_key)), key
+        return replace(state, sources=tuple(source for source in state.sources if source.identity != row.identity)), key
+    if row is not None and row.configured:
+        return state, key
+
+    if kind == 'issn':
+        journal = JournalConfig(name=change.journal_name or (row.name if row else ''),
+                                issn=change.journal_issn or value)
+        if journal.key != value and (row is None or journal.key not in row.identifiers):
+            raise ConfigurationError('The ISSN does not identify the selected Source')
+        return _add_journal(state, registry_path, projection, journal)
+    if kind != 'openalex':
+        raise ConfigurationError('Source has no verified identity for configuration')
+
+    identity = OpenAlexSource(source_id=value)
+    candidate = None
+    if row is None or change.journal_issn is not None:
+        candidate = next((source for source in journal_lookup.search_sources(registry_path, identity.source_id)
+                          if source['source_id'] == identity.source_id), None)
+    source_type = candidate['type'] if candidate else row.source_type if row else None
+    identifiers = candidate['identifiers'] if candidate else ()
+    if source_type == 'journal' and (identifiers or row and row.actual_identifiers):
+        if not change.journal_issn:
+            raise ConfigurationError('Choose an explicit ISSN to add this Journal')
+        journal = JournalConfig(name=change.journal_name or '', issn=change.journal_issn)
+        if candidate is None or not journal_lookup.matches_identity(candidate, journal.name, journal.identifiers):
+            raise ConfigurationError('The name and ISSN do not identify this Registry Journal')
+        return _add_journal(state, registry_path, projection, journal, source_id=identity.source_id)
+    if change.journal_issn or change.journal_name:
+        raise ConfigurationError('ISSN selection is only available for verified Journals')
+    if candidate is None and row is None:
+        raise ConfigurationError('Registry Source is unavailable')
+    source = ConfiguredSource(identity=identity, name=candidate['name'] if candidate else row.name,
+                              source_type=source_type)
+    return replace(state, sources=(*state.sources, source)), key
+
+
+def _add_journal(state, registry_path, projection, journal, *, source_id=None):
+    existing = next((row for row in state.journals if journal.key in row.identifiers), None)
+    if existing is not None:
+        existing_key = 'issn:' + existing.key
+        existing_id = projection.sources[existing_key].identity.openalex_source_id
+        if source_id is None or existing_id is not None:
+            if source_id is not None and existing_id != source_id:
+                raise ConfigurationError('This ISSN belongs to a different saved Source.')
+            return state, existing_key
+    candidate = journal_lookup.verified_journal_candidate(registry_path, journal)
+    if source_id is not None and candidate['source_id'] != source_id:
+        raise ConfigurationError('The verified Journal differs from the selected Source.')
+    matches = [saved for saved in state.journals if journal_lookup.matches_saved_journal(registry_path, candidate, saved,
+                source_id=projection.sources['issn:' + saved.key].identity.openalex_source_id)]
+    if existing is not None and existing not in matches:
+        raise ConfigurationError('This ISSN belongs to a different saved Source.')
+    direct_key = 'openalex:' + candidate['source_id']
+    direct = direct_key in projection.sources and projection.sources[direct_key].configured
+    if len(matches) + direct > 1:
+        raise ConfigurationError('Multiple saved Sources match this Journal. Review the existing Source configurations.')
+    if direct:
+        return state, direct_key
+    if matches:
+        saved, = matches
+        key = 'issn:' + saved.key
+        if projection.sources[key].identity.openalex_source_id is None:
+            verified = journal_lookup.retain_live_journal_identity(saved, candidate)
+            state = replace(state, journals=tuple(verified if row.key == saved.key else row for row in state.journals))
+        return state, key
+    journal = journal_lookup.retain_live_journal_identity(journal, candidate)
     return replace(state, journals=(*state.journals, journal)), 'issn:' + journal.key

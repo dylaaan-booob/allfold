@@ -14,7 +14,6 @@ from allfold.application.settings import (
 )
 from allfold.config import (
     AccessService, JournalConfig, load_config,
-    parse_research_scope_text, render_research_scope,
 )
 from allfold.web.app import create_app
 from allfold.web.settings_form import (
@@ -93,11 +92,9 @@ def form_data(values):
         ("institution_idp_entity_id", values.institution_idp_entity_id),
         ("institution_use_shibboleth", "1" if values.institution_use_shibboleth else ""),
     ]
-    entries.extend(("settings_group", name) for name in values.groups)
-    entries.extend(("settings_custom_label", name) for name in values.custom_labels)
     for j in values.journals:
         entries.extend((("journal_name",j.name),("journal_issn",j.issn),("journal_eissn",j.eissn),
-                        ("journal_group",j.group),("journal_labels",j.labels),("journal_access_service_id",j.access_service_id)))
+                        ("journal_access_service_id",j.access_service_id)))
     for s in values.access_services:
         entries.extend((("service_id", s.id), ("service_name", s.name), ("service_access_url", s.access_url), ("service_access_method", s.access_method)))
     return FormData(entries)
@@ -108,7 +105,7 @@ def test_monitor_conflict_after_target_preparation_blocks_library_write(tmp_path
 
     config, _, draft = start(tmp_path)
     original = read_user_state(config)
-    draft = replace(draft, groups=(*draft.groups, "Additional Group"))
+    draft = replace(draft, journals=())
     prepare = settings_module.prepare_settings_save
     def prepare_during_external_edit(*args, **kwargs):
         target = prepare(*args, **kwargs)
@@ -124,7 +121,7 @@ def test_monitor_conflict_after_target_preparation_blocks_library_write(tmp_path
 
 def test_monitor_cas_conflict_reports_committed_library(tmp_path: Path, monkeypatch):
     config, path, draft = start(tmp_path)
-    draft = replace(draft, name="Edited Monitor", groups=(*draft.groups, "Additional Group"))
+    draft = replace(draft, name="Edited Monitor", journals=())
     original = settings_module.compare_write_user_state
     def change_monitor_after_state(config_path, state, revision):
         saved = original(config_path, state, revision)
@@ -134,8 +131,22 @@ def test_monitor_cas_conflict_reports_committed_library(tmp_path: Path, monkeypa
     result = save_settings(config, draft)
     assert result.outcome is SettingsSaveOutcome.PARTIAL_SAVE
     assert result.library_written and not result.monitor_written
-    assert "Additional Group" in result.state.draft.groups
+    assert result.state.draft.journals == ()
     assert result.state.draft.name != "Edited Monitor"
+
+
+def test_settings_rejects_a_second_verified_carrier_without_changing_the_library(tmp_path):
+    from allfold.persistence.user_state import read_user_state
+    from settings_api_helpers import registry
+
+    config, _, draft = start(tmp_path)
+    registry(tmp_path, [('Biometrics', ('0006-341X', '1541-0420'), None, ('Online Biometrics',))])
+    before = read_user_state(config)
+    duplicate = JournalConfig(name='Online Biometrics', eissn='1541-0420')
+    changed = replace(draft, journals=(*draft.journals, duplicate))
+    result = save_settings(config, changed)
+    assert result.outcome is SettingsSaveOutcome.INVALID_DRAFT
+    assert read_user_state(config) == before
 
 
 @pytest.mark.parametrize('save_path', ['autosave', 'explicit'])
@@ -150,12 +161,12 @@ def test_settings_resolve_journal_before_claiming_write_admission(tmp_path, monk
     config, _, _ = start(tmp_path)
     entered, release = Event(), Event()
 
-    def verify_journal(_path, journal, *, client=None):
+    def verify_candidate(_path, journal, *, client=None):
         entered.set()
         assert release.wait(5)
-        return journal
+        return dict(source_id='S1', name=journal.name, identifiers=journal.identifiers, aliases=[])
 
-    monkeypatch.setattr(settings_module, 'verify_journal', verify_journal)
+    monkeypatch.setattr(settings_module, 'verified_journal_candidate', verify_candidate)
     app = create_app(config, electron_bridge=OfflineBridge())
     with TestClient(app, base_url='http://localhost') as client, ThreadPoolExecutor(max_workers=1) as pool:
         opened = client.get('/api/ui/settings').json()

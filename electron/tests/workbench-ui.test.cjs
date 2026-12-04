@@ -24,7 +24,8 @@ function fixture({preferences={},tabs=[],services={scope:{scope_id:'scope-a'},se
     createElement:tag=>Object.assign(new Element(),{localName:tag}),
     querySelector:selector=>selector==='.masthead'?document.getElementById('masthead'):document.getElementById('footer'),
     querySelectorAll:selector=>selector==='dialog[open]'?[...elements.values()].filter(node=>node.open):[]};
-  const window=new EventTarget();window.window=window;window.workspaceNavigation={current:()=>window.workspace || 'workspace'};
+  const window=new EventTarget();window.window=window;
+  window.workspaceNavigation={current:()=>window.workspace || 'workspace',register(){},refresh(){}};
   const searchProviders=new Map();
   window.allfoldLayout={create(){},sync(){},subscribe(){},
     modalActive:()=>[...elements.values()].some(node=>node.open)};
@@ -64,12 +65,12 @@ test('Browser presentation preserves business DOM and suspends native content fo
   assert.equal(input.value,'unsaved');assert.equal(f.document.activeElement,input);
 });
 test('Login task handoff restores the source control on return from Browser',async()=>{
-  const f=fixture(),input=f.document.getElementById('login-show-task-page');f.window.workspace='workflows';input.focus();
+  const f=fixture(),input=f.document.getElementById('login-show-task-page');f.window.workspace='settings';input.focus();
   f.setState({selected:3,taskPageId:8,tabs:[{id:8,association:{workflow_id:'login-a',task_id:'prepare-a',active:true,role:'carsi-portal'}}]});
   assert.equal(await f.window.allfoldWorkbench.showTaskPage({workflowId:'login-a'}),true);f.flush();
   assert.equal(f.document.getElementById('browser-pane').hidden,false);
   f.window.allfoldWorkbench.hide();f.flush();assert.equal(f.document.activeElement,input);
-  assert.equal(f.window.workspace,'workflows');assert.equal(f.calls.filter(call=>call.action==='select').at(-1).id,8);
+  assert.equal(f.window.workspace,'settings');assert.equal(f.calls.filter(call=>call.action==='select').at(-1).id,8);
 });
 test('overlapping Overlay Sidebar suspends the native Page; hidden and non-overlapping panes do not',async()=>{
   const f=fixture();await f.window.allfoldWorkbench.show();f.flush();
@@ -91,7 +92,7 @@ test('Browser body resize after host zoom publishes freshly measured CSS bounds'
   assert.equal(current.visible,true);
 });
 test('task handoff selects its existing active Page and keeps the business page available',async()=>{
-  const f=fixture(),flow=f.document.getElementById('workflows-page');
+  const f=fixture(),flow=f.document.getElementById('login-main');
   const association=(workflow_id,task_id,role,active)=>({workflow_id,task_id,role,active});
   f.setState({selected:4,taskPageId:8,tabs:[
     {id:4,association:null},{id:7,association:association('flow-a','prepare','service-resource',false)},

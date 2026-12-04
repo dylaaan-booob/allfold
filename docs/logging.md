@@ -1,8 +1,9 @@
 # Local history and diagnostics
 
-Allfold keeps two bounded local projections. **History** shows coordinator-confirmed
-business tasks and results. Structured **diagnostics** explain the native and Python
-operations behind those tasks. Neither store restores Repository data or grants operation authority.
+Allfold keeps two bounded local projections. **Task History** in Settings Diagnostics
+shows coordinator-confirmed business tasks and results. Structured **diagnostics**
+explain the native and Python operations behind those tasks. Workspace Search History
+records research queries and results in the Repository.
 
 Login and Cover Search share explicit
 workflow/task identities. Native requests have their own request IDs. Service and
@@ -37,7 +38,7 @@ settlement cannot change that result.
 
 Paper dates, provenance and preprint evidence come from the shared Repository.
 Paper text, raw Provider responses, credentials and sensitive URLs stay outside
-diagnostics. Retired search history formats are outside the current task History.
+diagnostics. Task History records activity and diagnostic export references.
 
 PDF discovery is separate from successful transfer provenance. Local
 diagnostics report bounded source/rule/failure categories, never current signed
@@ -152,7 +153,7 @@ this collection.
 
 ## Local export
 
-History offers **导出本次诊断** for a retained task. Settings offers **导出最近诊断**
+Task History offers **导出本次诊断** for a retained task. Settings offers **导出最近诊断**
 for problems without a selected task. Exports use recorded identities and retained
 files, so the original page need not still exist. A task export collects its
 explicit workflow across all retained dates and startups. Recent export collects

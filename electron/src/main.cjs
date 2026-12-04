@@ -17,6 +17,7 @@ const {prepareService,visitManualService,searchJournalCover}=require('./workflow
 const {executeBodyStream}=require('./workflows/body-stream.cjs');
 const {executeBodyNative}=require('./workflows/body-native.cjs');
 const {executeLocalBody}=require('./workflows/local-body.cjs');
+const {trashPaperDirectory}=require('./workflows/paper-deletion.cjs');
 const {wosQuery,wosExport}=require('./workflows/wos-operations.cjs');
 const {readCASCredentials,casStatus,preflightCASCredentials,saveCASCredentials,clearCASCredentials,casErrorCode}=require('./auth/cas-credentials.cjs');
 const {confirmConfigurationExit,confirmBlockedUnload}=require('./shared/configuration-exit.cjs');
@@ -51,7 +52,7 @@ function publishDiagnosticStatus() {
   });
 }
 const {matchesXmuSchool}=require('./auth/xmu-auth.cjs');
-const CONTROL_ACTIONS=new Set(['cas_credentials','diagnostics_reset','browser_session_reset']);
+const CONTROL_ACTIONS=new Set(['cas_credentials','diagnostics_reset','browser_session_reset','trash_paper_directory']);
 const RESOURCE_ACTIONS=new Set(['invalidate_access','release_workflow_pages','pause_authentication','resume_authentication']);
 const LOCAL_ACTIONS=new Set(['local_paper_body','choose_material_file']);
 function pendingOperation(message) {
@@ -99,6 +100,7 @@ function solveCloudflare(doc,options) {return dispatchCloudflare(doc,options);}
 async function executeControl(message,signal) {
   const value=message.data;
   if(message.action==='diagnostics_reset')return diagnosticsReset(value);
+  if(message.action==='trash_paper_directory')return trashPaperDirectory(value,{shell,signal});
   if(message.action==='cas_credentials') {
     const preflight=value?.validate_only===true,pausedByHost=value?.authentication_paused===true;
     if(Boolean(browser.authenticationPaused)!==pausedByHost || preflight && pausedByHost)
@@ -152,7 +154,8 @@ async function execute(message) {
     return;
   }
   const activeControl=[...operations.values()].find(value=>CONTROL_ACTIONS.has(value.action));
-  if(control && activeControl || message.action==='diagnostics_reset' && operations.size
+  const requiresIdle=message.action==='diagnostics_reset' || message.action==='trash_paper_directory';
+  if(control && activeControl || requiresIdle && operations.size
     || activeControl && activeControl.action!=='cas_credentials' && !RESOURCE_ACTIONS.has(message.action)) {
     send({type:'result',id:message.id,action:message.action,
       data:control?{ok:false,error:'busy'}:{diagnostic:{stage:'navigation',code:'canceled'}}});

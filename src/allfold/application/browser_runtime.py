@@ -51,14 +51,14 @@ class BrowserTaskLock:
         # Only admission waits behind a configuration write. Completion and
         # require() must never wait on writers holding another coordinator lock.
         with self._admission, self._mutex:
-            exclusive = kind in {'browser-session-reset', 'logs-reset'}
+            exclusive = kind in {'browser-session-reset', 'logs-reset', 'paper-deletion'}
             scopes = frozenset(scopes)
             pages = frozenset(pages)
             if control is not None:
                 self._require_control(control)
                 if kind != control.kind or scopes != control.scopes:
                     raise ValueError('Control admission must match its captured reservation')
-            if shared and kind in {'login', 'access-cleanup', 'credentials', 'browser-session-reset', 'logs-reset'}:
+            if shared and (exclusive or kind in {'login', 'access-cleanup', 'credentials'}):
                 raise ValueError('Browser controls require exclusive admission')
             if self._closed or any(exclusive or current.exclusive or scopes & current.scopes
                                    for current in self._controls.values() if current is not control) or any(exclusive or current.exclusive or pages & current.pages

@@ -140,7 +140,8 @@ def validate_event(value):
                 'ui_column' in result and 'ui_line' not in result):
             return None
         layout = result.get('ui_layout')
-        if layout and result.get('ui_view') != ('workspace' if layout == 'list' else 'library'):
+        view = result.get('ui_view')
+        if layout and not (view == 'library' or (view == 'workspace' and layout == 'list')):
             return None
     if not _time(result['time']):
         return None

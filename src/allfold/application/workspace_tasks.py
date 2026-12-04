@@ -12,6 +12,7 @@ import threading
 
 from allfold.application.browser_services import BrowserServiceSnapshot, service_access
 from allfold.application.document_processing import DocumentProcessing
+from allfold.application.journal_lookup import journal_source_ids
 from allfold.application.workspace_registry import WorkspaceRegistry
 from allfold.application.paper_task_state import PaperAdmission, PaperRead
 from allfold.application.task_authority import TaskAuthority
@@ -327,6 +328,7 @@ class WorkspaceTaskHost:
                         and self.inspect_workspace(config, path=before.config.output_dir).same_directory(location)):
                     config = replace(config, output_dir=before.config.output_dir)
         browser = BrowserServiceSnapshot.read(self.config_path, config=config, contents=contents)
+        browser = replace(browser, journal_source_ids=journal_source_ids(config.journal_registry, browser.journals))
         credentials, unavailable = self._read_credentials(allow_unavailable_credentials)
         if (contents != read_text_exact(self.config_path)
                 or browser.revision != read_user_state(self.config_path, allow_missing=True).revision
@@ -372,6 +374,7 @@ class WorkspaceTaskHost:
         journals = actual.browser.journals
         previous_journals = before.browser.journals if before is not None else ()
         if (before is None or before.browser.revision != actual.browser.revision
+                or before.browser.journal_source_ids != actual.browser.journal_source_ids
                 or before.config.journal_registry != actual.config.journal_registry):
             self._publish_change('library')
         if before is not None and before.config.cover_assets_dir != actual.config.cover_assets_dir:
@@ -385,8 +388,7 @@ class WorkspaceTaskHost:
         def assignments(items):
             return {(identifier, journal.access_service_id) for journal in items for identifier in journal.identifiers}
 
-        if (login_changed or before.browser.detached_source_access != actual.browser.detached_source_access
-                or assignments(journals) != assignments(previous_journals)):
+        if login_changed or assignments(journals) != assignments(previous_journals):
             self._publish_change('paper-availability')
 
     def _record_workspace_initialization(self, inputs, directory_identity, *, database_identity=None, issue=None):
@@ -536,6 +538,22 @@ class WorkspaceTaskHost:
         if commit.workspace_ids:
             self._publish_paper_changes('research-workspace', map(str, commit.workspace_ids))
 
+    @contextmanager
+    def idle_repository(self, change, *, repository_id, database_identity):
+        """Let only the current idle maintenance owner write outside settings admission."""
+        with self.settings_lock, self._lock:
+            if self._closed or self._change is not change or not change.idle_only:
+                raise InvalidPaperState('Idle Workspace maintenance authority is unavailable')
+            accepted = self._accepted
+            if (accepted is None or accepted.workspace_issue is not None
+                    or accepted.workspace_database != database_identity):
+                raise StaleWriteError('Repository changed. Review deletion again.')
+            workspace = accepted.config.output_dir
+        with workspace_path_lock(workspace), PaperRepository.open(
+                workspace, expected_database_identity=database_identity,
+                expected_repository_id=repository_id, on_paper_commit=self._research_committed) as repository:
+            yield repository
+
     def settle_search(self, inputs, repository_id, workspace_id, search_id, **facts):
         """Settle only an admitted History row, even after batch authority closes."""
         with self.settings_lock:
@@ -563,7 +581,8 @@ class WorkspaceTaskHost:
                 or authentication and epochs[3] != captured[3]
                 or any(epochs[4].get(key, 0) != captured[4].get(key, 0) for key in service_ids)
                 or any(epochs[5].get(key, 0) != captured[5].get(key, 0) for key in providers)
-                or change is not None and (change.blocks_workspace and workspace or change.browser and browser
+                or change is not None and (change.blocks_workspace and workspace
+                    or (change.browser or change.idle_only) and browser
                     or change.authentication and authentication or change.all_access and service_ids
                     or not change.services.isdisjoint(service_ids) or not change.providers.isdisjoint(providers))):
             raise InvalidPaperState('Captured Workspace/Service/Provider authority was revoked')

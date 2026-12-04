@@ -1,6 +1,5 @@
 // RhinE 2.4.1 grid.js section layout, density search and spatial navigation.
 // MIT, Copyright (c) 2026 the Audio Archive authors. See SOURCES.md.
-import {groupJournals} from './library-groups.js';
 
 // Width and height already exclude the viewport padding, controls and first section heading.
 export function gridGeometry({width,height,gap,caption,compactMinimum,density}) {
@@ -95,7 +94,7 @@ export function createLibraryGrid(host,{select,coverOf,coverStyle}) {
     if(!entry){
       const node=element('button','s-journal-card'),frame=element('span','s-grid-frame');
       const art=element('span','s-card-art'),fallback=element('span','s-grid-placeholder'),title=element('span','s-grid-caption');
-      node.type='button';node.tabIndex=-1;node.draggable=true;
+      node.type='button';node.tabIndex=-1;
       node.dataset.journal=journal.id;node.dataset.current='false';title.dataset.journalTitle='';
       art.append(fallback);frame.append(art);node.append(frame,title);
       entry={node,title,art,fallback};cards.set(journal.id,entry);
@@ -208,9 +207,10 @@ export function createLibraryGrid(host,{select,coverOf,coverStyle}) {
     syncFocusName();
     window.dispatchEvent(new Event('grid-layout-change'));
   }
-  function update({groups:registry,journals,selected,emptyMessage}) {
+  function update({sections:sourceSections,selected,emptyMessage}) {
     const anchor=captureAnchor()??settledAnchor,focused=document.activeElement;
-    groups=groupJournals(registry,journals);
+    groups=sourceSections;
+    const journals=groups.flatMap(section=>section.journals);
     const ids=new Set(journals.map(j=>j.id));
     for(const [id,{node}] of cards)if(!ids.has(id)){node.remove();cards.delete(id);}
     const groupIds=new Set(groups.map(({id})=>id));

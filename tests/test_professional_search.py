@@ -290,11 +290,14 @@ def test_europe_pmc_native_versions_share_one_selected_paper(tmp_path, separate_
         page = wait_read(ui, {'scope': 'current_results', **target, 'search_id': response.json()['search_id']})
         assert (page['search']['retrieved_count'], page['search']['new_count'], page['search']['reason']) == (2, 1, 'exhausted')
         staged, = ui.get(READ, params={'scope': 'staging', **target}).json()['items']
-        result = ui.post(ACTIONS + 'screen', json={'csrf_token': csrf, 'target': target, 'screening': {
-            'action': 'select', 'records': [{'staging_id': staged['staging_id']}],
-        }})
-        result.raise_for_status()
-        item, = result.json()['items']
+        access = mcp_action(ui, csrf, 'enable')
+
+        async def select():
+            async with mcp_session(access) as session:
+                return await call(session, 'screen', target=target,
+                                  request={'action': 'select', 'records': [{'staging_id': staged['staging_id']}]})
+
+        item, = asyncio.run(select())['items']
         paper = ui.get(READ, params={'scope': 'paper', **target, 'paper_id': item['paper_id'],
                                      'fields': ['dates', 'relations']}).json()['paper']
         expected = {('europe_pmc', 'PPR:PPR101'), ('europe_pmc', 'PPR:PPR102'), ('europe_pmc', 'PPR:PPR105')}
@@ -319,12 +322,14 @@ def test_openalex_aggregation_keeps_selected_issn_pairs_in_the_same_shard(tmp_pa
 
     single = tuple(_issn(9900000 + index) for index in range(99))
     pair = (_issn(9900099), _issn(9900100))
+    temporary = _issn(9900101)
     journals = [JournalConfig(name=f'Fixture Journal {index}', issn=number) for index, number in enumerate(single)]
     journals.append(JournalConfig(name='Two identifiers', issn=pair[0], eissn=pair[1]))
     seed_library(monitor(tmp_path), *journals)
     calls = []
     field = 'primary_location.source.issn:'
-    works = [(2024, {single[0]}), (2024, set(pair)), (2025, {single[-1], pair[1]})]
+    works = [(2024, {single[0]}), (2024, set(pair)), (2025, {single[-1], pair[1], temporary}),
+             (2025, {temporary})]
 
     def provider(request):
         positive, *negative = [value.removeprefix(field) for value in request.url.params['filter'].split(',')
@@ -340,15 +345,15 @@ def test_openalex_aggregation_keeps_selected_issn_pairs_in_the_same_shard(tmp_pa
         target = workspace_target(ui, csrf)
         aggregate = {'group_by': 'publication_year'} if result == 'group_by' else {}
         response = search(ui, csrf, target, query_type='keyword', provider='openalex', result=result,
-                          issns=[*single, *pair, _issn(9900101)], **aggregate)
+                          issns=[*single, *pair, temporary], **aggregate)
         response.raise_for_status()
         returned = response.json()
-        assert returned['query']['issns'] == sorted((*single, *pair))
-        assert returned['matched_count'] == 3
+        assert returned['query']['issns'] == sorted((*single, *pair, temporary))
+        assert returned['matched_count'] == 4
         if result == 'group_by':
             assert returned['groups'] == [{'key': 2024, 'label': '2024', 'count': 2},
-                                          {'key': 2025, 'label': '2025', 'count': 1}]
-    assert calls == [(set(single), set()), (set(pair), set(single))]
+                                          {'key': 2025, 'label': '2025', 'count': 2}]
+    assert calls == [(set(single), set()), (set((*pair, temporary)), set(single))]
 
 
 @pytest.mark.parametrize('second_status', [200, 403])

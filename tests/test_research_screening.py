@@ -72,7 +72,7 @@ def test_select_keeps_history_and_reuses_existing_paper(tmp_path):
         assert admitted.state == "formal" and admitted.paper_id == saved.id
 
 
-@pytest.mark.parametrize(("operation", "reason"), [("reset", "staging_reset"), ("delete", "workspace_deleted")])
+@pytest.mark.parametrize(("operation", "reason"), [("reset", "staging_reset"), ("remove", "workspace_removed")])
 def test_workspace_revocation_fences_an_original_search_after_reopen(tmp_path, operation, reason):
     changes = []
     with PaperRepository.create(tmp_path, on_paper_commit=changes.append) as repository:
@@ -86,7 +86,7 @@ def test_workspace_revocation_fences_an_original_search_after_reopen(tmp_path, o
             if operation == "reset":
                 repository.reset_staging(first.id)
             else:
-                repository.delete_workspace(first.id)
+                repository.remove_workspace(first.id)
                 repository.restore_workspace(first.id)
                 assert len(repository.list_staging(first.id)) == 1
             with pytest.raises(StaleWriteError):
@@ -199,7 +199,7 @@ def test_shared_alias_requalifies_other_workspaces_staging_and_exclusions(tmp_pa
         excluded = repository.exclude(first.id, direct_ids=ExternalIds(pmid="71"), title="Excluded")
         saved = repository.admit_paper(second.id, direct_ids=doi, metadata=PaperMetadata(title="Shared")).paper
         if deleted:
-            repository.delete_workspace(first.id)
+            repository.remove_workspace(first.id)
         hit = SearchCandidate(ExternalIds(doi=doi.doi, pmid="71"), PaperMetadata(title="Independent hit"))
         repository.save_search_batch(second.id, right, (hit,), retrieved_count=1)
         if deleted:
@@ -353,7 +353,7 @@ def test_one_shared_identity_consolidates_two_pending_rows_in_another_workspace(
         assert len(repository.list_staging(first.id)) == 2
         paper = repository.admit_paper(second.id, direct_ids=doi, metadata=metadata).paper
         if restore:
-            repository.delete_workspace(first.id)
+            repository.remove_workspace(first.id)
         search = repository.start_search(second.id, {"provider": "pubmed"})
         repository.save_search_batch(second.id, search, (SearchCandidate(ExternalIds(doi=doi.doi, pmid="99"), metadata),),
                                      retrieved_count=1)

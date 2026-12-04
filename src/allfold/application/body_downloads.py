@@ -868,13 +868,15 @@ def _schedule_material(reservation, run, progress=None):
     return reservation
 
 
-def body_qualification(paper, *, occupied=False, connected=False, available=True, ended=None):
+def body_qualification(paper, *, occupied=False, connected=False, available=True, ended=None, repair=False):
     """The same finite Paper rule drives both UI and server admission."""
     if paper.body is not None:
         return False, 'local-body'
-    if paper.body_acquired:
+    if paper.body_acquired and not repair:
         return False, 'repair-required'
-    if paper.primary_identity is None or not paper.metadata.abstract:
+    if repair and not paper.body_acquired:
+        return False, 'no-original'
+    if paper.primary_identity is None or not repair and not paper.metadata.abstract:
         return False, 'metadata-required'
     if paper.metadata.effective_publication_type == 'preprint' and saved_pdf_target(paper)[0].preprint_identity is None:
         return False, 'unsupported-content-type'

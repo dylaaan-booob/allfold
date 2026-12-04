@@ -11,12 +11,17 @@ test('Browser controls leave the hidden Reader selection and keyboard defaults u
     paper:{id:'paper-'+number,title:'Paper '+number},
     journal:{key:'journal-'+number,name:'Journal '+number},
   }));
-  const f=await taskUI('workspace-list.js',{page:'workspace',papers,request:async url=>url.includes('/queue')?{services:[]}:idle});
+  const f=await taskUI('workspace-list.js',{
+    page:'workspace',papers,membership:papers.map(({paper})=>paper.id),
+    request:async url=>url.includes('/queue')?{services:[]}:idle,
+  });
   const selected=()=>f.get('list-index').children.find(row=>row.getAttribute('aria-current')==='true')?.dataset.indexId;
   const first='paper-1';
+  await f.get('list-index').children[0].emit('click');
   assert.equal(selected(),first);
 
   // Workbench makes the Allfold ancestor inert while trusted Browser controls remain active.
+  f.setPage('browser');
   f.get('allfold-pane').inert=true;
   for(const id of ['browser-tab','browser-service','browser-open']){
     const event=keydown(f.document,f.get(id),'ArrowDown');

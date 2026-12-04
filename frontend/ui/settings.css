@@ -2,11 +2,11 @@
    Copyright (c) 2026 the Audio Archive authors. Compact settings rows adapted from
    RhineLabUI, Copyright (c) 2026 LBEILC. MIT, see SOURCES.md and licenses/. */
 #configuration-workspace{display:flex;flex-direction:column;min-width:0}
-:is(#configuration-workspace,#workflows-page,#settings-shell) :is(button,input,select,textarea,summary){font-family:var(--font-ui)}
-:is(#configuration-workspace,#workflows-page,#settings-shell) :is(input,select,textarea){width:100%;min-width:0;background:var(--panel);border:var(--rule-thin) solid var(--line-dim);border-radius:0;color:var(--fg);font-size:0.8125rem;height:38px;padding:8px 10px}
-:is(#configuration-workspace,#workflows-page,#settings-shell) input[type=checkbox]{width:15px;height:15px;accent-color:var(--fg);padding:0;flex-shrink:0}
-:is(#configuration-workspace,#workflows-page,#settings-shell) label{display:grid;gap:8px;font-size:var(--text-caption);color:var(--text-muted)}
-:is(#configuration-workspace,#workflows-page,#settings-shell) .s-check{display:flex;align-items:center;gap:10px;line-height:1.7}
+:is(#configuration-workspace,#settings-shell) :is(button,input,select,textarea,summary){font-family:var(--font-ui)}
+:is(#configuration-workspace,#settings-shell) :is(input,select,textarea){width:100%;min-width:0;background:var(--panel);border:var(--rule-thin) solid var(--line-dim);border-radius:0;color:var(--fg);font-size:0.8125rem;height:38px;padding:8px 10px}
+:is(#configuration-workspace,#settings-shell) input[type=checkbox]{width:15px;height:15px;accent-color:var(--fg);padding:0;flex-shrink:0}
+:is(#configuration-workspace,#settings-shell) label{display:grid;gap:8px;font-size:var(--text-caption);color:var(--text-muted)}
+:is(#configuration-workspace,#settings-shell) .s-check{display:flex;align-items:center;gap:10px;line-height:1.7}
 #configuration-workspace h1,#configuration-workspace h2,#configuration-workspace h3,#configuration-workspace p{margin:0}
 #configuration-workspace h2{font-size:1.125rem;font-weight:500;letter-spacing:-.02em}
 #configuration-workspace h3{font-size:var(--text-small);font-weight:500}
@@ -38,18 +38,8 @@
 :is(#s-settings,#login-access-settings) .s-field-error{font-size:var(--text-caption)}
 .s-help{font-size:var(--text-caption);line-height:1.8;color:var(--text-muted);overflow-wrap:anywhere}
 .s-field-error{font-size:var(--text-caption);color:var(--accent);line-height:1.7}
-:is(#configuration-workspace,#workflows-page,#settings-shell) [aria-invalid=true]{border-color:var(--accent)}
+:is(#configuration-workspace,#settings-shell) [aria-invalid=true]{border-color:var(--accent)}
 .s-directory-list{min-height:0;overflow:auto;flex:1;scrollbar-width:thin;padding:4px 0}
-.s-label-field{display:grid;gap:8px;min-width:0;font-size:var(--text-caption);color:var(--text-muted)}
-.s-label-select{min-width:0;color:var(--fg)}
-.s-label-select>summary{display:flex;align-items:center;gap:10px;min-width:0;min-height:42px;padding:8px 10px;border:var(--rule-thin) solid var(--line-faint);font-size:var(--text-body);cursor:pointer;list-style:none}
-.s-label-select>summary::-webkit-details-marker{display:none}
-.s-label-select>summary>span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.s-label-select>summary::after{content:'⌄';flex-shrink:0;font-size:var(--text-body)}
-.s-label-select[open]>summary::after{content:'⌃'}
-.s-label-options{display:grid;gap:8px;max-height:220px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;border:var(--rule-thin) solid var(--line-faint);border-top:0;padding:10px}
-.s-label-options .s-check{overflow-wrap:anywhere}
-.s-directory-row[data-drop=true]{outline:var(--rule-thin) solid var(--accent);outline-offset:-1px}
 .s-browser{display:flex;flex-direction:column;min-width:0;min-height:0;padding:24px 0 18px}
 .s-browser-head{flex-shrink:0;display:grid;gap:12px;padding-bottom:16px;border-bottom:var(--rule-thin) solid var(--line-faint)}
 #s-library-page{position:relative}
@@ -74,9 +64,6 @@
 .s-grid-placeholder{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden;margin:10% 8% 0;border-top:2px solid var(--accent);padding-top:4%;color:var(--fg-soft);font:600 clamp(.625rem,9cqi,1.75rem)/1.15 var(--font-reading);overflow-wrap:anywhere}
 .s-grid-caption{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:8px;font:500 var(--text-body)/1.4 var(--font-reading)}
 .s-grid-viewport[data-captions=false] .s-grid-caption{display:none}
-.s-journal-card:is([data-drop=before],[data-drop=after])::before{content:'';position:absolute;z-index:1;top:0;bottom:0;border-left:3px solid var(--accent)}
-.s-journal-card[data-drop=before]::before{left:calc(-1 * min(var(--grid-gap) / 2,6px))}
-.s-journal-card[data-drop=after]::before{right:calc(-1 * min(var(--grid-gap) / 2,6px))}
 .s-cover-controls{display:flex;gap:12px;flex-wrap:wrap;min-width:0}
 .s-cover-status{font-size:var(--text-caption);line-height:1.7;color:var(--text-muted);overflow-wrap:anywhere}
 .s-empty{padding:28px 0;font-size:0.8125rem;color:var(--text-muted);line-height:1.9;grid-column:1/-1}
@@ -165,20 +152,18 @@
 #configuration-workspace .s-directory-order .s-button{height:24px;min-height:24px;padding:0 7px;line-height:1.375rem}
 
 /* Journal File shares the square crop used on GRID cards. */
-#s-journal-file{display:grid;gap:20px;min-width:0;overflow-wrap:anywhere}
-#s-journal-file :is(header,section){display:grid;grid-template-columns:minmax(0,1fr);gap:12px;align-items:start}
-#s-journal-file section{padding-top:14px;border-top:var(--rule-thin) solid var(--line-faint)}
-#s-journal-file section>h3{font:600 var(--text-small)/1.35 var(--font-ui);text-transform:uppercase;letter-spacing:.07em}
-#s-journal-file .s-file-context,#s-file-identifiers{font:400 var(--text-small)/1.5 var(--font-mono);color:var(--text-muted)}
-#s-journal-file .s-button{justify-self:start}
+#s-source-file{display:grid;gap:20px;min-width:0;overflow-wrap:anywhere}
+#s-source-file :is(header,section){display:grid;grid-template-columns:minmax(0,1fr);gap:12px;align-items:start}
+#s-source-file section>h3{font:600 var(--text-small)/1.35 var(--font-ui);text-transform:uppercase;letter-spacing:.07em}
+#s-source-identifiers{font:400 var(--text-small)/1.5 var(--font-mono);color:var(--text-muted)}
+#s-source-file .s-button{justify-self:start}
 #s-file-cover{width:min(100%,12rem);margin:0;border:var(--rule-thin) solid var(--line-faint)}
-#s-journal-file h2{font:500 1.375rem/1.45 var(--font-reading)}
+#s-source-file h2{font:500 1.375rem/1.45 var(--font-reading)}
 #s-journal-publication{display:grid;gap:13px;margin:0}
 #s-journal-publication div{display:grid;gap:4px;min-width:0}
 #s-journal-publication dt{font-size:var(--text-small);color:var(--text-muted)}
 #s-journal-publication dd{margin:0;font:400 var(--text-body)/1.5 var(--font-reading)}
 #s-journal-publication ul{margin:0;padding-inline-start:1rem}
-#s-journal-file .s-label-select>summary>span{white-space:normal;overflow-wrap:anywhere}
 /* Directory scope, browser actions and layout each belong to their own pane. */
 .s-journals-head{grid-template-columns:minmax(0,1fr) max-content;gap:12px 16px;align-items:center}
 #configuration-workspace .s-journals-head>h2{grid-column:1;grid-row:1;font-size:1.375rem;font-weight:500;line-height:1.75rem}
@@ -205,13 +190,12 @@
 #s-workspace-apply,#s-workspace-rebuild{justify-self:start}
 .s-domain-save-status{font-size:var(--text-caption);line-height:1.6}
 
-#workflows-content{overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;padding:0 var(--workspace-gutter) 28px}
-.workflow-section{max-width:1000px;margin-inline:auto;padding:24px 0;display:grid;gap:16px;scroll-margin-block-start:16px}
+.workflow-section{width:100%;min-width:0;display:grid;gap:16px;scroll-margin-block-start:16px}
 .workflow-heading,.workflow-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px}
 .workflow-heading{justify-content:space-between}
 .workflow-heading h2{font-size:1.5rem;margin:0}
 .workflow-heading h2:focus-visible{outline:var(--rule-heavy) solid var(--accent)}
-#workflows-page :is(button,input,select,summary,textarea):focus-visible{outline:var(--rule-heavy) solid var(--accent);outline-offset:2px}
+#login-main :is(button,input,select,summary,textarea):focus-visible{outline:var(--rule-heavy) solid var(--accent);outline-offset:2px}
 #login-status{margin:0}
 #login-status:empty{display:none}
 .login-service-row{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;padding:12px 0;border-top:var(--rule-thin) solid var(--line-faint)}
@@ -225,25 +209,21 @@
 #s-institution>.s-domain-save-status{grid-column:1/-1;margin:0}
 #s-institution-auth .s-button{justify-self:start}
 .s-provider-settings h3{margin:0}
-#s-providers .s-button[aria-current=true],#workflows-page #login-start{background:var(--fg);color:var(--bg)}
+#s-providers .s-button[aria-current=true] #login-start{background:var(--fg);color:var(--bg)}
 .s-provider-alias{flex:1 1 16rem;max-width:32rem}
 .s-provider-tools .s-button{min-width:32px}
 #s-wos-access-status{margin:0 0 8px}
 
-#s-source-directory{flex:1;min-width:0;min-height:0;overflow:auto;padding:12px 0}
-.s-source-controls{display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;margin-bottom:10px}
-#s-source-scope,#s-source-search,.s-source-file-actions{display:flex;flex-wrap:wrap;align-items:end;gap:6px}
-#s-source-search{flex:1;justify-content:end}
+#s-source-search,.s-source-file-actions{display:flex;flex-wrap:wrap;align-items:end;gap:6px}
 #s-source-search input{flex:1;min-width:9rem;max-width:24rem}
-#configuration-workspace #s-source-scope .s-button[aria-pressed=true]{background:var(--fg);color:var(--bg)}
-.s-source-row,.s-source-paper-row{display:flex;align-items:baseline;justify-content:space-between;gap:8px;width:100%;padding:10px 8px;text-align:left;overflow-wrap:anywhere;border:0;border-bottom:var(--rule-thin) solid var(--line-faint);background:transparent;color:var(--fg);font:inherit;cursor:pointer}
-.s-source-row:is(:hover,:focus-visible,[aria-current=true]),.s-source-paper-row:is(:hover,:focus-visible){background:var(--panel-hi)}
 .s-source-row small,#s-source-identifiers{color:var(--text-muted)}
-#s-source-file{display:grid;gap:12px;min-width:0;overflow-wrap:anywhere}
-#s-source-file:has(+ #s-journal-file:not([hidden])){margin-bottom:20px}
-#s-source-name{font:500 1.375rem/1.45 var(--font-reading)}
 #s-source-categories,#s-source-categories label,.s-source-file-actions label{display:grid;justify-items:start;gap:6px}
 #s-source-categories label,#s-source-categories textarea{width:100%}
-#configuration-workspace #s-source-categories textarea{height:auto;min-height:5rem;resize:vertical}
-#s-library-page[data-layout=sources] [aria-labelledby=s-file-actions-heading]{display:none}
+#s-source-categories textarea{height:auto;min-height:5rem;resize:vertical}
 #s-source-status:empty,#s-source-file-status:empty,.s-source-row small:empty,#s-source-identifiers:empty{display:none}
+
+#s-source-file :is(section,form){padding-top:14px;border-top:var(--rule-thin) solid var(--line-faint)}
+.s-source-file-actions{align-items:start}
+.s-source-row{display:flex;align-items:baseline;justify-content:space-between;gap:8px;width:100%;padding:10px 8px;text-align:left;overflow-wrap:anywhere;border:0;border-bottom:var(--rule-thin) solid var(--line-faint);background:transparent;color:var(--fg);font:inherit;cursor:pointer}
+.s-source-row:is(:hover,:focus-visible){background:var(--panel-hi)}
+#s-source-rows{max-height:min(45vh,24rem);overflow:auto}

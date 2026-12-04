@@ -16,12 +16,10 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator, model_validator
 
 from allfold.identifiers import normalize_journal_issn
-from allfold.source_identity import OpenAlexSource, PreprintPlatform
+from allfold.source_identity import OpenAlexSource
 from allfold.url_safety import normalize_public_http_url
 
 NonEmptyStr = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
-_HEADING_PATTERN = re.compile(r"^##\s+")
-_SEPARATOR_PATTERN = re.compile(r"^:?-{3,}:?$")
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 BUNDLED_JOURNAL_REGISTRY = PROJECT_ROOT / "resources" / "journal-registry.sqlite"
@@ -54,27 +52,6 @@ DEFAULT_PROVIDER_ORDER = ("pubmed", "openalex", "europe_pmc", "crossref", "arxiv
 _RETIRED_MONITOR_FIELDS = frozenset({"keyword_expression", "from_month", "to_month", "enabled_providers"})
 
 
-def normalize_journal_labels(values: object) -> tuple[str, ...]:
-    """Labels are ordered names, stored without escaping in one Markdown cell."""
-    if not isinstance(values, (list, tuple)):
-        raise ValueError("Journal labels must be a collection of names")
-    labels = []
-    for value in values:
-        if (not isinstance(value, str) or not value.strip() or ";" in value
-                or not _markdown_cell_safe(value) or value.splitlines() != [value]):
-            raise ValueError("Label names must be nonempty and cannot contain semicolons, pipes, line breaks or control characters")
-        label = value.strip()
-        if label not in labels:
-            labels.append(label)
-    return tuple(labels)
-
-
-def parse_journal_labels(value: str) -> tuple[str, ...]:
-    if not _markdown_cell_safe(value) or (value and value.splitlines() != [value]):
-        raise ValueError("Labels cannot contain pipes, line breaks or control characters")
-    return normalize_journal_labels(value.split(";")) if value.strip() else ()
-
-
 def validate_provider_order(value) -> tuple[str, ...]:
     if (not isinstance(value, (list, tuple)) or len(value) != len(DEFAULT_PROVIDER_ORDER)
             or any(not isinstance(item, str) for item in value)
@@ -90,13 +67,7 @@ class JournalConfig(BaseModel):
     issn: str | None = None
     eissn: str | None = None
     access_service_id: str | None = None
-    group: NonEmptyStr | None = None
-    labels: tuple[str, ...] = ()
-
-    @field_validator("labels", mode="before")
-    @classmethod
-    def normalize_labels(cls, value: object) -> tuple[str, ...]:
-        return normalize_journal_labels(value)
+    openalex_source_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @field_validator("issn", "eissn")
     @classmethod
@@ -107,6 +78,11 @@ class JournalConfig(BaseModel):
     @classmethod
     def normalize_service_id(cls, value: str | None) -> str | None:
         return validate_access_service_id(value) if value else None
+
+    @field_validator("openalex_source_id")
+    @classmethod
+    def normalize_source_id(cls, value: str | None) -> str | None:
+        return OpenAlexSource(source_id=value).source_id if value is not None else None
 
     @model_validator(mode="after")
     def require_identifier(self):
@@ -350,27 +326,6 @@ def _read_text(path: Path) -> str:
         raise ConfigurationError(f"{path}: unable to read file: {error}") from error
 
 
-def parse_journal_table_cells(
-    line: str,
-    path: Path,
-    line_number: int,
-    columns: int | None = None,
-) -> tuple[str, ...]:
-    """Read cells from an explicit Journal table schema."""
-    stripped = line.strip()
-    if not stripped.startswith("|") or not stripped.endswith("|"):
-        raise ConfigurationError(
-            f"{path}:{line_number}: expected a Markdown table row"
-        )
-    cells = tuple(cell.strip() for cell in stripped[1:-1].split("|"))
-    if len(cells) not in ((4, 6) if columns is None else (columns,)):
-        expected = "4 or 6" if columns is None else str(columns)
-        raise ConfigurationError(
-            f"{path}:{line_number}: expected {expected} table columns, found {len(cells)}"
-        )
-    return cells
-
-
 def _journal_error(
     message: str,
     *,
@@ -416,95 +371,16 @@ def validate_journal_configs(
     return tuple(normalized)
 
 
-def research_scope_journal_table(
-    contents: str,
-    *,
-    path: Path,
-) -> tuple[int, tuple[tuple[int, str], ...]]:
-    """Validate the Journals table structure and return numbered raw data rows."""
-
-    lines = contents.splitlines()
-    journal_headings = [
-        index for index, line in enumerate(lines) if line.strip() == "## Journals"
-    ]
-    if len(journal_headings) != 1:
-        raise ConfigurationError(
-            f"{path}: expected exactly one '## Journals' section, found {len(journal_headings)}"
-        )
-
-    start = journal_headings[0] + 1
-    section: list[tuple[int, str]] = []
-    for index in range(start, len(lines)):
-        line = lines[index]
-        if _HEADING_PATTERN.match(line.strip()):
-            break
-        if line.strip():
-            section.append((index + 1, line))
-
-    if len(section) < 2:
-        raise ConfigurationError(f"{path}:{start + 1}: Journals table is missing")
-
-    header_line, header = section[0]
-    header_cells = parse_journal_table_cells(header, path, header_line)
-    if header_cells != ("Journal", "ISSN", "eISSN", "Access Service ID", "Group", "Labels"):
-        raise ConfigurationError(
-            f"{path}:{header_line}: expected '| Journal | ISSN | eISSN | Access Service ID | Group | Labels |'"
-        )
-    columns = len(header_cells)
-
-    separator_line, separator = section[1]
-    separator_cells = parse_journal_table_cells(separator, path, separator_line, columns)
-    if not all(_SEPARATOR_PATTERN.fullmatch(cell) for cell in separator_cells):
-        raise ConfigurationError(
-            f"{path}:{separator_line}: invalid Markdown table separator"
-        )
-
-    return columns, tuple(section[2:])
-
-
-def parse_research_scope_journal_text(contents: str, *, path: Path) -> tuple[JournalConfig, ...]:
-    """Read the direct Journal → Access Service configuration."""
-    columns, rows = research_scope_journal_table(contents, path=path)
-    journals, numbers = [], []
-    for number, row in rows:
-        name, issn, eissn, service, group, labels = parse_journal_table_cells(row, path, number, columns)
-        try:
-            journals.append(JournalConfig(name=name, issn=issn or None, eissn=eissn or None,
-                                          access_service_id=service or None, group=group or None,
-                                          labels=parse_journal_labels(labels)))
-        except ValueError as error:
-            raise _journal_error(str(error), path=path, line_number=number) from error
-        numbers.append(number)
-    return validate_journal_configs(journals, path=path, line_numbers=numbers)
-
-
-def parse_research_scope_journals(path: Path) -> tuple[JournalConfig, ...]:
-    path = path.resolve()
-    return parse_research_scope_journal_text(_read_text(path), path=path)
-
-
 def validate_exchange_journals(journals: Sequence[JournalConfig], *, allow_legacy_names: bool = False) -> None:
     """Validate Journal fields used in the Research Scope exchange format."""
 
     for journal in journals:
-        try:
-            normalize_journal_labels(journal.labels)
-        except ValueError as error:
-            raise ConfigurationError(str(error), field="journals") from error
-        for field, value in (("name", journal.name), ("group", journal.group)):
-            if value is None:
-                continue
-            # Earlier Library rows allowed Unicode line separators in Journal names.
-            safe = (_markdown_cell_safe(value) if field == "name" and allow_legacy_names
-                    else _single_line_markdown_cell(value))
-            if not safe:
-                raise ConfigurationError(
-                    (
-                        f"journal {field} {value!r} cannot be represented in the "
-                        "current Markdown journal table"
-                    ),
-                    field="journals",
-                )
+        # Earlier Library rows allowed Unicode line separators in Journal names.
+        name = journal.name
+        safe = _markdown_cell_safe(name) if allow_legacy_names else _single_line_markdown_cell(name)
+        if not safe:
+            raise ConfigurationError(
+                f"journal name {name!r} cannot be represented in the current Markdown journal table", field="journals")
 
 
 def saveable_journal_name(name: str) -> bool:
@@ -523,54 +399,6 @@ def _markdown_cell_safe(value: str) -> bool:
         and "\r" not in value
         and all(not unicodedata.category(char).startswith("C") for char in value)
     )
-
-
-def render_research_scope_journals(
-    existing_contents: str | None,
-    journals: Sequence[JournalConfig],
-    *,
-    path: Path,
-) -> str:
-    """Render only the current Journals section while preserving other content."""
-
-    normalized = validate_journal_configs(journals)
-    validate_exchange_journals(normalized)
-    lines = (existing_contents or "").splitlines(keepends=True)
-    headings = [
-        index
-        for index, line in enumerate(lines)
-        if line.rstrip("\r\n").strip() == "## Journals"
-    ]
-    if len(headings) > 1:
-        raise ConfigurationError(
-            f"{path}: expected at most one '## Journals' section, found {len(headings)}",
-            field="journals",
-            path=path,
-        )
-
-    start = headings[0] if headings else len(lines)
-    end = len(lines)
-    for index in range(start + 1, len(lines)):
-        if lines[index].lstrip().startswith("## "):
-            end = index
-            break
-
-    rows = ["## Journals", "", "| Journal | ISSN | eISSN | Access Service ID | Group | Labels |", "| --- | --- | --- | --- | --- | --- |"]
-    for journal in normalized:
-        rows.append(f"| {journal.name} | {journal.issn or ''} | {journal.eissn or ''} | {journal.access_service_id or ''} | {journal.group or ''} | {'; '.join(journal.labels)} |")
-    section = "\n".join(rows) + "\n\n"
-    if existing_contents is None:
-        return "# Allfold Research Scope\n\n" + section
-
-    if not headings:
-        prefix = existing_contents
-        if prefix and not prefix.endswith("\n"):
-            prefix += "\n"
-        if prefix and not prefix.endswith("\n\n"):
-            prefix += "\n"
-        return prefix + section
-
-    return "".join(lines[:start]) + section + "".join(lines[end:])
 
 
 def _format_validation_error(path: Path, error: ValidationError) -> ConfigurationError:
@@ -715,176 +543,27 @@ def validate_access_mapping(journals: Sequence[JournalConfig], services: Sequenc
             )
 
 
-def _managed_rows(contents: str, path: Path, section_name: str, columns: tuple[str, ...] | None = None
-                  ) -> tuple[tuple[str, ...], tuple[tuple[int, tuple[str, ...]], ...]] | None:
-    lines = contents.splitlines()
-    headings = [i for i, line in enumerate(lines) if line.strip() == f"## {section_name}"]
-    if len(headings) > 1:
-        raise ConfigurationError(f"duplicate {section_name} section", path=path)
-    if not headings:
-        return None
-    start = headings[0] + 1
-    section: list[tuple[int, str]] = []
-    for i in range(start, len(lines)):
-        if _HEADING_PATTERN.match(lines[i].strip()):
-            break
-        if lines[i].strip():
-            section.append((i + 1, lines[i]))
-    if len(section) < 2:
-        raise ConfigurationError(f"{path}: {section_name} table is missing", path=path)
-    header = parse_journal_table_cells(section[0][1], path, section[0][0], len(columns) if columns else None)
-    if columns is not None and header != columns:
-        raise ConfigurationError(f"{path}: invalid {section_name} table header", path=path)
-    separator = parse_journal_table_cells(section[1][1], path, section[1][0], len(header))
-    if not all(_SEPARATOR_PATTERN.fullmatch(cell) for cell in separator):
-        raise ConfigurationError(f"{path}: invalid {section_name} table separator", path=path)
-    return header, tuple(
-        (number, parse_journal_table_cells(line, path, number, len(header)))
-        for number, line in section[2:]
-    )
-
-
-def parse_access_services_text(contents: str, *, path: Path) -> tuple[AccessService, ...]:
-    section = _managed_rows(contents, path, "Access Services")
-    if section is None:
-        raise ConfigurationError(f"{path}: missing Access Services section", field="access_services", path=path)
-    if section[0] != ("Service ID", "Service", "Access URL", "Access Method"):
-        raise ConfigurationError(f"{path}: invalid Access Services header", field="access_services", path=path)
-    result: list[AccessService] = []
-    for number, cells in section[1]:
-        identity, name, url = cells[:3]
-        try:
-            result.append(AccessService(id=identity, name=name, access_url=url or None,
-                                        access_method=cells[3]))
-        except ValueError as error:
-            raise ConfigurationError(f"{path}:{number}: {error}", field="access_services", path=path) from error
-    return validate_access_services(result)
-
-
-class SourcePreference(BaseModel):
+class ConfiguredSource(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    identity: Annotated[OpenAlexSource | PreprintPlatform, Field(discriminator="kind")]
+    identity: OpenAlexSource
     name: NonEmptyStr
     source_type: NonEmptyStr | None = None
-    followed: bool = True
-    categories: tuple[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=240)], ...] = Field(default=(), max_length=100)
 
-    @field_validator("categories")
-    @classmethod
-    def native_categories(cls, values):
-        if any(not value.isprintable() for value in values):
-            raise ValueError("Category values must be printable")
-        return tuple(dict.fromkeys(values))
 
-    @model_validator(mode="after")
-    def category_scope(self):
-        if self.categories and not isinstance(self.identity, PreprintPlatform):
-            raise ValueError("Category is available for built-in preprint platforms")
-        return self
+CategoryValues = Annotated[
+    tuple[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=240)], ...],
+    Field(max_length=100),
+]
 
 
 @dataclass(frozen=True)
 class LibraryState:
-    journals: tuple[JournalConfig, ...]
-    groups: tuple[str, ...]
-    custom_labels: tuple[str, ...]
-    access_services: tuple[AccessService, ...]
-    detached_source_access: tuple[tuple[str, str], ...] = ()
-    source_preferences: tuple[SourcePreference, ...] = ()
-    unfollowed_journals: tuple[JournalConfig, ...] = ()
-
-    @property
-    def followed_journal_issns(self) -> frozenset[str]:
-        return frozenset(issn for journal in self.journals for issn in journal.identifiers)
+    journals: tuple[JournalConfig, ...] = ()
+    access_services: tuple[AccessService, ...] = ()
+    sources: tuple[ConfiguredSource, ...] = ()
+    platform_categories: tuple[tuple[str, tuple[str, ...]], ...] = ()
 
 
-def validate_entity_names(names: Sequence[str], *, labels: bool = False) -> tuple[str, ...]:
-    field = "custom_labels" if labels else "groups"
-    seen = set()
-    for name in names:
-        if (not isinstance(name, str) or not name.strip() or name != name.strip()
-                or not _markdown_cell_safe(name) or name.splitlines() != [name]
-                or (labels and ";" in name)):
-            raise ConfigurationError(f"Invalid {field} name: {name!r}", field=field)
-        key = name if labels else name.casefold()
-        if key in seen:
-            raise ConfigurationError(f"Duplicate {field} name: {name}", field=field)
-        seen.add(key)
-    return tuple(names)
-
-
-def parse_entity_registry(contents: str, *, path: Path, labels: bool = False) -> tuple[str, ...]:
-    section_name, column = ("Custom Labels", "Label") if labels else ("Groups", "Group")
-    section = _managed_rows(contents, path, section_name, (column,))
-    if section is None:
-        raise ConfigurationError(f"Missing {section_name} section", path=path,
-                                 field="custom_labels" if labels else "groups")
-    return validate_entity_names(tuple(cells[0] for _, cells in section[1]), labels=labels)
-
-
-def validate_entity_mapping(journals: Sequence[JournalConfig], groups: Sequence[str],
-                            custom_labels: Sequence[str]) -> None:
-    validate_entity_names(groups)
-    validate_entity_names(custom_labels, labels=True)
-    for journal in journals:
-        if journal.group is not None and journal.group not in groups:
-            raise ConfigurationError(f"Journal {journal.name}: unknown Group {journal.group!r}", field="groups")
-        for label in journal.labels:
-            if label not in custom_labels:
-                raise ConfigurationError(f"Journal {journal.name}: unknown Custom Label {label!r}", field="custom_labels")
-
-
-def parse_research_scope_text(contents: str, *, path: Path) -> LibraryState:
-    if any(line.strip() == "## Publishers" for line in contents.splitlines()):
-        raise ConfigurationError("Publishers configuration is no longer supported", path=path)
-    journals = parse_research_scope_journal_text(contents, path=path)
-    services = parse_access_services_text(contents, path=path)
-    groups = parse_entity_registry(contents, path=path)
-    labels = parse_entity_registry(contents, path=path, labels=True)
-    validate_exchange_journals(journals)
-    validate_access_mapping(journals, services)
-    validate_entity_mapping(journals, groups, labels)
-    return LibraryState(journals, groups, labels, services)
-
-
-def render_research_scope(existing_contents: str | None, journals: Sequence[JournalConfig],
-                              *, path: Path, groups: Sequence[str], custom_labels: Sequence[str],
-                              access_services: Sequence[AccessService]) -> str:
-    """Render changed managed tables; preserve unchanged tables and all other text."""
-    journals = validate_journal_configs(journals)
-    validate_exchange_journals(journals)
-    services = validate_access_services(access_services)
-    validate_access_mapping(journals, services)
-    validate_entity_mapping(journals, groups, custom_labels)
-    target = existing_contents if existing_contents is not None else "# Allfold Research Scope\n\n"
-    sections = (
-        ("Journals", journals, parse_research_scope_journal_text,
-         render_research_scope_journals(None, journals, path=path).split("# Allfold Research Scope\n\n", 1)[1]),
-        ("Groups", tuple(groups), lambda text, **kw: parse_entity_registry(text, **kw),
-         "## Groups\n\n| Group |\n| --- |\n" + "".join(f"| {name} |\n" for name in groups) + "\n"),
-        ("Custom Labels", tuple(custom_labels), lambda text, **kw: parse_entity_registry(text, labels=True, **kw),
-         "## Custom Labels\n\n| Label |\n| --- |\n" + "".join(f"| {name} |\n" for name in custom_labels) + "\n"),
-        ("Access Services", services, parse_access_services_text,
-         "## Access Services\n\n| Service ID | Service | Access URL | Access Method |\n| --- | --- | --- | --- |\n"
-         + "".join(f"| {s.id} | {s.name} | {s.access_url or ''} | {s.access_method} |\n" for s in services) + "\n"),
-    )
-    for name, values, parser, replacement in sections:
-        lines = target.splitlines(keepends=True)
-        indexes = [i for i, line in enumerate(lines) if line.strip() == f"## {name}"]
-        if len(indexes) > 1:
-            raise ConfigurationError(f"duplicate {name} section", path=path)
-        if indexes:
-            if parser(target, path=path) == values:
-                continue
-            begin = indexes[0]
-            finish = next((i for i in range(begin + 1, len(lines))
-                           if _HEADING_PATTERN.match(lines[i].strip())), len(lines))
-        else:
-            begin = len(lines)
-            finish = begin
-        prefix = "".join(lines[:begin])
-        if prefix and not prefix.endswith("\n\n"):
-            prefix += "\n" if prefix.endswith("\n") else "\n\n"
-        target = prefix + replacement + "".join(lines[finish:])
-    return target
+def configured_journal_issns(journals: Sequence[JournalConfig]) -> frozenset[str]:
+    return frozenset(issn for journal in journals for issn in journal.identifiers)

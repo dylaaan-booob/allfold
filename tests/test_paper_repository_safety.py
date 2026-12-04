@@ -268,7 +268,7 @@ def test_open_and_reads_do_not_wait_for_another_connection_reserved_write_lock(t
         with PaperRepository.open(tmp_path, expected_repository_id=paper.repository_id, timeout=0) as reader:
             assert reader.get(paper.id) == paper
             with pytest.raises(PaperDatabaseBusy):
-                reader.edit_metadata(paper.token, {"title": "Still a real write"})
+                reader.fill_missing_abstract(paper.token, "Still a real write")
         blocker.rollback()
 
 

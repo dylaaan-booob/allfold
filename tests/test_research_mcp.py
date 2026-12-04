@@ -124,7 +124,7 @@ def test_mcp_import_and_locate_shared_material_after_workspace_deletion(tmp_path
                     workspace_id = UUID(created['workspace']['id'])
                     paper = repository.admit_paper(workspace_id, direct_ids=ExternalIds(doi='10.5555/shared-material'),
                         metadata=PaperMetadata(title='Shared material', abstract='An abstract')).paper
-                    repository.delete_workspace(workspace_id)
+                    repository.remove_workspace(workspace_id)
                 target = dict(repository_id=created['repository_id'], paper_id=str(paper.id))
                 with pymupdf.open() as original:
                     original.new_page().insert_textbox(pymupdf.Rect(72, 180, 480, 440),
@@ -244,16 +244,18 @@ def test_loopback_mcp_runs_search_read_select_and_revisioned_context(tmp_path):
         assert current['context']['concepts'][0]['terms'] == ['spillover']
         papers = ui.get(READ, params={'scope': 'papers', **target}).json()
         assert papers['items'][0]['paper_id'] == paper_id
-        excluded = ui.post(ACTIONS + 'screen', json={'csrf_token': csrf, 'target': target,
-            'screening': {'action': 'exclude', 'records': [{'paper_id': paper_id}]}})
-        assert excluded.status_code == 200, excluded.text
-        assert excluded.json()['items'][0]['status'] == 'excluded'
+        async def exclude():
+            async with mcp_session(access) as session:
+                return await call(session, 'screen', target=target,
+                                  request={'action': 'exclude', 'records': [{'paper_id': paper_id}]})
+
+        assert asyncio.run(exclude())['items'][0]['status'] == 'excluded'
         assert ui.get(READ, params={'scope': 'papers', **target}).json()['items'] == []
         assert mcp_action(ui, csrf, 'status')['last_request']
 
 
 @pytest.mark.parametrize(('stop', 'reason'), [('cancel', 'cancelled'), ('reset', 'staging_reset'),
-                                              ('delete_restore', 'workspace_deleted')])
+                                              ('remove_restore', 'workspace_removed')])
 def test_search_batches_survive_cancel_and_revoked_tasks_cannot_repopulate(tmp_path, stop, reason):
     entered, release = threading.Event(), threading.Event()
 
@@ -287,7 +289,7 @@ def test_search_batches_survive_cancel_and_revoked_tasks_cannot_repopulate(tmp_p
                 elif stop == 'reset':
                     await call(session, 'screen', target=target, request={'action': 'reset_staging'})
                 else:
-                    for action in ('delete', 'restore'):
+                    for action in ('remove', 'restore'):
                         response = await asyncio.to_thread(ui.post, f"/api/research/workspaces/{target['workspace_id']}/{action}",
                             json={'repository_id': target['repository_id'], 'csrf_token': csrf})
                         assert response.status_code == 200, response.text
@@ -338,7 +340,7 @@ def test_mcp_search_admission_uses_the_latest_persisted_library(tmp_path):
 
     def respond(request):
         calls.append(request)
-        return httpx.Response(200, json={'meta': {'count': 0}, 'results': []})
+        return httpx.Response(200, json={'meta': {'count': 0}, 'results': [], 'group_by': []})
 
     with research_server(tmp_path, respond) as (ui, csrf):
         access = mcp_action(ui, csrf, 'enable')
@@ -351,16 +353,21 @@ def test_mcp_search_admission_uses_the_latest_persisted_library(tmp_path):
                 saved = read_user_state(config)
                 compare_write_user_state(config, replace(saved.state, journals=()), saved.revision)
 
-                receipt = await call(session, 'search', target=target, query={
-                    'query_type': 'keyword', 'provider': 'openalex', 'expression': 'selection bias', 'issns': [A, B],
-                })
-                history = await settled_search(session, target, receipt['search_id'])
-                assert history['reason'] == 'empty_scope'
-                assert history['query']['issns'] == []
-                assert set(history['query']['requested_issns']) == {A, B}
+                query = {'query_type': 'keyword', 'provider': 'openalex', 'expression': 'selection bias'}
+                for fields in ({}, {'issns': []}, {'issns': [A, B]}):
+                    receipt = await call(session, 'search', target=target, query=query | fields)
+                    history = await settled_search(session, target, receipt['search_id'])
+                    assert history['query']['issns'] == sorted(fields.get('issns', []))
+                    assert history['reason'] == ('zero_matches' if fields.get('issns') else 'empty_scope')
+                for aggregate in ({'result': 'count'}, {'result': 'group_by', 'group_by': 'publication_year'}):
+                    result = await call(session, 'search', target=target, query=query | aggregate | {'issns': [A, B]})
+                    assert result['matched_count'] == 0
+                    assert result['query']['issns'] == sorted([A, B])
 
         asyncio.run(exercise())
-        assert not calls
+        assert len(calls) == 3
+        assert all(request.url.params['filter'].startswith(f'primary_location.source.issn:{A}|{B},')
+                   for request in calls)
 
 
 def test_fastmcp_startup_preserves_application_transport_log_privacy(tmp_path):

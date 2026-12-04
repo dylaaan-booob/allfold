@@ -7,7 +7,7 @@ The retained Page loan, Document checks and export resources settle inside the
 same operation scope. The export field list is fixed.
 
 Research Search groups the caller's native expression and intersects it with
-the selected followed ISSNs using `IS`. It verifies that the returned ISSNs
+the effective journal ISSNs using `IS`. It verifies that the returned ISSNs
 match the captured scope before delivering evidence. A date range uses two
 calendar days in the native `DOP` field. WoS can include records with incomplete
 date precision. Formal and early-access dates remain separate in export

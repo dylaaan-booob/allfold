@@ -1,8 +1,8 @@
 'use strict';
 (() => {
   const $=id=>document.getElementById(id);
-  const picker=$('research-workspace-select'), deleted=$('research-workspace-deleted');
-  const deletedList=$('research-workspace-deleted-list');
+  const picker=$('research-workspace-select'), removed=$('research-workspace-removed');
+  const removedList=$('research-workspace-removed-list');
   const dialog=$('research-workspace-dialog'), form=$('research-workspace-form');
   const name=$('research-workspace-name'), submit=$('research-workspace-submit');
   const business=window.businessState, catalogDomain='research-workspace';
@@ -20,8 +20,10 @@
 
   function renderCatalog() {
     const workspaces=catalog?.workspaces || [];
-    const active=workspaces.filter(workspace=>!workspace.deleted_at);
-    const options=[new Option('Repository',''),...active.map(workspace=>new Option(workspace.name,workspace.id))];
+    const active=workspaces.filter(workspace=>!workspace.removed_at);
+    const placeholder=new Option(active.length?'Select a Workspace':'No active Workspace','');
+    placeholder.disabled=true;
+    const options=[placeholder,...active.map(workspace=>new Option(workspace.name,workspace.id))];
     if(selection && !active.some(workspace=>workspace.id===selection) && !catalog){
       options.push(new Option('…',selection));
     }
@@ -29,21 +31,29 @@
     picker.value=selection;
     picker.disabled=repositoryId===undefined || busy;
     $('research-workspace-create').disabled=picker.disabled;
-    $('research-workspace-rename').disabled=$('research-workspace-delete').disabled=picker.disabled || !selection || !catalog;
-    const discarded=workspaces.filter(workspace=>workspace.deleted_at);
-    deleted.hidden=!discarded.length;
+    $('list-new-workspace').disabled=picker.disabled;
+    $('research-workspace-rename').disabled=$('research-workspace-remove').disabled=picker.disabled || !selection || !catalog;
+    const discarded=workspaces.filter(workspace=>workspace.removed_at);
+    removed.hidden=!discarded.length;
     const rows=discarded.map(workspace=>{
-      const row=document.createElement('li'), label=document.createElement('span');
-      const button=document.createElement('button');
+      const row=document.createElement('li'), label=document.createElement('span'), actions=document.createElement('div');
+      actions.className='research-workspace-actions';
       label.textContent=workspace.name;
-      button.type='button';button.className='s-button';button.textContent='Restore';
-      button.setAttribute('aria-label',`Restore ${workspace.name}`);
-      button.disabled=busy;
-      button.addEventListener('click',()=>void mutate('restore',workspace));
-      row.append(label,button);
+      for(const [name,activate] of [
+        ['Restore',()=>void mutate('restore',workspace)],
+        ['Delete',()=>void window.paperDeletion.open(repositoryId,workspace.id)],
+      ]){
+        const button=document.createElement('button');
+        button.type='button';button.className='s-button';button.textContent=name;
+        button.setAttribute('aria-label',`${name} ${workspace.name}`);
+        button.disabled=busy;
+        button.addEventListener('click',activate);
+        actions.append(button);
+      }
+      row.append(label,actions);
       return row;
     });
-    deletedList.replaceChildren(...rows);
+    removedList.replaceChildren(...rows);
   }
 
   function notifySelection() {
@@ -65,7 +75,7 @@
     }).then(data=>{
       if(!current())return;
       if(!Array.isArray(data.paper_ids) || data.workspace?.id!==target)throw Error('Workspace 响应异常。');
-      if(data.workspace.deleted_at){select('');return;}
+      if(data.workspace.removed_at){select('');return;}
       if(projection?.revision>data.revision)return;
       const members=new Set(data.paper_ids);
       const changed=!projection || projection.members.size!==members.size ||
@@ -91,7 +101,7 @@
     if(!data || data.repository_id!==repositoryId || !Array.isArray(data.workspaces) ||
       !Number.isSafeInteger(data.revision) || data.revision<(catalog?.revision ?? -1))return;
     catalog=data;
-    if(selection && !data.workspaces.some(workspace=>workspace.id===selection && !workspace.deleted_at)){
+    if(selection && !data.workspaces.some(workspace=>workspace.id===selection && !workspace.removed_at)){
       select('');
     }else{
       renderCatalog();
@@ -113,16 +123,16 @@
   function open(kind, workspace) {
     if(busy || repositoryId===undefined)return;
     action={kind,workspace};
-    const titled={create:'New Workspace',rename:'Rename Workspace',delete:'Delete Workspace'};
+    const titled={create:'New Workspace',rename:'Rename Workspace',remove:'Remove Workspace'};
     $('research-workspace-title').textContent=titled[kind];
-    $('research-workspace-name-label').hidden=kind==='delete';
-    name.disabled=kind==='delete';
+    $('research-workspace-name-label').hidden=kind==='remove';
+    name.disabled=kind==='remove';
     name.value=kind==='rename'?workspace.name:'';
-    const message=$('research-workspace-delete-message');
-    message.hidden=kind!=='delete';
-    message.textContent=kind==='delete'?`Move “${workspace.name}” to Deleted Workspaces?`:'';
+    const message=$('research-workspace-remove-message');
+    message.hidden=kind!=='remove';
+    message.textContent=kind==='remove'?`Move “${workspace.name}” to Removed Workspaces?`:'';
     $('research-workspace-error').textContent='';
-    submit.textContent=kind==='delete'?'Delete':'Save';
+    submit.textContent=kind==='remove'?'Remove':'Save';
     dialog.showModal();
     if(!name.disabled){name.focus();name.select();}
   }
@@ -140,12 +150,12 @@
       const selectsWorkspace=kind==='create' || kind==='restore';
       if(selectsWorkspace && repositoryId!==result.repository_id)
         preference(result.repository_id,result.workspace.id);
-      if(kind==='delete' && selection===workspace.id)select('');
+      if(kind==='remove' && selection===workspace.id)select('');
       if(dialog.open)dialog.close();
       if(repositoryId!==result.repository_id)await window.uiWorkspace.refresh();
       else await business.refresh(catalogDomain);
       if(epoch===allfoldUI.repositoryEpoch && selectsWorkspace &&
-        catalog?.workspaces.some(workspace=>workspace.id===result.workspace.id && !workspace.deleted_at))
+        catalog?.workspaces.some(workspace=>workspace.id===result.workspace.id && !workspace.removed_at))
         select(result.workspace.id);
     }catch(error){
       if(epoch!==allfoldUI.repositoryEpoch || error.stale)return;
@@ -163,8 +173,9 @@
   function selectedWorkspace() {return catalog?.workspaces.find(workspace=>workspace.id===selection);}
   picker.addEventListener('change',()=>select(picker.value));
   $('research-workspace-create').addEventListener('click',()=>open('create'));
+  $('list-new-workspace').addEventListener('click',()=>open('create'));
   $('research-workspace-rename').addEventListener('click',()=>{const target=selectedWorkspace();if(target)open('rename',target);});
-  $('research-workspace-delete').addEventListener('click',()=>{const target=selectedWorkspace();if(target)open('delete',target);});
+  $('research-workspace-remove').addEventListener('click',()=>{const target=selectedWorkspace();if(target)open('remove',target);});
   $('research-workspace-cancel').addEventListener('click',()=>{if(!busy)dialog.close();});
   dialog.addEventListener('cancel',event=>{if(busy)event.preventDefault();});
   form.addEventListener('submit',event=>{
@@ -178,8 +189,8 @@
     observeRepository(undefined);
   });
   business.watch(catalogDomain,acceptCatalog);
-  window.researchWorkspaces={observeRepository, membership:()=>selection?(projection?.members || empty):null,
-    selectedId:()=>selection, showRepository:()=>select(''),
+  window.researchWorkspaces={observeRepository, membership:()=>projection?.members || empty,
+    selectedId:()=>selection,
     async refresh(){
       if(!repositoryId)return;
       await business.refresh(catalogDomain);

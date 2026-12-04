@@ -459,9 +459,17 @@ file does not restore eligibility for metadata writes.
 
 ## Projection, restart and evidence
 
-The Workspace Reader owns Download/Cancel and local body actions. Admission
-releases the page request lock; reader navigation and Workspace management stay available. Body admission, changes in byte progress and source observations,
-cancel, cleanup and actual release invalidate the affected Paper. The renderer
+Workspace Papers and Library Papers share the Reader, with Download or Import
+for a missing body, Open and Locate for an available body, and Cancel during
+active acquisition. The same Download and Import controls repair a previously
+acquired but missing original using its observed material and original task
+IDs. The Materials section offers local Supplement import and verified paths
+to available originals and processing results. Research MCP exposes explicit
+replacement, Supplement URL download and processing retry.
+
+Admission releases the page request lock. Reader navigation and Workspace
+management stay available. Body admission, changes in byte progress, source
+observations, cancellation, cleanup and actual release invalidate the affected Paper. The renderer
 coalesces these hints with persisted changes and fetches a bounded batch by ID.
 The body/completed transaction updates the same Paper across all views. Paper revision orders saved content. The
 Host's observation order covers runtime state, including release with no

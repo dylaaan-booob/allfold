@@ -1,6 +1,5 @@
 import {recoveryLabel} from './business-results.js';
 const $=id=>document.getElementById(id);
-window.allfoldLayout.create({root:$('workflows-page')});
 const business=window.businessState;
 const excludedServices=new Set();
 let state=null,busy=false,recovering=false,context=0,selectedService=null,readError='';
@@ -108,18 +107,19 @@ async function mutate(action,body) {
 }
 $('login-start').addEventListener('click',()=>mutate('start',{service_ids:selection()}));
 $('login-cancel').addEventListener('click',()=>{if(state?.workflow_id)void mutate('cancel',{workflow_id:state.workflow_id});});
-let workflowActive=false;
+const accessVisible=()=>window.workspaceNavigation.current()==='settings' && !$('login-main').hidden;
+let accessActive=false;
 window.addEventListener('workspace-navigation-state',()=>{
-  const active=window.workspaceNavigation.current()==='workflows';
-  if(active && !workflowActive){
+  const active=accessVisible();
+  if(active && !accessActive){
     if(recovering)void refresh();else business.activate('login');
   }
-  workflowActive=active;
+  accessActive=active;
 });
-window.addEventListener('workflow-service-selected',event=>{selectedService=event.detail.serviceId;render();});
+window.addEventListener('access-service-selected',event=>{selectedService=event.detail.serviceId;render();});
 business.watch('login',(next,metadata)=>{
   readError=metadata?.error?.message || '';
   if(readError){render();return;}
   if(next===null){context++;excludedServices.clear();selectedService=null;}
   recovering=false;state=next;render();
-});
+},{active:accessVisible});

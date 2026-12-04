@@ -13,7 +13,7 @@ Allfold is an Electron-managed Python application with a Web UI. Keep changes wi
 
 ## Working requirements
 
-- Library, Registry and Research Scope manage followed journals. Preserve shared Paper source bibliography and independent date evidence. Use [Paper storage](docs/paper-library.md) for shared identity, membership and material ownership.
+- Sources, Registry and Research Scope manage source configuration. Preserve actual Paper source associations and independent date evidence. Use [Paper storage](docs/paper-library.md) for identity, membership and material ownership.
 
 - Use isolated test files and transports. Preserve local configuration, credentials, Workspace, covers and Zotero data unless the user explicitly authorizes their modification.
 - Keep official vendor sources pristine. Adapt in host code; generate UI through its build script. The retired Translator Runtime is not a build input.

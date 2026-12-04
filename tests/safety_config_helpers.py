@@ -2,13 +2,7 @@
 from dataclasses import replace
 from pathlib import Path
 
-import pytest
-
-from allfold.application.settings import load_settings, save_settings, SettingsSaveOutcome
-from allfold.config import (
-    AccessService, ConfigurationError, JournalConfig, load_config,
-    parse_research_scope_text, render_research_scope, validate_access_mapping,
-)
+from allfold.config import AccessService, JournalConfig
 from settings_api_helpers import REGISTRY_FIXTURE, registry, seed_library
 
 A, B = "0006-341X", "0090-5364"
@@ -31,13 +25,11 @@ def document(tmp_path, contents):
 
 def current_library(tmp_path, *, method="carsi"):
     service = AccessService.create("University Library", "https://library.example.org", access_method=method)
-    journal = JournalConfig(name="Biometrics", issn=A, access_service_id=service.id, group="Statistics")
+    journal = JournalConfig(name="Biometrics", issn=A, access_service_id=service.id)
     config = monitor(tmp_path)
-    path = document(tmp_path, render_research_scope(
-        None, (journal,), access_services=(service,), path=tmp_path / "scope-exchange.md", groups=("Statistics",), custom_labels=())
-        + "\n## Conferences\n\nUser-maintained conference notes.\n")
+    path = document(tmp_path, '# Research Scope\n\n- Biometrics\n\n## Conferences\n\nUser-maintained conference notes.\n')
     registry(tmp_path)
-    seed_library(config, journal, groups=("Statistics",), access_services=(service,))
+    seed_library(config, journal, access_services=(service,))
     return config, path, journal, service
 
 

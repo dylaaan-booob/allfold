@@ -4,12 +4,10 @@ Window Chrome and Status reserve space outside Workbench Content. A mounted host
 
 | Workspace | Left rail and Sidebar | Content | Right Sidebar and rail |
 | --- | --- | --- | --- |
-| Workspace | Research Workspace selector and Paper Index | Paper Reader | Paper Info and fixed Action Bar |
-| Library | Layout controls and Group, Service and Label directory | ARRAY and GRID | Source File |
+| Workspace | Workspace selector and Paper Index | Literature, read-only Context and Search History | Paper Info and Action Bar |
+| Library | Service directory and layout controls in Sources, Paper Index in Papers | ARRAY and GRID, or the shared Paper Reader | Source File or Paper Info |
 | Browser | New page and grouped Tabs | Address toolbar and native webpage | — |
-| Settings | Application, Data and Developer navigation | Settings fields | System and Diagnostics |
-| Workflows | — | Login and Prepare | — |
-| Style | — | ARRAY CASE, COLOUR SCHEME, DISPLAY and PRESETS | — |
+| Settings | Application, Access, Appearance, Data and Developer | Settings fields and controls | System and Diagnostics |
 
 ## Ownership and sizes
 
@@ -28,29 +26,27 @@ The two modes share expansion and width targets. An expanded Docked Sidebar cons
 
 - The left Sidebar starts open on pages with a directory. Right tools start folded. Activate a trigger to toggle its current panel or switch to another panel on the same side. Directory arrow keys move focus. Enter and Space activate buttons. Each open panel also has a close button.
 - In Overlay, a pointer click outside a panel and its triggers closes that panel and leaves focus with the destination. The Inspector and its launcher keep the current Sidebars available while editing layout. An unhandled Escape closes the focused or most recently opened Overlay and returns focus to its trigger. Modal interfaces and internal controls can consume Escape first.
-- Docked expansion follows its triggers and close button. Selecting a Paper, Journal, category or Browser Page updates business content. An open Info or Source File panel shows an empty state when selection is cleared. Directory rows accept Journal drops to assign a Group or Service. Group ordering stays in the directory.
+- Docked expansion follows its triggers and close button. Selecting a Paper, source or Browser Page updates its content. An open Info or Source File panel shows an empty state when selection is cleared. Set a compatible Service in Source File.
 - Leaving a view hides its host and retains Docked expansion in the Renderer session. Open Overlays can close on departure. Turning Developer Mode off returns to Docked and keeps the session working set.
 - Drag the inside edge of either Sidebar, or focus its separator and use the arrow keys, Home and End. Ordinary edits save the corresponding width independently. Developer gestures change the matching working override. Ending or interrupting the gesture settles the edit.
 
 ## Library GRID
 
-GRID shows each filtered Journal once in its configured Group, followed by Ungrouped. Section counts reflect the current filter. All sections use the same columns and square crop. Hover or focus a cover to identify the Journal. GRID DENSITY selects a target of 12, 24 (default), 48 or 80 covers per viewport. Group headings and short rows affect the actual count. Large and Standard include captions. Compact includes them when space allows, and Dense reserves the space for covers. Density is a local Appearance preference independent of presets.
+GRID shows each source in the current Service scope once. Section counts reflect the current filter. All sections use the same columns and square crop. Hover or focus a cover to identify its source. GRID DENSITY selects a target of 12, 24 (default), 48 or 80 covers per viewport. Section headings and short rows affect the actual count. Large and Standard include captions. Compact includes them when space allows, and Dense reserves the space for covers. Density is a local Appearance preference independent of presets.
 
-With focus on a cover, Left and Right select adjacent Journals. Up and Down follow the displayed rows across Group boundaries. Page Up and Page Down move about one viewport. Home and End select the first and last filtered Journals. Enter and Space select the focused Journal for Source File.
-
-Drag a cover to the leading or trailing edge of a target to insert the Journal at that position in the full Library order. The target supplies the Group, including Ungrouped. Other Journals retain their relative order, including those hidden by a filter. Group and position autosave together. ARRAY uses that same order within its shelves. The Library Undo button reverses the most recent valid position or assignment edit. A change that invalidates its expected Journal order or classification discards that Undo.
+With focus on a cover, Left and Right select adjacent sources. Up and Down follow the displayed rows across sections. Page Up and Page Down move about one viewport. Home and End select the first and last filtered sources. Enter and Space select the focused source for Source File.
 
 ## Source File and Paper Reader
 
-Select a Journal in ARRAY or GRID to inspect the same File. A shelf can position its cursor before a Journal is selected. File stays empty in that case and when a filter removes the selected Journal. Its title and identifiers precede the cover and registry profile. Organization edits use the Library draft and autosave. Remove Journal unfollows the Journal and preserves its Papers, cover assets and registered Groups and Labels. Crop opens the original image. File, GRID and Inspection display the saved square crop or the centered square when no crop is saved.
+Select a source in ARRAY or GRID to inspect the same File. File shows its identity and profile, source configuration, eligible Service and cover. Built-in preprint platforms show their saved Categories. **View Papers** opens the source's Papers in Library. Removing a source configuration releases its access mapping. Its Papers and the Service stay available. Crop opens the original image. File, GRID and Inspection use the same saved crop or centered square.
 
-In Workspace, the Reader scrolls the title, authors, Journal or Conference, ordinary dates, independent Preprint date and abstract together. The column is centered, capped at 720 CSS pixels and leaves 24 CSS pixels of horizontal padding on each side of the Reader. In Developer Mode the Inspector can adjust the cap and padding. A missing abstract reads **Unknown**. Current body availability and Download status remain visible in Info.
+In Workspace and Library Papers, the Reader scrolls the title, authors, Journal or Conference, dates and abstract together. The column is centered, capped at 720 CSS pixels and leaves 24 CSS pixels of horizontal padding on each side. In Developer Mode the Inspector can adjust the cap and padding. A missing abstract can be entered while the Paper allows metadata updates. Info shows current body availability and Download status.
 
 Open **Info** to read the publication date, indexed terms, identifiers, source records and Preprint evidence. The **Paper Action Bar** stays below the scrolling evidence. It provides the position in the filtered Index, Previous and Next, PDF actions and Download status with cancellation for an active Download. Selection and progress updates keep the Reader mounted. Closing Info gives its space back to the Reader in Docked mode. Reopen it from the same rail.
 
 ## Appearance
 
-**Style** has its own top-level navigation and Quick Open command. Each group shows its own preview near the controls. Cards preview on hover or keyboard focus and apply on activation. Use Right Arrow from a card to reach Retry when its preview fails. The renderer saves ordinary choices locally.
+Open **Settings → Appearance** or use the `>Appearance` command in Quick Open. Each group shows a preview near its controls. Cards preview on hover or keyboard focus and apply on activation. Use Right Arrow from a card to reach Retry when its preview fails. The renderer saves ordinary choices locally.
 
 - **ARRAY CASE** offers 11 built-in cases and CUSTOM. WHITE is the default. Activate CUSTOM to edit and preview a base colour, an accent colour and a pattern. Apply commits the recipe after its Hero and shelf images are ready. Switching cases keeps the Journal selection. A failed stage can be retried in place.
 - **COLOUR SCHEME** offers eight built-in palettes plus CUSTOM. CUSTOM records the background, foreground and accent of both Light and Dark, and derives the other semantic colours from them.
@@ -63,7 +59,7 @@ The Header wordmark, the upper-left ALLFOLD heading in the startup Intro, and th
 
 ## Library shelves and Inspection
 
-ARRAY lays out the current Group, Service or Label filter results in Library Group order. A Group joins the current shelf when it fits. An underfilled shelf can take a prefix of the next Group. The rest of a long Group is split evenly across as few shelves as possible. By default the physical shelves hold 10–30 slots. ARRAY rails extend to the minimum length while cases appear only for Journals.
+ARRAY lays out the current source scope in visual shelves derived from Service and the available space. By default the physical shelves hold 10–30 slots. ARRAY rails extend to the minimum length, with cases for the displayed sources.
 
 ### ARRAY
 
@@ -80,8 +76,8 @@ Enable **Developer Mode** in Settings and use **Inspector** in the header. The p
 - Workbench Layout includes Sidebar mode and both preferred widths. These parameters stay available in ARRAY while artwork loads. Resizing a Sidebar in Developer Mode changes its override, including during **Preview**.
 - **Shelf capacity** sets the ARRAY slot limits once the input finishes and Inspection settles. ARRAY fields show geometry, timing and positions. **Edit Layout** exposes pointer handles and arrow-key adjustments. Automatic size and position fields show **Auto**. Positions stay normalized to their containers.
 - GRID fields control cover gap, horizontal inset and section gap. GRID density also accepts an Appearance override with Inherit.
-- Appearance fields share Style’s palette, case, mode, font, size, zoom and motion definitions. The visible color controls edit the resolved palette and mode. For example, `appearance.palette.classic.dark.bg` affects only CLASSIC Dark. Ordinary settings continue saving while a developer override is active. Inherit resumes the current ordinary preference.
-- Save, Revert, Defaults and file exchange cover the full set of defined parameters, including groups outside the current view. Paper Developer Tools retain their independent entry and permissions.
+- Appearance fields share Settings Appearance's palette, case, mode, font, size, zoom and motion definitions. The visible color controls edit the resolved palette and mode. `appearance.palette.classic.dark.bg` affects CLASSIC Dark. Ordinary settings continue saving while a developer override is active. Inherit resumes the current ordinary preference.
+- Save, Revert, Defaults and file exchange cover the full set of defined parameters, including groups outside the current view.
 
 Normal rendering resolves source defaults with the user's appearance and Sidebar preferences. Developer Mode adds the session's sparse working overrides. Closing the panel or turning off Developer Mode keeps those overrides in memory. Only the last successful snapshot initializes the next session. Workbench reads preferred sizes and the resolved mode. Measurements report the resulting DOM bounds.
 
@@ -140,41 +136,43 @@ Import validates known overrides against the current definitions and checks link
 
 #### Principles for UI01–UI08
 
-- Expose parameters with a concrete manual tuning use. Keep their stable IDs and formal defaults with the owning definitions. The appearance module owns the product preferences and design tokens used by Style. The Inspector references those definitions and layers Working Overrides over normal resolution. Theme values, Tokens and user presets have one owner each.
-- Normal settings write user preferences. Inspector edits and direct developer gestures write Working Overrides. For a shared control, define both write paths and the value that resolves when Developer Mode is off. The appearance module resolves Style preferences beneath Inspector overrides.
+- Expose parameters with a concrete manual tuning use. Keep their stable IDs and formal defaults with the owning definitions. The appearance module owns the product preferences and design tokens used by Settings Appearance. The Inspector references those definitions and layers Working Overrides over normal resolution. Theme values, Tokens and user presets have one owner each.
+- Normal settings write user preferences. Inspector edits and direct developer gestures write Working Overrides. For a shared control, define both write paths and the value that resolves when Developer Mode is off. The appearance module resolves ordinary preferences beneath Inspector overrides.
 - DOM, Canvas and animation share parameter validation, history and exchange. Components own their rendering and responsive constraints. Measurements are observations. Preserve local updates and on-demand frames, and keep Paper actions, task state, the Reader lifecycle and configuration drafts with their existing owners.
 
 ## Workspace and shared Paper browsing
 
-Workspace lists active research topics and provides Create, Rename, Delete and
-Restore. Selecting Repository shows all shared Papers. Selecting a research
-Workspace shows its formal memberships. Deleted Workspace data returns on
-Restore. The renderer stores its selection as a display preference.
+Workspace lists active research topics and provides Create, Rename, Remove and
+Restore. Delete is available for Removed Workspaces. A research Workspace shows
+its formal memberships in Literature alongside Staging and Exclusions. Library
+Papers shows all shared Papers or the Papers associated with one source. The
+renderer stores its Workspace selection as a display preference.
 
 Paper Index and Reader use the same shared content in every view. Paper
 revisions order saved changes and host observations order live progress. A
 membership update can change which rows are visible without removing the Paper
 from the shared cache. A true storage change or reconnect requalifies the
-read context. Reader position, layout and independent Library and Browser state
-continue along their existing presentation boundaries.
+read context. Workspace and Library Papers keep their own reading position
+when the shared Reader switches views.
 
 ## Verification boundaries
 
 `electron/tests/workspace-layout.test.cjs` covers typed modes, history, width preference isolation and snapshot restoration. `electron/tests/visual-debug-exchange.test.cjs` checks the exchange format, read-only environment fields, strict validation and atomic application. `workspace-layout-dom.test.cjs` uses Electron/Chromium with temporary profiles and synthetic HTTP responses. It checks geometry, component outlines, Inspector editing and local file exchange, retained editor and Reader nodes, independent Library and Workspace updates, and a synthetic Browser round trip. It also exercises continuous Inspection replay in a focused normal-motion scenario alongside the reduced-motion layout fixture. Build the UI before running the fixtures. Optional `ALLFOLD_LAYOUT_SCREENSHOTS=<directory>` saves local rendered fixtures outside the source artifacts.
 
-`electron/tests/array-scene.test.cjs` covers ordered allocation and wide viewport limits. The Library and Style Chromium fixtures cover cross-shelf clicks in both compositions, idle lift while a frame is delayed, and generated CUSTOM artwork in Browse and Inspection. The Style fixture checks buffer alpha and representative masked pixels, staging failure and retry, preset restore and profile reload.
+`electron/tests/array-scene.test.cjs` covers ordered allocation and wide viewport limits. The Library and Appearance Chromium fixtures cover cross-shelf clicks in both compositions, idle lift while a frame is delayed, and generated CUSTOM artwork in Browse and Inspection. The Appearance fixture checks buffer alpha and representative masked pixels, staging failure and retry, preset restore and profile reload.
 
 For a visual check on macOS, use an isolated Repository with two Research
 Workspaces and a Paper shared by both. Create, rename and switch Workspaces,
-then delete and restore one of them. Compare the Paper and body controls in
-both Workspaces and in Repository. Reload to verify the saved Workspace records
+then remove and restore one of them. Compare the Paper and body controls in
+both Workspaces and in Library Papers. Reload to verify the saved Workspace records
 and the renderer preference. With no active Workspace, check Library, Browser
 and Settings, including the accepted Repository Path and existing Library
-and access configuration.
+and access configuration. Remove an isolated Workspace and open Delete to check
+the target, Paper count, estimated size and default Move to Trash choice.
 
 ### UI00 manual acceptance
 
-Use an isolated app profile, a followed Journal with cover artwork and a disposable Workspace with sample Papers. Open Info in Workspace or Source File in Library.
+Use an isolated app profile, a configured source with cover artwork and a disposable Workspace with sample Papers. Open Info in Workspace or Source File in Library.
 
 1. With Developer Mode off, give the Sidebar an ordinary preferred width distinct from the source default so inheritance is visible. Note normal Sidebar and ARRAY geometry at a comfortable window size. Turn Developer Mode on. Open, move, collapse, hide and reopen the Inspector. Check that Content retains the same bounds as the Inspector moves, opens and closes. Toggle Sidebar mode with both sides expanded.
 2. Edit the Sidebar width with a continuous numeric input. In ARRAY, choose **Edit Layout** and drag a size or position handle through several values. Check that the target and presented geometry agree where space permits, and use Measurements and the component outline to compare actual bounds. Undo and redo each complete edit with one press. Try an arrow-key adjustment. Leave one ARRAY size on Auto, shrink the window and restore it. Preferred and Auto stay as set while Effective values follow the window.
@@ -188,8 +186,8 @@ The fixtures establish synthetic layout and interaction evidence. Confirm pointe
 
 Select additional real-UI checks for affected behavior the fixtures cannot cover. Browser control, external accounts, real user-data edits and system PDF operations require separate task-specific authorization.
 
-1. Activate both Sidebars with the pointer and keyboard. Check outside dismissal and Escape in Overlay and edit both widths. Switch between Workspace, Library, Workflows and Style and observe focus and retained state.
-2. Real-data Group/Service/Label edits, destructive confirmations and Cover upload/crop/search. Isolated tests cover ordinary autosave, error/conflict recovery and assignment Undo; real covers and user data are outside those fixtures.
+1. Activate both Sidebars with the pointer and keyboard. Check outside dismissal and Escape in Overlay and edit both widths. Switch between Workspace, Library, Browser and Settings and observe focus and retained state.
+2. Configure a source and Service on isolated data. Check that ARRAY and GRID open the same Source File, View Papers opens the matching Papers, and Crop, upload and cover search work.
 3. Native Browser pages and Session across Allfold return, tasks and dialog suspension; Login handoff, task-page association, subscription updates, Cancel and completion. Real publisher PDFs and OS default-app/file-manager effects remain separate acceptance; select only the affected [body workflow checks](body-downloads.md#scoped-manual-acceptance) for WF10.
 
 ## Task Browser synthetic acceptance
@@ -209,9 +207,9 @@ non-fixture HTTP(S) requests.
   actual viewport bounds with Docked Tabs, resize, zoom, loading, long messages,
   host reload, trusted overlays and background updates while a tab button has focus.
 - `browser-workspaces-dom.fixture.cjs` loads the built UI with synthetic APIs.
-  It checks the five navigation entries, keyboard Quick Open for local records
+  It checks the four navigation entries, keyboard Quick Open for local records
   and commands, CARSI/Service/Other groups, collapse and focus, Inspector and
-  Overlay coverage, Search/History suspension, and Login task-page handoff.
+  Overlay coverage, Task History suspension, and Login task-page handoff.
 The shipped Browser fixture checks both macOS scrollbar preferences in isolated processes. Run the fixtures serially after building the UI.
 
 ```sh
@@ -231,14 +229,14 @@ attachment import is retired.
 
 ## Source categories and Paper dates
 
-Library manages followed Journals. Reader shows the bibliographic source,
+Library manages configured sources. Reader shows the bibliographic source,
 authors, ordinary date set and independent verified Preprint date. Info holds the
 bibliographic publication date, reliable identities, source provenance and Preprint
 version-family proof. No Received/Accepted/Published columns or Enrich question buttons remain.
 The standalone Info Preprint query is retired, including its cancel and status
 controls. Opening, switching or closing Reader and refreshing Workspace start no
-query. DOI-free complete Papers retain reading and local field tools; saved
-Preprint dates, version evidence and sources remain visible.
+query. Saved Preprint dates, version evidence and sources remain visible for
+Papers with or without a DOI.
 
 The layout DOM wrapper also exports one fresh Date/Abstract envelope from actual
 isolated Main→Browser→DocumentRuntime→preload execution, after normal work-page

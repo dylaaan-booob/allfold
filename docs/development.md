@@ -69,7 +69,7 @@ electron/node_modules/.bin/electron electron/tests/source-startup.fixture.cjs \
 The opt-in fixture requires the normal Main entry without replacing its Python
 bootstrap, HTTP origin, bridge or shutdown. It checks an uninitialized empty
 Repository, built UI, authenticated bridge, shared Paper browsing across two synthetic Workspaces,
-Workspace deletion and restoration, Staging, Search History, Context edits
+Workspace removal, restoration and confirmed deletion, Staging, Search History, Context edits
 from an authenticated MCP client, native Browser navigation against its own
 loopback server, and normal quit. Profile, Session, logs and screenshots
 belong to this disposable copy. It adds no product configuration
@@ -291,7 +291,7 @@ Do not change branch protection or create temporary PRs to exercise event varian
 
 Workbench rails, Sidebar allocation, isolated rendered DOM checks and standard desktop acceptance are documented in [workspace layout](workspace-layout.md). The full Electron test command includes its hidden-window fixture after UI build; it uses synthetic HTTP responses and a temporary profile.
 
-For manual business-channel acceptance, switch between Workflows, Settings and
+For manual business-channel acceptance, switch between Settings Access and
 Browser during an active task. Check progress and user waits across views,
 an exact task terminal, actual release restoring admission, and recovery
 after closing only the business connection. Repeat while editing a Settings
@@ -306,8 +306,8 @@ Use a disposable configuration and Workspace. Browser control, external accounts
 2. Create/select/close ordinary pages; use URL entry, back/forward/reload, many tabs and loading/error states. Hide/show Browser and verify the same Page IDs, history and Session. Check CARSI, scoped Services with identical names, and Other, including popups and reused Paper pages.
 3. Open and dismiss the Browser Tabs Sidebar using pointer and keyboard. Collapse a Service group and verify scroll and focus on return. Search for local Papers, Journals, Services and tabs from the business pages; use `>` for commands.
 4. With an authorized task, check background page creation/navigation does not switch or focus the user's current page, while explicit **查看任务页面** reaches the existing task page. Check that a managed page rejects toolbar navigation and close, and allows reload when idle. Inspect popup and context-menu behavior in the main host.
-5. Open Search and History while Browser is visible; verify the native view is hidden while needed and restores the same page. During a Login manual handoff, Browser remains usable and returning restores the workflow controls.
-6. In an isolated desktop window, open shared Papers in different Research Workspaces and the Repository view. Exercise Paper links and missing targets. Inspect a followed Journal without Papers in Library ARRAY, switch to GRID, and verify the shared Source File and Style choices.
+5. Open Quick Open and Task History while Browser is visible. Verify the native view is hidden while needed and restores the same page. During a Login manual handoff, Browser remains usable and returning restores the Access controls.
+6. In an isolated desktop window, open shared Papers in different Research Workspaces and Library Papers. Exercise Paper links and missing targets. Inspect a configured source without Papers in Library ARRAY, switch to GRID, and verify Source File and Settings Appearance.
 7. With authorized CARSI and Manual Services, check one login, independent
 preparation pages, partial results and the exact manual verification page.
 Synthetic fixtures cover recovery paths when real services do not reproduce them.
@@ -347,7 +347,7 @@ reserved test hostname.
 
 - Missing `.venv` or UI: complete setup and inspect the failing step.
 - Download failure: correct connectivity to the named registry or GitHub before rerunning setup. Dependency pins remain unchanged.
-- Need application diagnostics: use HISTORY's task export or Settings' recent
+- For application diagnostics, use the Task History export or Settings' recent
   diagnostic export. Both runtimes persist bounded, validated JSONL alongside
   stderr, independently of the Repository and SQLite. Settings Log Level controls
   optional detail after restarting; it also shows the current active level.

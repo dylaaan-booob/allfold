@@ -90,9 +90,9 @@ def test_replacing_registry_while_closed_preserves_library_workspace_and_actual_
                     'enabled_providers: [pubmed, openalex, wos]\n')
     service = AccessService.create('Fixture Library', 'https://library.example/', access_method='manual')
     saved = JournalConfig(name='First Journal', issn=print_id, eissn=old_online,
-                          group='Custom', labels=('Second', 'First'), access_service_id=service.id)
+                          access_service_id=service.id)
     seed_library(path, saved, JournalConfig(name='Other Journal', eissn=other_id),
-                 groups=('Empty', 'Custom'), custom_labels=('First', 'Second'), access_services=(service,))
+                 access_services=(service,))
     assets = tmp_path / 'covers'
     upload_cover(assets, saved.key, image_data(), config_path=path)
     crop = {'x': 1, 'y': 2, 'size': 7}
@@ -108,7 +108,7 @@ def test_replacing_registry_while_closed_preserves_library_workspace_and_actual_
     before, state = reopened_state(path)
     assert before[print_id]['publisher'] == 'First Publisher'
     assert state['covers'][print_id]['crop'] == crop
-    assert state['papers'][old_online][1:] == ('issn:' + old_online, service.id)
+    assert state['papers'][old_online][1:] == ('issn:' + print_id, service.id)
     assert state['papers'][new_online][1:] == ('issn:' + new_online, None)
     assert '(9900-0016[ISSN] OR 9900-0024[ISSN] OR 9900-0040[ISSN])' in state['queries']['pubmed']
     assert 'primary_location.source.issn:9900-0016|9900-0024|9900-0040,' in state['queries']['openalex']

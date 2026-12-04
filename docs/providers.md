@@ -13,6 +13,16 @@ incomplete-result handling. A new explicit Search contacts the selected
 Provider. Completion uses the applicable already verified responses.
 [Research Search](research.md) · [Provider HTTP policy](http.md#provider-http-and-native-preprint-apis)
 
+## Journal Keyword Search
+
+Omitting `issns` uses the reliable ISSNs and eISSNs of configured Journals.
+An explicit list defines the range for that search. An empty list makes no
+Provider request. The native query and result checks use the effective range.
+OpenAlex Count and Group By use the same range, with disjoint queries when
+the native request needs splitting. Search History retains the range used at
+execution time. Preprint Category is available to the client as a platform
+preference.
+
 ## API Completion
 
 | Capability | Facts |

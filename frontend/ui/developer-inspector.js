@@ -105,7 +105,7 @@
   measurementRows({viewport:'Viewport',devicePixelRatio:'DPR',visualViewportScale:'Visual viewport scale',content:'Content'});
   measurementRows({leftRailWidth:'Left rail',rightRailWidth:'Right rail',leftSidebarWidth:'Left Sidebar',
     rightSidebarWidth:'Right Sidebar',sidebarMode:'Sidebar mode',readerContentWidth:'Reader content width',
-    journalFileBounds:'Journal File viewport (CSS px)',paperActionBarBounds:'Paper Action Bar (CSS px)'},'workbench');
+    sourceFileBounds:'Source File viewport (CSS px)',paperActionBarBounds:'Paper Action Bar (CSS px)'},'workbench');
   measurementRows({stage:'Stage',canvas:'Canvas (CSS size)',sceneMode:'Composition',sceneScale:'Case scale',
     sceneOrigin:'Origin (CSS px)',sceneShelves:'Shelves in view',sceneSlots:'Selected shelf slots in view',
     sceneCaseSpacing:'Case offset (CSS px)',sceneShelfSpacing:'Shelf offset (CSS px)'},'array');
@@ -233,9 +233,9 @@
     if(reading)values.readerContentWidth=px(reading.width);
     const actionBar=read(elements.rightSidebar?.querySelector('#paper-action-bar'));
     if(actionBar)values.paperActionBarBounds=bounds(actionBar);
-    const file=elements.rightSidebar?.querySelector('#s-journal-file');
+    const file=elements.rightSidebar?.querySelector('#s-source-file');
     const fileViewport=read(file) && read(file.closest('.sidebar-scroll'));
-    if(fileViewport)values.journalFileBounds=bounds(fileViewport);
+    if(fileViewport)values.sourceFileBounds=bounds(fileViewport);
     if(array){
       Object.assign(values,{stage:size(read(elements.stage)),canvas:size(read(elements.canvas))},elements.scene);
     }
@@ -309,9 +309,9 @@
     const blocked=layout.modalActive();
     const arrayView=arrayDebug.view;
     const array=inArray();
-    const view=layout.browserVisible()?'browser':window.workspaceNavigation.current();
+    const view=window.workspaceNavigation.current();
     const context=array?`ARRAY · ${arrayView==='journal'?'Journal':'Browse'}`:
-      ({workspace:'LIST',workflows:'Workflows',library:'Library',style:'Style',settings:'Settings',browser:'Browser'})[view];
+      ({workspace:'LIST',library:'Library',settings:'Settings',browser:'Browser'})[view];
     const next=[enabled,blocked,shown,view,arrayView,arrayDebug.editable,editingLayout].join('|');
     const changed=next!==presentation;
     presentation=next;
@@ -325,7 +325,7 @@
     }
     launcher.setAttribute('aria-expanded',String(!panel.hidden));
     $('context').textContent=context;
-    groups.get('reader').details.hidden=view!=='workspace';
+    groups.get('reader').details.hidden=!document.getElementById('list-view').checkVisibility({visibilityProperty:true});
     groups.get('grid').details.hidden=!gridViewport();
     for(const key of ['array','arrayPositions','shelves'])groups.get(key).details.hidden=!array;
     preview.setAttribute('aria-pressed',String(!editingLayout));edit.setAttribute('aria-pressed',String(editingLayout));

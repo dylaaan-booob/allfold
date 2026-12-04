@@ -32,7 +32,7 @@ async function until(read,accept) {
   }
   throw Error('Startup observation did not settle');
 }
-async function checkResearchWorkspaces(evaluate) {
+async function checkResearchWorkspaces(evaluate, capture) {
   const dialog='#research-workspace-dialog', picker='#research-workspace-select', index='#list-index';
   const options=()=>evaluate(`Array.from(document.querySelector(${JSON.stringify(picker)}).options,
     ({text,value})=>({text,value}))`);
@@ -70,6 +70,7 @@ from allfold.models import ExternalIds
 from allfold.persistence.paper_models import PaperMetadata
 from allfold.persistence.paper_repository import PaperRepository
 config = load_config(Path(sys.argv[1]), read_only=True)
+assert config.output_dir.is_relative_to(Path(sys.argv[1]).parent)
 with PaperRepository.open(config.output_dir) as repository:
     def admit(workspace_id, doi, title):
         return repository.admit_paper(UUID(workspace_id), direct_ids=ExternalIds(doi=doi),
@@ -77,12 +78,20 @@ with PaperRepository.open(config.output_dir) as repository:
     shared = admit(sys.argv[2], "10.5555/smoke-shared", "Shared Paper fixture")
     assert admit(sys.argv[3], "10.5555/smoke-shared", "Shared Paper fixture") == shared
     only_a = admit(sys.argv[2], "10.5555/smoke-a", "Paper from Fixture A")
-    print(json.dumps([str(shared), str(only_a)]))
+    documents = config.output_dir / "Documents"
+    for paper in (shared, only_a):
+        directory = documents / str(paper)
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / "smoke-remnant.txt").write_text("Synthetic managed content")
+    print(json.dumps([str(shared), str(only_a), str(documents)]))
 `,config,a,b],{cwd:root,encoding:'utf8'}));
   await evaluate('window.uiWorkspace.refresh()');
   const indexText=()=>evaluate(`document.querySelector(${JSON.stringify(index)}).textContent`);
-  await select('');
+  await evaluate('window.workspaceNavigation.go("library",{section:"papers",instant:true})');
   await until(indexText,text=>text.includes('Shared Paper fixture')&&text.includes('Paper from Fixture A'));
+  assert.equal(await evaluate('document.querySelector("#research-workspace-select").value'),a);
+  assert.equal(await evaluate('document.querySelectorAll("#list-view").length'),1);
+  await evaluate('window.workspaceNavigation.go("workspace",{instant:true})');
   await select(a);
   await until(indexText,text=>text.includes('Shared Paper fixture')&&text.includes('Paper from Fixture A'));
   await select(b);
@@ -90,7 +99,7 @@ with PaperRepository.open(config.output_dir) as repository:
   assert.ok(await evaluate(`Boolean(window.paperStore.get(${JSON.stringify(ids[1])}))`),
     'Membership filtering keeps the Paper in the shared Store');
 
-  await submit('delete');
+  await submit('remove');
   await until(()=>hasOption(b),present=>!present);
   const restore='button[aria-label="Restore Fixture B"]';
   await until(()=>evaluate(`Boolean(document.querySelector(${JSON.stringify(restore)}))`),Boolean);
@@ -99,16 +108,51 @@ with PaperRepository.open(config.output_dir) as repository:
   await until(indexText,text=>text.includes('Shared Paper fixture')&&!text.includes('Paper from Fixture A'));
   await evaluate(`document.querySelector(${JSON.stringify(`#list-index [data-index-id="${ids[0]}"]`)}).click()`);
   await until(()=>evaluate('document.querySelector("#view-paper-title").textContent'),title=>title==='Shared Paper fixture');
+
+  await select(a);
+  await submit('remove');
+  await until(()=>hasOption(a),present=>!present);
+  await evaluate('document.querySelector(\'button[aria-label="Delete Renamed Fixture A"]\').click()');
+  await until(()=>evaluate('document.querySelector("#paper-deletion-summary").textContent'),text=>(text.includes('Renamed Fixture A') && text.includes('1 Paper')));
+  assert.ok(await evaluate('document.querySelector("#paper-deletion-trash").checked'));
+  await capture('delete-workspace');
+  await evaluate(`document.querySelector('input[value="permanent"]').click();document.querySelector('#paper-deletion-submit').click()`);
+  await until(()=>evaluate('document.querySelector("#paper-deletion-dialog").open'),open=>!open);
+  assert.ok(!fs.existsSync(path.join(ids[2],ids[1])));
+  assert.ok(fs.existsSync(path.join(ids[2],ids[0],'smoke-remnant.txt')));
+  await until(()=>evaluate(`!window.paperStore.get(${JSON.stringify(ids[1])})`),Boolean);
+  await evaluate('window.workspaceNavigation.go("settings",{section:"data",instant:true})');
+  await evaluate('document.querySelector("#delete-unreferenced-papers").click()');
+  await until(()=>evaluate('document.querySelector("#paper-deletion-summary").textContent'),text=>text.includes('no unreferenced Papers'));
+  await evaluate('document.querySelector("#paper-deletion-close").click()');
+  await evaluate('window.workspaceNavigation.go("workspace",{instant:true})');
+  await select(b);
   return b;
+}
+async function checkLibrarySources(evaluate, capture) {
+  await evaluate('window.workspaceNavigation.go("library",{section:"sources",instant:true})');
+  await until(()=>evaluate('document.querySelector("#array").checkVisibility() && document.querySelector("#library-array-status").dataset.state?.includes(":ready:")'),Boolean);
+  assert.ok(await evaluate(`(()=>{
+    const name=document.querySelector('#s-entities [data-entity="all"] .rhine-index-name');
+    return name.clientWidth>=name.scrollWidth;
+  })()`));
+  await capture('sources-array');
+  await evaluate('document.querySelector(\'[data-layout="grid"]\').click()');
+  const card='[data-journal="platform:arxiv"]';
+  await until(()=>evaluate(`document.querySelector(${JSON.stringify(card)})?.checkVisibility()`),Boolean);
+  await evaluate(`document.querySelector(${JSON.stringify(card)}).click()`);
+  await evaluate('document.querySelector(\'[data-sidebar-trigger="file"]\').click()');
+  await until(()=>evaluate('document.querySelector("#s-source-file")?.dataset.sourceKey'),key=>key==='platform:arxiv');
+  assert.ok(await evaluate('document.querySelector("#s-source-categories").checkVisibility()'));
+  await capture('sources-grid');
 }
 async function checkResearchLiterature(evaluate, workspace, capture) {
   const click=selector=>evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
   const text=selector=>evaluate(`document.querySelector(${JSON.stringify(selector)}).textContent`);
-  const topicField='.research-context :is(input,textarea)';
   const initialContext={topic:'MCP fixture topic',questions:['First line\ncontinued question','Second question'],
     concepts:[{name:'Concept',terms:['multiline\r\nterm','single term'],
       database_identifiers:[{database:'Fixture: vocabulary',term_id:'T:1'}]}]};
-  await evaluate('window.workspaceNavigation.go("settings",{instant:true})');
+  await evaluate('window.workspaceNavigation.go("settings",{section:"application",instant:true})');
   await until(()=>evaluate('!document.querySelector("#research-mcp-toggle").disabled'),Boolean);
   assert.equal(await text('#research-mcp-status'),'Disabled');
   await click('#research-mcp-toggle');
@@ -117,7 +161,7 @@ async function checkResearchLiterature(evaluate, workspace, capture) {
   assert.ok(token);
   await evaluate('window.workspaceNavigation.go("workspace",{instant:true})');
   await click('[data-research-tab="context"]');
-  await until(()=>evaluate(`Boolean(document.querySelector(${JSON.stringify(topicField)}))`),Boolean);
+  await until(()=>evaluate('Boolean(document.querySelector(".research-context"))'),Boolean);
 
   execFileSync(path.join(root,'.venv','bin','python'),['-c',`
 import asyncio, json, os, sys
@@ -154,42 +198,29 @@ async def context():
                 assert not changed.isError
 asyncio.run(context())
 `,config,workspace,JSON.stringify(initialContext)],{cwd:root,stdio:'pipe',env:{...process.env,ALLFOLD_SMOKE_MCP_TOKEN:token}});
-  await until(()=>evaluate(`document.querySelector(${JSON.stringify(topicField)})?.value`),value=>value===initialContext.topic);
-  const nextTopic='Renamed fixture topic';
-  await evaluate(`(()=>{const topic=document.querySelector(${JSON.stringify(topicField)});
-    topic.value=${JSON.stringify(nextTopic)};
-    topic.dispatchEvent(new Event('input',{bubbles:true}));
-    topic.form.requestSubmit();})()`);
-  const readContext=()=>evaluate(`window.allfoldUI.request('/api/research/workspaces/views/read?'+new URLSearchParams({
-    scope:'context',workspace_id:${JSON.stringify(workspace)},repository_id:window.allfoldUI.repositoryId,
-  })).then(({context})=>context)`);
-  const saved=await until(readContext,value=>value.topic===nextTopic);
-  assert.deepEqual(saved,{...initialContext,topic:nextTopic});
-  await until(()=>evaluate(`Boolean(document.querySelector('[aria-label="Remove question"]:not(:disabled)'))`),Boolean);
-  await evaluate(`(()=>{const form=document.querySelector('#research-content form');
-    const fill=(field,value)=>{field.value=value;field.dispatchEvent(new Event('input',{bubbles:true}));};
-    form.querySelector('[aria-label="Remove question"]').click();
-    [...form.querySelectorAll('button')].find(button=>button.textContent==='Add vocabulary identifier').click();
-    const [database,identifier]=[...form.querySelectorAll('.research-vocabulary textarea')].slice(-2);
-    fill(database,'Second: database');fill(identifier,'ID:2');
-    form.requestSubmit();})()`);
-  const edited=await until(readContext,value=>value.concepts[0].database_identifiers.length===2);
-  assert.deepEqual(edited,{...saved,questions:['Second question'],concepts:[{...saved.concepts[0],
-    database_identifiers:[...saved.concepts[0].database_identifiers,{database:'Second: database',term_id:'ID:2'}]}]});
+  await until(()=>text('.research-context'),value=>value.includes(initialContext.topic) && value.includes('T:1'));
+  assert.equal(await evaluate('document.querySelectorAll(".research-context :is(input,textarea,[contenteditable])").length'),0);
   await capture('research-context');
   await click('[data-research-tab="literature"]');
   await click('[data-research-view="staging"]');
   await until(()=>text('#research-content'),value=>value.includes('Staging fixture'));
   await capture('research-staging');
-  await click('#research-content input[type="checkbox"]');
-  await evaluate('[...document.querySelectorAll("#research-content button")].find(button=>button.textContent==="Select").click()');
-  await until(()=>text('#research-content'),value=>value.includes('No records in this view.'));
   await click('[data-research-tab="history"]');
   await until(()=>text('#research-content'),value=>value.includes('Fixture query'));
   await click('#research-content .research-list button');
   await until(()=>text('#research-content'),value=>value.includes('Staging fixture') && value.includes('Current Results'));
   await capture('research-history');
   await click('[data-research-tab="literature"]');
+  await click('[data-research-view="staging"]');
+  await until(()=>text('#research-content'),value=>value.includes('Staging fixture'));
+  await evaluate(`(()=>{
+    const confirm=window.confirm;
+    try {
+      window.confirm=message=>message==='Clear Staging for this Workspace?';
+      [...document.querySelectorAll('#research-content button')].find(button=>button.textContent==='Reset Staging').click();
+    } finally {window.confirm=confirm;}
+  })()`);
+  await until(()=>text('#research-content'),value=>value.includes('No records in this view.'));
   await click('[data-research-view="reader"]');
 }
 
@@ -230,10 +261,14 @@ app.on('browser-window-created',(_event,window)=>{
     assert.equal(await page.executeJavaScript('document.querySelector("h1").textContent'),'Local page');
     await until(()=>evaluate('Boolean(window.uiWorkspace?.ready() && document.querySelector("#research-workspace-select"))'),Boolean);
     await evaluate('document.querySelector("#startup-intro button")?.click()');
-    const workspaceId=await checkResearchWorkspaces(evaluate);
-    await checkResearchLiterature(evaluate,workspaceId,async name=>{
+    await evaluate('window.allfoldAppearance.setPreference("motion","reduce")');
+    await evaluate('window.workspaceNavigation.go("workspace",{instant:true})');
+    const capture=async name=>{
       fs.writeFileSync(path.join(profile,name+'.png'),(await window.webContents.capturePage()).toPNG());
-    });
+    };
+    const workspaceId=await checkResearchWorkspaces(evaluate,capture);
+    await checkResearchLiterature(evaluate,workspaceId,capture);
+    await checkLibrarySources(evaluate,capture);
     assert.ok((await evaluate('window.allfoldDesktop.browserState()')).tabs.some(tab=>tab.id===id));
     assert.equal(page.getURL(),url);
     await evaluate(`window.allfoldDesktop.browserCommand(${JSON.stringify({action:'close',id})})`);

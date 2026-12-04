@@ -28,7 +28,7 @@ window.allfoldWorkbench=(()=>{
 
   const layout=window.allfoldLayout;
   layout.create({root:pane});
-  function present(value,{restore=true}={}) {
+  function present(value,{restore=true,notify=true}={}) {
     if(visible===value)return;
     if(value){
       returnFocus=document.activeElement;workspaceAtShow=window.workspaceNavigation.current();
@@ -38,7 +38,6 @@ window.allfoldWorkbench=(()=>{
     }
     visible=value;document.body.dataset.workbench=value?'browser':'allfold';
     $('allfold-pane').inert=value;pane.hidden=!value;
-    $('browser-open').setAttribute('aria-pressed',String(value));
     if(value){
       inspectorPosition.observe(inspector,{attributes:true,attributeFilter:['style']});
       layoutObserver.observe(inspector);
@@ -63,8 +62,10 @@ window.allfoldWorkbench=(()=>{
       });
     }
     publish();schedule();
+    if(notify)window.workspaceNavigation.refresh();
   }
   async function show() {
+    if(visible)return true;
     if(!desktop){window.allfoldUI.notice('请在 Electron 桌面应用中使用 Browser');return false;}
     try {render(await desktop.showBrowser());present(true);return true;}
     catch(error){window.allfoldUI.notice(error.message);return false;}
@@ -205,7 +206,6 @@ window.allfoldWorkbench=(()=>{
     schedule();
   }
 
-  $('browser-open').addEventListener('click',()=>{if(visible)present(false);else void show();});
   $('browser-return').addEventListener('click',()=>present(false));
   $('browser-new').addEventListener('click',()=>void command('new'));
   for(const action of ['back','forward','reload'])
@@ -229,8 +229,8 @@ window.allfoldWorkbench=(()=>{
     label:'Service',
     items:()=>savedServices.services.map(service=>({id:service.id,name:service.name,keywords:service.access_url})),
     select:item=>{
-      if(!window.workspaceNavigation.go('workflows',{instant:true,section:'login'}))return false;
-      window.dispatchEvent(new CustomEvent('workflow-service-selected',{detail:{serviceId:item.id}}));
+      if(!window.workspaceNavigation.go('settings',{instant:true,section:'access'}))return false;
+      window.dispatchEvent(new CustomEvent('access-service-selected',{detail:{serviceId:item.id}}));
       return true;
     },
   });
@@ -239,7 +239,7 @@ window.allfoldWorkbench=(()=>{
     items:()=>state.tabs.map(page=>({id:page.id,name:page.title || 'New page',detail:page.url})),
     select:item=>selectPage(item.id),
   });
-  window.workspaceSearch.registerCommand('browser',{name:'Browser',run:show});
+  window.workspaceNavigation.register('browser',{canEnter:()=>Boolean(desktop),open:show});
   window.businessState.watch('browser-services',snapshot=>{
     const next=snapshot || {scope:null,services:[]};
     if(JSON.stringify(next)===JSON.stringify(savedServices))return;

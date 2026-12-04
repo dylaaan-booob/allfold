@@ -2,6 +2,7 @@
    Copyright (c) 2026 the Audio Archive authors, MIT. See SOURCES.md. */
 :root{--workspace-gutter:26px}
 #selected-view{display:block;margin-right:0}
+#library-papers-view>#list-view{height:100%;min-height:0}
 #list-index{flex:1;min-height:0;overflow:auto;overflow-anchor:none;padding:0;scrollbar-width:thin}
 #list-content{display:flex;flex-direction:column;padding-top:20px}
 #list-source-filter,.research-workspace-controls select{
@@ -11,7 +12,7 @@
 #load-status,#list-empty-state{margin:24px}
 #load-status,#list-empty{color:var(--text-muted);font:0.8125rem/1.8 var(--font-reading)}
 #list-empty{margin:0}
-#list-clear-source{margin-top:8px}
+:is(#list-clear-source,#list-new-workspace){margin-top:8px}
 
 /* Only the article scrolls. The Workbench already reserves the Docked Sidebar widths. */
 #list-reader{display:flex;min-height:0;flex:1}
@@ -39,6 +40,14 @@
 }
 #paper-abstract.paragraph-layout{white-space:normal;text-align:left}
 #paper-abstract.paragraph-narrow{text-align:left}
+#paper-abstract-input{margin-top:8px}
+#paper-abstract-dialog #paper-input-label{display:grid;gap:6px}
+#paper-abstract-dialog textarea{width:100%;resize:vertical;background:var(--bg);color:var(--fg);
+  border:var(--rule-thin) solid var(--line-faint);padding:10px;font:var(--text-body)/1.7 var(--font-ui)}
+#paper-abstract-dialog .s-actions{display:flex;gap:8px}
+#paper-abstract-dialog .s-button{min-height:28px;padding:0 10px;border:var(--rule-thin) solid var(--fg)}
+#paper-abstract-dialog .s-primary{background:var(--fg);color:var(--bg)}
+#paper-abstract-paper{margin:0}
 .paragraph-segment{display:block;min-height:1.65em;white-space:pre-wrap;text-align:justify;text-align-last:left}
 .paragraph-fitted{white-space:normal;text-align:left}
 .paragraph-line{display:block;white-space:pre;overflow-wrap:normal;text-align:left}
@@ -61,8 +70,6 @@
 #paper-material-status:empty{display:none}
 #paper-materials summary{cursor:pointer;font:600 1rem/1.35 var(--font-reading)}
 #paper-materials[open] summary{margin-bottom:10px}
-#paper-supplement-download{margin-block:8px}
-#paper-supplement-url{flex:1;min-width:0}
 #paper-material-list,#paper-material-tasks{list-style:none;margin:0;padding:0}
 #paper-material-list li,#paper-material-tasks li{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px;padding-block:4px;font-size:var(--text-small)}
 
@@ -83,6 +90,6 @@
 .research-workspace-controls{display:grid;gap:6px;margin:0 16px 12px;font:var(--text-small) var(--font-ui)}
 .research-workspace-controls select{width:100%;margin:0}
 .research-workspace-actions{display:flex;flex-wrap:wrap;gap:4px}
-#research-workspace-deleted summary{cursor:pointer;color:var(--text-muted);padding:4px 0}
-#research-workspace-deleted-list{display:grid;gap:4px;max-height:6rem;overflow:auto;list-style:none;margin:4px 0;padding:0}
-#research-workspace-deleted-list li{display:flex;justify-content:space-between;align-items:center;gap:8px;overflow-wrap:anywhere}
+#research-workspace-removed summary{cursor:pointer;color:var(--text-muted);padding:4px 0}
+#research-workspace-removed-list{display:grid;gap:4px;max-height:6rem;overflow:auto;list-style:none;margin:4px 0;padding:0}
+#research-workspace-removed-list li{display:flex;justify-content:space-between;align-items:center;gap:8px;overflow-wrap:anywhere}

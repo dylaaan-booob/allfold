@@ -139,7 +139,7 @@ def test_independent_connections_preserve_fields_and_reject_late_facts_after_bod
         paper = admit_test_paper(owner, direct_ids=identity, metadata=PaperMetadata(title='Article')).paper
         original = begin_test_completion(owner, paper)
         with PaperRepository.open(tmp_path) as independent:
-            independent.edit_metadata(paper.token, {'abstract': 'Human abstract'})
+            independent.fill_missing_abstract(paper.token, 'Human abstract')
             merge_test_completion(independent, original, ordinary_dates=('2026-01-02',), abstract='Late API abstract')
         saved = merge_test_completion(owner, original, discovery_facts=(facts,))
         assert merge_test_completion(owner, original, discovery_facts=(facts,)) == saved

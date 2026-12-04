@@ -23,7 +23,7 @@ def test_incremental_alias_scope_preserves_verified_pair_and_saved_state(tmp_pat
     ])
     config = tmp_path / 'monitor.yaml'
     config.write_text('name: test\n')
-    initial = LibraryState((JournalConfig(name='Annals', issn='0090-5364'),), ('Existing',), (), ())
+    initial = LibraryState((JournalConfig(name='Annals', issn='0090-5364'),))
     from allfold.persistence.user_state import compare_write_user_state
     from allfold.persistence.user_state import ContentRevision
     compare_write_user_state(config, initial, ContentRevision(False, None))
@@ -37,7 +37,20 @@ def test_incremental_alias_scope_preserves_verified_pair_and_saved_state(tmp_pat
     confirm_research_scope(plan)
     saved = load_user_state(config).state
     assert saved.journals == (initial.journals[0], JournalConfig(name='Old title', issn='0006-341X', eissn='1541-0420'))
-    assert saved.groups == ('Existing',)
+
+
+def test_import_skips_second_verified_carrier_and_keeps_saved_service(tmp_path):
+    from settings_api_helpers import seed_library
+
+    catalog = registry(tmp_path, [('Biometrics', ('0006-341X', '1541-0420'), None, ('Online Biometrics',))])
+    config = tmp_path / 'library.yaml'
+    service = AccessService.create('Saved archive')
+    journal = JournalConfig(name='Biometrics', issn='0006-341X', access_service_id=service.id)
+    before = seed_library(config, journal, access_services=(service,))
+    exchange = '| Journal | eISSN |\n| --- | --- |\n| Online Biometrics | 1541-0420 |'
+    plan = preview_research_scope(config, catalog, exchange, filename='scope.md')
+    assert plan.rows[0].status == 'skip'
+    assert confirm_research_scope(plan) == before
 
 
 def forbid_gokb():
@@ -60,7 +73,7 @@ def test_portable_export_import_restores_independent_services_order_and_local_id
     eb = AccessService.create('EBSCO', 'http://search.ebscohost.com/')
     wos = AccessService.create('Web of Science')
     manual = AccessService.create('Project Euclid', 'https://projecteuclid.org/', access_method='manual')
-    state = LibraryState((JournalConfig(name='Biometrics', issn='0006-341X', group='B', labels=('Later','First'), access_service_id=eb.id),), ('A','B','Empty'), ('First','Later','Empty'), (wos, manual, eb))
+    state = LibraryState((JournalConfig(name='Biometrics', issn='0006-341X', access_service_id=eb.id),), (wos, manual, eb))
     compare_write_user_state(source, state, ContentRevision(False, None))
     exported = export_research_scope(source)
     assert 'svc_' not in exported
@@ -69,12 +82,8 @@ def test_portable_export_import_restores_independent_services_order_and_local_id
     assert not target.exists()
     confirm_research_scope(plan)
     saved = load_user_state(target).state
-    assert saved.groups == state.groups
-    assert saved.custom_labels == state.custom_labels
     assert [(s.name,s.access_url,s.access_method) for s in saved.access_services] == [(s.name,s.access_url,s.access_method) for s in state.access_services]
     assert not ({s.id for s in saved.access_services} & {s.id for s in state.access_services})
-    assert saved.journals[0].group == 'B'
-    assert saved.journals[0].labels == ('Later','First')
     assert saved.journals[0].access_service_id == saved.access_services[-1].id
 
 
@@ -345,7 +354,7 @@ def test_http_import_rejects_concurrent_state_and_yaml_edits(tmp_path):
         preview = client.post('/api/ui/library/import/preview', data=form(state), files={'markdown_file':('scope.md',b'- Annals\n')}).json()
         data = form(state) | dict(markdown_import_payload=preview['import_payload'],markdown_import_filename='scope.md',markdown_import_proof=preview['import_proof'],confirm_full_import='yes')
         snapshot = load_user_state(config)
-        edited = replace(snapshot.state, groups=(*snapshot.state.groups,'Concurrent'))
+        edited = replace(snapshot.state, platform_categories=(('arxiv', ('math.ST',)),))
         compare_write_user_state(config,edited,snapshot.revision)
         assert not client.post('/api/ui/library/import/confirm',data=data).json()['saved']
         state = client.get('/api/ui/settings').json()
@@ -357,14 +366,23 @@ def test_http_import_rejects_concurrent_state_and_yaml_edits(tmp_path):
 
 
 def test_legacy_import_remints_foreign_ids_and_skips_existing_fields(tmp_path):
-    from allfold.config import render_research_scope
     from safety_config_helpers import current_library
     config, path, existing, old_service = current_library(tmp_path)
     old = load_user_state(config)
     foreign = AccessService(id=old_service.id, name='EBSCO', access_url='https://search.ebscohost.com/')
-    imported = (existing.model_copy(update={'name':'Biometrics','group':'Changed','labels':('New',),'access_service_id':foreign.id}),
-                JournalConfig(name='Annals',issn='0090-5364',group='Changed',labels=('New',),access_service_id=foreign.id))
-    source = render_research_scope(None, imported, path=path, groups=('Changed',), custom_labels=('New',),access_services=(foreign,))
+    source = f"""## Journals
+
+| Journal | ISSN | eISSN | Access Service ID | Group | Labels |
+| --- | --- | --- | --- | --- | --- |
+| Biometrics | 0006-341X | | {foreign.id} | Changed | New |
+| Annals | 0090-5364 | | {foreign.id} | Changed | New |
+
+## Access Services
+
+| Service ID | Service | Access URL | Access Method |
+| --- | --- | --- | --- |
+| {foreign.id} | EBSCO | https://search.ebscohost.com/ | carsi |
+"""
     plan = preview_research_scope(config, tmp_path / REGISTRY_FIXTURE, source, filename='legacy.md',transport=forbid_gokb())
     assert [r.status for r in plan.rows] == ['skip','add']
     confirm_research_scope(plan)
@@ -522,7 +540,7 @@ def test_substring_requires_user_selection_and_preserves_the_selected_full_title
     assert load_user_state(config).state.journals == (JournalConfig(name='Biometrics', issn='0006-341X'),)
 
 
-def test_live_name_choice_and_follow_require_distinguishable_saved_identifiers(tmp_path):
+def test_live_name_choice_and_add_require_distinguishable_saved_identifiers(tmp_path):
     from allfold.application.journal_lookup import search_journals, verify_journal
     from allfold.config import ConfigurationError
     from allfold.providers.openalex import OpenAlexClient
@@ -562,11 +580,11 @@ def test_live_name_choice_and_follow_require_distinguishable_saved_identifiers(t
         assert ambiguous.rows[0].status == 'unresolved'
         plan = preview_research_scope(*args, filename='scope.md', choices=select(precise), client=provider)
         assert plan.rows[0].status == 'add'
-        assert confirm_research_scope(plan).state.journals == (JournalConfig(name=name, issn=precise),)
+        assert confirm_research_scope(plan).state.journals == (JournalConfig(name=name, issn=precise, openalex_source_id='S987'),)
 
         calls.clear()
         result, = search_journals(path, name, client=provider)
-        assert result['follow_options'] == [{'name': name, 'identifier': precise}]
+        assert result['add_options'] == [{'name': name, 'identifier': precise}]
         assert calls == [('name', name), ('issn', (shared, precise))]
         with pytest.raises(ConfigurationError, match='ambiguous'):
             verify_journal(path, JournalConfig(name=name, issn=shared), client=provider)
@@ -594,8 +612,8 @@ def test_incomplete_live_issn_evidence_never_verifies_a_visible_source(tmp_path)
         first = preview_research_scope(*args, filename='scope.md', client=provider)
         assert first.rows[0].status == 'unresolved'
         assert first.rows[0].candidates[0]['identifiers'] == [number]
-        assert search_journals(catalog, label, client=provider)[0]['follow_options'] == []
-        assert search_journals(catalog, number, client=provider)[0]['follow_options'] == []
+        assert search_journals(catalog, label, client=provider)[0]['add_options'] == []
+        assert search_journals(catalog, number, client=provider)[0]['add_options'] == []
         selected = preview_research_scope(*args, filename='scope.md', client=provider,
             choices={'0': {'candidate': {'source_id': 'S1000', 'identifier': number}}})
         assert selected.rows[0].status == 'unresolved' and not selected.proposed.journals

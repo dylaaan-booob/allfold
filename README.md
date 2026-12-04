@@ -1,6 +1,6 @@
 # Allfold
 
-A local-first desktop application for following journals and working with reliably identified papers in a shared SQLite Repository.
+A local-first desktop application for organizing research Workspaces, configuring sources and reading Papers in a shared SQLite Repository.
 
 Version **0.1.0** is a pre-release source version. The current development and verification platform is **macOS**. Website access, institutional authentication  depend on the actual environment; offline checks do not establish compatibility with every site.
 
@@ -21,11 +21,11 @@ Setup installs locked dependencies and builds the UI. It creates a missing local
 
 ## Basic workflow
 
-1. Open **Workspace** to create or rename a research topic. Select a Workspace to browse its formal Papers, or choose **Repository** to browse all shared Papers. Deleted Workspaces can be restored with their research data and memberships. The application can have zero active Workspaces.
-2. Read the title, authors, Journal or Conference, dates and abstract in the Reader. Open **Info** for bibliography, identifiers, provenance and PDF actions. The same Paper and its body appear in each Workspace that includes it. Select starts shared metadata completion. Open **Materials** to download or import a body, add individual Supplements or repair a missing original.
-3. Open **Library → Sources** to see followed sources and sources of shared Papers. **Source File** opens those Papers and manages Follow, Unfollow and preprint platform Category. ARRAY and GRID organize followed Journals by Groups, Labels, covers and Access Services. Import a Research Scope through Preview / Confirm.
-4. In **Workflows**, use **Login** to prepare saved CARSI Services. Finish verification in the corresponding Browser group while the task waits. Manual Services have their own **Visit** action.
-5. Open **Settings → Application** to review the **Repository Path**. The default is `workspace` beside the configuration. For a recognized retired Allfold Repository, **Review Repository rebuild** clears its research records and managed originals after confirmation and creates the current structure at the same path.
+1. Open **Workspace** to create or select a research topic. **Literature** shows its Papers, Staging and Exclusions. **Context** shows the saved topic, research questions and vocabulary. **Search History** shows executed queries and their recorded results.
+2. Open **Library → Papers** to browse all shared Papers. Workspace and Library use the same Reader and **Info**, with bibliography, identifiers, provenance and materials. Download or import a missing body, open or locate an available body, or import a local Supplement.
+3. Open **Library → Sources** to browse configured sources, sources of shared Papers and built-in preprint platforms in ARRAY or GRID. **Source File** configures the source, its eligible Service, cover and platform Categories. **View Papers** opens the source's Papers in Library. Import a Research Scope through Preview / Confirm.
+4. In **Settings → Access**, use **Login** to prepare saved CARSI Services and **Visit** to open a Manual Service. Complete any requested verification in the corresponding Browser group.
+5. **Remove** keeps a Workspace and its memberships available to restore. **Delete** in Removed Workspaces permanently removes that topic and cleans up Papers that lose their final membership. **Settings → Data → Delete Unreferenced Papers** previews other unreferenced Papers. Both deletion dialogs default to **Move to Trash** for managed files and also offer **Delete Permanently**.
 
 The first Workspace creation initializes a new Repository. Its single SQLite
 database stores research Workspace records, Paper membership and exclusions,
@@ -33,15 +33,13 @@ and shared bibliographic and material facts. A confirmed missing body clears
 current availability while retaining past acquisition and the metadata freeze.
 See [Paper storage](docs/paper-library.md) and the [body service](docs/body-downloads.md).
 
-Use **Literature** to screen Staging, work with formal Papers or undo Exclusions.
-**Context** stores research questions and concept vocabulary. **Search History**
-shows queries and the results acquired for that Workspace. Opening a Paper
-reads saved facts. Connect a local AI client through
-[Research MCP](docs/research.md) to run native Search and use the same screening
-and Context operations.
+Connect a local AI client through [Research MCP](docs/research.md) for Search,
+screening, Context updates and professional material operations. Opening a Paper
+or a saved search result reads saved facts. Reset Staging and cancel a running
+Search from Workspace.
 
-**Browser**, **Quick Open** and **History** are available from the header. Press
-Cmd/Ctrl+K to open a Paper, Journal, saved Service or existing Browser tab.
+**Browser** and **Quick Open** are available from the header. Press Cmd/Ctrl+K
+to open a Paper, Source, saved Service or existing Browser tab.
 Enter `>` to list commands. Browser fills the main content area and groups
 existing pages under CARSI, a saved Service or Other. The Tabs rail opens
 the grouped directory. Returning preserves the business view, shared Session
@@ -56,7 +54,7 @@ bounded set of Service targets. Prepare establishes a usable product page.
 Subscription decisions are reported by the resource when used. See
 [Browser page ownership](docs/browser-pages.md).
 
-Library reads its saved Journals and covers locally. Source File shows publisher and identity source when the local OpenAlex Registry has a reliable match. Explicit Source lookup and Research Scope can query OpenAlex online after a successful local lookup finds no candidates. When several numbers have unknown carrier roles, select the ISSN to follow.
+Library reads configured and actual sources and covers locally. Source File shows the publisher and identity evidence when available. Explicit Source lookup and Research Scope can query OpenAlex online after a successful local lookup finds no candidates. When several numbers have unknown carrier roles, select the ISSN to configure.
 
 Choose bundled CARSI products in Library. **Discover GOKB** looks up a Journal
 on demand and preselects a unique reliable match for the ordinary Service save.
@@ -64,16 +62,16 @@ See [Research Scope and Services](docs/research-scope.md).
 
 Workspace, Library, Browser and Settings share Docked Sidebars. Use a rail button to toggle the current panel or switch panels, and drag the inside edge to adjust its width. Paper and Journal selection updates Info and Source File while preserving their open state. Library layouts size to the central Content area.
 
-**GRID** shows the current filter results by Group, with Ungrouped last. **GRID DENSITY** sets a local target of 12, 24, 48 or 80 covers per viewport. Focus a cover and use the arrow keys to browse. Drag it before or after another Journal to reorder it. Dropping into another Group also assigns that Group. Each drop autosaves the shared Library order, including when a filter hides other Journals. **Undo** reverses the last valid edit.
+**GRID** and **ARRAY** organize the same source collection using saved Services and **No Service**. **GRID DENSITY** sets a local target of 12, 24, 48 or 80 covers per viewport. Focus a cover and use the arrow keys to browse.
 
-Open **Style** from the top navigation or Quick Open (`>Style`). Choose an ARRAY case, or apply a CUSTOM case with your choice of base colour, accent colour and pattern. CUSTOM colour schemes keep separate background, foreground and accent colours for Light and Dark. Display controls set fonts, text sizes, ARRAY and Inspection scale, Frost and motion. Ordinary choices save locally.
+Open **Settings → Appearance** or use `>Appearance` in Quick Open. Choose an ARRAY case, or apply a CUSTOM case with your choice of base colour, accent colour and pattern. CUSTOM colour schemes keep separate background, foreground and accent colours for Light and Dark. Display controls set fonts, text sizes, ARRAY and Inspection scale, Frost and motion. Ordinary choices save locally.
 
-**Presets** saves named combinations of palette, mode and ARRAY case. It also saves CUSTOM source colours and case recipes. Built-in combinations keep the current mode. **Restore default combination** applies CLASSIC Light and the WHITE ARRAY case. Fonts, sizes, Frost, motion and layout remain independent. ARRAY shelves the filtered Journals in Group order. Click a Journal case to select it and click the selected case to open Inspection. Inspection turns the selected case to show its cover.
+**Presets** saves named combinations of palette, mode and ARRAY case. It also saves CUSTOM source colours and case recipes. Built-in combinations keep the current mode. **Restore default combination** applies CLASSIC Light and the WHITE ARRAY case. Fonts, sizes, Frost, motion and layout remain independent. Click a source case to select it and click the selected case to open Inspection. Inspection turns the case to show its cover.
 
-Enable **Developer Mode** in Settings to open **Inspector** from the header. It shows live layout measurements, compares Docked with Overlay in any Workbench view, and can replay a settled Library Journal Inspection. Turning Developer Mode off restores Docked and the normal appearance and widths. Paper Developer Tools stay in the status bar. See [Inspector controls and saving](docs/workspace-layout.md#developer-inspector).
+Enable **Developer Mode** in Settings to open **Inspector** from the header. It shows live layout measurements, compares Docked with Overlay in any Workbench view, and can replay a settled Library Inspection. Turning Developer Mode off restores Docked and the normal appearance and widths. See [Inspector controls and saving](docs/workspace-layout.md#developer-inspector).
 
-**HISTORY** shows recent task results across restarts and offers **导出本次诊断**.
-Settings also offers **导出最近诊断** for startup or connection problems, limited to
+**Task History** in Settings Diagnostics shows recent task results across restarts and offers **导出本次诊断**.
+Diagnostics also offers **导出最近诊断** for startup or connection problems, limited to
 the last seven UTC days across application starts. Task exports keep all retained
 evidence for that workflow. Diagnostic packages are local downloads; sharing them
 is your choice. See [local history and
@@ -95,7 +93,7 @@ Saved preprint proof and provenance remain visible in Paper Info.
 | `config.template.yaml` | Public starting configuration | Yes |
 | `config.example.yaml` or a custom root YAML file | Local settings | No |
 | `examples/research-scope.md` | Importable Research Scope example | Yes |
-| `.allfold/user-data.sqlite` | Journals, Groups, Labels and Services, isolated by configuration | No |
+| `.allfold/user-data.sqlite` | Configured sources, access mappings, Services and preprint Categories, scoped by configuration | No |
 | `src/allfold/application/carsi-catalog.sqlite` | Read-only CARSI products and default entries | Yes |
 | `resources/journal-registry.sqlite` | Bundled read-only OpenAlex Source Registry | Yes |
 | `workspace/papers.sqlite` | Repository, Research Workspaces, Paper identity, bibliography, memberships, exclusions and material facts | No |
@@ -106,17 +104,25 @@ Saved preprint proof and provenance remain visible in Paper Info.
 
 PubMed and OpenAlex API-key changes have explicit confirmation. Optional Xiamen
 University credentials use Electron safeStorage separately from YAML, through
-Institution access in Login. Pending maintenance, storage conflicts and errors
+Institution access in Settings. Pending maintenance, storage conflicts and errors
 retain the Settings draft. Accepted Service access, Provider key or institution
 authentication changes revoke and drain affected work.
 
-A fresh configuration starts with an empty Library. The optional
+A fresh configuration starts with built-in preprint platforms and an empty set of configured sources. The optional
 `journal_registry` and `cover_assets_dir` settings select the Source Registry
 file and cover directory. A custom Registry must use the complete Sources format.
 **Export User Data** transfers Research Scope between
-configurations. Unfollowing narrows the followed ISSN scope while preserving
-Papers and their saved access mapping. Research Workspace changes leave the
-Library configuration scope, Service definitions and Browser Session intact.
+configurations. Removing a source configuration clears its access mapping and
+removes its ISSNs from the default journal search range. A source with saved Papers
+remains visible in Library. Older Library data converts separately from the
+Repository. If the conversion would discard historical detached access mappings,
+**Review Library conversion** in Sources lists the affected ISSNs and Services
+and asks for confirmation before saving the current format.
+
+**Settings → Application** shows the **Repository Path**, which defaults to
+`workspace` beside the configuration. For a recognized retired Repository,
+**Review Repository rebuild** clears its research records and managed originals
+after confirmation and creates the current structure at the same path.
 
 The shared Browser Session stores cookies, site data and HTTP cache in Electron's
 profile across restarts. **Browser Session Reset** in Settings settles Browser

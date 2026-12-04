@@ -3,7 +3,7 @@ from dataclasses import dataclass
 import hashlib
 from pathlib import Path
 
-from allfold.config import AccessService, InstitutionConfig, JournalConfig, SourcePreference, load_config
+from allfold.config import AccessService, InstitutionConfig, JournalConfig, ConfiguredSource, load_config
 from allfold.persistence.safe_write import ContentChangedError, read_text_exact
 from allfold.persistence.user_state import ContentRevision, read_user_state
 
@@ -26,11 +26,10 @@ class BrowserServiceSnapshot:
     journals: tuple[JournalConfig, ...]
     services: tuple[AccessService, ...]
     institution: InstitutionConfig | None
-    groups: tuple[str, ...] = ()
-    custom_labels: tuple[str, ...] = ()
-    detached_source_access: tuple[tuple[str, str], ...] = ()
-    source_preferences: tuple[SourcePreference, ...] = ()
-    unfollowed_journals: tuple[JournalConfig, ...] = ()
+    sources: tuple[ConfiguredSource, ...] = ()
+    platform_categories: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    retired_access: tuple[tuple[str, str], ...] = ()
+    journal_source_ids: tuple[tuple[str, str], ...] = ()
 
     @classmethod
     def read(cls, config_path: Path, *, config=None, contents=None):
@@ -46,8 +45,7 @@ class BrowserServiceSnapshot:
             raise ContentChangedError('Saved configuration changed while reading browser Services')
         snapshot = cls(config_path, contents, saved.revision,
                        saved.state.journals, saved.state.access_services, config.institution,
-                       saved.state.groups, saved.state.custom_labels, saved.state.detached_source_access,
-                       saved.state.source_preferences, saved.state.unfollowed_journals)
+                       saved.state.sources, saved.state.platform_categories, saved.retired_access)
         return snapshot
 
     @property
@@ -69,7 +67,6 @@ def paper_access_scope(paper, snapshot: BrowserServiceSnapshot):
     """Resolve access from the Paper's actual ISSNs and the saved application scope."""
     issns = set(paper.actual_journal_issns)
     choices = {journal.access_service_id for journal in snapshot.journals if issns.intersection(journal.identifiers)}
-    choices.update(service for issn, service in snapshot.detached_source_access if issn in issns)
     services = tuple(sorted(choices - {None}))
     if len(choices) == 1 and services:
         return services[0], "assigned", services

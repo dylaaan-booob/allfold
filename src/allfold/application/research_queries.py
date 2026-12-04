@@ -9,6 +9,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
+from allfold.config import configured_journal_issns
 from allfold.identifiers import normalize_external_id, normalize_journal_issn
 
 NativeExpression = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=16_384)]
@@ -276,8 +277,8 @@ def prepare_search(query: SearchQuery, saved) -> SearchPlan:
     if query.effective_scope == 'preprint':
         return SearchPlan(facts, {'providers': (query.provider,)})
 
-    followed = {issn for journal in saved.journals for issn in journal.identifiers}
-    issns = tuple(sorted(followed if query.issns is None else followed.intersection(query.issns)))
+    issns = (tuple(sorted(configured_journal_issns(saved.journals)))
+             if query.issns is None else query.issns)
     if query.issns is not None:
         facts['requested_issns'] = query.issns
     facts['issns'] = issns
@@ -290,8 +291,10 @@ def prepare_search(query: SearchQuery, saved) -> SearchPlan:
         groups = ()
         if query.provider == 'openalex' and query.result != 'records':
             selected = set(issns)
-            groups = tuple(sorted(numbers for journal in saved.journals
-                                  if (numbers := tuple(sorted(selected.intersection(journal.identifiers))))))
+            known = [numbers for journal in saved.journals
+                     if (numbers := tuple(sorted(selected.intersection(journal.identifiers))))]
+            unconfigured = selected.difference(*known)
+            groups = tuple(sorted((*known, *((issn,) for issn in unconfigured))))
         return SearchPlan(facts, {'providers': (query.provider,)}, issns, journal_issn_groups=groups)
 
     service = next((item for item in saved.services if item.id == query.service_id
@@ -322,9 +325,10 @@ def provider_query_guide(saved) -> dict:
                                     'pubmed': ('references', 'citations'), 'europe_pmc': ('references', 'citations'),
                                     'opencitations': ('references', 'citations')}},
         'related': {'seed_namespaces': RELATION_NAMESPACES['related']},
-        'keyword_scope': ('Journal scope uses the followed Library ISSNs. The optional issns list intersects them. '
-                          'An empty intersection makes no Provider request. OpenAlex and Europe PMC also have '
-                          'preprint scope. arXiv, bioRxiv and medRxiv default to preprint scope and accept category.'),
+        'keyword_scope': ('Journal scope defaults to the configured Library ISSNs when issns is omitted. '
+                          'Supply issns to use a temporary range, including identifiers outside Library. '
+                          'An empty list makes no Provider request. OpenAlex and Europe PMC also have preprint '
+                          'scope. arXiv, bioRxiv and medRxiv default to preprint scope and accept category.'),
         'openalex_keyword': {
             'filters': {'keyword_ids': 'keywords.id', 'topic_ids': 'topics.id', 'primary_topic_ids': 'primary_topic.id'},
             'filter_logic': 'IDs in one list are ORed. Different filters and any expression are ANDed.',
@@ -335,7 +339,7 @@ def provider_query_guide(saved) -> dict:
         'keyword_acquisition': ('Omit limit to retrieve all accessible matches. A positive integer limits '
                                 'records across requests. A fixed bioRxiv or medRxiv page can contain more raw '
                                 'records than the caller requested. Split queries have no guaranteed global order.'),
-        'exact_acquisition': 'Supply identifiers from one supported namespace. Followed ISSNs and keyword limit are inapplicable.',
+        'exact_acquisition': 'Supply identifiers from one supported namespace. Journal scope and keyword limit are inapplicable.',
         'relation_acquisition': ('Supply one native identifier as the seed. Citation and Related queries return a search_id. '
                                  'Read relation_facts for up to 100 unresolved identities and raw reference lines '
                                  'per recent Search in this application session. '

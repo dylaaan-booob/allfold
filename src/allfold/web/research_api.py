@@ -6,9 +6,9 @@ from uuid import UUID
 from fastapi import Query, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field, StrictInt
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
 
-from allfold.application.research import ContextUpdate, MaterialRequest, PaperTarget, ReadRequest, ResearchTarget, ScreeningRequest
+from allfold.application.research import MaterialRequest, PaperTarget, ReadRequest, ResearchTarget, ScreeningRequest
 from allfold.application.research_queries import SearchQuery, is_short_search
 from allfold.config import ConfigurationError
 from allfold.persistence.paper_models import MaterialId
@@ -37,11 +37,6 @@ class _Cancel(_Write):
     search_id: UUID
 
 
-class _Mutate(_Write):
-    screening: ScreeningRequest | None = None
-    update: ContextUpdate | None = None
-
-
 class _PaperWrite(BaseModel):
     model_config = ConfigDict(extra='forbid')
 
@@ -52,21 +47,24 @@ class _PaperWrite(BaseModel):
         return PaperTarget(repository_id=self.repository_id, paper_id=paper_id)
 
 
-class _Complete(_PaperWrite):
-    operation: Literal['api', 'web']
-
-
-class _TaskAction(_PaperWrite):
+class _CancelPaperTask(_PaperWrite):
     task_id: UUID
-
-
-class _CancelPaperTask(_TaskAction):
     attempt: StrictInt | None = Field(default=None, ge=1)
     material_id: MaterialId | None = None
 
 
+class _DesktopMaterial(MaterialRequest):
+    @model_validator(mode='after')
+    def validate_desktop_operation(self):
+        if (self.mode == 'replace' or self.url is not None or self.handoff_id is not None
+                or self.filename is not None or self.source_version is not None
+                or self.kind == 'supplement' and (self.operation != 'import' or self.mode != 'initial')):
+            raise ValueError('Supply a Body download or import, or a new local Supplement')
+        return self
+
+
 class _Acquire(_PaperWrite):
-    material: MaterialRequest
+    material: _DesktopMaterial
 
 
 class _Locate(_PaperWrite):
@@ -119,21 +117,9 @@ def install_research_api(app, service, valid_csrf, *, authority):
     def cancel(request: Request, body: _Cancel):
         return write(request, body, lambda: service.cancel(body.target, body.search_id), accept_configuration=False)
 
-    @app.post(f'{RESEARCH_PATH}/actions/{{action}}')
-    def change(request: Request, action: Literal['screen', 'context'], body: _Mutate):
-        if action == 'screen' and body.screening is not None and body.update is None:
-            return write(request, body, lambda: service.screen(body.target, body.screening))
-        if action == 'context' and body.update is not None and body.screening is None:
-            return write(request, body, lambda: service.update_context(body.target, body.update))
-        return JSONResponse({'message': 'Supply the payload for the requested action.'}, status_code=422)
-
-    @app.post('/api/papers/{paper_id}/completion')
-    def complete(request: Request, paper_id: UUID, body: _Complete):
-        return write(request, body, lambda: service.complete_metadata(body.target(paper_id), body.operation), status=202)
-
-    @app.post('/api/papers/{paper_id}/completion/retry')
-    def retry(request: Request, paper_id: UUID, body: _TaskAction):
-        return write(request, body, lambda: service.retry_completion(body.target(paper_id), body.task_id), status=202)
+    @app.post(f'{RESEARCH_PATH}/actions/reset-staging')
+    def reset_staging(request: Request, body: _Write):
+        return write(request, body, lambda: service.screen(body.target, ScreeningRequest(action='reset_staging')))
 
     @app.post('/api/papers/{paper_id}/tasks/cancel')
     def cancel_paper_task(request: Request, paper_id: UUID, body: _CancelPaperTask):
@@ -141,23 +127,15 @@ def install_research_api(app, service, valid_csrf, *, authority):
             body.target(paper_id), body.task_id, body.attempt, body.material_id),
                      accept_configuration=False)
 
-    @app.post('/api/papers/{paper_id}/materials/handoff')
-    def handoff(request: Request, paper_id: UUID, body: _PaperWrite):
-        return write(request, body, lambda: service.material_handoff(body.target(paper_id)))
-
     @app.post('/api/papers/{paper_id}/materials/{material_id}/locate')
     def locate(request: Request, paper_id: UUID, material_id: MaterialId, body: _Locate):
         return write(request, body, lambda: service.locate_material(
             body.target(paper_id), material_id, body.representation, body.result_id), accept_configuration=False)
 
-    @app.post('/api/papers/{paper_id}/materials/{material_id}/process')
-    def process(request: Request, paper_id: UUID, material_id: MaterialId, body: _TaskAction):
-        return write(request, body, lambda: service.process_material(body.target(paper_id), material_id, body.task_id), status=202)
-
     @app.post('/api/papers/{paper_id}/materials/acquire')
     def acquire(request: Request, paper_id: UUID, body: _Acquire):
         target, material = body.target(paper_id), body.material
-        if material.operation != 'import' or material.handoff_id is not None:
+        if material.operation == 'download':
             return write(request, body, lambda: service.acquire_material(target, material), status=202)
         if not valid_csrf(body.csrf_token) or not trusted_renderer(request, authority):
             return JSONResponse({'message': 'Untrusted renderer'}, status_code=403)

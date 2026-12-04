@@ -2,13 +2,16 @@
 const $=id=>document.getElementById(id),reader=window.workspaceReader;
 const research=window.researchWorkspaces;
 const index=$('list-index'),filterInput=$('list-source-filter'),indexToggle=$('list-index-toggle');
+const root=$('list-view');
+const newView=()=>({filter:'',filterName:'',selected:null,missingPaper:false,readingPosition:null});
+let workspaceView=newView(), libraryView=newView(), view=workspaceView;
 let link=window.allfoldUIInitialLink;
-let filter='',filterName='',selected=null,missingPaper=false,ids=[];
+let ids=[];
 let sourceOptions;
 const indexRows=new Map(),indexPositions=new Map();
-let indexResult,restorePending=false;
+let indexResult,restorePending=false,readerRestorePending=false;
 function applyReaderLayout(){
-  const {maxWidth,gutter}=window.visualDebug.values('reader'),style=$('list-view').style;
+  const {maxWidth,gutter}=window.visualDebug.values('reader'),style=root.style;
   style.setProperty('--reader-max-width',maxWidth+'px');
   style.setProperty('--reader-gutter',gutter+'px');
 }
@@ -22,11 +25,22 @@ function restoreIndex(){
   index.scrollTop=indexPositions.get(indexResult) ?? 0;
   restorePending=false;
 }
-window.allfoldLayout.create({root:$('list-view'),onPanelToggle(side,open){
+function rememberReadingPosition(){
+  const position=reader.capturePosition();
+  if(position)view.readingPosition=position;
+}
+function restoreReadingPosition(){
+  if(readerRestorePending && view.selected)readerRestorePending=!reader.restorePosition(view.readingPosition);
+}
+window.allfoldLayout.create({root,onPanelToggle(side,open){
+  if(side==='right' && open)reader.refreshInfo();
   if(side!=='left')return;
   if(open)restoreIndex();else rememberIndex();
 }});
-const shown=()=>window.workspaceNavigation.current()==='workspace';
+const inLibrary=()=>view===libraryView;
+const shown=()=>!root.closest('[hidden], [inert]');
+const scopeIds=filter=>reader.ids(filter,{library:inLibrary()});
+const resultKey=()=>JSON.stringify([inLibrary()?'library':research.selectedId(),view.filter]);
 const busy=()=>!reader.ready() || reader.busy();
 
 function indexRow(id) {
@@ -54,7 +68,7 @@ function viewportAnchor(retained,reordered) {
 }
 function syncIndexSelection() {
   for(const [id,row] of indexRows){
-    const value=String(id===selected);
+    const value=String(id===view.selected);
     if(row.getAttribute('aria-current')!==value)row.setAttribute('aria-current',value);
   }
 }
@@ -75,10 +89,10 @@ function patchIndex({preserveViewport,reordered}) {
   if(focused?.parentElement===index && document.activeElement!==focused)focused.focus({preventScroll:true});
 }
 function patchFilter() {
-  const options=[{key:'',name:'All sources'},...reader.sources(),{key:'unassigned',name:'Unassigned'}];
-  const target=options.find(option=>option.key===filter);
-  if(target)filterName=target.name;
-  else options.push({key:filter,name:filterName,disabled:true});
+  const options=[{key:'',name:'All sources'},...reader.sources(scopeIds())];
+  const target=options.find(option=>option.key===view.filter);
+  if(target)view.filterName=target.name;
+  else options.push({key:view.filter,name:view.filterName,disabled:true});
   const description=JSON.stringify(options);
   if(sourceOptions!==description){
     filterInput.replaceChildren(...options.map(({key,name,disabled})=>{
@@ -87,7 +101,7 @@ function patchFilter() {
     }));
     sourceOptions=description;
   }
-  filterInput.value=filter;
+  filterInput.value=view.filter;
 }
 function refreshActions() {
   const disabled=busy();
@@ -95,86 +109,119 @@ function refreshActions() {
   for(const row of indexRows.values())if(row.disabled!==disabled)row.disabled=disabled;
 }
 function renderSelection({reveal=false}={}) {
-  const reading=Boolean(selected);
+  const reading=Boolean(view.selected), noWorkspace=!inLibrary() && !research.selectedId();
   syncIndexSelection();
   for(const id of ['list-reader','paper-info','paper-action-bar'])$(id).hidden=!reading;
   $('list-info-empty').hidden=reading;
-  $('list-empty-state').hidden=$('list-empty').hidden=reading || !reader.ready();
+  $('list-empty-state').hidden=reading || !reader.ready();
+  $('list-new-workspace').hidden=!noWorkspace;
+  filterInput.hidden=noWorkspace;
   if(reading){
-    reader.renderReader(selected,ids);
-    if(reveal && shown() && !$('list-index-sidebar').hidden)indexRows.get(selected)?.scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'});
+    reader.renderReader(view.selected,ids);
+    restoreReadingPosition();
+    if(reveal && shown() && !$('list-index-sidebar').hidden)indexRows.get(view.selected)?.scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'});
   }else{
+    readerRestorePending=false;
     reader.closeReader();
-    const text=missingPaper?'Repository 中没有该 Paper。':ids.length?'从 Index 选择 Paper。':filter?'当前来源没有 Paper。':'没有 Paper。';
+    const text=noWorkspace?'选择或创建一个 Workspace。':view.missingPaper?'找不到该 Paper。':
+      ids.length?'从 Index 选择 Paper。':view.filter?'当前来源没有 Paper。':'没有 Paper。';
     $('list-empty').textContent=text;
   }
-  $('list-clear-source').hidden=reading || missingPaper || Boolean(ids.length) || !filter;
+  $('list-clear-source').hidden=reading || view.missingPaper || Boolean(ids.length) || !view.filter || noWorkspace;
 }
 function renderIndex({preserveViewport=false,reordered}={}) {
-  const result=JSON.stringify([research.selectedId(),filter]);
+  const result=resultKey();
   if(result!==indexResult){
     rememberIndex();indexResult=result;restorePending=true;
   }
-  ids=reader.ids(filter);
-  if(!ids.includes(selected))selected=null;
+  ids=scopeIds(view.filter);
+  if(!ids.includes(view.selected))view.selected=null;
   patchFilter();patchIndex({preserveViewport,reordered});restoreIndex();
   if(shown())$('mode-label').textContent='LIST';
   renderSelection();refreshActions();
 }
 function selectPaper(id) {
   if(busy() || !ids.includes(id))return;
-  window.researchPanel?.showPapers();
-  selected=id;missingPaper=false;
+  if(!inLibrary())window.researchPanel.showPapers();
+  view.selected=id;view.missingPaper=false;
   renderSelection({reveal:true});
 }
 function moveSelection(delta) {
   if(!shown() || busy() || !ids.length)return;
-  const current=ids.indexOf(selected);
+  const current=ids.indexOf(view.selected);
   const next=current<0?(delta<0?ids.length-1:0):(current+delta+ids.length)%ids.length;
   selectPaper(ids[next]);
 }
 function changeResult(nextFilter) {
-  if(!shown() || busy() || filter===nextFilter)return;
-  filter=nextFilter;missingPaper=false;
+  if(!shown() || busy() || view.filter===nextFilter)return;
+  view.filter=nextFilter;view.missingPaper=false;
   renderIndex();
 }
 function revealEntry(entry) {
-  if(filter && filter!==entry.sourceKey)filter=entry.sourceKey;
+  if(view.filter && view.filter!==entry.sourceKey){view.filter=entry.sourceKey;view.filterName=entry.sourceName;}
 }
 function openPaper(id) {
-  if(busy() || !window.workspaceNavigation.go('workspace'))return false;
-  window.researchPanel?.showPapers();
+  if(busy())return false;
   const entry=reader.entry(id);
-  missingPaper=!entry;
-  selected=entry?id:null;
-  if(entry){
-    if(!reader.ids().includes(id))research.showRepository();
-    selected=id;revealEntry(entry);
-  }else allfoldUI.notice('Repository 中没有该 Paper。');
+  const navigation=window.workspaceNavigation;
+  if(navigation.current()!=='library' || !inLibrary() || !shown()){
+    const member=research.membership().has(id);
+    if(!navigation.go(member?'workspace':'library', member?{}:{section:'papers'}))return false;
+  }
+  if(!inLibrary())window.researchPanel.showPapers();
+  view.missingPaper=!entry;
+  view.selected=entry?id:null;
+  if(entry)revealEntry(entry);
   renderIndex();
   $(entry?'view-paper-title':'list-content').focus({preventScroll:true});
   return true;
 }
+
+function mount(host,nextView) {
+  if(root.parentElement!==host){
+    rememberIndex();
+    host.append(root);
+  }
+  if(view!==nextView)readerRestorePending=true;
+  view=nextView;
+  root.dataset.paperScope=inLibrary()?'library':'workspace';
+  root.setAttribute('aria-label',inLibrary()?'Library Papers':'Workspace Papers');
+  root.querySelector('.research-workspace-controls').hidden=inLibrary();
+  window.researchPanel.setWorkspaceVisible(!inLibrary());
+  if(reader.ready())renderIndex();
+  reader.updateVisibility();
+}
+
 window.workspaceList={
-  openPaper,
-  enter(){
-    $('mode-label').textContent='LIST';
-    if(reader.ready())renderSelection();
+  openPaper,rememberReadingPosition,restoreReadingPosition,
+  mountWorkspace(){
+    mount($('selected-view'),workspaceView);
     $('list-content').focus({preventScroll:true});
+  },
+  mountLibrary(source){
+    if(source){
+      libraryView.filter=source.sourceKey || '';
+      libraryView.filterName=source.sourceName || '';
+      libraryView.missingPaper=false;
+    }
+    mount($('library-papers-view'),libraryView);
   },
 };
 window.addEventListener('workspace-data-changed',({detail})=>{
   if(!reader.ready())return;
-  const priorFilter=filter;
-  const entry=selected && reader.entry(selected);
-  if(entry && reader.ids().includes(selected))revealEntry(entry);
-  const sameResult=JSON.stringify([research.selectedId(),priorFilter])===indexResult && filter===priorFilter;
+  if(!inLibrary() && detail?.sourcesChanged && research.membership().has(view.selected)){
+    const entry=reader.entry(view.selected);
+    if(entry)revealEntry(entry);
+  }
+  const sameResult=resultKey()===indexResult;
   if(!sameResult || !detail || detail.sourcesChanged || detail.reordered.size)
     renderIndex({preserveViewport:sameResult,reordered:detail?.reordered});
-  else if(selected && detail.changedIds.has(selected))reader.renderReader(selected,ids);
+  else if(view.selected && detail.changedIds.has(view.selected))reader.renderReader(view.selected,ids);
 });
 window.addEventListener('business-workspace-context',()=>{
-  filter=filterName='';selected=null;missingPaper=false;ids=[];sourceOptions=undefined;
+  const library=inLibrary();
+  workspaceView=newView();libraryView=newView();view=library?libraryView:workspaceView;
+  ids=[];sourceOptions=undefined;
   indexResult=undefined;restorePending=false;
   indexRows.clear();indexPositions.clear();index.replaceChildren();patchFilter();renderSelection();refreshActions();
   if(shown())$('mode-label').textContent='LIST';
@@ -191,7 +238,7 @@ function initialize() {
     if(!openLinkedPaper())renderIndex();
     return;
   }
-  link=null;selected=reader.ids(filter)[0] || null;renderIndex();
+  link=null;renderIndex();
 }
 function openLinkedPaper() {
   if(!link?.paper || busy())return false;

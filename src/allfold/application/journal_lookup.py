@@ -6,7 +6,7 @@ import re
 
 from allfold.config import ConfigurationError, JournalConfig, normalize_journal_issn, validate_exchange_journals
 from allfold.identifiers import normalize_openalex_source_id
-from allfold.persistence.journal_registry import (follow_name, follow_options, local_candidates, local_source_candidates,
+from allfold.persistence.journal_registry import (configuration_name, add_options, local_candidates, local_source_candidates,
     title_matches)
 from allfold.providers.openalex import OpenAlexNotFoundError, OpenAlexRequestError, SOURCE_ISSN_BATCH_LIMIT
 
@@ -103,7 +103,7 @@ def _search(registry_path, query, *, client, limit, journals_only):
     query = query.strip()
     if not query or limit == 0:
         return []
-    local = local_source_candidates(registry_path, query, limit=limit, for_follow=True, journals_only=journals_only)
+    local = local_source_candidates(registry_path, query, limit=limit, for_configuration=True, journals_only=journals_only)
     if local:
         return local
     identifier = _valid_issn(query)
@@ -117,18 +117,18 @@ def _search(registry_path, query, *, client, limit, journals_only):
             matches = (_live_id_candidates(source_id, provider) if source_id else
                        _live_name_candidates(query, provider, journals_only=journals_only))
             rows = matches[:limit]
-            numbers = dict.fromkeys(issn for row in rows if row['type'] == 'journal' and follow_name(row, query)
+            numbers = dict.fromkeys(issn for row in rows if row['type'] == 'journal' and configuration_name(row, query)
                                     for issn in row['identifiers'])
             checked = [issn for issn in list(numbers)[:SOURCE_ISSN_BATCH_LIMIT] if not local_candidates(registry_path, issn)]
             peers, complete = _live_issn_candidates(checked, provider) if checked else ([], True)
     journals = [row for row in rows if row['type'] == 'journal']
     journal_peers = [row for row in peers if row['type'] == 'journal']
     for row in journals:
-        name = follow_name(row, query)
+        name = configuration_name(row, query)
         unique = [issn for issn in row['identifiers'] if complete and name and issn in checked
                   and uniquely_identifies(row, name, (issn,), journals)
                   and uniquely_identifies(row, name, (issn,), journal_peers)]
-        row['follow_options'] = follow_options(name, unique)
+        row['add_options'] = add_options(name, unique)
     return rows
 
 
@@ -177,19 +177,55 @@ def reliable_range(candidate, identifiers, *, explicit=False):
     return len(candidate['identifiers']) <= 2 or (explicit and len(set(identifiers)) == 1)
 
 
-def verify_journal(registry_path: Path, journal: JournalConfig, *, client=None) -> JournalConfig:
+def verified_journal_candidate(registry_path: Path, journal: JournalConfig, *, client=None) -> dict:
     validate_exchange_journals((journal,))
     candidates = identity_candidates(registry_path, journal.name, journal.identifiers, client=client)
     matches = [c for c in candidates if matches_identity(c, journal.name, journal.identifiers)]
     if len(matches) != 1 or not reliable_range(matches[0], journal.identifiers, explicit=True):
         raise ConfigurationError(f"Journal {journal.key}: name differs or ISSN/eISSN range is ambiguous or unsupported",
                                  field="journals")
+    return matches[0]
+
+
+def verify_journal(registry_path: Path, journal: JournalConfig, *, client=None) -> JournalConfig:
+    verified_journal_candidate(registry_path, journal, client=client)
     return journal
 
 
-def local_journal_metadata(registry_path: Path, journal: JournalConfig) -> dict:
+def matches_saved_journal(registry_path, candidate, journal, *, source_id=None, client=None):
+    if source_id is None and journal.openalex_source_id is not None:
+        source_id = _current_journal_source_id(registry_path, journal)
+    if source_id is not None:
+        return source_id == candidate['source_id']
+    if (not reliable_range(candidate, journal.identifiers, explicit=True)
+            or not matches_identity(candidate, journal.name, journal.identifiers)):
+        return False
+    peers = identity_candidates(registry_path, journal.name, journal.identifiers, client=client)
+    return uniquely_identifies(candidate, journal.name, journal.identifiers, peers)
+
+
+def retain_live_journal_identity(journal, candidate):
+    if candidate.get('origin') == 'openalex_live':
+        return journal.model_copy(update={'openalex_source_id': candidate['source_id']})
+    return journal
+
+
+def local_journal_metadata(registry_path: Path, journal: JournalConfig, *, explicit=False) -> dict:
     rows = local_candidates(registry_path, journal.key)
     matches = [row for row in rows if matches_identity(row, journal.name, journal.identifiers)]
-    if len(matches) == 1 and reliable_range(matches[0], journal.identifiers):
+    if len(matches) == 1 and reliable_range(matches[0], journal.identifiers, explicit=explicit):
         return {field: matches[0][field] for field in ('name', 'aliases', 'publisher', 'identity_source')}
     return dict(publisher=None, aliases=[], identity_source=None)
+
+
+def _current_journal_source_id(registry_path, journal):
+    try:
+        evidence = local_journal_metadata(registry_path, journal, explicit=True)['identity_source']
+    except ConfigurationError:
+        evidence = None
+    return evidence['source_id'] if evidence is not None else journal.openalex_source_id
+
+
+def journal_source_ids(registry_path, journals):
+    return tuple((journal.key, source_id) for journal in journals
+                 if (source_id := _current_journal_source_id(registry_path, journal)) is not None)

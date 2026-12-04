@@ -11,11 +11,12 @@ function fixture() {
   const ipcMain=new EventEmitter(),contents={mainFrame:{url:origin+'/'}};
   const sender={sender:contents,senderFrame:contents.mainFrame};
   const dispose=installUIDiagnosticsIPC({ipcMain,hostWindow:{webContents:contents},origin});
-  function renderer(options={}) {
+  function renderer(options={}, {libraryPapers=false}={}) {
     const packets=[],listeners=new Map();
     const window={location:{origin},innerWidth:1280,innerHeight:720,
       addEventListener:(type,fn)=>listeners.set(type,fn)};
-    const document={getElementById:()=>null,querySelector:()=>({dataset:{layout:'array'}})};
+    const document={getElementById:id=>id==='library-papers-view'?{hidden:!libraryPapers}:null,
+      querySelector:()=>({dataset:{layout:'array'}})};
     const ipcRenderer={send:(channel,data)=>{
       packets.push(structuredClone(data));ipcMain.emit(channel,sender,data);
     }};
