@@ -4,15 +4,19 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import datetime
+import json
 import os
 from pathlib import Path
 import sqlite3
 import stat
 from uuid import UUID, uuid4
 
+from allfold.identifiers import strong_identifiers
+
 
 DATABASE_NAME = "papers.sqlite"
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 APPLICATION_ID = 0x41464C44  # AFLD; unrelated to configuration-level UserState.
 
 
@@ -161,7 +165,100 @@ WORKSPACE_SCHEMA = (
         identities TEXT NOT NULL CHECK (json_valid(identities)),
         PRIMARY KEY (search_id, position))""",
 )
-SCHEMA = PAPER_SCHEMA + PROJECTION_SCHEMA + COLLECTION_SCHEMA + DOWNLOAD_SCHEMA + WORKSPACE_SCHEMA
+SCHEMA_V6 = PAPER_SCHEMA + PROJECTION_SCHEMA + COLLECTION_SCHEMA + DOWNLOAD_SCHEMA + WORKSPACE_SCHEMA
+_RESEARCH_COLUMNS = {
+    "research_workspace": ("context_revision INTEGER NOT NULL DEFAULT 0 CHECK (context_revision >= 0)",),
+    "workspace_staging": ("quarantined INTEGER NOT NULL DEFAULT 0 CHECK (quarantined IN (0, 1))",),
+    "workspace_search_history": (
+        "started_at TEXT", "ended_at TEXT", "reason TEXT", "issue TEXT",
+        "retrieved_count INTEGER NOT NULL DEFAULT 0 CHECK (retrieved_count >= 0)",
+        "matched_count INTEGER CHECK (matched_count >= 0)",
+        "identified_count INTEGER NOT NULL DEFAULT 0 CHECK (identified_count >= 0)",
+        "new_count INTEGER NOT NULL DEFAULT 0 CHECK (new_count >= 0)",
+    ),
+    "search_history_result": (
+        "title TEXT", "staging_id TEXT", "paper_id TEXT REFERENCES paper_core(paper_id) ON DELETE RESTRICT",
+        "exclusion_id TEXT", "created_new INTEGER NOT NULL DEFAULT 0 CHECK (created_new IN (0, 1))",
+        "admitted INTEGER NOT NULL DEFAULT 0 CHECK (admitted IN (0, 1))",
+        "identified INTEGER NOT NULL DEFAULT 0 CHECK (identified IN (0, 1))",
+    ),
+}
+_RESEARCH_INDEXES = (
+    "CREATE INDEX membership_order_by_workspace ON workspace_membership(workspace_id)",
+    "CREATE INDEX exclusions_by_workspace ON workspace_exclusion(workspace_id)",
+    "CREATE UNIQUE INDEX staging_by_workspace ON workspace_staging(workspace_id, staging_id)",
+    "CREATE INDEX active_staging_by_workspace ON workspace_staging(workspace_id) WHERE quarantined = 0",
+    """CREATE TABLE workspace_staging_identity (
+        workspace_id TEXT NOT NULL, namespace TEXT NOT NULL, normalized_value TEXT NOT NULL,
+        staging_id TEXT NOT NULL,
+        PRIMARY KEY (workspace_id, namespace, normalized_value),
+        FOREIGN KEY (workspace_id, staging_id)
+            REFERENCES workspace_staging(workspace_id, staging_id) ON DELETE CASCADE)""",
+    "CREATE INDEX staging_aliases_by_record ON workspace_staging_identity(workspace_id, staging_id)",
+    "CREATE INDEX staging_aliases_across_workspaces ON workspace_staging_identity(namespace, normalized_value)",
+    "CREATE INDEX searches_by_workspace ON workspace_search_history(workspace_id)",
+    "CREATE INDEX open_searches ON workspace_search_history(workspace_id) WHERE started_at IS NOT NULL AND ended_at IS NULL",
+    "CREATE INDEX searches_by_staging ON search_history_result(staging_id)",
+    "CREATE INDEX results_by_search_staging ON search_history_result(search_id, staging_id)",
+    "CREATE INDEX results_by_search_paper ON search_history_result(search_id, paper_id)",
+    "CREATE INDEX results_by_search_exclusion ON search_history_result(search_id, exclusion_id)",
+    """CREATE TABLE search_history_result_identity (
+        search_id TEXT NOT NULL, namespace TEXT NOT NULL, normalized_value TEXT NOT NULL,
+        position INTEGER NOT NULL,
+        PRIMARY KEY (search_id, namespace, normalized_value, position),
+        FOREIGN KEY (search_id, position) REFERENCES search_history_result(search_id, position) ON DELETE CASCADE)""",
+    "CREATE INDEX search_result_aliases ON search_history_result_identity(search_id, position)",
+)
+
+
+def _research_schema(statement):
+    columns = _RESEARCH_COLUMNS.get(statement.split()[2])
+    if not columns:
+        return statement
+    fields, separator, primary_key = statement[:-1].partition(",\n        PRIMARY KEY")
+    return fields + ", " + ", ".join(columns) + separator + primary_key + ")"
+
+
+SCHEMA = tuple(map(_research_schema, SCHEMA_V6)) + _RESEARCH_INDEXES
+
+
+def _legacy_direct_identities(payload):
+    values = json.loads(payload)
+    if isinstance(values, dict):
+        values = list(values.items())
+    if not isinstance(values, list):
+        return ()
+    identities = set()
+    for item in values:
+        if isinstance(item, dict):
+            item = (item.get("namespace"), item.get("value"))
+        if isinstance(item, (tuple, list)) and len(item) == 2 and isinstance(item[0], str):
+            identities.update(strong_identifiers({item[0]: item[1]}))
+    return sorted(identities)
+
+
+def _legacy_execution(payload):
+    values = json.loads(payload)
+    if not isinstance(values, dict):
+        values = {}
+
+    def count(key, default=0):
+        value = values.get(key)
+        return value if type(value) is int and 0 <= value < 2**63 else default
+
+    def timestamp(key):
+        value = values.get(key)
+        try:
+            return value if isinstance(value, str) and datetime.fromisoformat(value).utcoffset() is not None else None
+        except ValueError:
+            return None
+
+    def description(key):
+        value = values.get(key)
+        return value.strip()[:240] or None if isinstance(value, str) else None
+
+    return (timestamp("started_at"), timestamp("ended_at"), description("reason"), description("issue"),
+            count("retrieved_count"), count("matched_count", None), count("identified_count"), count("new_count"))
 
 
 def _schema_definitions(connection):
@@ -267,6 +364,7 @@ class PaperDatabase:
                     connection.execute(f"PRAGMA application_id = {APPLICATION_ID}")
                     connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
                     self.repository_id = self._validate_schema(connection)
+                    self.schema_version = SCHEMA_VERSION
             else:
                 try:
                     self._connect_existing(uri, timeout, verify_schema=verify_schema)
@@ -299,10 +397,10 @@ class PaperDatabase:
     def _connect_existing(self, uri, timeout, *, verify_schema):
         self._connect(uri, timeout)
         with self.transaction() as connection:
-            self._schema_version(connection)
+            self.schema_version = self._schema_version(connection)
             self.repository_id = self._repository_identity(connection)
             if verify_schema:
-                self._verify_schema_definitions(connection)
+                self._verify_schema_definitions(connection, self.schema_version)
 
     def _identity(self):
         return tuple((info.st_dev, info.st_ino) for info in (self.workspace.stat(), self.path.stat()))
@@ -326,8 +424,8 @@ class PaperDatabase:
         if connection.execute("PRAGMA application_id").fetchone()[0] != APPLICATION_ID:
             raise PaperDatabaseCorrupt("Not an Allfold Paper database")
         version = connection.execute("PRAGMA user_version").fetchone()[0]
-        if version != SCHEMA_VERSION:
-            raise UnsupportedPaperSchema(f"Unsupported Paper database schema {version}; supported version is {SCHEMA_VERSION}")
+        if version not in (6, SCHEMA_VERSION):
+            raise UnsupportedPaperSchema(f"Unsupported Paper database schema {version}; supported versions are 6 and {SCHEMA_VERSION}")
         return version
 
     def _repository_identity(self, connection):
@@ -340,18 +438,71 @@ class PaperDatabase:
             raise PaperDatabaseCorrupt("Invalid Paper database schema or Repository identity") from error
 
     @staticmethod
-    def _verify_schema_definitions(connection):
-        if _schema_definitions(connection) != _expected_schema(SCHEMA):
+    def _verify_schema_definitions(connection, version):
+        if _schema_definitions(connection) != _expected_schema(SCHEMA_V6 if version == 6 else SCHEMA):
             raise PaperDatabaseCorrupt("Paper database schema does not match its recorded version")
 
     def _validate_schema(self, connection):
-        self._schema_version(connection)
-        self._verify_schema_definitions(connection)
+        version = self._schema_version(connection)
+        self._verify_schema_definitions(connection, version)
         if connection.execute("PRAGMA quick_check").fetchall()[0][0] != "ok":
             raise PaperDatabaseCorrupt("Paper database integrity check failed")
         if connection.execute("PRAGMA foreign_key_check").fetchone() is not None:
             raise PaperDatabaseCorrupt("Paper database contains broken references")
         return self._repository_identity(connection)
+
+    def migrate(self):
+        """Upgrade a bound AI01 database in its original transaction and inode."""
+        if self._read_only or self.schema_version == SCHEMA_VERSION:
+            return
+        with self.transaction(write=True) as connection:
+            version = self._schema_version(connection)
+            if self._validate_schema(connection) != self.repository_id:
+                raise PaperDatabaseCorrupt("Repository identity changed before migrating")
+            if version == 6:
+                for table, columns in _RESEARCH_COLUMNS.items():
+                    for column in columns:
+                        connection.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
+                for statement in _RESEARCH_INDEXES:
+                    connection.execute(statement)
+                self._index_legacy_research(connection)
+                connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+                self._validate_schema(connection)
+        self.schema_version = SCHEMA_VERSION
+
+    @staticmethod
+    def _index_legacy_research(connection):
+        # AI01 reserved these tables without product writers. Preserve their
+        # contents and index reliable aliases if already present.
+        for search_id, execution in connection.execute("SELECT search_id, execution FROM workspace_search_history"):
+            connection.execute("""UPDATE workspace_search_history SET started_at = ?, ended_at = ?, reason = ?, issue = ?,
+                retrieved_count = ?, matched_count = ?, identified_count = ?, new_count = ? WHERE search_id = ?""",
+                (*_legacy_execution(execution), search_id))
+        for row in connection.execute("SELECT workspace_id, staging_id, identities FROM workspace_staging"):
+            workspace, staging, payload = row
+            identities = _legacy_direct_identities(payload)
+            quarantined = not identities
+            if identities:
+                connection.execute("UPDATE workspace_staging SET identities = ? WHERE staging_id = ?",
+                                   (json.dumps(identities), staging))
+            for namespace, value in identities:
+                key = (workspace, namespace, value)
+                indexed = connection.execute("""INSERT OR IGNORE INTO workspace_staging_identity
+                    VALUES (?, ?, ?, ?)""", (*key, staging)).rowcount
+                if not indexed:
+                    quarantined = True
+                    connection.execute("""UPDATE workspace_staging SET quarantined = 1 WHERE staging_id = (
+                        SELECT staging_id FROM workspace_staging_identity
+                        WHERE workspace_id = ? AND namespace = ? AND normalized_value = ?)""", key)
+            if quarantined:
+                connection.execute("UPDATE workspace_staging SET quarantined = 1 WHERE staging_id = ?", (staging,))
+        for search_id, position, payload in connection.execute("SELECT search_id, position, identities FROM search_history_result"):
+            identities = _legacy_direct_identities(payload)
+            if identities:
+                connection.execute("UPDATE search_history_result SET identities = ? WHERE search_id = ? AND position = ?",
+                                   (json.dumps(identities), search_id, position))
+                connection.executemany("INSERT INTO search_history_result_identity VALUES (?, ?, ?, ?)",
+                    [(search_id, namespace, value, position) for namespace, value in identities])
 
     def validate(self):
         """Explicit full diagnostic; ordinary current-format opens only read identity."""

@@ -15,7 +15,7 @@ from allfold.identifiers import normalize_external_id, strong_identifiers
 from allfold.pdf_facts import PdfDiscoveryFacts, discovery_facts_from_records, merge_discovery_facts
 from allfold.paper_dates import date_value, known_preprint_families, preprint_query_refs
 from allfold.models import (
-    Author, CanonicalPaper, DomainModel, EvidenceDate, EvidenceDateKind, MetadataSource, NonEmptyStr,
+    Author, CanonicalPaper, DomainModel, EvidenceDate, EvidenceDateKind, ExternalIds, MetadataSource, NonEmptyStr,
     ProviderRecordRef, ProviderTopic, ProviderWorkEvidence, parse_publication_date,
 )
 
@@ -289,6 +289,70 @@ class WorkspaceExclusion:
     id: UUID
     title: str | None
     identities: tuple[DirectIdentity, ...]
+
+
+@dataclass(frozen=True)
+class SearchCandidate:
+    """A verified direct Provider hit and its optional normalized bibliography."""
+
+    direct_ids: ExternalIds
+    metadata: PaperMetadata | None = None
+    additional_identities: tuple[DirectIdentity, ...] = ()
+
+
+@dataclass(frozen=True)
+class SearchHistory:
+    id: UUID
+    workspace_id: UUID
+    query: dict
+    started_at: datetime | None
+    ended_at: datetime | None
+    reason: str | None
+    issue: str | None
+    retrieved_count: int
+    matched_count: int | None
+    identified_count: int
+    new_count: int
+
+
+@dataclass(frozen=True)
+class LiteratureRef:
+    staging_id: UUID | None = None
+    paper_id: UUID | None = None
+
+    def __post_init__(self):
+        if (self.staging_id is None) == (self.paper_id is None):
+            raise ValueError("Specify one staging ID or Paper ID")
+
+
+@dataclass(frozen=True)
+class LiteratureSummary:
+    staging_id: UUID | None
+    paper_id: UUID | None
+    title: str | None
+    source_name: str | None
+    publication_date: str | None
+    identity: DirectIdentity | None
+    state: Literal["staging", "formal", "excluded", "shared", "unavailable", "conflict"]
+    exclusion_id: UUID | None = None
+    body_available: bool | None = None
+
+
+@dataclass(frozen=True)
+class LiteratureDetail:
+    summary: LiteratureSummary
+    metadata: PaperMetadata
+    identities: tuple[DirectIdentity, ...]
+    material: MaterialRecord | None
+
+
+@dataclass(frozen=True)
+class ScreeningResult:
+    item: LiteratureRef
+    status: Literal["selected", "excluded", "unchanged", "missing", "conflict"]
+    paper_id: UUID | None = None
+    exclusion_id: UUID | None = None
+    issue: str | None = None
 
 
 @dataclass(frozen=True)
