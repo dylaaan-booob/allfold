@@ -1570,7 +1570,9 @@ function reconcileSelections() {
   for(const [scope,items] of [['subject',library().groups],['access',library().services],['custom',library().labels]]){
     const id=ui.directory[scope];if(!['all','none'].includes(id) && !items.some(item=>item.id===id))ui.directory[scope]='all';
   }
-  if(ui.journal && !journal(ui.journal))ui.journal=null;
+  if(ui.journal && !journal(ui.journal)){
+    ui.journal=library().journals.find(row=>identifiers(row).includes(ui.journal))?.id || null;
+  }
 }
 
 // Group keys are derived from names and are never a persisted identity.
