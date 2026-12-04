@@ -343,7 +343,7 @@ def change_source(state, change, registry_path, projection):
     entries = [row for row in state.source_preferences if row.identity != identity]
     if edited.followed or edited.categories:
         entries.append(edited)
-    return replace(state, source_preferences=tuple(entries))
+    return replace(state, source_preferences=tuple(entries)), _identity_key(identity)
 
 
 def restore_journal_configuration(journal, state):
@@ -360,9 +360,9 @@ def _change_journal(state, change, registry_path, key):
         raise ConfigurationError('Category is available for built-in preprint platforms')
     active = next((row for row in state.journals if row.key == key), None)
     if not change.followed:
-        return replace(state, journals=tuple(row for row in state.journals if row.key != key))
+        return replace(state, journals=tuple(row for row in state.journals if row.key != key)), change.source_key
     if active is not None:
-        return state
+        return state, 'issn:' + active.key
     retained = next((row for row in state.unfollowed_journals
                      if row.key == key or change.journal_issn in row.identifiers), None)
     if retained is not None:
@@ -370,4 +370,4 @@ def _change_journal(state, change, registry_path, key):
     else:
         journal = JournalConfig(name=change.journal_name or '', issn=change.journal_issn or key)
         journal = journal_lookup.verify_journal(registry_path, journal)
-    return replace(state, journals=(*state.journals, journal))
+    return replace(state, journals=(*state.journals, journal)), 'issn:' + journal.key

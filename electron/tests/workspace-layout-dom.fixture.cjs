@@ -92,6 +92,12 @@ const arxivSource={key:'platform:arxiv',identity:{kind:'platform',platform:'arxi
 const medrxivSource={key:'platform:medrxiv',identity:{kind:'platform',platform:'medrxiv'},name:'medRxiv',source_type:'preprint',followed:false,categories:[],paper_count:1};
 const journalSource={key:'issn:'+journals[0].issn,identity:{kind:'serial',issn:journals[0].issn},name:journals[0].name,
   identifiers:[journals[0].issn],source_type:'journal',journal_key:journals[0].issn,followed:true,categories:[],paper_count:3};
+const archivedSource={key:'openalex:S8265502',identity:{kind:'openalex',source_id:'S8265502'},
+  name:'Biometrics',identifiers:['0006-341X','1541-0420'],source_type:'journal',registry_type:'journal',followed:false,
+  follow_options:[{identifier:'1541-0420',name:'Biometrics'}],paper_count:0};
+const restoredSource={...archivedSource,key:'issn:0006-341X',identity:{kind:'serial',issn:'0006-341X',eissn:'1541-0420'},
+  journal_key:'0006-341X',followed:true};
+let followedRestoredSource=false,restoredUnfollowGroup;
 const sourceWrites=[];
 let loginState={active:false,phase:'idle',resources_released:true,cancel_requested:false,finished_at:null,services:[]};
 const mimes={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.woff2':'font/woff2','.ttf':'font/ttf','.otf':'font/otf','.png':'image/png','.jpg':'image/jpeg','.webp':'image/webp','.mp4':'video/mp4'};
@@ -157,19 +163,33 @@ const server=http.createServer((req,res)=>{
     if(route.endsWith('/preferences')){
       let text='';req.on('data',chunk=>{text+=chunk;});req.on('end',()=>{
         const change=JSON.parse(text);
-        if(change.csrf_token!=='fixture' || change.base_revision!==revision || change.source_key!==arxivSource.key){
+        if(change.csrf_token!=='fixture' || change.base_revision!==revision){
           send({message:'Stale Source fixture'},409);return;
         }
         sourceWrites.push(change);
-        if(change.followed!==undefined)arxivSource.followed=change.followed;
-        if(change.categories!==undefined)arxivSource.categories=change.categories;
+        let key=change.source_key;
+        if(key===arxivSource.key){
+          if(change.followed!==undefined)arxivSource.followed=change.followed;
+          if(change.categories!==undefined)arxivSource.categories=change.categories;
+        } else if(key===archivedSource.key && change.followed===true && change.journal_issn==='1541-0420'){
+          followedRestoredSource=true;
+          settings.values.library.journals.push({name:'Biometrics',issn:'0006-341X',eissn:'1541-0420',group:'',labels:''});
+          key=restoredSource.key;
+        } else if(key===restoredSource.key && change.followed===false){
+          followedRestoredSource=false;
+          restoredUnfollowGroup=settings.values.library.journals.find(row=>row.issn==='0006-341X')?.group;
+          settings.values.library.journals=settings.values.library.journals.filter(row=>row.issn!=='0006-341X');
+        } else {
+          send({message:'Wrong Source fixture'},409);return;
+        }
         settings.values.library_revision_digest=revision+'x';
         businessSocket.change('library');businessSocket.change('settings');
-        send({revision:settings.values.library_revision_digest});
+        send({revision:settings.values.library_revision_digest,source_key:key});
       });return;
     }
     if(route.endsWith('/search')){
-      send({candidates:url.searchParams.get('q')==='arXiv'?[arxivSource]:[]});return;
+      const q=url.searchParams.get('q');
+      send({candidates:q==='arXiv'?[arxivSource]:q==='1541-0420'?[archivedSource]:[]});return;
     }
     if(route.endsWith('/views/read')){
       if(url.searchParams.get('source_key')!==medrxivSource.key ||
@@ -179,7 +199,8 @@ const server=http.createServer((req,res)=>{
       const {id,title}=records[0].papers[0];
       send({repository_id:workspace.repository_id,items:[{paper_id:id,title}],next_offset:null});return;
     }
-    send({items:[journalSource,medrxivSource,...(arxivSource.followed?[arxivSource]:[])],
+    send({items:[journalSource,medrxivSource,...(arxivSource.followed?[arxivSource]:[]),
+      ...(followedRestoredSource?[restoredSource]:[])],
       repository_id:workspace.repository_id,revision,csrf_token:'fixture'});return;
   }
   const cover=route.match(/^\/api\/ui\/library\/covers\/([^/]+)\/(detail|image)$/);
@@ -1808,6 +1829,21 @@ app.whenReady().then(async()=>{
       await click('#s-source-follow');
       await ready("!document.querySelector('[data-source-key=\"platform:arxiv\"]') && !document.getElementById('s-library-page').inert");
       assert.deepEqual(await rows(),[journalSource.key]);
+      await js("document.querySelector('#s-source-search input').value='1541-0420'");
+      await click('#s-source-search button');
+      await ready("document.querySelector('[data-source-key=\"openalex:S8265502\"]')");
+      await click(sourceFile(archivedSource.key));
+      await click('#s-source-follow');
+      await ready("document.querySelector('[data-source-key=\"issn:0006-341X\"][aria-current=\"true\"]') && document.getElementById('s-source-follow').textContent==='Unfollow' && !document.getElementById('s-library-page').inert");
+      await js(`(()=>{
+        const group=document.getElementById('s-journal-group');
+        group.value='group:Group 1';
+        group.dispatchEvent(new Event('change',{bubbles:true}));
+        document.getElementById('s-source-follow').click();
+      })()`);
+      await ready("document.getElementById('s-source-follow').textContent==='Follow' && !document.getElementById('s-library-page').inert");
+      assert.deepEqual(sourceWrites.slice(-2).map(change=>change.source_key),[archivedSource.key,restoredSource.key]);
+      assert.equal(restoredUnfollowGroup,'Group 1','Unfollow keeps the Group already saved by its own draft');
       await click(gridSelector);
       await ready("!document.getElementById('s-journals').hidden && document.querySelector('#s-journals [data-journal]')");
       assert.deepEqual(rendererErrors,[]);

@@ -266,7 +266,8 @@ native `categories` for a built-in preprint platform. A new Journal uses the
 explicit `journal_issn` and `journal_name` from a verified selection. Unfollowing
 keeps shared Papers and retained Journal associations. Re-following a retained
 Journal restores its saved ISSN scope and surviving Group, Label and access
-settings. An obsolete Library revision rejects the change.
+settings. The response returns the saved revision and canonical `source_key`
+for subsequent operations. An obsolete Library revision rejects the change.
 
 Journal search, resource lookup and Service choice use
 `/api/ui/library/journals/…`. Cover image, detail, crop, upload and search

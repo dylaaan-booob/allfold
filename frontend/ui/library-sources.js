@@ -118,15 +118,15 @@ export function createLibrarySources({visible,showFile,showJournal,saveSource}){
       const saved=await saveSource({...change,base_revision:snapshot.revision,source_key:sourceKey});
       if(!saved)return;
       if(change.categories)draftCategories.delete(source.key);
-      if(lookup)lookup=lookup.map(row=>row.key===source.key?{
-        ...row,followed:change.followed ?? row.followed,categories:change.categories ?? row.categories,
-      }:row);
+      const key=saved.source_key;
+      const updated=snapshot?.items.find(row=>row.key===key);
+      const row={...source,...updated,key,journal_key:key.startsWith('issn:')?key.slice(5):null,
+        followed:change.followed ?? updated?.followed ?? source.followed,
+        categories:change.categories ?? updated?.categories ?? source.categories};
+      if(lookup)lookup=lookup.flatMap(candidate=>candidate.key===source.key?[row]:candidate.key===key?[]:[candidate]);
       if(selectedKey===source.key){
-        const updated=snapshot?.items.find(row=>row.key===source.key) ||
-          snapshot?.items.find(row=>row.journal_key && row.journal_key===(source.journal_key || change.journal_issn));
-        selectedKey=updated?.key || selectedKey;
-        selectedRow=updated || {...source,followed:change.followed ?? source.followed,
-          categories:change.categories ?? source.categories};
+        if(key!==source.key)resetPapers();
+        selectedKey=key;selectedRow=row;
       }
     } catch(error){
       if(!error.stale)fileStatus.textContent=error.message;

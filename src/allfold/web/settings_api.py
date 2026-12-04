@@ -166,7 +166,7 @@ def install_settings_api(app, config_path, csrf_token, *, reset_preview):
                 return current
 
             require_library_context(request)
-            proposed = change_source(preflight().state, body, accepted.config.journal_registry, projection)
+            proposed, source_key = change_source(preflight().state, body, accepted.config.journal_registry, projection)
 
             def write():
                 preflight()
@@ -174,7 +174,7 @@ def install_settings_api(app, config_path, csrf_token, *, reset_preview):
 
             saved = commit_user_state(app, services=proposed.access_services, preflight=preflight, write=write,
                                       verify_context=lambda: require_library_context(request))
-            return json_response(dict(revision=saved.revision.digest))
+            return json_response(dict(revision=saved.revision.digest, source_key=source_key))
         except (ConfigurationError, ContentChangedError, OpenAlexError, OSError, RuntimeError,
                 PaperStorageError, ValueError) as error:
             return settings_error(str(error), 409)

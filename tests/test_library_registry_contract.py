@@ -33,11 +33,12 @@ def test_source_registry_candidates_follow_with_their_qualified_identity(tmp_pat
             response = client.post(url + '/preferences', json=dict(csrf_token=saved['csrf_token'],
                 base_revision=saved['revision'], source_key=source['key'], followed=True, **choice))
             assert response.status_code == 200, response.text
+            return response.json()
 
         journal, = client.get(url + '/search', params={'q': '0006-341X'}).json()['candidates']
         assert journal['registry_type'] == 'journal'
         assert set(journal['identifiers']) == {'0006-341X', '1541-0420'}
-        follow(journal, journal_issn='0006-341X', journal_name='Fixture Journal')
+        assert follow(journal, journal_issn='0006-341X', journal_name='Fixture Journal')['source_key'] == 'issn:0006-341X'
         assert not requests
 
         conference, = client.get(url + '/search', params={'q': 'S87654321'}).json()['candidates']

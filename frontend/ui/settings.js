@@ -409,16 +409,21 @@ const sourcePane=createLibrarySources({
     return Boolean(ui.journal);
   },
   async saveSource(body){
-    if(!await window.allfoldAutosave?.flush())throw Error('请先保存或核对当前配置草稿。');
+    if(loading || operationPending || explicitDirty())throw Error('请先保存或核对当前配置草稿。');
+    if(body.base_revision!==saved?.revisions.library_revision_digest)throw Error('Library 已变化，请核对来源后重试。');
+    // Hold settings observations while this command saves its own Library draft.
     setOperationPending(true);
+    let receipt;
     try {
-      await allfoldUI.request(libraryPath+'/sources/preferences',body);
+      if(!await autosave?.flush())throw Error('请先保存或核对当前配置草稿。');
+      receipt=await allfoldUI.request(libraryPath+'/sources/preferences',
+        {...body,base_revision:saved.revisions.library_revision_digest});
     } finally {
       setOperationPending(false);
     }
     const checks=await Promise.allSettled(['settings','library','library-sources'].map(key=>window.businessState.refresh(key)));
     if(checks.some(result=>result.status==='rejected'))message('来源已保存。部分 Library 状态需要刷新。','error');
-    return true;
+    return receipt;
   },
 });
 window.allfoldLayout.create({root:settingsPage});
