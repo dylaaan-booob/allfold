@@ -145,10 +145,14 @@ def collect_dates(records):
                 if family is None and record_type == 'preprint':
                     family = next((families[key] for ns, value in sorted(strong_identifiers(record.external_ids))
                         if (key := preprint_identity(ns, value)) in families), None)
+            version = item.version
+            if version is None and (record.provenance.provider != 'europe_pmc'
+                                    or item.record_id in (None, record.provenance.record_id)):
+                version = record.provenance.version
             evidence.append(item.model_copy(update={
                 "provider": item.provider or record.provenance.provider,
                 "record_id": item.record_id or record.provenance.record_id,
-                "version": item.version or record.provenance.version,
+                "version": version,
                 "version_family": family,
                 "publication_type": item.publication_type or record_type,
                 "url": item.url or record.provenance.url,
