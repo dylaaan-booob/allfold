@@ -144,19 +144,26 @@ def _group_papers(facts, categories, journals_by_issn, journal_ids):
         by_serial_root[root(entry[0].identifiers[0])].append(entry)
     for group in by_serial_root.values():
         numbers = {issn for source, _ in group for issn in source.identifiers}
-        matches = {key for issn in numbers for key in direct_sources.get(issn, ())}
+        matches = set()
+        for issn in numbers:
+            observed = direct_sources.get(issn, ())
+            bound = journal_ids.get(journals_by_issn.get(issn))
+            # A verified assignment constrains evidence for its own ISSN.
+            if bound is None:
+                matches.update(observed)
+            elif bound in observed:
+                matches.add(bound)
         configured = _configured_journals(numbers, journals_by_issn)
         identities = {journal_ids.get(journal) for journal in configured}
-        if len(identities) == 1 and None not in identities:
-            matches.intersection_update(identities)
-        elif len(configured) > 1:
-            matches.clear()
-        # Preserve the serial group when the observed Source IDs disagree with its saved identity.
-        if len(matches) == 1:
+        verified = identities - {None}
+        qualified = matches == identities or (len(configured) < 2 and not verified)
+        if len(matches) == 1 and qualified:
             key, = matches
         else:
             linking = {source.identity.issn_l for source, _ in group if source.identity.issn_l}
-            key = 'issn:' + min(linking or numbers)
+            conflicting = bool(verified) and not matches.issubset(verified)
+            prefix = 'serial:' if len(configured) > 1 or conflicting else 'issn:'
+            key = prefix + min(linking or numbers)
         groups[key].extend(group)
     return groups
 
@@ -222,10 +229,7 @@ class RepositorySources:
         for key, group, identifiers, configured in groups:
             # A Paper belongs to exactly one Source. Explicit Source IDs cannot
             # merge across reused ISSNs or be copied into two configured rows.
-            if key.startswith('issn:') and len(configured) > 1:
-                # The canonical ISSN may belong to one of several configured rows.
-                target = 'serial:' + key.removeprefix('issn:')
-            elif key in sources:
+            if key.startswith('serial:') or key in sources:
                 target = key
             else:
                 matches = configured - ambiguous_journals if key.startswith('openalex:') else configured

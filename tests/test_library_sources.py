@@ -400,6 +400,46 @@ def test_source_projection_keeps_the_papers_actual_configured_carrier(tmp_path, 
             assert {paper['title'] for paper in view['items']} == titles
 
 
+@pytest.mark.parametrize('carrier_count', [1, 2])
+def test_source_projection_keeps_unresolved_serial_links_with_conflicting_evidence(tmp_path, carrier_count):
+    from allfold.models import ExternalIds
+    from allfold.persistence.paper_models import PaperMetadata
+    from allfold.persistence.paper_repository import PaperRepository
+    from allfold.source_identity import SerialSource
+
+    config, workspace = write_valid_config(tmp_path)
+    name, print_number, online_number, other_number = 'Biometrics', '0006-341X', '1541-0420', '0090-5364'
+    registry(tmp_path, [(name, (print_number, online_number), None, ())])
+    carriers = (JournalConfig(name=name, issn=print_number), JournalConfig(name=name, eissn=online_number))
+    seed_library(config, *carriers[:carrier_count])
+    evidence = {
+        'Verified journal': SerialSource(issn=print_number, openalex_source_id='S1'),
+        'Other Source': SerialSource(issn=other_number, openalex_source_id='S2'),
+        'Mixed identifiers': SerialSource(issn=print_number, eissn=online_number, other_issns=(other_number,)),
+        'Other ISSN only': SerialSource(issn=other_number),
+    }
+    workspace.mkdir()
+    with PaperRepository.create(workspace) as repository:
+        topic = repository.create_workspace('Conflicting sources')
+        for index, (title, identity) in enumerate(evidence.items()):
+            repository.admit_paper(topic.id, direct_ids=ExternalIds(doi=f'10.5555/source-conflict-{index}'),
+                metadata=PaperMetadata(title=title, source_type='journal', source_name=name, source_identity=identity))
+
+    with TestClient(create_app(config, electron_bridge=OfflineBridge()), base_url='http://localhost') as client:
+        paper_rows = client.get('/api/ui/workspace').json()['papers']
+        unresolved = f'serial:{print_number}'
+        assert {paper['title']: paper['source_key'] for paper in paper_rows} == {
+            'Verified journal': f'issn:{print_number}', 'Other Source': 'openalex:S2',
+            'Mixed identifiers': unresolved, 'Other ISSN only': unresolved,
+        }
+        directory = client.get('/api/ui/library/sources').json()
+        row = next(row for row in directory['items'] if row['key'] == unresolved)
+        assert not row['configured'] and row['identity']['openalex_source_id'] is None
+        view = client.get('/api/research/workspaces/views/read', params=dict(
+            scope='library_papers', repository_id=directory['repository_id'], source_key=unresolved)).json()
+        assert {paper['title'] for paper in view['items']} == {'Mixed identifiers', 'Other ISSN only'}
+
+
 @pytest.mark.parametrize('existing', [False, True], ids=['new-journal', 'existing-journal'])
 def test_online_verified_journal_identity_survives_reload_and_settings_save(tmp_path, monkeypatch, existing):
     import httpx
