@@ -32,7 +32,7 @@ async function until(read,accept) {
   }
   throw Error('Startup observation did not settle');
 }
-async function checkResearchWorkspaces(evaluate) {
+async function checkResearchWorkspaces(evaluate, capture) {
   const dialog='#research-workspace-dialog', picker='#research-workspace-select', index='#list-index';
   const options=()=>evaluate(`Array.from(document.querySelector(${JSON.stringify(picker)}).options,
     ({text,value})=>({text,value}))`);
@@ -115,6 +115,7 @@ with PaperRepository.open(config.output_dir) as repository:
   await evaluate('document.querySelector(\'button[aria-label="Delete Renamed Fixture A"]\').click()');
   await until(()=>evaluate('document.querySelector("#paper-deletion-summary").textContent'),text=>(text.includes('Renamed Fixture A') && text.includes('1 Paper')));
   assert.ok(await evaluate('document.querySelector("#paper-deletion-trash").checked'));
+  await capture('delete-workspace');
   await evaluate(`document.querySelector('input[value="permanent"]').click();document.querySelector('#paper-deletion-submit').click()`);
   await until(()=>evaluate('document.querySelector("#paper-deletion-dialog").open'),open=>!open);
   assert.ok(!fs.existsSync(path.join(ids[2],ids[1])));
@@ -127,6 +128,23 @@ with PaperRepository.open(config.output_dir) as repository:
   await evaluate('window.workspaceNavigation.go("workspace",{instant:true})');
   await select(b);
   return b;
+}
+async function checkLibrarySources(evaluate, capture) {
+  await evaluate('window.workspaceNavigation.go("library",{section:"sources",instant:true})');
+  await until(()=>evaluate('document.querySelector("#array").checkVisibility() && document.querySelector("#library-array-status").dataset.state?.includes(":ready:")'),Boolean);
+  assert.ok(await evaluate(`(()=>{
+    const name=document.querySelector('#s-entities [data-entity="all"] .rhine-index-name');
+    return name.clientWidth>=name.scrollWidth;
+  })()`));
+  await capture('sources-array');
+  await evaluate('document.querySelector(\'[data-layout="grid"]\').click()');
+  const card='[data-journal="platform:arxiv"]';
+  await until(()=>evaluate(`document.querySelector(${JSON.stringify(card)})?.checkVisibility()`),Boolean);
+  await evaluate(`document.querySelector(${JSON.stringify(card)}).click()`);
+  await evaluate('document.querySelector(\'[data-sidebar-trigger="file"]\').click()');
+  await until(()=>evaluate('document.querySelector("#s-source-file")?.dataset.sourceKey'),key=>key==='platform:arxiv');
+  assert.ok(await evaluate('document.querySelector("#s-source-categories").checkVisibility()'));
+  await capture('sources-grid');
 }
 async function checkResearchLiterature(evaluate, workspace, capture) {
   const click=selector=>evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
@@ -243,11 +261,14 @@ app.on('browser-window-created',(_event,window)=>{
     assert.equal(await page.executeJavaScript('document.querySelector("h1").textContent'),'Local page');
     await until(()=>evaluate('Boolean(window.uiWorkspace?.ready() && document.querySelector("#research-workspace-select"))'),Boolean);
     await evaluate('document.querySelector("#startup-intro button")?.click()');
+    await evaluate('window.allfoldAppearance.setPreference("motion","reduce")');
     await evaluate('window.workspaceNavigation.go("workspace",{instant:true})');
-    const workspaceId=await checkResearchWorkspaces(evaluate);
-    await checkResearchLiterature(evaluate,workspaceId,async name=>{
+    const capture=async name=>{
       fs.writeFileSync(path.join(profile,name+'.png'),(await window.webContents.capturePage()).toPNG());
-    });
+    };
+    const workspaceId=await checkResearchWorkspaces(evaluate,capture);
+    await checkResearchLiterature(evaluate,workspaceId,capture);
+    await checkLibrarySources(evaluate,capture);
     assert.ok((await evaluate('window.allfoldDesktop.browserState()')).tabs.some(tab=>tab.id===id));
     assert.equal(page.getURL(),url);
     await evaluate(`window.allfoldDesktop.browserCommand(${JSON.stringify({action:'close',id})})`);

@@ -56,8 +56,8 @@ See [Codex MCP configuration](https://developers.openai.com/codex/mcp).
 | `research_process_material` | Retry or reprocess the current PDF using its observed processing task ID. |
 | `research_cancel_paper_task` | Cancel a shared Paper task. Supply an attempt for acquisition or a material ID for processing. |
 
-Use `followed_sources` to read followed Source identities, native preprint
-categories and the exact saved `followed_journal_issns` without a Workspace or
+Use `configured_sources` to read configured source identities,
+`default_journal_issns` and `platform_categories` without a Workspace or
 Provider request. Use a Source `key` as `source_key` on a `library_papers` Read
 to page the Papers associated with it in the identified Repository.
 
@@ -176,11 +176,13 @@ return directly. Paper and relationship queries return a Search ID.
 | Citation Search | OpenAlex, PubMed, Europe PMC and OpenCitations Index accept a single seed and `direction`. OpenAlex also accepts `raw_references`. |
 | Related Search | OpenAlex Related Works and PubMed Similar Articles accept a single seed. |
 
-Journal scope intersects the Library's followed journal ISSNs with any
-supplied `issns`. An empty scope is recorded without contacting a Provider.
-Preprint and relation queries use their native scopes. Followed platform
-Categories are available through `followed_sources`. Each Search caller
-chooses the effective Category for that operation.
+Journal Keyword Search uses the configured Journal ISSNs when `issns` is
+omitted. A nonempty `issns` list supplies the explicit range for that request,
+including Journals outside the configured range. An empty list records an empty
+scope without contacting a Provider. Explicit ranges leave Library
+configuration unchanged. Preprint, exact lookup and relation queries use their
+native scopes. A preprint Search caller chooses its Category for that operation
+and can read saved Categories through `configured_sources`.
 
 OpenAlex works with native text and Boolean expressions, `keyword_ids`,
 `topic_ids` and `primary_topic_ids`. A native filter can be used without text.

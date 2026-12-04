@@ -27,6 +27,7 @@
 /* manager.js::drawManager, TOP 52 / ROW 26; rail length uses real counts. */
 .s-directory-list,#list-index{padding:0;scrollbar-width:thin}
 .list-manager-row{--index-rail:6px;position:relative;display:grid;grid-template-columns:24px minmax(0,1fr) auto;gap:2px;width:100%;height:26px;min-height:26px;padding:0 18px 0 50px;align-items:center;text-align:left;line-height:1.625rem;color:var(--fg)}
+#s-entities .list-manager-row{grid-template-columns:minmax(0,1fr) auto}
 .list-manager-row::before{content:'';position:absolute;left:var(--index-rail-start);top:12px;width:var(--index-rail);height:2px;background:var(--text-muted)}
 .rhine-index-number{font-size:var(--text-caption);font-weight:500;color:var(--text-muted)}
 .rhine-index-name{font-size:var(--text-small);font-weight:400;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}

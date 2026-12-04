@@ -272,6 +272,12 @@ platform. Remove clears the source configuration and its applicable Service
 mapping. It keeps shared Papers and their actual source association. An obsolete
 Library revision rejects the change.
 
+`retired_access` in the Source directory lists historical ISSN and Service
+mappings that would be retired by one-time Library conversion. After reviewing
+those pairs, the renderer sends `POST /api/ui/library/sources/convert` with
+`csrf_token` and the current `base_revision`. The write rechecks the
+configuration context and affected mappings.
+
 Journal search, resource lookup and Service choice use
 `/api/ui/library/journals/…`. Cover image, detail, crop, upload and search
 use `/api/ui/library/covers/…`. A Crop submission sends the detail's

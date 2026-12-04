@@ -32,7 +32,8 @@ function sanitize(record) {
       payload[key]=value;
     }
     if((payload.ui_line!==undefined && !payload.ui_script) || (payload.ui_column!==undefined && !payload.ui_line))return null;
-    if(payload.ui_layout && (payload.ui_layout==='list'?payload.ui_view!=='workspace':payload.ui_view!=='library'))return null;
+    const layoutMatchesView=payload.ui_view==='library' || (payload.ui_view==='workspace' && payload.ui_layout==='list');
+    if(payload.ui_layout && !layoutMatchesView)return null;
     Object.assign(result,payload);
   }
   if(schema.required.some(key=>result[key]===undefined)

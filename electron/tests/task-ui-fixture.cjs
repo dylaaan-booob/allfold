@@ -20,7 +20,13 @@ class Element extends Target {
   setAttribute(name,value){this.attributes[name]=String(value);}
   getAttribute(name){return this.attributes[name];}
   removeAttribute(name){delete this.attributes[name];}
-  closest(selector){for(let node=this;node;node=node.parentElement)if(selector.split(',').some(value=>value==='[inert]'?node.inert:value.toUpperCase()===node.tagName))return node;return null;}
+  closest(selector){
+    const choices=selector.split(',').map(value=>value.trim());
+    for(let node=this;node;node=node.parentElement){
+      if(choices.some(value=>value==='[inert]'?node.inert:value==='[hidden]'?node.hidden:value.toUpperCase()===node.tagName))return node;
+    }
+    return null;
+  }
   contains(node){return this.children.includes(node);}
   querySelector(selector){return this.children.find(node=>selector.startsWith('.')?node.className===selector.slice(1):node.id===selector.slice(1)) || new Element();}
   querySelectorAll(){return [];}
@@ -31,23 +37,24 @@ class Element extends Target {
   scrollIntoView(){}
 }
 async function settle(){for(let i=0;i<35;i++)await Promise.resolve();}
-async function taskUI(script,{request,ready=true,page='workspace',initialLink=null,bridgeReady=true,sources,membership,
+async function taskUI(script,{request,ready=true,page='workspace',initialLink=null,bridgeReady=true,membership,
   papers=[{paper:{id:'paper-1',title:'A synthetic paper'},journal:{key:'journal-1',name:'Test Journal'}}]}={}){
   const elements=new Map(),get=id=>{const find=node=>node.id===id?node:node.children.map(find).find(Boolean);for(const node of elements.values()){const found=find(node);if(found)return found;}if(!elements.has(id)){const node=new Element();node.id=id;elements.set(id,node);}return elements.get(id);};
-  get('allfold-pane').append(get('selected-view'));get('selected-view').append(get('list-view'));
+  get('allfold-pane').append(get('selected-view'),get('library-papers-view'));get('selected-view').append(get('list-view'));
   const window=new Target(),document=new Target(),timers=new Map(),intervals=new Map(),calls=[],presentations=[];
   document.getElementById=get;document.createElement=tag=>new Element(tag);document.querySelector=()=>null;document.querySelectorAll=()=>[];document.baseURI='http://allfold.test/static/ui/';document.activeElement=null;document.hidden=false;
   let nextTimer=1,currentPage=page;
   window.uiWorkspace={ready:()=>ready};
-  const followed=sources || [...new Map(papers.filter(entry=>entry.journal?.key && entry.journal.key!=='unassigned')
-    .map(({journal})=>[journal.key,journal])).values()];
-  const paperEntry=({paper,journal})=>({paper,sourceKey:journal?.key || 'unassigned'});
+  const paperEntry=({paper,journal})=>({paper,sourceKey:journal?.key || 'unassigned',sourceName:journal?.name || 'Unassigned'});
   let visible=membership;
-  window.researchWorkspaces={selectedId:()=>visible?'fixture-workspace':'',showRepository(){visible=null;}};
+  window.researchWorkspaces={selectedId:()=>visible?'fixture-workspace':'',membership:()=>new Set(visible)};
+  window.researchPanel={showPapers(){},setWorkspaceVisible(){}};
   window.allfoldUIInitialLink=initialLink;
   window.workspaceReader={
-    ready:()=>bridgeReady,busy:()=>false,sources:()=>followed,
-    ids:(filter)=>papers.map(paperEntry).filter(entry=>(!visible || visible.includes(entry.paper.id)) &&
+    ready:()=>bridgeReady,busy:()=>false,
+    sources:ids=>[...new Map(papers.filter(({paper})=>ids.includes(paper.id)).map(paperEntry)
+      .map(({sourceKey:key,sourceName:name})=>[key,{key,name}])).values()],
+    ids:(filter,{library=false}={})=>papers.map(paperEntry).filter(entry=>(library || visible?.includes(entry.paper.id)) &&
       (!filter || entry.sourceKey===filter)).map(entry=>entry.paper.id),
     entry(id){
       const item=papers.find(({paper})=>paper.id===id);
@@ -55,8 +62,14 @@ async function taskUI(script,{request,ready=true,page='workspace',initialLink=nu
     },
     renderReader(id){get('paper-detail').dataset.paperId=id;},
     closeReader(){delete get('paper-detail').dataset.paperId;},
+    updateVisibility(){},refreshInfo(){},
   };
-  window.workspaceNavigation={current:()=>currentPage,go:page=>{currentPage=page;return true;},register(){},refresh(){}};
+  window.workspaceNavigation={current:()=>currentPage,go(page,{section}={}){
+    currentPage=page;
+    if(page==='workspace')window.workspaceList?.mountWorkspace();
+    else if(page==='library' && section==='papers')window.workspaceList?.mountLibrary({});
+    return true;
+  },register(){},refresh(){}};
   window.allfoldWorkbench={showTaskPage:async identity=>{presentations.push(identity);return true;}};
   window.allfoldLayout={create(){}};
   window.visualDebug={values:()=>({maxWidth:680,gutter:16}),subscribe(){}};

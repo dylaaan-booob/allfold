@@ -83,12 +83,11 @@ material and its associated original. Successful repair or replacement keeps
 the material ID and changes that association. Missing originals leave their
 applicable derived files available.
 
-The Library has its own global configuration scope. Its Source directory combines
-explicit follows with actual sources from shared Paper metadata. Following a
-Journal sets an explicit normalized ISSN range. Category settings for arXiv,
-bioRxiv and medRxiv are stored on their platform identities. Service mappings
-resolve independently of membership and the followed set. Source browsing uses
-shared Papers across Workspaces and supplies no Paper retention authority.
+The Library has its own configuration scope. Its Source directory combines
+configured and actual Paper sources with built-in platforms. Configured Journal
+ISSNs supply the default Keyword Search range. arXiv, bioRxiv and medRxiv store
+Categories under their platform identities. Source browsing uses the shared Paper
+associations across Workspaces. Only formal Workspace membership retains a Paper.
 
 ## Read and write boundaries
 

@@ -853,9 +853,8 @@
         "library-array.js",
         "library-canvas.js",
         "library-grid.js",
+        "library-groups.js",
         "library-room.js",
-        "library-sources.js",
-        "library-view.js",
         "login.js",
         "paper-dates.js",
         "paper-store.js",
@@ -880,7 +879,13 @@
         "workspace-list-app.js",
         "workspace-navigation.js",
         "workspace-search.js",
-        "assets/vendor/cropperjs-1.7.0/cropper.min.js"
+        "assets/vendor/cropperjs-1.7.0/cropper.min.js",
+        "appearance-panel.js",
+        "library-navigation.js",
+        "library-sources.js",
+        "library-view.js",
+        "paper-deletion.js",
+        "research.js"
       ]
     },
     "ui_line": {

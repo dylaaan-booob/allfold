@@ -9,7 +9,12 @@ app.setPath('userData',temp);app.setPath('sessionData',temp);app.commandLine.app
 app.on('window-all-closed',()=>{}); // Cleanup owns the explicit success/failure exit code.
 const ui=path.resolve(__dirname,'../../src/allfold/web/static/ui'),serviceId='svc_'+'a'.repeat(32),scope={scope_id:'a'.repeat(64),config_revision:'b'.repeat(64),user_state_revision:'c'.repeat(64)};
 const services=[{id:serviceId,name:'Synthetic Service A',access_method:'carsi',access_url:''}];
-const journals=[{name:'Synthetic Journal',issn:'0000-0001',group:'Synthetic Group',labels:'',access_service_id:serviceId}];
+const journals=[{name:'Synthetic Journal',issn:'0000-0001',access_service_id:serviceId}];
+const sourceKey='issn:0000-0001';
+const sourceDirectory={items:[{
+  key:sourceKey,name:journals[0].name,source_type:'journal',identity:{kind:'serial',issn:journals[0].issn},
+  identifiers:[journals[0].issn],configured:true,service_id:serviceId,journal_key:journals[0].issn,paper_count:2,
+}],services,revision:scope.user_state_revision,repository_id:'fixture-library',retired_access:[]};
 const cover_search={phase:'Idle',busy:false,supported:false};
 const settings={config_path:'/fixture/monitor.yaml',csrf_token:'fixture',issues:[],saved_workspace:'/fixture/workspace',values:{
   name:'Synthetic Monitor',output_dir:'workspace',log_level:'INFO',
@@ -17,9 +22,9 @@ const settings={config_path:'/fixture/monitor.yaml',csrf_token:'fixture',issues:
   institution_name:'',institution_idp_entity_id:'',
   zotero_target:{server_id:'SyntheticServer',library_type:'user',library_id:'0',collection_key:null},
   provider_aliases:{},provider_order:['pubmed','openalex','europe_pmc','crossref','arxiv','biorxiv','medrxiv','wos'],
-  library:{groups:['Synthetic Group'],custom_labels:[],journals,access_services:services},
+  library:{journals,access_services:services,sources:[],preprint_categories:{}},
 }};
-const paper={id:'paper-1',revision:0,observation:0,admission:{repository:true,native:true},source_key:'0000-0001',source_name:'Synthetic Journal',title:'Synthetic downloaded paper',repository_id:'fixture-library',external_ids:{doi:'10.5555/presentation'},
+const paper={id:'paper-1',revision:0,observation:0,admission:{repository:true,native:true},source_key:sourceKey,source_name:'Synthetic Journal',title:'Synthetic downloaded paper',repository_id:'fixture-library',external_ids:{doi:'10.5555/presentation'},
   occupancy:{collection:false,download:false,local:null},collection:{status:'completed',active:false},
   download:{status:'completed',active:false,qualification:{metadata_generation:1,operation_generation:1,body_generation:2}},
   body_present:true,publication_date:'2026-10-01',body_acquired:true,identities:[],ordinary_dates:[],preprints:[],abstract:'Synthetic fixture only',authors:[]};
@@ -28,7 +33,7 @@ const editablePaper={...paper,id:'paper-fields',title:'Paper with editable abstr
   body_present:false,body_acquired:false,abstract:null,abstract_revision:'fixture-abstract'};
 const libraryOnlyPaper={...paper,id:'paper-library',title:'Paper outside this Workspace',external_ids:{doi:'10.5555/library'},source_key:'other-source'};
 const workspace={repository_id:'fixture-library',revision:0,observation:0,initialized:true,csrf_token:'fixture',
-  sources:[{key:'0000-0001',name:journals[0].name}],papers:[paper,editablePaper,libraryOnlyPaper]};
+  sources:[{key:sourceKey,name:journals[0].name}],papers:[paper,editablePaper,libraryOnlyPaper]};
 const topic={id:'fixture-topic',name:'Synthetic research topic'};
 const library={csrf_token:'fixture',issues:[],covers:{},journal_metadata:{},
   library:settings.values.library,library_revision_exists:'1',library_revision_digest:settings.values.library_revision_digest};
@@ -60,7 +65,7 @@ const server=http.createServer(async(req,res)=>{
       res.writeHead(200,{'Content-Type':'application/json'});
       res.end(JSON.stringify({...settings,saved:true,outcome:'SAVED'}));return;
     }
-    const data=route.startsWith('/api/login/')?loginState:route==='/api/ui/workspace'?workspace:route==='/api/ui/settings'?settings:route==='/api/ui/library'?library:
+    const data=route.startsWith('/api/login/')?loginState:route==='/api/ui/workspace'?workspace:route==='/api/ui/settings'?settings:route==='/api/ui/library'?library:route==='/api/ui/library/sources'?sourceDirectory:
       route==='/api/ui/browser-services'?{scope,services}:route==='/api/ui/library/covers/search'?cover_search:
       route==='/api/research/workspaces'?{repository_id:workspace.repository_id,revision:0,workspaces:[topic]}:
       route==='/api/research/workspaces/'+topic.id?{repository_id:workspace.repository_id,revision:0,workspace:topic,paper_ids:[paper.id,editablePaper.id]}:
@@ -131,7 +136,10 @@ async function checkDialogFocus(search){
   assert(await host("document.activeElement.id==='task-history-open'"),'Task History Escape lost its trigger');
 
   await click(contents,'#library-open');
+  await click(contents,'#library-sources-tab');
   await click(contents,'#s-add-journal');
+  await ready(()=>host("document.getElementById('s-dialog').open"),'Add Source dialog');
+  await host("document.querySelector('#s-source-search button').focus()");
   await key(contents,'Tab');
   await focused('#s-dialog-actions button:first-child');
   await click(contents,'#s-dialog-actions button:first-child');
@@ -168,12 +176,13 @@ app.whenReady().then(async()=>{
     assert(await host("Array.from(document.querySelectorAll('.view-nav > button .nav-label'),node=>node.textContent).join('|')==='WORKSPACE|LIBRARY|BROWSER|SETTINGS'"),'four top-level destinations');
     await ready(()=>host("document.querySelector('#research-workspace-select option[value=fixture-topic]')!==null"),'research topics loaded');
     await host("Object.assign(document.getElementById('research-workspace-select'),{value:'fixture-topic'}).dispatchEvent(new Event('change'))");
-    await ready(()=>host("document.getElementById('view-paper-title').textContent==='Synthetic downloaded paper'"),'workspace Paper membership loaded');
+    await ready(()=>host("document.querySelector('#list-index [data-index-id=paper-1]') && !document.querySelector('#list-index [data-index-id=paper-library]')"),'workspace Paper membership loaded');
+    await host("window.workspaceList.openPaper('paper-1')");
     const type=async value=>host(`Object.assign(document.getElementById('s-search'),{value:${JSON.stringify(value)}}).dispatchEvent(new Event('input'))`);
     const search=async value=>{await click(win.webContents,'#search-open');await ready(()=>host("document.activeElement.id==='s-search'"),'Quick Open focus');await type(value);};
     await click(win.webContents,'#settings-open');
     await search('Synthetic');
-    for(const kind of ['Paper','Journal','Service']){
+    for(const kind of ['Paper','Source','Service']){
       await ready(()=>host(`Array.from(document.querySelectorAll('#workspace-search-results [role=option] small')).some(node=>node.textContent.startsWith('${kind}'))`),kind+' in global Search');
     }
     await type('> Task History');
@@ -187,7 +196,11 @@ app.whenReady().then(async()=>{
     await search('Synthetic Journal 0000-0001');
     await ready(()=>host("document.querySelector('#workspace-search-results [aria-selected=true] strong')?.textContent==='Synthetic Journal'"),'matching Journal result');
     await key(win.webContents,'Enter');
-    await ready(()=>host("workspaceNavigation.current()==='library' && document.getElementById('journal-sidebar').hidden && document.getElementById('s-journal-file').dataset.journalKey==='0000-0001'"),'Journal search selects without opening Journal File');
+    await ready(()=>host("workspaceNavigation.current()==='library' && !document.getElementById('journal-sidebar').hidden && document.getElementById('s-source-file').dataset.sourceKey==='issn:0000-0001'"),'Source search selects in the shared Source File');
+    await click(win.webContents,'#s-source-papers-toggle');
+    await ready(()=>host("document.querySelector('#library-papers-view #list-view') && document.getElementById('list-index').textContent.includes('Synthetic downloaded paper') && !document.getElementById('list-index').textContent.includes('Paper outside this Workspace')"),'Source File opens the canonical Paper scope');
+    await click(win.webContents,'#library-papers-tab');
+    await ready(()=>host("document.getElementById('list-index').textContent.includes('Paper outside this Workspace')"),'the Papers tab opens the full shared collection');
     await host("window.addEventListener('access-service-selected',event=>window.selectedService=event.detail.serviceId)");
     await search('Synthetic Service A');await key(win.webContents,'Enter');
     await ready(()=>host(`workspaceNavigation.current()==='settings'&&document.getElementById('login-main').checkVisibility()&&window.selectedService===${JSON.stringify(serviceId)}`),'service search opens Settings Access');

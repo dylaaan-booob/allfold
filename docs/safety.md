@@ -48,12 +48,13 @@ path and saved file identity.
 MCP imports require a private same-user handoff. The renderer uses the native
 file chooser. The selected source is copied through the managed publication boundary. See [Research MCP](research.md).
 
-The configuration-scoped Library stores followed journals, Groups, Labels and
-Access Services. Compare-and-write protects newer edits and surfaces corruption.
-Unfollowing a journal retains its saved access mapping and leaves Paper
-bibliography, membership and body files intact. CARSI entry choices are
-validated against the bundled catalog. Research Scope Markdown exchange uses
-explicit user operations.
+The configuration-scoped Library stores configured sources, their eligible
+access mappings, Access Services and platform Categories. Compare-and-write
+protects newer edits and surfaces corruption. Remove Source clears its access
+mapping and leaves bibliography, membership and body files intact. Before
+converting Library storage, pending historical access mappings are displayed
+and the exact revision is confirmed. CARSI entry choices use the bundled catalog.
+Research Scope Markdown exchange uses explicit user operations.
 
 ## Managed files and storage path changes
 

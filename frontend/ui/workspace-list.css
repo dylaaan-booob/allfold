@@ -47,7 +47,6 @@
 #paper-abstract-dialog .s-actions{display:flex;gap:8px}
 #paper-abstract-dialog .s-button{min-height:28px;padding:0 10px;border:var(--rule-thin) solid var(--fg)}
 #paper-abstract-dialog .s-primary{background:var(--fg);color:var(--bg)}
-#paper-abstract-dialog :is(button,textarea):focus-visible{outline:var(--rule-heavy) solid var(--accent);outline-offset:2px}
 #paper-abstract-paper{margin:0}
 .paragraph-segment{display:block;min-height:1.65em;white-space:pre-wrap;text-align:justify;text-align-last:left}
 .paragraph-fitted{white-space:normal;text-align:left}

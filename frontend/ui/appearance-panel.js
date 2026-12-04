@@ -76,7 +76,7 @@ export function mountAppearance(content) {
     });
     again.addEventListener('click',()=>{
       previewAttempts.set(caseId,(previewAttempts.get(caseId) ?? 0)+1);
-      for(const image of page.querySelectorAll('img[data-case-image]'))
+      for(const image of content.querySelectorAll('img[data-case-image]'))
         if(image.dataset.caseImage===caseId && (caseId!=='custom' || appearance.sameRecipe(recipe,imageRecipes.get(image))))
           loadHero(image);
     });
