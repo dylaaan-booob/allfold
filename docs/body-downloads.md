@@ -1,7 +1,7 @@
 # Paper body downloads and local files
 
 `BodyDownloadService` owns the public single-Paper Download/Cancel path. One
-Workspace host reservation owns lazy P1–P5 discovery, the selected Session stream
+Repository host reservation owns lazy P1–P5 discovery, the selected Session stream
 or qualified original form DownloadItem response,
 file publication, the SQLite completion transaction and actual cleanup. There is
 one current body per Paper and no separate save, receive or commit task.
@@ -16,28 +16,25 @@ Original form output retains the measured
 
 ## Public input and admission
 
-The authenticated local HTTP request contains Workspace/Paper identity and finite
+The authenticated local HTTP request contains Repository/Paper identity and finite
 current qualification. New downloads carry the observed metadata, operation and
 body generations plus the observed download attempt; abstract generation is
 deliberately absent. Cancel also carries the actual task ID and attempt. Renderer
 input cannot supply candidates, paths, headers, cookies, scripts or credentials.
 CSRF, trusted-origin checks and maintenance admission remain in force.
 
-Admission uses the current host, Paper gate and execution scheduler:
+Admission uses the current Repository host, Paper gate and scheduler:
 
 | Current facts | Result |
 | --- | --- |
-| A current body exists | Check the caller's observed qualification before local Open. Existing identity-only and Trash bodies can be read locally. |
-| A matching body owner is queued, running or still cleaning up | A duplicate of the original admission request returns the existing task/attempt, progress and any established execution deadline. |
-| Full unexcluded metadata, no body and no conflicting work or cleanup | Recheck the captured generations/observed attempt, resolve actual access and admit one body attempt. A complete idle `not_started` collection needs no invented completed-history prerequisite. |
-| Queued/running Collection or genuinely unsettled resources | Refuse new body work until actual settlement. A missing owner alone is not an eligibility shortcut; a known ended attempt with a failed terminal write is settled precisely on the next explicit operation. |
-| Failed/cancelled/interrupted download explicitly retried | Attempt cleanup of its recorded temporary output, then use the next attempt's distinct path. Failed temporary unlink alone does not block admission; an existing permanent target still causes a real no-clobber conflict. Completed metadata is not recollected. |
-| Excluded or metadata-free Paper without a body | Do not start a new download, restore content or prepare access. |
+| A current body exists | Recheck the original body qualification and open the managed file locally. |
+| A matching body owner is active or still cleaning up | Reuse the exact original task and attempt. |
+| Body missing and no conflicting work | Recheck generations and the observed attempt before new admission. |
+| Conflicting or unsettled work | Wait for actual resource settlement. A known ended attempt with a failed terminal write can settle on the next explicit operation. |
+| Failed/cancelled/interrupted download explicitly retried | Clean only its known temporary output. A real existing permanent target still causes a no-clobber conflict. |
 
-One Download reservation owns discovery, transfer and cleanup. A matching new
-Run reuses the UUID and current facts without registering Collection intent
-that revokes the body attempt. Download owns the body independently of the
-foreground Run and Reader selection.
+One shared Paper reservation owns discovery, transfer and cleanup. Membership,
+exclusion and current Workspace selection do not revoke its authority.
 
 Download admission does not require a mapped or prepared Service. Ordinary URLs,
 stable cached candidates and public Reader/native entries use the normal shared
@@ -57,19 +54,17 @@ Each access operation has its own native task identity under the original
 Download workflow. It releases its Browser owner, Service scope and native pins/
 loan after actual item/page settlement. Service changes cancel and drain only
 the currently dependent operation; the parent can continue independent sources
-after cleanup. A previous Service cannot cancel a later OA operation. Workspace,
+after cleanup. A previous Service cannot cancel a later OA operation. Repository,
 Paper/attempt loss, user cancellation and parent expiry still end the Download.
 Completed transfers go directly to the existing publication/association path,
-without a Service post-check. Collection and Run retain their own admission rules.
+without a Service post-check. Other Paper tasks retain their own admission rules.
 
-The captured Workspace root/UUID/lifecycle, direct identity closure and
+The captured Repository root, UUID, lifecycle, direct identities and
 metadata/operation/body generations stay authoritative through completion.
-Reject invalidates the original token before exact cancellation outside write
-locks; Restore cannot renew it. Notes, Abstract edits, ordinary Run inputs and
-unrelated Services do not revoke the task. Optional OpenAlex credentials and
-authorization are captured at initialization. The corresponding query registers
-the dependency when reached. Revoked access fails that source and leaves
-independent candidates available under the original attempt.
+Optional OpenAlex credentials and authorization are captured at task
+initialization. The query registers its dependency when reached. Revoked access
+fails that source and leaves independent candidates available in the original
+attempt.
 
 ## One lazy source coordinator
 
@@ -224,7 +219,7 @@ Reader, stream and subsequent redirects retain the captured access binding;
 independent sources start without it. No Cookie values cross the bridge.
 
 Main uses backpressured `pipeline`, flush and actual writer close. Its
-`stream_complete` reports transport, not Downloaded. Progress is throttled and
+`stream_complete` reports successful transport before the guarded association transaction. Progress is throttled and
 projected as finite received/total bytes with task/attempt/sequence; zero or
 absent total means unknown. File proofs, roots, signed URLs and exceptions stay
 private. The same response supplies exactly one five-byte `%PDF-` type observation,
@@ -369,7 +364,7 @@ or externally installed replacement survives.
 
 This measured race remains an accepted native-output limitation. It does not
 grant arbitrary file access, weaken final publication or relax local
-open/locate/Trash safeguards. No occurrence rate in ordinary use or general
+open/locate safeguards. No occurrence rate in ordinary use or general
 website ability to delete arbitrary user files has been established. Keep other
 programs from editing `.downloads` during an active transfer. Real `/dev/fd` sink
 probes failed; fixed sleeps, extra downloads, permanently retained descriptors
@@ -409,70 +404,39 @@ Chromium's separate cancellation cleanup has the accepted exception above.
 After transport/writer settlement, `complete_attempt` publishes the output and
 uses one short `complete_download` transaction for the body, successful provenance,
 completed status and revision. Network and long file work occur outside SQLite
-write transactions. The exact original Workspace/Paper/attempt and body write
+write transactions. The exact original Repository/Paper/attempt and body write
 ownership are checked at this transaction, without replaying network eligibility
 or a second publication verification. The returned committed record establishes
 success; no final reread, notification, diagnostic or owner-release write is
 required. Duplicate terminal delivery is idempotent.
 
-Reject winning the final transaction prevents old completion and permits only
-its own unassociated output cleanup. Completion winning first protects the body
-when Reject follows. Filesystem and SQLite have no shared transaction; local
-publication/DB failure stops sources and removes only proven unassociated output.
-There is no separate save/commit retry or orphan adoption.
+Filesystem and SQLite commits have separate failure boundaries. File/DB
+publication failure stops discovery and cleans up only proven unassociated
+output. Membership and exclusion never grant file removal authority.
 
-## Local body operations and Trash
+## Local body operations
 
-Local operations resolve the current association in the trusted application.
-They use Workspace lifecycle/body generation and a captured live no-follow
-directory/regular-file proof, never historical `download.output`, an arbitrary
-renderer path or a filename-derived capability. Local reads need no metadata,
-Prepare, network or collection gate. The host/Main ledger retains their actual
-terminal work so Workspace maintenance, exit and Logs activity protection can
-see them; no settings/SQLite lock spans native waiting.
+Open and Locate use the current association and verify the original Repository,
+Paper, material identity, generation, and live no-follow directory/file proof.
+Renderer paths and old output proofs do not grant native operations. The host
+and Main retain ownership until the actual native work ends. They hold no
+settings or SQLite lock while waiting for the shell.
 
-Before calling the shell, Main verifies the captured file and asks Python to
-check that its current Paper body association and generation still match. Open
-uses the system default and handles a non-empty `shell.openPath` error. Locate
-verifies the same file before `showItemInFolder`; it does not claim a
-system completion result that API does not provide. Empty `openPath` error text
-means `opened`; a normally issued Locate means `locate_requested`. Main and Python
-do not recheck the file or Paper to decide whether that action happened. A later
-HTTP projection failure returns the successful outcome plus a separate refresh
-error, without inventing a revision or asking for another Open. Older successful
-receipts retain only their outcome when a newer UI projection already won.
-Confirmed absence clears
-only the captured current association and advances body generation/revision.
-Permission, unsafe path, missing default application and shell failures preserve
-the association. Replaced directory/file, changed body or Workspace makes the
-old operation stale before dispatch or a conditional missing/delete association
-write; they do not undo a successful system call. No content validation, external search, viewer-lifetime
-tracking or watcher is added.
-
-Trash permits explicit independent physical PDF deletion after this Paper's
-collection/body/native/local work and uncertain cleanup end. Busy state refuses
-the destructive action until real settlement. Safe deletion removes only the
-captured object and conditionally clears its association; metadata, UUID,
-reliable identities and exclusion remain. A system failure does not clear a
-valid association. If unlink succeeds and DB clearing fails, return failure;
-the next explicit operation can confirm absence and clear idempotently. No
-cross-resource atomic-delete promise or recovery queue is made.
-
-Restore/unexclude is local and classification follows surviving content:
-metadata without body is Candidate; a surviving body without metadata is
-identity-only Downloaded; neither content leaves a hidden identity placeholder
-for a later real Run hit. Historical `download.completed` is not current
-availability and cannot permanently prevent an eligible new attempt.
+Before shell dispatch, Main verifies the captured file and asks Python to
+confirm its current body association and generation. Successful Open and Locate
+return the shell outcome separately from any projection refresh error. Confirmed
+absence marks the current material unavailable and advances its generation and
+Paper revision. Permission, unsafe path and shell errors preserve the association.
+The prior acquired fact and original source evidence remain durable. A missing
+file does not restore eligibility for metadata writes.
 
 ## Projection, restart and evidence
 
 The Workspace Reader owns Download/Cancel and local body actions. Admission
-releases the page request lock; reader navigation, Reject and unrelated Run stay
-available. Body admission, changes in byte progress and source observations,
+releases the page request lock; reader navigation and Workspace management stay available. Body admission, changes in byte progress and source observations,
 cancel, cleanup and actual release invalidate the affected Paper. The renderer
 coalesces these hints with persisted changes and fetches a bounded batch by ID.
-The body/completed transaction moves the same UUID to Downloaded and updates
-its list membership and counts. Paper revision orders saved content. The
+The body/completed transaction updates the same Paper across all views. Paper revision orders saved content. The
 Host's observation order covers runtime state, including release with no
 current task and a reset byte sequence. Late callbacks stay bound to their
 original reservation and token. Paper updates preserve selection, reading
@@ -489,12 +453,10 @@ The Download command uses the same response's `download.attempt` and
 A successful Open or Locate can carry a warning if descriptor closure is
 unconfirmed. That operation remains in the Paper occupancy summary.
 
-Schema v5 adds only finite successful provenance. Exactly valid v4 and the
-existing valid v3 entry path are validated and advanced transactionally without
-changing identities, metadata, collection/body facts, paths or revisions; failed
-DDL/version changes roll back. Old provenance stays unknown. Retired v1/v2,
-unknown/corrupt libraries and Paper Markdown compatibility remain refused.
-Older binaries reject v5; real upgrades require a stopped-application backup.
+The Repository schema stores the original material UUID, confirmed acquisition
+and current availability alongside the body reference. An association commit
+persists these facts with the exact Download attempt. Later loss changes
+availability, not the acquisition history. Unsupported storage is refused.
 
 Startup normalizes interrupted old attempts without queue/network/action replay;
 completed bodies remain. In the current lifetime, a failed terminal write retains
@@ -502,7 +464,7 @@ only the exact ended attempt token, outside active owners. Projection reports
 storage failure without changing revision; the next explicit operation retries
 that token's necessary terminal write. Persistent storage failure remains a
 storage error. Successful increments survive; no new attempt or replacement
-Workspace can be modified by the old token. There is no orphan scan, filename-based ownership recovery,
+Repository can be modified by the old token. There is no orphan scan, filename-based ownership recovery,
 persistent replay queue or resume engine.
 
 ### Current evidence and follow-up
@@ -575,17 +537,17 @@ Choose from these effects when a change needs evidence beyond isolated fixtures:
 
 | Affected area | Minimal human check and expected result |
 | --- | --- |
-| Ordinary GET and original form | From a ScienceDirect test Paper, click **Download** once: direct PDF uses Session, while necessary Reader access may precede another GET. Add an accessible R059 Microbiology example for original-action behavior. The Paper appears once in Downloaded and its managed PDF opens. A viewer alone is not success. Record access denial separately from transfer failure. |
+| Ordinary GET and original form | From a ScienceDirect test Paper, click **Download** once: direct PDF uses Session, while necessary Reader access may precede another GET. Add an accessible R059 Microbiology example for original-action behavior. The shared Paper reports the acquired body and its managed PDF opens. A viewer alone is not success. Record access denial separately from transfer failure. |
 | Retained reusable publisher paths | Use one known IEEE reader example and one Oxford/Silverchair CDN example, because the unified source coordinator and shared Session hooks affect their routing. Both complete through public Download without a second body or new save step. Do not expand this to every publisher. |
 | Service-scoped access and independent sources | With a disposable Paper whose Service is unprepared, download an ordinary accessible candidate. For an actually institution-bound Reader, use its correct prepared context, then invalidate that Service during unfinished access: only that access stops, cleanup ends, and an independent available source can succeed. Record the skipped Service reason even when the final download succeeds. |
 | Cloudflare modal and ignored input | On an authorized sample with a visible blocking Cloudflare modal over readable content, confirm the common Page solver remains pending until the modal actually clears. A first ignored checkbox click may be tried again while the same unchecked control remains actionable; optional/hidden widgets do not start access handling. Offline fixtures establish mechanics, not live-site success rates. |
-| Download interaction and cancellation | On one sufficiently slow test download, switch Papers and return, cancel that exact unfinished attempt, wait for actual settlement, then explicitly retry. Progress follows the right Paper and unrelated work continues. Cancellation before transfer completion creates no Downloaded body; a late cancellation after actual completion preserves it. Reuse this sample for completion/classification/Reader checks. |
-| OS and independent body deletion | On a downloaded test Paper, use **打开 PDF** and **定位 PDF** to verify the default viewer and Finder select the same managed body. Move that test Paper to Trash, select **删除 PDF**, then Restore. Only that PDF/association is removed; metadata survives and the Paper is an eligible Candidate. Offline/zero-network, missing-file and permission behavior already have isolated coverage; no system network or permission changes are required. Do not clear unrelated real files or metadata. |
+| Download interaction and cancellation | On one sufficiently slow test download, switch Papers and return, cancel that exact unfinished attempt, wait for actual settlement, then explicitly retry. Progress follows the right Paper and unrelated work continues. Cancellation before transfer completion leaves the association unchanged. A late cancellation after successful publication and commit preserves it. |
+| Local Open and Locate | Use **打开 PDF** and **定位 PDF** on a synthetic test Paper. Check that the default viewer and Finder address the same managed original. |
 
 Path/object replacement races, frame/IPC forgery, page quotas, schema forward
 changes, SQLite failures and maintenance interleavings belong to isolated
 automated tests. Do not manually replace active temporary files to reproduce the
-accepted deletion race. No blanket Login/CARSI, WoS Run, Zotero, Settings, Journal,
+accepted deletion race. No blanket Login/CARSI, WoS, Zotero, Settings, Journal,
 Cover, installer or all-workspace navigation acceptance is implied by a body change.
 
 For separately authorized Allfold/Zotero paired acceptance, use the same DOI,

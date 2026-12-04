@@ -200,14 +200,10 @@ The fixed OCE access-capability mode opens no page. Its later reader uses the
 same captured retained preparation, normal work-page quotas and exact cleanup;
 it never bootstraps a second institutional Service from LWW authority.
 
-Run, Collection branches and public Download
-share one Workspace occupation boundary. Only tasks that actually dispatch native
-operations acquire work pages. API-only work creates no page; scheduler capacity
-does not replace the physical ledger. New Runs reuse
-valid retained Prepare contexts without replacing active Paper resources. Branch
-native identities and exact cleanup remain independent of the source Run and of
-the currently selected Browser/Reader page.
-
+Browser tasks and shared Paper operations use the same native page ledger.
+API-only work creates no page. Scheduler capacity and actual page ownership
+remain separate. Each native operation retains its exact identity and cleanup
+independently of the current Browser or Reader selection.
 
 ## Body service
 

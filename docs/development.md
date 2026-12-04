@@ -10,24 +10,25 @@ npm --prefix electron run setup
 
 Setup checks tools, creates `config.example.yaml` only if absent, installs locked Python/Electron/build dependencies, explicitly installs the Electron binary and builds the UI. Existing ignored vendor/Runtime directories are untouched. Translation-only assembly and Local API saving are retired; remaining Browser/Document/Prepare/Cloudflare helpers have no generated Runtime dependency.
 
-Configure keywords, months and Provider settings in Discover. The Login toolbar owns Institution settings and Service selection. The Paper Action Bar in the Workspace Info Sidebar provides single-Paper Download/Cancel and local PDF controls. Original DownloadItem body output retains the accepted [native cancellation limitation](body-downloads.md#native-output-and-accepted-cancellation-risk). Application settings remain in Settings. Ordinary edits autosave during Run. Its fullscreen view can be minimized to edit inputs for the next Run. Credential replacement/clearing and high-impact operations require explicit submission. The public template is separate from local configuration; setup does not create or copy credentials.
+Configure Providers in Settings and use Login for Institution and Service
+preparation. The Paper Action Bar supports shared single-Paper Download/Cancel
+and local body commands. Credential changes require explicit confirmation.
+The public template is separate from local configuration.
 
-Library is stored in `.allfold/user-data.sqlite`, isolated by canonical configuration path. An empty scope is valid on first launch. Import `examples/research-scope.md` to populate a disposable Library. Configuration can set `journal_registry` and `cover_assets_dir` explicitly.
-Use temporary project/configuration directories and injected HTTP transports
-for exchange and Resolver tests. Keep personal YAML, Workspace, covers and
-Zotero outside test fixtures.
+Library is stored in `.allfold/user-data.sqlite`, scoped by canonical
+configuration path. An empty scope is valid. Import
+`examples/research-scope.md` to populate a disposable Library. Use temporary
+configuration directories and controlled HTTP transports. Keep personal
+configuration, covers, Repository files and Zotero outside test fixtures.
 
-The production [Paper database](paper-library.md) uses standard-library `sqlite3`.
-Read-only uninitialized views do not create it; the first Run initializes
-`Workspace/papers.sqlite`. Use disposable directories, actual SQLite connections
-and local HTTP/DOM fixtures. Create current-format v5 databases for acceptance; exactly valid v4 and the supported v3 path have transactional forward changes preserving saved data and unknown historical provenance. Retired/unknown formats remain refused. Missing, corrupt and unsupported databases have distinct results.
+The [Repository](paper-library.md) uses standard-library SQLite. The first
+Workspace creation initializes `workspace/papers.sqlite`. Read-only projections
+keep an uninitialized root empty. The current schema is initialized directly.
+Archived schemas, corrupt databases and unsafe paths receive distinct errors.
 
 ```sh
-uv run --locked pytest tests/test_paper_repository.py tests/test_paper_repository_safety.py tests/test_run_commit.py
+uv run --locked pytest tests/test_paper_repository.py tests/test_paper_repository_safety.py tests/test_repository_storage.py
 ```
-
-Paper MD/Inbox authority, Keep/Import and active Enrich are retired. Current
-production collection is described in [Workspace runtime](collection-runtime.md).
 
 ## Start and stop
 
@@ -36,16 +37,16 @@ npm --prefix electron start
 npm --prefix electron start -- --config "$PWD/my-config.yaml"
 ```
 
-The local origin is `http://127.0.0.1:18767`. If the port is occupied, close the other instance. Keep configuration, Journal Registry and cover assets under the source project root. The default Workspace is `workspace` relative to the YAML. Settings can also select a dedicated external directory by absolute path. Use a disposable saved Workspace when testing the whole-directory Reset under Settings → Developer. Logs and Browser Session Reset still have independent Settings → Data entries.
+The local origin is `http://127.0.0.1:18767`. Use an absolute `--config` path.
+The default Repository root is `workspace` relative to the saved YAML.
+Repository Path accepts a dedicated external directory with the same identity
+and resource protections. Logs and Browser Session Reset remain separate
+maintenance operations.
 
-Pass an absolute `--config` path. The example expands `$PWD` from the project root before npm runs the Electron package script from `electron/`; a relative configuration argument would otherwise resolve under that directory.
-
-Normal exit stops admission and waits for foreground Run, including its WoS
-stage, Workspace branches and native operations to settle. The connected Bridge
-can receive the WoS page release while new work is closed. Main then closes the Browser pages and drains
-the shared Session's work. Restart fails interrupted attempts without replaying
-the queue or opening old pages. Chromium reopens the stable business Session.
-See [Shared Browser Session](browser-session.md).
+Normal exit closes admission and settles Login, Cover and shared Paper
+resources before closing their Bridge and Session. Restart records interrupted
+attempts and preserves the stable profile. See
+[Shared Browser Session](browser-session.md).
 
 ### Isolated source-startup smoke
 
@@ -61,7 +62,7 @@ electron/node_modules/.bin/electron electron/tests/source-startup.fixture.cjs \
 
 The opt-in fixture requires the normal Main entry without replacing its Python
 bootstrap, HTTP origin, bridge or shutdown. It checks an uninitialized empty
-Workspace, built UI, authenticated bridge, native Browser navigation/closure
+Repository, built UI, authenticated bridge, native Browser navigation/closure
 against its own local HTTP server and normal quit. Profile/Session/logs and a
 QA screenshot belong to this disposable copy. It adds no product configuration
 or port policy. If a personal instance occupies 18767, leave it running and
@@ -82,7 +83,7 @@ Editable UI files are in [frontend/ui](../frontend/ui/). Build the complete deli
 node tools/build-ui.mjs
 ```
 
-The build replaces the ignored `src/allfold/web/static/ui/` delivery tree, served at `/static/ui/`. It bundles the startup Intro and its vendor inputs into the lazy-loaded `startup-intro-app.js` and copies the Run media, fonts and notices as static assets. Edit the sources under `frontend/ui/` and rerun the build to check the delivered files.
+The build replaces the ignored `src/allfold/web/static/ui/` delivery tree, served at `/static/ui/`. It bundles the startup Intro and its vendor inputs into the lazy-loaded `startup-intro-app.js` and copies fonts and notices as static assets. Edit the sources under `frontend/ui/` and rerun the build to check the delivered files.
 
 The full Translator Runtime has no current production caller and is not assembled.
 Setup and CI no longer fetch vendor sources or assert that retired inventory.
@@ -196,7 +197,7 @@ windows, and Electron's
 [`sendInputEvent()`](https://www.electronjs.org/docs/latest/api/web-contents#contentssendinputeventinputevent)
 requires focus. Parallel native processes can steal that focus. Use isolated
 files, SQLite, local HTTP and temporary profiles, never personal configuration,
-Workspace, covers, accounts or Zotero. Source/build, rendered fixtures, live-service
+Repository, covers, accounts or Zotero. Source/build, rendered fixtures, live-service
 acceptance and GitHub CI are distinct evidence.
 
 Native executable fixtures share `electron/tests/fixture-process.cjs`. Each owns
@@ -208,34 +209,13 @@ This test-only cleanup never targets the running application or personal data.
 
 `ui-diagnostics.test.cjs` exercises one uncaught page error in a sandboxed Electron window with the shipped collector, preload and Main IPC handler. It reads the resulting scoped log and checks the recent diagnostics ZIP produced by Python. The Node and Python contract tests cover the field limits, sender validation and per-startup budget.
 
-Workspace field tests overlap the public read with an active collection and a
-real SQLite commit in a disposable library. Browser PDF fixtures exercise the
-owned requests, actual cookie send policy and terminal save. Recovery checks
-distinguish an ordinary GET or the browser's verification from replaying the
-application's own form action.
-
-Configuration and authorization changes use isolated Settings and task tests,
-controlled Bridge operations and disposable SQLite. The rendered Workflows
-fixture edits and autosaves Run input while the original Run remains active.
-Actual school login/CAS changes, institution/WoS activity and system Open/Locate
-require separate authorized acceptance. Fixture results cover only the
-synthetic transport, persistence and presentation exercised.
-
-Lifecycle and status checks use the public Run, Login, Cover and Paper boundaries.
-Controlled terminal Futures and barriers demonstrate actual release, stale
-attempt handling and stop-before-drain behavior. The rendered fixtures cover
-independent current and saved Run results, captured command qualifications,
-Retry admission errors and incremental Paper updates during field changes.
-
-Subscription checks use `tests/test_business_state.py`, `tests/test_web_app.py` and
-`electron/tests/business-state.test.cjs` with controlled transports. They cover
-bootstrap without a Workspace or native bridge, origin and frame validation,
-slow or failed subscribers, overlapping reads, reconnect and old contexts.
-Run, Login, Cover, History and Paper background status use subscriptions.
-Display clocks and connection retry do not read Workspace. Paper update checks
-include post-COMMIT delivery, failed writes, bounded ID queries, out-of-order
-projections, and repeat invalidation during a read. Run the Paper, Workspace
-and subscription checks together when changing this handoff.
+Repository and Workspace tests use isolated connections, HTTP, controlled
+terminal Futures and synthetic renderer fixtures. Verify identity and exclusion
+isolation, body acquisition freeze, replacement paths, context conflicts and
+incremental Paper updates. Use the same tests to verify that renderer selection
+changes do not change task authority. Relevant subscription tests cover
+bootstrap, origin checks, bounded delivery, reconnect and snapshots, plus
+post-commit delivery and out-of-order updates.
 
 Download's captured target, Provider scope and cleanup are exercised through
 the public Download service with controlled transports and native operations.
@@ -280,7 +260,7 @@ Workbench rails, Sidebar allocation, isolated rendered DOM checks and standard d
 
 For manual business-channel acceptance, switch between Workflows, Settings and
 Browser during an active task. Check progress and user waits across views,
-one Run completion handoff, actual release restoring admission, and recovery
+an exact task terminal, actual release restoring admission, and recovery
 after closing only the business connection. Repeat while editing a Settings
 draft and saving a Journal cover. The draft should stay present and the affected
 cover should update in place. Fixtures use disposable data and synthetic results.
@@ -293,9 +273,8 @@ Use a disposable configuration and Workspace. Browser control, external accounts
 2. Create/select/close ordinary pages; use URL entry, back/forward/reload, many tabs and loading/error states. Hide/show Browser and verify the same Page IDs, history and Session. Check CARSI, scoped Services with identical names, and Other, including popups and reused Paper pages.
 3. Open and dismiss the Browser Tabs Sidebar using pointer and keyboard. Collapse a Service group and verify scroll and focus on return. Search for local Papers, Journals, Services and tabs from the business pages; use `>` for commands.
 4. With an authorized task, check background page creation/navigation does not switch or focus the user's current page, while explicit **查看任务页面** reaches the existing task page. Check that a managed page rejects toolbar navigation and close, and allows reload when idle. Inspect popup and context-menu behavior in the main host.
-5. Open Search and History while Browser is visible; verify the native view is hidden while needed and restores the same page. During a Discover or Login manual handoff, Browser remains usable and returning restores the workflow controls.
+5. Open Search and History while Browser is visible; verify the native view is hidden while needed and restores the same page. During a Login manual handoff, Browser remains usable and returning restores the workflow controls.
 6. In an isolated desktop window, open Papers in all three Workspace states and exercise the source filter, Paper links and missing targets. Inspect a followed Journal without Papers in Library ARRAY, switch to GRID, and verify the shared Journal File and Style choices.
-7. Run WoS-only, API-only and mixed selected-source Runs in both presentation modes, including cancellation and interrupted connection recovery. Verify inline mode allows safe navigation, records completion/history and refreshes results without forcing a workspace change.
 8. With authorized CARSI and Manual Services, check one login, independent
 preparation pages, partial results and the exact manual verification page.
 Synthetic fixtures cover recovery paths when real services do not reproduce them.
@@ -337,7 +316,7 @@ reserved test hostname.
 - Download failure: correct connectivity to the named registry or GitHub before rerunning setup. Dependency pins remain unchanged.
 - Need application diagnostics: use HISTORY's task export or Settings' recent
   diagnostic export. Both runtimes persist bounded, validated JSONL alongside
-  stderr, independently of Workspace and SQLite. Settings Log Level controls
+  stderr, independently of the Repository and SQLite. Settings Log Level controls
   optional detail after restarting; it also shows the current active level.
   `ALLFOLD_LOG_LEVEL=debug npm --prefix electron start` explicitly
   overrides it for both runtimes. Supported levels are debug, info, warn and error;
@@ -356,11 +335,10 @@ related verification without turning every row into a requirement for every PR.
 | Changed area | Existing focused verification |
 | --- | --- |
 | CI scope | `tests/test_ci_scope.py`: disposable Git histories and workflow-command outputs, including full PR/push, docs, mixed, deletion/rename and unavailable diff |
-| Paper storage / Run admission | `test_paper_repository.py`, `test_paper_repository_safety.py`, `test_run_commit.py`, `test_run_paper_records.py`; actual temporary SQLite reopen and ownership |
-| Run / WoS inputs | `test_run_commit.py`, `test_two_stage_run.py`, `test_incremental_discovery.py` and `test_wos.py` cover selected sources, verified batches, captured inputs and Workspace replacement. |
-| Run cancellation and maintenance | `test_run_cancel_identity.py`, `test_electron_shutdown.py` and `test_electron_bridge_solver.py` cover task identity, Session Reset readmission, native export settlement and page release. |
-| Collection / retry / lifecycle | `test_collection_repository.py`, `test_collection_runtime.py`, `test_collection_planner.py`, `test_collection_http.py`, `test_task_clients.py`, `test_task_authority.py`; real workers with isolated transports |
-| Provider queries / HTTP | `test_necessary_metadata.py`, `test_integrated_discovery.py`, `test_http_client.py`, `test_provider_resilience.py`; independent clients and synthetic responses |
+| Paper and Workspace storage | `test_paper_repository.py`, `test_paper_repository_safety.py`, `test_repository_storage.py` exercise actual SQLite, independent ownership and safe path initialization |
+| Task authority | `test_workspace_tasks.py`, `test_electron_shutdown.py`, `test_task_authority.py` exercise maintenance scope, settlement and late writes |
+| Provider queries / HTTP | `test_necessary_metadata.py`, `test_http_client.py`, `test_provider_resilience.py`, `test_wos.py` exercise independent clients and synthetic responses |
+
 | Page limits / settings effects | `test_page_limits.py` and `browser-runtime.test.cjs`; unchanged limits, granted tickets across decreases, queue wakeup and actual cancellation |
 | Document extraction / PDF sources | `test_document_metadata.py`, `test_pdf_rules.py`, `test_pdf_source_facts.py`, `test_pdf_discovery.py`, `test_pdf_http.py`; serial `document-probes`, `document-extraction`, `pdf-clues` Electron tests |
 | Native IPC / resources / Solver | `test_electron_bridge_solver.py`, `test_browser_services.py`, `test_login.py`; serial `cloudflare-solver`, `session-downloads`, `page-resources`, `browser-workspaces-dom` Electron tests |
@@ -410,4 +388,4 @@ Retain the reported backup until acceptance. To recover, stop Allfold and use
 SQLite's backup API from that backup into the original database; preserve the
 original and any sidecars until recovery is verified. Never copy over a database
 while the application is running. Paper data is untouched. Per-Paper Markdown is no longer read or migrated; the
-SQLite library and explicit Workspace Reset follow [Paper identity](paper-identity.md).
+SQLite library follows [Paper identity](paper-identity.md).

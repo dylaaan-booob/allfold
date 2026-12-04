@@ -1,4 +1,4 @@
-"""Bounded SQLite connections and versioned schema for a Workspace Paper database."""
+"""Bounded SQLite connections and versioned schema for the shared Paper Repository."""
 
 from __future__ import annotations
 
@@ -12,15 +12,16 @@ from uuid import UUID, uuid4
 
 
 DATABASE_NAME = "papers.sqlite"
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 APPLICATION_ID = 0x41464C44  # AFLD; unrelated to configuration-level UserState.
 
 
 @dataclass(frozen=True)
 class PaperCommit:
-    workspace_id: UUID
+    repository_id: UUID
     database_identity: tuple[tuple[int, int], tuple[int, int]]
     paper_ids: frozenset[UUID]
+    workspace_ids: frozenset[UUID] = frozenset()
 
 
 class PaperStorageError(Exception):
@@ -52,10 +53,9 @@ class PaperDatabaseBusy(PaperStorageError):
 
 
 PAPER_SCHEMA = (
-    "CREATE TABLE library_info (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), workspace_id TEXT NOT NULL UNIQUE)",
+    "CREATE TABLE repository_info (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), repository_id TEXT NOT NULL UNIQUE)",
     """CREATE TABLE paper_core (
         paper_id TEXT PRIMARY KEY NOT NULL,
-        excluded INTEGER NOT NULL DEFAULT 0 CHECK (excluded IN (0, 1)),
         metadata_generation INTEGER NOT NULL DEFAULT 1 CHECK (metadata_generation > 0),
         operation_generation INTEGER NOT NULL DEFAULT 1 CHECK (operation_generation > 0),
         body_generation INTEGER NOT NULL DEFAULT 1 CHECK (body_generation > 0))""",
@@ -70,13 +70,19 @@ PAPER_SCHEMA = (
         abstract_generation INTEGER NOT NULL DEFAULT 1 CHECK (abstract_generation > 0))""",
     """CREATE TABLE paper_body (
         paper_id TEXT PRIMARY KEY NOT NULL REFERENCES paper_core(paper_id) ON DELETE RESTRICT,
-        relative_path TEXT NOT NULL, source_url TEXT,
-        size_bytes INTEGER CHECK (size_bytes IS NULL OR size_bytes >= 0))""",
+        material_id TEXT NOT NULL UNIQUE,
+        relative_path TEXT NOT NULL UNIQUE, source_url TEXT, source_version TEXT,
+        size_bytes INTEGER CHECK (size_bytes IS NULL OR size_bytes >= 0),
+        acquired_at TEXT NOT NULL,
+        available INTEGER NOT NULL CHECK (available IN (0, 1)),
+        pdf_source TEXT CHECK (pdf_source IN ('P1', 'P2', 'P3', 'P4', 'P5')),
+        fallback_used INTEGER CHECK (fallback_used IN (0, 1)),
+        CHECK ((pdf_source IS NULL) = (fallback_used IS NULL)))""",
 )
 
 
 PROJECTION_SCHEMA = (
-    "CREATE TABLE library_state (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), revision INTEGER NOT NULL DEFAULT 0 CHECK (revision >= 0))",
+    "CREATE TABLE repository_state (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), revision INTEGER NOT NULL DEFAULT 0 CHECK (revision >= 0))",
     """CREATE TABLE paper_projection (
         paper_id TEXT PRIMARY KEY NOT NULL REFERENCES paper_core(paper_id) ON DELETE RESTRICT,
         primary_namespace TEXT, primary_value TEXT,
@@ -102,7 +108,6 @@ COLLECTION_SCHEMA = (
         reason TEXT CHECK (reason IS NULL OR length(reason) <= 240),
         PRIMARY KEY (paper_id, name))""",
 )
-V3_SCHEMA = PAPER_SCHEMA + PROJECTION_SCHEMA + COLLECTION_SCHEMA
 DOWNLOAD_SCHEMA = (
     """CREATE TABLE paper_download (
         paper_id TEXT PRIMARY KEY NOT NULL REFERENCES paper_core(paper_id) ON DELETE RESTRICT,
@@ -115,14 +120,46 @@ DOWNLOAD_SCHEMA = (
         reason TEXT CHECK (reason IS NULL OR length(reason) <= 240),
         output TEXT CHECK (output IS NULL OR json_valid(output)))""",
 )
-V4_SCHEMA = V3_SCHEMA + DOWNLOAD_SCHEMA
-BODY_SOURCE_SCHEMA = (
-    """CREATE TABLE paper_body_source (
-        paper_id TEXT PRIMARY KEY NOT NULL REFERENCES paper_body(paper_id) ON DELETE CASCADE,
-        pdf_source TEXT NOT NULL CHECK (pdf_source IN ('P1', 'P2', 'P3', 'P4', 'P5')),
-        fallback_used INTEGER NOT NULL CHECK (fallback_used IN (0, 1)))""",
+WORKSPACE_SCHEMA = (
+    """CREATE TABLE research_workspace (
+        workspace_id TEXT PRIMARY KEY NOT NULL,
+        name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 120),
+        deleted_at TEXT,
+        context TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(context)))""",
+    """CREATE TABLE workspace_membership (
+        workspace_id TEXT NOT NULL REFERENCES research_workspace(workspace_id) ON DELETE RESTRICT,
+        paper_id TEXT NOT NULL REFERENCES paper_core(paper_id) ON DELETE RESTRICT,
+        PRIMARY KEY (workspace_id, paper_id))""",
+    "CREATE INDEX memberships_by_paper ON workspace_membership(paper_id)",
+    """CREATE TABLE workspace_exclusion (
+        workspace_id TEXT NOT NULL REFERENCES research_workspace(workspace_id) ON DELETE RESTRICT,
+        exclusion_id TEXT NOT NULL, title TEXT,
+        PRIMARY KEY (workspace_id, exclusion_id))""",
+    """CREATE TABLE workspace_exclusion_identity (
+        workspace_id TEXT NOT NULL, namespace TEXT NOT NULL, normalized_value TEXT NOT NULL,
+        exclusion_id TEXT NOT NULL,
+        PRIMARY KEY (workspace_id, namespace, normalized_value),
+        FOREIGN KEY (workspace_id, exclusion_id)
+            REFERENCES workspace_exclusion(workspace_id, exclusion_id) ON DELETE CASCADE)""",
+    "CREATE INDEX exclusion_identities_by_record ON workspace_exclusion_identity(workspace_id, exclusion_id)",
+    """CREATE TABLE workspace_staging (
+        staging_id TEXT PRIMARY KEY NOT NULL,
+        workspace_id TEXT NOT NULL REFERENCES research_workspace(workspace_id) ON DELETE RESTRICT,
+        identities TEXT NOT NULL CHECK (json_valid(identities)),
+        metadata TEXT NOT NULL CHECK (json_valid(metadata)),
+        suggested_paper_id TEXT REFERENCES paper_core(paper_id) ON DELETE SET NULL)""",
+    """CREATE TABLE workspace_search_history (
+        search_id TEXT PRIMARY KEY NOT NULL,
+        workspace_id TEXT NOT NULL REFERENCES research_workspace(workspace_id) ON DELETE RESTRICT,
+        query TEXT NOT NULL CHECK (json_valid(query)),
+        execution TEXT NOT NULL CHECK (json_valid(execution)))""",
+    """CREATE TABLE search_history_result (
+        search_id TEXT NOT NULL REFERENCES workspace_search_history(search_id) ON DELETE CASCADE,
+        position INTEGER NOT NULL CHECK (position >= 0),
+        identities TEXT NOT NULL CHECK (json_valid(identities)),
+        PRIMARY KEY (search_id, position))""",
 )
-SCHEMA = V4_SCHEMA + BODY_SOURCE_SCHEMA
+SCHEMA = PAPER_SCHEMA + PROJECTION_SCHEMA + COLLECTION_SCHEMA + DOWNLOAD_SCHEMA + WORKSPACE_SCHEMA
 
 
 def _schema_definitions(connection):
@@ -178,7 +215,7 @@ class PaperDatabase:
         self.connection = None
         self._read_only = read_only
         self._on_paper_commit = on_paper_commit if not read_only else None
-        self._paper_changes = None
+        self._paper_changes = self._workspace_changes = None
         try:
             if create:
                 if any(self.path.with_name(self.path.name + suffix).exists() for suffix in ("-journal", "-wal", "-shm")):
@@ -212,22 +249,21 @@ class PaperDatabase:
                 # An ordinary read-only WAL connection can create or write
                 # sidecars even if this database is rejected. Qualify only the
                 # checkpointed schema here. The live schema is checked again
-                # before business recovery or migration.
+                # before business recovery.
                 uri += "&immutable=1"
-            self.schema_version = SCHEMA_VERSION
             if create:
                 self._connect(uri, timeout)
                 with self.transaction(write=True) as connection:
                     for statement in SCHEMA:
                         connection.execute(statement)
-                    connection.execute("INSERT INTO library_info VALUES (1, ?)", (str(uuid4()),))
-                    connection.execute("INSERT INTO library_state VALUES (1, 0)")
+                    connection.execute("INSERT INTO repository_info VALUES (1, ?)", (str(uuid4()),))
+                    connection.execute("INSERT INTO repository_state VALUES (1, 0)")
                     connection.execute(f"PRAGMA application_id = {APPLICATION_ID}")
                     connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
-                    self.workspace_id = self._validate_schema(connection)
+                    self.repository_id = self._validate_schema(connection)
             else:
                 try:
-                    version = self._connect_existing(uri, timeout, verify_schema=verify_schema)
+                    self._connect_existing(uri, timeout, verify_schema=verify_schema)
                 except (sqlite3.Error, PaperStorageError) as error:
                     original = error if isinstance(error, sqlite3.Error) else error.__cause__
                     if (not qualifying or immutable
@@ -241,13 +277,7 @@ class PaperDatabase:
                     _validate_paths(workspace)
                     if self._identity() != self._file_identity:
                         raise UnsafePaperDatabase("Workspace or database was replaced before checking its schema")
-                    version = self._connect_existing(uri + "&immutable=1", timeout, verify_schema=False,
-                                                     rollback_pending=True)
-                if not read_only and version in {3, 4}:
-                    # Revalidate the supported old format after obtaining the
-                    # short migration write transaction, never upgrade on a read.
-                    with self.transaction(write=True) as connection:
-                        self.workspace_id = self._validate_schema(connection)
+                    self._connect_existing(uri + "&immutable=1", timeout, verify_schema=False)
         except BaseException as error:
             self.close()
             if isinstance(error, sqlite3.Error):
@@ -260,18 +290,13 @@ class PaperDatabase:
         self.connection.execute("PRAGMA foreign_keys = ON")
         self.connection.execute("PRAGMA synchronous = FULL")
 
-    def _connect_existing(self, uri, timeout, *, verify_schema, rollback_pending=False):
+    def _connect_existing(self, uri, timeout, *, verify_schema):
         self._connect(uri, timeout)
         with self.transaction() as connection:
-            version = self._schema_version(connection)
-            self.workspace_id = self._workspace_identity(connection)
-            if self._read_only and version != SCHEMA_VERSION:
-                if not rollback_pending:
-                    self._validate_legacy_schema(connection, version)
-                self.schema_version = version
-            elif verify_schema and version == SCHEMA_VERSION:
+            self._schema_version(connection)
+            self.repository_id = self._repository_identity(connection)
+            if verify_schema:
                 self._verify_schema_definitions(connection)
-        return version
 
     def _identity(self):
         return tuple((info.st_dev, info.st_ino) for info in (self.workspace.stat(), self.path.stat()))
@@ -295,56 +320,46 @@ class PaperDatabase:
         if connection.execute("PRAGMA application_id").fetchone()[0] != APPLICATION_ID:
             raise PaperDatabaseCorrupt("Not an Allfold Paper database")
         version = connection.execute("PRAGMA user_version").fetchone()[0]
-        if version not in {3, 4, SCHEMA_VERSION}:
+        if version != SCHEMA_VERSION:
             raise UnsupportedPaperSchema(f"Unsupported Paper database schema {version}; supported version is {SCHEMA_VERSION}")
         return version
 
-    def _workspace_identity(self, connection):
+    def _repository_identity(self, connection):
         try:
-            rows = connection.execute("SELECT workspace_id FROM library_info WHERE singleton = 1").fetchall()
+            rows = connection.execute("SELECT repository_id FROM repository_info WHERE singleton = 1").fetchall()
             if len(rows) != 1:
-                raise ValueError("Missing Workspace identity")
+                raise ValueError("Missing Repository identity")
             return UUID(rows[0][0])
         except (ValueError, sqlite3.Error) as error:
-            raise PaperDatabaseCorrupt("Invalid Paper database schema or Workspace identity") from error
+            raise PaperDatabaseCorrupt("Invalid Paper database schema or Repository identity") from error
 
     @staticmethod
     def _verify_schema_definitions(connection):
         if _schema_definitions(connection) != _expected_schema(SCHEMA):
             raise PaperDatabaseCorrupt("Paper database schema does not match its recorded version")
 
-    @staticmethod
-    def _validate_legacy_schema(connection, version):
-        if _schema_definitions(connection) != _expected_schema(V3_SCHEMA if version == 3 else V4_SCHEMA):
-            raise PaperDatabaseCorrupt("Paper database schema does not match its recorded version")
-        if connection.execute("PRAGMA quick_check").fetchone()[0] != "ok" or connection.execute("PRAGMA foreign_key_check").fetchone():
-            raise PaperDatabaseCorrupt("Paper database integrity check failed")
-
     def _validate_schema(self, connection):
-        version = self._schema_version(connection)
-        if version in {3, 4}:
-            # Only the exact formerly-current structure is eligible. The owning
-            # BEGIN IMMEDIATE includes validation, DDL and version update.
-            self._validate_legacy_schema(connection, version)
-            for statement in (*(DOWNLOAD_SCHEMA if version == 3 else ()), *BODY_SOURCE_SCHEMA):
-                connection.execute(statement)
-            connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+        self._schema_version(connection)
         self._verify_schema_definitions(connection)
         if connection.execute("PRAGMA quick_check").fetchall()[0][0] != "ok":
             raise PaperDatabaseCorrupt("Paper database integrity check failed")
         if connection.execute("PRAGMA foreign_key_check").fetchone() is not None:
             raise PaperDatabaseCorrupt("Paper database contains broken references")
-        return self._workspace_identity(connection)
+        return self._repository_identity(connection)
 
     def validate(self):
         """Explicit full diagnostic; ordinary current-format opens only read identity."""
         with self.transaction(write=True) as connection:
-            if self._validate_schema(connection) != self.workspace_id:
-                raise PaperDatabaseCorrupt("Workspace identity changed after opening")
+            if self._validate_schema(connection) != self.repository_id:
+                raise PaperDatabaseCorrupt("Repository identity changed after opening")
 
     def record_paper_change(self, paper_id: UUID) -> None:
         if self._paper_changes is not None:
             self._paper_changes.add(paper_id)
+
+    def record_workspace_change(self, workspace_id: UUID) -> None:
+        if self._workspace_changes is not None:
+            self._workspace_changes.add(workspace_id)
 
     @contextmanager
     def transaction(self, *, write=False):
@@ -355,14 +370,11 @@ class PaperDatabase:
             raise UnsafePaperDatabase("Workspace or database was replaced after opening")
         try:
             self.connection.execute("BEGIN IMMEDIATE" if write else "BEGIN")
-            changes = set() if write and self._on_paper_commit is not None else None
-            self._paper_changes = changes
+            notify = write and self._on_paper_commit is not None
+            changes, workspace_changes = set(), set()
+            self._paper_changes = changes if notify else None
+            self._workspace_changes = workspace_changes if notify else None
             try:
-                if self._read_only and self.schema_version != SCHEMA_VERSION:
-                    version = self._schema_version(self.connection)
-                    if version != self.schema_version and version != SCHEMA_VERSION:
-                        self._validate_legacy_schema(self.connection, version)
-                    self.schema_version = version
                 yield self.connection
                 # A replacement during the short operation must roll back the
                 # original handle rather than committing into a retired database.
@@ -374,14 +386,15 @@ class PaperDatabase:
                 self.connection.rollback()
                 raise
             finally:
-                self._paper_changes = None
+                self._paper_changes = self._workspace_changes = None
         except sqlite3.Error as error:
             raise _sqlite_error(error) from error
-        if changes:
+        if changes or workspace_changes:
             # Commit owns the result. A failed wake cannot turn it into a
             # failed command or interfere with closing the connection.
             try:
-                self._on_paper_commit(PaperCommit(self.workspace_id, self.identity, frozenset(changes)))
+                self._on_paper_commit(PaperCommit(self.repository_id, self.identity,
+                                                 frozenset(changes), frozenset(workspace_changes)))
             except Exception:
                 pass
 

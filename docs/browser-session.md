@@ -14,12 +14,9 @@ target is the Browser Session. Workspace files, business SQLite and the
 credential store have their own controls. The live runtime can accept new
 Browser work after reset settlement.
 
-Reset cancels the current Run if it selected native WoS and waits for its
-export and page loan to settle before clearing the Session. A running API-only
-Run can continue, and a new Run can start after Reset completes.
-When a WoS page loan survives its last request at disconnect, Python holds its
-original owner until the existing native drain confirmation. Main closes the
-Browser and waits for native operations before sending that confirmation.
+Reset cancels and drains affected Browser work, including native exports and
+transfers. Independent Provider work with no Session dependency retains its
+captured authority.
 
 One `SharedSessionEvents` lifetime installs the native request/header/redirect/error,
 completion and `will-download` listeners. BrowserRuntime and Browser identity
@@ -240,7 +237,7 @@ not enable it. The known OCE viewer's `file` field supplies a current signed
 assets candidate without a new native listener or PDF-byte receiver.
 
 Production collection uses the same Session, origin cooldown and physical
-page ledger across foreground Runs and Workspace tasks. Run cancellation carries
+page ledger across Browser and shared Paper tasks. Cancellation carries
 only its captured parent identity; it cannot cancel transferred Paper native
 requests. Each branch retains its own workflow/task through actual Future/page
 cleanup. Switching the displayed Reader/Browser surface does not end that lifetime.

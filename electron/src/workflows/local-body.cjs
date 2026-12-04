@@ -10,7 +10,7 @@ function regular(info,expected){if(!info.isFile()||!same(info,expected))throw Er
 
 function capture(data,handles){
   const proof=data?.body,root=data?.workspace_root,parts=proof?.relative_path?.split('/');
-  if(!['open','locate'].includes(data?.action)||!UUID.test(data?.workspace_id)||!UUID.test(data?.paper_id)||
+  if(!['open','locate'].includes(data?.action)||!UUID.test(data?.repository_id)||!UUID.test(data?.paper_id)||!UUID.test(data?.material_id)||
     !Number.isSafeInteger(data?.body_generation)||data.body_generation<1||typeof root!=='string'||!path.isAbsolute(root)||
     root.split(path.sep).includes('..')||!parts||parts.length<2||parts[0]!=='Documents'||
     parts.some(part=>!part||['.','..'].includes(part)||/[\\:\u0000-\u001f]/.test(part))||
