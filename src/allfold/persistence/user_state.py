@@ -80,10 +80,9 @@ def validate_user_state(state: LibraryState, *, allow_legacy_names: bool = False
         values = _CATEGORIES.validate_python(values)
         if any(not value.isprintable() for value in values):
             raise ConfigurationError("Category values must be printable", field="platform_categories")
-        if values:
-            categories[platform] = tuple(dict.fromkeys(values))
+        categories[platform] = tuple(dict.fromkeys(values))
     return replace(state, journals=journals, access_services=tuple(state.access_services),
-                   sources=sources, platform_categories=tuple(sorted(categories.items())))
+                   sources=sources, platform_categories=tuple(sorted((key, values) for key, values in categories.items() if values)))
 
 
 def _encode(state: LibraryState) -> str:
@@ -127,12 +126,15 @@ def _convert_old_state(raw):
         if not isinstance(entry, dict) or not isinstance(entry.get("identity"), dict):
             raise ValueError("Invalid old Library Source")
         identity = entry["identity"]
+        followed = entry.get("followed", True)
+        if type(followed) is not bool or identity.get("kind") not in {"platform", "openalex"}:
+            raise ValueError("Invalid old Library Source identity")
         if identity.get("kind") == "platform":
             platform = PreprintPlatform.model_validate(identity).platform
             if platform in categories:
                 raise ValueError("Duplicate old platform Category")
             categories[platform] = entry.get("categories", [])
-        elif entry.get("followed", True):
+        elif followed:
             sources.append({key: entry[key] for key in ("identity", "name", "source_type") if key in entry})
 
     state = _current_state(dict(journals=journals, access_services=raw["access_services"],
@@ -247,7 +249,7 @@ def compare_write_user_state(config_path: Path, state: LibraryState,
                     connection.execute("CREATE TABLE IF NOT EXISTS user_scopes " + USER_SCOPES_SCHEMA)
                 row = _row(connection, config_path)
                 if row is None:
-                    if expected_revision != ContentRevision(False, None):
+                    if confirm_conversion or expected_revision != ContentRevision(False, None):
                         raise ContentChangedError("User state changed after it was opened")
                     connection.execute("INSERT INTO user_scopes (config_path, revision, payload) VALUES (?, 1, ?)",
                                        (str(config_path), _encode(state)))

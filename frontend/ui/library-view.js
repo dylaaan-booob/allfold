@@ -26,11 +26,42 @@ export function mountLibraryView({select,visible,editor,source}) {
   libraryShelves.mount($('library-center'),select);
   const grid=createLibraryGrid(gridHost,{select,coverOf,coverStyle});
 
+  const title=$('s-journals-title');
+  let titleScroll=null;
+  function stopSourceTitleScroll() {
+    if(!titleScroll)return;
+    const {node,frame}=titleScroll;
+    cancelAnimationFrame(frame);node.scrollLeft=0;node.style.removeProperty('text-overflow');
+    titleScroll=null;
+  }
+  function startSourceTitleScroll(node) {
+    stopSourceTitleScroll();
+    if(node.scrollWidth<=node.clientWidth || window.allfoldAppearance.current.reducedMotion)return;
+    node.style.textOverflow='clip';
+    const state={node,frame:0};let started=null;
+    titleScroll=state;
+    const step=now=>{
+      started??=now;
+      const distance=Math.max(0,node.scrollWidth-node.clientWidth);
+      const travel=Math.max(0,now-started-400)*.04;
+      node.scrollLeft=Math.min(distance,travel);
+      state.frame=travel<distance?requestAnimationFrame(step):0;
+    };
+    state.frame=requestAnimationFrame(step);
+  }
+  title.addEventListener('pointerenter',()=>startSourceTitleScroll(title));
+  title.addEventListener('pointerleave',stopSourceTitleScroll);
+  window.addEventListener('resize',stopSourceTitleScroll);
+  window.allfoldAppearance.subscribe(({motionChanged,fontsChanged,uiTextSizeChanged})=>{
+    if(motionChanged || fontsChanged || uiTextSizeChanged)stopSourceTitleScroll();
+  });
+
   function show() {
     controls.querySelectorAll('[data-layout]').forEach(button=>
       button.setAttribute('aria-pressed',String(button.dataset.layout===mode)));
     gridHost.hidden=mode!=='grid';
     if(!visible()){
+      stopSourceTitleScroll();
       libraryShelves.show('grid');
       return;
     }

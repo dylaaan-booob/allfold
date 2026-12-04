@@ -111,7 +111,7 @@ export function mountLibrarySources({editor,visible}) {
     status.textContent=[directoryIssue,snapshot?.repository_issue,profileIssue].filter(Boolean).join(' ');
     status.hidden=!status.textContent;
     const filtered=items.filter(row=>matches(row,filter));
-    if(!candidate && selectedKey && !filtered.some(row=>row.key===selectedKey)){
+    if(snapshot && !candidate && selectedKey && !filtered.some(row=>row.key===selectedKey)){
       categoryDraft=null;fileStatus.textContent='';selectedKey=null;
     }
     coverView.update({items:filtered,services,selected:selectedKey});
@@ -137,8 +137,7 @@ export function mountLibrarySources({editor,visible}) {
     $('s-journal-publication').innerHTML=(profile.publisher?`<div><dt>Publisher</dt><dd>${esc(profile.publisher)}</dd></div>`:'')+
       (evidence?`<div><dt>Identity source</dt><dd>${esc(evidence)}</dd></div>`:'');
     const options=row.add_options || [];
-    const serial=row.identity?.kind==='serial';
-    const requiresIssn=row.source_type==='journal' && numbers.length>0 && !serial;
+    const requiresIssn=row.source_type==='journal' && numbers.length>0 && row.key.startsWith('openalex:');
     const editable=Boolean(snapshot && !pending && !snapshot.retired_access?.length);
     const optionKey=JSON.stringify(options);
     if(candidates.dataset.options!==optionKey){
@@ -211,7 +210,7 @@ export function mountLibrarySources({editor,visible}) {
     }
     const choice=row.add_options?.[Number(candidates.value || '0')];
     void write(endpoint+'/configuration',{source_key:row.key,action:'add',
-      journal_name:choice?.name || (row.identity?.kind==='serial'?row.name:undefined),journal_issn:choice?.identifier});
+      journal_name:choice?.name || (row.key.startsWith('issn:')?row.name:undefined),journal_issn:choice?.identifier});
   });
   viewPapers.addEventListener('click',()=>{
     const row=selected();
@@ -397,7 +396,7 @@ export function mountLibrarySources({editor,visible}) {
     directoryIssue='';
     const contextChanged=snapshot && data?.repository_id!==snapshot.repository_id;
     snapshot=data;
-    if(!data || contextChanged){candidate=null;selectedKey=null;categoryDraft=null;}
+    if(!data || contextChanged){candidate=null;categoryDraft=null;fileStatus.textContent='';}
     if(data && previous!==data.association_revision)window.dispatchEvent(new CustomEvent('allfold:source-projection',{
       detail:{associationRevision:data.association_revision}}));
     render();
