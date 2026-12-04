@@ -8,7 +8,7 @@ import socket
 import sys
 import uvicorn
 from allfold.config import PROJECT_ROOT, load_config
-from allfold.logging_setup import configure_logging
+from allfold.logging_setup import configure_logging, effective_log_level
 from allfold.web.app import create_app
 from allfold.web.electron_bridge import ElectronBridge
 
@@ -49,14 +49,14 @@ def main():
     token = os.environ.pop("ALLFOLD_ELECTRON_TOKEN")
     bridge = ElectronBridge(token, f"127.0.0.1:{port}",
         cdp_url=os.environ.pop("ALLFOLD_ELECTRON_CDP_URL", ""))
-    application = create_app(config_path, electron_bridge=bridge, ui_authority=f"127.0.0.1:{port}",
-                             native_state_paths=tuple(Path(value) for value in sys.argv[2:]))
-    from allfold.logging_setup import effective_log_level
     log_level = effective_log_level(config.log_level.value).lower()
     if log_level not in {'debug', 'info', 'warn', 'warning', 'error'}:
         log_level = 'info'
     if log_level == 'warn':
         log_level = 'warning'
+    configure_logging(log_level)
+    application = create_app(config_path, electron_bridge=bridge, ui_authority=f"127.0.0.1:{port}",
+                             native_state_paths=tuple(Path(value) for value in sys.argv[2:]))
     server = uvicorn.Server(uvicorn.Config(application, host="127.0.0.1", port=port,
         access_log=False, proxy_headers=False, log_level=log_level, ws_max_size=8 * 1024 * 1024))
 
@@ -74,7 +74,6 @@ def main():
     # The authenticated socket may be gone: the owned child pipe confirms actual
     # solver cleanup before Main releases native pages and signals application drain.
     bridge.solver_drained = lambda: print('ELECTRON_SOLVERS_DRAINED', flush=True)
-    configure_logging(log_level)
     # stdout carries only bootstrap and fixed resource-drain acknowledgement.
     print(f"ELECTRON_PORT={port}", flush=True)
     server.run(sockets=[listener])

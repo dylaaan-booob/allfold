@@ -261,3 +261,64 @@ def test_mcp_enable_and_revoke_are_separate_from_renderer_and_origin_authority(t
         asyncio.run(connects())
         mcp_action(ui, csrf, 'disable')
         assert ui.get('/mcp', headers={'Authorization': 'Bearer ' + replacement['token']}).status_code == 404
+
+
+def test_mcp_search_admission_uses_the_latest_persisted_library(tmp_path):
+    from dataclasses import replace
+
+    from allfold.persistence.user_state import compare_write_user_state, read_user_state
+    from safety_config_helpers import B
+
+    calls = []
+
+    def respond(request):
+        calls.append(request)
+        return httpx.Response(200, json={'meta': {'count': 0}, 'results': []})
+
+    with research_server(tmp_path, respond) as (ui, csrf):
+        access = mcp_action(ui, csrf, 'enable')
+
+        async def exercise():
+            async with mcp_session(access) as session:
+                created = await call(session, 'create_workspace', name='Latest Library', repository_id=None)
+                target = {'repository_id': created['repository_id'], 'workspace_id': created['workspace']['id']}
+                config = tmp_path / 'monitor.yaml'
+                saved = read_user_state(config)
+                compare_write_user_state(config, replace(saved.state, journals=()), saved.revision)
+
+                receipt = await call(session, 'search', target=target, query={
+                    'query_type': 'keyword', 'provider': 'openalex', 'expression': 'selection bias', 'issns': [A, B],
+                })
+                history = await settled_search(session, target, receipt['search_id'])
+                assert history['reason'] == 'empty_scope'
+                assert history['query']['issns'] == []
+                assert set(history['query']['requested_issns']) == {A, B}
+
+        asyncio.run(exercise())
+        assert not calls
+
+
+def test_fastmcp_startup_preserves_application_transport_log_privacy(tmp_path):
+    import subprocess
+    import sys
+
+    config, _, _, _ = current_library(tmp_path)
+    script = """
+from pathlib import Path
+import sys
+import httpx
+from allfold.logging_setup import configure_logging
+from allfold.web.app import create_app
+from allfold.web.electron_bridge import ElectronBridge
+
+create_app(Path(sys.argv[1]), electron_bridge=ElectronBridge("fixture", "127.0.0.1:18767"),
+           diagnostics_root=Path(sys.argv[1]).with_name("diagnostics"))
+log = configure_logging("DEBUG")
+with httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(200))) as client:
+    client.get("https://fixture.example/works?search=synthetic-private-query")
+log.error("project-log-still-active")
+"""
+    result = subprocess.run([sys.executable, '-c', script, str(config)], check=True,
+                            text=True, capture_output=True, timeout=10)
+    assert 'project-log-still-active' in result.stderr
+    assert 'synthetic-private-query' not in result.stderr

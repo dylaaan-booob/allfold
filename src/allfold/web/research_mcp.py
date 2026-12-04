@@ -27,6 +27,7 @@ from allfold.application.research_queries import SearchQuery
 from allfold.persistence.paper_repository import PaperStorageError
 from allfold.persistence.safe_write import ContentChangedError
 from allfold.web.business_state import trusted_renderer
+from allfold.web.research_api import admit_research_command
 
 
 class MCPAccess:
@@ -105,15 +106,23 @@ def install_research_mcp(app, service, *, authority, valid_csrf, publish):
     access = MCPAccess(authority, publish)
     sdk = FastMCP('Allfold Research',
         instructions='Read the query_guide before Search. Search runs in Allfold. Use research_read to inspect its history and results.',
-        stateless_http=True, json_response=True, streamable_http_path='/mcp')
+        stateless_http=True, json_response=True, streamable_http_path='/mcp', log_level='WARNING')
 
-    async def call(ctx, operation, *args):
-        def invoke():
+    async def call(ctx, operation, *args, command=False, refresh_configuration=True):
+        def authorize():
             request = ctx.request_context.request
             if request is None or access.check(request.scope) is not None:
                 raise ToolError('Local MCP access was revoked')
+
+        def invoke():
+            authorize()
             try:
-                return jsonable_encoder(operation(*args))
+                if command:
+                    data = admit_research_command(app, lambda: operation(*args), check=authorize,
+                                                  refresh_configuration=refresh_configuration)
+                else:
+                    data = operation(*args)
+                return jsonable_encoder(data)
             except (PaperStorageError, ContentChangedError, OSError, ValueError, RuntimeError) as error:
                 raise ToolError(str(error)) from error
 
@@ -127,27 +136,27 @@ def install_research_mcp(app, service, *, authority, valid_csrf, publish):
     @sdk.tool(structured_output=True)
     async def research_search(target: ResearchTarget, query: SearchQuery, ctx: Context) -> dict[str, Any]:
         """Start a single Provider search. Read the returned search_id in its original Workspace."""
-        return await call(ctx, service.start, target, query)
+        return await call(ctx, service.start, target, query, command=True)
 
     @sdk.tool(structured_output=True)
     async def research_cancel(target: ResearchTarget, search_id: UUID, ctx: Context) -> dict[str, Any]:
         """Request cancellation of a Search while keeping committed results."""
-        return await call(ctx, service.cancel, target, search_id)
+        return await call(ctx, service.cancel, target, search_id, command=True, refresh_configuration=False)
 
     @sdk.tool(structured_output=True)
     async def research_screen(target: ResearchTarget, request: ScreeningRequest, ctx: Context) -> dict[str, Any]:
         """Select Papers, exclude records, undo an exclusion, or reset the target Staging."""
-        return await call(ctx, service.screen, target, request)
+        return await call(ctx, service.screen, target, request, command=True)
 
     @sdk.tool(structured_output=True)
     async def research_update_context(target: ResearchTarget, update: ContextUpdate, ctx: Context) -> dict[str, Any]:
         """Replace a Research Context using the revision from a context Read."""
-        return await call(ctx, service.update_context, target, update)
+        return await call(ctx, service.update_context, target, update, command=True)
 
     @sdk.tool(structured_output=True)
     async def research_create_workspace(name: WorkspaceName, repository_id: UUID | None, ctx: Context) -> dict[str, Any]:
         """Create a Research Workspace. Use null repository_id for an uninitialized Repository."""
-        return await call(ctx, service.create_workspace, name, repository_id)
+        return await call(ctx, service.create_workspace, name, repository_id, command=True)
 
     app.router.routes.append(Route('/mcp', endpoint=_AuthorizedMCP(sdk.streamable_http_app(), access),
                                    methods=['GET', 'POST', 'DELETE']))

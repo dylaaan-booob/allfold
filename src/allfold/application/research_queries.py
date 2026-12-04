@@ -103,6 +103,8 @@ def prepare_search(query: KeywordSearch | ExactSearch, saved) -> SearchPlan:
 
     followed = {issn for journal in saved.journals for issn in journal.identifiers}
     issns = tuple(sorted(followed if query.issns is None else followed.intersection(query.issns)))
+    if query.issns is not None:
+        facts['requested_issns'] = query.issns
     facts['issns'] = issns
     facts['limit'] = query.limit
     facts['publication_date_basis'] = _KEYWORD_PROVIDERS[query.provider]['publication_date']

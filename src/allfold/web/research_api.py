@@ -53,6 +53,15 @@ def research_response(fn, *, status=200):
     return JSONResponse(jsonable_encoder(data), status_code=status, headers={'Cache-Control': 'no-store'})
 
 
+def admit_research_command(app, operation, *, check, refresh_configuration=True):
+    """Admit a Research mutation through the host's current saved configuration."""
+    if refresh_configuration:
+        accept_task_configuration(app)
+    with app.state.settings_write_lock:
+        check()
+        return operation()
+
+
 def install_research_api(app, service, valid_csrf):
     @app.get(f'{RESEARCH_PATH}/views/read')
     def read(query: Annotated[ReadRequest, Query()]):
@@ -62,14 +71,8 @@ def install_research_api(app, service, valid_csrf):
         if not valid_csrf(body.csrf_token):
             return JSONResponse({'message': 'Invalid or missing CSRF token.'}, status_code=403)
 
-        def mutate():
-            if accept_configuration:
-                accept_task_configuration(app)
-            with service.host.settings_lock:
-                require_paper_context(request)
-                return fn()
-
-        return research_response(mutate, status=status)
+        return research_response(lambda: admit_research_command(app, fn,
+            check=lambda: require_paper_context(request), refresh_configuration=accept_configuration), status=status)
 
     @app.post(f'{RESEARCH_PATH}/actions/search', status_code=202)
     def search(request: Request, body: _Start):
