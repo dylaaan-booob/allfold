@@ -27,7 +27,7 @@ markup.innerHTML=`<header class="s-header">
 <input type="text" data-monitor="name" >
 </label>
 <label class="s-setting-row s-field-wide" data-field="workspace">
-<span class="s-setting-label">Output Workspace</span>
+<span class="s-setting-label">Repository Path</span>
 <input type="text" data-monitor="workspace" >
 </label>
 <label class="s-setting-row" data-field="log">
@@ -145,7 +145,7 @@ markup.innerHTML=`<header class="s-header">
 </label>
 <p class="s-help">开启后从顶部 INSPECTOR 调节界面。开发模式下拖动 Sidebar 只修改开发覆盖，关闭后恢复普通偏好。Paper 工具仍在底栏。</p>
       <details>
-<summary>Workspace Health</summary>
+<summary>Repository Health</summary>
 <div class="s-diagnostic">
 <p id="s-health-result">Not checked. 使用已保存路径。</p>
 <button data-diagnostic="health" class="s-button">Refresh</button>
@@ -154,7 +154,7 @@ markup.innerHTML=`<header class="s-header">
       <details>
 <summary>Diagnostics</summary>
 <div class="s-diagnostic">
-<p class="s-help">导出当前配置中保留的最近诊断，不含网页正文、凭据或 Workspace 文件。仅在本地下载，不自动上传。</p>
+<p class="s-help">导出当前配置中保留的最近诊断，不含网页正文、凭据或 Repository 文件。仅在本地下载，不自动上传。</p>
 <button id="s-export-diagnostics" class="s-button" type="button">导出最近诊断</button>
 <p id="s-export-diagnostics-status" class="s-help" role="status"></p>
 </div>
@@ -165,16 +165,6 @@ markup.innerHTML=`<header class="s-header">
 <div class="s-actions">
 <button type="button" class="s-button" data-reset-cancel>Cancel</button>
 <button type="button" class="s-button s-primary" data-reset-confirm disabled>Review Logs Reset</button>
-</div>
-<p class="s-help" role="status"></p>
-</div>
-</details>
-<details class="s-reset" name="settings-reset" data-reset-scope="workspace" hidden>
-<summary>Workspace Reset</summary>
-<div class="s-reset-confirm">
-<div class="s-actions">
-<button type="button" class="s-button" data-reset-cancel>Cancel</button>
-<button type="button" class="s-button s-primary" data-reset-confirm disabled>Review Workspace Reset</button>
 </div>
 <p class="s-help" role="status"></p>
 </div>
@@ -287,13 +277,12 @@ function concurrencyGroup(fields,legend) {
   return group;
 }
 const applicationGroup=settingsPage.querySelector('.s-settings-main fieldset');applicationGroup.dataset.settingsSection='application';
-const workspaceApply=document.createElement('button');workspaceApply.id='s-workspace-apply';workspaceApply.className='s-button';workspaceApply.textContent='Review Workspace change';applicationGroup.append(workspaceApply);
+const workspaceApply=document.createElement('button');workspaceApply.id='s-workspace-apply';workspaceApply.className='s-button';workspaceApply.textContent='Review Repository Path change';applicationGroup.append(workspaceApply);
 const pageLimitsGroup=concurrencyGroup(pageLimitFields,'Browser pages');pageLimitsGroup.dataset.settingsSection='application';settingsPage.querySelector('.s-settings-main').append(pageLimitsGroup);
 const developerGroup=document.createElement('fieldset');developerGroup.className='s-setting-group';developerGroup.dataset.settingsSection='developer';developerGroup.innerHTML='<legend>Developer</legend>';
 const developerToggle=$('s-developer-mode').closest('label');
 developerGroup.append(developerToggle,developerToggle.nextElementSibling);
 const dataGroup=document.createElement('section');dataGroup.dataset.settingsSection='data';dataGroup.innerHTML='<h2>Data</h2>';
-const workspaceReset=settingsPage.querySelector('[data-reset-scope="workspace"]');
 const files=$('s-files').closest('.s-files');
 dataGroup.append(files,settingsPage.querySelector('[data-reset-scope="logs"]'),$('s-browser-session-controls'));
 developerGroup.append(workspaceReset);
@@ -1192,7 +1181,7 @@ function selectJournal(id) {
 $('s-remove-journal').addEventListener('click',()=>removeJournal(journal(ui.journal)));
 function removeJournal(j) {
   if(!j)return;
-  confirm('Remove Journal',`${j.name} / ${identifiers(j).join(' / ')}。仅从监测名单移除；保留 Workspace Papers、封面资产、Group 和 Label 注册项。`,()=>{
+  confirm('Remove Journal',`${j.name} / ${identifiers(j).join(' / ')}。仅从监测名单移除；保留 Repository Papers、封面资产、Group 和 Label 注册项。`,()=>{
     if(assignmentUndo?.id===j.id)clearAssignmentUndo();
     library().journals=library().journals.filter(row=>row.id!==j.id);
     if(ui.journal===j.id)ui.journal=null;
@@ -1600,7 +1589,7 @@ function initializeAutosave(data,{restore=false}={}) {
         const result=await response.json();if(!response.ok)throw Error(result.message || 'Autosave failed');
         if(context!==window.businessState.currentContext()) {
           reconcileRequired=true;
-          message(result.saved?'配置提交已完成。Workspace 已变化，请核对保留的草稿。':result.message,'error');
+          message(result.saved?'配置提交已完成。Repository 已变化，请核对保留的草稿。':result.message,'error');
           return {...result,saved:false,outcome:'REVISION_CONFLICT'};
         }
         if(!result.saved){message(result.message || result.outcome,result.outcome==='TASK_ACTIVE'?'normal':'error');if(result.outcome==='INVALID_DRAFT')showIssues(result);return result;}
@@ -1632,7 +1621,7 @@ async function applyExplicit(source,approval={}, {skipFlush=false}={}) {
   if(data.deletion_plan){
     const lines=data.deletion_plan.services.map(service=>'Service: '+service.name);
     for(const [id,members] of data.deletion_plan.service_members)for(const journal of members)lines.push(`${journal.name} → Unassigned (${id})`);
-    showDialog('Confirm saved Service removal',`<p>影响由当前磁盘版本计算；Workspace 和 Zotero 数据保留。</p>${memberList(lines)}`,[cancel,{label:'Confirm removal',primary:true,run:()=>applyExplicit(source,{confirm_settings_deletions:'yes',settings_deletion_proof:data.deletion_proof},{skipFlush:true})}]);return false;
+    showDialog('Confirm saved Service removal',`<p>影响由当前磁盘版本计算；Repository 和 Zotero 数据保留。</p>${memberList(lines)}`,[cancel,{label:'Confirm removal',primary:true,run:()=>applyExplicit(source,{confirm_settings_deletions:'yes',settings_deletion_proof:data.deletion_proof},{skipFlush:true})}]);return false;
   }
   if(!data.saved){showIssues(data);if(['PARTIAL_SAVE','REVISION_CONFLICT'].includes(data.save?.outcome))reconcileRequired=true;return false;}
   if(data.staleState){showIssues(data);return true;}
@@ -1656,7 +1645,7 @@ for(const provider of ['pubmed','openalex']) {
 }
 $('s-workspace-apply').addEventListener('click',()=>{
   const next=draft.monitor.workspace;
-  confirm('Change Output Workspace',`当前：${saved.monitor.workspace}。更改为：${next}。后续任务将读取新目录；原 Workspace 文件保留。`,async()=>{
+  confirm('Change Repository Path',`当前：${saved.monitor.workspace}。更改为：${next}。后续任务将读取新目录；原 Repository 文件保留。`,async()=>{
     if(!await autosave?.flush())return false;
     const source=copy(saved);source.monitor.workspace=next;return applyExplicit(source);
   });
@@ -1852,7 +1841,7 @@ async function acceptOperation(data) {
   showIssues(data);updateDirty();return false;
 }
 async function saveDraft(after=()=>{}) {
-  if(operationPending || loading || explicitDirty()) {message('凭据和 Workspace 修改须先独立确认；普通配置草稿保留。','error');return false;}
+  if(operationPending || loading || explicitDirty()) {message('凭据和 Repository Path 修改须先独立确认；普通配置草稿保留。','error');return false;}
   if(!await autosave?.flush())return false;
   await after();return true;
 }
@@ -1878,10 +1867,10 @@ $('s-browser-session-reset').addEventListener('click',()=>{
 });
 let resetPreviewQueue=Promise.resolve();
 function resetControl(section) {
-  const scope=section.dataset.resetScope,workspace=scope==='workspace';
+  const scope=section.dataset.resetScope;
   const review=section.querySelector('[data-reset-confirm]'),status=section.querySelector('[role="status"]');
   let plan=null,version=0,confirmationVersion=0;
-  const available=()=>section.open && (!workspace || window.visualDebug.enabled);
+  const available=()=>section.open;
   function clear() {
     version++;plan=null;review.disabled=true;
     if(confirmationVersion===dialogVersion && dialog.open)dialog.close();
@@ -1893,13 +1882,13 @@ function resetControl(section) {
     const requestedVersion=version;
     const current=()=>requestedVersion===version && available();
     status.textContent='正在确认目标…';
-    // Both scopes share the server's latest confirmation slot. Keep requests ordered.
+    // Confirm only the newest preview requested by this dialog.
     resetPreviewQueue=resetPreviewQueue.then(async()=>{
       if(!current())return;
       try {
         const data=await allfoldUI.request('/api/ui/settings/reset-preview?scope='+scope);
         if(!current())return;
-        plan=data;status.textContent=data.reset_error || resetImpact(scope,data.reset_plan);
+        plan=data;status.textContent=data.reset_error || resetImpact(data.reset_plan);
         review.disabled=!data.reset_token;
       }catch(error){if(current())status.textContent=error.message;}
     });
@@ -1909,23 +1898,20 @@ function resetControl(section) {
   review.addEventListener('click',()=>{
     if(!available() || !plan?.reset_token)return;
     const selected=plan;
-    const opened=confirm(`Confirm ${workspace?'Workspace':'Logs'} Reset`,resetImpact(scope,selected.reset_plan),async()=>{
+    const opened=confirm('Confirm Logs Reset',resetImpact(selected.reset_plan),async()=>{
       if(!available() || plan!==selected || !dialog.open || opened!==dialogVersion)return false;
       try {
         const result=await formRequest(`/settings/${scope}-reset`,{reset_token:selected.reset_token},{draft:false});
         if(plan===selected)status.textContent=resetReport(result);
-        if(workspace && result.reset_success)await refreshDiagnostic('health');
       }catch(error){
         if(plan===selected)status.textContent=error.state?resetReport(error.state):error.message;
-        if(workspace && error.state?.reset_result?.workspace_invalidated)await refreshDiagnostic('health');
       }finally{if(plan===selected)clear();}
-    },workspace?'永久删除 Workspace':'清除 Logs');
+    },'清除 Logs');
     confirmationVersion=opened;
   });
   return {section,refresh,clear};
 }
 const resetControls=Array.from(settingsPage.querySelectorAll('[data-reset-scope]'),resetControl);
-const developerReset=resetControls.find(control=>control.section===workspaceReset);
 function setServerState(data) {
   const resetChanged=serverState && serverState.values.monitor_revision_digest!==data.values.monitor_revision_digest;
   serverState=data;
@@ -1950,13 +1936,9 @@ async function loadSettings() {
   }catch(error){message(error.message,'error');}
 }
 const developerModeToggle=$('s-developer-mode');
-function syncDeveloperReset() {
-  workspaceReset.hidden=!window.visualDebug.enabled;
-  developerModeToggle.checked=!workspaceReset.hidden;
-  if(workspaceReset.hidden){developerReset.clear();workspaceReset.open=false;}
-}
-syncDeveloperReset();
-window.addEventListener('developer-mode-change',syncDeveloperReset);
+function syncDeveloperMode() {developerModeToggle.checked=window.visualDebug.enabled;}
+syncDeveloperMode();
+window.addEventListener('developer-mode-change',syncDeveloperMode);
 developerModeToggle.addEventListener('change',()=>{
   const enabled=developerModeToggle.checked;
   window.visualDebug.setEnabled(enabled);

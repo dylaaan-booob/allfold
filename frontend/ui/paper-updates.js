@@ -9,8 +9,8 @@ window.createPaperUpdates = ({sync, apply, report}) => {
   let pending = new Set(), availabilityPending = false, serviceChanges = new Set(), availability;
 
   function hasWork() {
-    return full || (!allfoldUI.workspaceId && initializationHint) ||
-      (allfoldUI.workspaceId && (pending.size || availabilityPending || serviceChanges.size || availability));
+    return full || (!allfoldUI.repositoryId && initializationHint) ||
+      (allfoldUI.repositoryId && (pending.size || availabilityPending || serviceChanges.size || availability));
   }
 
   function schedule() {
@@ -34,7 +34,7 @@ window.createPaperUpdates = ({sync, apply, report}) => {
 
   function invalidate(id) {
     queueIds([id]);
-    if (!allfoldUI.workspaceId) initializationHint = true;
+    if (!allfoldUI.repositoryId) initializationHint = true;
     scheduleChange();
   }
 
@@ -73,7 +73,7 @@ window.createPaperUpdates = ({sync, apply, report}) => {
 
   async function flush(request) {
     const {signal} = request.controller;
-    if (full || initializationHint && !allfoldUI.workspaceId) {
+    if (full || initializationHint && !allfoldUI.repositoryId) {
       request.syncing = true;
       full = initializationHint = false;
       try {await read(() => sync(signal), request);}
@@ -81,9 +81,9 @@ window.createPaperUpdates = ({sync, apply, report}) => {
       finally {request.syncing = false;}
       return;
     }
-    if (signal.aborted || !allfoldUI.workspaceId) return;
+    if (signal.aborted || !allfoldUI.repositoryId) return;
 
-    const workspaceId = allfoldUI.workspaceId;
+    const repositoryId = allfoldUI.repositoryId;
     const queued = pending;
     pending = new Set();
     let ids = new Set();
@@ -110,7 +110,7 @@ window.createPaperUpdates = ({sync, apply, report}) => {
           request.availabilityRead = true;
         }
         if (!ids.size) break;
-        const query = new URLSearchParams({workspace_id: workspaceId});
+        const query = new URLSearchParams({repository_id: repositoryId});
         for (const id of ids) query.append('paper_id', id);
         const result = await read(() => allfoldUI.request(`/api/papers?${query}`, undefined, {signal}), request);
         if (signal.aborted) return;
@@ -160,7 +160,7 @@ window.createPaperUpdates = ({sync, apply, report}) => {
     if (reason !== 'change') return;
     if (resync) full = true;
     queueIds(resources);
-    if (resources.length && !allfoldUI.workspaceId) initializationHint = true;
+    if (resources.length && !allfoldUI.repositoryId) initializationHint = true;
     scheduleChange();
   });
   business.onChange('paper-availability', ({resources, resync, reason}) => {
@@ -218,7 +218,7 @@ window.createPaperUpdates = ({sync, apply, report}) => {
           window.addEventListener('business-connection', reconnect);
         });
         await drive();
-      } while (allfoldUI.workspaceId === undefined);
+      } while (allfoldUI.repositoryId === undefined);
     },
     async synchronize() {
       if (!active?.syncing) full = true;
@@ -230,9 +230,9 @@ window.createPaperUpdates = ({sync, apply, report}) => {
       recover();
       await drive();
       // Confirm hints that arrived during the already active read. More changes
-      // remain subscribed and do not hold the foreground Run open.
+      // remain subscribed and can complete independently.
       if (active || hasWork()) await drive();
-      if (!business.connected() || full || active?.syncing) throw new Error('Paper 更新等待 Workspace 重新同步。');
+      if (!business.connected() || full || active?.syncing) throw new Error('Paper 更新等待 Repository 重新同步。');
     },
   };
 };

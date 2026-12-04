@@ -4,7 +4,7 @@
 #selected-view{display:block;margin-right:0}
 #list-index{flex:1;min-height:0;overflow:auto;overflow-anchor:none;padding:0;scrollbar-width:thin}
 #list-content{display:flex;flex-direction:column;padding-top:20px}
-#list-source-filter{
+#list-source-filter,.research-workspace-controls select{
   flex:none;min-width:0;min-height:28px;margin:0 16px 12px;
   padding:3px 7px;border:var(--rule-thin) solid var(--line-faint);background:var(--bg);color:var(--fg);font:var(--text-small) var(--font-ui)
 }
@@ -65,10 +65,16 @@
 .paper-stepper{display:flex;align-items:center;justify-content:space-between}
 .paper-stepper button{min-width:32px;min-height:28px;padding:0 6px;font:1rem var(--font-ui)}
 #paper-position{font:var(--text-small) var(--font-mono)}
-.paper-action-row,.paper-destructive-actions{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.paper-action-row{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
 #paper-action-bar #paper-download{background:var(--fg);color:var(--bg)}
 .paper-action-status{max-height:6em;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;overflow-wrap:anywhere}
 .paper-action-status p{margin:0;font:var(--text-small)/1.5 var(--font-ui);color:var(--text-muted)}
 .paper-action-status p+p:not([hidden]){margin-top:3px}
-.paper-destructive-actions{border-top:var(--rule-thin) solid var(--line-faint);padding-top:9px}
-.paper-action-status:not(:has(p:not([hidden]))),.paper-destructive-actions:not(:has(button:not([hidden]))){display:none}
+.paper-action-status:not(:has(p:not([hidden]))){display:none}
+
+.research-workspace-controls{display:grid;gap:6px;margin:0 16px 12px;font:var(--text-small) var(--font-ui)}
+.research-workspace-controls select{width:100%;margin:0}
+.research-workspace-actions{display:flex;flex-wrap:wrap;gap:4px}
+#research-workspace-deleted summary{cursor:pointer;color:var(--text-muted);padding:4px 0}
+#research-workspace-deleted-list{display:grid;gap:4px;max-height:6rem;overflow:auto;list-style:none;margin:4px 0;padding:0}
+#research-workspace-deleted-list li{display:flex;justify-content:space-between;align-items:center;gap:8px;overflow-wrap:anywhere}

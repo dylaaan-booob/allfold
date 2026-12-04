@@ -31,8 +31,8 @@ class Element extends Target {
   scrollIntoView(){}
 }
 async function settle(){for(let i=0;i<35;i++)await Promise.resolve();}
-async function taskUI(script,{request,ready=true,page='workspace',initialLink=null,bridgeReady=true,sources,
-  papers=[{paper:{id:'paper-1',title:'A synthetic paper',status:'candidate'},journal:{key:'journal-1',name:'Test Journal'}}]}={}){
+async function taskUI(script,{request,ready=true,page='workspace',initialLink=null,bridgeReady=true,sources,membership,
+  papers=[{paper:{id:'paper-1',title:'A synthetic paper'},journal:{key:'journal-1',name:'Test Journal'}}]}={}){
   const elements=new Map(),get=id=>{const find=node=>node.id===id?node:node.children.map(find).find(Boolean);for(const node of elements.values()){const found=find(node);if(found)return found;}if(!elements.has(id)){const node=new Element();node.id=id;elements.set(id,node);}return elements.get(id);};
   get('allfold-pane').append(get('selected-view'));get('selected-view').append(get('list-view'));
   const window=new Target(),document=new Target(),timers=new Map(),intervals=new Map(),calls=[],presentations=[];
@@ -41,15 +41,17 @@ async function taskUI(script,{request,ready=true,page='workspace',initialLink=nu
   window.uiWorkspace={ready:()=>ready};
   const followed=sources || [...new Map(papers.filter(entry=>entry.journal?.key && entry.journal.key!=='unassigned')
     .map(({journal})=>[journal.key,journal])).values()];
-  const paperEntry=({paper,journal})=>({paper,sourceKey:journal?.key || 'unassigned',
-    status:paper.status==='candidate'?'candidates':paper.status});
+  const paperEntry=({paper,journal})=>({paper,sourceKey:journal?.key || 'unassigned'});
+  let visible=membership;
+  window.researchWorkspaces={selectedId:()=>visible?'fixture-workspace':'',showRepository(){visible=null;}};
   window.allfoldUIInitialLink=initialLink;
   window.workspaceReader={
     ready:()=>bridgeReady,busy:()=>false,sources:()=>followed,
-    ids:(status,filter)=>papers.map(paperEntry).filter(entry=>entry.status===status && (!filter || entry.sourceKey===filter)).map(entry=>entry.paper.id),
+    ids:(filter)=>papers.map(paperEntry).filter(entry=>(!visible || visible.includes(entry.paper.id)) &&
+      (!filter || entry.sourceKey===filter)).map(entry=>entry.paper.id),
     entry(id){
       const item=papers.find(({paper})=>paper.id===id);
-      return item?.paper.status?paperEntry(item):null;
+      return item?paperEntry(item):null;
     },
     renderReader(id){get('paper-detail').dataset.paperId=id;},
     closeReader(){delete get('paper-detail').dataset.paperId;},
@@ -89,7 +91,7 @@ async function taskUI(script,{request,ready=true,page='workspace',initialLink=nu
   vm.createContext(context);
   const source=fs.readFileSync(path.resolve(__dirname,'../../frontend/ui',script),'utf8').replace(/^import .*;\n/gm,'');
   vm.runInContext(source,context,{filename:script});await settle();
-  return {window,document,get,calls,presentations,setBridgeReady:value=>{bridgeReady=value;},setPage:page=>{currentPage=page;},page:()=>currentPage,
+  return {window,document,get,calls,presentations,setBridgeReady:value=>{bridgeReady=value;},setMembership:value=>{visible=value;},setPage:page=>{currentPage=page;},page:()=>currentPage,
     setReady:value=>{ready=value;},advanceClock:ms=>{now+=ms;},
     async changed(domain){if(subscriptions.get(domain)?.active())await refreshDomain(domain);else cached.delete(domain);await settle();},
     clearContext(){cached.clear();for(const {listener} of subscriptions.values())listener(null);},
