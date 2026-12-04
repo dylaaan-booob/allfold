@@ -111,3 +111,12 @@ def test_direct_openalex_source_id_joins_a_serial_and_even_without_its_carrier_i
         query = dict(scope='library_papers', repository_id=saved['repository_id'], source_key='openalex:S9001')
         assert [row['title'] for row in client.get('/api/research/workspaces/views/read', params=query).json()['items']] == [
             'Publication 1', 'Publication 0']
+
+
+def test_source_lookup_does_not_alias_legacy_spelling_to_another_catalogue_key():
+    from allfold.identifiers import normalize_openalex_source_id
+    from allfold.source_identity import OpenAlexSource
+
+    assert normalize_openalex_source_id('S04393179698') is None
+    assert OpenAlexSource(source_id='S04393179698').source_id == 'S04393179698'
+    assert normalize_openalex_source_id('https://openalex.org/S4393179698') == 'S4393179698'

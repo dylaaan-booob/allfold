@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from allfold.identifiers import normalize_journal_issn, normalize_openalex_source_id
 
 def _validated_openalex_source(value: str) -> str:
-    if (key := normalize_openalex_source_id(value)) is None:
+    if (key := normalize_openalex_source_id(value, allow_legacy=True)) is None:
         raise ValueError("Invalid OpenAlex Source ID")
     return key
 
