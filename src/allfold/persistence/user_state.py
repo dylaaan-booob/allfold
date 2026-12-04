@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -12,7 +12,7 @@ import stat
 
 from allfold.config import (
     AccessService, ConfigurationError, JournalConfig, LibraryState, PROJECT_ROOT,
-    validate_access_mapping, validate_entity_mapping,
+    normalize_journal_issn, validate_access_mapping, validate_entity_mapping,
     validate_journal_configs, validate_exchange_journals,
 )
 from allfold.persistence.safe_write import ContentChangedError
@@ -62,26 +62,58 @@ def validate_user_state(state: LibraryState, *, allow_legacy_names: bool = False
     validate_exchange_journals(journals, allow_legacy_names=allow_legacy_names)
     validate_access_mapping(journals, state.access_services)
     validate_entity_mapping(journals, state.groups, state.custom_labels)
-    return LibraryState(journals, tuple(state.groups), tuple(state.custom_labels), tuple(state.access_services))
+    return replace(state, journals=journals, groups=tuple(state.groups), custom_labels=tuple(state.custom_labels),
+                   access_services=tuple(state.access_services))
 
 
 def _encode(state: LibraryState) -> str:
-    return json.dumps(dict(journals=[j.model_dump(mode="json") for j in state.journals],
-                           groups=state.groups, custom_labels=state.custom_labels,
-                           access_services=[s.model_dump(mode="json") for s in state.access_services]),
-                      ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    payload = dict(journals=[j.model_dump(mode="json") for j in state.journals],
+                   groups=state.groups, custom_labels=state.custom_labels,
+                   access_services=[s.model_dump(mode="json") for s in state.access_services])
+    if state.detached_source_access:
+        payload["detached_source_access"] = dict(state.detached_source_access)
+    return json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 
 def _decode(payload: str) -> LibraryState:
     raw = json.loads(payload)
-    if not isinstance(raw, dict) or set(raw) != {"journals", "groups", "custom_labels", "access_services"}:
+    collections = {"journals", "groups", "custom_labels", "access_services"}
+    if not isinstance(raw, dict) or set(raw) - {"detached_source_access"} != collections:
         raise ValueError("Invalid user state schema")
-    if any(not isinstance(raw[k], list) for k in raw):
+    if any(not isinstance(raw[k], list) for k in collections):
         raise ValueError("Invalid user state collections")
-    return validate_user_state(LibraryState(
+    state = validate_user_state(LibraryState(
         tuple(JournalConfig.model_validate(j) for j in raw["journals"]), tuple(raw["groups"]),
         tuple(raw["custom_labels"]), tuple(AccessService.model_validate(s) for s in raw["access_services"])),
         allow_legacy_names=True)
+    bindings = raw.get("detached_source_access", {})
+    service_ids = {service.id for service in state.access_services}
+    if (not isinstance(bindings, dict) or any(
+            normalize_journal_issn(issn) != issn or not isinstance(service_id, str) or service_id not in service_ids
+            for issn, service_id in bindings.items()
+    ) or state.followed_journal_issns.intersection(bindings)):
+        raise ValueError("Invalid detached Source access mapping")
+    return replace(state, detached_source_access=tuple(sorted(bindings.items())))
+
+
+def _preserve_source_access(previous: LibraryState, proposed: LibraryState) -> LibraryState:
+    service_ids = {service.id for service in proposed.access_services}
+    detached = dict(previous.detached_source_access)
+    followed = previous.followed_journal_issns
+    for journal in previous.journals:
+        if journal.access_service_id is not None:
+            detached.update((issn, journal.access_service_id) for issn in journal.identifiers)
+    detached = {issn: service for issn, service in detached.items() if service in service_ids}
+
+    journals = []
+    for journal in proposed.journals:
+        retained = {detached.pop(issn) for issn in journal.identifiers if issn in detached}
+        # A refollowed source can recover its existing unambiguous mapping.
+        if (journal.access_service_id is None and len(retained) == 1
+                and followed.isdisjoint(journal.identifiers)):
+            journal = journal.model_copy(update={"access_service_id": next(iter(retained))})
+        journals.append(journal)
+    return replace(proposed, journals=tuple(journals), detached_source_access=tuple(sorted(detached.items())))
 
 
 def _connect(path: Path, *, create: bool = False, read_only: bool = False):
@@ -155,8 +187,7 @@ def compare_write_user_state(config_path: Path, state: LibraryState,
     """Commit validated state only while this config's original revision still matches."""
     config_path = config_path.resolve()
     path = user_state_path(config_path)
-    state = validate_user_state(state, allow_legacy_names=expected_revision.exists)
-    payload = _encode(state)
+    state = validate_user_state(replace(state, detached_source_access=()), allow_legacy_names=expected_revision.exists)
     try:
         create = not expected_revision.exists and not path.exists()
         with closing(_connect(path, create=create)) as connection:
@@ -169,11 +200,13 @@ def compare_write_user_state(config_path: Path, state: LibraryState,
                     if expected_revision != ContentRevision(False, None):
                         raise ContentChangedError("User state changed after it was opened")
                     connection.execute("INSERT INTO user_scopes (config_path, revision, payload) VALUES (?, 1, ?)",
-                                       (str(config_path), payload))
+                                       (str(config_path), _encode(state)))
                 else:
                     previous = _snapshot(config_path, row)
                     if previous.revision != expected_revision:
                         raise ContentChangedError("User state changed after it was opened")
+                    state = _preserve_source_access(previous.state, state)
+                    payload = _encode(state)
                     if payload != row[1]:
                         preserved = {(j.name, j.issn, j.eissn) for j in previous.state.journals}
                         validate_exchange_journals([j for j in state.journals if (j.name, j.issn, j.eissn) not in preserved])

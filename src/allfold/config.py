@@ -882,6 +882,11 @@ class LibraryState:
     groups: tuple[str, ...]
     custom_labels: tuple[str, ...]
     access_services: tuple[AccessService, ...]
+    detached_source_access: tuple[tuple[str, str], ...] = ()
+
+    @property
+    def followed_journal_issns(self) -> frozenset[str]:
+        return frozenset(issn for journal in self.journals for issn in journal.identifiers)
 
 
 def validate_entity_names(names: Sequence[str], *, labels: bool = False) -> tuple[str, ...]:
