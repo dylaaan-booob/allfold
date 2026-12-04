@@ -15,7 +15,7 @@ def test_removing_configuration_unassigns_access_for_the_actual_source(tmp_path)
     other_source = PaperMetadata(title="An OpenAlex source", journal_issns=(journal.key,),
                                  source_identity=OpenAlexSource(source_id="S101"))
 
-    assert before.state.default_journal_issns == frozenset(journal.identifiers)
+    assert before.state.journals == (journal,)
     assert paper_access_scope(actual, BrowserServiceSnapshot.read(config)) == (
         service.id, "assigned", (service.id,),
     )
@@ -24,7 +24,7 @@ def test_removing_configuration_unassigns_access_for_the_actual_source(tmp_path)
 
     compare_write_user_state(config, replace(before.state, journals=()), before.revision)
     after = read_user_state(config)
-    assert after.state.default_journal_issns == frozenset()
+    assert after.state.journals == ()
     assert paper_access_scope(actual, BrowserServiceSnapshot.read(config)) == (None, "unassigned", ())
     assert after.state.access_services == (service,)
 

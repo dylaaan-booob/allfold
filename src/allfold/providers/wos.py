@@ -57,7 +57,7 @@ def build_native_query(expression: str, issns: tuple[str, ...],
 
     identifiers = sorted({normalize_journal_issn(issn) for issn in issns})
     if not identifiers:
-        raise ValueError('WoS requires at least one followed ISSN')
+        raise ValueError('WoS requires at least one ISSN')
     clauses = [f"({''.join(characters)})", f"IS=({' OR '.join(identifiers)})"]
     if from_date is not None or to_date is not None:
         start, end = (_search_day(value) for value in (from_date, to_date))

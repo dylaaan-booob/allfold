@@ -558,6 +558,6 @@ class LibraryState:
     sources: tuple[ConfiguredSource, ...] = ()
     platform_categories: tuple[tuple[str, tuple[str, ...]], ...] = ()
 
-    @property
-    def default_journal_issns(self) -> frozenset[str]:
-        return frozenset(issn for journal in self.journals for issn in journal.identifiers)
+
+def configured_journal_issns(journals: Sequence[JournalConfig]) -> frozenset[str]:
+    return frozenset(issn for journal in journals for issn in journal.identifiers)

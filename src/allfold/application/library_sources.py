@@ -11,7 +11,7 @@ from typing import Annotated
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter
 
 from allfold.application import journal_lookup
-from allfold.config import CategoryValues, ConfigurationError, ConfiguredSource, JournalConfig
+from allfold.config import CategoryValues, ConfigurationError, ConfiguredSource, JournalConfig, configured_journal_issns
 from allfold.persistence.paper_database import PaperDatabaseMissing, PaperStorageError
 from allfold.providers.openalex import OpenAlexError
 from allfold.source_identity import OpenAlexSource, PreprintPlatform, SerialSource, SourceIdentity
@@ -68,7 +68,7 @@ def _configured_sources(saved):
 
 def configured_scope(saved, *, offset, limit):
     items = _sort_sources(_configured_sources(saved)) if saved is not None else []
-    issns = sorted({issn for journal in saved.journals for issn in journal.identifiers}) if saved is not None else []
+    issns = sorted(configured_journal_issns(saved.journals)) if saved is not None else []
     categories = dict(saved.platform_categories) if saved is not None else {}
     return dict(items=items[offset:offset + limit], default_journal_issns=issns,
                 platform_categories={platform: categories.get(platform, ()) for platform in PLATFORM_NAMES},

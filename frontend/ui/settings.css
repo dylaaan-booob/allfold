@@ -154,7 +154,6 @@
 /* Journal File shares the square crop used on GRID cards. */
 #s-source-file{display:grid;gap:20px;min-width:0;overflow-wrap:anywhere}
 #s-source-file :is(header,section){display:grid;grid-template-columns:minmax(0,1fr);gap:12px;align-items:start}
-#s-source-file section{padding-top:14px;border-top:var(--rule-thin) solid var(--line-faint)}
 #s-source-file section>h3{font:600 var(--text-small)/1.35 var(--font-ui);text-transform:uppercase;letter-spacing:.07em}
 #s-source-identifiers{font:400 var(--text-small)/1.5 var(--font-mono);color:var(--text-muted)}
 #s-source-file .s-button{justify-self:start}
@@ -222,7 +221,6 @@
 #s-source-categories,#s-source-categories label,.s-source-file-actions label{display:grid;justify-items:start;gap:6px}
 #s-source-categories label,#s-source-categories textarea{width:100%}
 #s-source-categories textarea{height:auto;min-height:5rem;resize:vertical}
-#s-library-page[data-layout=sources] [aria-labelledby=s-file-actions-heading]{display:none}
 #s-source-status:empty,#s-source-file-status:empty,.s-source-row small:empty,#s-source-identifiers:empty{display:none}
 
 #s-source-file :is(section,form){padding-top:14px;border-top:var(--rule-thin) solid var(--line-faint)}
