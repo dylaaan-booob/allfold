@@ -105,10 +105,10 @@ class _AccessAction(BaseModel):
 def install_research_mcp(app, service, *, authority, valid_csrf, publish):
     access = MCPAccess(authority, publish)
     sdk = FastMCP('Allfold Research',
-        instructions='Read the query_guide before Search. Search runs in Allfold. Use research_read to inspect its history and results.',
+        instructions='Read the query_guide before Search. Use research_read for Searches that return a search_id.',
         stateless_http=True, json_response=True, streamable_http_path='/mcp', log_level='WARNING')
 
-    async def call(ctx, operation, *args, command=False, refresh_configuration=True):
+    async def call(ctx, operation, *args, command=False, refresh_configuration=True, resolve=None):
         def authorize():
             request = ctx.request_context.request
             if request is None or access.check(request.scope) is not None:
@@ -119,7 +119,7 @@ def install_research_mcp(app, service, *, authority, valid_csrf, publish):
             try:
                 if command:
                     data = admit_research_command(app, lambda: operation(*args), check=authorize,
-                                                  refresh_configuration=refresh_configuration)
+                                                  refresh_configuration=refresh_configuration, resolve=resolve)
                 else:
                     data = operation(*args)
                 return jsonable_encoder(data)
@@ -135,8 +135,8 @@ def install_research_mcp(app, service, *, authority, valid_csrf, publish):
 
     @sdk.tool(structured_output=True)
     async def research_search(target: ResearchTarget, query: SearchQuery, ctx: Context) -> dict[str, Any]:
-        """Start a single Provider search. Read the returned search_id in its original Workspace."""
-        return await call(ctx, service.start, target, query, command=True)
+        """Run a single Provider query. Concepts and aggregates return directly, and other searches return a search_id."""
+        return await call(ctx, service.admit_search, target, query, command=True, resolve=service.resolve_admitted)
 
     @sdk.tool(structured_output=True)
     async def research_cancel(target: ResearchTarget, search_id: UUID, ctx: Context) -> dict[str, Any]:
