@@ -19,6 +19,7 @@ from allfold.providers.integrated import DiscoveryClient, SourceScope
 from allfold.providers.wos import combined_query, compile_wos_query
 from allfold.web.app import create_app
 from electron_test_helpers import OfflineBridge
+from library_helpers import queue_test_collection
 from settings_api_helpers import REGISTRY_FIXTURE, registry, seed_library
 from test_cover_authority import image_data
 
@@ -95,7 +96,7 @@ def test_replacing_registry_while_closed_preserves_library_workspace_and_actual_
     workspace.mkdir()
     with PaperRepository.create(workspace) as repo:
         for identifier in (old_online, new_online):
-            task = repo.admit_collection(repo.workspace_id, lifecycle_id=uuid4(), branches=('document',),
+            task = queue_test_collection(repo, lifecycle_id=uuid4(), branches=('document',),
                 direct_ids=ExternalIds(doi='10.5555/' + identifier),
                 metadata=PaperMetadata(title='Paper ' + identifier, journal='Reported title', journal_issns=(identifier,)))
             repo.commit_collection_branch(task.token, 'document', sequence=1, outcome='failed')
