@@ -142,6 +142,7 @@ def main(argv=None):
     parser.add_argument("destination", type=Path)
     parser.add_argument("--output-fd", type=int)
     parser.add_argument("--control-fd", type=int)
+    parser.add_argument("--receipt-fd", type=int)
     args = parser.parse_args(argv)
 
     if args.control_fd is not None:
@@ -179,8 +180,11 @@ def main(argv=None):
     facts.extend(line for line in messages.getvalue().splitlines() if line.startswith("Warning:"))
     observed = list(dict.fromkeys(filter(None, map(_bounded, facts))))[:8]
     try:
-        _write_json(destination / "receipt.json", {"warnings": observed, "images": images,
-                    "error": failure, "ownership": ownership}, ownership['files'])
+        receipt = {"warnings": observed, "images": images, "error": failure, "ownership": ownership}
+        stream = ((destination / 'receipt.json').open('x', encoding='utf-8') if args.receipt_fd is None
+                  else os.fdopen(args.receipt_fd, 'w', encoding='utf-8'))
+        with stream:
+            json.dump(receipt, stream, ensure_ascii=False)
     except OSError:
         print("Could not save the conversion receipt.", file=sys.stderr)
         return 1

@@ -55,7 +55,7 @@ def test_worker_converts_native_pdf_from_pinned_files_and_keeps_blank_page(tmp_p
     assert (destination / "assets").is_dir()
     receipt = json.loads((destination / "receipt.json").read_text())
     assert receipt['warnings'] == receipt['images'] == [] and receipt['error'] is None
-    assert set(receipt['ownership']['files']) == {'document.md', 'pages.json', 'receipt.json'}
+    assert set(receipt['ownership']['files']) == {'document.md', 'pages.json'}
 
 
 def test_rotated_picture_uses_layout_page_coordinates(tmp_path):

@@ -315,6 +315,10 @@ async function refreshMaterialList(paper=currentPaper()) {
 $('paper-materials').addEventListener('toggle',()=>{if($('paper-materials').open)void refreshMaterialList();});
 $('paper-material-prev').addEventListener('click',()=>{materialList.offset=Math.max(0,materialList.offset-20);void refreshMaterialList();});
 $('paper-material-next').addEventListener('click',()=>{if(materialList.next!=null){materialList.offset=materialList.next;void refreshMaterialList();}});
+window.businessState.onChange('paper',({resources,resync,reason})=>{
+  const paper=currentPaper();
+  if(reason==='change' && paper && (resync || resources.includes(paper.id)))void refreshMaterialList(paper);
+});
 function renderPaperTools(reload=false) {
   const paper=currentPaper();
   const visible=Boolean(ready && listActive() && paper && !paper.body_acquired && window.visualDebug.enabled);

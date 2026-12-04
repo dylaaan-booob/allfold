@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 from secrets import token_hex
 import stat
+from tempfile import TemporaryFile
 from uuid import UUID
 
 from allfold.persistence.body_files import _move_exclusive, identity
@@ -53,21 +54,35 @@ def _regular(name, parent):
 
 
 @contextmanager
-def _displaced(parent, name, expected):
+def _displaced(parent, name, expected, *, disposal=None):
     """Remove only the verified inode after displacing it without clobbering."""
     discarded = f'.discard-{name.lstrip(".")}'
-    _move_exclusive(name, discarded, parent, parent)
+    target = parent if disposal is None else disposal
+    _move_exclusive(name, discarded, parent, target)
     try:
-        current = os.stat(discarded, dir_fd=parent, follow_symlinks=False)
+        current = os.stat(discarded, dir_fd=target, follow_symlinks=False)
         if identity(current) != tuple(expected):
             raise UnsafePaperDatabase('Unowned document output was preserved')
         yield discarded
     except BaseException:
         try:
-            _move_exclusive(discarded, name, parent, parent)
+            _move_exclusive(discarded, name, target, parent)
         except OSError:
             pass
         raise
+
+
+@contextmanager
+def _disposal(parent):
+    name = f'.disposal-{token_hex(8)}'
+    os.mkdir(name, mode=0o700, dir_fd=parent)
+    with _directory(name, parent) as disposal:
+        expected = _directory_identity(disposal)
+        try:
+            yield disposal
+        finally:
+            if not os.listdir(disposal) and identity(os.stat(name, dir_fd=parent, follow_symlinks=False)) == expected:
+                os.rmdir(name, dir_fd=parent)
 
 
 def _files(root, image_names, *, sync=False):
@@ -145,8 +160,8 @@ class DocumentFiles:
         temporary = f'.processing-{_task_name(task_id)}-{token_hex(8)}'
         with self._parent() as parent:
             os.mkdir(temporary, 0o700, dir_fd=parent)
-            with _directory(temporary, parent) as target:
-                output = _DocumentOutput(self, parent, temporary, target, task_id)
+            with _directory(temporary, parent) as target, TemporaryFile() as receipt:
+                output = _DocumentOutput(self, parent, temporary, target, task_id, receipt)
                 try:
                     yield output
                 finally:
@@ -184,9 +199,9 @@ class DocumentFiles:
         root_identity = _directory_identity(root)
         if saved is not None and root_identity != tuple(saved['directory']):
             raise UnsafePaperDatabase('Document result being retired was replaced')
-        with _displaced(parent, name, root_identity) as discarded:
+        with _disposal(parent) as disposal, _displaced(parent, name, root_identity, disposal=disposal) as discarded:
             self._remove_contents(root, saved)
-            os.rmdir(discarded, dir_fd=parent)
+            os.rmdir(discarded, dir_fd=disposal)
         os.fsync(parent)
 
     @staticmethod
@@ -208,7 +223,7 @@ class DocumentFiles:
 
         names = set(os.listdir(root))
         leaves = names - {'assets'}
-        own_files(root, leaves, lambda name: name in {*_DOCUMENTS, 'receipt.json'})
+        own_files(root, leaves, lambda name: name in _DOCUMENTS)
         if 'assets' in names:
             with _directory('assets', root) as assets:
                 if saved is None or saved.get('assets') is None or _directory_identity(assets) != tuple(saved['assets']):
@@ -222,26 +237,25 @@ class DocumentFiles:
 
 
 class _DocumentOutput:
-    def __init__(self, files, parent, name, descriptor, task_id):
+    def __init__(self, files, parent, name, descriptor, task_id, receipt):
         self.files, self.parent, self.name, self.descriptor = files, parent, name, descriptor
         self.task_id = task_id
         self.associated = False
         self.result = None
         self.ownership = None
+        self._receipt_file = receipt
+
+    @property
+    def receipt_descriptor(self):
+        return self._receipt_file.fileno()
 
     def receipt(self):
-        expected = _regular('receipt.json', self.descriptor)
-        fd = os.open('receipt.json', _READ, dir_fd=self.descriptor)
-        with os.fdopen(fd, 'rb') as receipt:
-            if identity(os.fstat(receipt.fileno())) != identity(expected):
-                raise UnsafePaperDatabase('Document conversion receipt changed')
-            result = json.load(receipt)
+        self._receipt_file.seek(0)
+        result = json.load(self._receipt_file)
         # A partial receipt can authorize disposal of specific child-created
         # inodes, even when the result is ineligible for publication.
         raw_ownership = result.get('ownership') if isinstance(result, dict) else None
         ownership = DocumentOutputOwnership.model_validate(raw_ownership).model_dump(mode='json')
-        if ownership['files'].get('receipt.json') != list(identity(expected)):
-            raise UnsafePaperDatabase('Document conversion receipt is unowned')
         self.ownership = dict(ownership, directory=list(_directory_identity(self.descriptor)))
         return result
 
@@ -249,11 +263,8 @@ class _DocumentOutput:
         if not isinstance(images, list) or any(not isinstance(name, str) or not _IMAGE.fullmatch(name)
                                                for name in images) or len(set(images)) != len(images):
             raise ValueError('Invalid converted image names')
-        with _displaced(self.descriptor, 'receipt.json', self.ownership['files']['receipt.json']) as discarded:
-            os.unlink(discarded, dir_fd=self.descriptor)
         result = dict(task_id=self.task_id, **_files(self.descriptor, images, sync=True))
-        owned_files = {name: proof for name, proof in self.ownership['files'].items() if name != 'receipt.json'}
-        if result['files'] != owned_files or result['assets'] != self.ownership['assets']:
+        if result['files'] != self.ownership['files'] or result['assets'] != self.ownership['assets']:
             raise UnsafePaperDatabase('Conversion output does not match the child-owned files')
         self.files._verify(self.parent)
         target = f'processed-{self.task_id}'
@@ -266,6 +277,9 @@ class _DocumentOutput:
         return result
 
     def discard(self):
-        if self.ownership is None and 'receipt.json' in os.listdir(self.descriptor):
-            self.receipt()
+        if self.ownership is None:
+            try:
+                self.receipt()
+            except ValueError:
+                pass
         self.files._remove(self.parent, self.name, self.descriptor, saved=self.result or self.ownership)

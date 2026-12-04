@@ -152,19 +152,24 @@ import os
 import sys
 import time
 
-output_fd, control_fd, action = sys.argv[1:]
+output_fd, control_fd, receipt_fd, action = sys.argv[1:]
 assert os.read(int(control_fd), 1) == b'1'
 os.fchdir(int(output_fd))
 def identity(path):
     info = Path(path).stat()
     return [info.st_dev, info.st_ino]
 def receipt(error, warnings, images, files, assets):
-    with Path('receipt.json').open('x') as stream:
-        owned = {name: identity(name) for name in (*files, 'receipt.json')}
+    with os.fdopen(int(receipt_fd), 'w') as stream:
+        owned = {name: identity(name) for name in files}
         json.dump(dict(error=error, warnings=warnings, images=images,
                        ownership=dict(assets=assets, files=owned)), stream)
 if action == 'hold':
     time.sleep(120)
+if action == 'missing-receipt':
+    Path('document.md').write_text('Unconfirmed staging data')
+    Path('receipt.json').write_text(json.dumps(dict(error=None, warnings=[], images=[],
+        ownership=dict(assets=None, files={'document.md':identity('document.md')}))))
+    sys.exit(1)
 if action == 'fail':
     receipt('Observed converter failure.', ['Engine warning'], [], (), None)
     sys.exit(1)
@@ -185,7 +190,9 @@ def _controlled_children(monkeypatch, *actions):
     def spawn(command, **options):
         assert all(child.poll() is not None for child in children), 'a prior child is still running'
         assert command[3] == 'allfold.document_conversion'
-        child = original_popen([command[0], '-I', '-c', _CONTROLLED_CONVERTER, command[-3], command[-1], next(behaviors)],
+        child = original_popen([command[0], '-I', '-c', _CONTROLLED_CONVERTER,
+                               command[command.index('--output-fd') + 1], command[command.index('--control-fd') + 1],
+                               command[command.index('--receipt-fd') + 1], next(behaviors)],
                                **options)
         children.append(child)
         return child
@@ -351,3 +358,19 @@ def test_reprocessing_preserves_a_foreign_file_substituted_during_retirement(tmp
             _close(host)
         assert (old / 'document.md').read_text() == 'Unrelated file'
         assert (old / 'preserved.md').read_text() == 'Actual child process output.\n'
+
+
+def test_staging_file_cannot_authorize_its_own_removal(tmp_path, monkeypatch):
+    host, _, paper, _, _ = application_host(tmp_path)
+    target = PaperTarget(repository_id=paper.repository_id, paper_id=paper.id)
+    service = _service(host)
+    with _controlled_children(monkeypatch, 'missing-receipt'):
+        try:
+            body = _attach(service, target, 'body', b'%PDF-test')
+            failed = _settled(service, target, body, 'failed')
+            assert failed['result_id'] is None
+            directory = Path(service.locate_material(target, body).path).parent
+        finally:
+            _close(host)
+    retained, = directory.glob('.processing-*/document.md')
+    assert retained.read_text() == 'Unconfirmed staging data'

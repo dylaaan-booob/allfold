@@ -52,14 +52,14 @@ class _DocumentJob:
 
 
 @contextmanager
-def _converter(original_fd, output_fd):
+def _converter(original_fd, output_fd, receipt_fd):
     reader, writer = os.pipe()
     try:
         try:
             process = subprocess.Popen([
                 sys.executable, '-I', '-m', 'allfold.document_conversion', f'/dev/fd/{original_fd}', '.',
-                '--output-fd', str(output_fd), '--control-fd', str(reader),
-            ], pass_fds=(original_fd, output_fd, reader), stdin=subprocess.DEVNULL,
+                '--output-fd', str(output_fd), '--control-fd', str(reader), '--receipt-fd', str(receipt_fd),
+            ], pass_fds=(original_fd, output_fd, reader, receipt_fd), stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         finally:
             os.close(reader)
@@ -110,17 +110,22 @@ class DocumentProcessing:
     def __init__(self, host):
         self.host = host
         self._jobs = {}
+        self._unsaved_terminals = {}
         self._serial = ThreadPoolExecutor(max_workers=1, thread_name_prefix='Allfold documents')
 
     def bind(self, registry, inputs):
         with registry.paper_gate(), registry._repository() as repository:
-            for paper_id, material in recover_processing(repository):
+            pending = recover_processing(repository)
+            self._unsaved_terminals.clear()
+            for paper_id, material in pending:
                 self._queue(inputs, registry, paper_id, material)
 
     def original_associated(self, registry, paper_id, material_id, replaced):
         """A post-commit wake. The acquisition's Paper gate still owns association order."""
         inputs = self.host.capture_inputs(credentials=False)
-        if (previous := self._jobs.get((registry, paper_id, material_id))) is not None:
+        key = registry, paper_id, material_id
+        self._unsaved_terminals.pop(key, None)
+        if (previous := self._jobs.get(key)) is not None:
             previous.stop.set()
         with registry._repository() as repository:
             material = repository.material(paper_id, material_id)
@@ -138,12 +143,14 @@ class DocumentProcessing:
 
     def ended_before_save(self, repository, paper_id, material):
         state = material.processing
-        if state is None or state['status'] not in {'running', 'queued'}:
+        if state is None or state['status'] not in ACTIVE_PROCESSING:
             return False
         registry = self.host.peek()
         if registry is not None and registry._identity == repository.database_identity:
             with registry.paper_gate():
-                return self._owner(registry, paper_id, material) is None
+                key = registry, paper_id, material.material_id
+                return (self._unsaved_terminals.get(key) == state['task_id']
+                        or state['status'] != 'pending' and self._owner(registry, paper_id, material) is None)
         return False
 
     def start(self, target, material_id, expected_task_id):
@@ -211,19 +218,24 @@ class DocumentProcessing:
         job = _DocumentJob(inputs, registry, paper_id, material, material.processing['task_id'])
         owner = self.host.register_foreground(inputs, cancel=job.stop.set, wait=job.settled.wait,
                                               request_cancel=job.stop.set)
+        self._unsaved_terminals.pop(job.key, None)
         self._jobs[job.key] = job
         try:
             self._serial.submit(self._run, job, owner)
         except BaseException:
-            self._release(job, owner)
+            self._release(job, owner, unsaved=True)
             raise
 
-    def _release(self, job, owner):
+    def _release(self, job, owner, *, unsaved=False):
         with job.registry.paper_gate():
             if self._jobs.get(job.key) is job:
                 del self._jobs[job.key]
+                if unsaved:
+                    self._unsaved_terminals[job.key] = job.task_id
             owner.release()
             job.settled.set()
+            if unsaved:
+                job.registry.paper_changed(job.paper_id)
 
     @staticmethod
     def _current(repository, job):
@@ -235,17 +247,18 @@ class DocumentProcessing:
         return material, state
 
     def _run(self, job, owner):
+        unsaved = False
         try:
             self._process(job)
         except _ConversionFailed as error:
-            self._finish(job, 'failed', str(error), error.warnings)
+            unsaved = not self._finish(job, 'failed', str(error), error.warnings)
         except (_Stopped, StaleWriteError, InvalidPaperState):
-            self._finish(job, 'cancelled' if job.user_cancelled else 'interrupted', 'Document processing was stopped.')
+            unsaved = not self._finish(job, 'cancelled' if job.user_cancelled else 'interrupted', 'Document processing was stopped.')
         except Exception as error:
             _LOG.warning('Could not process document (%s)', type(error).__name__)
-            self._finish(job, 'failed', 'The original or necessary document outputs could not be opened or saved.')
+            unsaved = not self._finish(job, 'failed', 'The original or necessary document outputs could not be opened or saved.')
         finally:
-            self._release(job, owner)
+            self._release(job, owner, unsaved=unsaved)
 
     def _finish(self, job, status, reason, warnings=()):
         try:
@@ -254,13 +267,15 @@ class DocumentProcessing:
                 if job.stop.is_set():
                     status = 'cancelled' if job.user_cancelled else 'interrupted'
                 if status == 'interrupted' and state['status'] == 'pending':
-                    return
+                    return True
                 save_processing(repository, job.paper_id, material,
                                 state | dict(status=status, reason=reason, warnings=list(warnings)))
         except StaleWriteError:
             pass
         except (OSError, PaperStorageError):
             _LOG.warning('Could not settle the document processing state')
+            return False
+        return True
 
     def _process(self, job):
         registry, paper_id = job.registry, job.paper_id
@@ -272,7 +287,9 @@ class DocumentProcessing:
                 if not material.available or not original.verify():
                     raise _ConversionFailed('The original PDF is missing.', [])
                 original_stat = _original_stat(original)
-                with files.stage(job.task_id) as output, _converter(original.descriptor, output.descriptor) as (process, control):
+                with files.stage(job.task_id) as output, _converter(
+                    original.descriptor, output.descriptor, output.receipt_descriptor
+                ) as (process, control):
                     with registry.paper_gate():
                         job.verify()
                         material, state = self._current(repository, job)
