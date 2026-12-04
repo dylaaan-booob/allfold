@@ -11,7 +11,7 @@ import sqlite3
 import stat
 
 from allfold.config import (
-    AccessService, ConfigurationError, JournalConfig, LibraryState, PROJECT_ROOT,
+    AccessService, ConfigurationError, JournalConfig, LibraryState, PROJECT_ROOT, SourcePreference,
     normalize_journal_issn, validate_access_mapping, validate_entity_mapping,
     validate_journal_configs, validate_exchange_journals,
 )
@@ -62,8 +62,13 @@ def validate_user_state(state: LibraryState, *, allow_legacy_names: bool = False
     validate_exchange_journals(journals, allow_legacy_names=allow_legacy_names)
     validate_access_mapping(journals, state.access_services)
     validate_entity_mapping(journals, state.groups, state.custom_labels)
+    preferences = tuple(SourcePreference.model_validate(row) for row in state.source_preferences)
+    if len({row.identity for row in preferences}) != len(preferences):
+        raise ConfigurationError("Duplicate Library Source preference", field="source_preferences")
+    unfollowed_journals = validate_journal_configs(state.unfollowed_journals)
     return replace(state, journals=journals, groups=tuple(state.groups), custom_labels=tuple(state.custom_labels),
-                   access_services=tuple(state.access_services))
+                   access_services=tuple(state.access_services), source_preferences=preferences,
+                   unfollowed_journals=unfollowed_journals)
 
 
 def _encode(state: LibraryState) -> str:
@@ -72,19 +77,26 @@ def _encode(state: LibraryState) -> str:
                    access_services=[s.model_dump(mode="json") for s in state.access_services])
     if state.detached_source_access:
         payload["detached_source_access"] = dict(state.detached_source_access)
+    if state.source_preferences:
+        payload["source_preferences"] = [row.model_dump(mode="json") for row in state.source_preferences]
+    if state.unfollowed_journals:
+        payload["unfollowed_journals"] = [row.model_dump(mode="json") for row in state.unfollowed_journals]
     return json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 
 def _decode(payload: str) -> LibraryState:
     raw = json.loads(payload)
     collections = {"journals", "groups", "custom_labels", "access_services"}
-    if not isinstance(raw, dict) or set(raw) - {"detached_source_access"} != collections:
+    optional = {"source_preferences", "unfollowed_journals"}
+    if not isinstance(raw, dict) or set(raw) - (optional | {"detached_source_access"}) != collections:
         raise ValueError("Invalid user state schema")
-    if any(not isinstance(raw[k], list) for k in collections):
+    if any(not isinstance(raw[k], list) for k in (collections | optional) & raw.keys()):
         raise ValueError("Invalid user state collections")
     state = validate_user_state(LibraryState(
         tuple(JournalConfig.model_validate(j) for j in raw["journals"]), tuple(raw["groups"]),
-        tuple(raw["custom_labels"]), tuple(AccessService.model_validate(s) for s in raw["access_services"])),
+        tuple(raw["custom_labels"]), tuple(AccessService.model_validate(s) for s in raw["access_services"]),
+        source_preferences=tuple(SourcePreference.model_validate(row) for row in raw.get("source_preferences", ())),
+        unfollowed_journals=tuple(JournalConfig.model_validate(row) for row in raw.get("unfollowed_journals", ()))),
         allow_legacy_names=True)
     bindings = raw.get("detached_source_access", {})
     service_ids = {service.id for service in state.access_services}
@@ -118,6 +130,16 @@ def _preserve_source_access(previous: LibraryState, proposed: LibraryState) -> L
                 detached.pop(issn, None)
         journals.append(journal)
     return replace(proposed, journals=tuple(journals), detached_source_access=tuple(sorted(detached.items())))
+
+
+def _preserve_unfollowed_journals(previous: LibraryState, proposed: LibraryState) -> LibraryState:
+    identifiers = set(proposed.followed_journal_issns)
+    unfollowed = []
+    for journal in (*previous.journals, *previous.unfollowed_journals):
+        if identifiers.isdisjoint(journal.identifiers):
+            unfollowed.append(journal)
+            identifiers.update(journal.identifiers)
+    return replace(proposed, unfollowed_journals=tuple(unfollowed))
 
 
 def _connect(path: Path, *, create: bool = False, read_only: bool = False):
@@ -210,6 +232,7 @@ def compare_write_user_state(config_path: Path, state: LibraryState,
                     if previous.revision != expected_revision:
                         raise ContentChangedError("User state changed after it was opened")
                     state = _preserve_source_access(previous.state, state)
+                    state = _preserve_unfollowed_journals(previous.state, state)
                     payload = _encode(state)
                     if payload != row[1]:
                         preserved = {(j.name, j.issn, j.eissn) for j in previous.state.journals}

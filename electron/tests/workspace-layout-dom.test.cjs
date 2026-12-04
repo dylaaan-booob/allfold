@@ -41,3 +41,8 @@ test('Logs Reset and Browser Session remain available without a whole-Repository
   const {stdout}=await run(t,require('electron'),[path.join(__dirname,'workspace-layout-dom.fixture.cjs'),'--settings-reset']);
   assert.match(stdout,/SETTINGS RESET DOM PASS/);
 });
+
+test('Library Sources browses Papers and saves platform follows and native Category',async t=>{
+  const {stdout}=await run(t,require('electron'),[path.join(__dirname,'workspace-layout-dom.fixture.cjs'),'--library-sources']);
+  assert.match(stdout,/LIBRARY SOURCES DOM PASS/);
+});

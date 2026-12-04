@@ -6,7 +6,7 @@ Only Confirm writes the receiving configuration's user scope.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from allfold.application.carsi_catalog import validate_carsi_service
@@ -291,7 +291,8 @@ def preview_research_scope(config_path: Path, registry_path: Path, contents: str
             messages.append(str(error))
         reports.append(ScopeRow(index, row, tuple(candidates), journal, status, service_status, tuple(messages), resolution))
     # _identity checked new names; an unrelated import preserves older Library rows.
-    proposed = validate_user_state(LibraryState(tuple(journals), tuple(groups), tuple(labels), tuple(services)),
+    proposed = validate_user_state(replace(snapshot.state, journals=tuple(journals), groups=tuple(groups),
+                                           custom_labels=tuple(labels), access_services=tuple(services)),
                                    allow_legacy_names=True)
     changes.extend(f'Add Group: {name}' for name in groups if name not in snapshot.state.groups)
     changes.extend(f'Add Label: {name}' for name in labels if name not in snapshot.state.custom_labels)
