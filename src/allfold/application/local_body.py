@@ -1,4 +1,4 @@
-"""Current managed-body reading and independent Trash deletion."""
+"""Read the current managed original and confirm absence."""
 from concurrent.futures import Future
 from dataclasses import dataclass
 from uuid import UUID, uuid4
@@ -22,11 +22,11 @@ class LocalBodyService:
     def __init__(self, host):
         self.host = host
 
-    def perform(self, paper_id, workspace_id, *, action, body_generation, inputs=None):
+    def perform(self, paper_id, repository_id, *, action, body_generation, inputs=None):
         inputs = inputs if inputs is not None else self.host.capture_inputs()
         registry = self.host.current(inputs=inputs)
-        if registry.workspace_id != UUID(str(workspace_id)):
-            raise StaleWriteError('Different Workspace')
+        if registry.repository_id != UUID(str(repository_id)):
+            raise StaleWriteError('Different Repository')
         with registry.paper_gate(), registry._repository() as repository:
             paper = repository.get(paper_id)
             if paper.body_generation != body_generation:
@@ -34,12 +34,12 @@ class LocalBodyService:
         return self(paper, action=action, inputs=inputs)
 
     def __call__(self, paper, *, action='open', inputs=None):
-        if action not in {'open', 'locate', 'delete'} or paper.body is None:
+        if action not in {'open', 'locate'} or paper.body is None:
             raise InvalidPaperState('A current body is required')
-        with self.host.local_operation(paper, destructive=action == 'delete', inputs=inputs) as owner:
+        with self.host.local_operation(paper, inputs=inputs) as owner:
             owner.task_id = uuid4().hex
             context = dict(request_id=owner.task_id, task_id=owner.task_id, workflow_id='local-body',
-                workspace_id=str(paper.workspace_id), paper_id=str(paper.id), action='local_paper_body', stage='attachment')
+                repository_id=str(paper.repository_id), paper_id=str(paper.id), action='local_paper_body', stage='attachment')
             observe(self.host.diagnostics, 'event', 'task_started', context)
             result = LocalBodyResult('local_failure')
             try:
@@ -73,16 +73,12 @@ class LocalBodyService:
         owner.guard()
         if not file.verify():
             return LocalBodyService._missing(owner, file)
-        if action == 'delete':
-            with registry.paper_gate():
-                owner.guard()
-                file.delete(owner.guard)
-                return LocalBodyService._missing(owner, file, status='deleted')
         with registry.paper_gate():
             owner.guard()
             future = registry.bridge.execute('local_paper_body', dict(action=action,
-                workspace_root=str(registry.workspace), workspace_id=str(paper.workspace_id),
-                paper_id=str(paper.id), body_generation=paper.body_generation, body=file.payload(),
+                workspace_root=str(registry.workspace), repository_id=str(paper.repository_id),
+                paper_id=str(paper.id), material_id=str(paper.material.material_id),
+                body_generation=paper.body_generation, body=file.payload(),
                 workflow_id='local-body', task_id=owner.task_id), verify_recovery=owner.guard)
             if not isinstance(future, Future):
                 raise TypeError('Local body operation requires a native terminal Future')
@@ -104,7 +100,7 @@ class LocalBodyService:
         return LocalBodyResult('local_failure')
 
     @staticmethod
-    def _missing(owner, file, *, status='missing'):
+    def _missing(owner, file):
         owner.guard()
         if file.verify():
             raise StaleWriteError('Missing body reappeared')
@@ -113,9 +109,9 @@ class LocalBodyService:
             if file.verify():
                 raise StaleWriteError('Missing body reappeared')
             try:
-                repository.clear_current_body(owner.paper.token, owner.paper.body, require_excluded=owner.destructive)
+                repository.mark_body_missing(owner.paper.token, owner.paper.body)
             except StaleWriteError:
                 raise
             except PaperStorageError:
                 return LocalBodyResult('association_failure')
-        return LocalBodyResult(status)
+        return LocalBodyResult('missing')

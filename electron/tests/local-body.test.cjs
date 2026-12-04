@@ -12,7 +12,7 @@ function fixture(t){
   fs.mkdirSync(path.join(root,'Documents/nested'),{recursive:true});
   const file=path.join(root,'Documents/nested/retained.pdf');fs.writeFileSync(file,'normal transfer bytes');
   const identity=name=>{const stat=fs.lstatSync(name);return [stat.dev,stat.ino];};
-  const data={workspace_root:root,workspace_id:'12345678-1234-4234-8234-123456789012',paper_id:'12345678-1234-4234-8234-123456789013',body_generation:2,
+  const data={workspace_root:root,repository_id:'12345678-1234-4234-8234-123456789012',paper_id:'12345678-1234-4234-8234-123456789013',material_id:'12345678-1234-4234-8234-123456789014',body_generation:2,
     action:'open',body:{relative_path:'Documents/nested/retained.pdf',workspace:identity(root),
       directories:[identity(path.join(root,'Documents')),identity(path.join(root,'Documents/nested'))],file:identity(file)}};
   return {root,file,data};

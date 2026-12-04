@@ -1,0 +1,163 @@
+from dataclasses import replace
+from uuid import uuid4
+
+import pytest
+
+from allfold.models import ExternalIds
+from allfold.persistence.paper_repository import (
+    IdentityConflict, InvalidPaperState, PaperMetadata, PaperRepository, StaleWriteError,
+)
+
+
+def test_two_research_workspaces_share_a_paper_but_not_exclusions(tmp_path):
+    with PaperRepository.create(tmp_path) as repository:
+        repository_id = repository.repository_id
+        first = repository.create_workspace("First")
+        second = repository.create_workspace("Second")
+        doi = ExternalIds(doi="https://doi.org/10.1234/Shared")
+        paper = repository.admit_paper(first.id, direct_ids=doi, metadata=PaperMetadata(title="Shared")).paper
+        matched = repository.admit_paper(second.id, direct_ids=doi, metadata=PaperMetadata(title="Other"))
+        assert matched.paper.id == paper.id and not matched.created
+        assert len(repository.list_papers()) == 1
+
+        exclusion = repository.exclude(first.id, direct_ids=doi)
+        assert repository.workspace_snapshot(first.id)[2:] == ((), (exclusion,))
+        assert repository.workspace_snapshot(second.id)[2:] == ((paper.id,), ())
+        assert repository.get(paper.id).metadata.title == "Shared"
+
+        repository.remove_exclusion(first.id, exclusion.id)
+        assert repository.workspace_snapshot(first.id)[2:] == ((), ())
+        missing = repository.exclude(first.id, direct_ids=ExternalIds(pmid="123"), title="Future")
+        assert repository.match(ExternalIds(pmid="123")) is None
+        assert first.id != second.id and repository_id not in {first.id, second.id}
+        repository.delete_workspace(second.id)
+
+    with PaperRepository.open(tmp_path, expected_repository_id=repository_id) as repository:
+        assert repository.workspace_snapshot(first.id)[3] == (missing,)
+        _, deleted, member_ids, _ = repository.workspace_snapshot(second.id)
+        assert deleted.deleted_at is not None and member_ids == (paper.id,)
+        with pytest.raises(InvalidPaperState):
+            repository.admit_paper(second.id, direct_ids=doi, metadata=PaperMetadata(title="Shared"))
+        restored = repository.restore_workspace(second.id)
+        assert restored.id == second.id and restored.deleted_at is None
+        renamed = repository.rename_workspace(first.id, "Renamed")
+        assert renamed.name == "Renamed" and renamed.id == first.id
+
+
+def test_concurrent_formal_admission_and_conflicts_are_atomic(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    with PaperRepository.create(tmp_path) as repository:
+        first = repository.create_workspace("First")
+        second = repository.create_workspace("Second")
+        separate = repository.admit_paper(second.id, direct_ids=ExternalIds(pmid="123"),
+                                          metadata=PaperMetadata(title="Separate")).paper
+    barrier = Barrier(2)
+
+    def admit(workspace_id, doi):
+        with PaperRepository.open(tmp_path) as repository:
+            barrier.wait(timeout=5)
+            return repository.admit_paper(workspace_id, direct_ids=ExternalIds(doi=doi),
+                                          metadata=PaperMetadata(title="Shared"))
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first_submit = pool.submit(admit, first.id, "10.1234/same")
+        second_submit = pool.submit(admit, second.id, "https://doi.org/10.1234/SAME")
+        first_result, second_result = first_submit.result(), second_submit.result()
+    assert first_result.paper.id == second_result.paper.id
+    assert sum((first_result.created, second_result.created)) == 1
+
+    with PaperRepository.open(tmp_path) as repository:
+        paper_id = first_result.paper.id
+        before = repository.revision
+        with pytest.raises(IdentityConflict):
+            repository.admit_paper(first.id,
+                direct_ids=ExternalIds(doi="10.1234/same", pmid="123", pmcid="PMC123"),
+                metadata=PaperMetadata(title="Conflicting"))
+        assert repository.revision == before
+        assert repository.workspace_snapshot(first.id)[2] == (paper_id,)
+        assert repository.workspace_snapshot(second.id)[2] == (separate.id, paper_id)
+        assert repository.match(ExternalIds(pmcid="PMC123")) is None
+
+        repository.remove_membership(first.id, paper_id)
+        assert repository.workspace_snapshot(first.id)[2] == ()
+        assert {item.id for item in repository.list_papers()} == {paper_id, separate.id}
+
+
+def test_excluding_by_one_direct_id_blocks_formal_admission_by_alias(tmp_path):
+    with PaperRepository.create(tmp_path) as repository:
+        first = repository.create_workspace("First")
+        second = repository.create_workspace("Second")
+        metadata = PaperMetadata(title="Example")
+        repository.exclude(first.id, direct_ids=ExternalIds(pmid="123"))
+        shared = repository.admit_paper(second.id,
+            direct_ids=ExternalIds(pmid="123", doi="10.1234/example"), metadata=metadata).paper
+        with pytest.raises(InvalidPaperState):
+            repository.admit_paper(first.id, direct_ids=ExternalIds(doi="10.1234/example"), metadata=metadata)
+        assert repository.workspace_snapshot(first.id)[2] == ()
+        assert repository.workspace_snapshot(second.id)[2] == (shared.id,)
+
+
+def test_shared_download_survives_exclusion_and_deleted_workspace_and_freezes_metadata(tmp_path):
+    from allfold.persistence.paper_models import OutputOwnership
+
+    with PaperRepository.create(tmp_path) as repository:
+        first = repository.create_workspace("First")
+        second = repository.create_workspace("Second")
+        doi = ExternalIds(doi="10.1234/pdf")
+        metadata = PaperMetadata(title="Example", abstract="Saved before acquisition")
+        paper = repository.admit_paper(first.id, direct_ids=doi, metadata=metadata).paper
+        repository.admit_paper(second.id, direct_ids=doi, metadata=metadata)
+        token = repository.begin_download(paper.token, lifecycle_id=uuid4())
+        repository.record_download_output(token, OutputOwnership(
+            temporary="Documents/.test.pdf", target="Documents/test.pdf", file=(1, 5),
+            workspace=(1, 1), documents=(1, 2), staging=(1, 3), disposal=(1, 4)))
+        repository.exclude(first.id, direct_ids=doi)
+        repository.delete_workspace(second.id)
+        saved = repository.complete_download(token, size_bytes=512, source_version="Version of Record")
+        assert saved.material.available and saved.material.source_version == "Version of Record"
+        with pytest.raises(StaleWriteError):
+            repository.edit_metadata(saved.token, {"abstract":"Frozen"})
+        missing = repository.mark_body_missing(saved.token, saved.body)
+        assert missing.material.material_id == saved.material.material_id
+        assert missing.body_acquired and missing.body is None and not missing.material.available
+
+    with PaperRepository.open(tmp_path) as repository:
+        missing = repository.get(paper.id)
+        assert missing.body_acquired and missing.metadata == saved.metadata
+        assert missing.material == replace(saved.material, available=False)
+        with pytest.raises(StaleWriteError):
+            repository.edit_metadata(missing.token, {"abstract":"Still frozen"})
+        with pytest.raises(StaleWriteError):
+            repository.mark_body_missing(saved.token, saved.body)
+        assert not repository.queue_collection(missing.token, lifecycle_id=uuid4(), branches=("api",)).admitted
+        assert repository.workspace_snapshot(second.id)[2] == (paper.id,)
+
+
+def test_source_identity_and_paper_relationships_are_persisted_without_merging(tmp_path):
+    from allfold.models import ProviderRecordRef
+    from allfold.source_identity import OpenAlexSource, PreprintPlatform, SerialSource
+
+    with PaperRepository.create(tmp_path) as repository:
+        workspace = repository.create_workspace("Sources")
+        preprint = repository.admit_paper(workspace.id, direct_ids=ExternalIds(arxiv="2401.12345v1"),
+            metadata=PaperMetadata(title="Preprint", source_identity=PreprintPlatform(platform="arxiv"))).paper
+        version = repository.admit_paper(workspace.id, direct_ids=ExternalIds(doi="10.48550/arxiv.2401.12345v2"),
+            metadata=PaperMetadata(title="Preprint revision")).paper
+        assert version.id == preprint.id
+        assert repository.match(ExternalIds(doi="10.48550/arxiv.2401.12345v3")).id == preprint.id
+        related = ProviderRecordRef(provider="doi", record_id="10.1234/related")
+        formal = repository.admit_paper(workspace.id, direct_ids=ExternalIds(doi="10.1234/formal"),
+            metadata=PaperMetadata(title="Published", source_identity=SerialSource(issn_l="0006-341X"),
+                references=(related,), citations=(related,), related_works=(related,),
+                preprint_relations=(ProviderRecordRef(provider="arxiv", record_id="2401.12345", relation="preprint"),))).paper
+        other = repository.admit_paper(workspace.id, direct_ids=ExternalIds(pmid="48"), metadata=PaperMetadata(
+            title="Non-serial", source_identity=OpenAlexSource(source_id="https://openalex.org/S42"))).paper
+        unknown = repository.admit_paper(workspace.id, direct_ids=ExternalIds(pmid="49"), metadata=PaperMetadata(
+            title="Unknown source", source_name="Conference Book", conference="Research Conference", pages="1–12")).paper
+        assert len({formal.id, preprint.id, other.id, unknown.id}) == 4
+        assert formal.metadata.actual_journal_issns == ("0006-341X",)
+        assert not other.metadata.actual_journal_issns and unknown.metadata.source_identity is None
+        assert unknown.metadata.pages == "1–12"
+        assert repository.match(ExternalIds(doi="10.1234/related")) is None

@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator, model_validator
 
+from allfold.identifiers import normalize_journal_issn
 from allfold.date_range import (
     DateRangeError,
     DateRangeSpec,
@@ -27,7 +28,6 @@ from allfold.keywords import KeywordExpression, KeywordSyntaxError, parse_keywor
 from allfold.url_safety import normalize_public_http_url
 
 NonEmptyStr = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
-_ISSN_PATTERN = re.compile(r"^[0-9]{4}-[0-9]{3}[0-9X]$")
 _HEADING_PATTERN = re.compile(r"^##\s+")
 _SEPARATOR_PATTERN = re.compile(r"^:?-{3,}:?$")
 
@@ -399,23 +399,6 @@ def parse_journal_table_cells(
             f"{path}:{line_number}: expected {expected} table columns, found {len(cells)}"
         )
     return cells
-
-
-def _valid_issn_checksum(issn: str) -> bool:
-    digits = issn.replace("-", "")
-    values = [10 if character == "X" else int(character) for character in digits]
-    return sum(value * weight for value, weight in zip(values, range(8, 0, -1))) % 11 == 0
-
-
-def normalize_journal_issn(raw: str) -> str:
-    """Normalize one configured ISSN and validate its checksum."""
-    issn = raw.strip().upper().replace("-", "")
-    issn = f"{issn[:4]}-{issn[4:]}"
-    if not _ISSN_PATTERN.fullmatch(issn):
-        raise ValueError(f"invalid ISSN/EISSN {raw!r}; expected NNNN-NNNN")
-    if not _valid_issn_checksum(issn):
-        raise ValueError(f"invalid ISSN/EISSN checksum for {issn!r}")
-    return issn
 
 
 def _journal_error(
