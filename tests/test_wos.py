@@ -160,6 +160,21 @@ def test_wos_reports_missing_bibliography_in_a_qualified_record(tmp_path):
     assert 'record_1_missing_title' in result.limitations
 
 
+def test_wos_conflicts_do_not_spread_through_a_doi_bearing_records_reported_pmid(tmp_path):
+    config = wos_config(tmp_path)
+    rows = [record(doi='10.5555/first', ut='WOS:1', PM='41'),
+            record(doi='10.5555/conflict', ut='WOS:1', PM='42', TI=[]),
+            record(doi='10.5555/independent', ut='WOS:2', PM='42')]
+    bridge, lock = ExportBridge(rows, batch_limit=3), BrowserTaskLock()
+    host = WorkspaceTaskHost(config, bridge=bridge, browser_lock=lock)
+    query = WoSBrowserQuery(PreparedWoS(), bridge=bridge, browser_lock=lock, workspace_tasks=host)
+    result = query.execute(**wos_arguments(host))
+    assert result.status == 'partial'
+    kept, = result.records
+    assert kept.external_ids.doi == '10.5555/independent'
+    assert kept.external_ids.model_dump()['pmid'] == '42'
+
+
 def test_wos_application_owner_survives_repository_maintenance(tmp_path):
     config = wos_config(tmp_path)
     bridge, lock = ExportBridge([record()]), BrowserTaskLock()

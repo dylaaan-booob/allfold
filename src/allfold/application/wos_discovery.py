@@ -320,12 +320,20 @@ class WoSBrowserQuery:
                     return
 
     @staticmethod
-    def _eligible_records(task, records):
+    def _conflict_keys(record):
+        keys = strong_identifiers(record.external_ids)
+        # For a DOI-bearing WoS record, PM is evidence until independently confirmed.
+        return (frozenset(key for key in keys if key[0] != 'pmid')
+                if record.external_ids.doi else keys)
+
+    def _eligible_records(self, task, records):
         union = task['records']
+        if not union.conflicts:
+            return tuple(records)
         conflicted = {identity for record in records if union.identity_key(record) in union.conflicts
-                      for identity in strong_identifiers(record.external_ids)}
+                      for identity in self._conflict_keys(record)}
         return tuple(record for record in records
-                     if not conflicted.intersection(strong_identifiers(record.external_ids)))
+                     if conflicted.isdisjoint(self._conflict_keys(record)))
 
     def _result(self, task):
         records = self._eligible_records(task, task['evidence'])
