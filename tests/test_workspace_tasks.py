@@ -333,7 +333,7 @@ def test_invalid_stale_and_unapproved_settings_do_not_revoke_registry_work(tmp_p
         registry = app.state.workspace_tasks.current()
         task = ForegroundWork(app.state.workspace_tasks, lambda context: context.cancel_event.wait(5))
         opened = client.get('/api/ui/settings').json()
-        invalid = form(opened); invalid.update(output_dir='other', keyword_expression='a b')
+        invalid = form(opened) | {'output_dir': 'other', 'name': ' '}
         assert not client.post('/settings/save', data=invalid).json()['saved']
         assert not task.cancel_event.is_set() and not registry.stopped
         stale_key = form(opened)
@@ -585,7 +585,7 @@ def test_state_reads_keep_the_accepted_workspace_until_an_explicit_boundary(tmp_
     monkeypatch.setattr(host, 'current', unexpected)
     monkeypatch.setattr(host, 'read_configuration', unexpected)
     contents = config.read_text().replace('output_dir: workspace', 'output_dir: different')
-    config.write_text(contents.replace('keyword_expression: causal', 'keyword_expression: inference'))
+    config.write_text(contents)
     with TestClient(app, base_url='http://localhost') as client:
         view = client.get('/api/ui/workspace').json()
         assert view['repository_id'] == str(paper.repository_id) != str(other_id)

@@ -337,7 +337,8 @@ def test_search_batches_survive_cancel_and_revoked_tasks_cannot_repopulate(tmp_p
             release.set()
 
 
-def test_remove_stops_only_the_target_short_search_and_releases_its_transport(tmp_path):
+@pytest.mark.parametrize('remove_during', ['request', 'error_cleanup'])
+def test_remove_stops_only_the_target_short_search_and_releases_its_transport(tmp_path, remove_during):
     from test_provider_retrieval_limits import _issn
 
     entered = {name: threading.Event() for name in ('target', 'other')}
@@ -351,12 +352,17 @@ def test_remove_stops_only_the_target_short_search_and_releases_its_transport(tm
             return super().handle_request(request)
 
         def close(self):
+            if self.expression == 'target' and remove_during == 'error_cleanup':
+                entered['target'].set()
+                assert release.wait(6)
             super().close()
             closed[self.expression].set()
 
     def openalex(request):
         expression = request.url.params['search']
         calls.append(expression)
+        if expression == 'target' and remove_during == 'error_cleanup':
+            return httpx.Response(403)
         if not entered[expression].is_set():
             entered[expression].set()
             assert release.wait(6)
@@ -383,6 +389,7 @@ def test_remove_stops_only_the_target_short_search_and_releases_its_transport(tm
                         f"/api/research/workspaces/{first['workspace']['id']}/remove",
                         json={'repository_id': repository_id, 'csrf_token': csrf})
                     assert response.status_code == 200, response.text
+                    assert not closed['target'].is_set()
                 finally:
                     release.set()
                     cancelled, unaffected = await asyncio.gather(*jobs)

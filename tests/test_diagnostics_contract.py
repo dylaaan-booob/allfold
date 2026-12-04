@@ -35,7 +35,7 @@ def test_non_ascii_csrf_is_rejected_without_running_export_or_reset(tmp_path):
     from allfold.web.app import create_app
 
     config = tmp_path / 'synthetic.yaml'
-    config.write_text('keyword_expression: synthetic\n')
+    config.write_text('name: Synthetic\n')
     application = create_app(config, electron_bridge=OfflineBridge(), diagnostics_root=tmp_path / 'logs')
     with TestClient(application, base_url='http://127.0.0.1') as client:
         exported = client.post('/api/diagnostics/export', json={'csrf_token': '无效'})
@@ -50,8 +50,7 @@ def test_non_ascii_logs_reset_confirmation_preserves_both_stores(tmp_path):
     from allfold.web.app import create_app
 
     config = tmp_path / 'synthetic.yaml'
-    config.write_text('name: Synthetic\nkeyword_expression: synthetic\n'
-                      'output_dir: workspace\nfrom_month: 2026-01\nto_month: 2026-01\nlog_level: INFO\n')
+    config.write_text('name: Synthetic\noutput_dir: workspace\nlog_level: INFO\n')
     workspace = tmp_path / 'workspace'
     workspace.mkdir()
     paper = workspace / 'synthetic.md'
@@ -99,7 +98,7 @@ def test_settings_reports_active_level_and_saved_changes_take_effect_after_resta
 
 def test_native_evidence_survives_restart_and_export_filters_exact_scope_and_workflow(tmp_path):
     config = tmp_path / 'synthetic.yaml'
-    config.write_text('keyword_expression: synthetic\n')
+    config.write_text('name: Synthetic\n')
     root = tmp_path / 'logs'
     store = DiagnosticStore(config, root=root, runtime_id='runtime_original')
     store.begin('prepare', 'batch_1', workflow_id='workflow_1')
@@ -169,7 +168,7 @@ def test_recovery_events_and_summary_survive_cross_runtime_export(tmp_path):
     from allfold.recovery_diagnostics import normalize_recovery
 
     config = tmp_path / 'fixture.yaml'
-    config.write_text('keyword_expression: fixture\n')
+    config.write_text('name: Fixture\n')
     root = tmp_path / 'logs'
     store = DiagnosticStore(config, root=root, runtime_id='fixture')
     store.begin('login', 'workflow')

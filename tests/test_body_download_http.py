@@ -545,6 +545,26 @@ def test_cancel_is_exact_and_retains_occupancy_until_actual_terminal(tmp_path):
         current.future.result(3)
 
 
+def test_acquisition_admission_keeps_unexpected_storage_errors_private(tmp_path, monkeypatch):
+    from allfold.persistence.paper_repository import PaperStorageError
+
+    config, _, paper = create_paper(tmp_path)
+    bridge = PendingBridge()
+    app = create_app(config, electron_bridge=bridge, diagnostics_root=tmp_path / 'logs')
+
+    def failed_write(*args, **kwargs):
+        raise PaperStorageError('controlled private admission fault')
+
+    monkeypatch.setattr(PaperRepository, 'begin_download', failed_write)
+    with TestClient(app, base_url='http://localhost') as client:
+        snapshot = client.get('/api/ui/workspace').json()
+        response = client.post(f'/api/papers/{paper.id}/materials/acquire', json=body_download_request(snapshot))
+        assert response.status_code == 409 and 'private admission fault' not in response.text
+        projected = client.get('/api/ui/workspace').json()['papers'][0]
+        assert projected['download']['status'] == 'not_started'
+        assert not bridge.calls and not app.state.workspace_tasks.active
+
+
 def test_terminal_storage_failure_is_idle_and_explicit_download_recovers_exact_attempt(tmp_path, monkeypatch):
     from allfold.persistence.paper_repository import PaperStorageError
     fact = PdfDiscoveryFacts(source='document', capability='document-pdf', status='complete',
@@ -579,7 +599,7 @@ def test_terminal_storage_failure_is_idle_and_explicit_download_recovers_exact_a
             with PaperRepository.open(workspace) as repository:
                 assert repository.revision == before
             denied = client.post(endpoint, json=request)
-            assert denied.status_code == 409 and 'previous Body attempt' in denied.json()['message']
+            assert denied.status_code == 409 and 'storage' in denied.json()['message']
             assert 'private terminal store error' not in denied.text
             assert len(bridge.calls) == 1
         bridge.dispatched.clear()

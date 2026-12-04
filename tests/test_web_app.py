@@ -16,9 +16,7 @@ def write_valid_config(tmp_path: Path) -> tuple[Path, Path]:
     config_path.write_text(
         f"""name: Web Monitor
 journal_registry: {REGISTRY_FIXTURE}
-keyword_expression: causal
 output_dir: workspace
-from_month: 2026-01\nto_month: 2026-01
 log_level: INFO
 """,
         encoding="utf-8",

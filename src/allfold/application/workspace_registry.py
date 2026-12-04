@@ -14,7 +14,7 @@ from allfold.application.dynamic_dispatch import DynamicScheduler, SettledFuture
 from allfold.application.paper_task_state import DownloadExecution, PaperOccupancy, PaperTaskState
 from allfold.application.task_authority import NativeAccessBinding, TaskAuthority
 from allfold.persistence.body_files import ManagedBodyFiles
-from allfold.persistence.paper_database import DATABASE_NAME, PaperDatabaseBusy
+from allfold.persistence.paper_database import DATABASE_NAME
 from allfold.persistence.paper_models import DownloadToken, material_suffix
 from allfold.persistence.paper_repository import (
     InvalidPaperState, PaperStorageError, PaperRecord, PaperRepository, StaleWriteError,
@@ -337,12 +337,7 @@ class WorkspaceRegistry:
             with self._repository() as repository:
                 paper = repository.get(paper_id)
                 if self.ended_kind(paper) == 'body':
-                    try:
-                        repository.finish_download(token, status='failed', reason='storage-error')
-                    except PaperDatabaseBusy:
-                        raise
-                    except PaperStorageError:
-                        raise InvalidPaperState('Could not settle the previous Body attempt. Retry after storage recovers.') from None
+                    repository.finish_download(token, status='failed', reason='storage-error')
             if self._ended_attempts.get(paper_id) == token:
                 del self._ended_attempts[paper_id]
                 self.paper_changed(paper_id)

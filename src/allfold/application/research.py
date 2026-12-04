@@ -24,9 +24,9 @@ from allfold.application.workspace_tasks import CapturedTaskInputs, WorkspaceTas
 from allfold.application.wos_discovery import WoSBrowserQuery
 from allfold.identifiers import strong_identifiers
 from allfold.integrations.openalex_credentials import OpenAlexCredentialError
-from allfold.persistence.paper_database import PaperDatabaseMissing
+from allfold.persistence.paper_database import PaperDatabaseBusy, PaperDatabaseMissing
 from allfold.persistence.paper_models import DirectIdentity, MaterialId, ResearchContext, SearchCandidate
-from allfold.persistence.paper_repository import InvalidPaperState, PaperStorageError, StaleWriteError
+from allfold.persistence.paper_repository import InvalidPaperState, PaperNotFoundError, PaperStorageError, StaleWriteError
 from allfold.persistence.safe_write import ContentChangedError
 from allfold.progress import ActivityKind
 from allfold.providers.provider_http import Cancelled, ProviderBudgetExceeded, ProviderFailure, ProviderHTTPError
@@ -299,6 +299,10 @@ class ResearchService:
             options.update(selected_path=selected_path, selected_identity=selected_identity)
         try:
             result = self._materials.start_material(target.paper_id, target.repository_id, **options)
+        except (InvalidPaperState, PaperDatabaseBusy, PaperNotFoundError, StaleWriteError):
+            raise
+        except PaperStorageError:
+            raise PaperStorageError('Material acquisition storage could not be read or updated.') from None
         except OSError:
             raise InvalidPaperState('The material file could not be accessed safely.') from None
         receipt = dict(repository_id=target.repository_id, paper_id=target.paper_id)
@@ -474,32 +478,35 @@ class ResearchService:
         try:
             guard()
             if empty_scope:
-                return result | keyword_aggregate(None, query, plan.issns)
-            with self.host.factory.open(cancel_event=cancel, request_guard=guard, deadline=time.monotonic() + 30,
-                                        mailto=inputs.config.crossref_mailto, providers=(query.provider,),
-                                        credential=inputs.credential) as clients:
-                client = clients.provider(query.provider)
-                outcome = (concept_lookup(client, query) if isinstance(query, ConceptSearch)
-                           else keyword_aggregate(client, query, plan.issns,
-                                                  journal_issn_groups=plan.journal_issn_groups))
+                outcome = keyword_aggregate(None, query, plan.issns)
+            else:
+                with self.host.factory.open(cancel_event=cancel, request_guard=guard, deadline=time.monotonic() + 30,
+                                            mailto=inputs.config.crossref_mailto, providers=(query.provider,),
+                                            credential=inputs.credential) as clients:
+                    client = clients.provider(query.provider)
+                    outcome = (concept_lookup(client, query) if isinstance(query, ConceptSearch)
+                               else keyword_aggregate(client, query, plan.issns,
+                                                      journal_issn_groups=plan.journal_issn_groups))
             guard()
-            return result | outcome
         except Cancelled:
-            return result | {'reason': 'cancelled'}
+            outcome = {'reason': 'cancelled'}
         except ProviderBudgetExceeded:
-            return result | {'reason': 'budget_exhausted'}
+            outcome = {'reason': 'budget_exhausted'}
         except OpenAlexCredentialError:
-            return result | {'reason': 'access_unavailable', 'detail': 'Provider credentials are unavailable'}
+            outcome = {'reason': 'access_unavailable', 'detail': 'Provider credentials are unavailable'}
         except ProviderFailure as error:
             reason = 'access_unavailable' if error.kind == 'access' else 'upstream_failure'
-            return result | {'reason': reason, 'detail': str(error)}
+            outcome = {'reason': reason, 'detail': str(error)}
         except ValueError:
-            return result | {'reason': 'upstream_failure', 'detail': 'Provider returned an unreadable or incomplete response'}
+            outcome = {'reason': 'upstream_failure', 'detail': 'Provider returned an unreadable or incomplete response'}
         finally:
             with self.host.settings_lock:
+                # Remove can win while an outcome is still waiting for client cleanup.
+                stopped = cancel.is_set()
                 self._short_queries.pop(cancel)
                 registration.release()
                 settled.set()
+        return result | ({'reason': 'cancelled'} if stopped else outcome)
 
     def cancel(self, target: ResearchTarget, search_id: UUID):
         with self.host.research_repository(read_only=True, expected_repository_id=target.repository_id) as repository:
