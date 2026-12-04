@@ -100,6 +100,39 @@ def test_europe_pmc_native_relation_rows_are_resolved_only_by_exact_source_id(di
     assert [(rows[0].title, count) for rows, count in batches] == [('Publication 211', 1)]
 
 
+@pytest.mark.parametrize('limit, reason', [(1, 'limit_reached'), (None, 'upstream_failure')])
+def test_europe_pmc_doi_relation_fallback_retains_unqualified_link(limit, reason):
+    doi = '10.5555/unqualified-relation'
+    preprint = _epmc_article('PPR80', source='PPR', doi=doi)
+    published = _epmc_article('81', doi=doi)
+    retrieved, references = [], []
+    requests = []
+
+    def respond(request):
+        if request.url.path.endswith('/MED/43/references'):
+            return httpx.Response(200, json={'hitCount': 1, 'referenceList': {'reference': [
+                {'doi': doi, 'match': 'N'},
+            ]}})
+        assert request.url.params['query'] == f'DOI:"{doi}"'
+        cursor = request.url.params['cursorMark']
+        requests.append(cursor)
+        if cursor == '*':
+            return _epmc_search([preprint], total=2, next_cursor='publication')
+        assert cursor == 'publication'
+        return _epmc_search([published], total=2)
+
+    with provider_client('europe_pmc', interval=0, transport=httpx.MockTransport(respond)) as client:
+        outcome = relation_search(client, query_type='citation', direction='references', namespace='europe_pmc',
+            identifier='MED:43', limit=limit, batch=lambda rows, count, _total: retrieved.append((rows, count)),
+            note=lambda _count, unresolved, _truncated: references.extend(unresolved))
+    assert outcome.reason == reason
+    assert sum(count for _rows, count in retrieved) == (limit or 2)
+    assert requests == (['*'] if limit else ['*', 'publication'])
+    assert references == [{'relation': 'references', 'namespace': 'doi', 'identifier': doi}]
+    assert [(row.external_ids.europe_pmc, row.external_ids.doi) for rows, _count in retrieved for row in rows] == (
+        [('PPR:PPR80', None)] if limit else [('PPR:PPR80', None), ('MED:81', None)])
+
+
 def _pubmed_xml(ids):
     return '<PubmedArticleSet>' + ''.join(
         f'<PubmedArticle><MedlineCitation><PMID>{pmid}</PMID><Article><ArticleTitle>Paper {pmid}</ArticleTitle>'

@@ -349,3 +349,43 @@ def test_openalex_aggregation_keeps_selected_issn_pairs_in_the_same_shard(tmp_pa
             assert returned['groups'] == [{'key': 2024, 'label': '2024', 'count': 2},
                                           {'key': 2025, 'label': '2025', 'count': 1}]
     assert calls == [(set(single), set()), (set(pair), set(single))]
+
+
+@pytest.mark.parametrize('second_status', [200, 403])
+def test_europe_pmc_doi_lookup_qualifies_native_papers_across_cursor_pages(tmp_path, second_status):
+    doi = '10.5555/shared-across-europe-pmc-pages'
+    preprint = {'source': 'PPR', 'id': 'PPR21', 'title': 'Preprint', 'doi': doi}
+    published = {'source': 'MED', 'id': '42', 'title': 'Journal article', 'doi': doi,
+                 'journalInfo': {'journal': {'title': 'Synthetic journal'}}}
+
+    def provider(request):
+        assert request.url.path.endswith('/search') and request.url.params['query'] == f'DOI:"{doi}"'
+        if request.url.params['cursorMark'] == '*':
+            return httpx.Response(200, json={'hitCount': 2, 'nextCursorMark': 'next-europe-doi',
+                                              'resultList': {'result': [preprint]}})
+        assert request.url.params['cursorMark'] == 'next-europe-doi'
+        if second_status != 200:
+            return httpx.Response(second_status)
+        return httpx.Response(200, json={'hitCount': 2, 'resultList': {'result': [published]}})
+
+    with research_server(tmp_path, provider, provider='europe_pmc') as (ui, csrf):
+        target = workspace_target(ui, csrf)
+        response = search(ui, csrf, target, query_type='exact', provider='europe_pmc', namespace='doi', identifiers=[doi])
+        assert response.status_code == 202, response.text
+        page = wait_read(ui, {'scope': 'current_results', **target, 'search_id': response.json()['search_id']})
+        expected = {'PPR:PPR21'}
+        reason = 'access_unavailable'
+        if second_status == 200:
+            expected.add('MED:42')
+            reason = 'upstream_failure'
+        history = page['search']
+        assert history['matched_count'] == 2 and history['reason'] == reason
+        assert history['retrieved_count'] == history['identified_count'] == history['new_count'] == len(expected)
+        staged = ui.get(READ, params={'scope': 'staging', **target}).json()['items']
+        assert len(staged) == len(expected)
+        for row in staged:
+            result = ui.get(READ, params={'scope': 'paper', **target, 'staging_id': row['staging_id']}).json()['paper']
+            actual = {(item['namespace'], item['value']) for item in result['identities']}
+            assert all(namespace != 'doi' for namespace, _value in actual)
+            expected.remove(next(value for namespace, value in actual if namespace == 'europe_pmc'))
+        assert not expected

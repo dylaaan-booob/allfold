@@ -8,7 +8,8 @@ from urllib.parse import quote, urlencode
 from allfold.application.provider_search import _InvalidResponse, _ProviderLimit, _count, _pubmed_articles
 from allfold.identifiers import normalize_external_id
 from allfold.providers.discovery_evidence import normalize_europe_pmc
-from allfold.providers.integrated import request_groups
+from allfold.providers.integrated import ResultCountMismatch, request_groups
+from allfold.providers.provider_http import Cancelled, DiscoveryError, ProviderBudgetExceeded
 from allfold.providers.pubmed import linked_pmids
 
 
@@ -100,49 +101,83 @@ def _europe_exact(run, namespace, values, *, relations=False):
     def params(group):
         return _europe_exact_params(namespace, group)
 
+    by_doi = namespace == 'doi'
     groups = tuple(request_groups(values, params))
     resolved = set()
-    for group in groups:
+    for index, group in enumerate(groups):
         allowed = set(group)
         seen = set()
-        page_size = (lambda: run.page_size(1000)) if relations else None
-        for rows, total in run.client.europe_pages(params(group)['query'], page_size=page_size):
-            if not relations and len(groups) == 1:
-                run.matched_total = total
-            records = {}
-            keys = {}
-            for raw in rows:
-                run.client.check_cancel()
-                try:
-                    record = normalize_europe_pmc(raw, None)
-                    native = record.external_ids.europe_pmc
-                    key = native if namespace == 'europe_pmc' else normalize_external_id('doi', raw.get('doi'))
-                except (ValueError, TypeError, AttributeError, KeyError):
-                    run.problem = 'Europe PMC: malformed result during direct identity lookup'
-                    continue
-                if key not in allowed or native in seen:
-                    run.problem = 'Europe PMC: unexpected or repeated direct identity'
-                    records.pop(native, None)
-                    continue
-                seen.add(native)
-                records[native] = record
-                keys[native] = key
-            # An ambiguous DOI is a lookup key, not merge authority between
-            # independent publications. Keep independently obtained native IDs.
-            classes = defaultdict(set)
-            for native, record in records.items():
-                if record.external_ids.doi:
-                    classes[record.external_ids.doi].add(native.startswith('PPR:'))
-            for native, record in tuple(records.items()):
-                if len(classes[record.external_ids.doi]) > 1:
-                    records[native] = record.model_copy(update={'external_ids':
-                        record.external_ids.model_copy(update={'doi': None})})
-                    run.problem = 'Europe PMC: a DOI was reported for both a preprint and a formal publication'
-            if rows:
-                run.emit(records.values(), len(rows))
-                resolved.update(keys[native] for native in records)
-            if relations and run.remaining == 0:
-                return resolved
+        records = {}
+        fetched = total = 0
+        quota = run.remaining
+
+        def page_size():
+            size = min(run.client.page_size, 1000)
+            return size if quota is None else min(size, quota - fetched)
+
+        try:
+            pages = run.client.europe_pages(params(group)['query'], page_size=page_size if relations else None)
+            for rows, total in pages:
+                if not relations and len(groups) == 1:
+                    run.matched_total = total
+                fetched += len(rows)
+                for raw in rows:
+                    run.client.check_cancel()
+                    try:
+                        record = normalize_europe_pmc(raw, None)
+                        native = record.external_ids.europe_pmc
+                        key = normalize_external_id('doi', raw.get('doi')) if by_doi else native
+                    except (ValueError, TypeError, AttributeError, KeyError):
+                        run.problem = 'Europe PMC: malformed result during direct identity lookup'
+                        continue
+                    if key not in allowed or native in seen:
+                        run.problem = 'Europe PMC: unexpected or repeated direct identity'
+                        records.pop(native, None)
+                        continue
+                    seen.add(native)
+                    records[native] = record, key
+                if not by_doi:
+                    resolved.update(_emit_europe_exact(run, records, len(rows), by_doi=False))
+                    records.clear()
+                if fetched == quota:
+                    break
+        except (Cancelled, ProviderBudgetExceeded):
+            raise
+        except DiscoveryError as error:
+            if isinstance(error, ResultCountMismatch):
+                run.matched_total = None
+            if by_doi:
+                _emit_europe_exact(run, records, fetched, by_doi=True, complete=False)
+            raise
+        if by_doi:
+            resolved.update(_emit_europe_exact(run, records, fetched, by_doi=True, complete=fetched == total))
+        if run.remaining == 0:
+            return resolved, fetched < total or index + 1 < len(groups)
+    return resolved, False
+
+
+def _emit_europe_exact(run, records, fetched, *, by_doi, complete=True):
+    if not fetched:
+        return set()
+    # A DOI lookup can return a preprint and an independent publication on
+    # different pages. Until the group finishes, only native IDs are qualified.
+    classes = defaultdict(set)
+    for native, (record, key) in records.items():
+        doi = key if by_doi else record.external_ids.doi
+        if doi:
+            classes[doi].add(native.startswith('PPR:'))
+    disputed = {doi for doi, families in classes.items() if len(families) > 1}
+    if disputed:
+        run.problem = 'Europe PMC: a DOI was reported for both a preprint and a formal publication'
+    accepted, resolved = [], set()
+    for record, key in records.values():
+        doi = key if by_doi else record.external_ids.doi
+        if doi in disputed or not complete:
+            record = record.model_copy(update={'external_ids': record.external_ids.model_copy(update={'doi': None})})
+        if not by_doi or key == record.external_ids.doi:
+            resolved.add(key)
+        accepted.append(record)
+    run.emit(accepted, fetched)
     return resolved
 
 
@@ -356,7 +391,9 @@ def _europe_relations(run, direction, namespace, identifier):
                     limited = limited or len(values) > run.remaining
                     values = values[:run.remaining]
                 if values:
-                    resolved.update((space, key) for key in _europe_exact(run, space, values, relations=True))
+                    keys, incomplete = _europe_exact(run, space, values, relations=True)
+                    resolved.update((space, key) for key in keys)
+                    limited = limited or incomplete
         finally:
             run.note_relations(0, (item for item in facts
                 if (item.get('namespace'), item.get('identifier')) not in resolved))
