@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict
 
 from allfold.application.research import ContextUpdate, ReadRequest, ResearchTarget, ScreeningRequest
-from allfold.application.research_queries import SearchQuery
+from allfold.application.research_queries import SearchQuery, is_short_search
 from allfold.config import ConfigurationError
 from allfold.persistence.paper_repository import (
     PaperNotFoundError, PaperStorageError, PaperDatabaseBusy, WorkspaceNotFoundError,
@@ -53,13 +53,14 @@ def research_response(fn, *, status=200):
     return JSONResponse(jsonable_encoder(data), status_code=status, headers={'Cache-Control': 'no-store'})
 
 
-def admit_research_command(app, operation, *, check, refresh_configuration=True):
+def admit_research_command(app, operation, *, check, refresh_configuration=True, resolve=None):
     """Admit a Research mutation through the host's current saved configuration."""
     if refresh_configuration:
         accept_task_configuration(app)
     with app.state.settings_write_lock:
         check()
-        return operation()
+        admitted = operation()
+    return resolve(admitted) if resolve is not None else admitted
 
 
 def install_research_api(app, service, valid_csrf):
@@ -67,16 +68,19 @@ def install_research_api(app, service, valid_csrf):
     def read(query: Annotated[ReadRequest, Query()]):
         return research_response(lambda: service.read(query))
 
-    def write(request, body, fn, *, status=200, accept_configuration=True):
+    def write(request, body, fn, *, status=200, accept_configuration=True, resolve=None):
         if not valid_csrf(body.csrf_token):
             return JSONResponse({'message': 'Invalid or missing CSRF token.'}, status_code=403)
 
         return research_response(lambda: admit_research_command(app, fn,
-            check=lambda: require_paper_context(request), refresh_configuration=accept_configuration), status=status)
+            check=lambda: require_paper_context(request), refresh_configuration=accept_configuration,
+            resolve=resolve), status=status)
 
     @app.post(f'{RESEARCH_PATH}/actions/search', status_code=202)
     def search(request: Request, body: _Start):
-        return write(request, body, lambda: service.start(body.target, body.query), status=202)
+        status = 200 if is_short_search(body.query) else 202
+        return write(request, body, lambda: service.admit_search(body.target, body.query), status=status,
+                     resolve=service.resolve_admitted)
 
     @app.post(f'{RESEARCH_PATH}/actions/cancel')
     def cancel(request: Request, body: _Cancel):
