@@ -51,8 +51,9 @@ def _ref_target(ref):
 def lookup_targets(paper):
     """Plan exact capabilities for direct identities and qualified preprint links."""
     metadata = paper.metadata
-    preprint = metadata.publication_type == 'preprint' or isinstance(metadata.source_identity, PreprintPlatform)
+    preprint = metadata.effective_publication_type == 'preprint'
     direct = {(item.namespace, item.value) for item in paper.identities}
+    has_pmid = any(namespace == 'pmid' for namespace, _ in direct)
     requests = set()
     for namespace, value in direct:
         if namespace == 'doi':
@@ -61,6 +62,8 @@ def lookup_targets(paper):
                 requests.add(LookupTarget('crossref', 'doi', value, 'reverse'))
                 if not any(key == 'openalex' for key, _ in direct):
                     requests.add(LookupTarget('openalex', 'doi', value, 'work'))
+                if metadata.effective_publication_type == 'journal' and not metadata.abstract and not has_pmid:
+                    requests.add(LookupTarget('pubmed', 'doi', value, 'doi-confirmation'))
         elif namespace == 'pmid':
             requests.add(LookupTarget('pubmed', 'pmid', value, 'fetch'))
             if not preprint:
@@ -97,7 +100,16 @@ def first_public_dependencies(paper, targets):
     direct_pmids = {item.value for item in paper.identities if item.namespace == 'pmid'}
     return {target for target in targets if target.capability in {'native', 'reverse', 'preprints'}
             or (target.provider, target.capability) == ('pubmed', 'fetch')
-            and (target.identifier not in direct_pmids or paper.metadata.publication_type == 'preprint')}
+            and (target.identifier not in direct_pmids or paper.metadata.effective_publication_type == 'preprint')}
+
+
+def first_public_discovery_targets(paper, targets):
+    """Exact responses that can add a verified relationship or expose its formal DOI."""
+    formal_without_doi = (paper.metadata.effective_publication_type != 'preprint'
+                          and not any(item.namespace == 'doi' for item in paper.identities))
+    routes = {('crossref', 'exact'), ('europe_pmc', 'core'), ('pubmed', 'fetch'), ('pubmed', 'doi-confirmation')}
+    return {target for target in targets if (target.provider, target.capability) in routes
+            or formal_without_doi and (target.provider, target.capability) == ('openalex', 'work')}
 
 
 def lookup_batch(client, targets, cancel_event):
@@ -107,9 +119,7 @@ def lookup_batch(client, targets, cancel_event):
         return {value: client.lookup(target.namespace, value) for value in ids}
     if target.provider == 'europe_pmc' and target.capability == 'core':
         return client.lookup_europe_core(target.namespace, ids)
-    return _batch_lookup(client, target.provider, target.namespace, ids,
-                         'preprints' if target.provider == 'crossref' and target.capability == 'reverse' else target.capability,
-                         cancel_event)
+    return _batch_lookup(client, target.provider, target.namespace, ids, target.capability, cancel_event)
 
 
 def _saved_evidence(paper, metadata):
@@ -118,13 +128,16 @@ def _saved_evidence(paper, metadata):
         direct[paper.primary_identity.namespace] = paper.primary_identity.value
     return ProviderWorkEvidence(
         provenance=MetadataSource(provider='repository', record_id=str(paper.id), retrieved_at=datetime.now(timezone.utc)),
-        external_ids=ExternalIds(**direct), title=metadata.title, publication_type=metadata.publication_type)
+        external_ids=ExternalIds(**direct), title=metadata.title, publication_type=metadata.effective_publication_type)
 
 
 def _record_matches_family(paper, record):
-    preprint = paper.metadata.publication_type == 'preprint'
+    preprint = paper.metadata.effective_publication_type == 'preprint'
     if record.publication_type is None:
         return not preprint
+    platform = paper.metadata.source_identity
+    if isinstance(platform, PreprintPlatform) and isinstance(record.source_identity, PreprintPlatform):
+        return platform == record.source_identity
     return (record.publication_type == 'preprint') == preprint
 
 
@@ -136,13 +149,13 @@ def qualify_records(paper, target, values):
     direct, linked = [], []
     conflict = bool(unrelated)
     previous_by_namespace = {namespace: {value for key, value in keys if key == namespace}
-                             for namespace in ('doi', 'pmid')}
+                             for namespace in ('doi', 'pmid', 'arxiv', 'biorxiv', 'medrxiv')}
     for record in accepted:
         identifiers = strong_identifiers(record.external_ids)
         if not identifiers & keys:
             # A related publication cannot supply ordinary fields or direct aliases.
             # Native details also have to agree with a published DOI when they report one.
-            if (paper.metadata.publication_type != 'preprint' and record.publication_type == 'preprint'
+            if (paper.metadata.effective_publication_type != 'preprint' and record.publication_type == 'preprint'
                     and record.provenance.provider in {'biorxiv', 'medrxiv'} and record.related_dois
                     and any(namespace == 'doi' for namespace, _ in keys)
                     and not all(('doi', value) in keys for value in record.related_dois)):
@@ -191,5 +204,5 @@ def completion_candidate(paper, direct, linked, *, lookups=()):
     return metadata.model_copy(update={
         'lookups': tuple(lookups),
         'discovery_facts': discovery_facts_from_records(records, known,
-            preprint_root=paper.metadata.publication_type == 'preprint'),
+            preprint_root=paper.metadata.effective_publication_type == 'preprint'),
     }), identities

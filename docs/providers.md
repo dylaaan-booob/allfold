@@ -18,6 +18,7 @@ Provider. Completion uses the applicable already verified responses.
 | Capability | Facts |
 | --- | --- |
 | OpenAlex Work | Bibliography, Abstract, Keywords and Topics, ordinary references, related Works, citation counts and PDF locations |
+| PubMed DOI confirmation | Exact DOI search and direct DOI-to-PMID verification for a journal Paper still missing an Abstract and a confirmed PMID |
 | PubMed Summary | Returned summary bibliography and identity facts |
 | PubMed EFetch | Bibliography and identity, Abstract, author Keywords, MeSH, explicit dates and ordinary references. Can satisfy Summary coverage. |
 | Europe PMC core and native relationship queries | Biomedical metadata and the preprint relations supplied by that query |
@@ -30,13 +31,15 @@ normalized target. Partial work can contribute evidence. It leaves the
 capability eligible for explicit retry. Search evidence can satisfy Completion
 without another Provider request. Specific fields can remain empty after a
 successful request. Discovery follows applicable reliable Paper identities and
-evidenced native platforms.
+evidenced native platforms. A newly confirmed PMID can qualify EFetch. When
+DOI confirmation already used full EFetch, that result also covers the article
+lookup. A complete OpenAlex response covers its verified direct Work ID.
 
 A Paper's own reliable direct identities qualify its bibliography. An affiliated
 preprint or formal publication contributes relations and qualified date proof
 under its own identity. First public requires consistent native first-version
-evidence and the applicable relationship proof. Unrelated lookup failures
-preserve sufficient proof. Ordinary responses can save relationships and
+evidence and the applicable relationship proof. Sufficient proof commits before
+independent lookups continue. Ordinary responses can save relationships and
 citation counts. Citation Search and Related Search remain explicit operations.
 
 ### Web Completion

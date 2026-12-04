@@ -1,16 +1,19 @@
 """Fixed native DTO, shared Web Completion and captured Browser authority."""
 
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 import json
+import sqlite3
 from time import time
+from uuid import uuid4
 
 import httpx
 import pytest
 
 from allfold.application.document_metadata import validate_document_metadata
 from allfold.models import ExternalIds
-from allfold.persistence.paper_repository import InvalidPaperState
+from allfold.persistence.paper_database import DATABASE_NAME
+from allfold.persistence.paper_repository import InvalidPaperState, StaleWriteError
 from electron_test_helpers import PendingBridge
 from safety_config_helpers import current_library
 from test_metadata_completion import admit, application, finished, saved_paper, select, settled, target
@@ -152,6 +155,29 @@ def test_manual_edit_fences_late_abstract_and_new_explicit_task_can_fill_after_c
         assert finished(research, paper).metadata.abstract == 'Fresh explicit abstract.'
 
 
+def test_retry_recovers_exact_terminal_state_after_a_busy_repository(tmp_path):
+    with web_completion(tmp_path) as (research, workspace, paper, ticket, bridge):
+        database = research.host.accepted.config.output_dir / DATABASE_NAME
+        with closing(sqlite3.connect(database)) as writer:
+            writer.execute('BEGIN IMMEDIATE')
+            bridge.future.set_result({'diagnostic': {'code': 'document_changed'}})
+            assert settled(lambda: not research.host.active)
+            assert research.completion.read(workspace.repository_id, paper.id).active
+            writer.rollback()
+
+        with pytest.raises(StaleWriteError):
+            research.completion.retry(workspace.repository_id, paper.id, uuid4())
+        assert research.completion.read(workspace.repository_id, paper.id).task_id == ticket.task_id
+        bridge.dispatched.clear()
+        retry = research.completion.retry(workspace.repository_id, paper.id, ticket.task_id)
+        assert retry.task_id != ticket.task_id
+        assert bridge.dispatched.wait(2)
+        bridge.future.set_result(envelope())
+        result = finished(research, paper)
+        assert result.completion.status == 'completed'
+        assert result.metadata.abstract == ABSTRACT
+
+
 def test_service_revocation_waits_for_actual_native_cleanup_and_rejects_late_result(tmp_path):
     config, _, journal, service = current_library(tmp_path)
     bridge = PendingBridge()
@@ -191,6 +217,8 @@ def test_partial_api_falls_back_to_web_and_retry_replans_failed_api_work(tmp_pat
     def respond(request):
         if request.url.host == 'api.openalex.org':
             return httpx.Response(200, json={'meta': {'count': 0}, 'results': []})
+        if request.url.path.endswith('/esearch.fcgi'):
+            return httpx.Response(200, json={'esearchresult': {'count': '0', 'idlist': []}})
         filters = request.url.params['filter']
         if filters == 'doi:' + DOI:
             doi_calls.append(filters)
@@ -212,6 +240,8 @@ def test_partial_api_falls_back_to_web_and_retry_replans_failed_api_work(tmp_pat
             result = finished(research, paper)
             assert result.completion.status == 'partial'
             assert result.metadata.ordinary_dates == ('2020-05-02',)
+            assert any(item.provider == 'pubmed' and item.capability == 'doi-confirmation' and item.status == 'empty'
+                       for item in result.metadata.lookups)
 
             research.completion.retry(workspace.repository_id, paper.id, result.completion.task_id)
             retried = finished(research, paper)

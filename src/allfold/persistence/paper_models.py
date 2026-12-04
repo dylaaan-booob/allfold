@@ -10,7 +10,7 @@ from uuid import UUID
 
 from pydantic import ConfigDict, Field, field_validator
 
-from allfold.source_identity import SerialSource, SourceIdentity, reliable_serial_identifiers
+from allfold.source_identity import PreprintPlatform, SerialSource, SourceIdentity, reliable_serial_identifiers
 from allfold.identifiers import normalize_external_id, strong_identifiers
 from allfold.pdf_facts import PdfDiscoveryFacts, discovery_facts_from_records, merge_discovery_facts
 from allfold.paper_dates import date_value, known_preprint_families, preprint_query_refs
@@ -141,6 +141,10 @@ class PaperMetadata(DomainModel):
             "preprint_relations": tuple(sorted(relations, key=lambda ref: ref.model_dump_json())),
             "first_public_at": first_public,
         })
+
+    @property
+    def effective_publication_type(self):
+        return "preprint" if isinstance(self.source_identity, PreprintPlatform) else self.publication_type
 
     @property
     def actual_journal_issns(self) -> tuple[str, ...]:

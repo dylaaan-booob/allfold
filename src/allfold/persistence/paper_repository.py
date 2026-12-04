@@ -1550,11 +1550,12 @@ class PaperRepository:
                 guard()
             paper = self._completion_write(connection, token, task_id)
             identities = _extra_identities(identities)
-            if self._different_publication_families(paper.metadata.publication_type, metadata.publication_type):
+            if self._different_publication_families(paper.metadata.effective_publication_type,
+                                                    metadata.effective_publication_type):
                 raise IdentityConflict("Completion evidence describes a different publication family")
             known = set(paper.identities)
             if self._conflicting_claims(known, identities, known,
-                    preprint_versions=paper.metadata.publication_type == "preprint"):
+                    preprint_versions=paper.metadata.effective_publication_type == "preprint"):
                 raise IdentityConflict("Completion returned conflicting direct identities")
             known.update(identities)
             self._require_discovery_targets(metadata.discovery_facts, known)
@@ -1593,7 +1594,7 @@ class PaperRepository:
             if saved.first_public_at or not saved.preprint_evidence:
                 return
             proof = (ProviderWorkEvidence(provenance=MetadataSource(provider="repository", record_id=str(paper.id),
-                retrieved_at=datetime.now(timezone.utc)), publication_type=saved.publication_type,
+                retrieved_at=datetime.now(timezone.utc)), publication_type=saved.effective_publication_type,
                 external_ids=ExternalIds(**{item.namespace: item.value for item in paper.identities}),
                 dates=saved.preprint_evidence, related_ids=saved.preprint_relations),)
             if first := first_public_date(collect_dates(proof), records=proof):

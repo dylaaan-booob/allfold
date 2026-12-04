@@ -104,7 +104,7 @@ def known_preprint_families(records):
                 add({preprint_identity(ref.provider, ref.record_id), ref.version_family})
         # A hosting location in OpenAlex establishes neither a version
         # chain nor an independent preprint-to-publication relationship.
-        keys = evidence_identifiers(record) if record.provenance.provider == 'openalex' and record.associations else related_identifiers(record)
+        keys = evidence_identifiers(record) if record.provenance.provider == 'openalex' else related_identifiers(record)
         for namespace, value in keys:
             if (namespace in {'arxiv', 'biorxiv', 'medrxiv'}
                     or namespace == 'doi' and value.startswith(('10.48550/arxiv.', '10.1101/'))

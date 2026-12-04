@@ -8,7 +8,7 @@ from urllib.parse import quote, urlencode
 
 from allfold.identifiers import normalize_doi, normalize_external_id, valid_doi
 from allfold.progress import ProgressEvent, ActivityUpdate, ActivityKind
-from allfold.models import ProviderWorkEvidence
+from allfold.models import ProviderWorkEvidence, with_metadata_lookup
 from allfold.providers.provider_http import (
     Cancelled, DiscoveryError, ProviderBudgetExceeded, ProviderFailure, ProviderHTTPError, ProviderReadClient,
     array_json, object_json,
@@ -431,7 +431,6 @@ class DiscoveryClient:
             return self.cache.get((namespace, normalized, capability))
 
     def _pubmed_lookup_many(self, namespace, identifiers, *, capability):
-        from allfold.models import with_metadata_lookup
         from allfold.providers.pubmed import fetch_records, summary_records
         if namespace != 'pmid' or capability not in {'summary','fetch'}:
             raise DiscoveryError('PubMed exact batches require PMID and summary/fetch capability')
@@ -639,6 +638,9 @@ class DiscoveryClient:
                             if not matches:
                                 problems.append('OpenAlex exact batch returned an unrequested Work')
                                 continue
+                            record = with_metadata_lookup(record, 'openalex',
+                                normalize_external_id('openalex', record.external_ids.openalex), 'work',
+                                complete=limitation is None)
                             if limitation:
                                 problems.append(limitation)
                                 records[record.provenance.record_id] = record
