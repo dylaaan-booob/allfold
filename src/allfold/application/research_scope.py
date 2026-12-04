@@ -11,7 +11,7 @@ from pathlib import Path
 
 from allfold.application.carsi_catalog import validate_carsi_service
 from allfold.application.journal_lookup import identity_candidates, matches_identity, reliable_range, uniquely_identifies
-from allfold.persistence.journal_registry import follow_name, title_matches
+from allfold.persistence.journal_registry import configuration_name, title_matches
 from allfold.persistence.safe_write import ContentChangedError
 from allfold.application.journal_resolver import JournalResolution, resolve_journal
 from allfold.config import (
@@ -56,7 +56,7 @@ def _cells(line):
 
 
 def _parse(contents):
-    sections = {'journals': [], 'groups': [], 'custom labels': [], 'access services': []}
+    sections = {'journals': [], 'access services': []}
     section, header = 'journals', None
     for line in contents.lstrip('\ufeff').splitlines():
         text = line.strip()
@@ -76,8 +76,8 @@ def _parse(contents):
                 continue
             if header is None:
                 header = [cell.casefold() for cell in cells]
-                aliases = {'name': 'journal', 'title': 'journal', 'e-issn': 'eissn', 'labels': 'label',
-                           'custom labels': 'label', 'access service': 'service', 'access service id': 'service id', 'url': 'access url',
+                aliases = {'name': 'journal', 'title': 'journal', 'e-issn': 'eissn',
+                           'access service': 'service', 'access service id': 'service id', 'url': 'access url',
                            'method': 'access method'}
                 header = [aliases.get(key, key) for key in header]
                 if len(set(header)) != len(header):
@@ -87,7 +87,7 @@ def _parse(contents):
                 raise ConfigurationError('Markdown table row has a different number of columns')
             sections[section].append(dict(zip(header, cells)))
         elif text.startswith(('- ', '* ', '+ ')):
-            key = {'journals': 'journal', 'groups': 'group', 'custom labels': 'label', 'access services': 'service'}[section]
+            key = {'journals': 'journal', 'access services': 'service'}[section]
             sections[section].append({key: text[2:].strip()})
     return sections
 
@@ -134,7 +134,7 @@ def _identity(registry_path, row, *, client, choice):
     label = name or candidate['name']
     if choice is not None and not identifiers:
         # A click on a substring suggestion confirms the displayed Source title.
-        label = follow_name(candidate, name)
+        label = configuration_name(candidate, name)
         if not label:
             return candidates, None
     if not saveable_journal_name(label):
@@ -190,7 +190,6 @@ def preview_research_scope(config_path: Path, registry_path: Path, contents: str
     if not any(parsed.values()):
         raise ConfigurationError('No recognized Journal list or scope tables found')
     journals, services = list(snapshot.state.journals), list(snapshot.state.access_services)
-    groups, labels = list(snapshot.state.groups), list(snapshot.state.custom_labels)
     reports, service_reports, changes = [], [], []
     definitions = {}
     for index, definition in enumerate(parsed['access services']):
@@ -205,12 +204,6 @@ def preview_research_scope(config_path: Path, registry_path: Path, contents: str
             service_reports.append(dict(name=definition.get('service', ''), status=status, message=detail))
         except ValueError as error:
             service_reports.append(dict(name=definition.get('service', ''), status='invalid', message=str(error)))
-    # Independent registries are portable, including entries without members.
-    for target, source, key, insensitive in ((groups, parsed['groups'], 'group', True), (labels, parsed['custom labels'], 'label', False)):
-        for row in source:
-            value = row.get(key, '').strip()
-            if value and not any((old.casefold() == value.casefold()) if insensitive else old == value for old in target):
-                target.append(value)
     for index, supplied in enumerate(parsed['journals']):
         row = dict(supplied)
         choice = choices.get(str(index), {})
@@ -230,7 +223,7 @@ def preview_research_scope(config_path: Path, registry_path: Path, contents: str
                 status = 'skip' if len(overlaps) == 1 and supplied_ids <= set(overlaps[0].identifiers) else 'conflict'
                 journal = overlaps[0] if status == 'skip' else None
                 message = ('Supplied identifiers conflict with saved Journal scopes; correct the identity' if status == 'conflict'
-                           else 'Existing identity; name, Group, Labels and Service preserved' if overlaps
+                           else 'Existing identity; name and Service preserved' if overlaps
                            else 'Skipped by user')
                 reports.append(ScopeRow(index, row, (), journal, status, 'preserved' if overlaps else 'unresolved', (message,)))
                 continue
@@ -241,13 +234,11 @@ def preview_research_scope(config_path: Path, registry_path: Path, contents: str
                 if overlaps:
                     status = 'conflict' if len(overlaps) > 1 else 'skip'
                     messages.append('Identifiers overlap multiple saved Journals; correct the identity' if len(overlaps) > 1
-                                    else 'Existing identity; name, Group, Labels and Service preserved')
+                                    else 'Existing identity; name and Service preserved')
                 elif choice.get('skip'):
                     status = 'skip'
                     messages.append('Skipped by user')
                 else:
-                    group = row.get('group', '').strip() or None
-                    assigned = tuple(value.strip() for value in row.get('label', '').split(';') if value.strip())
                     definition = definitions.get(row.get('service id', ''), definitions.get(row.get('service', ''), row))
                     if row.get('service id') and row['service id'] not in definitions:
                         messages.append('Unknown foreign Service ID; never reused as local identity')
@@ -275,13 +266,7 @@ def preview_research_scope(config_path: Path, registry_path: Path, contents: str
                             messages.append(f'Resolver unavailable: {error}')
                     if service and all(s.id != service.id for s in services):
                         services.append(service)
-                    if group and group.casefold() not in {g.casefold() for g in groups}:
-                        groups.append(group)
-                    group = next((g for g in groups if group and g.casefold() == group.casefold()), None)
-                    for value in assigned:
-                        if value not in labels:
-                            labels.append(value)
-                    journal = journal.model_copy(update=dict(group=group, labels=assigned, access_service_id=service.id if service else None))
+                    journal = journal.model_copy(update=dict(access_service_id=service.id if service else None))
                     journals.append(journal)
                     status = 'add'
                     changes.append(f'Add Journal: {journal.name} ({journal.key}); Service {service.name if service else "Unresolved"}')
@@ -291,11 +276,8 @@ def preview_research_scope(config_path: Path, registry_path: Path, contents: str
             messages.append(str(error))
         reports.append(ScopeRow(index, row, tuple(candidates), journal, status, service_status, tuple(messages), resolution))
     # _identity checked new names; an unrelated import preserves older Library rows.
-    proposed = validate_user_state(replace(snapshot.state, journals=tuple(journals), groups=tuple(groups),
-                                           custom_labels=tuple(labels), access_services=tuple(services)),
+    proposed = validate_user_state(replace(snapshot.state, journals=tuple(journals), access_services=tuple(services)),
                                    allow_legacy_names=True)
-    changes.extend(f'Add Group: {name}' for name in groups if name not in snapshot.state.groups)
-    changes.extend(f'Add Label: {name}' for name in labels if name not in snapshot.state.custom_labels)
     previous_ids = {service.id for service in snapshot.state.access_services}
     changes.extend(f'Add Service: {service.name} ({service.access_method}); {service.access_url or "(no URL)"}'
                    for service in services if service.id not in previous_ids)
@@ -316,10 +298,8 @@ def export_research_scope(config_path: Path) -> str:
     state = read_user_state(config_path).state
     validate_exchange_journals(state.journals)
     services = {service.id: service.name for service in state.access_services}
-    output = '# Allfold Research Scope\n\n## Journals\n\n| Journal | ISSN | eISSN | Group | Label | Service |\n| --- | --- | --- | --- | --- | --- |\n'
-    output += ''.join(f'| {j.name} | {j.issn or ""} | {j.eissn or ""} | {j.group or ""} | {"; ".join(j.labels)} | {services.get(j.access_service_id, "")} |\n' for j in state.journals)
-    for title, key, values in (('Groups', 'Group', state.groups), ('Custom Labels', 'Label', state.custom_labels)):
-        output += f'\n## {title}\n\n| {key} |\n| --- |\n' + ''.join(f'| {value} |\n' for value in values)
+    output = '# Allfold Research Scope\n\n## Journals\n\n| Journal | ISSN | eISSN | Service |\n| --- | --- | --- | --- |\n'
+    output += ''.join(f'| {j.name} | {j.issn or ""} | {j.eissn or ""} | {services.get(j.access_service_id, "")} |\n' for j in state.journals)
     output += '\n## Access Services\n\n| Service | Access URL | Access Method |\n| --- | --- | --- |\n'
     output += ''.join(f'| {s.name} | {s.access_url or ""} | {s.access_method} |\n' for s in state.access_services)
     return output

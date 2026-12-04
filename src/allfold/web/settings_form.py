@@ -16,7 +16,7 @@ from allfold.application.settings import (
     SettingsIssue,
     SettingsIssueSource,
 )
-from allfold.config import AccessService, InstitutionConfig, WorkflowConfig, JournalConfig, LogLevel, WORKFLOW_CONCURRENCY_FIELDS, DEFAULT_PROVIDER_ORDER, validate_provider_order, parse_journal_labels
+from allfold.config import AccessService, InstitutionConfig, WorkflowConfig, JournalConfig, LogLevel, WORKFLOW_CONCURRENCY_FIELDS, DEFAULT_PROVIDER_ORDER, validate_provider_order
 from allfold.url_safety import normalize_public_http_url
 
 
@@ -26,11 +26,6 @@ class SettingsJournalRow:
     issn: str = ""
     eissn: str = ""
     access_service_id: str = ""
-    group: str = ""
-    labels: str = ""
-
-
-
 
 
 @dataclass(frozen=True)
@@ -52,8 +47,6 @@ class SettingsAccessServiceRow:
 class LibraryFormValues:
     journals: tuple[SettingsJournalRow, ...]
     access_services: tuple[SettingsAccessServiceRow, ...]
-    groups: tuple[str, ...]
-    custom_labels: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -105,8 +98,6 @@ def settings_form_from_draft(draft: SettingsDraft) -> SettingsFormValues:
             issn=journal.issn or "",
             eissn=journal.eissn or "",
             access_service_id=journal.access_service_id or "",
-            group=journal.group or "",
-            labels="; ".join(journal.labels),
         )
         for journal in draft.journals
     )
@@ -125,7 +116,7 @@ def settings_form_from_draft(draft: SettingsDraft) -> SettingsFormValues:
         pubmed_key_error=draft.pubmed_key_error,
         library=LibraryFormValues(
             rows, tuple(SettingsAccessServiceRow(s.id, s.name, s.access_url or "", s.access_method)
-                        for s in draft.access_services), draft.groups, draft.custom_labels),
+                        for s in draft.access_services)),
         output_dir=str(draft.output_dir),
         log_level=log_level,
         monitor_revision_exists=monitor_exists,
@@ -149,12 +140,9 @@ def settings_form_from_submission(form: FormData) -> SettingsFormValues:
     issns = tuple(str(value) for value in form.getlist("journal_issn"))
     eissns = tuple(str(value) for value in form.getlist("journal_eissn"))
     services = tuple(str(value) for value in form.getlist("journal_access_service_id"))
-    assignments = tuple(str(value) for value in form.getlist("journal_group"))
-    labels = tuple(str(value) for value in form.getlist("journal_labels"))
     order_values = tuple(str(v) for v in form.getlist("journal_order"))
-    rows = tuple(SettingsJournalRow(name, issn, eissn, service, group, label)
-                 for name, issn, eissn, service, group, label in zip_longest(
-                     names, issns, eissns, services, assignments, labels, fillvalue=""))
+    rows = tuple(SettingsJournalRow(name, issn, eissn, service)
+                 for name, issn, eissn, service in zip_longest(names, issns, eissns, services, fillvalue=""))
     order_is_numeric = all(item.isascii() and item.isdecimal() and len(item) <= 12 for item in order_values)
     invalid_order = bool(order_values) and (
         len(order_values) != len(rows)
@@ -162,10 +150,8 @@ def settings_form_from_submission(form: FormData) -> SettingsFormValues:
         or len({int(value) for value in order_values}) != len(order_values)
     )
     if order_values and not invalid_order:
-        # 可视 Group 容器会改变表单节点顺序；保存仍须采用草稿原有 Journal 顺序。
         rows = tuple(row for _, row in sorted(zip((int(value) for value in order_values), rows)))
 
-    group_names = tuple(str(value) for value in form.getlist("settings_group"))
     institution_fields = {"institution_name", "institution_idp_entity_id", "institution_use_shibboleth",
                           "institution_product_tenant_id", "institution_gale_location_id", "institution_resource_url"}
     # Enumerate the existing editor/import contract so credential aliases cannot be ignored.
@@ -177,7 +163,7 @@ def settings_form_from_submission(form: FormData) -> SettingsFormValues:
         "openalex_key_action", "openalex_api_key", "openalex_key_revision",
         "pubmed_key_action", "pubmed_api_key", "pubmed_key_revision",
         "monitor_revision_exists", "monitor_revision_digest", "library_revision_exists", "library_revision_digest",
-        "journal_name", "journal_issn", "journal_eissn", "journal_access_service_id", "journal_group", "journal_labels", "journal_order", "provider_order", "settings_group", "settings_custom_label",
+        "journal_name", "journal_issn", "journal_eissn", "journal_access_service_id", "journal_order", "provider_order",
         "service_id", "service_name", "service_access_url", "service_access_method",
         "settings_deletion_proof", "confirm_settings_deletions",
         "markdown_file", "markdown_import_payload", "markdown_import_filename",
@@ -187,7 +173,7 @@ def settings_form_from_submission(form: FormData) -> SettingsFormValues:
     forbidden = any(key not in supported_fields for key in form)
     duplicate = any(len(form.getlist(key)) > 1 for key in institution_fields | workflow_fields)
     service_lengths = {len(form.getlist(key)) for key in ("service_id", "service_name", "service_access_url", "service_access_method")}
-    journal_lengths = {len(names), len(issns), len(eissns), len(assignments), len(services), len(labels)}
+    journal_lengths = {len(names), len(issns), len(eissns), len(services)}
     incomplete_rows = len(journal_lengths) != 1 or len(service_lengths) != 1
     institution_issues = (
         (_form_issue("institution", "Unsupported Settings field or duplicate institution identifier. Credentials, sessions and login routes are not settings."),)
@@ -221,8 +207,6 @@ def settings_form_from_submission(form: FormData) -> SettingsFormValues:
                     (str(v) for v in form.getlist("service_name")),
                     (str(v) for v in form.getlist("service_access_url")),
                     (str(v) for v in form.getlist("service_access_method")), fillvalue="")),
-            groups=group_names,
-            custom_labels=tuple(str(value) for value in form.getlist("settings_custom_label")),
         ),
         output_dir=str(form.get("output_dir", "")),
         log_level=str(form.get("log_level", "")),
@@ -317,8 +301,7 @@ def settings_draft_from_form(
     for row in values.library.journals:
         try:
             journals.append(JournalConfig(name=row.name, issn=row.issn or None, eissn=row.eissn or None,
-                                          access_service_id=row.access_service_id or None,
-                                          group=row.group.strip() or None, labels=parse_journal_labels(row.labels)))
+                                          access_service_id=row.access_service_id or None))
         except ValueError as error:
             issues.append(_form_issue("journals", str(error)))
 
@@ -336,8 +319,6 @@ def settings_draft_from_form(
             pubmed_api_key=values.pubmed_api_key,
             journals=tuple(journals),
             access_services=tuple(access_services),
-            groups=values.library.groups,
-            custom_labels=values.library.custom_labels,
             output_dir=Path(values.output_dir),
             log_level=values.log_level,
             monitor_revision=monitor_revision,

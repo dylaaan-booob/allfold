@@ -21,7 +21,6 @@ from allfold.config import (
     library_resource_paths,
     LibraryState,
     DEFAULT_PROVIDER_ORDER,
-    validate_entity_mapping,
     validate_access_mapping,
     ConfigurationError,
     InstitutionConfig,
@@ -34,12 +33,10 @@ from allfold.config import (
     validate_exchange_journals,
 )
 from allfold.application.journal_lookup import verify_journal
-from allfold.application.library_sources import restore_journal_configuration
 from allfold.application.workspace_paths import (
     WorkspaceLocation, inspect_workspace_location, resolve_workspace_path, validate_workspace_contents,
 )
 from allfold.providers.openalex import OpenAlexClient, OpenAlexError
-from allfold.persistence.journal_registry import normalized_title
 from allfold.persistence.safe_write import (
     CompareReadError,
     ContentChangedError,
@@ -83,8 +80,6 @@ class SettingsDraft:
     monitor_revision: ContentRevision
     library_revision: ContentRevision
     access_services: tuple[AccessService, ...] = ()
-    groups: tuple[str, ...] = ()
-    custom_labels: tuple[str, ...] = ()
     institution: InstitutionConfig | None = None
     workflow: WorkflowConfig = WorkflowConfig()
     provider_aliases: dict[str, str] = field(default_factory=dict)
@@ -394,7 +389,7 @@ def _read_library(config_path: Path) -> tuple[LibraryState, ContentRevision, Set
         return snapshot.state, snapshot.revision, None
     except UserStateError as error:
         issue = SettingsIssue(SettingsIssueSource.LIBRARY, str(error), field=error.field, path=error.path)
-        return LibraryState((), (), (), ()), ContentRevision(True, None), issue
+        return LibraryState(), ContentRevision(True, None), issue
 
 
 def load_settings(config_path: Path) -> SettingsLoadResult:
@@ -422,8 +417,6 @@ def load_settings(config_path: Path) -> SettingsLoadResult:
         name=fields.name,
         journals=library.journals,
         access_services=library.access_services,
-        groups=library.groups,
-        custom_labels=library.custom_labels,
         output_dir=fields.output_dir,
         log_level=fields.log_level,
         monitor_revision=monitor_snapshot.revision,
@@ -454,7 +447,6 @@ def accepted_settings(accepted) -> SettingsLoadResult:
                             f'{provider}_key_error': 'Saved API Key is unavailable.' if unavailable else ''})
     draft = SettingsDraft(name=fields.name,
         journals=browser.journals, access_services=browser.services,
-        groups=browser.groups, custom_labels=browser.custom_labels,
         output_dir=fields.output_dir, log_level=fields.log_level, monitor_revision=revision,
         library_revision=browser.revision, institution=fields.institution, workflow=fields.workflow,
         provider_aliases=fields.provider_aliases, provider_order=fields.provider_order,
@@ -518,7 +510,6 @@ def validate_settings(
         _workspace_selection(config_path, config, protected_paths)
         # New or renamed Journals receive the strict exchange check in verify_journal.
         validate_exchange_journals(config.journals, allow_legacy_names=True)
-        validate_entity_mapping(draft.journals, draft.groups, draft.custom_labels)
     except ConfigurationError as error:
         return SettingsValidationResult(
             outcome=SettingsValidationOutcome.INVALID,
@@ -772,9 +763,8 @@ def prepare_settings_save(
 
     storage_fields, _ = _monitor_fields(config_path, monitor_snapshot)
     library_unchanged = (
-        (draft.journals, draft.access_services, draft.groups, draft.custom_labels)
-        == (stored_state.draft.journals, stored_state.draft.access_services,
-            stored_state.draft.groups, stored_state.draft.custom_labels)
+        (draft.journals, draft.access_services)
+        == (stored_state.draft.journals, stored_state.draft.access_services)
     )
     # 缺失的 Monitor 可以由用户明确提交的有效 Draft 首次创建；
     # 已存在但损坏的 Monitor，以及任何 Journal/Mapping 问题都不能借此覆盖。
@@ -809,7 +799,7 @@ def prepare_settings_save(
 
     try:
         if not library_unchanged:
-            draft = _resolve_settings_targets(draft, stored_state, client, library.unfollowed_journals)
+            draft = _resolve_settings_targets(draft, stored_state, client)
             validation = validate_settings(config_path, draft, protected_paths=protected_paths)
         if validation.outcome is SettingsValidationOutcome.INVALID:
             raise ConfigurationError("; ".join(i.message for i in validation.issues))
@@ -837,9 +827,8 @@ def prepare_settings_save(
         )
     library_changed = (
         not draft.library_revision.exists
-        or (draft.journals, draft.access_services, draft.groups, draft.custom_labels)
-        != (stored_state.draft.journals, stored_state.draft.access_services,
-            stored_state.draft.groups, stored_state.draft.custom_labels)
+        or (draft.journals, draft.access_services)
+        != (stored_state.draft.journals, stored_state.draft.access_services)
     )
     monitor_changed = (not monitor_snapshot.revision.exists
         or _draft_monitor_mapping(draft, storage_fields=storage_fields)
@@ -856,8 +845,7 @@ def prepare_settings_save(
         protected_paths=tuple(protected_paths),
         monitor_snapshot=monitor_snapshot,
         monitor_target=_render_monitor_yaml(draft, storage_fields=storage_fields) if monitor_changed else None,
-        library_target=replace(library, journals=draft.journals, groups=draft.groups,
-                               custom_labels=draft.custom_labels, access_services=draft.access_services)
+        library_target=replace(library, journals=draft.journals, access_services=draft.access_services)
         if library_changed else None,
     )
 
@@ -909,8 +897,8 @@ def _commit_settings(plan: SettingsSavePlan, *, verify_workspace) -> SettingsSav
         state = load_settings(config_path)
         # A storage error can follow commit; reload the scope to report the actual result.
         committed = library_changed and not state.issues and (
-            state.draft.journals, state.draft.groups, state.draft.custom_labels, state.draft.access_services
-        ) == (draft.journals, draft.groups, draft.custom_labels, draft.access_services)
+            state.draft.journals, state.draft.access_services
+        ) == (draft.journals, draft.access_services)
         return _result_from_state(
             outcome=SettingsSaveOutcome.PARTIAL_SAVE if committed else SettingsSaveOutcome.WRITE_FAILED,
             validation=validation,
@@ -978,10 +966,8 @@ def _commit_settings(plan: SettingsSavePlan, *, verify_workspace) -> SettingsSav
 
 
 def _resolve_settings_targets(draft: SettingsDraft, stored: SettingsLoadResult,
-                              client: OpenAlexClient | None, unfollowed: tuple[JournalConfig, ...]) -> SettingsDraft:
+                              client: OpenAlexClient | None) -> SettingsDraft:
     saved = {(journal.issn, journal.eissn): journal for journal in stored.draft.journals}
-    active_issns = {issn for journal in saved.values() for issn in journal.identifiers}
-    retained_by_issn = {issn: journal for journal in unfollowed for issn in journal.identifiers}
     from allfold.application.carsi_catalog import validate_carsi_service, CatalogError
     old_services = {service.id: service for service in stored.draft.access_services}
     services = []
@@ -999,17 +985,8 @@ def _resolve_settings_targets(draft: SettingsDraft, stored: SettingsLoadResult,
     journals = []
     for journal in draft.journals:
         old = saved.get((journal.issn, journal.eissn))
-        retained = retained_by_issn.get(journal.key)
         if old is not None and journal.name == old.name:
             journals.append(journal)
-        elif (retained is not None and len(journal.identifiers) == 1 and journal.key not in active_issns
-              and normalized_title(journal.name) == normalized_title(retained.name)):
-            restored = restore_journal_configuration(retained, draft)
-            journals.append(restored.model_copy(update={
-                'group': journal.group or restored.group,
-                'labels': tuple(dict.fromkeys((*restored.labels, *journal.labels))),
-                'access_service_id': journal.access_service_id or restored.access_service_id,
-            }))
         else:
             journals.append(verify_journal(stored.journal_registry, journal, client=client))
     return replace(draft, journals=tuple(journals), access_services=tuple(services))

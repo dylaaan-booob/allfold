@@ -35,8 +35,12 @@ const libraryCanvas=(()=>{
     ctx.save();ctx.globalAlpha*=alpha;ctx.fillStyle=color;
     quad.forEach(([x,y])=>ctx.fillRect(x-2.5,y-2.5,5,5));ctx.restore();
   }
-  const sourceIdentity=journal=>({value:journal.issn || journal.eissn || '—',
-    label:journal.issn?'ISSN':journal.eissn?'eISSN':'ISSN / eISSN'});
+  function sourceIdentity(source) {
+    if(source.issn)return {value:source.issn,label:'ISSN'};
+    if(source.eissn)return {value:source.eissn,label:'eISSN'};
+    if(source.sourceId)return {value:source.sourceId,label:'OpenAlex'};
+    return {value:source.sourceType || '',label:''};
+  }
   const font=(appearance,role,size,weight=400)=>`${weight} ${appearance.sizes[size]}px ${appearance.fonts[role]}`;
   function spine(ctx,q,ox,oy,k,identity,appearance,paper,ink){
     ctx.save();
@@ -48,7 +52,7 @@ const libraryCanvas=(()=>{
     ctx.font=font(appearance,'mono','body');ctx.fillText(identity.value,8,48,84);
     ctx.restore();
   }
-  // GRID, Journal File, Crop and ARRAY use original image pixels.
+  // GRID, Source File, Crop and ARRAY use original image pixels.
   function coverCrop(width,height,crop){
     const size=Math.min(width,height);
     return crop || {x:(width-size)/2,y:(height-size)/2,size};

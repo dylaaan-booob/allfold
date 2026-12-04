@@ -56,7 +56,7 @@ class WoSBrowserQuery:
     def execute(self, *, inputs, service_id: str, query: str, cancel_event: threading.Event,
                 workflow_id: str, progress_callback=None, limit: int | None = None,
                 records_callback: Callable[[tuple[ProviderWorkEvidence, ...], int, int | None], None] | None = None,
-                deadline: float | None = None, followed_issns: tuple[str, ...] | None = None) -> WoSQueryResult:
+                deadline: float | None = None, scope_issns: tuple[str, ...] | None = None) -> WoSQueryResult:
         """Stream evidence and per-batch raw counts, or collect evidence for the caller."""
         if not isinstance(workflow_id, str) or not re.fullmatch(r'[a-zA-Z0-9_-]{1,128}', workflow_id):
             raise ValueError('WoS requires a valid workflow identity')
@@ -64,7 +64,7 @@ class WoSBrowserQuery:
             raise ValueError('WoS requires a native query')
         if limit is not None and (type(limit) is not int or limit <= 0):
             raise ValueError('WoS acquisition limit must be a positive integer')
-        scope_issns = None if followed_issns is None else frozenset(normalize_journal_issn(issn) for issn in followed_issns)
+        scope_issns = None if scope_issns is None else frozenset(normalize_journal_issn(issn) for issn in scope_issns)
         if scope_issns == frozenset():
             return WoSQueryResult((), 'empty', (), 0, None, None, 0, 'empty_scope', None)
         saved = inputs.browser
@@ -186,7 +186,7 @@ class WoSBrowserQuery:
                 issues.append(f'record_{position}_unusable')
                 continue
             if scope_issns is not None and scope_issns.isdisjoint(evidence.journal_issns):
-                issues.append(f'record_{position}_outside_followed_issns')
+                issues.append(f'record_{position}_outside_scope_issns')
                 continue
             ut = evidence.external_ids.wos
             if ut in task['seen_uts']:

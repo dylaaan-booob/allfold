@@ -25,7 +25,7 @@ test('Style applies ordinary combinations and independent display sizes across n
   const {stdout}=await run(t,require('electron'),[path.join(__dirname,'workspace-layout-dom.fixture.cjs'),'--style']);
   assert.match(stdout,/STYLE DOM PASS/);
 });
-test('GRID organizes filtered Journals in the shared Library draft',async t=>{
+test('GRID and ARRAY share the Service-organized Source directory',async t=>{
   const {stdout}=await run(t,require('electron'),[path.join(__dirname,'workspace-layout-dom.fixture.cjs'),'--grid']);
   assert.match(stdout,/GRID DOM PASS/);
 });
@@ -42,7 +42,7 @@ test('Logs Reset and Browser Session remain available without a whole-Repository
   assert.match(stdout,/SETTINGS RESET DOM PASS/);
 });
 
-test('Library Sources browses Papers and saves platform follows and native Category',async t=>{
+test('Library Sources reviews conversion, opens Library Papers and configures Sources and Category',async t=>{
   const {stdout}=await run(t,require('electron'),[path.join(__dirname,'workspace-layout-dom.fixture.cjs'),'--library-sources']);
   assert.match(stdout,/LIBRARY SOURCES DOM PASS/);
 });

@@ -25,7 +25,7 @@ from electron_test_helpers import OfflineBridge
 from safety_config_helpers import current_library
 
 
-def test_native_wos_expression_keeps_its_own_operators_inside_the_followed_scope():
+def test_native_wos_expression_keeps_its_own_operators_inside_the_configured_scope():
     expression = 'TS=(“adaptive (nested)” NEAR/3 orga?i$*) OR TI=(feedback NOT delayed)'
 
     assert build_native_query(expression, ('1541-0420', '0006341x', '0006-341X'),
@@ -42,12 +42,12 @@ def test_native_wos_expression_keeps_its_own_operators_inside_the_followed_scope
     'TS=causal; TS=everything',
     'TS=causal\\',
 ])
-def test_native_wos_rejects_expressions_that_can_escape_the_followed_scope(expression):
+def test_native_wos_rejects_expressions_that_can_escape_the_configured_scope(expression):
     with pytest.raises(ValueError):
         build_native_query(expression, ('0006-341X',))
 
 
-def test_native_wos_requires_valid_followed_issns_and_calendar_dates():
+def test_native_wos_requires_valid_scope_issns_and_calendar_dates():
     assert build_native_query('TS=causal', ('0006-341X',)) == '(TS=causal) AND IS=(0006-341X)'
     with pytest.raises(ValueError):
         build_native_query('TS=causal', ())
@@ -223,7 +223,7 @@ def test_wos_reports_bad_export_rows_without_delivering_unverified_evidence(tmp_
     host = WorkspaceTaskHost(config, bridge=bridge, browser_lock=lock)
     query = WoSBrowserQuery(PreparedWoS(), bridge=bridge, browser_lock=lock, workspace_tasks=host)
     batches = []
-    result = query.execute(**wos_arguments(host), followed_issns=('1541-0420',),
+    result = query.execute(**wos_arguments(host), scope_issns=('1541-0420',),
                            records_callback=lambda *batch: batches.append(batch))
 
     good, bad = batches
@@ -231,7 +231,7 @@ def test_wos_reports_bad_export_rows_without_delivering_unverified_evidence(tmp_
     assert good[1:] == (2, 4) and bad == ((), 1, 4)
     assert result.status == 'partial' and result.reason == 'export_failed'
     assert result.retrieved == 3 and result.total == 4
-    assert any('outside_followed_issns' in issue for issue in result.limitations)
+    assert any('outside_scope_issns' in issue for issue in result.limitations)
     assert any('missing_EF' in issue for issue in result.limitations)
     assert bridge.calls[-1][0] == 'release_workflow_pages' and lock.owner is None
 

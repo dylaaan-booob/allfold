@@ -10,7 +10,7 @@ from settings_api_helpers import registry, seed_library
 from test_web_app import write_valid_config
 
 
-def test_source_registry_candidates_follow_with_their_qualified_identity(tmp_path, monkeypatch):
+def test_source_registry_candidates_add_with_their_qualified_identity(tmp_path, monkeypatch):
     config, _ = write_valid_config(tmp_path)
     seed_library(config)
 
@@ -28,31 +28,31 @@ def test_source_registry_candidates_follow_with_their_qualified_identity(tmp_pat
     with TestClient(create_app(config, electron_bridge=OfflineBridge()), base_url='http://localhost') as client:
         url = '/api/ui/library/sources'
 
-        def follow(source, **choice):
+        def add(source, **choice):
             saved = client.get(url).json()
-            response = client.post(url + '/preferences', json=dict(csrf_token=saved['csrf_token'],
-                base_revision=saved['revision'], source_key=source['key'], followed=True, **choice))
+            response = client.post(url + '/configuration', json=dict(csrf_token=saved['csrf_token'],
+                base_revision=saved['revision'], source_key=source['key'], action='add', **choice))
             assert response.status_code == 200, response.text
             return response.json()
 
         journal, = client.get(url + '/search', params={'q': '0006-341X'}).json()['candidates']
         assert journal['registry_type'] == 'journal'
         assert set(journal['identifiers']) == {'0006-341X', '1541-0420'}
-        assert follow(journal, journal_issn='0006-341X', journal_name='Fixture Journal')['source_key'] == 'issn:0006-341X'
+        assert add(journal, journal_issn='0006-341X', journal_name='Fixture Journal')['source_key'] == 'issn:0006-341X'
         assert not requests
 
         conference, = client.get(url + '/search', params={'q': 'S87654321'}).json()['candidates']
         assert conference['identity'] == dict(kind='openalex', source_id='S87654321')
         assert conference['registry_type'] == 'conference'
-        follow(conference)
-        data = client.get('/api/research/workspaces/views/read', params={'scope': 'followed_sources'}).json()
-        assert data['followed_journal_issns'] == ['0006-341X']
+        add(conference)
+        data = client.get('/api/research/workspaces/views/read', params={'scope': 'configured_sources'}).json()
+        assert data['default_journal_issns'] == ['0006-341X']
         assert {item['key']: item['source_type'] for item in data['items']} == {
             'issn:0006-341X': 'journal', 'openalex:S87654321': 'conference'}
         assert requests == ['/sources/S87654321', '/sources/S87654321']
 
 
-def test_full_bundled_registry_follows_nonjournal_via_its_native_source_id(tmp_path, monkeypatch):
+def test_full_bundled_registry_adds_nonjournal_via_its_native_source_id(tmp_path, monkeypatch):
     from pathlib import Path
     from allfold.application import journal_lookup
 
@@ -71,13 +71,13 @@ def test_full_bundled_registry_follows_nonjournal_via_its_native_source_id(tmp_p
             row, = client.get(url + '/search', params={'q': source_id}).json()['candidates']
             assert row['identity'] == {'kind': 'openalex', 'source_id': source_id}
             assert row['registry_type'] == kind
-            assert row['follow_options'] == []
+            assert row['add_options'] == []
         version = client.get(url).json()
-        result = client.post(url + '/preferences', json=dict(csrf_token=version['csrf_token'],
-            base_revision=version['revision'], source_key='openalex:S49978999', followed=True))
+        result = client.post(url + '/configuration', json=dict(csrf_token=version['csrf_token'],
+            base_revision=version['revision'], source_key='openalex:S49978999', action='add'))
         assert result.status_code == 200, result.text
-        followed = client.get('/api/research/workspaces/views/read', params={'scope': 'followed_sources'}).json()
-        assert followed['followed_journal_issns'] == []
+        followed = client.get('/api/research/workspaces/views/read', params={'scope': 'configured_sources'}).json()
+        assert followed['default_journal_issns'] == []
         assert [row['key'] for row in followed['items']] == ['openalex:S49978999']
 
 
@@ -107,7 +107,8 @@ def test_direct_openalex_source_id_joins_a_serial_and_even_without_its_carrier_i
         saved = client.get('/api/ui/library/sources').json()
         index = {row['key']: row for row in saved['items']}
         assert {key: row['paper_count'] for key, row in index.items()} == {
-            'openalex:S9001': 2, 'openalex:S9002': 1, 'issn:1541-0420': 1}
+            'openalex:S9001': 2, 'openalex:S9002': 1, 'issn:1541-0420': 1,
+            'platform:arxiv': 0, 'platform:biorxiv': 0, 'platform:medrxiv': 0}
         assert index['openalex:S9001']['actual_identifiers'] == ['0006-341X', '1541-0420']
         query = dict(scope='library_papers', repository_id=saved['repository_id'], source_key='openalex:S9001')
         assert [row['title'] for row in client.get('/api/research/workspaces/views/read', params=query).json()['items']] == [

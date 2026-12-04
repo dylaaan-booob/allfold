@@ -970,9 +970,13 @@ class PaperRepository:
         except ValueError as error:
             raise PaperDatabaseCorrupt("Invalid saved literature summary") from error
 
-    def library_source_facts(self):
-        """Return only saved bibliography needed by the Source directory."""
+    def library_source_facts(self, *, expected_revision=None):
+        """Read the bibliography needed by the Source directory at one Repository revision."""
         with self._database.transaction() as connection:
+            if expected_revision is not None:
+                revision = connection.execute("SELECT revision FROM repository_state WHERE singleton = 1").fetchone()[0]
+                if revision != expected_revision:
+                    raise StaleWriteError("Paper sources changed during the Repository read")
             return tuple(self._library_source_facts(connection))
 
     @staticmethod

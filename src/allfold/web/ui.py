@@ -85,7 +85,7 @@ def install_ui(app: FastAPI, csrf_token: str) -> None:
             # Paper projections already carry JSON values. Avoid re-encoding the
             # whole shared catalogue for an initial/reconnect fetch.
             return JSONResponse(dict(repository_id=str(repository.repository_id) if repository.repository_id else None,
-                revision=repository.revision,
+                revision=repository.revision, association_revision=view.association_revision,
                 observation=view.observation, initialized=repository.initialized, papers=list(view.papers.values()),
                 sources=[dict(key=key, name=name) for key, name in view.sources], csrf_token=csrf_token),
                 headers={"Cache-Control": "no-store"})

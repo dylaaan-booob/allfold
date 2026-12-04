@@ -451,7 +451,11 @@ def test_partial_output_save_rebinds_fresh_lifetime_to_actual_old_path(tmp_path,
         opened = client.get('/api/ui/settings').json()
         submitted = form(opened)
         submitted['output_dir'] = 'requested-but-not-saved'
-        submitted['settings_group'] = [*opened['values']['library']['groups'], 'Additional Group']
+        from allfold.config import AccessService
+        service = AccessService.create('Fixture portal', 'https://example.org/', access_method='manual')
+        for field, value in (('service_id', service.id), ('service_name', service.name),
+                             ('service_access_url', service.access_url), ('service_access_method', service.access_method)):
+            submitted[field].append(value)
         result = client.post('/settings/save', data=submitted).json()
         assert result['save']['outcome'] == 'PARTIAL_SAVE' and not result['saved']
         assert result['values']['output_dir'] == 'requested-but-not-saved'

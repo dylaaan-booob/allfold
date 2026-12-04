@@ -14,7 +14,7 @@ def test_real_openalex_catalog_preserves_source_identity_and_verified_alias():
     path = Path(__file__).resolve().parents[1] / 'resources/journal-registry.sqlite'
     old, = [c for c in search_journals(path, 'Ganhanqu Yanjiu') if c['name'] == 'Arid Zone Research']
     assert '1001-4675' in old['identifiers']
-    assert old['follow_options'] == [{'name': 'Ganhanqu Yanjiu', 'identifier': '1001-4675'}]
+    assert old['add_options'] == [{'name': 'Ganhanqu Yanjiu', 'identifier': '1001-4675'}]
 
 
 def test_source_lookup_accepts_exact_source_id_in_existing_custom_registry(tmp_path):
@@ -22,7 +22,7 @@ def test_source_lookup_accepts_exact_source_id_in_existing_custom_registry(tmp_p
     before = path.read_bytes()
     row, = search_sources(path, 'https://openalex.org/s1', client=object())
     assert (row['source_id'], row['type'], row['name']) == ('S1', 'journal', 'Biometrics')
-    assert row['follow_options'] == [{'name': 'Biometrics', 'identifier': '0006-341X'}]
+    assert row['add_options'] == [{'name': 'Biometrics', 'identifier': '0006-341X'}]
     assert path.read_bytes() == before
 
 
@@ -98,10 +98,10 @@ def test_catalog_line_separators_are_visible_but_require_a_single_line_saved_nam
     path = registry(tmp_path, [(catalog_name, (identifier,), None, ('Single Line',))])
     by_id, = search_journals(path, identifier)
     assert by_id['name'] == catalog_name
-    assert by_id['follow_options'] == []
+    assert by_id['add_options'] == []
     entered = 'Single' + separator + 'Line'
     exact, = search_journals(path, entered)
-    assert exact['follow_options'] == []
+    assert exact['add_options'] == []
     with pytest.raises(ConfigurationError, match='Markdown'):
         verify_journal(path, JournalConfig(name=entered, issn=identifier))
     source, target = tmp_path / 'source.yaml', tmp_path / 'target.yaml'
@@ -134,12 +134,12 @@ def test_literal_substrings_match_aliases_and_unusable_candidates_remain_visible
     assert [row['source_id'] for row in search_journals(path, '_10%')] == ['S1']
     rows = search_journals(path, '年報')
     assert {row['source_id'] for row in rows} == {'S1', 'S2'}
-    assert next(row for row in rows if row['source_id'] == 'S2')['follow_options'] == []
-    assert search_journals(path, 'title  #1')[0]['follow_options'] == [
+    assert next(row for row in rows if row['source_id'] == 'S2')['add_options'] == []
+    assert search_journals(path, 'title  #1')[0]['add_options'] == [
         {'name': 'title  #1', 'identifier': '0006-341X'}]
     bad, = search_journals(path, '0090-5364')
-    assert bad['name'] == 'Unsafe | Main' and not bad['follow_options']
-    assert search_journals(path, 'Old safe name')[0]['follow_options'] == [
+    assert bad['name'] == 'Unsafe | Main' and not bad['add_options']
+    assert search_journals(path, 'Old safe name')[0]['add_options'] == [
         {'name': 'Old safe name', 'identifier': '0090-5364'}]
 
 
@@ -152,7 +152,7 @@ def test_hidden_same_number_and_name_prevents_irreproducible_follow(tmp_path):
     path = registry(tmp_path, [(name, (shared,), None, ()) for name in names])
     results = search_journals(path, shared)
     assert len(results) == 50 and results[0]['source_id'] == 'S1'
-    assert not results[0]['follow_options']
+    assert not results[0]['add_options']
     with pytest.raises(ConfigurationError, match='ambiguous'):
         verify_journal(path, JournalConfig(name='Duplicate', issn=shared))
     assert verify_journal(path, JournalConfig(name='Journal 1', issn=shared)).key == shared

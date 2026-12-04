@@ -1,14 +1,31 @@
 # Research scope and Services
 
-Each configuration keeps its own Library of followed Journals, order, Groups, Labels, Access Services and default Service assignments in SQLite. Sharing a Markdown file adds a research scope to the receiving configuration; it does not replace that configuration or change another configuration.
+Each configuration owns its configured Sources, saved Access Services, Journal
+assignments and preprint Categories in SQLite. **Library → Sources** shows this
+configuration alongside the actual sources of shared Papers and the three
+built-in preprint platforms. ARRAY and GRID use the same Service Directory and
+Source File. **No Service** means there is no saved assignment for that source.
+
+Use **Add Source** to search the Registry by name, ISSN or OpenAlex Source ID.
+Choose a verified ISSN for a Journal with serial identifiers. The Source File
+can remove a configured source and its Service assignment. Its formal Papers,
+Workspace memberships and Access Service remain available. Select a built-in
+platform in Sources to edit its Category. **View Papers** opens the papers actually
+associated with the selected source in Library.
+
+The first open converts older Library rows in SQLite. If obsolete detached
+assignments would be retired, **Review Library conversion** lists their ISSNs
+and Service names before you confirm. Current Sources, Categories, Services and
+applicable assignments carry over. Removed Journals stay outside the default
+search range.
 
 ## Identify and import Journals
 
 Choose **Import Research Scope**, select a UTF-8 Markdown file, review its Preview, then explicitly confirm the rows to add. Preview compares the supplied name and checksum-valid identifiers with the full set of matching Sources. A verified alias and its original identifier columns, including an eISSN alone, can be preserved in the saved Journal. When several unknown-role numbers belong to a Source, choose a single generic ISSN. Shared names and numbers can require an explicit choice. Sources without an identifier remain visible for disambiguation. Names that cannot be represented in a Scope cell require a verified, representable name.
 
-Directory errors and unresolved local candidates remain visible. A successful local miss permits the explicit online lookup. The followed scope includes the saved ISSN/eISSN. Selecting one number can omit works indexed under another. OpenAlex can group historical and current journals in a Source and return works from both periods.
+Directory errors and unresolved local candidates remain visible. A successful local miss permits the explicit online lookup. The default Keyword Search range includes the saved ISSN/eISSN. Selecting one number can omit works indexed under another. OpenAlex can group historical and current journals in a Source and return works from both periods.
 
-Existing Journals are skipped by default, including their Group, Labels and default Service. New registry entries and Journals retain their source order after existing entries. Preview identifies duplicates, identity conflicts, verified Services, Services requiring attention, GOKB outcomes and Unresolved rows. Resolve unsaved Settings before confirmation; stale revisions require a fresh Preview.
+Import skips existing Journals and preserves their saved Service. New registry entries and Journals retain their source order after existing entries. Preview identifies duplicates, identity conflicts, verified Services, Services requiring attention, GOKB outcomes and Unresolved rows. Resolve unsaved Settings before confirmation; stale revisions require a fresh Preview.
 
 ## Choose a Service
 
@@ -22,22 +39,18 @@ In a saved Journal's Service dialog, **Discover GOKB** queries current evidence.
 A unique reliable candidate is selected in the CARSI picker. Save it with
 **Save CARSI**, or choose another product. A failed query reports an error
 distinct from an empty result, and the picker remains available.
-The globally followed journal scope uses saved ISSNs and eISSNs. A Paper's
-actual source comes from its own bibliography and source evidence. Unfollowing
-a Journal leaves its Access Service association available to Papers with
-matching source identifiers. See [GOKB contract](gokb-api.md).
+A Paper's actual bibliography determines its source. A matching reliable ISSN
+can qualify a saved journal assignment for access. See [GOKB contract](gokb-api.md).
 
 ## Export and backup
 
-**Export User Data** generates Markdown from the current configuration's saved SQLite scope. It includes all Journals, their order, Groups, Labels, Services and assignments, including independent Services such as Web of Science. It excludes credentials, institution passwords, API keys, sessions, Workspace papers, Zotero data, and Registry data.
+**Export User Data** generates Markdown from the current configuration's saved SQLite scope. It includes configured Journals, saved Services and their assignments, including independent Services such as Web of Science. It excludes credentials, institution passwords, API keys, sessions, Workspace papers, Zotero data, and Registry data.
 
-Source preferences for arXiv, bioRxiv, medRxiv and OpenAlex identities without
-an explicit Journal ISSN scope stay in the local configuration. Confirming a
-Markdown import preserves those preferences.
+Categories for arXiv, bioRxiv, medRxiv and configured OpenAlex sources without a Journal ISSN stay in the local Library. Markdown import preserves both.
 
 For backup at the same configuration paths, preserve the private `.allfold/` directory along with YAML and other user data. For transfer to another location or configuration, export and import Markdown. Renaming a configuration changes its canonical scope identity.
 
-A new Library starts empty. To try the format below, import the [example Research Scope](../examples/research-scope.md) through Preview and Confirm.
+A new configuration starts with the built-in preprint platforms. To try the format below, import the [example Research Scope](../examples/research-scope.md) through Preview and Confirm.
 
 ## Markdown formats
 
@@ -50,37 +63,22 @@ For a name-only list, use bullets. A heading is optional:
 - Annals of Applied Statistics
 ```
 
-For identifiers, assignments or a supplied Service, use a table. Column order is flexible; optional columns may be omitted. Recognized Journal columns are `Journal` (also `Name` or `Title`), `ISSN`, `eISSN`, `Group`, `Label` (also `Labels`), `Service`, `Access URL` and `Access Method`. Separate multiple Labels with `;`. Names and cells must not contain literal pipes or newlines.
+For identifiers, assignments or a supplied Service, use a table. Column order is flexible; optional columns may be omitted. Recognized Journal columns are `Journal` (also `Name` or `Title`), `ISSN`, `eISSN`, `Service`, `Access URL` and `Access Method`. Names and cells must not contain literal pipes or newlines.
 
 ```markdown
 ## Journals
 
-| Journal | ISSN | Group | Labels | Service | Access Method | Access URL |
-| --- | --- | --- | --- | --- | --- | --- |
-| Biometrics | 0006-341X | Statistics | Methods; Follow | EBSCO | carsi | |
-| Annals of Applied Statistics | 1932-6157 | Statistics | Follow | Project Euclid | manual | https://projecteuclid.org/ |
+| Journal | ISSN | Service | Access Method | Access URL |
+| --- | --- | --- | --- | --- |
+| Biometrics | 0006-341X | EBSCO | carsi | |
+| Annals of Applied Statistics | 1932-6157 | Project Euclid | manual | https://projecteuclid.org/ |
 ```
 
 A supplied CARSI production must match the bundled CARSI catalog exactly. An existing CARSI Service for that production is reused with its local ID and settings preserved. A new Service uses the official URL; an imported CARSI URL is never trusted. `manual` requires the supplied public HTTP(S) URL, and a same-name local Manual Service with different settings remains a conflict. A blank Service means Unresolved unless the user opts into GOKB and a unique reliable candidate is found. Choosing Unresolved explicitly in Preview keeps it unresolved. A valid supplied Service skips GOKB even when the query option is enabled. Service choices are configuration-local preferences, not proof of access or entitlement.
 
-To share independent Services or preserve empty Group/Label entries and their order, add the following tables. Journal `Service` cells refer to these definitions by name:
+To share independent Services, include their definitions by name:
 
 ```markdown
-## Groups
-
-| Group |
-| --- |
-| Statistics |
-| Later |
-
-## Custom Labels
-
-| Label |
-| --- |
-| Methods |
-| Follow |
-| Unused |
-
 ## Access Services
 
 | Service | Access URL | Access Method |
@@ -90,7 +88,7 @@ To share independent Services or preserve empty Group/Label entries and their or
 | Project Euclid | https://projecteuclid.org/ | manual |
 ```
 
-Export User Data writes this portable named format, preserving Journal, registry and Service order and assignments. The previous six-column `Journal / ISSN / eISSN / Access Service ID / Group / Labels` table is also accepted with its accompanying `Service ID / Service / Access URL / Access Method` definitions. Those foreign IDs are references within the imported file only; Allfold verifies definitions and creates or reuses local Service identities. Missing, invalid or conflicting Service definitions remain visible for correction while valid Journals can still be added without a Service.
+Export User Data writes this portable format, preserving Journal and Service order and assignments. Import can also resolve foreign Access Service IDs from the file’s Service definitions. Those foreign IDs are references within the imported file only; Allfold verifies definitions and creates or reuses local Service identities. Missing, invalid or conflicting Service definitions remain visible for correction while valid Journals can still be added without a Service.
 
 Preview offers per-row Skip, identity candidates with source evidence, editable names/ISSNs and CARSI/Manual/Unresolved corrections. Choose **Update Preview** after edits; Confirm uses only that verified Preview. Imported identifiers that overlap multiple saved Journals are conflicts requiring correction. A single existing identity is skipped before lookup, preserving its saved fields. Preview tokens are temporary and are invalidated by changed source, choices or Settings revisions; they do not survive application restart.
 

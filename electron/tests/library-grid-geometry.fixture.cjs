@@ -4,8 +4,8 @@ const assert=require('node:assert/strict');
 module.exports=async function verifyGridGeometry({js,click,ready,capture,settings}){
   const grid='#s-journals',viewport=grid+' .s-grid-viewport',density='#s-grid-density';
   const card=id=>grid+' [data-journal="'+id+'"]';
-  const selected="document.getElementById('s-journal-file').dataset.journalKey";
-  const groupButton='#s-journal-scope [data-sidebar-trigger=subject]',fileButton='[data-sidebar-trigger=file]';
+  const selected="document.getElementById('s-source-file').dataset.sourceKey";
+  const groupButton='#s-journal-scope [data-sidebar-trigger=access]',fileButton='[data-sidebar-trigger=file]';
   const paint=()=>js('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))');
   async function geometry(){
     await paint();
@@ -36,16 +36,22 @@ module.exports=async function verifyGridGeometry({js,click,ready,capture,setting
     const selected=document.querySelector('#s-journals [data-current=true] .s-card-art').getBoundingClientRect();
     return selected.top>=bounds.top-1 && selected.bottom<=bounds.bottom+1;
   })()`);
-  const {groups,journals}=settings.values.library;
-  const expected=[...groups,null].map(group=>journals.filter(j=>(j.group || null)===group)).filter(section=>section.length);
+  const {access_services:services,journals}=settings.values.library;
+  const entries=services.map(service=>({name:service.name,
+    items:journals.filter(journal=>journal.access_service_id===service.id)
+      .map(journal=>({key:'issn:'+journal.issn,name:journal.name}))})).filter(section=>section.items.length);
+  entries.push({name:'No Service',items:[
+    {key:'platform:arxiv',name:'arXiv'},{key:'platform:biorxiv',name:'bioRxiv'},{key:'platform:medrxiv',name:'medRxiv'},
+    ...journals.filter(journal=>!journal.access_service_id).map(journal=>({key:'issn:'+journal.issn,name:journal.name}))]});
+  const expected=entries.map(section=>section.items.map(row=>row.key));
   await ready(`document.querySelector('${viewport} [data-journal]') && document.querySelector('${viewport}').dataset.columns`);
   assert.deepEqual(await js(`Array.from(document.querySelector('${density}').options,o=>Number(o.value))`),[12,24,48,80]);
   assert.equal(await js(`document.querySelector('${density}').value`),'24');
   const standard=await geometry();
-  assert.deepEqual(standard.headings,expected.map(section=>[section[0].group || 'Ungrouped',section.length]));
-  assert.deepEqual(standard.groups,expected.map(section=>section.map(j=>j.issn)));
-  assert.deepEqual(standard.names,expected.flat().map(j=>[j.name,j.name]));
-  const first=expected[0][0].issn,last=expected.at(-1).at(-1).issn;
+  assert.deepEqual(standard.headings,entries.map(section=>[section.name,section.items.length]));
+  assert.deepEqual(standard.groups,expected);
+  assert.deepEqual(standard.names,entries.flatMap(section=>section.items.map(item=>[item.name,item.name])));
+  const first=expected[0][0],last=expected.at(-1).at(-1);
   await click(card(first));
   await js(`window.gridFixtureCard=document.querySelector('${card(first)}')`);
   let previousSide=Infinity;
@@ -68,13 +74,13 @@ module.exports=async function verifyGridGeometry({js,click,ready,capture,setting
   await capture('ui06-grid-standard');
   const columns=standard.columns[0];
   const group=expected.findIndex((items,i)=>i<expected.length-1 && items.length%columns);
-  assert.ok(group>=0,'The fixture needs an incomplete final row and a following Group');
-  const finalRow=expected[group],from=finalRow.at(-1).issn;
-  const target=expected[group+1][Math.min((finalRow.length-1)%columns,expected[group+1].length-1)].issn;
+  assert.ok(group>=0,'The fixture needs an incomplete final row and a following Service section');
+  const finalRow=expected[group],from=finalRow.at(-1);
+  const target=expected[group+1][Math.min((finalRow.length-1)%columns,expected[group+1].length-1)];
   await js(`document.querySelector('${card(from)}').focus()`);
   await expectKey('ArrowDown',target);await expectKey('ArrowUp',from);
   await expectKey('Home',first);
-  await expectKey('ArrowRight',expected[0][1].issn);await expectKey('ArrowLeft',first);
+  await expectKey('ArrowRight',expected[0][1]);await expectKey('ArrowLeft',first);
   // Find the first column of the physical row nearest one viewport below the current row.
   const pageTarget=await js(`(()=>{
     const view=document.querySelector('${viewport}'),rows=new Map();
@@ -106,7 +112,7 @@ module.exports=async function verifyGridGeometry({js,click,ready,capture,setting
 
   // Browse away from the selection. Keep the first visible row under the same scroll offset.
   const anchor=await js(`(()=>{
-    const v=document.querySelector('${viewport}'),node=document.querySelector('${card(expected[1][0].issn)}');
+    const v=document.querySelector('${viewport}'),node=document.querySelector('${card(expected[1][0])}');
     v.scrollTop+=node.getBoundingClientRect().top-v.getBoundingClientRect().top+8;
     return {id:node.dataset.journal,offset:node.getBoundingClientRect().top-v.getBoundingClientRect().top};
   })()`);

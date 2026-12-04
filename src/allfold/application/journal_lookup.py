@@ -6,7 +6,7 @@ import re
 
 from allfold.config import ConfigurationError, JournalConfig, normalize_journal_issn, validate_exchange_journals
 from allfold.identifiers import normalize_openalex_source_id
-from allfold.persistence.journal_registry import (follow_name, follow_options, local_candidates, local_source_candidates,
+from allfold.persistence.journal_registry import (configuration_name, add_options, local_candidates, local_source_candidates,
     title_matches)
 from allfold.providers.openalex import OpenAlexNotFoundError, OpenAlexRequestError, SOURCE_ISSN_BATCH_LIMIT
 
@@ -103,7 +103,7 @@ def _search(registry_path, query, *, client, limit, journals_only):
     query = query.strip()
     if not query or limit == 0:
         return []
-    local = local_source_candidates(registry_path, query, limit=limit, for_follow=True, journals_only=journals_only)
+    local = local_source_candidates(registry_path, query, limit=limit, for_configuration=True, journals_only=journals_only)
     if local:
         return local
     identifier = _valid_issn(query)
@@ -117,18 +117,18 @@ def _search(registry_path, query, *, client, limit, journals_only):
             matches = (_live_id_candidates(source_id, provider) if source_id else
                        _live_name_candidates(query, provider, journals_only=journals_only))
             rows = matches[:limit]
-            numbers = dict.fromkeys(issn for row in rows if row['type'] == 'journal' and follow_name(row, query)
+            numbers = dict.fromkeys(issn for row in rows if row['type'] == 'journal' and configuration_name(row, query)
                                     for issn in row['identifiers'])
             checked = [issn for issn in list(numbers)[:SOURCE_ISSN_BATCH_LIMIT] if not local_candidates(registry_path, issn)]
             peers, complete = _live_issn_candidates(checked, provider) if checked else ([], True)
     journals = [row for row in rows if row['type'] == 'journal']
     journal_peers = [row for row in peers if row['type'] == 'journal']
     for row in journals:
-        name = follow_name(row, query)
+        name = configuration_name(row, query)
         unique = [issn for issn in row['identifiers'] if complete and name and issn in checked
                   and uniquely_identifies(row, name, (issn,), journals)
                   and uniquely_identifies(row, name, (issn,), journal_peers)]
-        row['follow_options'] = follow_options(name, unique)
+        row['add_options'] = add_options(name, unique)
     return rows
 
 

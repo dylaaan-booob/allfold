@@ -13,10 +13,10 @@ from allfold.persistence.user_state import compare_write_user_state, read_user_s
 REGISTRY_FIXTURE = "resources/journal-registry.sqlite"
 
 
-def seed_library(config, *journals, groups=(), custom_labels=(), access_services=()):
+def seed_library(config, *journals, access_services=()):
     saved = read_user_state(config, allow_missing=True)
     return compare_write_user_state(config,
-        LibraryState(journals, groups, custom_labels, access_services), saved.revision)
+        LibraryState(journals, access_services), saved.revision)
 
 
 def registry(root, rows=None):
@@ -83,10 +83,10 @@ def form(state):
         "institution_name", "institution_idp_entity_id",
     )}
     data.update({f"provider_alias_{key}": value for key, value in v["provider_aliases"].items()})
-    data.update(csrf_token=state["csrf_token"], settings_group=library["groups"], settings_custom_label=library["custom_labels"], provider_order=v["provider_order"])
+    data.update(csrf_token=state["csrf_token"], provider_order=v["provider_order"])
     data["institution_use_shibboleth"] = "1" if v["institution_use_shibboleth"] else ""
     for source, mapping in (
-        ("journals", {"journal_name": "name", "journal_issn": "issn", "journal_eissn": "eissn", "journal_group": "group", "journal_labels": "labels",
+        ("journals", {"journal_name": "name", "journal_issn": "issn", "journal_eissn": "eissn",
                       "journal_access_service_id": "access_service_id"}),
         ("access_services", {"service_id": "id", "service_name": "name",
                              "service_access_url": "access_url", "service_access_method": "access_method"}),

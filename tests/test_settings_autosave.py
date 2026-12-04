@@ -7,7 +7,7 @@ from safety_config_helpers import current_library
 
 
 def patch_body(state, **changes):
-    library = {key: changes.pop(key) for key in ('journals', 'access_services', 'groups', 'custom_labels')
+    library = {key: changes.pop(key) for key in ('journals', 'access_services')
                if key in changes}
     if library:
         changes['library'] = library
@@ -35,38 +35,39 @@ def test_autosave_updates_only_supplied_library_collections(tmp_path):
     with TestClient(create_app(config, electron_bridge=OfflineBridge()), base_url='http://localhost') as client:
         opened = client.get('/api/ui/settings').json()
         original = opened['values']['library']
-        saved = client.post(endpoint, json=patch_body(opened, custom_labels=['Independent Label'])).json()
+        retained = {'id': 'svc_' + '1'*32, 'name': 'Second Service', 'access_method': 'manual',
+                    'access_url': 'https://example.org/'}
+        edited_services = [*original['access_services'], retained]
+        saved = client.post(endpoint, json=patch_body(opened, access_services=edited_services)).json()
         assert saved['saved']
         row, = original['journals']
-        edited = row | {'group': 'New group'}
-        stale = client.post(endpoint, json=patch_body(opened, journals=[edited], groups=['New group'])).json()
+        edited = row | {'access_service_id': retained['id']}
+        stale = client.post(endpoint, json=patch_body(opened, journals=[edited])).json()
         assert stale['outcome'] == 'REVISION_CONFLICT'
-        applied = client.post(endpoint, json=patch_body(saved, journals=[edited], groups=['New group'])).json()
+        applied = client.post(endpoint, json=patch_body(saved, journals=[edited])).json()
         assert applied['saved']
-        assert applied['values']['library'] == original | {
-            'journals': [edited], 'groups': ['New group'], 'custom_labels': ['Independent Label']}
+        assert applied['values']['library'] == {'journals': [edited], 'access_services': edited_services}
         accepted = client.get('/api/ui/library').json()['library']
         assert accepted['journals'][0]['issn'] == journal.issn
+        assert accepted['journals'][0]['access_service_id'] == retained['id']
         assert accepted['access_services'][0]['id'] == service.id
-        assert accepted['custom_labels'] == ['Independent Label']
 
 
-def test_journal_move_saves_group_and_order_together_across_restart(tmp_path):
+def test_journal_service_and_order_save_together_across_restart(tmp_path):
     from allfold.config import JournalConfig
     from settings_api_helpers import seed_library
 
     config, _, biometrics, service = current_library(tmp_path)
     annals = JournalConfig(name='Annals', issn='0090-5364')
     applied = JournalConfig(name='Annals of Applied Statistics', issn='1932-6157',
-                            access_service_id=service.id, labels=('Read',))
-    seed_library(config, biometrics, annals, applied, groups=('Statistics',),
-                 custom_labels=('Read',), access_services=(service,))
+                            access_service_id=service.id)
+    seed_library(config, biometrics, annals, applied, access_services=(service,))
     endpoint = '/api/ui/settings/autosave'
     with TestClient(create_app(config, electron_bridge=OfflineBridge()), base_url='http://localhost') as client:
         opened = client.get('/api/ui/settings').json()
         original = opened['values']['library']
         first, middle, last = original['journals']
-        moved = [last | {'group': first['group']}, first, middle]
+        moved = [last | {'access_service_id': ''}, first, middle]
         saved = client.post(endpoint, json=patch_body(opened, journals=moved)).json()
         assert saved['saved']
         stale = client.post(endpoint, json=patch_body(opened, journals=original['journals'])).json()
@@ -142,8 +143,7 @@ def test_partial_save_publishes_the_committed_settings_and_structure(tmp_path, m
             ready = socket.receive_json()
             endpoint = '/api/ui/settings?accepted=true'
             opened = client.get(endpoint).json()
-            groups = [*opened['values']['library']['groups'], 'New group']
-            request = form(opened) | {'name': 'Uncommitted monitor', 'settings_group': groups}
+            request = form(opened) | {'name': 'Uncommitted monitor', 'journal_access_service_id': ['']}
             saved = client.post('/settings/save', data=request).json()
             assert saved['save']['outcome'] == 'PARTIAL_SAVE'
             required = {'settings', 'library'}
@@ -153,7 +153,7 @@ def test_partial_save_publishes_the_committed_settings_and_structure(tmp_path, m
                 required -= {change['domain'] for change in event['changes']}
             actual = client.get(endpoint).json()['values']
             assert actual['name'] == opened['values']['name']
-            assert actual['library']['groups'] == groups
+            assert actual['library']['journals'][0]['access_service_id'] == ''
 
 
 def test_saved_repository_path_change_advances_context_before_initialization(tmp_path):
@@ -624,7 +624,7 @@ def test_config_temp_fsync_failure_preserves_yaml_and_accepted_state(tmp_path, m
         assert saved['name'] == app.state.workspace_tasks.accepted.config.name == original['values']['name']
 
 
-def test_adding_a_previously_followed_journal_restores_its_saved_range(tmp_path):
+def test_adding_a_removed_journal_uses_only_the_new_issn_and_service_configuration(tmp_path):
     from allfold.config import AccessService, JournalConfig
     from settings_api_helpers import registry, seed_library
     from test_web_app import write_valid_config
@@ -632,18 +632,17 @@ def test_adding_a_previously_followed_journal_restores_its_saved_range(tmp_path)
     config, _ = write_valid_config(tmp_path)
     registry(tmp_path, [('Biometrics', ('0006-341X', '1541-0420'), 'Fixture Publisher', ())])
     service = AccessService.create('Archive service', 'https://example.org/', access_method='manual')
-    journal = JournalConfig(name='Biometrics', issn='0006-341X', eissn='1541-0420', group='Statistics',
-                            labels=('Read',), access_service_id=service.id)
-    seed_library(config, journal, groups=('Statistics',), custom_labels=('Read',), access_services=(service,))
+    journal = JournalConfig(name='Biometrics', issn='0006-341X', eissn='1541-0420', access_service_id=service.id)
+    seed_library(config, journal, access_services=(service,))
     with TestClient(create_app(config, electron_bridge=OfflineBridge()), base_url='http://localhost') as client:
         settings = '/api/ui/settings'
         initial = client.get(settings).json()
         archive = client.post(settings + '/autosave', json=patch_body(initial, journals=[])).json()
         assert archive['saved'] and archive['values']['library']['journals'] == []
-        only_selected = {'name': 'Biometrics', 'issn': '1541-0420', 'eissn': '', 'group': '', 'labels': '',
+        only_selected = {'name': 'Biometrics', 'issn': '1541-0420', 'eissn': '',
                          'access_service_id': ''}
         restored = client.post(settings + '/autosave', json=patch_body(archive, journals=[only_selected])).json()
         assert restored['saved']
-        assert restored['values']['library']['journals'] == initial['values']['library']['journals']
-        followed = client.get('/api/research/workspaces/views/read', params={'scope': 'followed_sources'}).json()
-        assert followed['followed_journal_issns'] == ['0006-341X', '1541-0420']
+        assert restored['values']['library']['journals'] == [only_selected]
+        followed = client.get('/api/research/workspaces/views/read', params={'scope': 'configured_sources'}).json()
+        assert followed['default_journal_issns'] == ['1541-0420']

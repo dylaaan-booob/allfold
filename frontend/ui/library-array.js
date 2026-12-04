@@ -719,7 +719,7 @@ const libraryShelves = (() => {
   function replayUnavailableReason() {
     if(!replayInspectorAvailable || !window.visualDebug.enabled || blocked())
       return 'Open the Developer Inspector to replay.';
-    if(!arrayActive() || !inspecting())return 'Open a Journal Inspection to replay.';
+    if(!arrayActive() || !inspecting())return 'Open a Source Inspection to replay.';
     if(!inspection.target || inspectionMoving())return 'Wait for the current Inspection to settle.';
     if(effectiveAppearance.reducedMotion)return 'Replay skipped while reduced motion is enabled.';
     if(!selectedJournal() || !scene || W<=0 || H<=0 || !inspectionReady())
@@ -909,7 +909,7 @@ const libraryShelves = (() => {
     inspection.target=1;
     collectionControls.inert=true;
     journalView.hidden=false;
-    canvas.setAttribute('aria-label',journal.name+' · Journal Inspection');
+    canvas.setAttribute('aria-label',journal.name+' · Source Inspection');
     arrayStage.classList.add('inspecting');
     syncInspectionControls();
     presentArtwork();
@@ -1073,7 +1073,7 @@ const libraryShelves = (() => {
       wrapArrayTitle(journal.name,400,text=>g.measureText(text).width)
         .forEach((line,index)=>g.fillText(line,50,180+index*40));
       g.font = canvasFont('mono','coverIdentity');
-      g.fillText(journal.key || '—', 50, 420); g.fillStyle = effectiveAppearance.colors['text-muted']; g.fillText('GENERATED COVER', 50, 455);
+      g.fillText(sourceIdentity(journal).value, 50, 420); g.fillStyle = effectiveAppearance.colors['text-muted']; g.fillText('GENERATED COVER', 50, 455);
     }
     // RhinE draws blurred thumbnails under frost, and blends the sharp image in.
     const blur = document.createElement('canvas'); blur.width = blur.height = 128;
@@ -1257,7 +1257,7 @@ const libraryShelves = (() => {
     $('array-empty').hidden=shelves.length>0;
     if(!shelves.length)$('array-empty').textContent=emptyMessage;
     canvas.tabIndex=shelves.length?0:-1;
-    if(shelves.length && inspecting())canvas.setAttribute('aria-label',selectedJournal().name+' · Journal Inspection');
+    if(shelves.length && inspecting())canvas.setAttribute('aria-label',selectedJournal().name+' · Source Inspection');
     present();
   }
   function updateCover(key,detail) {
