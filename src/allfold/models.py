@@ -18,7 +18,7 @@ from pydantic import (
     model_validator,
 )
 
-from allfold.pdf_facts import PdfDiscoveryFacts
+from allfold.pdf_facts import PdfDiscoveryFacts, stable_discovery_url
 from allfold.source_identity import SourceIdentity
 
 NonEmptyStr = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
@@ -105,8 +105,16 @@ class MetadataSource(DomainModel):
     role: Literal["discovery", "supplement"] | None = None
     url: NonEmptyStr | None = None
     version: NonEmptyStr | None = None
+    pdf_url: NonEmptyStr | None = None
     licenses: tuple[NonEmptyStr, ...] = ()
     note: NonEmptyStr | None = None
+
+    @field_validator("pdf_url")
+    @classmethod
+    def validate_pdf_link(cls, value):
+        if value is not None and stable_discovery_url(value) != value:
+            raise ValueError("Native PDF links must be stable public URLs")
+        return value
 
     @field_validator("retrieved_at")
     @classmethod
@@ -119,7 +127,7 @@ class MetadataSource(DomainModel):
 class ProviderRecordRef(DomainModel):
     provider: NonEmptyStr
     record_id: NonEmptyStr
-    relation: Literal["preprint", "version"] | None = None
+    relation: Literal["preprint", "version", "published"] | None = None
     version_family: NonEmptyStr | None = None
     note: NonEmptyStr | None = None
 
@@ -163,6 +171,27 @@ class ProviderTopic(DomainModel):
     value: NonEmptyStr
     source: NonEmptyStr | None = None
     kind: NonEmptyStr | None = None
+    identifier: NonEmptyStr | None = None
+    role: Literal["primary", "major"] | None = None
+    namespace: NonEmptyStr | None = None
+    parent_identifier: NonEmptyStr | None = None
+
+
+class CitationCount(DomainModel):
+    """One Provider's last observed citation count."""
+
+    provider: NonEmptyStr
+    count: Annotated[int, Field(strict=True, ge=0)]
+    observed_at: datetime
+
+
+def latest_citation_counts(facts):
+    by_provider = {}
+    for fact in facts:
+        previous = by_provider.get(fact.provider)
+        if previous is None or fact.observed_at > previous.observed_at:
+            by_provider[fact.provider] = fact
+    return tuple(by_provider[key] for key in sorted(by_provider))
 
 
 class SourceFieldEvidence(DomainModel):
@@ -182,9 +211,12 @@ class ProviderWorkEvidence(DomainModel):
     document_types: tuple[NonEmptyStr, ...] = ()
     source_identity: SourceIdentity | None = None
     source_name: NonEmptyStr | None = None
+    source_type: NonEmptyStr | None = None
     references: tuple[ProviderRecordRef, ...] = ()
     citations: tuple[ProviderRecordRef, ...] = ()
     related_works: tuple[ProviderRecordRef, ...] = ()
+    associations: tuple[ProviderRecordRef, ...] = ()
+    citation_counts: tuple[CitationCount, ...] = ()
     journal_issns: tuple[str, ...] = ()
     volume: NonEmptyStr | None = None
     issue: NonEmptyStr | None = None
@@ -237,6 +269,7 @@ class CanonicalPaper(DomainModel):
     journal_issns: tuple[str, ...] = ()
     source_identity: SourceIdentity | None = None
     source_name: NonEmptyStr | None = None
+    source_type: NonEmptyStr | None = None
     volume: NonEmptyStr | None = None
     issue: NonEmptyStr | None = None
     pages: NonEmptyStr | None = None
@@ -244,6 +277,8 @@ class CanonicalPaper(DomainModel):
     references: tuple[ProviderRecordRef, ...] = ()
     citations: tuple[ProviderRecordRef, ...] = ()
     related_works: tuple[ProviderRecordRef, ...] = ()
+    associations: tuple[ProviderRecordRef, ...] = ()
+    citation_counts: tuple[CitationCount, ...] = ()
     preprint_relations: tuple[ProviderRecordRef, ...] = ()
     topics: tuple[ProviderTopic, ...] = ()
     indexed_terms: tuple[ProviderTopic, ...] = ()

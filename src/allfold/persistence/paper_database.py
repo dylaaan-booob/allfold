@@ -16,7 +16,7 @@ from allfold.identifiers import strong_identifiers
 
 
 DATABASE_NAME = "papers.sqlite"
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 APPLICATION_ID = 0x41464C44  # AFLD; unrelated to configuration-level UserState.
 
 
@@ -424,8 +424,8 @@ class PaperDatabase:
         if connection.execute("PRAGMA application_id").fetchone()[0] != APPLICATION_ID:
             raise PaperDatabaseCorrupt("Not an Allfold Paper database")
         version = connection.execute("PRAGMA user_version").fetchone()[0]
-        if version not in (6, SCHEMA_VERSION):
-            raise UnsupportedPaperSchema(f"Unsupported Paper database schema {version}; supported versions are 6 and {SCHEMA_VERSION}")
+        if version not in (6, 7, SCHEMA_VERSION):
+            raise UnsupportedPaperSchema(f"Unsupported Paper database schema {version}; supported versions are 6 through {SCHEMA_VERSION}")
         return version
 
     def _repository_identity(self, connection):
@@ -452,7 +452,7 @@ class PaperDatabase:
         return self._repository_identity(connection)
 
     def migrate(self):
-        """Upgrade a bound AI01 database in its original transaction and inode."""
+        """Upgrade a bound Repository in its original transaction and inode."""
         if self._read_only or self.schema_version == SCHEMA_VERSION:
             return
         with self.transaction(write=True) as connection:
@@ -466,6 +466,16 @@ class PaperDatabase:
                 for statement in _RESEARCH_INDEXES:
                     connection.execute(statement)
                 self._index_legacy_research(connection)
+            if version in (6, 7):
+                # Before AI03 canonicalization put ordinary identity-link
+                # evidence into related_works. Preserve each entry as an
+                # association, including for Papers with frozen metadata.
+                for table, field in (("paper_metadata", "payload"), ("workspace_staging", "metadata")):
+                    connection.execute(f"""UPDATE {table}
+                        SET {field} = json_remove(json_set({field}, '$.associations',
+                              json_extract({field}, '$.related_works')), '$.related_works')
+                        WHERE json_type({field}, '$.associations') IS NULL
+                          AND json_array_length({field}, '$.related_works') > 0""")
                 connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
                 self._validate_schema(connection)
         self.schema_version = SCHEMA_VERSION

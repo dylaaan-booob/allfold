@@ -216,7 +216,7 @@ def test_openalex_locations_supply_preprint_ids_without_guessing_from_accepted_v
                  'source': {'id': 'https://openalex.org/S4306400194', 'display_name': 'arXiv'}, 'version': 'submittedVersion'},
                 {'landing_page_url': 'https://repository.example.test/record', 'version': 'acceptedVersion', 'is_accepted': True},
             ]}, SourceScope('journal', 'Journal'))
-    assert [(ref.provider, ref.record_id) for ref in record.related_ids] == [('arxiv', '2201.12345')]
+    assert [(ref.provider, ref.record_id) for ref in record.associations] == [('arxiv', '2201.12345')]
     assert len(record.locations) == 3 and not record.related_dois
     paper, = canonicalize_records((record,)).papers
     assert paper.metadata.first_public_at is None and not any(d.kind.value == 'accepted' for d in paper.date_evidence)

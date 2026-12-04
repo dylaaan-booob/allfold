@@ -290,16 +290,17 @@ class DiscoveryClient:
             raise DiscoveryError('Provider normalization unavailable')
         return normalizer(raw, source)
 
-    def europe_pages(self, query, *, result_type="core"):
+    def europe_pages(self, query, *, result_type="core", page_size=None):
         cursor, seen, count, advertised = '*', set(), 0, None
         while True:
+            size = self.page_size if page_size is None else page_size()
             data = self.request('/search', {'query':query, 'format':'json', 'resultType':result_type,
-                'pageSize':self.page_size, 'cursorMark':cursor})
+                'pageSize':size, 'cursorMark':cursor})
             total = _positive(data.get('hitCount'), 'hitCount')
             container = data.get('resultList')
             rows = container.get('result') if isinstance(container, dict) else None
-            if not isinstance(rows, list):
-                raise DiscoveryError('Europe PMC response is missing resultList')
+            if not isinstance(rows, list) or len(rows) > size:
+                raise DiscoveryError('Europe PMC response is missing or exceeds its result page')
             if advertised is not None and advertised != total or count + len(rows) > total:
                 raise ResultCountMismatch('Europe PMC: result count changed across pages')
             advertised = total

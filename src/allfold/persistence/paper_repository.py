@@ -12,7 +12,8 @@ from uuid import UUID, uuid4
 
 from allfold.abstract_text import normalize_abstract_text
 from allfold.identifiers import normalize_external_id, strong_identifiers
-from allfold.models import ExternalIds
+from allfold.source_identity import SerialSource
+from allfold.models import ExternalIds, latest_citation_counts
 from allfold.persistence.paper_database import (
     PaperDatabaseBusy, PaperDatabaseCorrupt, PaperDatabase, PaperStorageError, PaperDatabaseExists,
     PaperDatabaseMissing, UnsafePaperDatabase, UnsupportedPaperSchema,
@@ -151,18 +152,29 @@ def _aliases_json(identities, primary):
 
 def _merge_search_metadata(saved, incoming, *, allow_abstract=True):
     """Reuse saved bibliography and merge independently qualified Provider facts."""
-    keys = ("authors", "author_keywords", "publication_type", "publication_date")
+    keys = ("authors", "publication_type", "publication_date")
     changes = {key: getattr(saved, key) or getattr(incoming, key) for key in keys}
-    for key in ("indexed_terms", "topics", "references", "citations", "related_works"):
+    for key in ("author_keywords", "indexed_terms", "topics", "references", "citations", "related_works", "associations"):
         changes[key] = tuple(dict.fromkeys(getattr(saved, key) + getattr(incoming, key)))
     saved_venue = saved.source_name or saved.journal or saved.conference
     incoming_venue = incoming.source_name or incoming.journal or incoming.conference
     same_venue = saved_venue is None or incoming_venue is None or saved_venue == incoming_venue
-    if saved.source_identity is None and same_venue:
+    saved_source, incoming_source = saved.source_identity, incoming.source_identity
+    same_serial = (isinstance(saved_source, SerialSource) and isinstance(incoming_source, SerialSource)
+                   and bool(set(saved_source.identifiers).intersection(incoming_source.identifiers)))
+    if same_serial:
+        changes["source_identity"] = SerialSource(
+            issn=saved_source.issn or incoming_source.issn,
+            eissn=saved_source.eissn or incoming_source.eissn,
+            issn_l=saved_source.issn_l or incoming_source.issn_l,
+            other_issns=saved_source.identifiers + incoming_source.identifiers,
+            openalex_source_id=saved_source.openalex_source_id or incoming_source.openalex_source_id,
+        )
+    if saved_source is None and same_venue:
         changes["source_identity"] = incoming.source_identity
-    if (saved.source_identity is not None and saved.source_identity == incoming.source_identity
+    if (same_serial or saved_source is not None and saved_source == incoming_source
             or same_venue and (saved.source_identity is None or incoming.source_identity is None)):
-        for key in ("journal", "conference", "journal_issns", "source_name", "volume", "issue", "pages", "article_number"):
+        for key in ("journal", "conference", "journal_issns", "source_name", "source_type", "volume", "issue", "pages", "article_number"):
             changes[key] = getattr(saved, key) or getattr(incoming, key)
 
     sources = {}
@@ -178,6 +190,7 @@ def _merge_search_metadata(saved, incoming, *, allow_abstract=True):
             incoming_snapshots.append(fact)
 
     changes.update(
+        citation_counts=latest_citation_counts((*saved.citation_counts, *incoming.citation_counts)),
         sources=tuple(sources.values()), ordinary_dates=saved.ordinary_dates + incoming.ordinary_dates,
         preprints=saved.preprints + incoming.preprints, date_evidence=merge_dates(saved.date_evidence, incoming.date_evidence),
         preprint_evidence=merge_dates(saved.preprint_evidence, incoming.preprint_evidence),
