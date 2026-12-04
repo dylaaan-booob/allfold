@@ -14,7 +14,7 @@ The repository supplies source and a reproducible preparation entry. There is no
 
 ## Before distributing a packaged app
 
-Define and validate the installer build, bundled Python/UI content, platform support and signed/notarized artifact. Deliver applicable corresponding source and dependency notices, then verify an installed artifact with isolated local state. Signing credentials belong in an approved secret channel, not repository files.
+Define and validate the installer build, bundled Python/UI content, platform support and signed/notarized artifact. Deliver applicable corresponding source and dependency notices, including the locked PDF conversion components and their native libraries and model assets. Verify the installed artifact with isolated local state and exercise Layout conversion. Signing credentials belong in an approved secret channel, not repository files. [Document Processing dependencies](third-party.md#document-processing-dependencies).
 
 Repository creation, commits, tags, publishing and credentials require explicit authorization covering those actions. This document does not configure or authorize a release.
 

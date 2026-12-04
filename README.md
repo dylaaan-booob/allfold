@@ -133,4 +133,6 @@ history and diagnostics for the current configuration. See
 - [Release preparation](docs/release.md): source checks and distribution requirements.
 - [AGENTS](AGENTS.md): instructions for repository work.
 
-Python project code is MIT licensed under [LICENSE](LICENSE). Electron host adapters have separate AGPL-3.0-or-later licensing; see [Electron notices](electron/NOTICE.md) and [COPYING](electron/COPYING). Frontend assets retain their [individual sources and notices](frontend/ui/SOURCES.md).
+Allfold copyright © 2026 Adrian Gao. Allfold-owned code is licensed under
+AGPL-3.0-only. Retained adaptations, dependencies and assets carry their own
+terms and notices. [License](LICENSE) · [Third-party sources](docs/third-party.md).

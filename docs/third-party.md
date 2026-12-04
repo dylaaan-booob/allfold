@@ -1,9 +1,8 @@
 # Third-party sources and distribution
 
-Python project code remains MIT under [LICENSE](../LICENSE). Retained Electron
-host adapters and adapted Browser/Document sources remain AGPL-3.0-or-later; see
-[Electron NOTICE](../electron/NOTICE.md) and [COPYING](../electron/COPYING).
-Dependencies and assets retain their individual terms.
+Allfold-owned code is AGPL-3.0-only. Dependencies, retained adaptations and
+assets keep their individual terms and notices. [Project license](../LICENSE) ·
+[Electron notices](../electron/NOTICE.md) · [Retained Electron licenses](../electron/COPYING).
 
 - Frontend assets and complete notices: [SOURCES](../frontend/ui/SOURCES.md) and
   [licenses](../frontend/ui/licenses/).
@@ -29,6 +28,33 @@ Dependencies and assets retain their individual terms.
   · [SDK release](https://github.com/modelcontextprotocol/python-sdk/releases/tag/v1.30.0).
 - Pydoll 3.0.0: the Python adapter uses public APIs; retain its MIT notice from
   Electron NOTICE. No additional Chromium is supplied by that integration.
+
+## Document Processing dependencies
+
+- Python 3.12 installs the official PyMuPDF 2.2 wheel from the lock. Its
+  `pymupdf-layout` and `pymupdf4llm` requirements pin companion metadata packages.
+  The main wheel contains their implementations, Layout model assets, and the
+  MuPDF 1.28.6 native libraries. Allfold uses these Artifex components under
+  AGPLv3. Preserve their notices and corresponding source when redistributing
+  the wheel or its contents. [PyMuPDF build and source](https://github.com/pymupdf/PyMuPDF/tree/ac3ad01a923b647d7f963d288126259ca8a8fdbc)
+  · [PyMuPDF COPYING](https://github.com/pymupdf/PyMuPDF/blob/ac3ad01a923b647d7f963d288126259ca8a8fdbc/COPYING)
+  · [PyMuPDF4LLM source and license](https://github.com/pymupdf/pymupdf4llm/tree/5f481eb8c89919ed83c23de0989cca0661a8055d)
+  · [Layout source and license](https://github.com/ArtifexSoftware/pymupdf_layout/tree/6f009fbf65901119893c25c45632d067d0eb9a89)
+  · [MuPDF source archive](https://mupdf.com/downloads/archive/mupdf-1.28.6-source.tar.gz)
+  · [MuPDF third-party sources](https://github.com/ArtifexSoftware/mupdf/tree/1.28.6/thirdparty).
+- The locked ONNX Runtime CPU wheel has its MIT license and
+  `ThirdPartyNotices.txt`. Preserve both, the NumPy wheel's license bundle,
+  and the individual dependency notices. The added runtime dependencies also
+  include NetworkX, psutil and protobuf (BSD-3-Clause), tabulate (MIT), and
+  FlatBuffers (Apache-2.0). [ONNX Runtime](https://pypi.org/project/onnxruntime/1.32.0/)
+  · [NumPy](https://pypi.org/project/numpy/2.5.5/)
+  · [NetworkX](https://pypi.org/project/networkx/3.7/)
+  · [psutil](https://pypi.org/project/psutil/7.2.2/)
+  · [protobuf](https://pypi.org/project/protobuf/7.36.2/)
+  · [tabulate](https://pypi.org/project/tabulate/0.10.0/)
+  · [FlatBuffers license](https://github.com/google/flatbuffers/blob/v25.12.19/LICENSE).
+
+## Retained sources
 
 Zotero Local API, attachment communication, active Enrich and the full Translator
 Runtime are retired. Setup/CI no longer obtain or assemble translation-only

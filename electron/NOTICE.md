@@ -1,9 +1,9 @@
 # Electron / Zotero source and licensing
 
-The Electron-side host component is separate from the MIT
-Python package. This directory's host adapters and retained adapted Browser/Document sources are
-distributed under AGPL-3.0-or-later; see [COPYING](COPYING). Electron itself and
-other third-party dependencies retain their upstream licenses and notices.
+Allfold-owned Electron code uses AGPL-3.0-only under the [project license](../LICENSE).
+Retained Browser and Document adaptations keep their existing AGPL-3.0-or-later
+terms and attribution under [COPYING](COPYING). Electron itself and other
+third-party dependencies retain their upstream licenses and notices.
 
 Retained sources and historical pins:
 
@@ -57,4 +57,3 @@ Document binding, isolated bounded preload probes, Browser/Session, Prepare,
 WoS and Cloudflare remain in production. Their project-owned adaptations retain
 AGPL notices. UserAgent-Switcher, UAParser and Pydoll retain their terms above.
 The retired generated Translator Runtime is not an installation dependency.
-No upstream revision or dependency is upgraded.
