@@ -152,7 +152,7 @@ def install_settings_api(app, config_path, csrf_token, *, reset_preview):
             return settings_error('Invalid CSRF token')
         try:
             accepted, projection, _, _ = read_library_sources(app.state.workspace_tasks,
-                include_repository=body.source_key.startswith('openalex:'))
+                include_repository=body.source_key.startswith('openalex:') and body.journal_issn is None)
             revision = accepted.browser.revision
             if revision.digest != body.base_revision:
                 raise ContentChangedError('Library changed. Review the saved Sources and try again.')

@@ -251,7 +251,10 @@ leaves the shared context intact.
 `GET /api/ui/library/sources` returns followed sources and sources derived from
 shared Paper metadata. Pass `followed=true` for the followed set. Each row has
 a `key`, a source identity when available, its `followed` state and a shared
-`paper_count`. A missing or unreadable Repository still permits reading the
+`paper_count`. `actual_identifiers` contains observed serial identifiers for
+Source browsing. A followed Journal's `identifiers` contains its saved ISSN
+range. Bibliography without a reliable identifier stays unverified and linked
+only to the reporting Paper. A missing or unreadable Repository still permits reading the
 followed set. `repository_issue` describes an unsuccessful Repository read.
 `GET /api/ui/library/sources/search?q=…` searches the Source Registry and the
 built-in arXiv, bioRxiv and medRxiv platforms. A Registry candidate reports its

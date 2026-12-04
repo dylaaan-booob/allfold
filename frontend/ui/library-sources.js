@@ -63,7 +63,7 @@ export function createLibrarySources({visible,showFile,showJournal,saveSource}){
       item.dataset.sourceKey=row.key;item.setAttribute('aria-current',String(row.key===selectedKey));
       const name=document.createElement('span'),detail=document.createElement('small');
       name.textContent=row.name;
-      detail.textContent=[row.identifiers?.join(' · '),row.registry_type || row.source_type]
+      detail.textContent=[row.identifiers?.join(' · '),row.identity?row.registry_type || row.source_type:'Unverified']
         .filter(Boolean).join(' · ');
       item.append(name,detail);
       return item;
@@ -74,7 +74,8 @@ export function createLibrarySources({visible,showFile,showJournal,saveSource}){
     $('s-source-summary').hidden=selectedJournal;
     $('s-source-name').textContent=source.name;
     $('s-source-identifiers').textContent=[
-      source.registry_type || source.source_type,source.source_id || source.identity?.source_id,
+      source.identity?source.registry_type || source.source_type:'Unverified',
+      source.source_id || source.identity?.source_id || source.identity?.openalex_source_id,
       ...(source.identifiers || []),source.publisher,
     ].filter(Boolean).join(' · ');
     const sourceIsJournal=source.identity?.kind==='serial' ||
@@ -113,7 +114,8 @@ export function createLibrarySources({visible,showFile,showJournal,saveSource}){
     if(!snapshot || pending)return;
     fileStatus.textContent='';pending=true;render();
     try {
-      const saved=await saveSource({...change,base_revision:snapshot.revision,source_key:source.key});
+      const sourceKey=source.journal_key?'issn:'+source.journal_key:source.key;
+      const saved=await saveSource({...change,base_revision:snapshot.revision,source_key:sourceKey});
       if(!saved)return;
       if(change.categories)draftCategories.delete(source.key);
       if(lookup)lookup=lookup.map(row=>row.key===source.key?{
@@ -121,7 +123,7 @@ export function createLibrarySources({visible,showFile,showJournal,saveSource}){
       }:row);
       if(selectedKey===source.key){
         const updated=snapshot?.items.find(row=>row.key===source.key) ||
-          snapshot?.items.find(row=>row.journal_key && row.journal_key===change.journal_issn);
+          snapshot?.items.find(row=>row.journal_key && row.journal_key===(source.journal_key || change.journal_issn));
         selectedKey=updated?.key || selectedKey;
         selectedRow=updated || {...source,followed:change.followed ?? source.followed,
           categories:change.categories ?? source.categories};

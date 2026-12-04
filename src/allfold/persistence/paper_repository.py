@@ -969,21 +969,28 @@ class PaperRepository:
     def library_source_facts(self):
         """Return only saved bibliography needed by the Source directory."""
         with self._database.transaction() as connection:
-            return tuple(connection.execute("""SELECT paper_id,
-                coalesce(json_extract(payload, '$.source_name'), json_extract(payload, '$.journal'),
-                         json_extract(payload, '$.conference')) AS name,
-                coalesce(json_extract(payload, '$.source_type'), json_extract(payload, '$.publication_type')) AS source_type,
-                json_extract(payload, '$.source_identity') AS identity,
-                json_extract(payload, '$.journal_issns') AS issns
-                FROM paper_metadata ORDER BY rowid"""))
+            return tuple(self._library_source_facts(connection))
 
-    def list_library(self, *, limit: int = 50, offset: int = 0, paper_ids=None) -> tuple[LiteratureSummary, ...]:
+    @staticmethod
+    def _library_source_facts(connection):
+        return connection.execute("""SELECT paper_id,
+            coalesce(json_extract(payload, '$.source_name'), json_extract(payload, '$.journal'),
+                     json_extract(payload, '$.conference')) AS name,
+            coalesce(json_extract(payload, '$.source_type'), json_extract(payload, '$.publication_type')) AS source_type,
+            json_extract(payload, '$.source_identity') AS identity,
+            json_extract(payload, '$.journal_issns') AS issns
+            FROM paper_metadata ORDER BY rowid""")
+
+    def list_library(self, *, limit: int = 50, offset: int = 0, select_source_papers=None) -> tuple[LiteratureSummary, ...]:
         pagination = _page(limit, offset)
-        if paper_ids is not None and not paper_ids:
-            return ()
-        where = '' if paper_ids is None else 'WHERE p.paper_id IN (SELECT value FROM json_each(?))'
-        parameters = pagination if paper_ids is None else (json.dumps(paper_ids), *pagination)
         with self._database.transaction() as connection:
+            where, parameters = '', pagination
+            if select_source_papers is not None:
+                paper_ids = select_source_papers(self._library_source_facts(connection))
+                if not paper_ids:
+                    return ()
+                where = 'WHERE p.paper_id IN (SELECT value FROM json_each(?))'
+                parameters = (json.dumps(paper_ids), *pagination)
             return tuple(self._literature_summary(row) for row in connection.execute(f"""SELECT {_PAPER_SUMMARY},
                 'shared' AS state FROM paper_projection AS p {_PAPER_SUMMARY_JOINS}
                 {where} ORDER BY p.rowid DESC LIMIT ? OFFSET ?""", parameters))
