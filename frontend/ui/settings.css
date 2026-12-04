@@ -229,3 +229,21 @@
 .s-provider-alias{flex:1 1 16rem;max-width:32rem}
 .s-provider-tools .s-button{min-width:32px}
 #s-wos-access-status{margin:0 0 8px}
+
+#s-source-directory{flex:1;min-width:0;min-height:0;overflow:auto;padding:12px 0}
+.s-source-controls{display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;margin-bottom:10px}
+#s-source-scope,#s-source-search,.s-source-file-actions{display:flex;flex-wrap:wrap;align-items:end;gap:6px}
+#s-source-search{flex:1;justify-content:end}
+#s-source-search input{flex:1;min-width:9rem;max-width:24rem}
+#configuration-workspace #s-source-scope .s-button[aria-pressed=true]{background:var(--fg);color:var(--bg)}
+.s-source-row,.s-source-paper-row{display:flex;align-items:baseline;justify-content:space-between;gap:8px;width:100%;padding:10px 8px;text-align:left;overflow-wrap:anywhere;border:0;border-bottom:var(--rule-thin) solid var(--line-faint);background:transparent;color:var(--fg);font:inherit;cursor:pointer}
+.s-source-row:is(:hover,:focus-visible,[aria-current=true]),.s-source-paper-row:is(:hover,:focus-visible){background:var(--panel-hi)}
+.s-source-row small,#s-source-identifiers{color:var(--text-muted)}
+#s-source-file{display:grid;gap:12px;min-width:0;overflow-wrap:anywhere}
+#s-source-file:has(+ #s-journal-file:not([hidden])){margin-bottom:20px}
+#s-source-name{font:500 1.375rem/1.45 var(--font-reading)}
+#s-source-categories,#s-source-categories label,.s-source-file-actions label{display:grid;justify-items:start;gap:6px}
+#s-source-categories label,#s-source-categories textarea{width:100%}
+#configuration-workspace #s-source-categories textarea{height:auto;min-height:5rem;resize:vertical}
+#s-library-page[data-layout=sources] [aria-labelledby=s-file-actions-heading]{display:none}
+#s-source-status:empty,#s-source-file-status:empty,.s-source-row small:empty,#s-source-identifiers:empty{display:none}

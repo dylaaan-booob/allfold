@@ -49,6 +49,11 @@ See [Codex MCP configuration](https://developers.openai.com/codex/mcp).
 | `research_update_context` | Replace Context using the revision from a `context` Read. Read again and reconcile concurrent edits if the revision has advanced. |
 | `research_search` | Start one Provider query with a Repository and Workspace target. Keep the returned `search_id`. |
 | `research_cancel` | Request cancellation by the same target and Search ID. Read History for the outcome. |
+
+Use `followed_sources` to read followed Source identities, native preprint
+categories and the exact saved `followed_journal_issns` without a Workspace or
+Provider request. Use a Source `key` as `source_key` on a `library_papers` Read
+to page the Papers associated with it in the identified Repository.
 | `research_screen` | Select and Exclude by Staging or Paper ID, undo exclusion by Exclusion ID, and reset the selected Workspace's Staging. |
 
 An external agent can start with `{"request":{"scope":"workspaces"}}` and

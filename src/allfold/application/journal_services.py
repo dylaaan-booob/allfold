@@ -1,9 +1,10 @@
 """Save a Journal-level preference without turning it into shared resource fact."""
+from dataclasses import replace
 from pathlib import Path
 
 from allfold.application.carsi_catalog import validate_carsi_service
 from allfold.application.settings import load_settings
-from allfold.config import AccessService, ConfigurationError, LibraryState
+from allfold.config import AccessService, ConfigurationError
 from allfold.persistence.safe_write import ContentChangedError
 from allfold.persistence.user_state import (
     ContentRevision, read_user_state, compare_write_user_state,
@@ -51,7 +52,7 @@ def choose_journal_service(config_path: Path, key: str, *, method: str, name: st
                      for j in snapshot.state.journals)
     def write():
         preflight()
-        return compare_write_user_state(config_path, LibraryState(journals, snapshot.state.groups,
-            snapshot.state.custom_labels, tuple(services)), snapshot.revision)
+        return compare_write_user_state(config_path, replace(snapshot.state, journals=journals,
+            access_services=tuple(services)), snapshot.revision)
 
     return commit(services=services, preflight=preflight, write=write) if commit else write()

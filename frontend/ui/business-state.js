@@ -3,6 +3,7 @@
   const paths = {
     login: '/api/login/state',
     library: '/api/ui/library',
+    'library-sources': '/api/ui/library/sources',
     'library-cover-search': '/api/ui/library/covers/search',
     settings: '/api/ui/settings?accepted=true',
     history: '/api/history',

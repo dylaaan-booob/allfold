@@ -13,6 +13,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 from allfold.application.browser_runtime import ElectronDisconnected
+from allfold.application.library_sources import RepositorySources, followed_scope
 from allfold.application.research_queries import (
     ConceptSearch, ExactSearch, KeywordSearch, RelationSearch, SearchPlan, SearchQuery,
     is_short_search, prepare_search, provider_query_guide,
@@ -56,12 +57,13 @@ class ReadRequest(BaseModel):
 
     scope: Literal['workspaces', 'context', 'staging', 'papers', 'exclusions', 'library_papers',
                    'search_history', 'search', 'current_results', 'new_records', 'paper', 'material', 'query_guide',
-                   'relation_facts']
+                   'relation_facts', 'followed_sources']
     repository_id: UUID | None = None
     workspace_id: UUID | None = None
     search_id: UUID | None = None
     paper_id: UUID | None = None
     staging_id: UUID | None = None
+    source_key: Annotated[str, StringConstraints(min_length=1, max_length=1024)] | None = None
     fields: tuple[Literal['abstract', 'terms', 'dates', 'relations', 'sources'], ...] = ()
     offset: int = Field(default=0, ge=0, le=2**63 - 102)
     limit: int = Field(default=40, ge=1, le=100)
@@ -177,6 +179,9 @@ class ResearchService:
         if query.scope == 'query_guide':
             configuration = self.host.accepted
             return provider_query_guide(configuration.browser if configuration else None)
+        if query.scope == 'followed_sources':
+            configuration = self.host.accepted
+            return followed_scope(configuration.browser if configuration else None, offset=query.offset, limit=query.limit)
         if query.scope != 'workspaces' and query.repository_id is None:
             raise ValueError('Supply repository_id from the Workspace list')
         try:
@@ -196,6 +201,10 @@ class ResearchService:
         if scope == 'workspaces':
             return _page(repository.list_workspaces(active_only=True, **paging), query)
         if scope == 'library_papers':
+            if query.source_key is not None:
+                configuration, _ = self.host.capture_paper_configuration()
+                projection = RepositorySources.read(configuration.browser, repository)
+                return _page(repository.list_library(paper_ids=projection.papers.get(query.source_key, ()), **paging), query)
             return _page(repository.list_library(**paging), query)
         if scope in {'paper', 'material'}:
             ref = RecordRef(staging_id=query.staging_id, paper_id=query.paper_id)
