@@ -147,7 +147,7 @@ function sourceSnapshot() {
     association_revision:associationRevision(),retired_access:retiredAccess,csrf_token:'fixture'};
 }
 const sourceWrites=[];
-let holdCategorySettingsRead;
+let holdCategorySettingsRead,holdDeletionPreview;
 let loginState={active:false,phase:'idle',resources_released:true,cancel_requested:false,finished_at:null,services:[]};
 const mimes={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.woff2':'font/woff2','.ttf':'font/ttf','.otf':'font/otf','.png':'image/png','.jpg':'image/jpeg','.webp':'image/webp','.mp4':'video/mp4'};
 let initialWorkspaceFailures=2,rejectAutosave=false,holdWorkspaceResponse,resolveInitialCAS,credentialState={ok:false,error:'cas_store_unreadable',configured:false,username:'',revision:'d'.repeat(64)};
@@ -328,9 +328,12 @@ const server=http.createServer((req,res)=>{
   if(route==='/api/papers/deletion/preview'){
     let text='';req.on('data',chunk=>{text+=chunk;});req.on('end',()=>{
       const {repository_id,workspace_id}=JSON.parse(text);
-      res.writeHead(200,{'Content-Type':'application/json','X-Allfold-State-Context':businessSocket.stamp()});
-      res.end(JSON.stringify({repository_id,workspace:researchWorkspaces.get(workspace_id)?.workspace || null,
-        confirmation_token:'fixture-preview',paper_count:1,estimated_bytes:321,unavailable_directories:0}));
+      const send=()=>{
+        res.writeHead(200,{'Content-Type':'application/json','X-Allfold-State-Context':businessSocket.stamp()});
+        res.end(JSON.stringify({repository_id,workspace:researchWorkspaces.get(workspace_id)?.workspace || null,
+          confirmation_token:'fixture-preview',paper_count:1,estimated_bytes:321,unavailable_directories:0}));
+      };
+      if(holdDeletionPreview){const release=holdDeletionPreview;holdDeletionPreview=null;release(send);}else send();
     });return;
   }
   const bodyAction=route.match(/^\/api\/papers\/([^/]+)\/(?:body\/(open|locate)|materials\/(acquire)|tasks\/(cancel))$/);
@@ -1787,8 +1790,14 @@ async function verifyWorkspaceManagement() {
   assert.equal(await js("document.getElementById('paper-deletion-trash').checked"),true);
   await click('#paper-deletion-form input[value=permanent]');
   assert.match(await js("document.getElementById('paper-deletion-hint').textContent"),/removed directly/);
-  await click('#paper-deletion-close');
-  await click('#research-workspace-removed-list button[aria-label^=Delete]');
+  const secondPreview=new Promise(resolve=>{holdDeletionPreview=resolve;});
+  await js(`(()=>{
+    const closed=new Promise(resolve=>document.getElementById('paper-deletion-dialog').addEventListener('close',resolve,{once:true}));
+    document.getElementById('paper-deletion-close').click();
+    document.querySelector('#research-workspace-removed-list button[aria-label^=Delete]').click();
+    return closed.then(()=>true);
+  })()`);
+  (await secondPreview)();
   await ready("document.getElementById('paper-deletion-trash').checked && !document.getElementById('paper-deletion-submit').disabled");
   await click('#paper-deletion-close');
   await click('#research-workspace-removed-list button[aria-label^=Restore]');

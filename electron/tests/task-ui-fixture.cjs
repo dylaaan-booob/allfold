@@ -62,6 +62,7 @@ async function taskUI(script,{request,ready=true,page='workspace',initialLink=nu
     },
     renderReader(id){get('paper-detail').dataset.paperId=id;},
     closeReader(){delete get('paper-detail').dataset.paperId;},
+    capturePosition(){return null;},restorePosition(){return true;},
     updateVisibility(){},refreshInfo(){},
   };
   window.workspaceNavigation={current:()=>currentPage,go(page,{section}={}){

@@ -91,7 +91,7 @@
   form.addEventListener('submit',event=>{event.preventDefault();void confirm();});
   close.addEventListener('click',()=>{if(!active?.busy)dialog.close();});
   dialog.addEventListener('cancel',event=>{if(active?.busy)event.preventDefault();});
-  dialog.addEventListener('close',()=>{active=undefined;});
+  dialog.addEventListener('close',()=>{if(!dialog.open)active=undefined;});
   window.addEventListener('business-workspace-context',()=>{if(dialog.open)dialog.close();});
   document.addEventListener('click',event=>{
     if(event.target.closest('#delete-unreferenced-papers'))void open(allfoldUI.repositoryId);
