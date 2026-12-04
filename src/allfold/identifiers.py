@@ -71,7 +71,8 @@ def normalize_external_id(namespace: str, value: Any) -> str | None:
         return value if re.fullmatch(r"(?:[0-9]{4}\.[0-9]{4,5}|[a-z-]+(?:\.[A-Z]{2})?/[0-9]{7})", value) else None
     if namespace == "europe_pmc":
         source, separator, identifier = value.partition(":")
-        return f"{source.upper()}:{identifier}" if separator and source.isalnum() and identifier.isalnum() else None
+        return (f"{source.upper()}:{identifier}" if separator and re.fullmatch(r"[A-Za-z0-9]+", source)
+                and re.fullmatch(r"[A-Za-z0-9]+", identifier) else None)
     if namespace == "wos":
         return value.upper() if re.fullmatch(r"WOS:[0-9]+", value, re.I) else None
     if namespace == "pmid":

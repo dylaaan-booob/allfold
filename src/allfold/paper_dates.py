@@ -4,7 +4,7 @@ from calendar import monthrange
 import re
 
 from allfold.models import EvidenceDate, EvidenceDateKind, ProviderRecordRef
-from allfold.identifiers import normalize_external_id, strong_identifiers, related_identifiers
+from allfold.identifiers import evidence_identifiers, normalize_external_id, related_identifiers, strong_identifiers
 
 
 def source_date(value, kind=EvidenceDateKind.PUBLISHED, **fields):
@@ -102,7 +102,10 @@ def known_preprint_families(records):
                     or preprint and ref.relation == 'version'
                     or ref.provider == 'europe_pmc' and ref.record_id.startswith('PPR:')):
                 add({preprint_identity(ref.provider, ref.record_id), ref.version_family})
-        for namespace, value in related_identifiers(record):
+        # A hosting location in OpenAlex establishes neither a version
+        # chain nor an independent preprint-to-publication relationship.
+        keys = evidence_identifiers(record) if record.provenance.provider == 'openalex' and record.associations else related_identifiers(record)
+        for namespace, value in keys:
             if (namespace in {'arxiv', 'biorxiv', 'medrxiv'}
                     or namespace == 'doi' and value.startswith(('10.48550/arxiv.', '10.1101/'))
                     or namespace == 'europe_pmc' and value.startswith('PPR:')):

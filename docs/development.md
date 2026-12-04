@@ -24,7 +24,7 @@ configuration, covers, Repository files and Zotero outside test fixtures.
 The [Repository](paper-library.md) uses standard-library SQLite. The first
 Workspace creation initializes `workspace/papers.sqlite`. Read-only projections
 keep an uninitialized root empty. The current schema is initialized directly.
-Application activation upgrades supported AI01 (v6) Repositories in place.
+Application activation upgrades verified AI01 (v6) and AI02 (v7) Repositories to v8 in place.
 Archived schemas, corrupt databases and unsafe paths receive distinct errors.
 Run the loopback protocol and controlled Provider scenarios with
 `uv run --locked pytest tests/test_research_mcp.py`. See

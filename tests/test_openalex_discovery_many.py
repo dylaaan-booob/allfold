@@ -66,7 +66,7 @@ def test_exact_batch_maps_location_doi_completes_locations_and_isolates_preprint
     record = result.records[0]
     assert record.external_ids.model_dump().get('pmid') is None
     assert any(ref.provider == 'pmid' and ref.record_id == '42239170' and ref.relation is None for ref in record.related_ids)
-    assert any(ref.provider == 'biorxiv' for ref in record.related_ids)
+    assert any(ref.provider == 'biorxiv' for ref in record.associations)
     assert len(record.locations) == 2 and len(result.bindings) == 2
     assert repeated.records == result.records and len(calls) == 2
 

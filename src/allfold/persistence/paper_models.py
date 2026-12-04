@@ -15,7 +15,7 @@ from allfold.identifiers import normalize_external_id, strong_identifiers
 from allfold.pdf_facts import PdfDiscoveryFacts, discovery_facts_from_records, merge_discovery_facts
 from allfold.paper_dates import date_value, known_preprint_families, preprint_query_refs
 from allfold.models import (
-    Author, CanonicalPaper, DomainModel, EvidenceDate, EvidenceDateKind, ExternalIds, MetadataSource, NonEmptyStr,
+    Author, CanonicalPaper, CitationCount, DomainModel, EvidenceDate, EvidenceDateKind, ExternalIds, MetadataSource, NonEmptyStr,
     ProviderRecordRef, ProviderTopic, ProviderWorkEvidence, parse_publication_date,
 )
 
@@ -73,6 +73,7 @@ class PaperMetadata(DomainModel):
     journal_issns: tuple[NonEmptyStr, ...] = ()
     source_identity: SourceIdentity | None = None
     source_name: NonEmptyStr | None = None
+    source_type: NonEmptyStr | None = None
     volume: NonEmptyStr | None = None
     issue: NonEmptyStr | None = None
     pages: NonEmptyStr | None = None
@@ -80,6 +81,8 @@ class PaperMetadata(DomainModel):
     references: tuple[ProviderRecordRef, ...] = ()
     citations: tuple[ProviderRecordRef, ...] = ()
     related_works: tuple[ProviderRecordRef, ...] = ()
+    associations: tuple[ProviderRecordRef, ...] = ()
+    citation_counts: tuple[CitationCount, ...] = ()
     date_evidence: tuple[EvidenceDate, ...] = ()
     topics: tuple[ProviderTopic, ...] = ()
     indexed_terms: tuple[ProviderTopic, ...] = ()
@@ -98,7 +101,7 @@ class PaperMetadata(DomainModel):
         fields = paper.model_dump(include={
             "authors", "sources", "journal_issns", "source_identity", "source_name", "volume",
             "issue", "pages", "article_number", "references", "citations", "related_works",
-            "topics", "indexed_terms", "date_evidence",
+            "topics", "indexed_terms", "date_evidence", "associations", "citation_counts", "source_type",
         })
         records = tuple(records)
         ordinary = tuple(date_value(item) for item in paper.date_evidence
