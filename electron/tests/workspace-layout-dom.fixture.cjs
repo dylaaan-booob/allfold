@@ -147,6 +147,7 @@ function sourceSnapshot() {
     association_revision:associationRevision(),retired_access:retiredAccess,csrf_token:'fixture'};
 }
 const sourceWrites=[];
+let holdCategorySettingsRead;
 let loginState={active:false,phase:'idle',resources_released:true,cancel_requested:false,finished_at:null,services:[]};
 const mimes={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.woff2':'font/woff2','.ttf':'font/ttf','.otf':'font/otf','.png':'image/png','.jpg':'image/jpeg','.webp':'image/webp','.mp4':'video/mp4'};
 let initialWorkspaceFailures=2,rejectAutosave=false,holdWorkspaceResponse,resolveInitialCAS,credentialState={ok:false,error:'cas_store_unreadable',configured:false,username:'',revision:'d'.repeat(64)};
@@ -492,6 +493,10 @@ const server=http.createServer((req,res)=>{
   if(route==='/api/ui/workspace' && holdWorkspaceResponse){
     const body=JSON.stringify(workspaceSnapshot()),release=holdWorkspaceResponse;holdWorkspaceResponse=null;
     release(()=>{res.writeHead(200,{'Content-Type':'application/json'});res.end(body);});return;
+  }
+  if(route==='/api/ui/settings' && holdCategorySettingsRead && sourceWrites.at(-1)?.action==='categories'){
+    const release=holdCategorySettingsRead;holdCategorySettingsRead=null;
+    release(()=>{res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(settings));});return;
   }
   if(route.startsWith('/api/')){
     const data=route==='/api/ui/workspace'?workspaceSnapshot():route==='/api/ui/settings'?settings:route==='/api/ui/library'?librarySnapshot():
@@ -1705,9 +1710,27 @@ async function verifySharedPaperPresentation() {
   })()`);
   await click('#list-view [data-sidebar-trigger=info]');
   await ready("document.getElementById('paper-workspaces').textContent==='Current topic'");
+  const scrollReader=position=>js(`(()=>{sharedFixtureReader.scrollTop=${position};return sharedFixtureReader.scrollTop;})()`);
+  const readerScroll=()=>js('sharedFixtureReader.scrollTop');
+  const workspaceScroll=await scrollReader(410);
+  assert.ok(workspaceScroll>0);
   await js("workspaceNavigation.go('library',{section:'papers'})");
   await ready("document.querySelector('#library-papers-view #paper-detail')===sharedFixtureReader");
+  assert.equal(await js("document.getElementById('list-reader').hidden"),true);
+  await navigate('workspace');
+  assert.equal(await readerScroll(),workspaceScroll,'An empty Library Reader lost the Workspace reading position');
+  await click('[data-research-tab=context]');
+  await js("workspaceNavigation.go('library',{section:'papers'})");
   assert.ok((await rows()).includes('paper-2'));
+  await click('[data-index-id=paper-1]');
+  const libraryScroll=await scrollReader(710);
+  assert.ok(libraryScroll>workspaceScroll);
+  await click('#library-sources-tab');
+  await navigate('workspace');
+  await click('[data-research-tab=literature]');
+  assert.equal(await readerScroll(),workspaceScroll,'Returning through Context lost the Workspace reading position');
+  await js("workspaceNavigation.go('library',{section:'papers'})");
+  assert.equal(await readerScroll(),libraryScroll,'Library reading position must survive visiting Sources and Workspace');
   await js("window.dispatchEvent(new CustomEvent('allfold:source-papers',{detail:{sourceKey:paperStore.get('paper-1').source_key,sourceName:'Synthetic Journal 0'}}))");
   await ready("[...document.querySelectorAll('#list-index [data-index-id]')].map(row=>row.dataset.indexId).join(',')==='paper-0,paper-1,paper-100'");
   await click('[data-index-id=paper-100]');
@@ -1885,7 +1908,15 @@ app.whenReady().then(async()=>{
       await click(card(arxivSource.key));
       await click('[data-sidebar-trigger=file]');
       await js("(()=>{const input=document.querySelector('#s-source-categories textarea');input.value='stat.ML\\ncs.AI';input.dispatchEvent(new Event('input',{bubbles:true}));})()");
+      const categorySettings=new Promise(resolve=>{holdCategorySettingsRead=resolve;});
       await click('#s-source-categories button');
+      const releaseCategorySettings=await categorySettings;
+      try{
+        await ready("!document.getElementById('s-library-page').inert");
+        assert.equal(await js("document.querySelector('#s-source-categories textarea').readOnly"),true,
+          'Category must stay read-only while its saved state is refreshed');
+      }finally{releaseCategorySettings();}
+      await ready("!document.querySelector('#s-source-categories textarea').readOnly");
       await ready("document.querySelector('#s-source-categories button').disabled && !document.getElementById('s-library-page').inert");
       assert.deepEqual(sourceWrites.at(-1).categories,['stat.ML','cs.AI']);
 

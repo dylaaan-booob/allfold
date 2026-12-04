@@ -3,13 +3,13 @@ const $=id=>document.getElementById(id),reader=window.workspaceReader;
 const research=window.researchWorkspaces;
 const index=$('list-index'),filterInput=$('list-source-filter'),indexToggle=$('list-index-toggle');
 const root=$('list-view');
-const newView=()=>({filter:'',filterName:'',selected:null,missingPaper:false});
+const newView=()=>({filter:'',filterName:'',selected:null,missingPaper:false,readingPosition:null});
 let workspaceView=newView(), libraryView=newView(), view=workspaceView;
 let link=window.allfoldUIInitialLink;
 let ids=[];
 let sourceOptions;
 const indexRows=new Map(),indexPositions=new Map();
-let indexResult,restorePending=false;
+let indexResult,restorePending=false,readerRestorePending=false;
 function applyReaderLayout(){
   const {maxWidth,gutter}=window.visualDebug.values('reader'),style=root.style;
   style.setProperty('--reader-max-width',maxWidth+'px');
@@ -24,6 +24,13 @@ function restoreIndex(){
   if(!restorePending || !index.clientHeight)return;
   index.scrollTop=indexPositions.get(indexResult) ?? 0;
   restorePending=false;
+}
+function rememberReadingPosition(){
+  const position=reader.capturePosition();
+  if(position)view.readingPosition=position;
+}
+function restoreReadingPosition(){
+  if(readerRestorePending && view.selected)readerRestorePending=!reader.restorePosition(view.readingPosition);
 }
 window.allfoldLayout.create({root,onPanelToggle(side,open){
   if(side==='right' && open)reader.refreshInfo();
@@ -111,8 +118,10 @@ function renderSelection({reveal=false}={}) {
   filterInput.hidden=noWorkspace;
   if(reading){
     reader.renderReader(view.selected,ids);
+    restoreReadingPosition();
     if(reveal && shown() && !$('list-index-sidebar').hidden)indexRows.get(view.selected)?.scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'});
   }else{
+    readerRestorePending=false;
     reader.closeReader();
     const text=noWorkspace?'选择或创建一个 Workspace。':view.missingPaper?'找不到该 Paper。':
       ids.length?'从 Index 选择 Paper。':view.filter?'当前来源没有 Paper。':'没有 Paper。';
@@ -173,6 +182,7 @@ function mount(host,nextView) {
     rememberIndex();
     host.append(root);
   }
+  if(view!==nextView)readerRestorePending=true;
   view=nextView;
   root.dataset.paperScope=inLibrary()?'library':'workspace';
   root.setAttribute('aria-label',inLibrary()?'Library Papers':'Workspace Papers');
@@ -183,7 +193,7 @@ function mount(host,nextView) {
 }
 
 window.workspaceList={
-  openPaper,
+  openPaper,rememberReadingPosition,restoreReadingPosition,
   mountWorkspace(){
     mount($('selected-view'),workspaceView);
     $('list-content').focus({preventScroll:true});

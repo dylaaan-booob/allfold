@@ -42,6 +42,7 @@
     if (!error.stale) status.textContent = error.message;
   }
   function navigate(update) {
+    if(workspaceVisible)window.workspaceList?.rememberReadingPosition();
     update();
     offset = 0;
     notice = '';
@@ -58,6 +59,7 @@
     reading = undefined;
     again = false;
     renderVisibility();
+    if(workspaceVisible)window.workspaceList?.restoreReadingPosition();
     $('research-literature-tabs').hidden = tab !== 'literature';
     for (const item of navigation.querySelectorAll('[data-research-tab]')) {
       item.setAttribute('aria-pressed', String(item.dataset.researchTab === tab));

@@ -168,6 +168,7 @@ export function mountLibrarySources({editor,visible}) {
       const baseline=(row.categories || []).join('\n');
       const value=categoryDraft ?? baseline;
       if(categoryInput.value!==value)categoryInput.value=value;
+      categoryInput.readOnly=!editable;
       category.querySelector('button').disabled=!editable || categoryInput.value===baseline;
     }
     coverView.renderCoverControls();

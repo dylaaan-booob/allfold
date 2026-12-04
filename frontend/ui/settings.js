@@ -511,7 +511,10 @@ function openSettings(next='settings',instant=false) {
 const libraryNavigation=mountLibraryNavigation(librarySources);
 for(const page of ['library','settings'])window.workspaceNavigation.register(page,{
   canEnter:configurationAvailable,canLeave:configurationAvailable,
-  leave:()=>{rememberScroll();transitions.get(view).dispose();closeMenu();if(page==='settings')showAppearance(false);},
+  leave:()=>{
+    if(page==='library')window.workspaceList.rememberReadingPosition();
+    rememberScroll();transitions.get(view).dispose();closeMenu();if(page==='settings')showAppearance(false);
+  },
   enter:({instant})=>{
     const next=page==='library'?'library-page':page;
     if(page==='library')$('s-library-page').querySelector('.s-journal-add')?.append(files);else dataGroup.prepend(files);

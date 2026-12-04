@@ -152,8 +152,8 @@ Paper Index and Reader use the same shared content in every view. Paper
 revisions order saved changes and host observations order live progress. A
 membership update can change which rows are visible without removing the Paper
 from the shared cache. A true storage change or reconnect requalifies the
-read context. Reader position, layout and independent Library and Browser state
-continue along their existing presentation boundaries.
+read context. Workspace and Library Papers keep their own reading position
+when the shared Reader switches views.
 
 ## Verification boundaries
 

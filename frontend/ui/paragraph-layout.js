@@ -326,6 +326,14 @@
         else schedule();
       },
       clear,
+      capturePosition() {
+        return source === null ? null : {source, anchor:rememberPosition()};
+      },
+      applyPosition(saved) {
+        readingState = null;
+        if (saved && saved.source === source) restorePosition(saved.anchor);
+        stablePosition = source === null ? undefined : rememberPosition();
+      },
       suspend() {
         rememberReadingState();
         suspended = true;

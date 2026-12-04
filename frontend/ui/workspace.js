@@ -438,6 +438,19 @@ function closeReader() {
   window.allfoldPaperDates.render(null,$('paper-dates'),$('paper-date-evidence'));
   $('paper-doi').removeAttribute('href');delete $('paper-detail').dataset.paperId;
 }
+function capturePosition() {
+  const detail=$('paper-detail');
+  if(!renderedPaper || !detail.clientHeight)return null;
+  return {paperId:renderedPaper.id,top:detail.scrollTop,paragraph:paragraphLayout?.capturePosition()};
+}
+function restorePosition(saved) {
+  const detail=$('paper-detail');
+  if(!renderedPaper || !detail.clientHeight)return false;
+  const position=saved?.paperId===renderedPaper.id?saved:null;
+  detail.scrollTop=position?.top ?? 0;
+  paragraphLayout?.applyPosition(position?.paragraph);
+  return true;
+}
 let readerVisible;
 function updateReaderVisibility() {
   const visible=listActive();
@@ -454,7 +467,7 @@ window.workspaceReader={
   ids:memberIds,
   entry:paperEntry,
   sources:paperSources,
-  renderReader,closeReader,refreshInfo:refreshPaperInfo,updateVisibility:updateReaderVisibility,
+  renderReader,closeReader,capturePosition,restorePosition,refreshInfo:refreshPaperInfo,updateVisibility:updateReaderVisibility,
 };
 window.addEventListener('workspace-navigation-state',updateReaderVisibility);
 window.addEventListener('business-workspace-context',()=>{
@@ -525,7 +538,10 @@ window.addEventListener('pagehide',event=>{
 });
 window.workspaceNavigation.register('workspace',{
   canNavigate:()=>!readerBusy() && !explicitSync,
-  leave(){paragraphLayout?.suspend();readerVisible=false;},
+  leave(){
+    window.workspaceList?.rememberReadingPosition();
+    paragraphLayout?.suspend();readerVisible=false;
+  },
   select(){
     window.workspaceList?.mountWorkspace();renderReadingControls({background:true});
   },

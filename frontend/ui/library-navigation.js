@@ -16,6 +16,7 @@ export function mountLibraryNavigation(sources) {
   });
 
   return function selectLibraryView({section,sourceKey,sourceName}={}) {
+    if(current==='papers' && section==='sources')window.workspaceList.rememberReadingPosition();
     if(Object.hasOwn(panels,section))current=section;
     for(const [key,panel] of Object.entries(panels)){
       panel.hidden=key!==current;
