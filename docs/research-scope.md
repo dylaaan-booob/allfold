@@ -6,7 +6,7 @@ Each configuration keeps its own Library of followed Journals, order, Groups, La
 
 Choose **Import Research Scope**, select a UTF-8 Markdown file, review its Preview, then explicitly confirm the rows to add. Preview compares the supplied name and checksum-valid identifiers with the full set of matching Sources. A verified alias and its original identifier columns, including an eISSN alone, can be preserved in the saved Journal. When several unknown-role numbers belong to a Source, choose a single generic ISSN. Shared names and numbers can require an explicit choice. Sources without an identifier remain visible for disambiguation. Names that cannot be represented in a Scope cell require a verified, representable name.
 
-Directory errors and unresolved local candidates remain visible. A successful local miss permits the explicit online lookup. PubMed, OpenAlex and WoS use only the saved ISSN/eISSN. Selecting one number can omit works indexed under another. OpenAlex can group historical and current journals in a Source and return works from both periods.
+Directory errors and unresolved local candidates remain visible. A successful local miss permits the explicit online lookup. The followed scope includes the saved ISSN/eISSN. Selecting one number can omit works indexed under another. OpenAlex can group historical and current journals in a Source and return works from both periods.
 
 Existing Journals are skipped by default, including their Group, Labels and default Service. New registry entries and Journals retain their source order after existing entries. Preview identifies duplicates, identity conflicts, verified Services, Services requiring attention, GOKB outcomes and Unresolved rows. Resolve unsaved Settings before confirmation; stale revisions require a fresh Preview.
 
@@ -22,9 +22,10 @@ In a saved Journal's Service dialog, **Discover GOKB** queries current evidence.
 A unique reliable candidate is selected in the CARSI picker. Save it with
 **Save CARSI**, or choose another product. A failed query reports an error
 distinct from an empty result, and the picker remains available.
-Ordinary Run uses saved Journal identifiers. Candidate evidence describes a
-resource match. Actual access is checked by the publisher when used.
-[Run Provider roles](providers.md) · [GOKB contract](gokb-api.md)
+The globally followed journal scope uses saved ISSNs and eISSNs. A Paper's
+actual source comes from its own bibliography and source evidence. Unfollowing
+a Journal leaves its Access Service association available to Papers with
+matching source identifiers. See [GOKB contract](gokb-api.md).
 
 ## Export and backup
 

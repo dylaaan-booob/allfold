@@ -1,7 +1,7 @@
 # GOKB resource discovery contract
 
 Allfold queries public `https://gokb.org/gokb/api/find` on demand. It does not
-download the full catalog or add GOKB to Run. Fixtures model the official server
+download the full catalog. Fixtures model the official server
 at commit `ed459e44eaef207cc79502fc15855b32ecf980f9`:
 
 - [ApiController.find](https://github.com/openlibraryenvironment/gokb/blob/ed459e44eaef207cc79502fc15855b32ecf980f9/server/grails-app/controllers/org/gokb/ApiController.groovy#L344-L363)

@@ -88,10 +88,11 @@ def _decode(payload: str) -> LibraryState:
         allow_legacy_names=True)
     bindings = raw.get("detached_source_access", {})
     service_ids = {service.id for service in state.access_services}
+    assigned_issns = {issn for journal in state.journals if journal.access_service_id for issn in journal.identifiers}
     if (not isinstance(bindings, dict) or any(
             normalize_journal_issn(issn) != issn or not isinstance(service_id, str) or service_id not in service_ids
             for issn, service_id in bindings.items()
-    ) or state.followed_journal_issns.intersection(bindings)):
+    ) or assigned_issns.intersection(bindings)):
         raise ValueError("Invalid detached Source access mapping")
     return replace(state, detached_source_access=tuple(sorted(bindings.items())))
 
@@ -99,19 +100,22 @@ def _decode(payload: str) -> LibraryState:
 def _preserve_source_access(previous: LibraryState, proposed: LibraryState) -> LibraryState:
     service_ids = {service.id for service in proposed.access_services}
     detached = dict(previous.detached_source_access)
-    followed = previous.followed_journal_issns
+    assigned_issns = set()
     for journal in previous.journals:
         if journal.access_service_id is not None:
+            assigned_issns.update(journal.identifiers)
             detached.update((issn, journal.access_service_id) for issn in journal.identifiers)
     detached = {issn: service for issn, service in detached.items() if service in service_ids}
 
     journals = []
     for journal in proposed.journals:
-        retained = {detached.pop(issn) for issn in journal.identifiers if issn in detached}
-        # A refollowed source can recover its existing unambiguous mapping.
-        if (journal.access_service_id is None and len(retained) == 1
-                and followed.isdisjoint(journal.identifiers)):
-            journal = journal.model_copy(update={"access_service_id": next(iter(retained))})
+        retained = {detached[issn] for issn in journal.identifiers if issn in detached}
+        if journal.access_service_id is None and assigned_issns.isdisjoint(journal.identifiers):
+            if len(retained) == 1:
+                journal = journal.model_copy(update={"access_service_id": next(iter(retained))})
+        if journal.access_service_id is not None or not assigned_issns.isdisjoint(journal.identifiers):
+            for issn in journal.identifiers:
+                detached.pop(issn, None)
         journals.append(journal)
     return replace(proposed, journals=tuple(journals), detached_source_access=tuple(sorted(detached.items())))
 

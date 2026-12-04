@@ -1,10 +1,14 @@
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
+import sqlite3
+import subprocess
+import sys
 
 import pytest
 
 from allfold.application.repository_storage import initialize_repository
-from allfold.application.workspace_paths import inspect_workspace_location
+from allfold.application.workspace_paths import inspect_workspace_location, validate_workspace_contents
 from allfold.config import ConfigurationError
 from allfold.persistence.paper_repository import PaperRepository
 from allfold.persistence.safe_write import ContentChangedError
@@ -100,3 +104,49 @@ def test_initialization_refuses_a_database_that_appeared_after_acceptance(tmp_pa
     with PaperRepository.open(root, expected_database_identity=existing) as repository:
         assert repository.list_papers() == ()
     assert inputs.workspace_database is None
+
+
+@pytest.mark.parametrize("protected", [".allfold", "covers", "registry.sqlite", "."])
+def test_repository_path_does_not_overlap_managed_application_resources(tmp_path, location, protected):
+    with pytest.raises(ConfigurationError, match="dedicated directory"):
+        location(tmp_path / protected)
+
+
+def test_path_qualification_does_not_recover_an_interrupted_sqlite_write(tmp_path, location):
+    root = tmp_path / "repository"
+    root.mkdir()
+    with PaperRepository.create(root) as repository:
+        identity = repository.database_identity
+    database = root / "papers.sqlite"
+    clean = database.read_bytes()
+    script = """
+import os
+import sqlite3
+import sys
+from uuid import uuid4
+
+connection = sqlite3.connect(sys.argv[1])
+connection.execute('PRAGMA cache_size = 4')
+connection.execute('PRAGMA cache_spill = ON')
+connection.execute('BEGIN IMMEDIATE')
+for _ in range(20):
+    paper_id = str(uuid4())
+    connection.execute('INSERT INTO paper_core (paper_id) VALUES (?)', (paper_id,))
+    connection.execute('INSERT INTO paper_metadata (paper_id, payload) VALUES (?, ?)', (paper_id, '{"title":"' + 'x' * 20000 + '"}'))
+os._exit(0)
+"""
+    subprocess.run([sys.executable, "-c", script, str(database)], check=True)
+    journal = root / "papers.sqlite-journal"
+    dirty, pending = database.read_bytes(), journal.read_bytes()
+    assert dirty != clean
+    with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as connection:
+        with pytest.raises(sqlite3.OperationalError) as raised:
+            connection.execute("SELECT count(*) FROM paper_core").fetchone()
+        assert raised.value.sqlite_errorcode == sqlite3.SQLITE_READONLY_ROLLBACK
+
+    assert validate_workspace_contents(location(root)) == identity
+    assert (database.read_bytes(), journal.read_bytes()) == (dirty, pending)
+
+    with PaperRepository.open(root, expected_database_identity=identity) as repository:
+        assert repository.list_papers() == ()
+    assert not journal.exists()
