@@ -29,7 +29,7 @@ def registry(root, rows=None):
             ('Canonical Source', ('1541-0420',), 'Wiley', ()),
         ]
     path.unlink(missing_ok=True)
-    schema = Path(__file__).resolve().parents[1] / 'src/allfold/persistence/open_registry_schema.sql'
+    schema = Path(__file__).resolve().parent / 'fixtures/open_registry_v1.sql'
     with closing(sqlite3.connect(path)) as connection, connection:
         connection.executescript(schema.read_text())
         connection.executemany('INSERT INTO metadata VALUES (?,?)', [

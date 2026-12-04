@@ -1,4 +1,4 @@
-"""Build the compact Registry from a pinned, CC0 OpenAlex Sources projection."""
+"""Build the compact Source Registry from a pinned, CC0 OpenAlex projection."""
 import argparse
 from contextlib import closing
 import gzip
@@ -11,7 +11,7 @@ import sqlite3
 import tempfile
 import unicodedata
 
-from allfold.config import normalize_journal_issn
+from allfold.identifiers import normalize_journal_issn
 from allfold.persistence.journal_registry import normalized_title
 
 
@@ -19,8 +19,8 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCES = ROOT / "tools/openalex-sources"
 DEFAULT_OUTPUT = ROOT / "resources/journal-registry.sqlite"
 RELEASE = ROOT / "resources/journal-registry-release.json"
-SCHEMA = ROOT / "src/allfold/persistence/open_registry_schema.sql"
-TABLES = ("journals", "identifiers", "publishers", "aliases", "name_keys")
+SCHEMA = ROOT / "src/allfold/persistence/source_registry_schema.sql"
+TABLES = ("sources", "identifiers", "publishers", "aliases", "name_keys")
 
 
 def digest(path):
@@ -54,8 +54,8 @@ def load(db, projection, metadata):
             raise ValueError("Invalid ISSN in projection")
         if row["issn_l"] is not None and row["issn_l"] not in numbers:
             raise ValueError("Missing ISSN-L relationship")
-        db.execute("INSERT INTO journals VALUES(?,?,?,?)",
-                   (ident, row["title"], row["issn_l"], by_name.get(publisher(row))))
+        db.execute("INSERT INTO sources VALUES(?,?,?,?,?)",
+                   (ident, row["type"], row["title"], row["issn_l"], by_name.get(publisher(row))))
         db.executemany("INSERT INTO identifiers VALUES(?,?)", ((value, ident) for value in numbers))
         aliases = [("alias", name) for name in row["aliases"]]
         if row["abbreviation"]:
@@ -69,29 +69,41 @@ def load(db, projection, metadata):
 def verify(db, release):
     if db.execute("PRAGMA integrity_check").fetchall() != [("ok",)] or db.execute("PRAGMA foreign_key_check").fetchone():
         raise ValueError("Registry integrity check failed")
-    if db.execute("PRAGMA application_id").fetchone() != (1095125586,) or db.execute("PRAGMA user_version").fetchone() != (1,):
+    if db.execute("PRAGMA application_id").fetchone() != (1095125586,) or db.execute("PRAGMA user_version").fetchone() != (2,):
         raise ValueError("Unexpected Registry schema")
     counts = {table: db.execute(f"SELECT count(*) FROM {table}").fetchone()[0] for table in TABLES}
     if counts != release["rows"]:
         raise ValueError(f"Unexpected Registry relationship counts: {counts}")
+    source_types = dict(db.execute("SELECT type,count(*) FROM sources GROUP BY type"))
+    if source_types != release["source_types"]:
+        raise ValueError(f"Unexpected Registry Source type counts: {source_types}")
+    without_issn = dict(db.execute(
+        "SELECT type,sum(NOT EXISTS(SELECT 1 FROM identifiers i WHERE i.source_id=s.id)) FROM sources s GROUP BY type"))
+    if without_issn != release["sources_without_issn"]:
+        raise ValueError(f"Unexpected Registry Source counts without valid ISSNs: {without_issn}")
 
 
 def build(sources, destination, *, candidate=False):
     release = json.loads(RELEASE.read_text())
-    projection = sources / "journals.jsonl.gz"
-    for name in ("journals.jsonl.gz", "sources-manifest.json", "partition-sha256.json", "LICENSE-OpenAlex.txt"):
+    projection = sources / "sources.jsonl.gz"
+    for name in (projection.name, "sources-manifest.json", "partition-sha256.json", "LICENSE-OpenAlex.txt"):
         path = RELEASE.parent / name if name == "LICENSE-OpenAlex.txt" else sources / name
         if digest(path) != release["inputs"][name]:
             raise ValueError(f"Wrong SHA-256 for {name}")
-    snapshot = json.loads((sources / "sources-manifest.json").read_text())["date"]
-    if snapshot != release["release"] or release["license"] != "CC0-1.0":
+    manifest = json.loads((sources / "sources-manifest.json").read_text())
+    snapshot = manifest["date"]
+    if (snapshot != release["release"] or release["license"] != "CC0-1.0"
+            or (manifest["entity"], manifest["format"]) != ("sources", "jsonl")
+            or manifest["record_count"] != release["rows"]["sources"]
+            or len(manifest["files"]) != release["snapshot"]["partitions"]
+            or manifest["content_length"] != release["snapshot"]["compressed_bytes"]):
         raise ValueError("Unexpected snapshot edition or license")
-    metadata = dict(upstream="OpenAlex", upstream_entity="sources", subset="type=journal",
+    metadata = dict(upstream="OpenAlex", upstream_entity="sources",
                     normalization="NFKC+casefold+whitespace", unicode_version=unicodedata.unidata_version,
-                    format="allfold-openalex-journals-v1", layout="compact", snapshot_date=snapshot,
+                    format="allfold-openalex-sources-v2", layout="compact", snapshot_date=snapshot,
                     license=release["license"], license_url=release["license_url"],
                     manifest_url=release["manifest_url"], manifest_sha256=release["inputs"]["sources-manifest.json"],
-                    projection_sha256=release["inputs"]["journals.jsonl.gz"])
+                    projection_sha256=release["inputs"][projection.name])
     with tempfile.TemporaryDirectory(dir=destination.parent) as tmp:
         stage = Path(tmp) / "candidate.sqlite"
         with closing(sqlite3.connect(stage)) as db:
@@ -105,7 +117,8 @@ def build(sources, destination, *, candidate=False):
         if candidate:
             os.link(stage, destination)  # An unreviewed build may only create a new file.
             return
-        if digest(stage) != release["artifact"]["sha256"]:
+        artifact = release["artifact"]
+        if stage.stat().st_size != artifact["bytes"] or digest(stage) != artifact["sha256"]:
             raise ValueError("Candidate differs from pinned release; check build versions and contents")
         os.replace(stage, destination)
 

@@ -97,7 +97,7 @@ Saved preprint proof and provenance remain visible in Paper Info.
 | `examples/research-scope.md` | Importable Research Scope example | Yes |
 | `.allfold/user-data.sqlite` | Journals, Groups, Labels and Services, isolated by configuration | No |
 | `src/allfold/application/carsi-catalog.sqlite` | Read-only CARSI products and default entries | Yes |
-| `resources/journal-registry.sqlite` | Bundled read-only Journal Registry | Yes |
+| `resources/journal-registry.sqlite` | Bundled read-only OpenAlex Source Registry | Yes |
 | `workspace/papers.sqlite` | Repository, Research Workspaces, Paper identity, bibliography, memberships, exclusions and material facts | No |
 | `workspace/Documents/` | Managed body files and temporary downloads | No |
 | `journal-assets/` | Journal covers | No |
@@ -111,8 +111,9 @@ retain the Settings draft. Accepted Service access, Provider key or institution
 authentication changes revoke and drain affected work.
 
 A fresh configuration starts with an empty Library. The optional
-`journal_registry` and `cover_assets_dir` settings select the Registry file and
-cover directory. **Export User Data** transfers Research Scope between
+`journal_registry` and `cover_assets_dir` settings select the Source Registry
+file and cover directory. Existing custom OpenAlex Journal Registry files remain
+readable at their configured paths. **Export User Data** transfers Research Scope between
 configurations. Unfollowing narrows the followed ISSN scope while preserving
 Papers and their saved access mapping. Research Workspace changes leave the
 Library configuration scope, Service definitions and Browser Session intact.
