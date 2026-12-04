@@ -2,8 +2,8 @@
 const {contextBridge, ipcRenderer} = require('electron');
 // A sandboxed preload cannot require local JSON. The contract test checks these IPC bounds against the schema.
 const uiBounds=Object.freeze({
-  ui_category:[0,2],ui_error_type:[0,8],ui_script:[0,42],
-  ui_line:[1,1000000],ui_column:[1,1000000],ui_view:[0,6],ui_layout:[0,3],
+  ui_category:[0,2],ui_error_type:[0,8],ui_script:[0,40],
+  ui_line:[1,1000000],ui_column:[1,1000000],ui_view:[0,5],ui_layout:[0,3],
   ui_palette:[0,8],ui_mode:[0,1],ui_viewport_width:[0,32768],ui_viewport_height:[0,32768],
 });
 const listLayout=0,workspaceView=0,libraryView=2;
