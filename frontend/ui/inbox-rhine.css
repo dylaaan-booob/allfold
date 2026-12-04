@@ -2,23 +2,23 @@
    Native CSS/DOM controls; the existing Canvas owns case artwork only. */
 .masthead{position:relative;z-index:10}
 .header-utilities{grid-area:actions;display:flex;align-items:center;justify-self:end;gap:18px;min-width:0}
-:is(#configuration-workspace,#workflows-page) :where(.s-journals-head>h2,
+:is(#configuration-workspace) :where(.s-journals-head>h2,
   .s-lookup-candidate strong,
   .s-help,.s-field-error,.s-message,.s-empty,.s-cover-status,.s-diagnostic p,
   .s-diagnostic-summary,.s-preview-summary,#s-dialog-title,#s-dialog-body p,
   #s-dialog-body li){font-family:var(--font-reading)}
 #app-notice-summary,#app-notice-messages p{font-family:var(--font-reading)}
 /* Interface controls and technical values keep independent font roles. */
-:is(#configuration-workspace,#workflows-page) :is(button,input,select,textarea,.s-setting-label),
+:is(#configuration-workspace) :is(button,input,select,textarea,.s-setting-label),
 #app-notice :is(button,summary){font-family:var(--font-ui)}
 :is(code,pre,kbd),.file-path,
-:is(#configuration-workspace,#workflows-page) :is(code,pre,kbd),
+:is(#configuration-workspace) :is(code,pre,kbd),
 #app-notice :is(code,pre,kbd){font-family:var(--font-mono)}
 
-:is(#configuration-workspace,#workflows-page) :is(.s-eyebrow,.s-context-title){font-family:var(--font-ui)}
+:is(#configuration-workspace) :is(.s-eyebrow,.s-context-title){font-family:var(--font-ui)}
 .view-nav small,.nav-inverse small,
 #list-count,
-:is(#configuration-workspace,#workflows-page) :is(#s-preview-file,#s-group-count,#s-service-count){font-family:var(--font-mono)}
+:is(#configuration-workspace) :is(#s-preview-file,#s-group-count,#s-service-count){font-family:var(--font-mono)}
 
 body>footer{height:auto;min-height:35px;gap:8px 20px;flex-wrap:wrap;padding:4px 0}
 body>footer>span{white-space:nowrap}

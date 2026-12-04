@@ -19,7 +19,7 @@
   <link rel="stylesheet" href="workbench.css">
   <link rel="stylesheet" href="workspace-layout.css">
   <link rel="stylesheet" href="developer-inspector.css">
-  <link rel="stylesheet" href="style-page.css">
+  <link rel="stylesheet" href="appearance-panel.css">
   <script defer src="ui-diagnostics.js"></script>
   <script defer src="ui-preferences.js"></script>
   <script defer src="appearance.js"></script>
@@ -34,7 +34,6 @@
   <script defer src="workspace-navigation.js"></script>
   <script defer src="workspace-layout.js"></script>
   <script defer src="case-artwork.js"></script>
-  <script defer src="style-page.js"></script>
   <script defer src="array-debug.js"></script>
   <script defer src="array-scene.js"></script>
   <script defer src="library-canvas.js"></script>
@@ -56,18 +55,15 @@
 <body data-workbench="allfold">
   <header class="masthead">
     <div class="identity"><svg class="identity-mark" viewBox="0 0 66 46" aria-hidden="true"><path d="M9 8h18v30H9zM39 8h18v30H39zM27 8l12 4v26l-12-4z" fill="none" stroke="currentColor"/><path d="M33 4v38" stroke="var(--accent)"/></svg><div><strong>ALLFOLD</strong><small>研究档案馆 / Local journal archive</small></div></div>
-    <div class="header-browse"><div class="view-nav-scroll"><nav class="view-nav" aria-label="Workspace views">
+    <div class="header-browse"><div class="view-nav-scroll"><nav class="view-nav" aria-label="Allfold views">
       <span id="view-nav-plate" aria-hidden="true"><span class="nav-clip"><span class="nav-inverse"></span></span></span>
       <button id="workspace-open" aria-current="page" disabled><small>01</small><span class="nav-label">WORKSPACE</span></button>
-      <button id="workflows-open" disabled><small>02</small><span class="nav-label">WORKFLOWS</span></button>
-      <button id="library-open" disabled><small>03</small><span class="nav-label">LIBRARY</span></button>
-      <button id="style-open" disabled><small>04</small><span class="nav-label">STYLE</span></button>
-      <button id="settings-open" disabled><small>05</small><span class="nav-label">SETTINGS</span></button>
+      <button id="library-open" disabled><small>02</small><span class="nav-label">LIBRARY</span></button>
+      <button id="browser-open" disabled><small>03</small><span class="nav-label">BROWSER</span></button>
+      <button id="settings-open" disabled><small>04</small><span class="nav-label">SETTINGS</span></button>
     </nav></div></div>
     <div class="header-utilities" role="group" aria-label="Allfold tools">
-      <button id="browser-open" class="s-button" type="button" aria-pressed="false">BROWSER</button>
       <button id="search-open" class="s-button" type="button" aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K">QUICK OPEN</button>
-      <button id="history-open" class="s-button" type="button" aria-haspopup="dialog">HISTORY</button>
       <button id="developer-inspector-open" class="s-button" type="button" aria-controls="developer-inspector" aria-expanded="false" hidden>INSPECTOR</button>
     </div>
   </header>
@@ -119,24 +115,6 @@
   </aside>
   <div id="workbench-content">
   <div id="allfold-pane">
-  <section id="workflows-page" class="workbench-layout configuration-ui" hidden inert aria-label="Workflows">
-    <div id="workflows-content" class="workspace-content">
-      <section id="login-main" class="workflow-section" aria-labelledby="login-heading">
-        <header class="workflow-heading"><h2 id="login-heading" tabindex="-1">Login</h2>
-          <div class="workflow-actions">
-            <button id="login-start" type="button" class="s-button" disabled>Prepare</button>
-            <button id="login-cancel" type="button" class="s-button" hidden>Cancel</button>
-          </div>
-        </header>
-        <p id="login-status" role="status" aria-live="polite">正在读取已保存的 Services…</p>
-        <div id="login-services" aria-label="Saved Access Services"></div>
-        <details id="login-access">
-          <summary>Institution access</summary>
-          <div id="login-access-settings"></div>
-        </details>
-      </section>
-    </div>
-  </section>
   <main id="selected-view" aria-label="Workspace">
   <section id="list-view" class="workbench-layout" aria-label="Workspace LIST">
     <nav class="navigation-rail" aria-label="LIST navigation">
@@ -282,17 +260,16 @@
     <nav class="tool-rail" aria-label="LIST tools"><button class="rail-button" data-sidebar-trigger="info" aria-controls="list-sidebar" title="INFO" aria-label="Info"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7v1"/></svg></button></nav>
   </section>
   </main>
-  <section id="style-view" class="workbench-layout" hidden inert aria-labelledby="style-title">
-    <div id="style-content" class="workspace-content">
-      <header class="style-heading">
-        <h1 id="style-title">Style</h1>
-        <span id="style-status" role="status"></span>
-      </header>
-    </div>
-  </section>
   <section id="configuration-workspace" hidden class="configuration-ui" aria-label="Workspace configuration">
     <div class="s-content">
-      <section id="library-view" hidden class="configuration-page" aria-label="Library"></section>
+      <section id="library-view" hidden class="configuration-page" aria-label="Library">
+        <nav id="library-view-navigation" aria-label="Library views">
+          <button id="library-sources-tab" type="button" class="s-button" aria-controls="library-sources-view" aria-pressed="true">Sources</button>
+          <button id="library-papers-tab" type="button" class="s-button" aria-controls="library-papers-view" aria-pressed="false">Papers</button>
+        </nav>
+        <div id="library-sources-view" class="library-surface"></div>
+        <div id="library-papers-view" class="library-surface" hidden></div>
+      </section>
       <template id="library-array-template">
         <section id="library-array" data-inspection="browse" aria-label="Journal ARRAY">
           <canvas id="array" tabindex="0" aria-label="期刊档案架"></canvas>
@@ -316,7 +293,28 @@
           <div class="array-debug-handle" id="debug-bottom" role="separator" tabindex="0" aria-label="调整 ARRAY 高度" aria-orientation="horizontal"></div>
         </section>
       </template>
-      <section id="settings-view" hidden class="configuration-page" aria-label="Settings"></section>
+      <section id="settings-view" hidden class="configuration-page" aria-label="Settings">
+        <section id="login-main" class="workflow-section" data-settings-section="access" aria-labelledby="login-heading" hidden>
+          <header class="workflow-heading"><h2 id="login-heading" tabindex="-1">Login</h2>
+            <div class="workflow-actions">
+              <button id="login-start" type="button" class="s-button" disabled>Prepare</button>
+              <button id="login-cancel" type="button" class="s-button" hidden>Cancel</button>
+            </div>
+          </header>
+          <p id="login-status" role="status" aria-live="polite">正在读取已保存的 Services…</p>
+          <div id="login-services" aria-label="Saved Access Services"></div>
+          <details id="login-access">
+            <summary>Institution access</summary>
+            <div id="login-access-settings"></div>
+          </details>
+        </section>
+        <section id="settings-appearance" data-settings-section="appearance" aria-labelledby="appearance-title" hidden>
+          <header class="style-heading">
+            <h2 id="appearance-title">Appearance</h2>
+            <span id="style-status" role="status"></span>
+          </header>
+        </section>
+      </section>
     </div>
   </section>
   </div>
@@ -381,8 +379,8 @@
     <p id="workspace-search-empty" role="status"></p>
   </dialog>
   <dialog id="history-dialog" class="s-dialog" aria-labelledby="history-title">
-    <h2 id="history-title">任务历史</h2>
-    <label>Service <select id="history-service-filter" aria-label="History Service"><option value="">All Services</option></select></label>
+    <h2 id="history-title">Task History</h2>
+    <label>Service <select id="history-service-filter" aria-label="Task History Service"><option value="">All Services</option></select></label>
     <p class="s-help">最近任务与结果；历史仅供回顾。诊断包只含受限的结构化记录，在本地下载，不自动上传。</p>
     <p id="history-status" class="s-help" role="status" aria-live="polite"></p>
     <div id="history-records"></div>

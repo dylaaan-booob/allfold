@@ -2,11 +2,11 @@
    Copyright (c) 2026 the Audio Archive authors. Compact settings rows adapted from
    RhineLabUI, Copyright (c) 2026 LBEILC. MIT, see SOURCES.md and licenses/. */
 #configuration-workspace{display:flex;flex-direction:column;min-width:0}
-:is(#configuration-workspace,#workflows-page,#settings-shell) :is(button,input,select,textarea,summary){font-family:var(--font-ui)}
-:is(#configuration-workspace,#workflows-page,#settings-shell) :is(input,select,textarea){width:100%;min-width:0;background:var(--panel);border:var(--rule-thin) solid var(--line-dim);border-radius:0;color:var(--fg);font-size:0.8125rem;height:38px;padding:8px 10px}
-:is(#configuration-workspace,#workflows-page,#settings-shell) input[type=checkbox]{width:15px;height:15px;accent-color:var(--fg);padding:0;flex-shrink:0}
-:is(#configuration-workspace,#workflows-page,#settings-shell) label{display:grid;gap:8px;font-size:var(--text-caption);color:var(--text-muted)}
-:is(#configuration-workspace,#workflows-page,#settings-shell) .s-check{display:flex;align-items:center;gap:10px;line-height:1.7}
+:is(#configuration-workspace,#settings-shell) :is(button,input,select,textarea,summary){font-family:var(--font-ui)}
+:is(#configuration-workspace,#settings-shell) :is(input,select,textarea){width:100%;min-width:0;background:var(--panel);border:var(--rule-thin) solid var(--line-dim);border-radius:0;color:var(--fg);font-size:0.8125rem;height:38px;padding:8px 10px}
+:is(#configuration-workspace,#settings-shell) input[type=checkbox]{width:15px;height:15px;accent-color:var(--fg);padding:0;flex-shrink:0}
+:is(#configuration-workspace,#settings-shell) label{display:grid;gap:8px;font-size:var(--text-caption);color:var(--text-muted)}
+:is(#configuration-workspace,#settings-shell) .s-check{display:flex;align-items:center;gap:10px;line-height:1.7}
 #configuration-workspace h1,#configuration-workspace h2,#configuration-workspace h3,#configuration-workspace p{margin:0}
 #configuration-workspace h2{font-size:1.125rem;font-weight:500;letter-spacing:-.02em}
 #configuration-workspace h3{font-size:var(--text-small);font-weight:500}
@@ -38,7 +38,7 @@
 :is(#s-settings,#login-access-settings) .s-field-error{font-size:var(--text-caption)}
 .s-help{font-size:var(--text-caption);line-height:1.8;color:var(--text-muted);overflow-wrap:anywhere}
 .s-field-error{font-size:var(--text-caption);color:var(--accent);line-height:1.7}
-:is(#configuration-workspace,#workflows-page,#settings-shell) [aria-invalid=true]{border-color:var(--accent)}
+:is(#configuration-workspace,#settings-shell) [aria-invalid=true]{border-color:var(--accent)}
 .s-directory-list{min-height:0;overflow:auto;flex:1;scrollbar-width:thin;padding:4px 0}
 .s-label-field{display:grid;gap:8px;min-width:0;font-size:var(--text-caption);color:var(--text-muted)}
 .s-label-select{min-width:0;color:var(--fg)}
@@ -205,13 +205,12 @@
 #s-workspace-apply,#s-workspace-rebuild{justify-self:start}
 .s-domain-save-status{font-size:var(--text-caption);line-height:1.6}
 
-#workflows-content{overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;padding:0 var(--workspace-gutter) 28px}
-.workflow-section{max-width:1000px;margin-inline:auto;padding:24px 0;display:grid;gap:16px;scroll-margin-block-start:16px}
+.workflow-section{width:100%;min-width:0;display:grid;gap:16px;scroll-margin-block-start:16px}
 .workflow-heading,.workflow-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px}
 .workflow-heading{justify-content:space-between}
 .workflow-heading h2{font-size:1.5rem;margin:0}
 .workflow-heading h2:focus-visible{outline:var(--rule-heavy) solid var(--accent)}
-#workflows-page :is(button,input,select,summary,textarea):focus-visible{outline:var(--rule-heavy) solid var(--accent);outline-offset:2px}
+#login-main :is(button,input,select,summary,textarea):focus-visible{outline:var(--rule-heavy) solid var(--accent);outline-offset:2px}
 #login-status{margin:0}
 #login-status:empty{display:none}
 .login-service-row{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;padding:12px 0;border-top:var(--rule-thin) solid var(--line-faint)}
@@ -225,7 +224,7 @@
 #s-institution>.s-domain-save-status{grid-column:1/-1;margin:0}
 #s-institution-auth .s-button{justify-self:start}
 .s-provider-settings h3{margin:0}
-#s-providers .s-button[aria-current=true],#workflows-page #login-start{background:var(--fg);color:var(--bg)}
+#s-providers .s-button[aria-current=true] #login-start{background:var(--fg);color:var(--bg)}
 .s-provider-alias{flex:1 1 16rem;max-width:32rem}
 .s-provider-tools .s-button{min-width:32px}
 #s-wos-access-status{margin:0 0 8px}

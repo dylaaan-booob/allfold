@@ -7,7 +7,7 @@ test('History reads while open on changes and uses the existing snapshot for fil
   let snapshot={records:[record('one','svc_a','running'),record('two','svc_b','opened')]};
   const ui=await taskUI('history.js',{request:async()=>snapshot});
   assert.equal(ui.calls.length,0);
-  await ui.get('history-open').emit('click');
+  await ui.get('task-history-open').emit('click');
   assert.match(ui.get('history-records').innerHTML,/one/);
   ui.get('history-service-filter').value='svc_b';await ui.get('history-service-filter').emit('change');
   assert.doesNotMatch(ui.get('history-records').innerHTML,/data-history-task="one"/);
@@ -19,7 +19,7 @@ test('History reads while open on changes and uses the existing snapshot for fil
   await ui.get('history-close').emit('click');
   snapshot={records:[record('four','svc_b','opened')]};await ui.changed('history');
   assert.equal(ui.calls.length,2);
-  await ui.get('history-open').emit('click');
+  await ui.get('task-history-open').emit('click');
   assert.match(ui.get('history-records').innerHTML,/data-history-task="four"/);
   await ui.get('history-refresh').emit('click');assert.equal(ui.calls.length,4);
 });

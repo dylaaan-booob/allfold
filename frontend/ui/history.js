@@ -35,8 +35,8 @@ function open() {
   if(!dialog.open){focus=document.activeElement;dialog.showModal();}
   business.activate('history');
 }
-$('history-open').addEventListener('click',open);
-workspaceSearch.registerCommand('history',{name:'History',run:open});
+$('task-history-open').addEventListener('click',open);
+workspaceSearch.registerCommand('task-history',{name:'Task History',run:open});
 $('history-refresh').addEventListener('click',()=>void refresh());
 $('history-service-filter').addEventListener('change',render);
 $('history-close').addEventListener('click',()=>dialog.close());

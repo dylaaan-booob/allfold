@@ -246,28 +246,31 @@ leaves the shared context intact.
 
 ## Library reads and edits
 
-`GET /api/ui/library` returns the accepted `library` collection of Journals, Groups, Labels and Access Services, Library revision fields, Journal Registry metadata and cover details. It can run before a Workspace exists. ARRAY, GRID and Source File use the same editable draft. The shared Settings save and autosave responses use `values.library` and the `library_revision_exists` and `library_revision_digest` fields. Autosave sends only edited collection members under `changes.library`. The server applies those members to the revision-checked Library and validates the resulting Library as a whole.
+`GET /api/ui/library` returns accepted source and Access Service configuration,
+Library revision fields, Journal Registry metadata and cover details. It can run
+before a Workspace exists. Settings save and autosave use `values.library` and
+the `library_revision_exists` and `library_revision_digest` fields. Autosave
+sends edited collection members under `changes.library` and validates the
+resulting revision-checked Library as a whole.
 
-`GET /api/ui/library/sources` returns followed sources and sources derived from
-shared Paper metadata. Pass `followed=true` for the followed set. Each row has
-a `key`, a source identity when available, its `followed` state and a shared
-`paper_count`. `actual_identifiers` contains observed serial identifiers for
-Source browsing. A followed Journal's `identifiers` contains its saved ISSN
-range. Bibliography without a reliable identifier stays unverified and linked
-only to the reporting Paper. A missing or unreadable Repository still permits reading the
-followed set. `repository_issue` describes an unsuccessful Repository read.
+`GET /api/ui/library/sources` returns configured sources, sources derived from
+shared Papers and the built-in platforms. Each row has a `key`, a reliable
+source identity when available, `configured` and `paper_count`.
+`actual_identifiers` contains observed serial identifiers. Source associations
+match the Paper projection's `source_key`. Bibliography without reliable
+identity stays tied to the reporting Paper. A missing Repository still permits
+browsing the configured sources and built-in platforms.
 `GET /api/ui/library/sources/search?q=…` searches the Source Registry and the
 built-in arXiv, bioRxiv and medRxiv platforms. A Registry candidate reports its
-native type and any verified Journal `follow_options`.
+native type and any verified Journal `add_options`.
 
-`POST /api/ui/library/sources/preferences` accepts `csrf_token`, `base_revision`
-from the Source directory, `source_key`, and a `followed` change or a list of
-native `categories` for a built-in preprint platform. A new Journal uses the
-explicit `journal_issn` and `journal_name` from a verified selection. Unfollowing
-keeps shared Papers and retained Journal associations. Re-following a retained
-Journal restores its saved ISSN scope and surviving Group, Label and access
-settings. The response returns the saved revision and canonical `source_key`
-for subsequent operations. An obsolete Library revision rejects the change.
+`POST /api/ui/library/sources/configuration` accepts `csrf_token`, the directory's
+`base_revision`, `source_key` and `action` (`add`, `remove`, or `categories`).
+Journal configuration uses the explicit `journal_issn` and `journal_name` from a
+verified selection. Category edits supply `categories` for a built-in preprint
+platform. Remove clears the source configuration and its applicable Service
+mapping. It keeps shared Papers and their actual source association. An obsolete
+Library revision rejects the change.
 
 Journal search, resource lookup and Service choice use
 `/api/ui/library/journals/…`. Cover image, detail, crop, upload and search
@@ -291,13 +294,13 @@ appropriate, and the target Workspace, Search or record IDs when applicable.
 Collections accept `limit` and `offset`. Repeat `fields` for requested Paper
 detail groups.
 
-Send JSON to `POST /api/research/workspaces/actions/{search|cancel|context|screen}`
-with `target: {repository_id, workspace_id}`. The other property is `query`,
-`search_id`, `update` or `screening` respectively. Include the renderer CSRF
-token and current `X-Allfold-State-Context`. Search responds with HTTP 202 and a
-Search ID. Progress and committed rows are available through Read. Workspace
-and Search invalidations use the existing business WebSocket. Explicit Context
-updates require the last saved revision.
+Send JSON to `POST /api/research/workspaces/actions/{search|cancel|reset-staging}`
+with `target: {repository_id, workspace_id}`. Search requires `query` and Cancel
+requires `search_id`. Include the renderer CSRF token and current
+`X-Allfold-State-Context`. Search responds with HTTP 202 and a Search ID. Progress
+and committed rows are available through Read. Workspace and Search invalidations
+use the existing business WebSocket. Research MCP owns Context updates and
+interactive screening decisions.
 
 `/mcp` serves the same Research Service under the [local MCP access contract](research.md).
 
@@ -369,21 +372,24 @@ Paper actions use the captured Repository identity and the target Paper. Metadat
 writes obey the durable body-acquisition freeze. See [Paper tasks](paper-tasks.md)
 for ownership and settlement.
 
-`POST /api/papers/{paper_uuid}/completion` takes `operation` (`api` or `web`).
-`completion/retry` takes the settled `task_id`. Read the latest state from
-the Paper response's `completion` or the research Read scope `completion`.
+Paper projections carry `abstract_revision` while the abstract is missing and
+editable. `POST /api/papers/{paper_uuid}/abstract/input` accepts the captured
+`revision` and `abstract`. This write checks current Repository identity, the
+metadata freeze and concurrent updates. Read the latest completion state from
+the Paper response's `completion` or the Research Read scope `completion`.
 
 `GET /api/research/workspaces/views/read` with `scope=paper`, `paper_id` and
 `repository_id` gives the current originals and processing states in
 `paper.materials`. `limit` and `offset` page its items and acquisition tasks.
 
 `POST /api/papers/{paper_uuid}/materials/acquire` takes a `material` request
-with `kind`, `operation` and optional `mode`. Repair and Body replacement require
-`expected_material_id` and `expected_original_task_id` from the observed
-material's `material_id` and `original_task_id`. Supplement Download requires the selected `url`.
-The renderer uses the native chooser for Import. A local client can request a
-private slot through `materials/handoff` and submit its `handoff_id`. An accepted
-acquisition returns the original task ID and attempt. `tasks/cancel` uses that
+with `kind`, `operation` and optional `mode`. The renderer uses the native chooser
+for Body and Supplement imports. Body repair requires `expected_material_id`
+and `expected_original_task_id` from the observed material's `material_id` and
+`original_task_id`. Initial Body Download and Import, Body repair and initial
+Supplement Import are available through this adapter. Professional acquisition,
+handoff, replacement and reprocessing are available through Research MCP. An
+accepted acquisition returns the original task ID and attempt. `tasks/cancel` uses that
 pair for acquisition, a task ID and `material_id` for processing, or a task ID
 for Completion.
 
@@ -391,9 +397,7 @@ for Completion.
 `representation` (`original` by default, or `processed`). For a processed
 result it returns the verified Markdown `path`, result `directory`, `pages_path`
 and `result_id`. Pass the observed `result_id` to require that exact result.
-`POST /api/papers/{paper_uuid}/materials/{material_id}/process` retries or
-reprocesses the current PDF using the observed processing `task_id`. All POST
-operations require the current state context and UI token. File reads use local
+All POST operations require the current state context and UI token. File reads use local
 tools and the locations returned by the API.
 
 ### Body transport

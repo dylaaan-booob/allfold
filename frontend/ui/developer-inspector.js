@@ -309,9 +309,9 @@
     const blocked=layout.modalActive();
     const arrayView=arrayDebug.view;
     const array=inArray();
-    const view=layout.browserVisible()?'browser':window.workspaceNavigation.current();
+    const view=window.workspaceNavigation.current();
     const context=array?`ARRAY · ${arrayView==='journal'?'Journal':'Browse'}`:
-      ({workspace:'LIST',workflows:'Workflows',library:'Library',style:'Style',settings:'Settings',browser:'Browser'})[view];
+      ({workspace:'LIST',library:'Library',settings:'Settings',browser:'Browser'})[view];
     const next=[enabled,blocked,shown,view,arrayView,arrayDebug.editable,editingLayout].join('|');
     const changed=next!==presentation;
     presentation=next;
@@ -325,7 +325,7 @@
     }
     launcher.setAttribute('aria-expanded',String(!panel.hidden));
     $('context').textContent=context;
-    groups.get('reader').details.hidden=view!=='workspace';
+    groups.get('reader').details.hidden=!document.getElementById('list-view').checkVisibility();
     groups.get('grid').details.hidden=!gridViewport();
     for(const key of ['array','arrayPositions','shelves'])groups.get(key).details.hidden=!array;
     preview.setAttribute('aria-pressed',String(!editingLayout));edit.setAttribute('aria-pressed',String(editingLayout));

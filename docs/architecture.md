@@ -30,7 +30,7 @@ Remote pages have no Node or host IPC capabilities.
 
 | Source | Responsibility |
 | --- | --- |
-| `frontend/ui/` | Workspace, Workflows, Library, Style and Settings UI, source assets and notices |
+| `frontend/ui/` | Workspace, Library, Browser and Settings UI, source assets and notices |
 | `src/allfold/application/` | Use cases, guarded operations and process-local workflow coordination |
 | `src/allfold/providers/` | Provider retrieval, queries and source-specific formats |
 | `src/allfold/persistence/` | Production SQLite Paper storage and projections, safe file operations, Registry and local state |
@@ -157,7 +157,7 @@ API, attachment writes and full Translator assembly are retired. Setup no longer
 fetches translation-only sources; ignored vendor checkouts stay untouched and
 retained adaptations keep their [third-party notices](third-party.md).
 
-## History and diagnostics
+## Task History and diagnostics
 
 Python coordinators publish bounded business task history. Electron and Python
 write separately owned rotating JSONL with a common configuration scope and
@@ -165,16 +165,17 @@ startup runtime ID. Workflow, task and request identities link native and Python
 observations. Page association snapshots are descriptive evidence. A versioned
 data-only schema validates events and filters exports.
 
-The Web adapter exposes recent task history, local diagnostic ZIP export and
-guarded Logs Reset. See [logging](logging.md) for storage, privacy and limits.
+The Web adapter exposes recent Task History, local diagnostic ZIP export and
+guarded Logs Reset. Workspace Search History stays in the Repository. See
+[logging](logging.md) for storage, privacy and limits.
 
 `bindTaskPage` and explicit `navigate(..., {tab})` control task targets. `select` presents a page in the main-window Browser pane; task navigation and WoS handoff do not select tabs. Background creation does not select even the first page, open Browser or focus a webpage. Task pages remain available for explicit manual login or inspection until their owner finishes; only explicit bounded access contexts survive completion. Service associations confer no document, task or institution-credential authority. Page/frame identity, task signals, navigation recovery and native-save settlement remain separate checks.
 
 ## Configuration editing
 
-One configuration controller owns the saved revisions and ordinary drafts across
-Workflows, Library and Settings. A shared scheduler serializes safe field patches;
-responses acknowledge the submitted snapshot without replacing later edits.
+Settings owns global drafts and Library Sources owns source and Service
+configuration. The autosave scheduler serializes safe field patches. Responses
+acknowledge the submitted snapshot while preserving later edits.
 Server-side admission coordinates writes with task starts, retaining the existing
 Compare-and-Write and managed-root lock protections. Ordinary writes preserve task inputs already captured. `WorkspaceTaskHost` compares candidates with its accepted in-memory
 configuration, which is updated at settings writes, Reload and independent task
@@ -203,11 +204,10 @@ Journal or cover assets.
 ## Workbench and task presentation
 
 The main Window contains Chrome, a flexible Workbench Content region and Status.
-Its business workspaces are Workspace, Workflows, Library, Style and Settings.
-Workflows is the focus destination for Login and Prepare.
-Browser, Quick Open and History are shared header tools. Quick Open reads the current
-local Paper, Journal, saved Service and native tab projections, dispatching each
-selection to its owning controller. It ranks names by fuzzy match, with exact
+Its main destinations are Workspace, Library, Browser and Settings. Settings
+Access owns Login, Prepare and Institution configuration. Quick Open reads the
+current local Paper, Source, saved Service and native tab projections and dispatches
+selections to their owning controllers. It ranks names by fuzzy match, with exact
 substring matches in existing details and keywords also eligible. It retains
 the best eight per source, ranks them together, and preserves the selected
 source and object ID on refresh. A `>` prefix searches the full command registry.
@@ -217,17 +217,25 @@ the native webpage rectangle.
 
 Workspace, Library, Browser and Settings share a presentation controller for their
 mounted rails, Sidebars and Content. Hosts retain per-side expansion and content
-with one resolved Docked or Overlay mode. Workflows and Style mount Content
-without Sidebars. Width targets and rendered bounds stay separate. Library
-shares one configuration draft across ARRAY, GRID and Source File. Workspace owns
-the mounted Reader and the Paper commands in its Info Sidebar. See [workspace layout](workspace-layout.md)
-for ownership, preference and acceptance details.
+with one resolved Docked or Overlay mode. Width targets and rendered bounds stay
+separate. ARRAY, GRID and Source File share source selection. One mounted Paper
+Index, Reader and Info Sidebar serves Workspace and Library Papers. See
+[workspace layout](workspace-layout.md) for ownership, preference and acceptance details.
 
-The renderer initializes appearance before the business and visual consumers. The top-level Style page writes the appearance module’s ordinary preferences. That module owns eight built-in palettes, the two CUSTOM source branches, four font roles, type sizes, independent ARRAY and Inspection scales, Frost and ARRAY case. Named presets capture the ordinary palette, mode and case combinations, including any CUSTOM palette colours and case recipe. Developer selections take precedence in Developer Mode. The current OS mode selects the palette branch when System is active. CSS and Canvas consume the same result. A font or abstract size change reflows the mounted Reader.
+The renderer initializes appearance before the business and visual consumers. Settings Appearance writes the appearance module's ordinary preferences. That module owns eight built-in palettes, the two CUSTOM source branches, four font roles, type sizes, independent ARRAY and Inspection scales, Frost and ARRAY case. Named presets capture the ordinary palette, mode and case combinations, including any CUSTOM palette colours and case recipe. Developer selections take precedence in Developer Mode. The current OS mode selects the palette branch when System is active. CSS and Canvas consume the same result. A font or abstract size change reflows the mounted Reader.
 
 On the first load of a main-window page session, the startup entry reads UI Preferences and effective Appearance. A session marker covers playback and pre-skipped launches across renderer reloads. When playback is enabled, the entry opens a skippable modal before importing the 2D scene. A single animation-frame clock advances from 1.76 to 21.92. Workspace loads underneath and continues to own its static loading, ready and error states. Finishing or dismissing the modal releases the scene and its clock. Settings stores the startup skip flag separately from Appearance.
 
-Workspace initializes from Research Workspace and Repository snapshots independently of Library. Library lists followed Journals, including Journals without Papers. ARRAY draws the shelves and Inspection in the central Canvas. GRID and shelves project the filtered Journal array into the same ordered logical Groups. GRID owns its DOM sections and viewport geometry. A GRID drop repositions one Journal in the full Library draft and adopts the target Group in one autosave edit. GRID and Source File use the same cover crop in original image coordinates. A Journal selection updates File and the active layout. Changes to followed Journals and classification update the affected directory and layout projections. ARRAY loads 60 Inspection frames during its lift. A worker colours WHITE artwork for CUSTOM in memory. The bounded Hero and shelf cache is keyed by validated recipe and asset revision. Each stage retries failures in the affected view.
+Workspace initializes from Research Workspace and Repository snapshots
+independently of Library. Library Sources projects configured sources, actual
+Paper sources and built-in platforms, using the same identity and associations
+as Library Papers. ARRAY draws shelves and Inspection in the central Canvas.
+GRID owns its DOM sections and viewport geometry. Both derive their source
+groups from Service. GRID and Source File use the same cover crop in original
+image coordinates. ARRAY loads 60 Inspection frames during its lift. A worker
+colours WHITE artwork for CUSTOM in memory. The bounded Hero and shelf cache
+uses the validated recipe and asset revision. Each stage retries failures in
+the affected view.
 
 The Developer Inspector is a renderer-only floating panel. Visual parameter state
 loads before the layout consumers and resolves normal preferences and session overrides
@@ -244,7 +252,10 @@ labels. Unassigned and shared pages use explicit roles and recorded provenance.
 The directory uses the shared layout controller for width, activation and keyboard navigation.
 Grouping grants no task, document or authentication authority.
 
-Paper links enter Workspace and can reveal a shared Paper in the Repository view. An absent Paper produces a missing-target message. Login retains progress and controls in Workflows independently of Browser visibility.
+Quick Open locates a Paper in the current Workspace or Library Papers and leaves
+the selected Workspace intact. Source File opens Library Papers in the source's
+actual scope. An absent Paper produces a missing-target message. Login retains
+task progress in Settings Access while Browser presents the native page.
 
 ## Resources and third-party code
 
@@ -266,16 +277,16 @@ not setup/build inputs after translation-only Runtime retirement. See
 | Renderer | Workspace selection, filtering, reading position, layout and preferences |
 
 Formal admission matches direct identities and writes membership atomically.
-Deleted Workspaces retain their memberships. Paper and file contents do not
-follow the list projection. Staging can refer to an existing shared record
-without retaining that record for a future cleanup. See
+Active and Removed Workspaces retain Papers through their formal memberships.
+Staging can refer to an existing shared record. Permanent deletion clears that
+link while preserving the Staging record. See
 [Repository data](paper-library.md) and [Paper identity](paper-identity.md).
 
 The canonical configuration path still selects one authoritative Library scope.
 Research Workspace identity is absent from provider, credential, Library and
-Access Service resource selectors. When a journal is unfollowed, its saved
-ISSN-to-Service mapping remains available to Papers with matching actual source
-evidence. Library scope does not admit or protect a formal Paper.
+Access Service resource selectors. Source configuration supplies the default
+journal search range and applicable access mappings. Removing it clears that
+mapping while keeping shared Papers and their actual source evidence.
 
 ## Shared task authority
 

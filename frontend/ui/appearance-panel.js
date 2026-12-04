@@ -1,9 +1,6 @@
-'use strict';
-
-// Style edits ordinary preferences; the Inspector resolves its own overrides.
-(()=>{
+export function mountAppearance(content) {
   const $=id=>document.getElementById(id);
-  const appearance=window.allfoldAppearance,page=$('style-view'),content=$('style-content');
+  const appearance=window.allfoldAppearance;
   const definition=name=>appearance.selections.find(parameter=>parameter.name===name);
   const preference=name=>appearance.preference(name);
   const labelOf=(name,value)=>definition(name).options.find(option=>option.value===value).label;
@@ -12,11 +9,12 @@
   const sections=new Map(),previewAttempts=new Map();
   const imageRecipes=new WeakMap(),imageRequests=new WeakMap();
   let caseEditor,caseDraft,caseAction;
+  let active=false;
   const lazyHeroes=new IntersectionObserver(entries=>{
     for(const {target,isIntersecting} of entries)if(isIntersecting){
       lazyHeroes.unobserve(target);loadHero(target);
     }
-  },{root:content,rootMargin:'160px'});
+  },{root:content.parentElement,rootMargin:'160px'});
   let displayField='uiFont';
   function element(tag,className,text){
     const node=document.createElement(tag);
@@ -321,7 +319,7 @@
       if(key==='display' && event.target.tagName==='SELECT')displayField=event.target.id.slice(6);
       renderPreview(group);
     });
-    options.addEventListener('focusout',()=>queueMicrotask(()=>{if(!page.hidden)renderPreview(group);}));
+    options.addEventListener('focusout',()=>queueMicrotask(()=>{if(active)renderPreview(group);}));
   }
   function matches(preset){
     if(preference('caseId')!==preset.caseId || preference('palette')!==preset.palette ||
@@ -372,7 +370,7 @@
   }
   function sync(){
     if(caseAction && !caseAction.current())cancelCaseAction();
-    if(page.hidden)return;
+    if(!active)return;
     renderUserPresets();
     for(const select of content.querySelectorAll('[data-appearance]'))select.value=String(preference(select.dataset.appearance));
     $('style-frost').checked=preference('frost');
@@ -402,15 +400,16 @@
     for(const group of sections.values())renderPreview(group);
   }
   appearance.subscribe(sync);
-  window.allfoldLayout.create({root:page});
-  window.workspaceNavigation.register('style',{
-    enter(){
-      if(!sections.size){
-        for(const [key,title] of [['case','ARRAY CASE'],['colour','COLOUR SCHEME'],['display','DISPLAY'],['presets','PRESETS']])
-          mountSection(key,title);
-      }
-      sync();
-    },
-    leave(){for(const group of sections.values())group.hoverCard=null;},
-  });
-})();
+  return function showAppearance(visible) {
+    active=visible;
+    if(!active){
+      for(const group of sections.values())group.hoverCard=null;
+      return;
+    }
+    if(!sections.size){
+      for(const [key,title] of [['case','ARRAY CASE'],['colour','COLOUR SCHEME'],['display','DISPLAY'],['presets','PRESETS']])
+        mountSection(key,title);
+    }
+    sync();
+  };
+}

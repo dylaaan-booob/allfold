@@ -23,11 +23,13 @@ const paper={id:'paper-1',revision:0,observation:0,admission:{repository:true,na
   occupancy:{collection:false,download:false,local:null},collection:{status:'completed',active:false},
   download:{status:'completed',active:false,qualification:{metadata_generation:1,operation_generation:1,body_generation:2}},
   body_present:true,publication_date:'2026-10-01',body_acquired:true,identities:[],ordinary_dates:[],preprints:[],abstract:'Synthetic fixture only',authors:[]};
-const editablePaper={...paper,id:'paper-fields',title:'Paper with editable fields',external_ids:{doi:'10.5555/fields'},
+const editablePaper={...paper,id:'paper-fields',title:'Paper with editable abstract',external_ids:{doi:'10.5555/fields'},
   collection:{status:'not_started',active:false},download:{status:'not_started',active:false},
-  body_present:false,body_acquired:false,abstract:null};
+  body_present:false,body_acquired:false,abstract:null,abstract_revision:'fixture-abstract'};
+const libraryOnlyPaper={...paper,id:'paper-library',title:'Paper outside this Workspace',external_ids:{doi:'10.5555/library'},source_key:'other-source'};
 const workspace={repository_id:'fixture-library',revision:0,observation:0,initialized:true,csrf_token:'fixture',
-  sources:[{key:'0000-0001',name:journals[0].name}],papers:[paper,editablePaper]};
+  sources:[{key:'0000-0001',name:journals[0].name}],papers:[paper,editablePaper,libraryOnlyPaper]};
+const topic={id:'fixture-topic',name:'Synthetic research topic'};
 const library={csrf_token:'fixture',issues:[],covers:{},journal_metadata:{},
   library:settings.values.library,library_revision_exists:'1',library_revision_digest:settings.values.library_revision_digest};
 let loginState={active:false,phase:'idle',resources_released:true,cancel_requested:false,finished_at:null,scope,services:services.map(service=>({...service,preparation:{status:'Not prepared'}}))};
@@ -60,8 +62,8 @@ const server=http.createServer(async(req,res)=>{
     }
     const data=route.startsWith('/api/login/')?loginState:route==='/api/ui/workspace'?workspace:route==='/api/ui/settings'?settings:route==='/api/ui/library'?library:
       route==='/api/ui/browser-services'?{scope,services}:route==='/api/ui/library/covers/search'?cover_search:
-      route==='/api/research/workspaces'?{repository_id:workspace.repository_id,revision:0,workspaces:[]}:
-      route==='/api/papers/paper-fields/fields'?{repository_id:workspace.repository_id,revision:0,abstract:null}:
+      route==='/api/research/workspaces'?{repository_id:workspace.repository_id,revision:0,workspaces:[topic]}:
+      route==='/api/research/workspaces/'+topic.id?{repository_id:workspace.repository_id,revision:0,workspace:topic,paper_ids:[paper.id,editablePaper.id]}:
       route.includes('/history')?{records:[]}:route.includes('/institutions')?{institutions:[]}:{};
     if(route==='/api/ui/workspace'){workspaceReads.started++;workspaceReads.inFlight++;workspaceReads.lastPaperIds=workspace.papers.map(paper=>paper.id);res.once('finish',()=>{workspaceReads.inFlight--;});}
     res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(data));return;
@@ -116,14 +118,17 @@ async function checkDialogFocus(search){
   await key(contents,'Escape');
   assert(await host("document.activeElement.id==='search-open'"),'Quick Open Escape lost its trigger');
 
-  await click(contents,'#history-open');
+  await click(contents,'#settings-open');
+  await click(contents,'[data-sidebar-trigger="system"]');
+  await click(contents,'#settings-diagnostics > summary');
+  await click(contents,'#task-history-open');
   await ready(()=>host("!document.getElementById('history-refresh').disabled"),'History actions');
   await key(contents,'Tab');
   await focused('#history-refresh');
   await key(contents,'Tab');
   await focused('#history-close');
   await key(contents,'Escape');
-  assert(await host("document.activeElement.id==='history-open'"),'History Escape lost its trigger');
+  assert(await host("document.activeElement.id==='task-history-open'"),'Task History Escape lost its trigger');
 
   await click(contents,'#library-open');
   await click(contents,'#s-add-journal');
@@ -133,10 +138,9 @@ async function checkDialogFocus(search){
   assert(await host("document.activeElement.id==='s-add-journal'"),'Settings dialog Cancel lost its trigger');
 
   await click(contents,'#workspace-open');
-  await host("document.getElementById('s-developer-mode').click()");
-  assert(await host("document.getElementById('paper-dev-tools').hidden"),'A Paper with acquired PDF exposed editable fields');
+  assert(await host("document.getElementById('paper-abstract-input').hidden"),'A Paper with acquired PDF exposed an editable abstract');
   await host("window.workspaceList.openPaper('paper-fields')");
-  await ready(()=>host("!document.getElementById('paper-abstract-input').disabled"),'Paper Tools action');
+  await ready(()=>host("document.getElementById('paper-abstract-input').checkVisibility()&&!document.getElementById('paper-abstract-input').disabled"),'missing abstract action');
   await click(contents,'#paper-abstract-input');
   await contents.insertText('Fixture draft');
   await key(contents,'Tab');
@@ -146,8 +150,8 @@ async function checkDialogFocus(search){
   await key(contents,'Tab',['shift']);
   await focused('#paper-dialog-cancel');
   await key(contents,'Escape');
-  assert(await host("!document.getElementById('paper-tools-dialog').open"),'Paper Tools Escape');
-  await host("(document.getElementById('s-developer-mode').click(),window.workspaceList.openPaper('paper-1'))");
+  assert(await host("!document.getElementById('paper-abstract-dialog').open"),'Abstract dialog Escape');
+  await host("window.workspaceList.openPaper('paper-1')");
 }
 async function completeChallenge(){await page('scrollTo(0,0)');const checked=await page('human.checked');await click(tab.view.webContents,'#human');if(checked)await key(tab.view.webContents,'Space');await key(tab.view.webContents,'Tab');await key(tab.view.webContents,'Tab',['shift']);assert(await page("document.activeElement.id==='human'"),'Shift+Tab focus');await key(tab.view.webContents,'Tab');await tab.view.webContents.insertText('42');await key(tab.view.webContents,'Tab');await key(tab.view.webContents,'Enter');assert(await page("result.textContent==='Synthetic challenge complete'"),'constrained challenge did not complete');}
 app.whenReady().then(async()=>{
@@ -161,7 +165,10 @@ app.whenReady().then(async()=>{
     ipcMain.handle('cas:status',()=>({available:false,configured:false,revision:'fixture'}));disposeIPC=installBrowserIPC({ipcMain,hostWindow:win,origin,browser});await win.loadURL(origin+'/');win.show();app.focus({steal:true});win.focus();await ready(()=>Promise.resolve(win.isFocused()),'fixture Window focus');
     const windowSize=win.getSize();
     await ready(()=>host("window.uiWorkspace?.ready()&&!document.getElementById('settings-open').disabled&&!document.getElementById('library-open').disabled"),'shipped UI ready');
-    assert(await host("Array.from(document.querySelectorAll('.view-nav > button .nav-label'),node=>node.textContent).join('|')==='WORKSPACE|WORKFLOWS|LIBRARY|STYLE|SETTINGS'"),'top-level navigation');
+    assert(await host("Array.from(document.querySelectorAll('.view-nav > button .nav-label'),node=>node.textContent).join('|')==='WORKSPACE|LIBRARY|BROWSER|SETTINGS'"),'four top-level destinations');
+    await ready(()=>host("document.querySelector('#research-workspace-select option[value=fixture-topic]')!==null"),'research topics loaded');
+    await host("Object.assign(document.getElementById('research-workspace-select'),{value:'fixture-topic'}).dispatchEvent(new Event('change'))");
+    await ready(()=>host("document.getElementById('view-paper-title').textContent==='Synthetic downloaded paper'"),'workspace Paper membership loaded');
     const type=async value=>host(`Object.assign(document.getElementById('s-search'),{value:${JSON.stringify(value)}}).dispatchEvent(new Event('input'))`);
     const search=async value=>{await click(win.webContents,'#search-open');await ready(()=>host("document.activeElement.id==='s-search'"),'Quick Open focus');await type(value);};
     await click(win.webContents,'#settings-open');
@@ -169,7 +176,7 @@ app.whenReady().then(async()=>{
     for(const kind of ['Paper','Journal','Service']){
       await ready(()=>host(`Array.from(document.querySelectorAll('#workspace-search-results [role=option] small')).some(node=>node.textContent.startsWith('${kind}'))`),kind+' in global Search');
     }
-    await type('> History');
+    await type('> Task History');
     assert(await host("document.querySelectorAll('#workspace-search-results [role=option]').length===1"),'command search mixed in other results');
     await key(win.webContents,'Enter');
     await ready(()=>host("document.getElementById('history-dialog').open"),'Search runs a registered command');
@@ -181,9 +188,9 @@ app.whenReady().then(async()=>{
     await ready(()=>host("document.querySelector('#workspace-search-results [aria-selected=true] strong')?.textContent==='Synthetic Journal'"),'matching Journal result');
     await key(win.webContents,'Enter');
     await ready(()=>host("workspaceNavigation.current()==='library' && document.getElementById('journal-sidebar').hidden && document.getElementById('s-journal-file').dataset.journalKey==='0000-0001'"),'Journal search selects without opening Journal File');
-    await host("window.addEventListener('workflow-service-selected',event=>window.selectedService=event.detail.serviceId)");
+    await host("window.addEventListener('access-service-selected',event=>window.selectedService=event.detail.serviceId)");
     await search('Synthetic Service A');await key(win.webContents,'Enter');
-    await ready(()=>host(`workspaceNavigation.current()==='workflows'&&window.selectedService===${JSON.stringify(serviceId)}`),'service search opens Login');
+    await ready(()=>host(`workspaceNavigation.current()==='settings'&&document.getElementById('login-main').checkVisibility()&&window.selectedService===${JSON.stringify(serviceId)}`),'service search opens Settings Access');
     await ready(()=>host(`document.activeElement.dataset.serviceId===${JSON.stringify(serviceId)}`),'Service result focuses its Login row');
     await click(win.webContents,'#login-start');
     await ready(()=>host("document.getElementById('login-services').textContent.includes('Needs attention')"),'Login presents the Service result');
@@ -191,6 +198,11 @@ app.whenReady().then(async()=>{
     assert(requests.filter(request=>request.route==='/api/login/start').length===1,'Login did not submit one explicit task');
     await search('Synthetic downloaded paper');await key(win.webContents,'Enter');
     await ready(()=>host("workspaceNavigation.current()==='workspace'&&document.getElementById('view-paper-title').textContent==='Synthetic downloaded paper'"),'paper search opens Reader');
+    await search('Paper outside this Workspace');await key(win.webContents,'Enter');
+    await ready(()=>host("workspaceNavigation.current()==='library' && document.querySelector('#library-papers-view #list-view') && document.getElementById('view-paper-title').textContent==='Paper outside this Workspace'"),'Quick Open locates a Library Paper through the same Reader');
+    assert(await host("document.querySelectorAll('#list-view').length===1 && document.getElementById('research-workspace-select').value==='fixture-topic'"),'Library retained the active Workspace and the common LIST');
+    await click(win.webContents,'#workspace-open');
+    await ready(()=>host("document.querySelector('#selected-view #list-view') && document.getElementById('view-paper-title').textContent==='Synthetic downloaded paper'"),'Workspace restores its Paper scope');
     await checkDialogFocus(search);
     const {renderer}=await diagnostics();
     assert(renderer.paperIds?.includes(paper.id),'Diagnostics did not see the loaded Paper: '+JSON.stringify(renderer));
@@ -261,7 +273,8 @@ app.whenReady().then(async()=>{
     await measured('shipped Docked Tabs restored');
     await click(win.webContents,'#search-open');await ready(()=>Promise.resolve(browser.presentation.suspended&&!browser.presentation.mounted),'Search suspends native Page');
     await capture('shipped-quick-open');await key(win.webContents,'Escape');await ready(()=>Promise.resolve(!!browser.presentation.mounted),'Search restores native Page');
-    await click(win.webContents,'#history-open');await ready(()=>Promise.resolve(browser.presentation.suspended&&!browser.presentation.mounted),'History suspends native Page');
+    await search('>Task History');await key(win.webContents,'Enter');
+    await ready(async()=>await host("document.getElementById('history-dialog').open") && browser.presentation.suspended && !browser.presentation.mounted,'Task History suspends native Page');
     await click(win.webContents,'#history-close');await ready(()=>Promise.resolve(!!browser.presentation.mounted),'History restores native Page');
     win.webContents.setZoomFactor(1.25);await size(windowSize[0]-60,windowSize[1]-20);rect=await measured('shipped resized Docked Tabs at zoom 1.25');
     const box=await host("document.getElementById('browser-body').getBoundingClientRect().toJSON()");
@@ -269,23 +282,25 @@ app.whenReady().then(async()=>{
     await page("code.value='' ");await completeChallenge();await page('scrollTo(0,0)');await capture('shipped-docked-tabs-zoom125');
     await click(win.webContents,'#browser-return');await ready(()=>host("workspaceNavigation.current()==='workspace'&&document.getElementById('view-paper-title').textContent==='Synthetic downloaded paper'"),'Browser returns to the same Paper');
     win.webContents.setZoomFactor(1);await size(...windowSize);
-    await click(win.webContents,'#style-open');
+    await click(win.webContents,'#settings-open');
+    await click(win.webContents,'[data-settings-open="appearance"]');
     win.webContents.focus();
-    await ready(()=>host('document.hasFocus()'),'Style keyboard focus belongs to the host');
+    await ready(()=>host('document.hasFocus()'),'Appearance keyboard focus belongs to the host');
     await host("document.querySelector('[data-case-id=blackout]').focus()");
 
-    await ready(()=>host("document.querySelector('#style-preview-case img').dataset.caseImage==='blackout'"),'Style case keyboard preview');
+    await ready(()=>host("document.querySelector('#style-preview-case img').dataset.caseImage==='blackout'"),'Appearance case keyboard preview');
     assert(await host("allfoldAppearance.preference('caseId')==='white' && document.querySelector('#style-preview-presets img').dataset.caseImage==='white'"),'Case preview applied or affected the Presets preview');
     await host("document.activeElement.blur()");
-    await host("document.getElementById('style-title-display').scrollIntoView({block:'start'}),window.styleScroll=document.getElementById('style-content').scrollTop");
-    await click(win.webContents,'#browser-open');await measured('shipped Style Focus');
+    await host("document.getElementById('style-title-display').scrollIntoView({block:'start'}),window.appearanceScroll=document.querySelector('.s-settings-main').scrollTop");
+    await click(win.webContents,'#browser-open');await measured('Browser from Appearance');
+    assert(await host("workspaceNavigation.current()==='browser' && document.getElementById('browser-open').getAttribute('aria-current')==='page'"),'Browser owns the active navigation entry');
     await click(win.webContents,'#browser-return');
-    assert(await host("workspaceNavigation.current()==='style' && document.getElementById('style-content').scrollTop===styleScroll && document.activeElement.id==='browser-open'"),'Browser returns to the same Style position and focus');
+    assert(await host("workspaceNavigation.current()==='settings' && document.getElementById('settings-appearance').checkVisibility() && document.querySelector('.s-settings-main').scrollTop===appearanceScroll && document.activeElement.id==='browser-open'"),'Browser returns to the same Appearance position and focus');
     await search('>Login');await key(win.webContents,'Enter');
-    await ready(()=>host("workspaceNavigation.current()==='workflows' && document.activeElement.id==='login-heading'"),'Quick Open Login section');
-    assert(await host("!document.querySelector('#workflow-nav,#workflows-page [data-sidebar],#s-run,#run-view')"),"Login retained retired Monitor controls");
+    await ready(()=>host("workspaceNavigation.current()==='settings' && document.activeElement.id==='login-heading'"),'Quick Open Login section');
+    assert(await host("document.querySelector('#s-settings #login-main').checkVisibility() && !document.querySelector('#workflow-nav,#workflows-page,#style-view,#s-run,#run-view')"),'Login is mounted in Settings Access');
     await click(win.webContents,'#browser-open');await measured('shipped Login Focus');
-    await click(win.webContents,'#browser-return');assert(await host("workspaceNavigation.current()==='workflows'&&document.activeElement.id==='browser-open'"),'Login page return focus');
+    await click(win.webContents,'#browser-return');assert(await host("workspaceNavigation.current()==='settings'&&document.getElementById('login-main').checkVisibility()&&document.activeElement.id==='browser-open'"),'Login return focus');
     assert(!requests.some(request=>request.route.includes('kept-workflow')||request.route.includes('enrichment')),'Retired workflow initialized polling');
     await browser.runTask(new AbortController().signal,
       {workflow_id:'fixture-wos',task_id:'query-wos',request_id:'request-wos'}, async()=>{
@@ -294,7 +309,7 @@ app.whenReady().then(async()=>{
         await measured('shipped WoS task handoff');
         assert(browser.selected===tab,'WoS handoff retargeted an unrelated page');
         await click(win.webContents,'#browser-return');
-        assert(await host("workspaceNavigation.current()==='workflows'"),'WoS handoff did not return to Login');
+        assert(await host("workspaceNavigation.current()==='settings'&&document.getElementById('login-main').checkVisibility()"),'WoS handoff did not return to Login');
         assert(tab.id===id&&tab.view.webContents.session===session&&await page('fixtureLoad')===load,'Browser handoff recreated Page/Session');
         assert((await session.cookies.get({url:origin})).some(cookie=>cookie.name==='synthetic_session'),'Browser handoff lost Cookie');
     });

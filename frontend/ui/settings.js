@@ -6,6 +6,8 @@ import {createAutosave} from './settings-autosave.js';
 import {readImportChoices,renderImportRows} from './research-scope-import.js';
 import {providerNames as providerDefaults} from './business-results.js';
 import {resetImpact} from './history-view.js';
+import {mountAppearance} from './appearance-panel.js';
+import {mountLibraryNavigation} from './library-navigation.js';
 const keyMask='••••••••',libraryPath='/api/ui/library';
 const root=document.getElementById('configuration-workspace');
 const markup=document.createElement('template');
@@ -157,7 +159,7 @@ markup.innerHTML=`<header class="s-header">
 <input id="s-developer-mode" type="checkbox">
 <span class="s-setting-label">Developer Mode</span>
 </label>
-<p class="s-help">开启后从顶部 INSPECTOR 调节界面。开发模式下拖动 Sidebar 只修改开发覆盖，关闭后恢复普通偏好。Paper 工具仍在底栏。</p>
+<p class="s-help">从顶部 INSPECTOR 调节界面。开发模式下拖动 Sidebar 修改开发覆盖。</p>
       <details>
 <summary>Repository Health</summary>
 <div class="s-diagnostic">
@@ -165,9 +167,10 @@ markup.innerHTML=`<header class="s-header">
 <button id="s-health-refresh" class="s-button" type="button">Refresh</button>
 </div>
 </details>
-      <details>
+      <details id="settings-diagnostics">
 <summary>Diagnostics</summary>
 <div class="s-diagnostic">
+<button id="task-history-open" class="s-button" type="button" aria-haspopup="dialog">Task History</button>
 <p class="s-help">导出当前配置中保留的最近诊断，不含网页正文、凭据或 Repository 文件。仅在本地下载，不自动上传。</p>
 <button id="s-export-diagnostics" class="s-button" type="button">导出最近诊断</button>
 <p id="s-export-diagnostics-status" class="s-help" role="status"></p>
@@ -278,7 +281,7 @@ markup.innerHTML=`<header class="s-header">
 </div>
 </dialog>`;
 const $=id=>document.getElementById(id);
-for(const [panel,page]of [['s-library-page','library-view'],['s-settings','settings-view']]){
+for(const [panel,page]of [['s-library-page','library-sources-view'],['s-settings','settings-view']]){
   $(page).append(markup.content.querySelector('#'+panel));
 }
 root.querySelector('.s-content').append(markup.content.querySelector('#s-file-preview'));
@@ -353,21 +356,47 @@ const workspaceApply=document.createElement('button');workspaceApply.id='s-works
 const workspaceRebuild=document.createElement('button');
 workspaceRebuild.id='s-workspace-rebuild';workspaceRebuild.type='button';workspaceRebuild.className='s-button';
 workspaceRebuild.textContent='Review Repository rebuild';workspaceRebuild.hidden=true;applicationGroup.append(workspaceRebuild);
-const pageLimitsGroup=concurrencyGroup(pageLimitFields,'Browser pages');pageLimitsGroup.dataset.settingsSection='application';settingsPage.querySelector('.s-settings-main').append(pageLimitsGroup);
+const pageLimitsGroup=concurrencyGroup(pageLimitFields,'Browser pages');pageLimitsGroup.dataset.settingsSection='access';
 const developerGroup=document.createElement('fieldset');developerGroup.className='s-setting-group';developerGroup.dataset.settingsSection='developer';developerGroup.innerHTML='<legend>Developer</legend>';
 const developerToggle=$('s-developer-mode').closest('label');
 developerGroup.append(developerToggle,developerToggle.nextElementSibling);
-const dataGroup=document.createElement('section');dataGroup.dataset.settingsSection='data';dataGroup.innerHTML='<h2>Data</h2>';
+const dataGroup=document.createElement('section');dataGroup.dataset.settingsSection='data';
+dataGroup.innerHTML='<h2>Data</h2><button id="delete-unreferenced-papers" class="s-button" type="button">Delete Unreferenced Papers</button>';
 const files=$('s-files').closest('.s-files');
 dataGroup.append(files,settingsPage.querySelector('[data-reset-scope="logs"]'),$('s-browser-session-controls'));
-settingsPage.querySelector('.s-settings-main').append(dataGroup,developerGroup);
-for(const node of settingsPage.querySelectorAll('[data-settings-section]'))node.hidden=node.dataset.settingsSection!=='application';
 const settingsMain=settingsPage.querySelector('.s-settings-main');settingsMain.classList.add('workspace-content');settingsMain.tabIndex=-1;
-const settingsButtons=['application','data','developer'].map((name,index)=>`<button class="rail-button" data-settings-open="${name}" title="${name[0].toUpperCase()+name.slice(1)}" aria-label="${name[0].toUpperCase()+name.slice(1)}">${icon(['M4 4h16v16H4zM8 8h8M8 12h8M8 16h4','M4 5h16v14H4zM8 9h8M8 13h8','M8 5 2 12l6 7M16 5l6 7-6 7M14 3l-4 18'][index])}</button>`).join('');
+settingsMain.append($('login-main'),pageLimitsGroup,$('settings-appearance'),dataGroup,developerGroup);
+const settingsSections=[
+  ['application','Application','M4 4h16v16H4zM8 8h8M8 12h8M8 16h4'],
+  ['access','Access','M4 11h16v10H4zM8 11V7a4 4 0 0 1 8 0v4M12 14v4'],
+  ['appearance','Appearance','M4 5h16v14H4zM4 19l5-6 4 3 3-4 4 5'],
+  ['data','Data','M4 5h16v14H4zM8 9h8M8 13h8'],
+  ['developer','Developer','M8 5 2 12l6 7M16 5l6 7-6 7M14 3l-4 18'],
+];
+const settingsButtons=settingsSections.map(([key,label,path])=>
+  `<button type="button" class="rail-button" data-settings-open="${key}" title="${label}" aria-label="${label}">${icon(path)}</button>`).join('');
 settingsPage.prepend(rail('Settings navigation',settingsButtons));
 settingsPage.append(rail('Settings tools',`<button class="rail-button" data-sidebar-trigger="system" title="System / Diagnostics" aria-label="System / Diagnostics">${icon('M4 4h16v16H4zM12 10v7M12 7v1')}</button>`,true));
-for(const button of settingsPage.querySelectorAll('[data-settings-open]'))button.addEventListener('click',()=>{for(const node of settingsPage.querySelectorAll('[data-settings-section]'))node.hidden=node.dataset.settingsSection!==button.dataset.settingsOpen;for(const entry of settingsPage.querySelectorAll('[data-settings-open]'))entry.setAttribute('aria-pressed',String(entry===button));});
-settingsPage.querySelector('[data-settings-open="application"]').setAttribute('aria-pressed','true');
+const showAppearance=mountAppearance($('settings-appearance'));
+const settingsScroll=new Map();
+let settingsSection='application';
+function selectSettingsSection({section=settingsSection,focus}={}) {
+  if(!settingsSections.some(([key])=>key===section))return;
+  const changed=section!==settingsSection;
+  if(changed)settingsScroll.set(settingsSection,settingsMain.scrollTop);
+  settingsSection=section;
+  for(const panel of settingsMain.querySelectorAll('[data-settings-section]'))panel.hidden=panel.dataset.settingsSection!==section;
+  for(const button of settingsPage.querySelectorAll('[data-settings-open]'))button.setAttribute('aria-pressed',String(button.dataset.settingsOpen===section));
+  showAppearance(section==='appearance' && window.workspaceNavigation.current()==='settings');
+  if(changed)settingsMain.scrollTop=settingsScroll.get(section) || 0;
+  if(focus==='login')$('login-heading').focus();
+}
+for(const button of settingsPage.querySelectorAll('[data-settings-open]')){
+  button.addEventListener('click',()=>window.workspaceNavigation.go('settings',{section:button.dataset.settingsOpen}));
+}
+selectSettingsSection();
+window.workspaceSearch.registerCommand('login',{name:'Login',run:()=>window.workspaceNavigation.go('settings',{instant:true,section:'access',focus:'login'})});
+window.workspaceSearch.registerCommand('appearance',{name:'Appearance',run:()=>window.workspaceNavigation.go('settings',{instant:true,section:'appearance'})});
 for(const host of [settingsMain,$('s-institution')]){const status=document.createElement('p');status.className='s-help s-domain-save-status';status.dataset.autosaveStatus='';host.append(status);}
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const copy=value=>structuredClone(value);
@@ -401,7 +430,7 @@ let entityEditor=null;
 const libraryLayoutHost=window.allfoldLayout.create({root:$('s-library-page'),onViewChange:(_,scope)=>setLibraryScope(scope)});
 libraryShelves.mount($('library-center'),selectJournal);
 const journalGrid=createLibraryGrid($('s-journals'),{select:selectJournal,coverOf:j=>covers.get(j.id),coverStyle});
-const viewingSources=()=>libraryLayout==='sources' && window.workspaceNavigation.current()==='library';
+const viewingSources=()=>libraryLayout==='sources' && window.workspaceNavigation.current()==='library' && !$('library-sources-view').hidden;
 const sourcePane=createLibrarySources({
   visible:viewingSources,
   showFile:()=>libraryLayoutHost.open('right','file'),
@@ -573,19 +602,17 @@ function openSettings(next='settings',instant=false) {
   if(samePage){switchView(next,instant);restoreScroll();window.workspaceNavigation.refresh();}
   return true;
 }
+const libraryNavigation=mountLibraryNavigation({activate(){sourcePane.activate();if(draft)presentLibraryLayout();}});
 for(const page of ['library','settings'])window.workspaceNavigation.register(page,{
   canEnter:configurationAvailable,canLeave:configurationAvailable,
-  leave:()=>{rememberScroll();stopJournalTitleScroll();closeLabelPicker();transitions.get(view).dispose();closeMenu();},
+  leave:()=>{rememberScroll();stopJournalTitleScroll();closeLabelPicker();transitions.get(view).dispose();closeMenu();if(page==='settings')showAppearance(false);},
   enter:({instant})=>{
     const next=page==='library'?'library-page':page;
     if(page==='library')$('s-library-page').querySelector('.s-journal-add')?.append(files);else dataGroup.prepend(files);
     if(next===view)transitions.get(view).show(instant || reduced());else switchView(next,instant);
-    if(page==='library'){
-      sourcePane.activate();
-      if(draft)presentLibraryLayout();
-    }
     updateDirty();restoreScroll();syncLibraryLayoutControls();
   },
+  select:page==='library'?libraryNavigation:selectSettingsSection,
 });
 function syncLibraryLayoutControls(){
   for(const button of $('s-journal-layout').querySelectorAll('[data-layout]'))button.setAttribute('aria-pressed',String(button.dataset.layout===libraryLayout));
@@ -844,8 +871,8 @@ $('s-providers').addEventListener('click',event=>{
   const button=event.target.closest('[data-provider]');
   if(button && button.dataset.provider!==selectedProvider){selectedProvider=button.dataset.provider;renderProviderDetails();}
 });
-const openWorkflow=section=>window.workspaceNavigation.go('workflows',{instant:true,section});
-$('s-wos-access').addEventListener('click',()=>openWorkflow('login'));
+const openAccess=()=>window.workspaceNavigation.go('settings',{instant:true,section:'access',focus:'login'});
+$('s-wos-access').addEventListener('click',openAccess);
 $('s-provider-alias').addEventListener('change',()=>{
   const id=selectedProvider;if(!id)return;
   const input=$('s-provider-alias'),value=input.value.trim();
@@ -860,7 +887,6 @@ function moveProvider(direction) {
 }
 $('s-provider-up').addEventListener('click',()=>moveProvider(-1));
 $('s-provider-down').addEventListener('click',()=>moveProvider(1));
-window.workspaceNavigation.register('workflows',{canEnter:configurationAvailable,canLeave:configurationAvailable});
 function entityName(value,labels=false) {
   if(typeof value!=='string' || !value.trim() || /[|\p{C}\u2028\u2029]/u.test(value) || (labels && value.includes(';')))throw new Error('名称不能为空，不能包含竖线、换行、控制字符；标签还不能包含分号。');
   return value.trim();
@@ -1969,7 +1995,7 @@ function showIssues(data) {
   if(!first && all.some(issue=>/library|journal|access_service|groups|custom_labels/.test(issue.field || '')))openSettings('library-page',true);
   if(first){
     if(loginAccess.contains(first)){
-      if(!openWorkflow('login'))return;
+      if(!openAccess())return;
       $('login-access').open=true;
     }else{
       if(!openSettings('settings',true))return;

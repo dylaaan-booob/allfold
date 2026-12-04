@@ -39,11 +39,11 @@
 .list-manager-row[aria-current=true]::after{content:'';position:absolute;left:calc(var(--index-rail-start) + var(--index-rail));top:10px;width:6px;height:6px;background:var(--accent)}
 /* style.js::drawIntroButton compact action, archive.js 40px main actions.
    Browser controls keep business labels; music-only play glyphs are omitted. */
-:is(#configuration-workspace,#workflows-page,#settings-shell,#list-view) .s-button{height:22px;min-height:22px;padding:0 10px;border:var(--rule-thin) solid var(--fg);background:var(--bg);font:500 0.5625rem/1.25rem var(--font-ui);letter-spacing:.14em;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+:is(#configuration-workspace,#settings-shell,#list-view) .s-button{height:22px;min-height:22px;padding:0 10px;border:var(--rule-thin) solid var(--fg);background:var(--bg);font:500 0.5625rem/1.25rem var(--font-ui);letter-spacing:.14em;max-width:100%;white-space:normal;overflow-wrap:anywhere}
 /* Directory icon controls retain their original unframed geometry. */
 #configuration-workspace .s-directory-order .s-button{border:0;background:transparent}
-:is(#configuration-workspace,#workflows-page,#settings-shell) .s-primary{background:var(--fg);color:var(--bg)}
-:is(#configuration-workspace,#workflows-page,#settings-shell) .s-primary:hover:not(:disabled){background:var(--accent);color:var(--on-accent)}
+:is(#configuration-workspace,#settings-shell) .s-primary{background:var(--fg);color:var(--bg)}
+:is(#configuration-workspace,#settings-shell) .s-primary:hover:not(:disabled){background:var(--accent);color:var(--on-accent)}
 /* grid.js::drawGrid: square frame and four 6px corner markers on the cover. */
 .s-journal-card:hover .s-grid-frame{outline:1px solid var(--accent)}
 .s-journal-card:focus-visible .s-grid-frame{outline:2px solid var(--accent);outline-offset:1px}
