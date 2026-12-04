@@ -7,7 +7,7 @@
   const name=$('research-workspace-name'), submit=$('research-workspace-submit');
   const business=window.businessState, catalogDomain='research-workspace';
   const empty=new Set();
-  let repositoryId, catalog, selection='', projection, projectedRequest, action, busy=false;
+  let repositoryId, catalog, selection='', projection, projectedRequest, projectedRead, action, busy=false;
 
   function preference(id, value) {
     if(!id)return '';
@@ -52,14 +52,14 @@
 
   function readProjection() {
     projectedRequest?.abort();
-    projectedRequest=undefined;
+    projectedRequest=projectedRead=undefined;
     if(!selection || !repositoryId || !catalog)return;
     const controller=new AbortController(), target=selection, id=repositoryId;
     projectedRequest=controller;
     const path=`/api/research/workspaces/${encodeURIComponent(target)}?repository_id=${encodeURIComponent(id)}`;
     const current=()=>!controller.signal.aborted && target===selection && id===repositoryId;
     const read=()=>allfoldUI.request(path,undefined,{signal:controller.signal});
-    void read().catch(error=>{
+    projectedRead=read().catch(error=>{
       if(!error.retryable || !current())throw error;
       return read();
     }).then(data=>{
@@ -143,7 +143,7 @@
       if(kind==='delete' && selection===workspace.id)select('');
       if(dialog.open)dialog.close();
       if(repositoryId!==result.repository_id)await window.uiWorkspace.refresh();
-      await business.refresh(catalogDomain);
+      else await business.refresh(catalogDomain);
       if(epoch===allfoldUI.repositoryEpoch && selectsWorkspace &&
         catalog?.workspaces.some(workspace=>workspace.id===result.workspace.id && !workspace.deleted_at))
         select(result.workspace.id);
@@ -179,5 +179,11 @@
   });
   business.watch(catalogDomain,acceptCatalog);
   window.researchWorkspaces={observeRepository, membership:()=>selection?(projection?.members || empty):null,
-    selectedId:()=>selection, showRepository:()=>select('')};
+    selectedId:()=>selection, showRepository:()=>select(''),
+    async refresh(){
+      if(!repositoryId)return;
+      await business.refresh(catalogDomain);
+      await projectedRead;
+    },
+  };
 })();

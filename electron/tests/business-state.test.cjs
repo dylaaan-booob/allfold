@@ -48,7 +48,7 @@ function page() {
     Object.defineProperty(event,'persisted',{value:persisted});
     window.dispatchEvent(event);
   }
-  return {state,requests,sockets,next,onlyTimer,lifecycle,allfoldUI,timers};
+  return {window,state,requests,sockets,next,onlyTimer,lifecycle,allfoldUI,timers};
 }
 
 test('one authenticated boundary shares Settings reads, coalesces changes, and keeps domains independent',async()=>{
@@ -237,4 +237,20 @@ test('Library reads send a configuration stamp and discard responses from the pr
   release(new Response('{"cover":{"state":"Uploaded"}}',{headers:{'X-Allfold-State-Context':'fixture.4'}}));
   await assert.rejects(result,error=>error.stale===true);
   assert.deepEqual(sent,{path:'/api/ui/library/covers/0000-0001/detail',stamp:'fixture.4'});
+});
+
+test('a rejected Repository identity clears the projection and requests a fresh context',async()=>{
+  const {window,state,sockets,lifecycle}=page(), reasons=[];
+  state.onChange('workspace-structure',event=>reasons.push(event.reason));
+  await flush();
+  sockets[0].ready();
+  vm.runInNewContext(apiSource,{window,document:{getElementById:()=>({addEventListener(){}})},
+    fetch:async()=>Response.json({message:'Different Repository identity',repository_invalidated:true},{status:409})});
+  const ui=window.allfoldUI;
+  ui.repositoryId='original-repository';
+  window.addEventListener('business-workspace-context',()=>ui.resetRepository());
+  await assert.rejects(ui.repository(),/Different Repository identity/);
+  assert.equal(ui.repositoryId,undefined);
+  assert.deepEqual(reasons,['identity']);
+  lifecycle('pagehide',false);
 });

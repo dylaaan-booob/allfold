@@ -19,12 +19,15 @@ const settings={config_path:'/fixture/monitor.yaml',csrf_token:'fixture',issues:
   provider_aliases:{},provider_order:['pubmed','openalex','europe_pmc','crossref','arxiv','biorxiv','medrxiv','wos'],
   library:{groups:['Synthetic Group'],custom_labels:[],journals,access_services:services},
 }};
-const paper={id:'paper-1',revision:0,observation:0,admission:{workspace:true,native:true},journal_key:'0000-0001',title:'Synthetic downloaded paper',workspace_id:'fixture-library',external_ids:{doi:'10.5555/presentation'},
+const paper={id:'paper-1',revision:0,observation:0,admission:{repository:true,native:true},source_key:'0000-0001',source_name:'Synthetic Journal',title:'Synthetic downloaded paper',repository_id:'fixture-library',external_ids:{doi:'10.5555/presentation'},
   occupancy:{collection:false,download:false,local:null},collection:{status:'completed',active:false},
   download:{status:'completed',active:false,qualification:{metadata_generation:1,operation_generation:1,body_generation:2}},
-  body_present:true,publication_date:'2026-10-01',status:'downloaded',metadata_present:true,excluded:false,identities:[],ordinary_dates:[],preprints:[],abstract:'Synthetic fixture only',authors:[]};
-const workspace={workspace_id:'fixture-library',revision:0,observation:0,initialized:true,csrf_token:'fixture',
-  sources:[{key:'0000-0001',name:journals[0].name}],papers:[paper],counts:{candidates:0,downloaded:1,trash:0}};
+  body_present:true,publication_date:'2026-10-01',body_acquired:true,identities:[],ordinary_dates:[],preprints:[],abstract:'Synthetic fixture only',authors:[]};
+const editablePaper={...paper,id:'paper-fields',title:'Paper with editable fields',external_ids:{doi:'10.5555/fields'},
+  collection:{status:'not_started',active:false},download:{status:'not_started',active:false},
+  body_present:false,body_acquired:false,abstract:null};
+const workspace={repository_id:'fixture-library',revision:0,observation:0,initialized:true,csrf_token:'fixture',
+  sources:[{key:'0000-0001',name:journals[0].name}],papers:[paper,editablePaper]};
 const library={csrf_token:'fixture',issues:[],covers:{},journal_metadata:{},
   library:settings.values.library,library_revision_exists:'1',library_revision_digest:settings.values.library_revision_digest};
 let loginState={active:false,phase:'idle',resources_released:true,cancel_requested:false,finished_at:null,scope,services:services.map(service=>({...service,preparation:{status:'Not prepared'}}))};
@@ -57,6 +60,8 @@ const server=http.createServer(async(req,res)=>{
     }
     const data=route.startsWith('/api/login/')?loginState:route==='/api/ui/workspace'?workspace:route==='/api/ui/settings'?settings:route==='/api/ui/library'?library:
       route==='/api/ui/browser-services'?{scope,services}:route==='/api/ui/library/covers/search'?cover_search:
+      route==='/api/research/workspaces'?{repository_id:workspace.repository_id,revision:0,workspaces:[]}:
+      route==='/api/papers/paper-fields/fields'?{repository_id:workspace.repository_id,revision:0,abstract:null}:
       route.includes('/history')?{records:[]}:route.includes('/institutions')?{institutions:[]}:{};
     if(route==='/api/ui/workspace'){workspaceReads.started++;workspaceReads.inFlight++;workspaceReads.lastPaperIds=workspace.papers.map(paper=>paper.id);res.once('finish',()=>{workspaceReads.inFlight--;});}
     res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(data));return;
@@ -129,6 +134,8 @@ async function checkDialogFocus(search){
 
   await click(contents,'#workspace-open');
   await host("document.getElementById('s-developer-mode').click()");
+  assert(await host("document.getElementById('paper-dev-tools').hidden"),'A Paper with acquired PDF exposed editable fields');
+  await host("window.workspaceList.openPaper('paper-fields')");
   await ready(()=>host("!document.getElementById('paper-abstract-input').disabled"),'Paper Tools action');
   await click(contents,'#paper-abstract-input');
   await contents.insertText('Fixture draft');
@@ -140,7 +147,7 @@ async function checkDialogFocus(search){
   await focused('#paper-dialog-cancel');
   await key(contents,'Escape');
   assert(await host("!document.getElementById('paper-tools-dialog').open"),'Paper Tools Escape');
-  await host("document.getElementById('s-developer-mode').click()");
+  await host("(document.getElementById('s-developer-mode').click(),window.workspaceList.openPaper('paper-1'))");
 }
 async function completeChallenge(){await page('scrollTo(0,0)');const checked=await page('human.checked');await click(tab.view.webContents,'#human');if(checked)await key(tab.view.webContents,'Space');await key(tab.view.webContents,'Tab');await key(tab.view.webContents,'Tab',['shift']);assert(await page("document.activeElement.id==='human'"),'Shift+Tab focus');await key(tab.view.webContents,'Tab');await tab.view.webContents.insertText('42');await key(tab.view.webContents,'Tab');await key(tab.view.webContents,'Enter');assert(await page("result.textContent==='Synthetic challenge complete'"),'constrained challenge did not complete');}
 app.whenReady().then(async()=>{
@@ -170,7 +177,9 @@ app.whenReady().then(async()=>{
     await ready(()=>host("!document.getElementById('history-refresh').disabled"),'History response rendered before native input');
     await click(win.webContents,'#history-close');
     await ready(()=>host("!document.getElementById('history-dialog').open"),'History closed');
-    await search('Synthetic Journal 0000-0001');await key(win.webContents,'Enter');
+    await search('Synthetic Journal 0000-0001');
+    await ready(()=>host("document.querySelector('#workspace-search-results [aria-selected=true] strong')?.textContent==='Synthetic Journal'"),'matching Journal result');
+    await key(win.webContents,'Enter');
     await ready(()=>host("workspaceNavigation.current()==='library' && document.getElementById('journal-sidebar').hidden && document.getElementById('s-journal-file').dataset.journalKey==='0000-0001'"),'Journal search selects without opening Journal File');
     await host("window.addEventListener('workflow-service-selected',event=>window.selectedService=event.detail.serviceId)");
     await search('Synthetic Service A');await key(win.webContents,'Enter');
@@ -184,7 +193,7 @@ app.whenReady().then(async()=>{
     await ready(()=>host("workspaceNavigation.current()==='workspace'&&document.getElementById('view-paper-title').textContent==='Synthetic downloaded paper'"),'paper search opens Reader');
     await checkDialogFocus(search);
     const {renderer}=await diagnostics();
-    assert(renderer.paperIds?.downloaded.includes(paper.id),'Diagnostics did not see the loaded Downloaded Paper: '+JSON.stringify(renderer));
+    assert(renderer.paperIds?.includes(paper.id),'Diagnostics did not see the loaded Paper: '+JSON.stringify(renderer));
     const background=browser.createTab({present:false});await background.view.webContents.loadURL(origin+'/background-layout');
     assert(await background.view.webContents.executeJavaScript('(()=>{const frame=document.querySelector("iframe"),box=frame.contentDocument.querySelector("input"),rect=box.getBoundingClientRect();return innerWidth>0&&innerHeight>0&&frame.contentDocument.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2)===box;})()'),'background responsive checkbox has no usable viewport');
     assert(browser.selected===null&&!browser.presentation.mounted,'background layout selected or presented a Page');await browser.command({action:'close',id:background.id});

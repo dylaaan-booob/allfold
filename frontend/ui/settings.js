@@ -147,8 +147,8 @@ markup.innerHTML=`<header class="s-header">
       <details>
 <summary>Repository Health</summary>
 <div class="s-diagnostic">
-<p id="s-health-result">Not checked. 使用已保存路径。</p>
-<button data-diagnostic="health" class="s-button">Refresh</button>
+<p id="s-health-result" role="status">Not checked. 使用已保存路径。</p>
+<button id="s-health-refresh" class="s-button" type="button">Refresh</button>
 </div>
 </details>
       <details>
@@ -1845,16 +1845,16 @@ async function saveDraft(after=()=>{}) {
   await after();return true;
 }
 
-async function refreshDiagnostic(kind) {
-  const button=root.querySelector(`[data-diagnostic="${kind}"]`);button.disabled=true;
+const healthRefresh=$('s-health-refresh'), healthResult=$('s-health-result');
+healthRefresh.addEventListener('click',async()=>{
+  healthRefresh.disabled=true;
   try {
-    const data=await allfoldUI.request('/api/ui/settings/diagnostics/'+kind);
-    const summary=data.health_config_error || `${data.health_workspace?.issues?.length || 0} Workspace issues`;
-    $('s-'+kind+'-summary').textContent=summary;$('s-'+kind+'-result').textContent=JSON.stringify(data,null,2);
-  } catch(error){$('s-'+kind+'-summary').textContent='Unavailable';$('s-'+kind+'-result').textContent=error.message;}
-  finally {button.disabled=false;}
-}
-root.querySelectorAll('[data-diagnostic]').forEach(button=>button.addEventListener('click',()=>void refreshDiagnostic(button.dataset.diagnostic)));
+    const data=await allfoldUI.request('/api/ui/settings/diagnostics/health');
+    healthResult.textContent=data.health_config_error ||
+      (data.health_repository?.initialized?'Repository 已就绪。':'Repository 尚未初始化。');
+  }catch(error){healthResult.textContent=error.message;}
+  finally {healthRefresh.disabled=false;}
+});
 $('s-browser-session-reset').addEventListener('click',()=>{
   confirm('Browser Session Reset','结束正在执行的 Browser 操作，关闭页面并清除 Cookie、站点数据和缓存。',async()=>{
     try {

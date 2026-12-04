@@ -52,7 +52,7 @@ test('initial and in-flight invalidations are coalesced without losing the secon
   assert.equal(calls.length,0);assert.deepEqual(applied,['first','next']);
 });
 
-test('the first database identity arrives during Run, then ordinary completions only drain Paper work',async()=>{
+test('first Repository initialization is followed by incremental Paper updates',async()=>{
   const page=renderer({workspace:null}),{calls,updates}=page;
   await page.initialized();
   page.notify('workspace-structure',['papers-initialized']);page.notify('paper',['created']);
@@ -128,7 +128,7 @@ test('fresh hints recover a healthy but still focused connection with no periodi
   await page.updates.drain();assert.deepEqual(applied,['recovered']);assert.equal(timers.size,0);
 });
 
-test('disconnecting during Run confirmation keeps the handoff pending until a new snapshot',async()=>{
+test('disconnecting during Paper synchronization requires a fresh snapshot',async()=>{
   const page=renderer(),{calls,updates,applied}=page;await page.initialized();page.notify('paper',['a']);await flush();
   const read=calls.shift(),pending=updates.drain();
   page.connected(false);read.resolve('old connection');
@@ -155,7 +155,7 @@ test('a final hint received during a failing batch triggers bounded recovery',as
   assert.equal(timers.size,0);
 });
 
-test('Run confirmation waits for a replacement snapshot already running after overflow',async()=>{
+test('Paper synchronization waits for a replacement snapshot already running after overflow',async()=>{
   const page=renderer(),{calls,applied}=page;await page.initialized();page.notify('paper',['a']);await flush();
   const first=calls.shift();let confirmed=false;
   const handoff=page.updates.drain().then(()=>{confirmed=true;});

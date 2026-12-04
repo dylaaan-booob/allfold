@@ -4,7 +4,7 @@ const runFixture=require('./fixture-process.cjs');
 const run=(t,executable,args,options={})=>runFixture(t,executable,args,{
   timeout:55000,maxBuffer:1024*1024,env:{...process.env,ELECTRON_RUN_AS_NODE:''},...options,
 }).catch(error=>{throw Error(`${error.message}\n${error.stdout || ''}\n${error.stderr || ''}`);});
-test('Workspace and Library keep independent state and preserve rendered Paper text, selection and scroll',{timeout:90000},async t=>{
+test('Research Workspace uses shared Papers and preserves independent Library and Reader state',{timeout:90000},async t=>{
   const temp=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'allfold-reader-chain-')));
   t.after(()=>fs.rmSync(temp,{recursive:true,force:true}));
   const native=path.join(temp,'native.json'),workspace=path.join(temp,'workspace.json');
@@ -37,7 +37,7 @@ test('a failed Intro module leaves the Workspace loading status and navigation u
   const {stdout}=await run(t,require('electron'),[path.join(__dirname,'workspace-layout-dom.fixture.cjs'),'--intro-failure']);
   assert.match(stdout,/INTRO FAILURE RECOVERY PASS/);
 });
-test('Workspace Reset requires Developer Mode while Logs and Browser Session remain available',async t=>{
+test('Logs Reset and Browser Session remain available without a whole-Repository Reset',async t=>{
   const {stdout}=await run(t,require('electron'),[path.join(__dirname,'workspace-layout-dom.fixture.cjs'),'--settings-reset']);
   assert.match(stdout,/SETTINGS RESET DOM PASS/);
 });
