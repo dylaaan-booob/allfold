@@ -64,7 +64,7 @@ class BrowserServiceSnapshot:
 
 def paper_access_scope(paper, snapshot: BrowserServiceSnapshot):
     """Resolve access from the Paper's actual ISSNs and the saved application scope."""
-    issns = set(paper.journal_issns)
+    issns = set(paper.actual_journal_issns)
     choices = {journal.access_service_id for journal in snapshot.journals if issns.intersection(journal.identifiers)}
     choices.update(service for issn, service in snapshot.detached_source_access if issn in issns)
     services = tuple(sorted(choices - {None}))

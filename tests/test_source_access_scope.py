@@ -3,20 +3,24 @@ from dataclasses import replace
 from allfold.application.browser_services import BrowserServiceSnapshot, paper_access_scope
 from allfold.persistence.paper_models import PaperMetadata
 from allfold.persistence.user_state import compare_write_user_state, read_user_state
+from allfold.source_identity import OpenAlexSource, SerialSource
 from safety_config_helpers import current_library
 
 
 def test_unfollowing_preserves_access_to_the_actual_source(tmp_path):
     config, _, journal, service = current_library(tmp_path)
     before = read_user_state(config)
-    actual = PaperMetadata(title="An existing Paper", journal_issns=(journal.key,))
+    actual = PaperMetadata(title="An existing Paper", source_identity=SerialSource(issn_l=journal.key))
     unrelated = PaperMetadata(title="Another Paper", journal_issns=("0028-0836",))
+    other_source = PaperMetadata(title="An OpenAlex source", journal_issns=(journal.key,),
+                                 source_identity=OpenAlexSource(source_id="S101"))
 
     assert before.state.followed_journal_issns == frozenset(journal.identifiers)
     assert paper_access_scope(actual, BrowserServiceSnapshot.read(config)) == (
         service.id, "assigned", (service.id,),
     )
     assert paper_access_scope(unrelated, BrowserServiceSnapshot.read(config)) == (None, "unassigned", ())
+    assert paper_access_scope(other_source, BrowserServiceSnapshot.read(config)) == (None, "unassigned", ())
 
     compare_write_user_state(config, replace(before.state, journals=()), before.revision)
     after = read_user_state(config)
