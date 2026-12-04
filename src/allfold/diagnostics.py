@@ -149,6 +149,14 @@ def validate_event(value):
     return result
 
 
+def _stored_event(value):
+    """Project retained UI events onto the current field vocabulary."""
+    if isinstance(value, dict) and value.get('event') == 'ui_exception':
+        vocabulary = _SCHEMA['fields'].keys() | _SCHEMA['ui_exception_fields'].keys()
+        value = {key: field for key, field in value.items() if key in vocabulary}
+    return validate_event(value)
+
+
 class DiagnosticRefused(RuntimeError):
     """The managed diagnostic target cannot be safely established."""
 
@@ -582,7 +590,7 @@ class DiagnosticStore:
                             continue
                         for line in raw.splitlines():
                             try:
-                                value = validate_event(json.loads(line))
+                                value = _stored_event(json.loads(line))
                             except (ValueError, TypeError):
                                 value = None
                             if value is None:

@@ -283,9 +283,16 @@ def test_recent_export_preserves_historical_room_ui_event(tmp_path, monkeypatch)
         ui_view='library', ui_layout='room', ui_script='library-room.js', ui_line=32)
     native = store.root / 'scopes' / store.scope_id / 'electron'
     native.mkdir(parents=True, exist_ok=True)
-    (native / 'events.0.jsonl').write_text(json.dumps(event) + '\n')
+    historical = dict(event, schema_version=1, private_extension='PRIVATE_RETIRED_PAYLOAD')
+    misattributed = dict(historical, workflow_id='forged_workflow')
+    invalid = dict(historical, ui_script='/private/workspace.js')
+    (native / 'events.0.jsonl').write_text(
+        ''.join(json.dumps(record) + '\n' for record in (historical, misattributed, invalid)))
     with zipfile.ZipFile(io.BytesIO(store.export())) as recent:
-        assert event in [json.loads(line) for line in recent.read('events.jsonl').splitlines()]
+        events = [json.loads(line) for line in recent.read('events.jsonl').splitlines()]
+        assert [value for value in events if value['event'] == 'ui_exception'] == [event]
+        assert json.loads(recent.read('manifest.json'))['integrity']['invalid_records'] == 2
+        assert all(b'PRIVATE_RETIRED_PAYLOAD' not in recent.read(name) for name in recent.namelist())
 
 
 def test_crowded_recent_summary_retains_an_included_ui_fault(tmp_path):

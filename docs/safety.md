@@ -87,7 +87,8 @@ integrity, the confirmed path and file identities. After draining the
 Repository, one SQLite transaction creates the current structure with a
 fresh UUID. Cleanup then retires only verified original files recorded by
 the retired database. Unproven files remain, and incomplete cleanup is
-reported. Workspace Delete and
+reported. Each write transaction checks its captured Repository UUID before
+mutating the database, including after an in-place rebuild. Workspace Delete and
 Restore are database commands and leave the managed directory intact.
 
 Browser Session Reset drains Browser work before clearing its managed data and

@@ -11,7 +11,7 @@ import yaml
 
 from allfold.models import ExternalIds
 from allfold.persistence.paper_models import PaperMetadata
-from allfold.persistence.paper_repository import InvalidPaperState, PaperRepository
+from allfold.persistence.paper_repository import InvalidPaperState, PaperRepository, UnsafePaperDatabase
 from allfold.web.app import create_app
 from allfold.web.business_state import CONTEXT_HEADER
 from electron_test_helpers import OfflineBridge
@@ -365,6 +365,25 @@ def test_rebuild_creation_failure_keeps_retired_repository(tmp_path, monkeypatch
         assert refused.status_code == 409
         assert path.read_bytes() == before and original.exists()
         assert not list(root.glob('.rebuild-*'))
+
+
+def test_rebuild_revokes_a_previously_open_writer_on_the_same_inode(tmp_path):
+    config = _config(tmp_path)
+    root = config.parent / 'workspace'
+    retired_id, _ = retired_repository(root)
+    physical_identity = tuple((info.st_dev, info.st_ino) for info in
+                              (root.stat(), (root / 'papers.sqlite').stat()))
+    app, client = _open(config)
+    with PaperRepository.open(root, expected_repository_id=UUID(retired_id),
+                              expected_database_identity=physical_identity) as stale, client:
+        token = client.get('/api/ui/settings/repository-rebuild').json()['rebuild_token']
+        rebuilt = client.post('/api/ui/settings/repository-rebuild',
+            json={'csrf_token': app.state.csrf_token, 'rebuild_token': token})
+        assert rebuilt.status_code == 200, rebuilt.text
+        assert (root / 'papers.sqlite').stat().st_ino == physical_identity[1][1]
+        with pytest.raises(UnsafePaperDatabase, match='Repository identity changed'):
+            stale.create_workspace('Stale writer')
+        assert not client.get('/api/research/workspaces').json()['workspaces']
 
 
 def test_research_lifecycle_has_explicit_targets_and_preserves_global_state(tmp_path):

@@ -294,6 +294,7 @@ class PaperDatabase:
         self.workspace = workspace
         self.path = _validate_paths(workspace)
         self.connection = None
+        self.repository_id = None
         self._read_only = read_only
         self._on_paper_commit = on_paper_commit if not read_only else None
         self._paper_changes = self._workspace_changes = None
@@ -408,7 +409,7 @@ class PaperDatabase:
             rows = connection.execute("SELECT repository_id FROM repository_info WHERE singleton = 1").fetchall()
             if len(rows) != 1:
                 raise ValueError("Missing Repository identity")
-            return UUID(rows[0][0])
+            return UUID(str(rows[0][0]))
         except (ValueError, sqlite3.Error) as error:
             raise PaperDatabaseCorrupt("Invalid Paper database schema or Repository identity") from error
 
@@ -488,6 +489,12 @@ class PaperDatabase:
             self._paper_changes = changes if notify else None
             self._workspace_changes = workspace_changes if notify else None
             try:
+                # An in-place rebuild can change the Repository UUID on this
+                # inode. BEGIN IMMEDIATE keeps the qualified UUID stable until
+                # this write settles.
+                if (write and self.repository_id is not None
+                        and self._repository_identity(self.connection) != self.repository_id):
+                    raise UnsafePaperDatabase("Repository identity changed after opening")
                 yield self.connection
                 # A replacement during the short operation must roll back the
                 # original handle rather than committing into a retired database.

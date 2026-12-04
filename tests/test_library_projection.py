@@ -102,7 +102,7 @@ def test_accepted_library_is_available_without_readable_papers(tmp_path):
         assert client.get('/api/ui/workspace').status_code == 409
 
 
-@pytest.mark.parametrize(('bad_title', 'bad_publisher'), [(None, 'Example'), ('Damaged', b'\xff')])
+@pytest.mark.parametrize(('bad_title', 'bad_publisher'), [(' ', 'Example'), ('Damaged', b'\xff')])
 def test_registry_record_error_is_local_to_its_journal(tmp_path, bad_title, bad_publisher):
     config, _ = write_valid_config(tmp_path)
     journals = (JournalConfig(name='First', issn='0006-341X'),
