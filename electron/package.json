@@ -1,6 +1,7 @@
 {
   "name": "allfold-desktop",
   "private": true,
+  "license": "AGPL-3.0-only",
   "main": "src/main.cjs",
   "scripts": {
     "start": "electron .",

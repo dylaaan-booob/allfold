@@ -1,6 +1,7 @@
 {
   "name": "allfold-ui-build",
   "private": true,
+  "license": "AGPL-3.0-only",
   "type": "module",
   "devDependencies": {
     "esbuild": "0.28.2"
