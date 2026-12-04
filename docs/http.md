@@ -271,6 +271,11 @@ Workspace selection filters visible IDs. Absence from that list is only a
 membership fact. The shared Paper cache keeps its own snapshot revision and
 the connection's Repository context.
 
+`GET /api/ui/workspace` reads the global Paper snapshot.
+`GET /api/research/workspaces` reads the Research Workspace catalog.
+`GET /api/research/workspaces/{workspace_id}` takes the Repository ID and
+reads that Workspace's membership IDs and exclusions.
+
 Bounded Paper reads require the Repository ID and unique Paper IDs. They can
 confirm changes and report absent IDs at the read revision. A stale Repository
 or physical database cannot supply a new context implicitly. Individual Paper
@@ -278,10 +283,11 @@ revisions order durable changes. The host observation orders task changes that
 share a durable revision. Successful command receipts remain meaningful even
 if a subsequent projection cannot be read.
 
-Workspace mutations require the UI token and business context. Create may
-initialize an absent Repository. Rename, Delete and Restore target an explicit
-Workspace. Soft deletion leaves its memberships available on Restore. Listing
-and changing a Workspace do not assign a server-side current selection.
+Workspace mutations require the UI token and business context.
+`POST /api/research/workspaces` creates a Workspace and can initialize an absent
+Repository. `POST /api/research/workspaces/{workspace_id}/{action}` targets an
+existing Workspace for Rename, Delete or Restore. Restore recovers the original
+memberships. The renderer owns the current selection.
 
 ## Local task cancellation and configuration writes
 

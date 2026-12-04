@@ -32,17 +32,34 @@ async function until(read,accept) {
   }
   throw Error('Startup observation did not settle');
 }
-async function checkResearchWorkspaces(evaluate, initial) {
-  const workspaces='/api/research/workspaces', expected={csrf_token:initial.csrf_token,repository_id:null};
-  const send=(endpoint,body)=>evaluate(`fetch(${JSON.stringify(endpoint)},{
-    method:"POST",headers:{"Content-Type":"application/json"},body:${JSON.stringify(JSON.stringify(body))}
-  }).then(async response=>{if(!response.ok)throw Error(await response.text());return response.json();})`);
-  const first=await send(workspaces,{...expected,name:'Fixture A'});
-  expected.repository_id=first.repository_id;
-  const second=await send(workspaces,{...expected,name:'Fixture B'});
-  assert.equal(second.repository_id,first.repository_id);
-  const a=first.workspace.id,b=second.workspace.id;
+async function checkResearchWorkspaces(evaluate) {
+  const dialog='#research-workspace-dialog', picker='#research-workspace-select', index='#list-index';
+  const options=()=>evaluate(`Array.from(document.querySelector(${JSON.stringify(picker)}).options,
+    ({text,value})=>({text,value}))`);
+  const hasOption=id=>options().then(rows=>rows.some(row=>row.value===id));
+  async function select(id) {
+    await until(()=>hasOption(id),Boolean);
+    await evaluate(`(()=>{const select=document.querySelector(${JSON.stringify(picker)});
+      select.value=${JSON.stringify(id)};select.dispatchEvent(new Event("change",{bubbles:true}));})()`);
+  }
+  async function submit(kind, name) {
+    const button=`#research-workspace-${kind}`;
+    await until(()=>evaluate(`document.querySelector(${JSON.stringify(button)}).disabled`),disabled=>!disabled);
+    await evaluate(`document.querySelector(${JSON.stringify(button)}).click()`);
+    await until(()=>evaluate(`document.querySelector(${JSON.stringify(dialog)}).open`),Boolean);
+    if(name!==undefined)await evaluate(`document.querySelector("#research-workspace-name").value=${JSON.stringify(name)}`);
+    await evaluate('document.querySelector("#research-workspace-form").requestSubmit()');
+    await until(()=>evaluate(`document.querySelector(${JSON.stringify(dialog)}).open`),open=>!open);
+  }
+  const find=label=>until(()=>options().then(rows=>rows.find(row=>row.text===label)),Boolean);
+  await submit('create','Fixture A');
+  const a=(await find('Fixture A')).value;
+  await submit('create','Fixture B');
+  const b=(await find('Fixture B')).value;
   assert.notEqual(a,b);
+  await select(a);
+  await submit('rename','Renamed Fixture A');
+  assert.equal((await find('Renamed Fixture A')).value,a);
 
   const ids=JSON.parse(execFileSync(path.join(root,'.venv','bin','python'),['-c',`
 import json,sys
@@ -63,14 +80,9 @@ with PaperRepository.open(config.output_dir) as repository:
     print(json.dumps([str(shared), str(only_a)]))
 `,config,a,b],{cwd:root,encoding:'utf8'}));
   await evaluate('window.uiWorkspace.refresh()');
-  const picker='#research-workspace-select', index='#list-index';
-  const hasOption=id=>evaluate(`[...document.querySelector(${JSON.stringify(picker)}).options].some(o=>o.value===${JSON.stringify(id)})`);
-  async function select(id) {
-    await until(()=>hasOption(id),Boolean);
-    await evaluate(`(()=>{const select=document.querySelector(${JSON.stringify(picker)});
-      select.value=${JSON.stringify(id)};select.dispatchEvent(new Event("change",{bubbles:true}));})()`);
-  }
   const indexText=()=>evaluate(`document.querySelector(${JSON.stringify(index)}).textContent`);
+  await select('');
+  await until(indexText,text=>text.includes('Shared Paper fixture')&&text.includes('Paper from Fixture A'));
   await select(a);
   await until(indexText,text=>text.includes('Shared Paper fixture')&&text.includes('Paper from Fixture A'));
   await select(b);
@@ -78,13 +90,15 @@ with PaperRepository.open(config.output_dir) as repository:
   assert.ok(await evaluate(`Boolean(window.paperStore.get(${JSON.stringify(ids[1])}))`),
     'Membership filtering keeps the Paper in the shared Store');
 
-  const deleted=await send(`${workspaces}/${b}/delete`,expected);
-  assert.ok(deleted.workspace.deleted_at);
+  await submit('delete');
   await until(()=>hasOption(b),present=>!present);
-  const restored=await send(`${workspaces}/${b}/restore`,expected);
-  assert.equal(restored.workspace.id,b);
+  const restore='button[aria-label="Restore Fixture B"]';
+  await until(()=>evaluate(`Boolean(document.querySelector(${JSON.stringify(restore)}))`),Boolean);
+  await evaluate(`document.querySelector(${JSON.stringify(restore)}).click()`);
   await select(b);
   await until(indexText,text=>text.includes('Shared Paper fixture')&&!text.includes('Paper from Fixture A'));
+  await evaluate(`document.querySelector(${JSON.stringify(`#list-index [data-index-id="${ids[0]}"]`)}).click()`);
+  await until(()=>evaluate('document.querySelector("#view-paper-title").textContent'),title=>title==='Shared Paper fixture');
 }
 app.on('web-contents-created',(_event,contents)=>{
   contents.on('console-message',details=>{if(details.level==='error')errors.push(details.message);});
@@ -122,7 +136,8 @@ app.on('browser-window-created',(_event,window)=>{
     assert.ok(page,'The real BrowserRuntime must navigate its native page');
     assert.equal(await page.executeJavaScript('document.querySelector("h1").textContent'),'Local page');
     await until(()=>evaluate('Boolean(window.uiWorkspace?.ready() && document.querySelector("#research-workspace-select"))'),Boolean);
-    await checkResearchWorkspaces(evaluate,workspace);
+    await evaluate('document.querySelector("#startup-intro button")?.click()');
+    await checkResearchWorkspaces(evaluate);
     assert.ok((await evaluate('window.allfoldDesktop.browserState()')).tabs.some(tab=>tab.id===id));
     assert.equal(page.getURL(),url);
     await evaluate(`window.allfoldDesktop.browserCommand(${JSON.stringify({action:'close',id})})`);
