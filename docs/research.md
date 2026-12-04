@@ -99,8 +99,8 @@ outlive the records originally shown.
 Read `query_guide` for the live capabilities, namespaces, input limits and
 configured WoS Services. Every Search uses one specified Provider. A repeat
 query contacts that Provider again. Ordinary Read scopes use saved local
-facts. Short queries return directly. They accept a null target when the query
-needs no Workspace. Longer paper and relationship queries require a target.
+facts. Search takes a Repository and active Workspace target. Short queries
+return directly. Paper and relationship queries return a Search ID.
 
 | Query | Provider and input |
 | --- | --- |

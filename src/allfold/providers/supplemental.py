@@ -366,7 +366,10 @@ class SupplementalClient(DiscoveryClient):
         version = version_match.group(0) if version_match else None
         updated = _iso_date(entry.findtext("a:updated", "", ns)[:10], EvidenceDateKind.PREPRINT,
             source_label="updated", version=version, publication_type="preprint") if version not in {None, "v1"} else None
-        doi = normalize_external_id('doi', entry.findtext("arxiv:doi", None, ns))
+        native_doi = entry.findtext("arxiv:doi", None, ns)
+        doi = normalize_external_id('doi', native_doi)
+        if native_doi is not None and doi is None:
+            raise DiscoveryError("arXiv entry supplied an invalid DOI")
         # An arXiv DataCite DOI names this preprint. A different Atom DOI is the
         # journal publication relationship.
         own_doi = '10.48550/arxiv.' + identifier
@@ -435,13 +438,14 @@ class SupplementalClient(DiscoveryClient):
         version = version if re.fullmatch(r"[1-9][0-9]*", version) else None
         posted = _iso_date(row.get("date"), EvidenceDateKind.PREPRINT, source_label="date",
             first_version=version == "1", version=version, publication_type="preprint")
-        landing = f"https://www.{self.provider}.org/content/{_native_doi_path(doi)}"
-        if version:
-            landing += 'v' + version
+        details = f"https://api.biorxiv.org/details/{self.provider}/{_native_doi_path(doi)}/na/json"
+        landing = 'https://doi.org/' + quote(doi, safe='/')
+        if re.fullmatch(r'10\.[0-9]+/[a-z0-9.-]+', doi) and version:
+            landing = f"https://www.{self.provider}.org/content/{doi}v{version}"
         return ProviderWorkEvidence(
             provenance=MetadataSource(provider=self.provider, record_id=doi + (":" + version if version else ""),
                 retrieved_at=datetime.now(timezone.utc), role="supplement", version=version,
-                url=landing, licenses=(row["license"],) if isinstance(row.get("license"), str) and row["license"].strip() else ()),
+                url=details, landing_url=landing, licenses=(row["license"],) if isinstance(row.get("license"), str) and row["license"].strip() else ()),
             external_ids=ExternalIds(doi=doi), related_dois=(published,) if published else (),
             related_ids=(ProviderRecordRef(provider="doi", record_id=published, relation="published"),)
                 if published else (),

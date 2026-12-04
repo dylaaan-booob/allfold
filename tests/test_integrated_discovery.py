@@ -161,13 +161,13 @@ def test_openalex_request_scopes_native_keywords_source_and_dates():
     request, = requests
     params = request.url.params
     assert params['search.exact'] == query
-    assert params['filter'] == ('primary_location.source.issn:0006-341X,primary_location.source.type:journal,'
-                                'from_publication_date:2026-01-01,to_publication_date:2026-02-28')
+    assert {'primary_location.source.issn:0006-341X', 'primary_location.source.type:journal',
+            'type:!preprint|paratext', 'primary_location.version:!submittedVersion',
+            'from_publication_date:2026-01-01', 'to_publication_date:2026-02-28'} <= set(params['filter'].split(','))
 
 
-def test_europe_pmc_keyword_is_unavailable_and_ppr_lookup_is_source_bound():
+def test_europe_pmc_ppr_lookup_is_source_bound():
     from allfold.application.provider_lookup import provider_client
-    from allfold.providers.integrated import DiscoveryError
 
     requests, pages = [], []
     def respond(request):
@@ -175,10 +175,6 @@ def test_europe_pmc_keyword_is_unavailable_and_ppr_lookup_is_source_bound():
         return httpx.Response(200,json={'hitCount':1,'resultList':{'result':[{'id':'PPR42',
             'source':'PPR','title':'A known preprint','keywordList':{'keyword':['indexed term']}}]}})
     with provider_client('europe_pmc', transport=httpx.MockTransport(respond), interval=0) as client:
-        with pytest.raises(DiscoveryError):
-            keyword_search(client, expression='learning', issns=('0006-341X',), start=None, end=None,
-                           limit=None, batch=lambda *_: pytest.fail('Unexpected keyword result'))
-        assert not requests
         result = exact_lookup(client, namespace='europe_pmc', identifiers=('PPR:PPR42',),
                               batch=lambda *values: pages.append(values))
     assert result.reason == 'exhausted'
@@ -187,7 +183,7 @@ def test_europe_pmc_keyword_is_unavailable_and_ppr_lookup_is_source_bound():
     assert record.external_ids.europe_pmc == 'PPR:PPR42'
     assert (count, matched_total) == (1, 1)
     assert record.indexed_terms[0].value == 'indexed term'
-    assert requests[0].url.params['query'] == 'SRC:PPR AND (EXT_ID:PPR42)'
+    assert requests[0].url.params['query'] == '(SRC:PPR AND EXT_ID:PPR42)'
 
 
 def test_cancellation_during_response_stops_pagination():

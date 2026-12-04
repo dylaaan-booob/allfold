@@ -153,6 +153,7 @@ def test_native_date_pages_keep_versions_under_one_preprint_identity(platform):
     assert {item.external_ids.doi for item in fetched} == {'10.64898/123456'}
     assert [(item.provenance.version, item.dates[0].first_version) for item in fetched] == [('1', True), ('2', False)]
     assert all(item.provenance.pdf_url is None and item.source_identity.platform == platform for item in fetched)
+    assert fetched[1].provenance.landing_url == f'https://www.{platform}.org/content/10.64898/123456v2'
     assert all(item.related_ids[0].relation == 'published' for item in fetched)
 
 

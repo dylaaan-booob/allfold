@@ -246,7 +246,7 @@ leaves the shared context intact.
 
 ## Library reads and edits
 
-`GET /api/ui/library` returns the accepted `library` collection of Journals, Groups, Labels and Access Services, Library revision fields, Journal Registry metadata and cover details. It can run before a Workspace exists. ARRAY, GRID and Journal File use the same editable draft. The shared Settings save and autosave responses use `values.library` and the `library_revision_exists` and `library_revision_digest` fields. Autosave sends only edited collection members under `changes.library`. The server applies those members to the revision-checked Library and validates the resulting Library as a whole.
+`GET /api/ui/library` returns the accepted `library` collection of Journals, Groups, Labels and Access Services, Library revision fields, Journal Registry metadata and cover details. It can run before a Workspace exists. ARRAY, GRID and Source File use the same editable draft. The shared Settings save and autosave responses use `values.library` and the `library_revision_exists` and `library_revision_digest` fields. Autosave sends only edited collection members under `changes.library`. The server applies those members to the revision-checked Library and validates the resulting Library as a whole.
 
 `GET /api/ui/library/sources` returns followed sources and sources derived from
 shared Paper metadata. Pass `followed=true` for the followed set. Each row has

@@ -8,6 +8,7 @@ from allfold.providers.provider_http import DiscoveryError, ProviderHTTPError
 
 
 _MADS = 'http://www.loc.gov/mads/rdf/v1#'
+_SKOS = 'http://www.w3.org/2004/02/skos/core#'
 _LCSH_SCHEME = 'http://id.loc.gov/authorities/subjects'
 _URI_PREFIXES = {
     ('openalex', 'keyword'): r'(?:(?:https?://openalex\.org/)?keywords/)?',
@@ -182,9 +183,14 @@ def _lcsh_results(client, query, term_id):
     variant_ids = _values(item.get(_MADS + 'hasVariant'), '@id')
     aliases = [label for variant_id in variant_ids
                for label in _values(nodes.get(variant_id, {}).get(_MADS + 'variantLabel'), '@value')]
+    related = (*_values(item.get(_MADS + 'hasRelatedAuthority'), '@id'),
+               *_values(item.get(_MADS + 'hasReciprocalAuthority'), '@id'))
     return [_term('lcsh', 'subject', uri, labels[0], aliases=aliases[:25],
                   broader=_values(item.get(_MADS + 'hasBroaderAuthority'), '@id')[:25],
-                  narrower=_values(item.get(_MADS + 'hasNarrowerAuthority'), '@id')[:25])]
+                  narrower=_values(item.get(_MADS + 'hasNarrowerAuthority'), '@id')[:25],
+                  related=list(dict.fromkeys(related))[:25],
+                  definitions=_values(item.get(_SKOS + 'definition'), '@value')[:5],
+                  scope_notes=_values(item.get(_SKOS + 'scopeNote'), '@value')[:5])]
 
 
 _LOOKUP = {'openalex': _openalex_results, 'mesh': _mesh_results, 'lcsh': _lcsh_results}

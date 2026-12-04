@@ -56,13 +56,13 @@ bounded set of Service targets. Prepare establishes a usable product page.
 Subscription decisions are reported by the resource when used. See
 [Browser page ownership](docs/browser-pages.md).
 
-Library reads its saved Journals and covers locally. Journal File shows publisher and identity source when the local OpenAlex Registry has a reliable match. Explicit Journal Search and Research Scope can query OpenAlex online after a successful local lookup finds no candidates. When several numbers have unknown carrier roles, select the ISSN to follow.
+Library reads its saved Journals and covers locally. Source File shows publisher and identity source when the local OpenAlex Registry has a reliable match. Explicit Source lookup and Research Scope can query OpenAlex online after a successful local lookup finds no candidates. When several numbers have unknown carrier roles, select the ISSN to follow.
 
 Choose bundled CARSI products in Library. **Discover GOKB** looks up a Journal
 on demand and preselects a unique reliable match for the ordinary Service save.
 See [Research Scope and Services](docs/research-scope.md).
 
-Workspace, Library, Browser and Settings share Docked Sidebars. Use a rail button to toggle the current panel or switch panels, and drag the inside edge to adjust its width. Paper and Journal selection updates Info and Journal File while preserving their open state. Library layouts size to the central Content area.
+Workspace, Library, Browser and Settings share Docked Sidebars. Use a rail button to toggle the current panel or switch panels, and drag the inside edge to adjust its width. Paper and Journal selection updates Info and Source File while preserving their open state. Library layouts size to the central Content area.
 
 **GRID** shows the current filter results by Group, with Ungrouped last. **GRID DENSITY** sets a local target of 12, 24, 48 or 80 covers per viewport. Focus a cover and use the arrow keys to browse. Drag it before or after another Journal to reorder it. Dropping into another Group also assigns that Group. Each drop autosaves the shared Library order, including when a filter hides other Journals. **Undo** reverses the last valid edit.
 

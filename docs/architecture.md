@@ -219,7 +219,7 @@ Workspace, Library, Browser and Settings share a presentation controller for the
 mounted rails, Sidebars and Content. Hosts retain per-side expansion and content
 with one resolved Docked or Overlay mode. Workflows and Style mount Content
 without Sidebars. Width targets and rendered bounds stay separate. Library
-shares one configuration draft across ARRAY, GRID and Journal File. Workspace owns
+shares one configuration draft across ARRAY, GRID and Source File. Workspace owns
 the mounted Reader and the Paper commands in its Info Sidebar. See [workspace layout](workspace-layout.md)
 for ownership, preference and acceptance details.
 
@@ -227,7 +227,7 @@ The renderer initializes appearance before the business and visual consumers. Th
 
 On the first load of a main-window page session, the startup entry reads UI Preferences and effective Appearance. A session marker covers playback and pre-skipped launches across renderer reloads. When playback is enabled, the entry opens a skippable modal before importing the 2D scene. A single animation-frame clock advances from 1.76 to 21.92. Workspace loads underneath and continues to own its static loading, ready and error states. Finishing or dismissing the modal releases the scene and its clock. Settings stores the startup skip flag separately from Appearance.
 
-Workspace initializes from Research Workspace and Repository snapshots independently of Library. Library lists followed Journals, including Journals without Papers. ARRAY draws the shelves and Inspection in the central Canvas. GRID and shelves project the filtered Journal array into the same ordered logical Groups. GRID owns its DOM sections and viewport geometry. A GRID drop repositions one Journal in the full Library draft and adopts the target Group in one autosave edit. GRID and Journal File use the same cover crop in original image coordinates. A Journal selection updates File and the active layout. Collection and classification changes update the affected directory and layout projections. ARRAY loads 60 Inspection frames during its lift. A worker colours WHITE artwork for CUSTOM in memory. The bounded Hero and shelf cache is keyed by validated recipe and asset revision. Each stage retries failures in the affected view.
+Workspace initializes from Research Workspace and Repository snapshots independently of Library. Library lists followed Journals, including Journals without Papers. ARRAY draws the shelves and Inspection in the central Canvas. GRID and shelves project the filtered Journal array into the same ordered logical Groups. GRID owns its DOM sections and viewport geometry. A GRID drop repositions one Journal in the full Library draft and adopts the target Group in one autosave edit. GRID and Source File use the same cover crop in original image coordinates. A Journal selection updates File and the active layout. Collection and classification changes update the affected directory and layout projections. ARRAY loads 60 Inspection frames during its lift. A worker colours WHITE artwork for CUSTOM in memory. The bounded Hero and shelf cache is keyed by validated recipe and asset revision. Each stage retries failures in the affected view.
 
 The Developer Inspector is a renderer-only floating panel. Visual parameter state
 loads before the layout consumers and resolves normal preferences and session overrides

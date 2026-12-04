@@ -106,14 +106,15 @@ class MetadataSource(DomainModel):
     url: NonEmptyStr | None = None
     version: NonEmptyStr | None = None
     pdf_url: NonEmptyStr | None = None
+    landing_url: NonEmptyStr | None = None
     licenses: tuple[NonEmptyStr, ...] = ()
     note: NonEmptyStr | None = None
 
-    @field_validator("pdf_url")
+    @field_validator("pdf_url", "landing_url")
     @classmethod
-    def validate_pdf_link(cls, value):
+    def validate_source_link(cls, value):
         if value is not None and stable_discovery_url(value) != value:
-            raise ValueError("Native PDF links must be stable public URLs")
+            raise ValueError("Native source links must be stable public URLs")
         return value
 
     @field_validator("retrieved_at")
