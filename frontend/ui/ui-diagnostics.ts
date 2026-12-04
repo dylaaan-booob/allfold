@@ -39,7 +39,6 @@ if (typeof deliver === 'function') {
   function environment() {
     const view = read(() => {
       if (window.allfoldLayout?.browserVisible()) return 'browser';
-      if (document.getElementById('run-view')?.open) return 'run';
       return window.workspaceNavigation?.current();
     });
     const layout = view === 'workspace' ? 'list' : view === 'library'

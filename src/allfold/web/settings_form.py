@@ -12,12 +12,11 @@ from starlette.datastructures import FormData
 
 from allfold.application.settings import (
     ContentRevision,
-    MonitorDraft,
+    SettingsDraft,
     SettingsIssue,
     SettingsIssueSource,
 )
-from allfold.config import AccessService, InstitutionConfig, WorkflowConfig, JournalConfig, LogLevel, WORKFLOW_CONCURRENCY_FIELDS, DEFAULT_PROVIDER_ORDER, ENABLED_PROVIDERS, validate_provider_order, parse_journal_labels
-from allfold.date_range import DateRangeSpec, DateRangeError, validate_date_range_spec
+from allfold.config import AccessService, InstitutionConfig, WorkflowConfig, JournalConfig, LogLevel, WORKFLOW_CONCURRENCY_FIELDS, DEFAULT_PROVIDER_ORDER, validate_provider_order, parse_journal_labels
 from allfold.url_safety import normalize_public_http_url
 
 
@@ -60,10 +59,7 @@ class LibraryFormValues:
 @dataclass(frozen=True)
 class SettingsFormValues:
     name: str
-    keyword_expression: str
     library: LibraryFormValues
-    from_month: str
-    to_month: str
     output_dir: str
     log_level: str
     monitor_revision_exists: str
@@ -81,7 +77,6 @@ class SettingsFormValues:
     managed_page_global_limit: str = "16"
     provider_aliases: dict[str, str] = field(default_factory=dict)
     provider_order: tuple[str, ...] = DEFAULT_PROVIDER_ORDER
-    enabled_providers: tuple[str, ...] = ENABLED_PROVIDERS
     crossref_mailto: str = ""
     openalex_key_configured: bool = False
     openalex_key_revision: str = "missing"
@@ -99,7 +94,7 @@ def _revision_fields(revision: ContentRevision) -> tuple[str, str]:
     return ("1" if revision.exists else "0", revision.digest or "")
 
 
-def settings_form_from_draft(draft: MonitorDraft) -> SettingsFormValues:
+def settings_form_from_draft(draft: SettingsDraft) -> SettingsFormValues:
     """Project a structured draft into browser-editable field values."""
 
     monitor_exists, monitor_digest = _revision_fields(draft.monitor_revision)
@@ -123,8 +118,6 @@ def settings_form_from_draft(draft: MonitorDraft) -> SettingsFormValues:
     )
     return SettingsFormValues(
         name=draft.name,
-        keyword_expression=draft.keyword_expression,
-        enabled_providers=draft.enabled_providers,
         provider_order=draft.provider_order, provider_aliases=draft.provider_aliases, crossref_mailto=draft.crossref_mailto,
         openalex_key_configured=draft.openalex_key_configured, openalex_key_revision=draft.openalex_key_revision,
         openalex_key_error=draft.openalex_key_error,
@@ -133,8 +126,6 @@ def settings_form_from_draft(draft: MonitorDraft) -> SettingsFormValues:
         library=LibraryFormValues(
             rows, tuple(SettingsAccessServiceRow(s.id, s.name, s.access_url or "", s.access_method)
                         for s in draft.access_services), draft.groups, draft.custom_labels),
-        from_month=draft.date_spec.from_month,
-        to_month=draft.date_spec.to_month,
         output_dir=str(draft.output_dir),
         log_level=log_level,
         monitor_revision_exists=monitor_exists,
@@ -180,13 +171,13 @@ def settings_form_from_submission(form: FormData) -> SettingsFormValues:
     # Enumerate the existing editor/import contract so credential aliases cannot be ignored.
     workflow_fields = {*WORKFLOW_CONCURRENCY_FIELDS}
     supported_fields = institution_fields | workflow_fields | {
-        "csrf_token", "name", "keyword_expression", "output_dir", "log_level",
-        "from_month", "to_month", "crossref_mailto",
+        "csrf_token", "name", "output_dir", "log_level",
+        "crossref_mailto",
         *(f"provider_alias_{provider}" for provider in DEFAULT_PROVIDER_ORDER),
         "openalex_key_action", "openalex_api_key", "openalex_key_revision",
         "pubmed_key_action", "pubmed_api_key", "pubmed_key_revision",
         "monitor_revision_exists", "monitor_revision_digest", "library_revision_exists", "library_revision_digest",
-        "journal_name", "journal_issn", "journal_eissn", "journal_access_service_id", "journal_group", "journal_labels", "journal_order", "provider_order", "enabled_providers", "settings_group", "settings_custom_label",
+        "journal_name", "journal_issn", "journal_eissn", "journal_access_service_id", "journal_group", "journal_labels", "journal_order", "provider_order", "settings_group", "settings_custom_label",
         "service_id", "service_name", "service_access_url", "service_access_method",
         "settings_deletion_proof", "confirm_settings_deletions",
         "markdown_file", "markdown_import_payload", "markdown_import_filename",
@@ -212,8 +203,6 @@ def settings_form_from_submission(form: FormData) -> SettingsFormValues:
         institution_issues += (_form_issue("journals", "Invalid Journal order. Reload Settings before saving."),)
     return SettingsFormValues(
         name=str(form.get("name", "")),
-        keyword_expression=str(form.get("keyword_expression", "")),
-        enabled_providers=tuple(str(value) for value in form.getlist("enabled_providers")),
         provider_order=tuple(str(value) for value in form.getlist("provider_order")) if "provider_order" in form else DEFAULT_PROVIDER_ORDER,
         provider_aliases={provider: str(form.get(f"provider_alias_{provider}", ""))
                           for provider in DEFAULT_PROVIDER_ORDER if f"provider_alias_{provider}" in form},
@@ -235,8 +224,6 @@ def settings_form_from_submission(form: FormData) -> SettingsFormValues:
             groups=group_names,
             custom_labels=tuple(str(value) for value in form.getlist("settings_custom_label")),
         ),
-        from_month=str(form.get("from_month", "")),
-        to_month=str(form.get("to_month", "")),
         output_dir=str(form.get("output_dir", "")),
         log_level=str(form.get("log_level", "")),
         monitor_revision_exists=str(form.get("monitor_revision_exists", "")),
@@ -280,7 +267,7 @@ def _parse_revision(
 
 def settings_draft_from_form(
     values: SettingsFormValues,
-) -> tuple[MonitorDraft | None, tuple[SettingsIssue, ...]]:
+) -> tuple[SettingsDraft | None, tuple[SettingsIssue, ...]]:
     """Construct application/domain values without reimplementing validation."""
 
     issues: list[SettingsIssue] = list(values.institution_issues)
@@ -301,12 +288,6 @@ def settings_draft_from_form(
         )
     except (ValueError, TypeError) as error:
         issues.append(_form_issue("workflow", str(error)))
-    date_spec = DateRangeSpec(values.from_month, values.to_month)
-    try:
-        validate_date_range_spec(date_spec)
-    except DateRangeError as error:
-        issues.append(_form_issue(error.field, str(error)))
-
     monitor_revision, issue = _parse_revision(
         values.monitor_revision_exists,
         values.monitor_revision_digest,
@@ -346,10 +327,8 @@ def settings_draft_from_form(
     assert monitor_revision is not None
     assert library_revision is not None
     return (
-        MonitorDraft(
+        SettingsDraft(
             name=values.name,
-            keyword_expression=values.keyword_expression,
-            enabled_providers=values.enabled_providers,
             provider_order=provider_order, provider_aliases=values.provider_aliases, crossref_mailto=values.crossref_mailto,
             openalex_key_action=values.openalex_key_action, openalex_key_revision=values.openalex_key_revision,
             openalex_api_key=values.openalex_api_key,
@@ -359,7 +338,6 @@ def settings_draft_from_form(
             access_services=tuple(access_services),
             groups=values.library.groups,
             custom_labels=values.library.custom_labels,
-            date_spec=date_spec,
             output_dir=Path(values.output_dir),
             log_level=values.log_level,
             monitor_revision=monitor_revision,

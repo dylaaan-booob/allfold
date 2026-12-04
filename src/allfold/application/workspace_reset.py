@@ -12,7 +12,7 @@ from uuid import uuid4
 import yaml
 
 from allfold.application.workspace_paths import inspect_workspace_location, resolve_workspace_path
-from allfold.config import library_resource_paths, parse_monitor_definition
+from allfold.config import library_resource_paths, parse_application_definition
 from allfold.persistence.safe_write import (
     CompareReadError, ContentChangedError,
     WorkspaceAncestor, _open_directory_nofollow, workspace_path_lock,
@@ -57,7 +57,7 @@ def preview_reset(config_path: Path, *, protected_paths: tuple[Path, ...] = ()) 
     config_path = config_path.resolve()
     try:
         raw = config_path.read_bytes()
-        definition = parse_monitor_definition(config_path, yaml.safe_load(raw))
+        definition = parse_application_definition(config_path, yaml.safe_load(raw))
         workspace = resolve_workspace_path(config_path, definition.output_dir)
         registry, covers = library_resource_paths(config_path, definition.journal_registry, definition.cover_assets_dir)
         location = inspect_workspace_location(config_path, workspace, registry=registry, covers=covers,

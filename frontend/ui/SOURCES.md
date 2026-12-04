@@ -8,7 +8,7 @@ These are the editable UI sources and local assets. The build copies delivery re
 | --- | --- | --- |
 | RhinE | `aa92ac9aa8fd8c611f5121583ae7c2a406b52607`, `7ebb9dbbcc0dacf89fb9a8f49a6b523aefe063ce` | Shelf rails, layout and control adaptations. MIT, Copyright (c) 2026 the Audio Archive authors. [Notice](licenses/RhinE-MIT.txt) |
 | [RhinE 2.4.1](https://github.com/ericzhang12111-cell/RhinE/tree/e8a32cb680c3b2669e5c67c29714ac593e781956) | `e8a32cb680c3b2669e5c67c29714ac593e781956` | Eleven case sets from `theme/assets/render/case` and WHITE masks from `theme/assets/render/case-custom`. Shelf allocation, composition, fading, hover, Inspection and Journal File organization from `theme/js/archive.js`. GRID adapts the viewport density search, grouped covers, selection marks, visibility and row navigation from [theme/js/grid.js](https://github.com/ericzhang12111-cell/RhinE/blob/e8a32cb680c3b2669e5c67c29714ac593e781956/theme/js/grid.js) to native DOM and CSS Grid. Rail tinting is informed by `theme/js/lib/draw.js`. The CUSTOM case uses the palette, patterns and layer order from `theme/js/customcase.js`. Style cards and combinations follow `theme/js/style.js`. Eight Light/Dark palettes and custom colours come from `theme/tokens/tokens.json` and `theme/js/lib/custom.js`. Allfold calls the upstream ARCHIVE palette CLASSIC. [MIT notice](licenses/RhinE-MIT.txt) |
-| Blog Theme | `6f1e5b0c9a7e9b253db8b8a9b93a397c07d7ba93` | Surface transitions in Settings and Run, and the prerecorded fullscreen Run sequence in `assets/run/`. MIT, Copyright (c) 2026 LBEILC. [Notice](licenses/Blog-Theme-MIT.txt) |
+| Blog Theme | `6f1e5b0c9a7e9b253db8b8a9b93a397c07d7ba93` | Surface transitions in Settings. MIT, Copyright (c) 2026 LBEILC. [Notice](licenses/Blog-Theme-MIT.txt) |
 | RhineLabUI | `12cc5e4013acb9408f753ff71de6b8492299b7c8` | Settings form and controls, and the startup Intro’s 2D opening. MIT, Copyright (c) 2026 LBEILC. [Notice](licenses/RhineLabUI-MIT.txt) |
 | [Justice](https://github.com/kitlangton/justice) | `@kitlangton/justice` 0.3.1, `0930a34b1fb0421e859cb66db4ce2ae9b6778f90` | Local `justice.js` engine. MIT, Copyright (c) 2026 Kit Langton. [Notice](licenses/Justice-MIT.txt) |
 | [Cropper.js](https://github.com/fengyuanchen/cropperjs/tree/v1.7.0) | 1.7.0 | Unmodified JS/CSS in `assets/vendor/cropperjs-1.7.0/`. MIT, Chen Fengyuan. [Notice](licenses/Cropperjs-MIT.txt) |
@@ -21,8 +21,6 @@ Justice is a retained local asset, rebuilt from the fixed npm package's `dist/en
 The Intro follows the RhineLabUI 2D opening from app time 1.76 to 21.92 seconds. The unmodified inputs under `startup-intro/vendor/` supply the motion, tracks, brand geometry and phrase artwork. Allfold’s DOM/SVG renderer applies its Appearance colours and reveals ALLFOLD in the identity line and wordmarks. The scene loads on demand from `startup-intro-app.js`. [Pinned RhineLabUI source](https://github.com/LBEILC/RhineLabUI/tree/12cc5e4013acb9408f753ff71de6b8492299b7c8/src) · [Code license](licenses/RhineLabUI-MIT.txt)
 
 The ALLFOLD heading and ordinary welcome text use Source Sans 3 Bold. The fixed English phrases use pre-authored Novecento outlines from `boot-lettering-art.json`. The original lettering notice records the typeface rights separately. [Lettering notice](licenses/RhineLabUI-boot-lettering-notice.txt)
-
-Fullscreen Run plays `assets/run/intro.mp4` and hands off to `idle.mp4`. The bundled `poster.png` supplies the still image for reduced motion or failed playback.
 
 ## ARRAY case artwork
 

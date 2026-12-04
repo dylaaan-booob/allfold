@@ -7,16 +7,15 @@ from fastapi.testclient import TestClient
 import httpx
 import pytest
 
-from allfold.application.integrated_run import source_scopes
 from allfold.application.journal_covers import cover_details, save_crop, upload_cover
 from allfold.application.research_scope import confirm_research_scope, export_research_scope, preview_research_scope
 from allfold.config import AccessService, JournalConfig
-from allfold.date_range import resolve_date_range
+from allfold.keywords import parse_keyword_expression
 from allfold.models import ExternalIds
 from allfold.persistence.paper_models import PaperMetadata
 from allfold.persistence.paper_repository import PaperRepository
 from allfold.persistence.safe_write import ContentChangedError
-from allfold.providers.integrated import DiscoveryClient
+from allfold.providers.integrated import DiscoveryClient, SourceScope
 from allfold.providers.wos import combined_query, compile_wos_query
 from allfold.web.app import create_app
 from electron_test_helpers import OfflineBridge
@@ -26,7 +25,9 @@ from test_cover_authority import image_data
 
 def provider_queries(config):
     """Capture outbound PubMed and OpenAlex requests and the WoS advanced search expression."""
-    dates = resolve_date_range(config.date_spec)
+    dates = ("2026-01-01", "2026-01-31")
+    expression = parse_keyword_expression("causal")
+    scopes = tuple(SourceScope("journal", journal.name, journal.key, journal.identifiers) for journal in config.journals)
     queries = {}
     for provider, path, field, reply in (
         ('pubmed', '/esearch.fcgi', 'term', {'esearchresult': {'count': '0', 'idlist': []}}),
@@ -38,10 +39,10 @@ def provider_queries(config):
             outgoing.append(request.url.params[field])
             return httpx.Response(200, json=reply)
         with DiscoveryClient(provider, interval=0, transport=httpx.MockTransport(empty)) as discovery:
-            results = discovery.discover_many(source_scopes(config), config.keyword_ast, dates.from_date, dates.to_date)
+            results = discovery.discover_many(scopes, expression, *dates)
         assert [result.status for result in results] == ['empty'] * len(config.journals)
         queries[provider], = outgoing
-    queries['wos'] = combined_query(compile_wos_query(config.keyword_ast), config.journals, dates.from_date, dates.to_date)
+    queries['wos'] = combined_query(compile_wos_query(expression), config.journals, *dates)
     return queries
 
 

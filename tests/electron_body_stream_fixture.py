@@ -71,7 +71,7 @@ async def main():
         from allfold.models import ProviderWorkEvidence, MetadataSource
         from allfold.config import load_config
         from test_integrated_run import client_for
-        from integrated_run_helpers import EmptyLookup
+        from provider_test_helpers import EmptyLookup
         collected, release_collection = threading.Event(), threading.Event()
         facts=PdfDiscoveryFacts(source='document',capability='document-pdf',status='complete',
             observed_at=datetime.now(timezone.utc),target_openalex='W777',landing_url=origin+'/article',

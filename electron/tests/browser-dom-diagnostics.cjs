@@ -18,8 +18,6 @@ function rendererDiagnostics() {
     workspaceReady:window.uiWorkspace?.ready(),
     workspaceBusy:bridge?.busy(),
     navigationDisabled:Object.fromEntries(['workspace','workflows','library','settings'].map(page=>[page,element(page+'-open')?.disabled])),
-    runAvailable:window.workspaceRun?.available(),
-    runActive:window.uiRun?.active(),runDialog:dialog('run-view'),
     runCancelDisabled:element('run-cancel')?.disabled,
     paperIds,
     readerPaperId:element('paper-detail')?.dataset.paperId,

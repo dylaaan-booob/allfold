@@ -136,44 +136,6 @@ def test_bridge_logs_actual_envelope_and_safe_native_result(tmp_path):
 
 
 
-def test_run_history_uses_retrieval_coverage_instead_of_last_stage(tmp_path, monkeypatch):
-    from allfold.application.coordinators.run_coordinator import RunCoordinator
-    from test_web_app import write_valid_config
-    from allfold.application.monitor import RunResult, RunOutcome
-    from allfold.application.run_state import RunFacts
-    config, _ = write_valid_config(tmp_path)
-    result = RunResult(resolved_date_range=None,
-        warnings=(), errors=(), outcome=RunOutcome.COMPLETED,
-        facts=RunFacts(created_papers=2, existing_papers=1, statistics={"integrated_candidates": 3},
-                       details={"discovery_status": "partial"}))
-    monkeypatch.setattr('allfold.application.coordinators.run_coordinator.run_integrated', lambda *a, **k: result)
-    store = DiagnosticStore(config, root=tmp_path / 'logs')
-    coordinator = RunCoordinator(config, diagnostics=store)
-    coordinator.start()
-    coordinator.join()
-    record = store.history()['records'][0]
-    assert record['outcome'] == 'partial'
-    assert record['details']['result_status'] == 'incomplete'
-    assert record['details']['coverage_status'] == 'partial'
-    assert record['statistics']['created'] == 2
-    assert record['statistics']['retrieved'] == 3
-    assert record['statistics']['unchanged'] == 1
-
-
-def test_existing_wos_history_remains_readable_without_a_run_snapshot(tmp_path):
-    config = tmp_path / 'config.yaml'
-    root = tmp_path / 'logs'
-    previous = DiagnosticStore(config, root=root)
-    previous.begin('run', 'older-wos', provider='wos')
-    previous.finish('older-wos', 'partial', statistics={'retrieved': 3},
-        details={'wos_checks': {'batches': 2, 'completed_batches': 1}})
-
-    saved, = DiagnosticStore(config, root=root).history()['records']
-    assert saved['kind'] == 'run' and saved['provider'] == 'wos'
-    assert saved['outcome'] == 'partial' and saved['statistics']['retrieved'] == 3
-    assert saved['details']['wos_checks']['completed_batches'] == 1
-
-
 @pytest.mark.parametrize('observed,expected', [(True,'opened'), (False,'needs_attention')])
 def test_login_history_requires_observed_target_evidence(tmp_path, observed, expected):
     from safety_config_helpers import current_library

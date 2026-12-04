@@ -11,10 +11,9 @@ window.workspaceNavigation = (() => {
     inverse.append(label);
   }
   let current='workspace';
-  const workflowHeadings={login:'login-heading',discover:'discover-heading'};
   const configuration=page=>['library','settings'].includes(page);
   function allowed(to,options={}) {
-    if(!pages.has(to) || $('run-view').open)return false;
+    if(!pages.has(to))return false;
     const context={from:current,to,...options};
     return [...pages.values()].every(page=>page.canNavigate?.(context)!==false) &&
       pages.get(current)?.canLeave?.(context)!==false && pages.get(to).canEnter?.(context)!==false;
@@ -49,7 +48,7 @@ window.workspaceNavigation = (() => {
   }
   function go(to,options={}) {
     if(!Object.hasOwn(roots,to) || !allowed(to,options))return false;
-    const heading=to==='workflows' && Object.hasOwn(workflowHeadings,options.section)?$(workflowHeadings[options.section]):null;
+    const heading=to==='workflows' && options.section==='login'?$('login-heading'):null;
     if(window.allfoldWorkbench?.visible())window.allfoldWorkbench.hide({restore:to===current && !heading});
     if(to!==current){
       const context={from:current,to,...options};
@@ -73,14 +72,7 @@ window.workspaceNavigation = (() => {
   for(const [id,name] of [['workspace-open','Workspace'],['workflows-open','Workflows'],['library-open','Library'],['style-open','Style'],['settings-open','Settings']]){
     workspaceSearch.registerCommand(id,{name,run:()=>go(id.replace('-open',''),{instant:true})});
   }
-  for(const [section,name] of [['login','Login'],['discover','Discover']]){
-    workspaceSearch.registerCommand(section,{name,run:()=>go('workflows',{instant:true,section})});
-  }
-  for(const id of ['run-view']){
-    const dialog=$(id);
-    new MutationObserver(refresh).observe(dialog,{attributes:true,attributeFilter:['open']});
-    dialog.addEventListener('close',refresh);
-  }
+  workspaceSearch.registerCommand('login',{name:'Login',run:()=>go('workflows',{instant:true,section:'login'})});
   document.fonts.addEventListener('loadingdone',layout);
   window.allfoldAppearance.subscribe(({fontsChanged,uiTextSizeChanged})=>{if(fontsChanged || uiTextSizeChanged)layout();});
   new ResizeObserver(()=>{

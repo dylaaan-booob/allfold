@@ -468,10 +468,6 @@ window.uiWorkspace={
     }
   },
 };
-window.workspaceRun={
-  available:()=>ready && !readerBusy() && !window.uiRun?.active(),
-  prepare:()=>paperUpdates.drain(),
-};
 window.addEventListener('pagehide',event=>{
   if(!event.persisted)paragraphLayout?.destroy();
 });

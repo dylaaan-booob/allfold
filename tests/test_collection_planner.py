@@ -36,7 +36,7 @@ def test_run_first_collection_uses_new_verified_doi_without_replacing_saved_prim
     from allfold.application.task_clients import IndependentClientFactory
     from allfold.application.workspace_tasks import WorkspaceTaskHost
     from allfold.persistence.paper_models import DirectIdentity
-    from integrated_run_helpers import EmptyLookup
+    from provider_test_helpers import EmptyLookup
     from test_document_metadata import envelope
     from test_integrated_run import config, evidence, client_for
     import httpx
@@ -131,7 +131,7 @@ def test_doi_free_run_collects_saved_pmid_aliases_when_only_one_is_rediscovered(
     from allfold.application.task_clients import IndependentClientFactory
     from allfold.application.workspace_tasks import WorkspaceTaskHost
     from allfold.persistence.paper_models import DirectIdentity
-    from integrated_run_helpers import EmptyLookup
+    from provider_test_helpers import EmptyLookup
     from test_integrated_run import config, evidence, client_for
 
     path, _ = config(tmp_path)
@@ -195,7 +195,7 @@ def test_production_run_preserves_parent_service_fairness_while_other_documents_
     from allfold.application.workspace_tasks import WorkspaceTaskHost
     from allfold.config import AccessService, JournalConfig
     from allfold.persistence.user_state import load_user_state, compare_write_user_state
-    from integrated_run_helpers import EmptyLookup
+    from provider_test_helpers import EmptyLookup
     from test_document_metadata import envelope
     from test_integrated_run import config, evidence, client_for
 
@@ -269,7 +269,7 @@ def test_background_crossref_exact_and_reverse_keep_saved_contact_and_owned_scop
     from allfold.config import AccessService
     from allfold.persistence.user_state import compare_write_user_state, load_user_state
     from allfold.web.settings_guard import accept_task_configuration
-    from integrated_run_helpers import EmptyLookup
+    from provider_test_helpers import EmptyLookup
     from test_document_metadata import envelope
     from test_integrated_run import config, evidence, client_for
 
@@ -541,7 +541,7 @@ def test_ambiguous_service_fails_document_without_losing_base_or_api(tmp_path):
     from allfold.application.collection_runtime import WorkspaceRegistry
     from allfold.application.task_clients import IndependentClientFactory
     from allfold.config import JournalConfig
-    from integrated_run_helpers import EmptyLookup
+    from provider_test_helpers import EmptyLookup
     from test_integrated_run import config
     path,settings=config(tmp_path)
     settings=replace(settings,journals=tuple(JournalConfig(name=name,issn='0006-341X',access_service_id='svc_'+token*32)
@@ -576,7 +576,7 @@ def test_base_does_not_seal_first_public_before_reverse_and_new_native_family(tm
     from allfold.application.workspace_tasks import WorkspaceTaskHost
     from allfold.application.run_commit import capture_run_workspace
     from allfold.models import EvidenceDate, EvidenceDateKind, ProviderRecordRef
-    from integrated_run_helpers import EmptyLookup
+    from provider_test_helpers import EmptyLookup
     from test_integrated_run import config, evidence, client_for
     from test_document_metadata import envelope
     path,_=config(tmp_path)
@@ -677,7 +677,7 @@ def test_public_retry_service_checks_exact_attempt_and_only_pending_api_access(t
     from allfold.persistence.paper_repository import StaleWriteError
     from safety_config_helpers import current_library
     from test_document_metadata import envelope
-    from integrated_run_helpers import EmptyLookup
+    from provider_test_helpers import EmptyLookup
     path,_,_,_=current_library(tmp_path)
     with capture_run_workspace(path): pass
     fail_api=[True]

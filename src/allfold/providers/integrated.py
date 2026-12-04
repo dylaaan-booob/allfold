@@ -17,7 +17,6 @@ from allfold.providers.provider_http import (
 )
 
 DISCOVERY_PROVIDERS = ('pubmed', 'openalex')
-RUN_PROVIDERS = ('wos', *DISCOVERY_PROVIDERS)
 SUPPLEMENT_PROVIDERS = ('europe_pmc', 'crossref', 'arxiv', 'biorxiv', 'medrxiv')
 PROVIDERS = DISCOVERY_PROVIDERS + SUPPLEMENT_PROVIDERS
 BASE_URLS = {'pubmed':'https://eutils.ncbi.nlm.nih.gov/entrez/eutils', 'openalex':'https://api.openalex.org', 'europe_pmc':'https://www.ebi.ac.uk/europepmc/webservices/rest', 'crossref':'https://api.crossref.org', 'arxiv':'https://export.arxiv.org', 'biorxiv':'https://api.biorxiv.org', 'medrxiv':'https://api.biorxiv.org'}
@@ -40,14 +39,7 @@ class DiscoveryResult:
     limitations: tuple[str, ...] = ()
     candidates: int = 0
     total: int | None = None
-    created: int | None = None
-    existing: int | None = None
     bindings: tuple[tuple[str, str, str], ...] = ()
-
-    def fact(self):
-        return dict(provider=self.provider, source=self.source.name, source_kind=self.source.kind,
-                    status=self.status, candidates=self.candidates,
-                    retained=len({(record.provenance.provider, record.provenance.record_id) for record in self.records}), total=self.total, limitations=list(self.limitations), created=self.created, existing=self.existing)
 
 
 class IdentityMismatch(DiscoveryError):

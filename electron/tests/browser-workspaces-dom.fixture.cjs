@@ -12,11 +12,11 @@ const services=[{id:serviceId,name:'Synthetic Service A',access_method:'carsi',a
 const journals=[{name:'Synthetic Journal',issn:'0000-0001',group:'Synthetic Group',labels:'',access_service_id:serviceId}];
 const cover_search={phase:'Idle',busy:false,supported:false};
 const settings={config_path:'/fixture/monitor.yaml',csrf_token:'fixture',issues:[],saved_workspace:'/fixture/workspace',values:{
-  name:'Synthetic Monitor',keyword_expression:'causal',from_month:'2026-01',to_month:'2026-01',output_dir:'workspace',log_level:'INFO',
+  name:'Synthetic Monitor',output_dir:'workspace',log_level:'INFO',
   monitor_revision_exists:'1',monitor_revision_digest:'b'.repeat(64),library_revision_exists:'1',library_revision_digest:'c'.repeat(64),
   institution_name:'',institution_idp_entity_id:'',
   zotero_target:{server_id:'SyntheticServer',library_type:'user',library_id:'0',collection_key:null},
-  provider_aliases:{},provider_order:['pubmed','openalex','europe_pmc','crossref','arxiv','biorxiv','medrxiv','wos'],enabled_providers:['pubmed','openalex'],
+  provider_aliases:{},provider_order:['pubmed','openalex','europe_pmc','crossref','arxiv','biorxiv','medrxiv','wos'],
   library:{groups:['Synthetic Group'],custom_labels:[],journals,access_services:services},
 }};
 const paper={id:'paper-1',revision:0,observation:0,admission:{workspace:true,native:true},journal_key:'0000-0001',title:'Synthetic downloaded paper',workspace_id:'fixture-library',external_ids:{doi:'10.5555/presentation'},
@@ -28,13 +28,6 @@ const workspace={workspace_id:'fixture-library',revision:0,observation:0,initial
 const library={csrf_token:'fixture',issues:[],covers:{},journal_metadata:{},
   library:settings.values.library,library_revision_exists:'1',library_revision_digest:settings.values.library_revision_digest};
 let loginState={active:false,phase:'idle',resources_released:true,cancel_requested:false,finished_at:null,scope,services:services.map(service=>({...service,preparation:{status:'Not prepared'}}))};
-let runActive=false;
-const runInputs={keyword_expression:'causal',enabled_providers:['pubmed','wos'],from_month:'2026-01',to_month:'2026-01',journal_count:1};
-const runData=()=>({snapshot:{status:runActive?'RUNNING':'FINISHED',task_id:'run-a',inputs:runInputs,
-  browser_active:runActive,waiting_for_user:runActive,cancel_requested:false,resources_released:!runActive},
-  progress:{stage_label:'Waiting for synthetic challenge',announcement_message:'Local fixture only'},
-  current_result:null,latest_result:{availability:'not_found'},
-  next_run:{available:!runActive,message:null,inputs:{...runInputs,keyword_expression:settings.values.keyword_expression}}});
 const requests=[],workspaceReads={started:0,inFlight:0,lastPaperIds:[]};
 const challenge=`<!doctype html><html><head><meta charset="utf-8"><style>*{box-sizing:border-box}body{margin:0;padding:10px;font:16px/1.4 sans-serif;background:#f2f5fb;color:#192942}h1{font-size:18px;margin:0 0 8px}.box{border:2px solid #4a68a0;background:white;padding:8px}label{display:block;margin:4px 0}input,button{font:inherit;min-height:30px;max-width:100%}#result{font-weight:bold}#long{height:700px;background:linear-gradient(#edf2fa,#c5d3e8)}</style></head><body><h1>Local synthetic challenge</h1><form class="box"><label><input id="human" type="checkbox"> Check square</label><label>Code <input id="code" size="5"></label><button id="verify">Verify code</button><output id="result">Waiting</output></form><div id="long">Scroll to final control</div><button id="bottom">Final control</button><p id="bottom-result"></p><script>window.fixtureLoad=crypto.randomUUID();document.cookie='synthetic_session=preserved; SameSite=Lax';document.querySelector('form').onsubmit=event=>{event.preventDefault();result.textContent=human.checked&&code.value==='42'?'Synthetic challenge complete':'Try code 42'};bottom.onclick=()=>document.getElementById('bottom-result').textContent='Clicked';</script></body></html>`;
 const mimes={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.woff2':'font/woff2','.ttf':'font/ttf','.otf':'font/otf','.png':'image/png','.mp4':'video/mp4'};
@@ -53,19 +46,17 @@ const server=http.createServer(async(req,res)=>{
         services:loginState.services.map(service=>selected.has(service.id)
           ? {...service,preparation:{status:'Needs attention',workflow_id,reason:'first_service_incomplete'}}
           : service)};
-      businessSocket.change('login','run');
+      businessSocket.change('login');
     }
     if(route==='/api/ui/settings/autosave'){
       Object.assign(settings.values,submitted.changes);
       settings.values.monitor_revision_digest='d'.repeat(64);
-      businessSocket.change('settings','run');
+      businessSocket.change('settings');
       res.writeHead(200,{'Content-Type':'application/json'});
       res.end(JSON.stringify({...settings,saved:true,outcome:'SAVED'}));return;
     }
     const data=route.startsWith('/api/login/')?loginState:route==='/api/ui/workspace'?workspace:route==='/api/ui/settings'?settings:route==='/api/ui/library'?library:
-      route==='/api/ui/browser-services'?{scope,services}:route.startsWith('/api/ui/run')&&!route.endsWith('expression')?runData():
-      route==='/api/ui/run-expression'?{error:null,expressions:Object.fromEntries(['pubmed','openalex','wos'].map(id=>[id,{expression:'causal',error:null}]))}:
-      route==='/api/ui/library/covers/search'?cover_search:
+      route==='/api/ui/browser-services'?{scope,services}:route==='/api/ui/library/covers/search'?cover_search:
       route.includes('/history')?{records:[]}:route.includes('/institutions')?{institutions:[]}:{};
     if(route==='/api/ui/workspace'){workspaceReads.started++;workspaceReads.inFlight++;workspaceReads.lastPaperIds=workspace.papers.map(paper=>paper.id);res.once('finish',()=>{workspaceReads.inFlight--;});}
     res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(data));return;
@@ -157,7 +148,7 @@ app.whenReady().then(async()=>{
     await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));origin=`http://127.0.0.1:${server.address().port}`;
     services[0].access_url=origin;
     win=new BrowserWindow({width:1200,height:800,show:false,webPreferences:{sandbox:true,contextIsolation:true,backgroundThrottling:false,partition:'browser-workspaces-host',preload:path.join(__dirname,'../src/preload/preload.cjs')}});
-    browser=new BrowserRuntime({hostWindow:win,isTaskRunning:()=>loginState.active||runActive});await browser.ready;const update=browser.setPresentation.bind(browser);browser.setPresentation=value=>{nativeUpdates.push({...value});return update(value)};
+    browser=new BrowserRuntime({hostWindow:win,isTaskRunning:()=>loginState.active});await browser.ready;const update=browser.setPresentation.bind(browser);browser.setPresentation=value=>{nativeUpdates.push({...value});return update(value)};
     win.webContents.session.webRequest.onBeforeRequest({urls:['http://*/*','https://*/*']},(details,callback)=>callback({cancel:new URL(details.url).origin!==origin}));
     browser.sessionEvents.subscribe('beforeRequest',details=>{const url=new URL(details.url);return {cancel:['http:','https:'].includes(url.protocol)&&url.origin!==origin};});
     ipcMain.handle('cas:status',()=>({available:false,configured:false,revision:'fixture'}));disposeIPC=installBrowserIPC({ipcMain,hostWindow:win,origin,browser});await win.loadURL(origin+'/');win.show();app.focus({steal:true});win.focus();await ready(()=>Promise.resolve(win.isFocused()),'fixture Window focus');
@@ -281,53 +272,24 @@ app.whenReady().then(async()=>{
     await click(win.webContents,'#browser-open');await measured('shipped Style Focus');
     await click(win.webContents,'#browser-return');
     assert(await host("workspaceNavigation.current()==='style' && document.getElementById('style-content').scrollTop===styleScroll && document.activeElement.id==='browser-open'"),'Browser returns to the same Style position and focus');
-    await search('>Discover');await key(win.webContents,'Enter');
-    await ready(()=>host("workspaceNavigation.current()==='workflows' && document.activeElement.id==='discover-heading'"),'Quick Open Discover section');
     await search('>Login');await key(win.webContents,'Enter');
     await ready(()=>host("workspaceNavigation.current()==='workflows' && document.activeElement.id==='login-heading'"),'Quick Open Login section');
-    assert(await host("!document.querySelector('#workflow-nav,#workflows-page [data-sidebar]') && document.getElementById('s-run').checkVisibility()"),'Workflows still changes between hidden subpages');
+    assert(await host("!document.querySelector('#workflow-nav,#workflows-page [data-sidebar],#s-run,#run-view')"),"Login retained retired Monitor controls");
     await click(win.webContents,'#browser-open');await measured('shipped Login Focus');
     await click(win.webContents,'#browser-return');assert(await host("workspaceNavigation.current()==='workflows'&&document.activeElement.id==='browser-open'"),'Login page return focus');
     assert(!requests.some(request=>request.route.includes('kept-workflow')||request.route.includes('enrichment')),'Retired workflow initialized polling');
-    runActive=true;
-    await browser.runTask(new AbortController().signal,{workflow_id:'run-a',task_id:'query-wos',request_id:'request-run'},async()=>{
-      browser.associatePage(tab,{role:'wos-query'});browser.bindTaskPage(tab);await win.reload();
-      await ready(()=>host("document.getElementById('run-view').open&&!document.querySelector('.run-task-page').hidden"),'actual restored Run fullscreen');assert(await host("workspaceNavigation.current()==='workflows'"),'restored Run fullscreen did not enter Run workspace');await click(win.webContents,'.run-task-page');await measured('shipped Run fullscreen handoff');
-      assert(await host("!document.getElementById('browser-pane').hidden"),'actual Run handoff did not request Run Focus host');assert(browser.selected===tab,'Run retargeted unrelated task page');await capture('shipped-run-fullscreen-handoff');
-      await click(win.webContents,'#browser-return');assert(await host("document.getElementById('run-view').open&&getComputedStyle(document.getElementById('run-view')).visibility==='visible'&&document.activeElement.classList.contains('run-task-page')&&!document.getElementById('run-cancel').disabled"),'Run fullscreen return rights/focus');
-      assert(tab.id===id&&tab.view.webContents.session===session&&await page('fixtureLoad')===load,'actual workspace presentation recreated native Page/Session');assert((await session.cookies.get({url:origin})).some(cookie=>cookie.name==='synthetic_session'),'actual workspace presentation lost Cookie');
-      await host("allfoldAppearance.setPreference('mode','dark')");
-      assert(await host(`(() => {
-        const title=getComputedStyle(document.getElementById('run-title'));
-        const palette=getComputedStyle(document.getElementById('run-view'));
-        return title.backgroundColor===palette.backgroundColor && title.color===palette.color;
-      })()`),'Fullscreen Run title must carry the palette background over its fixed artwork');
-      const runUsesReadingFont="['run-title','run-stage','run-description'].every(id=>getComputedStyle(document.getElementById(id)).fontFamily===getComputedStyle(document.getElementById('paper-abstract')).fontFamily)";
-      assert(await host(runUsesReadingFont),'Fullscreen Run text lost the reading font');
-      await click(win.webContents,'#run-minimize');
-      await ready(()=>host("uiRun.active()&&!document.getElementById('run-view').open&&!document.getElementById('run-inline').hidden"),'Run moves inline before completion');
-      assert(await host(runUsesReadingFont),'Inline Run text lost the reading font');
-      await click(win.webContents,'[data-monitor=expression]');
-      await win.webContents.insertText(' model');
-      await ready(()=>settings.values.keyword_expression.includes('model')&&
-        host("uiRun.active()&&allfoldAutosave.status==='Saved'"),'Settings save while Run is active');
-      assert(settings.values.keyword_expression.includes('model'),'Active Run blocked saving the new expression');
-      assert(await host("document.getElementById('run-inputs').textContent.endsWith('causal')"),'Saved next inputs changed current Run display');
-      assert(!requests.some(request=>request.route==='/api/ui/run/cancel'),'Minimizing sent Run cancellation');
-      // Lose only the business subscription, then let the reconnect discover terminal state.
-      await ready(()=>Promise.resolve(workspaceReads.inFlight===0),'Workspace reads before reconnect');
-      const reads=workspaceReads.started;
-      const connections=businessSocket.connections();
-      businessSocket.disconnect();
-      await ready(()=>host("!businessState.connected()&&uiRun.active()"),'disconnected business state with active Run');
-      runActive=false;
-      await ready(()=>host('businessState.connected()&&!uiRun.active()'),'Run terminal state after reconnect');
-      assert(businessSocket.connections()===connections+1,'The business page opened multiple sockets while recovering');
-      assert(!requests.some(request=>request.route==='/api/ui/run'&&request.body),'Reconnect replayed Start');
-      businessSocket.change('run');
-      await host("businessState.refresh('run')");
-      assert(workspaceReads.started===reads+1,'Run termination and reconnect produced duplicate Workspace reads');
+    await browser.runTask(new AbortController().signal,
+      {workflow_id:'fixture-wos',task_id:'query-wos',request_id:'request-wos'}, async()=>{
+        browser.associatePage(tab,{role:'wos-query'});browser.bindTaskPage(tab);
+        assert(await host("allfoldWorkbench.showTaskPage({workflowId:'fixture-wos'})"),'WoS task page unavailable');
+        await measured('shipped WoS task handoff');
+        assert(browser.selected===tab,'WoS handoff retargeted an unrelated page');
+        await click(win.webContents,'#browser-return');
+        assert(await host("workspaceNavigation.current()==='workflows'"),'WoS handoff did not return to Login');
+        assert(tab.id===id&&tab.view.webContents.session===session&&await page('fixtureLoad')===load,'Browser handoff recreated Page/Session');
+        assert((await session.cookies.get({url:origin})).some(cookie=>cookie.name==='synthetic_session'),'Browser handoff lost Cookie');
     });
+    assert(!requests.some(request=>request.route.startsWith('/api/ui/run')),'Renderer contacted retired Monitor routes');
     if(process.env.ALLFOLD_BROWSER_WORKSPACES_SCREENSHOTS)fs.writeFileSync(path.join(process.env.ALLFOLD_BROWSER_WORKSPACES_SCREENSHOTS,'measurements.json'),JSON.stringify(measurements,null,2)+'\n');console.log(JSON.stringify(measurements));console.log('BROWSER WORKSPACES DOM PASS');
   }catch(error){failed=true;console.error(error.stack);console.error('RECENT NATIVE UPDATES',JSON.stringify(nativeUpdates.slice(-12)));console.error('FIXTURE DIAGNOSTICS',JSON.stringify(await diagnostics()));await capture('shipped-failure');}
   finally{ipcMain.removeHandler('cas:status');disposeIPC?.();await browser?.close();win?.destroy();businessSocket.disconnect();await new Promise(resolve=>server.close(resolve));fs.rmSync(temp,{recursive:true,force:true});app.exit(failed?1:0);}

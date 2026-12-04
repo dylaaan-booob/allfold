@@ -53,13 +53,13 @@ def form(state):
     v = state["values"]
     library = v["library"]
     data = {key: v[key] for key in (
-        "name", "keyword_expression", "openalex_key_revision", "crossref_mailto", "from_month", "to_month", "output_dir", "log_level",
+        "name", "openalex_key_revision", "crossref_mailto", "output_dir", "log_level",
         "monitor_revision_exists", "monitor_revision_digest", "library_revision_exists",
         "library_revision_digest", *WORKFLOW_CONCURRENCY_FIELDS,
         "institution_name", "institution_idp_entity_id",
     )}
     data.update({f"provider_alias_{key}": value for key, value in v["provider_aliases"].items()})
-    data.update(csrf_token=state["csrf_token"], settings_group=library["groups"], settings_custom_label=library["custom_labels"], provider_order=v["provider_order"], enabled_providers=v["enabled_providers"])
+    data.update(csrf_token=state["csrf_token"], settings_group=library["groups"], settings_custom_label=library["custom_labels"], provider_order=v["provider_order"])
     data["institution_use_shibboleth"] = "1" if v["institution_use_shibboleth"] else ""
     for source, mapping in (
         ("journals", {"journal_name": "name", "journal_issn": "issn", "journal_eissn": "eissn", "journal_group": "group", "journal_labels": "labels",

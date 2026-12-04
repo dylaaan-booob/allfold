@@ -28,7 +28,7 @@ window.allfoldLayout.create({root:$('list-view'),onPanelToggle(side,open){
   if(open)restoreIndex();else rememberIndex();
 }});
 const shown=()=>window.workspaceNavigation.current()==='workspace';
-const busy=()=>!reader.ready() || reader.busy() || $('run-view').open;
+const busy=()=>!reader.ready() || reader.busy();
 
 function indexRow(id) {
   let row=indexRows.get(id);

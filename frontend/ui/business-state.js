@@ -1,7 +1,6 @@
 'use strict';
 (() => {
   const paths = {
-    run: '/api/ui/run',
     login: '/api/login/state',
     library: '/api/ui/library',
     'library-cover-search': '/api/ui/library/covers/search',

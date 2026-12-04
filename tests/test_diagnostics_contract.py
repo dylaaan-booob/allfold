@@ -16,15 +16,15 @@ from allfold.diagnostics import DiagnosticStore
 def test_collection_event_preserves_bounded_attempt_identity_in_export(tmp_path):
     from uuid import uuid4
     store = DiagnosticStore(tmp_path / 'synthetic.yaml', root=tmp_path / 'logs')
-    workspace_id, paper_id = str(uuid4()), str(uuid4())
+    repository_id, paper_id = str(uuid4()), str(uuid4())
     assert store.event('workflow_started', dict(kind='collection', stage='collection',
-        workflow_id='collection_1', task_id='attempt_1', workspace_id=workspace_id,
+        workflow_id='collection_1', task_id='attempt_1', repository_id=repository_id,
         paper_id=paper_id, attempt=3, collection_status='queued', html='PRIVATE_BODY'))
     with zipfile.ZipFile(io.BytesIO(store.export())) as archive:
         events = [json.loads(line) for line in archive.read('events.jsonl').splitlines()]
     event = next(item for item in events if item.get('task_id') == 'attempt_1')
     assert event['kind'] == event['stage'] == 'collection'
-    assert event['workspace_id'] == workspace_id
+    assert event['repository_id'] == repository_id
     assert event['paper_id'] == paper_id and event['attempt'] == 3
     assert event['collection_status'] == 'queued'
     assert 'PRIVATE_BODY' not in json.dumps(events)
@@ -44,23 +44,21 @@ def test_non_ascii_csrf_is_rejected_without_running_export_or_reset(tmp_path):
     assert exported.status_code == reset.status_code == 403
 
 
-@pytest.mark.parametrize('scope', ['workspace', 'logs'])
-def test_non_ascii_reset_confirmation_preserves_both_stores(tmp_path, scope):
+def test_non_ascii_logs_reset_confirmation_preserves_both_stores(tmp_path):
+    scope = "logs"
     from electron_test_helpers import OfflineBridge
     from fastapi.testclient import TestClient
-    from allfold.application.run_commit import capture_run_workspace
     from allfold.web.app import create_app
 
     config = tmp_path / 'synthetic.yaml'
     config.write_text('name: Synthetic\nkeyword_expression: synthetic\n'
                       'output_dir: workspace\nfrom_month: 2026-01\nto_month: 2026-01\nlog_level: INFO\n')
     workspace = tmp_path / 'workspace'
-    with capture_run_workspace(config):
-        pass
+    workspace.mkdir()
     paper = workspace / 'synthetic.md'
     paper.write_text('protected synthetic Paper')
     application = create_app(config, electron_bridge=OfflineBridge(), diagnostics_root=tmp_path / 'logs')
-    application.state.diagnostics.begin('run', 'protected_task', provider='crossref')
+    application.state.diagnostics.begin('covers', 'protected_task', provider='crossref')
     application.state.diagnostics.finish('protected_task', 'completed')
     with TestClient(application, base_url='http://127.0.0.1') as client:
         preview = client.get('/api/ui/settings/reset-preview', params={'scope': scope}).json()

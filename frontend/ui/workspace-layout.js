@@ -6,8 +6,7 @@ window.allfoldLayout=(()=>{
   let active=null,pointerPress=null;
   const targets=()=>visual.values('workbench');
   const browserVisible=()=>document.body.dataset.workbench==='browser';
-  const modalActive=()=>Boolean(document.querySelector('dialog:modal') ||
-    (!browserVisible() && document.getElementById('run-view').open));
+  const modalActive=()=>Boolean(document.querySelector('dialog:modal'));
   function notify(){for(const callback of subscribers)callback();}
   function sync(){
     active=null;

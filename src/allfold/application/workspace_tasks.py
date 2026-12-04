@@ -5,7 +5,6 @@ finite observations from the current binding when it matches the physical databa
 """
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
-from datetime import date
 from functools import partial
 from pathlib import Path
 import stat
@@ -14,13 +13,12 @@ import threading
 from allfold.application.browser_services import BrowserServiceSnapshot, service_access
 from allfold.application.collection_runtime import WorkspaceRegistry
 from allfold.application.paper_task_state import PaperAdmission, PaperRead
-from allfold.application.run_inputs import RunInputs
 from allfold.application.task_authority import TaskAuthority
 from allfold.application.task_clients import IndependentClientFactory, new_provider_pacing
 from allfold.application.workspace_paths import (
     WorkspaceLocation, inspect_workspace_location, validate_workspace_contents,
 )
-from allfold.config import ConfigurationError, LoadedConfig, load_config, validate_runtime_config
+from allfold.config import ConfigurationError, LoadedConfig, load_config
 from allfold.integrations.openalex_credentials import CREDENTIAL_PROVIDERS, OpenAlexCredentialError, read_credential
 from allfold.persistence.paper_repository import InvalidPaperState, PaperStorageError, StaleWriteError
 from allfold.persistence.paper_database import PaperDatabaseMissing, UnsafePaperDatabase
@@ -305,7 +303,6 @@ class WorkspaceTaskHost:
             raise ConfigurationError('Task configuration must be a regular file without symlinks')
         contents = read_text_exact(self.config_path)
         config = load_config(self.config_path, contents=contents, read_only=True)
-        validate_runtime_config(config, today=date.today())
         location = self.inspect_workspace(config)
         workspace_issue = None
         try:
@@ -377,7 +374,7 @@ class WorkspaceTaskHost:
         if before is not None and before.config.cover_assets_dir != actual.config.cover_assets_dir:
             self._publish_change('library-cover-image')
         if (before is None or before.browser.config_contents != actual.browser.config_contents
-                or RunInputs.from_config(before.config) != RunInputs.from_config(actual.config)
+
                 or before.credentials != actual.credentials or before.unavailable_credentials != actual.unavailable_credentials):
             self._publish_change('run')
         services_changed = before is None or before.browser.services != actual.browser.services
