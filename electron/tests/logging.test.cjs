@@ -13,7 +13,7 @@ test('persistent events strictly validate safe fields and retain important state
   logger.log('info','task_finished',{request_id:'request_1',action:'prepare_service',workflow_id:'workflow_1',stage:'navigation',code:'http_error',status:403,outcome:'failed',
     host:'secret.example',reason:'password=SECRET',translator:'SECRET',translator_id:'SECRET',first_doi:'10.5555/SECRET',body:'SECRET',headers:{Authorization:'SECRET'},net_error:'ERR_FAILED SECRET'});
   const events=logger.readEvents();assert.equal(events.length,1);assert.equal(output.length,1);
-  assert.equal(events[0].schema_version,1);assert.equal(events[0].source,'electron');assert.equal(events[0].scope_id,'a'.repeat(64));
+  assert.equal('schema_version' in events[0],false);assert.equal(events[0].source,'electron');assert.equal(events[0].scope_id,'a'.repeat(64));
   assert.equal(events[0].outcome,'failed');assert.equal(events[0].stage,'navigation');assert.equal(events[0].workflow_id,'workflow_1');
   assert.doesNotMatch(JSON.stringify(events),/SECRET|secret.example|Authorization|first_doi|translator/);
 });

@@ -72,7 +72,7 @@ def test_saved_preprint_history_remains_readable_and_exportable_after_restart(tm
     config, root = tmp_path / 'config.yaml', tmp_path / 'logs'
     previous = DiagnosticStore(config, root=root, runtime_id='previous')
     history = previous.root / 'scopes' / previous.scope_id / 'python' / 'history.json'
-    saved = dict(schema_version=1, scope_id=previous.scope_id, workspace_generation=0)
+    saved = dict(scope_id=previous.scope_id, workspace_generation=0)
     # Persisted records from the retired producer, never a new execution entry.
     saved['records'] = [dict(kind='preprint', task_id=task_id, workflow_id=task_id,
         runtime_id='previous', started_at='2026-11-15T00:00:00Z', outcome=outcome,
@@ -97,7 +97,7 @@ def test_export_revalidates_native_records_and_preserves_exact_associations(tmp_
     store.begin('prepare', 'paper_task', workflow_id='workflow_one')
     native = store.root / 'scopes' / store.scope_id / 'electron'
     native.mkdir(mode=0o700)
-    shared = dict(schema_version=1, time='2026-11-03T01:00:00Z', source='electron',
+    shared = dict(time='2026-11-03T01:00:00Z', source='electron',
         runtime_id='native_1', scope_id=store.scope_id, level='error', event='task_finished',
         workflow_id='workflow_one', task_id='paper_task', page_id=17, source_page_id=9,
         parent_task_id='paper_parent', request_id='native_request',
@@ -131,7 +131,7 @@ def test_retired_native_events_are_revalidated_without_rewriting_retained_files(
     store = DiagnosticStore(tmp_path/'config.yaml', root=tmp_path/'logs')
     native = store.root/'scopes'/store.scope_id/'electron'
     native.mkdir(mode=0o700)
-    records = [dict(schema_version=1, time='2026-11-03T01:00:00Z', source='electron', runtime_id='old',
+    records = [dict(time='2026-11-03T01:00:00Z', source='electron', runtime_id='old',
         scope_id=store.scope_id, level='info', event=name, parent_task_id='retained-parent')
         for name in ('translation_completed', 'parent_save_result', 'item_save_result',
                      'zotero_request_failed', 'attachment_bypass', 'attachment_failed',

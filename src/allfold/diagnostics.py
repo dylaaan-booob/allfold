@@ -149,6 +149,14 @@ def validate_event(value):
     return result
 
 
+def _stored_event(value):
+    """Project retained UI events onto the current field vocabulary."""
+    if isinstance(value, dict) and value.get('event') == 'ui_exception':
+        vocabulary = _SCHEMA['fields'].keys() | _SCHEMA['ui_exception_fields'].keys()
+        value = {key: field for key, field in value.items() if key in vocabulary}
+    return validate_event(value)
+
+
 class DiagnosticRefused(RuntimeError):
     """The managed diagnostic target cannot be safely established."""
 
@@ -369,8 +377,8 @@ class DiagnosticStore:
                 value = json.loads(self._read(directory, 'history.json', self.max_history_bytes))
             except FileNotFoundError:
                 return
-            if (not isinstance(value, dict) or value.get('schema_version') != 1
-                    or value.get('scope_id') != self.scope_id or not isinstance(value.get('records'), list)):
+            if (not isinstance(value, dict) or value.get('scope_id') != self.scope_id
+                    or not isinstance(value.get('records'), list)):
                 raise DiagnosticRefused('Invalid diagnostic history')
             interrupted = False
             integrity = value.get('integrity', {})
@@ -399,8 +407,7 @@ class DiagnosticStore:
                 self._save()
 
     def _history_payload(self):
-        return {'schema_version': 1, 'scope_id': self.scope_id,
-                'records': self._records, 'integrity': self._integrity}
+        return {'scope_id': self.scope_id, 'records': self._records, 'integrity': self._integrity}
 
     def _save(self):
         try:
@@ -454,7 +461,7 @@ class DiagnosticStore:
 
     def record_pdf_source(self, details):
         """Bounded process observations; Download never waits for diagnostic I/O."""
-        value = validate_event(dict(details, schema_version=1, time=_now(), source='python',
+        value = validate_event(dict(details, time=_now(), source='python',
             scope_id=self.scope_id, runtime_id=self.runtime_id, event='pdf_source_result', level='info'))
         if value is None:
             return False
@@ -466,7 +473,7 @@ class DiagnosticStore:
     def event(self, event, details=None, *, level='info'):
         with self._lock, self._visible_integrity():
             value = dict(details) if isinstance(details, dict) else {}
-            value.update(schema_version=1, time=_now(), source='python', scope_id=self.scope_id,
+            value.update(time=_now(), source='python', scope_id=self.scope_id,
                          runtime_id=self.runtime_id, event=event, level=level)
             value = validate_event(value)
             if value is None:
@@ -583,7 +590,7 @@ class DiagnosticStore:
                             continue
                         for line in raw.splitlines():
                             try:
-                                value = validate_event(json.loads(line))
+                                value = _stored_event(json.loads(line))
                             except (ValueError, TypeError):
                                 value = None
                             if value is None:
@@ -622,7 +629,7 @@ class DiagnosticStore:
                 lines.append(line)
                 included_events.append(value)
                 total += size
-            manifest = dict(format_version=1, schema_version=1, application='Allfold', application_version='0.1.0',
+            manifest = dict(format_version=1, application='Allfold', application_version='0.1.0',
                 exported_at=exported_at, scope_id=self.scope_id, runtime_id=self.runtime_id,
                 collection='workflow' if task_id is not None else 'recent_scope', integrity=integrity,
                 collection_range=None if task_id is not None else {
@@ -657,7 +664,7 @@ class DiagnosticStore:
                     'No Workspace, credentials, page bodies, raw exceptions or complete URLs are collected. '
                     'Missing, rotated or failed records are evidence limits, not proof of success or safe retry. '
                     'This file is generated locally and is never uploaded automatically.\n\n'
-                    'Fields: schema_version versions the validated event vocabulary; time is UTC. '
+                    'Event timestamps use UTC. '
                     'runtime_id identifies an application start; workflow_id groups the complete business workflow; '
                     'task_id identifies a business task; request_id identifies one native invocation. '
                     'page_id, source_page_id, role and generation describe the captured page relationship; '

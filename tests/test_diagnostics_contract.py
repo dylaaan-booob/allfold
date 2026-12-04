@@ -254,7 +254,7 @@ withLogContext({workflow_id:'login_workflow',task_id:'login_task',request_id:'na
         assert len(faults) == 3
         assert {e['ui_category'] for e in faults} == {'runtime', 'unhandled_rejection', 'intro_failure'}
         runtime = next(e for e in faults if e['ui_category'] == 'runtime')
-        assert runtime == dict(schema_version=1, time=runtime['time'], level='error', source='electron',
+        assert runtime == dict(time=runtime['time'], level='error', source='electron',
             event='ui_exception', code='ui_exception', runtime_id='ui_fixture', scope_id=store.scope_id,
             ui_category='runtime', ui_error_type='TypeError', ui_script='workspace.js', ui_line=19, ui_column=8,
             ui_view='library', ui_layout='array', ui_palette='custom', ui_mode='dark', ui_reduced_motion=True,
@@ -277,15 +277,22 @@ withLogContext({workflow_id:'login_workflow',task_id:'login_task',request_id:'na
 def test_recent_export_preserves_historical_room_ui_event(tmp_path, monkeypatch):
     monkeypatch.setattr('allfold.diagnostics._now', lambda: '2026-12-01T00:00:00.000Z')
     store = DiagnosticStore(tmp_path / 'fixture.yaml', root=tmp_path / 'logs')
-    event = dict(schema_version=1, time='2026-11-30T12:00:00.000Z', source='electron',
+    event = dict(time='2026-11-30T12:00:00.000Z', source='electron',
         runtime_id='previous_startup', scope_id=store.scope_id, level='error', event='ui_exception',
         code='ui_exception', ui_category='runtime', ui_error_type='TypeError',
         ui_view='library', ui_layout='room', ui_script='library-room.js', ui_line=32)
     native = store.root / 'scopes' / store.scope_id / 'electron'
     native.mkdir(parents=True, exist_ok=True)
-    (native / 'events.0.jsonl').write_text(json.dumps(event) + '\n')
+    historical = dict(event, schema_version=1, private_extension='PRIVATE_RETIRED_PAYLOAD')
+    misattributed = dict(historical, workflow_id='forged_workflow')
+    invalid = dict(historical, ui_script='/private/workspace.js')
+    (native / 'events.0.jsonl').write_text(
+        ''.join(json.dumps(record) + '\n' for record in (historical, misattributed, invalid)))
     with zipfile.ZipFile(io.BytesIO(store.export())) as recent:
-        assert event in [json.loads(line) for line in recent.read('events.jsonl').splitlines()]
+        events = [json.loads(line) for line in recent.read('events.jsonl').splitlines()]
+        assert [value for value in events if value['event'] == 'ui_exception'] == [event]
+        assert json.loads(recent.read('manifest.json'))['integrity']['invalid_records'] == 2
+        assert all(b'PRIVATE_RETIRED_PAYLOAD' not in recent.read(name) for name in recent.namelist())
 
 
 def test_crowded_recent_summary_retains_an_included_ui_fault(tmp_path):

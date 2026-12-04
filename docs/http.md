@@ -338,6 +338,15 @@ maintenance drains bound work before rebinding and producing a new read context.
 Credential, authentication, Access Service and Browser changes keep distinct
 targeted scopes.
 
+`GET /api/ui/settings` reports `repository_rebuildable` for the accepted
+Repository. `GET /api/ui/settings/repository-rebuild` previews the exact
+recognized retired Repository, eligible originals and a confirmation token.
+Send the token as `rebuild_token` with `csrf_token` in a JSON POST to that
+route. The current configured path is retained, the previous Repository
+context is revoked, and the response reports the new Repository UUID, original
+cleanup count and any cleanup warnings. A changed configuration, database or
+original list requires a new preview.
+
 ## Browser resource configuration and native maintenance
 
 Settings projection/autosave uses `managed_page_global_limit` (16, 4–64) and
@@ -364,21 +373,28 @@ for ownership and settlement.
 `completion/retry` takes the settled `task_id`. Read the latest state from
 the Paper response's `completion` or the research Read scope `completion`.
 
-`GET /api/papers/{paper_uuid}/materials` takes `repository_id`, `limit` and
-`offset`. It returns current material facts and task status. The same facts
-are available from local Research Read.
+`GET /api/research/workspaces/views/read` with `scope=paper`, `paper_id` and
+`repository_id` gives the current originals and processing states in
+`paper.materials`. `limit` and `offset` page its items and acquisition tasks.
 
 `POST /api/papers/{paper_uuid}/materials/acquire` takes a `material` request
-with `kind`, `operation` and optional `mode`. Body repair/replacement requires
-`expected_material_id`. Supplement Download requires the selected `url`.
+with `kind`, `operation` and optional `mode`. Repair and Body replacement require
+`expected_material_id` and `expected_original_task_id` from the observed
+material's `material_id` and `original_task_id`. Supplement Download requires the selected `url`.
 The renderer uses the native chooser for Import. A local client can request a
 private slot through `materials/handoff` and submit its `handoff_id`. An accepted
 acquisition returns the original task ID and attempt. `tasks/cancel` uses that
-pair for an exact material owner, or only a task ID for Completion.
+pair for acquisition, a task ID and `material_id` for processing, or a task ID
+for Completion.
 
-`POST /api/papers/{paper_uuid}/materials/{material_uuid}/locate` returns a
-checked current file location when available. The response contains no file
-contents. All POST operations require the current state context and UI token.
+`POST /api/papers/{paper_uuid}/materials/{material_id}/locate` accepts
+`representation` (`original` by default, or `processed`). For a processed
+result it returns the verified Markdown `path`, result `directory`, `pages_path`
+and `result_id`. Pass the observed `result_id` to require that exact result.
+`POST /api/papers/{paper_uuid}/materials/{material_id}/process` retries or
+reprocesses the current PDF using the observed processing `task_id`. All POST
+operations require the current state context and UI token. File reads use local
+tools and the locations returned by the API.
 
 ### Body transport
 

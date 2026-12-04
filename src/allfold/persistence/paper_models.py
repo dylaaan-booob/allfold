@@ -5,10 +5,10 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime
 import re
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from pydantic import ConfigDict, Field, field_validator
+from pydantic import ConfigDict, Field, StrictInt, StringConstraints, field_validator
 
 from allfold.source_identity import PreprintPlatform, SerialSource, SourceIdentity, reliable_serial_identifiers
 from allfold.identifiers import normalize_external_id, strong_identifiers
@@ -218,18 +218,91 @@ class BodyReference(DomainModel):
         return value
 
 
+_MATERIAL_SUFFIX = r"(?:body|supplement-[1-9][0-9]{0,17})"
+_MATERIAL_ID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}-" + _MATERIAL_SUFFIX
+_ORIGINAL_NAME = r"original-(?P<task>[0-9a-f]{32})\.[a-z0-9]{1,12}"
+MaterialId = Annotated[str, StringConstraints(pattern=f"^{_MATERIAL_ID}$")]
+DocumentTaskId = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")]
+
+
+def material_suffix(paper_id, material_id: MaterialId) -> str:
+    """Resolve an exact material ID owned by the given Paper."""
+    prefix = f"{UUID(str(paper_id))}-"
+    if not isinstance(material_id, str) or not material_id.startswith(prefix):
+        raise ValueError("Material ID does not belong to the Paper")
+    suffix = material_id[len(prefix):]
+    if not re.fullmatch(_MATERIAL_SUFFIX, suffix):
+        raise ValueError("Invalid material suffix")
+    return suffix
+
+
+def material_directory(paper_id, suffix):
+    if not re.fullmatch(_MATERIAL_SUFFIX, suffix):
+        raise ValueError("Invalid material suffix")
+    return f"Documents/{UUID(str(paper_id))}/{suffix}"
+
+
+def original_path(paper_id, suffix, task_id, extension):
+    name = f"original-{task_id}{extension}"
+    if not re.fullmatch(_ORIGINAL_NAME, name):
+        raise ValueError("Original file requires an exact acquisition task and extension")
+    return f"{material_directory(paper_id, suffix)}/{name}"
+
+
+def owns_original_path(paper_id, suffix, relative_path):
+    parent, _, name = relative_path.rpartition("/")
+    return parent == material_directory(paper_id, suffix) and bool(re.fullmatch(_ORIGINAL_NAME, name))
+
+
+class DocumentOutputOwnership(DomainModel):
+    assets: tuple[StrictInt, StrictInt] | None
+    files: dict[str, tuple[StrictInt, StrictInt]]
+
+
+class DocumentResultOwnership(DocumentOutputOwnership):
+    task_id: DocumentTaskId
+    directory: tuple[StrictInt, StrictInt]
+    assets: tuple[StrictInt, StrictInt]
+
+
+class SavedDocumentProcessing(DomainModel):
+    status: Literal['pending', 'queued', 'running', 'succeeded', 'failed', 'cancelled', 'interrupted']
+    task_id: DocumentTaskId
+    result: DocumentResultOwnership | None = None
+    reason: Annotated[str, StringConstraints(max_length=240)] | None = None
+    warnings: list[Annotated[str, StringConstraints(max_length=240)]] | None = Field(default=None, max_length=8)
+
+
 @dataclass(frozen=True)
 class MaterialRecord:
     """The latest successfully associated original, including a confirmed missing original."""
-    material_id: UUID
+    paper_id: UUID
+    suffix: str
     reference: BodyReference
     source_version: str | None
     acquired_at: datetime
     available: bool
     file_identity: tuple[int, int] = field(repr=False)
-    kind: Literal["body", "supplement"] = "body"
+    is_pdf: bool
+    processing: dict | None
     display_name: str | None = None
     acquisition: Literal["download", "import"] = "download"
+
+    @property
+    def material_id(self):
+        return f"{self.paper_id}-{self.suffix}"
+
+    @property
+    def original_task_id(self):
+        return UUID(re.fullmatch(_ORIGINAL_NAME, self.reference.relative_path.rsplit('/', 1)[-1])['task'])
+
+    def same_original(self, other):
+        return other is not None and (self.material_id, self.reference.relative_path, self.file_identity) == (
+            other.material_id, other.reference.relative_path, other.file_identity)
+
+    @property
+    def kind(self):
+        return "body" if self.suffix == "body" else "supplement"
 
 
 @dataclass(frozen=True)
@@ -395,6 +468,8 @@ class OutputOwnership(DomainModel):
     target: str
     workspace: tuple[int, int]
     documents: tuple[int, int]
+    paper_directory: tuple[int, int]
+    material_directory: tuple[int, int]
     staging: tuple[int, int]
     disposal: tuple[int, int]
     file: tuple[int, int] | None = None
@@ -413,9 +488,7 @@ class DownloadToken:
     lifecycle_id: UUID
     primary: DirectIdentity
     target_key: str
-    material_id: UUID
     task_id: str
-    expected_material_id: UUID | None
     operation: Literal["download", "import"]
     mode: Literal["initial", "repair", "replace"]
     display_name: str | None
@@ -433,9 +506,12 @@ class DownloadToken:
         return "body" if self.target_key == "body" else "supplement"
 
     @property
-    def output_id(self):
-        # The first body retains the existing stable managed PDF pathname.
-        return None if self.kind == "body" and self.mode == "initial" else self.material_id
+    def material_id(self):
+        return f"{self.paper_id}-{self.target_key}"
+
+    @property
+    def expected_material_id(self):
+        return None if self.mode == "initial" else self.material_id
 
     @property
     def extension(self):
@@ -446,7 +522,7 @@ class DownloadToken:
 
     @property
     def relative_path(self):
-        return f"Documents/{self.output_id or self.paper_id}{self.extension}"
+        return original_path(self.paper_id, self.target_key, self.task_id, self.extension)
 
 
 @dataclass(frozen=True)

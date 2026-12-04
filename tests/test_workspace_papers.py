@@ -439,6 +439,7 @@ def test_saved_preprint_proof_reopens_without_queries_and_old_routes_are_unmatch
     body.write_bytes(b'%PDF-isolated-saved-body')
     with PaperRepository.open(workspace) as repository:
         paper = seed_body(repository, paper.token, 'Documents/saved.pdf')
+        body = workspace / paper.body.relative_path
     monkeypatch.setattr('allfold.providers.provider_http.create_http_client',
         lambda **_: pytest.fail('Reading saved evidence dispatched a Provider request'))
     for _ in range(2):

@@ -4,10 +4,12 @@ from typing import Literal
 from dataclasses import replace
 import os
 import hmac
+import secrets
 
 from fastapi import Query, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field
 
 from allfold.application.journal_covers import cover_details, cover_details_for_journals
 from allfold.application.settings import accepted_settings, load_settings, SettingsIssueSource, SettingsIssue
@@ -19,10 +21,11 @@ from allfold.persistence.paper_repository import PaperStorageError
 from allfold.persistence.safe_write import ContentChangedError, read_text_exact
 from allfold.persistence.user_state import compare_write_user_state, read_user_state
 from allfold.web.settings_form import settings_form_from_draft
-from allfold.web.business_state import require_library_context
+from allfold.web.business_state import CONTEXT_HEADER, require_library_context
 from allfold.web.settings_guard import (
-    ConfigurationBusy, accept_task_configuration, commit_settings_plan, commit_user_state,
-    drain_settings_effects, prepare_authentication_change, settings_input_active, settle_settings_effects,
+    ConfigurationBusy, accept_task_configuration, commit_repository_rebuild, commit_settings_plan, commit_user_state,
+    drain_settings_effects, prepare_authentication_change, repository_rebuild_preview, settings_input_active,
+    settle_settings_effects,
 )
 
 
@@ -78,6 +81,7 @@ def settings_response(request: Request, context, *, status_code=200, saved=False
     state = settings_state(request.app.state.config_path, context["csrf_token"],
                            disk=context.get("settings_disk_state"))
     state['logging'] = logging_state(request.app)
+    state['repository_rebuildable'] = repository_rebuildable(request.app)
     state.update(saved=saved, values=replace(context["settings_form"], openalex_api_key=None, pubmed_api_key=None), issues=tuple((*state["issues"], *context["settings_issues"])),
                  message=context["settings_message"], save=context["settings_save"],
                  validation=context["settings_validation"],
@@ -98,7 +102,54 @@ def logging_state(app):
             'restart_required': True}
 
 
+def repository_rebuildable(app):
+    accepted = app.state.workspace_tasks.accepted
+    return accepted is not None and accepted.workspace_retired
+
+
+class _RebuildConfirmation(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    csrf_token: str = Field(max_length=128)
+    rebuild_token: str = Field(max_length=128)
+
+
+def install_repository_rebuild_api(app, csrf_token):
+    proof_key = secrets.token_bytes(32)
+
+    def proof(accepted, target):
+        return hmac.digest(proof_key, repr((accepted.browser.scope['config_revision'], target)).encode(), 'sha256').hex()
+
+    @app.get('/api/ui/settings/repository-rebuild')
+    def preview_rebuild():
+        try:
+            with app.state.settings_write_lock:
+                accepted, target = repository_rebuild_preview(app)
+        except (RuntimeError, ValueError, OSError, PaperStorageError) as error:
+            return settings_error(str(error), 409)
+        return json_response({'path': target.location.path, 'repository_id': target.repository_id,
+            'original_count': len(target.originals), 'rebuild_token': proof(accepted, target)})
+
+    @app.post('/api/ui/settings/repository-rebuild')
+    def apply_rebuild(confirmation: _RebuildConfirmation):
+        if not confirmation.csrf_token.isascii() or not hmac.compare_digest(confirmation.csrf_token, csrf_token):
+            return settings_error('Invalid CSRF token')
+
+        def verify_token(accepted, target):
+            token = confirmation.rebuild_token
+            if not token.isascii() or not hmac.compare_digest(token, proof(accepted, target)):
+                raise ContentChangedError('Repository rebuild confirmation is stale. Review the current Repository.')
+
+        try:
+            result, stamp = commit_repository_rebuild(app, verify_token)
+        except (RuntimeError, ValueError, OSError, PaperStorageError) as error:
+            return settings_error(str(error), 409)
+        response = json_response(result)
+        response.headers[CONTEXT_HEADER] = stamp
+        return response
+
+
 def install_settings_api(app, config_path, csrf_token, *, reset_preview):
+    install_repository_rebuild_api(app, csrf_token)
     install_resource_api(app, config_path, csrf_token)
     install_autosave_api(app, config_path, csrf_token)
     install_credential_api(app, csrf_token)
@@ -110,7 +161,8 @@ def install_settings_api(app, config_path, csrf_token, *, reset_preview):
             disk = accepted_settings(configuration) if configuration else load_settings(config_path)
             maintenance = settings_input_active(app)
         state = settings_state(config_path, csrf_token, disk=disk)
-        state.update(logging=logging_state(app), maintenance=maintenance)
+        state.update(logging=logging_state(app), maintenance=maintenance,
+                     repository_rebuildable=repository_rebuildable(app))
         return json_response(state)
 
     @app.get("/api/ui/library")
@@ -315,6 +367,7 @@ def install_autosave_api(app, config_path, csrf_token):
         def refusal(outcome, message, issues=()):
             state = settings_state(config_path, csrf_token, disk=disk)
             state['logging'] = logging_state(app)
+            state['repository_rebuildable'] = repository_rebuildable(app)
             return json_response(dict(state, saved=False, outcome=outcome, message=message, issues=issues))
         changes, base = body.get('changes'), body.get('base')
         if (not isinstance(changes, dict) or not set(changes) <= AUTOSAVE_FIELDS
@@ -366,6 +419,7 @@ def install_autosave_api(app, config_path, csrf_token):
             return refusal('WRITE_FAILED', str(error))
         state = settings_state(config_path, csrf_token, disk=result.state)
         state['logging'] = logging_state(app)
+        state['repository_rebuildable'] = repository_rebuildable(app)
         message = ('Saved' if result.outcome is SettingsSaveOutcome.SAVED
                    else 'Configuration was not fully saved; the draft is retained.')
         return json_response(dict(state, saved=result.outcome is SettingsSaveOutcome.SAVED,

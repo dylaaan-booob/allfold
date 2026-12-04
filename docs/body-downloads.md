@@ -20,7 +20,7 @@ Original form output retains the measured
 HTTP and MCP target the captured Repository and Paper IDs. First body acquisition
 requires a formal Paper with a reliable direct identity and Abstract. Metadata
 Completion may still be running. Repair and replacement carry the current material
-ID. Cancel carries the exact task ID and attempt. Supplement Download accepts one
+ID, which stays stable after a successful association. Cancel carries the exact task ID and attempt. Supplement Download accepts one
 selected URL. Local Import uses a private handoff or the trusted native chooser.
 
 Admission uses the current Repository host, Paper gate and scheduler:
@@ -31,7 +31,7 @@ Admission uses the current Repository host, Paper gate and scheduler:
 | Captured body is missing | Explicit repair can Download or Import a new original. |
 | Current body is available and replacement is authorized | Replace using its exact material ID. The existing association survives until the new original commits. |
 | A write already owns the material target | The owner remains through actual settlement. Independent Supplements and Metadata Completion keep their own owners. |
-| Failed, cancelled or interrupted attempt | An explicit repair or replacement retry settles the preceding attempt's owned output before admission. If cleanup cannot be confirmed, the previous proof stays available. Initial body Download retains its stable permanent pathname and no-clobber behavior. |
+| Failed, cancelled or interrupted attempt | An explicit repair or replacement retry settles the preceding attempt's owned output before admission. If cleanup cannot be confirmed, the previous proof stays available. An initial Body retry can proceed once the old writer has closed, using a new attempt path. |
 
 Each reservation owns the applicable discovery, transfer and cleanup. Membership,
 exclusion and Workspace selection leave shared task authority intact. The first
@@ -49,8 +49,10 @@ The file chooser identifies the user-selected source. A local MCP client can
 request a private handoff slot, copy a file there with its own permissions and
 submit the slot ID. Allfold copies the selected original into its own staging
 output and uses the shared publication and association path. The external
-original stays in place. Managed locations separate distinct material IDs even
-when display names match. Pass a version only when known for that original.
+original stays in place. Each Paper has one `<paper UUID>-body` and individual
+`<paper UUID>-supplement-N` material IDs. Supplement numbers reserve distinct
+materials in admission order. Display names and reported file versions are facts
+about the current original. Pass a version only when known for that original.
 
 Download admission does not require a mapped or prepared Service. Ordinary URLs,
 stable cached candidates and public Reader/native entries use the normal shared
@@ -356,7 +358,7 @@ A filename, viewer display,
 `will-download` or stream EOF alone cannot complete the Paper.
 
 Native output reserves an exclusive `0700` directory at
-`Documents/.downloads/<paper UUID>.<attempt>.<physical-output UUID>.native/` and initially leaves
+`Documents/.downloads/<paper UUID>.<attempt>.<task ID>.<candidate ID>.native/` and initially leaves
 `body.part` absent. Chromium does not promise to reuse a precreated stream inode;
 Main observes its actual regular-file inode and Python independently checks it
 before publication. Before any inode is adopted, a progress observation may see
@@ -390,9 +392,11 @@ and POST replay are not used as substitutes for a cleanup acknowledgement.
 
 ## Managed publication and final transaction
 
-New bodies use `Documents/<paper UUID>.pdf`. Streams are staged on the same filesystem
-at `Documents/.downloads/<paper UUID>.<attempt>.part`. Existing legal
-`Documents/...` body paths remain usable without migration or renaming.
+Managed originals use `Documents/<paper UUID>/<material suffix>/original-<task ID>.<ext>`.
+The material directory also owns its current document-processing result. Each
+attempt publishes to its own original pathname, keeping the current original
+readable until replacement succeeds. Streams use
+`Documents/.downloads/<paper UUID>.<attempt>.<task ID>.part` on the same filesystem.
 `ManagedBodyFiles` pins no-follow directory descriptors and, for streams,
 exclusively creates the regular inode. Workspace ancestor pins last for the attempt.
 After a failed candidate's writer or item settles and its owned staging output
@@ -402,15 +406,16 @@ pending keeps the worker, browser owner and staging output occupied. A cancelled
 Future or an explicit `resource_closed: false` leaves the original reservation
 and output proof held for unconfirmed cleanup and prevents another candidate
 from using that path. Native output uses the observed inode
-described above. Private output facts record Workspace/Documents/staging and
-disposal directory identities plus that actual inode; a planned filename alone
-grants no authority. Main verifies live directories and its opened descriptor
-without truncating or following the final link.
+described above. Private output facts record Repository, Documents, Paper,
+material, staging and disposal directory identities and the actual file inode.
+Main verifies those directories and its opened descriptor without truncating or
+following the output link.
 
 Publication is atomic no-clobber link, never exists-then-replace or numbered
 copies. The created permanent link is checked against this output and synced as
 part of publication, with the original Workspace/Documents directory identity
-confirmed at that file-operation boundary. Temporary-link removal and empty native-directory cleanup
+and Paper/material directories confirmed at that boundary. Temporary-link removal
+and empty native-directory cleanup
 are auxiliary: failure records a bounded diagnostic and does not revoke the
 publication or prevent association. A residual temporary hard link does not make
 the associated body invalid for Open/Locate. Removal moves the addressed entry without clobbering to the private
@@ -420,10 +425,12 @@ application operations preserves unknown objects and fails the operation.
 Chromium's separate cancellation cleanup has the accepted exception above.
 
 After transport/writer settlement, `complete_attempt` publishes the output and
-uses one short `complete_download` transaction for the body, successful provenance,
-completed status and revision. Network and long file work occur outside SQLite
+uses one short `complete_download` transaction for the original, successful
+provenance, completed status and revision. The association reads the proven
+original's five-byte PDF signature independently of filename or MIME and
+registers first processing for PDFs in that same transaction. Network and long file work occur outside SQLite
 write transactions. At association, Python rechecks the original Repository,
-Paper, attempt, write ownership and the published inode in its live Documents
+Paper, attempt, write ownership and the published inode in its live material
 directory. The final file check is independent of auxiliary directory cleanup.
 The returned committed record establishes
 success; no final reread, notification, diagnostic or owner-release write is
@@ -431,7 +438,8 @@ required. Duplicate terminal delivery is idempotent.
 
 Filesystem and SQLite commits have separate failure boundaries. File/DB
 publication failure stops discovery and cleans up only proven unassociated
-output. Membership and exclusion never grant file removal authority.
+output. A successful repair or replacement retires only the proven prior
+original. Membership and exclusion leave original ownership intact.
 
 ## Local body operations
 
@@ -472,10 +480,10 @@ The Download command uses the same response's `download.attempt` and
 A successful Open or Locate can carry a warning if descriptor closure is
 unconfirmed. That operation remains in the Paper occupancy summary.
 
-The Repository schema stores the original material UUID, confirmed acquisition
-and current availability alongside the body reference. An association commit
-persists these facts with the exact Download attempt. Later loss changes
-availability, not the acquisition history. Unsupported storage is refused.
+The Repository stores confirmed acquisition, current availability and the
+original file identity under the Paper UUID and material suffix. An association
+commit persists those facts with the exact acquisition attempt. Later loss
+changes current availability and preserves the original acquisition facts.
 
 Startup normalizes interrupted old attempts without queue/network/action replay;
 completed bodies remain. In the current lifetime, a failed terminal write retains

@@ -9,12 +9,14 @@ const {executeLocalBody}=require('../src/workflows/local-body.cjs');
 function fixture(t){
   const root=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'allfold-local-body 外部 Workspace ')));
   t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
-  fs.mkdirSync(path.join(root,'Documents/nested'),{recursive:true});
-  const file=path.join(root,'Documents/nested/retained.pdf');fs.writeFileSync(file,'normal transfer bytes');
+  const paper='12345678-1234-4234-8234-123456789013',documents=path.join(root,'Documents');
+  const paperDirectory=path.join(documents,paper),body=path.join(paperDirectory,'body');
+  fs.mkdirSync(body,{recursive:true});
+  const file=path.join(body,`original-${'a'.repeat(32)}.pdf`);fs.writeFileSync(file,'normal transfer bytes');
   const identity=name=>{const stat=fs.lstatSync(name);return [stat.dev,stat.ino];};
-  const data={workspace_root:root,repository_id:'12345678-1234-4234-8234-123456789012',paper_id:'12345678-1234-4234-8234-123456789013',material_id:'12345678-1234-4234-8234-123456789014',body_generation:2,
-    action:'open',body:{relative_path:'Documents/nested/retained.pdf',workspace:identity(root),
-      directories:[identity(path.join(root,'Documents')),identity(path.join(root,'Documents/nested'))],file:identity(file)}};
+  const data={workspace_root:root,repository_id:'12345678-1234-4234-8234-123456789012',paper_id:paper,
+    material_id:`${paper}-body`,body_generation:2,action:'open',body:{relative_path:path.relative(root,file),
+      workspace:identity(root),directories:[identity(documents),identity(paperDirectory),identity(body)],file:identity(file)}};
   return {root,file,data};
 }
 
@@ -31,6 +33,15 @@ test('openPath nonempty error is finite failure and locate only reports its requ
   assert.equal(failed.outcome,'local_failure');assert.ok(!JSON.stringify(failed).includes(file));
   const located=await executeLocalBody({...data,action:'locate'},{verifyAuthority:async()=>{},shell:{showItemInFolder:target=>assert.equal(target,file)}});
   assert.equal(located.outcome,'locate_requested');assert.notEqual(located.outcome,'opened');
+});
+
+test('a capability for a different material cannot open the proven original',async t=>{
+  const {data}=fixture(t);
+  const result=await executeLocalBody({...data,material_id:`${data.paper_id}-supplement-1`},{
+    verifyAuthority:async()=>assert.fail('Unqualified material reached authority verification'),
+    shell:{openPath:async()=>assert.fail('Unqualified material reached the shell')}
+  });
+  assert.equal(result.outcome,'local_failure');assert.equal(result.resource_closed,true);
 });
 
 test('opened remains successful after the shell has removed the path; residual hard links can open',async t=>{

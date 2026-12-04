@@ -11,12 +11,12 @@ import yaml
 
 from allfold.models import ExternalIds
 from allfold.persistence.paper_models import PaperMetadata
-from allfold.persistence.paper_repository import InvalidPaperState, PaperRepository
+from allfold.persistence.paper_repository import InvalidPaperState, PaperRepository, UnsafePaperDatabase
 from allfold.web.app import create_app
 from allfold.web.business_state import CONTEXT_HEADER
 from electron_test_helpers import OfflineBridge
 from safety_config_helpers import current_library
-from settings_api_helpers import form
+from settings_api_helpers import form, retired_repository
 
 
 def _config(tmp_path):
@@ -239,6 +239,151 @@ def test_failed_initialization_preserves_files_and_allows_selecting_a_safe_locat
         assert _research(client, name='Created in new Repository').status_code in {200, 201}
         assert (new / 'papers.sqlite').is_file()
         assert workspace.is_dir()
+
+
+def test_explicit_rebuild_keeps_the_path_and_other_files(tmp_path):
+    config = _config(tmp_path)
+    root = config.parent / 'workspace'
+    retired_id, original = retired_repository(root)
+    unrelated = root / 'Documents' / f'{UUID(int=1)}.pdf'
+    unrelated.write_bytes(b'Independent file, even though the name looks managed')
+    sibling = root / 'personal.txt'
+    sibling.write_text('Other work')
+    yaml_before = config.read_bytes()
+    app, client = _open(config)
+    with client:
+        blocked = client.get('/api/ui/workspace')
+        assert blocked.status_code == 409 and original.exists()
+        assert client.get('/api/ui/settings').json()['repository_rebuildable']
+        preview = client.get('/api/ui/settings/repository-rebuild').json()
+        assert preview['path'] == str(root) and preview['repository_id'] == retired_id
+        assert preview['original_count'] == 1 and original.exists()
+        submitted = {'csrf_token': app.state.csrf_token, 'rebuild_token': preview['rebuild_token']}
+        assert client.post('/api/ui/settings/repository-rebuild', json={**submitted, 'csrf_token': 'invalid'}).status_code == 403
+
+        host = app.state.workspace_tasks
+        old_inputs = host.capture_inputs(credentials=False)
+        events = []
+        def cancel():
+            events.append('cancel')
+        def wait():
+            assert original.exists()  # Storage changes begin after actual release.
+            events.append('release')
+            owner.release()
+        owner = host.register_foreground(old_inputs, cancel=cancel, wait=wait)
+        rebuilt = client.post('/api/ui/settings/repository-rebuild', json=submitted)
+        assert rebuilt.status_code == 200, rebuilt.text
+        assert events == ['cancel', 'release']
+        assert rebuilt.headers[CONTEXT_HEADER] != blocked.headers[CONTEXT_HEADER]
+        assert rebuilt.json()['repository_id'] != retired_id
+        after = client.get('/api/ui/workspace').json()
+        assert after['repository_id'] == rebuilt.json()['repository_id']
+        assert not client.get('/api/research/workspaces').json()['workspaces']
+        assert client.post('/api/ui/settings/repository-rebuild', json=submitted).status_code == 409
+        with pytest.raises(InvalidPaperState):
+            old_inputs.verify()
+    assert config.read_bytes() == yaml_before
+    assert not original.exists()
+    assert unrelated.read_bytes().startswith(b'Independent file') and sibling.read_text() == 'Other work'
+    assert not list(root.glob('.rebuild-*'))
+
+
+@pytest.mark.parametrize('substitution', ['configuration', 'database', 'original', 'unknown-schema', 'sqlite-sidecar'])
+def test_rebuild_refuses_a_target_changed_since_preview(tmp_path, substitution):
+    config = _config(tmp_path)
+    root = config.parent / 'workspace'
+    _, original = retired_repository(root)
+    app, client = _open(config)
+    with client:
+        proof = client.get('/api/ui/settings/repository-rebuild').json()['rebuild_token']
+        path = root / 'papers.sqlite'
+        if substitution == 'configuration':
+            config.write_text(config.read_text() + '\n# YAML edited during review\n')
+        elif substitution == 'database':
+            old = path.with_suffix('.old')
+            path.rename(old)
+            path.write_bytes(old.read_bytes())
+        elif substitution == 'original':
+            original.rename(original.with_suffix('.moved'))
+            original.write_bytes(b'Unrelated replacement')
+        elif substitution == 'unknown-schema':
+            with closing(sqlite3.connect(path)) as database, database:
+                database.execute('CREATE VIEW foreign_structure AS SELECT 1')
+        else:
+            path.with_name('papers.sqlite-wal').write_bytes(b'Unqualified sidecar')
+        before, material_before = path.read_bytes(), original.read_bytes()
+        refused = client.post('/api/ui/settings/repository-rebuild',
+            json={'csrf_token': app.state.csrf_token, 'rebuild_token': proof})
+        assert refused.status_code == 409
+        assert path.read_bytes() == before and original.read_bytes() == material_before
+        assert not list(root.glob('.rebuild-*'))
+
+
+@pytest.mark.parametrize('damage', ['ownership', 'unknown-schema', 'broken-reference', 'corruption'])
+def test_rebuild_is_unavailable_for_unverified_retired_data(tmp_path, damage):
+    config = _config(tmp_path)
+    root = config.parent / 'workspace'
+    _, original = retired_repository(root)
+    path = root / 'papers.sqlite'
+    if damage == 'corruption':
+        path.write_bytes(b'Invalid SQLite')
+    else:
+        statement = {
+            'ownership': 'PRAGMA application_id = 0',
+            'unknown-schema': 'CREATE VIEW foreign_structure AS SELECT 1',
+            'broken-reference': 'DELETE FROM paper_core',
+        }[damage]
+        with closing(sqlite3.connect(path)) as database, database:
+            database.execute(statement)
+    before = path.read_bytes()
+    app, client = _open(config)
+    with client:
+        assert not client.get('/api/ui/settings').json()['repository_rebuildable']
+        assert client.get('/api/ui/workspace').status_code == 409
+        assert client.get('/api/ui/settings/repository-rebuild').status_code == 409
+        assert client.post('/api/ui/settings/repository-rebuild',
+            json={'csrf_token': app.state.csrf_token, 'rebuild_token': 'unapproved'}).status_code == 409
+    assert path.read_bytes() == before and original.exists()
+
+
+def test_rebuild_creation_failure_keeps_retired_repository(tmp_path, monkeypatch):
+    from allfold.persistence.paper_database import PaperDatabase
+
+    config = _config(tmp_path)
+    root = config.parent / 'workspace'
+    _, original = retired_repository(root)
+    app, client = _open(config)
+    with client:
+        token = client.get('/api/ui/settings/repository-rebuild').json()['rebuild_token']
+        path = root / 'papers.sqlite'
+        before = path.read_bytes()
+        def fail(*args, **kwargs):
+            raise OSError('fixture rebuild creation failed')
+        monkeypatch.setattr(PaperDatabase, '_initialize_schema', fail)
+        refused = client.post('/api/ui/settings/repository-rebuild',
+            json={'csrf_token': app.state.csrf_token, 'rebuild_token': token})
+        assert refused.status_code == 409
+        assert path.read_bytes() == before and original.exists()
+        assert not list(root.glob('.rebuild-*'))
+
+
+def test_rebuild_revokes_a_previously_open_writer_on_the_same_inode(tmp_path):
+    config = _config(tmp_path)
+    root = config.parent / 'workspace'
+    retired_id, _ = retired_repository(root)
+    physical_identity = tuple((info.st_dev, info.st_ino) for info in
+                              (root.stat(), (root / 'papers.sqlite').stat()))
+    app, client = _open(config)
+    with PaperRepository.open(root, expected_repository_id=UUID(retired_id),
+                              expected_database_identity=physical_identity) as stale, client:
+        token = client.get('/api/ui/settings/repository-rebuild').json()['rebuild_token']
+        rebuilt = client.post('/api/ui/settings/repository-rebuild',
+            json={'csrf_token': app.state.csrf_token, 'rebuild_token': token})
+        assert rebuilt.status_code == 200, rebuilt.text
+        assert (root / 'papers.sqlite').stat().st_ino == physical_identity[1][1]
+        with pytest.raises(UnsafePaperDatabase, match='Repository identity changed'):
+            stale.create_workspace('Stale writer')
+        assert not client.get('/api/research/workspaces').json()['workspaces']
 
 
 def test_research_lifecycle_has_explicit_targets_and_preserves_global_state(tmp_path):

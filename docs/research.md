@@ -52,8 +52,9 @@ See [Codex MCP configuration](https://developers.openai.com/codex/mcp).
 | `research_screen` | Select and Exclude by Staging or Paper ID, undo Exclusion and reset Staging. |
 | `research_complete_metadata`, `research_retry_completion` | Start API or Web Completion, or retry a settled task. |
 | `research_acquire_material`, `research_material_handoff` | Download a body or selected Supplement, or import a local file through a handoff. |
-| `research_locate_material` | Resolve one current managed file by its material ID. |
-| `research_cancel_paper_task` | Cancel one shared Paper task by ID. Include the attempt for a material task. |
+| `research_locate_material` | Locate an original or current processed result for use with local file tools. |
+| `research_process_material` | Retry or reprocess the current PDF using its observed processing task ID. |
+| `research_cancel_paper_task` | Cancel a shared Paper task. Supply an attempt for acquisition or a material ID for processing. |
 
 Use `followed_sources` to read followed Source identities, native preprint
 categories and the exact saved `followed_journal_issns` without a Workspace or
@@ -86,7 +87,8 @@ to see the ones added to this Workspace's Staging. Paged Reads return
 `items` and `next_offset`. Pass that offset to continue reading present local
 records. A `paper` Read accepts one `paper_id` or `staging_id`. Request the
 `abstract`, `terms`, `dates`, `relations` or `sources` field groups only as
-needed. `materials` lists the Paper's current originals and material tasks.
+needed. A `paper_id` Read includes `paper.materials` with paged original facts,
+processing states and acquisition tasks.
 `completion` reads its most recent Metadata Completion status.
 
 Select the relevant records with
@@ -97,7 +99,7 @@ on the target Workspace. Reset discards temporary screening records and their
 temporary history links. Search statistics and formal Paper provenance can
 outlive the records originally shown.
 
-## Shared Paper originals
+## Shared Paper files
 
 Use `repository_id` and `paper_id` as the target for a shared operation. Select
 can start automatic completion. Explicit API and Web Completion and material
@@ -105,8 +107,11 @@ acquisition act on the shared Paper across Workspaces.
 
 Download a body with `kind: "body", operation: "download"`. For a Supplement,
 send `kind: "supplement", operation: "download"` and its selected public `url`.
-For body repair or replacement, set mode to `repair` or `replace` and supply
-the `expected_material_id` from Read.
+Use `<Paper UUID>-body` or `<Paper UUID>-supplement-N` from the Paper Read as
+the `expected_material_id` for repair or Body replacement. Also supply the
+observed `original_task_id` as `expected_original_task_id` so the operation
+applies to the original you inspected. The material ID stays the same after
+a successful repair or replacement.
 
 For Import, call `research_material_handoff` on the intended Paper. Copy the
 source file into the returned `path` with the client's local file tools. The copy
@@ -114,12 +119,19 @@ must be an owner-only regular file with its own inode. Call
 `research_acquire_material` with `operation: "import"`, the applicable kind and
 the returned `handoff_id`. An optional `filename` is a display name.
 
-Call `research_locate_material` on the same Paper and the current `material_id`.
-Use your host's local file tool to open the returned path if available. Managed
-files stay on the machine. MCP returns facts, task results and exact file locations.
-The material catalogue checks current availability without writing to the
-Repository. An unverifiable path reports a null availability. Locate requires
-the verified original and can record confirmed absence.
+Call `research_locate_material` with the Paper target, `material_id` and
+`representation: "processed"` for the current Markdown, its directory and
+`pages_path`. Pass the `processing.result_id` from the Paper Read to require
+that exact result, including while a retry is running. Read Markdown with your
+local file tools and open linked PNGs relative to its location. Use `pages.json`
+to map Markdown lines to the original PDF. The `original` representation (the
+default) locates the PDF for verification or the original non-PDF Supplement.
+Each location independently checks the relevant managed file objects.
+
+Processing starts automatically after acquisition. Use `research_process_material`
+with the Paper target, material ID and `processing.task_id` to retry or
+reprocess. Use the exact task and material IDs to cancel through
+`research_cancel_paper_task`. See [Document Processing](document-processing.md).
 
 ## Native queries
 

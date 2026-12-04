@@ -11,12 +11,13 @@ import stat
 import threading
 
 from allfold.application.browser_services import BrowserServiceSnapshot, service_access
+from allfold.application.document_processing import DocumentProcessing
 from allfold.application.workspace_registry import WorkspaceRegistry
 from allfold.application.paper_task_state import PaperAdmission, PaperRead
 from allfold.application.task_authority import TaskAuthority
 from allfold.application.task_clients import IndependentClientFactory, new_provider_pacing
 from allfold.application.workspace_paths import (
-    WorkspaceLocation, inspect_workspace_location, validate_workspace_contents,
+    RetiredWorkspace, WorkspaceLocation, inspect_workspace_location, validate_workspace_contents,
 )
 from allfold.config import ConfigurationError, LoadedConfig, load_config
 from allfold.integrations.openalex_credentials import CREDENTIAL_PROVIDERS, OpenAlexCredentialError, read_credential
@@ -35,6 +36,7 @@ class AcceptedConfiguration:
     unavailable_credentials: frozenset[str] = frozenset()
     workspace_database: tuple | None = None
     workspace_issue: str | None = None
+    workspace_retired: bool = False
 
     def credential(self, provider):
         if provider in self.unavailable_credentials:
@@ -133,7 +135,7 @@ class _LocalOperation:
                 raise StaleWriteError('Local body lifetime changed')
             current = repository.get(self.paper.id)
             if (current.body_generation != self.paper.body_generation
-                    or current.material != self.paper.material or current.body is None):
+                    or current.body is None or not current.material.same_original(self.paper.material)):
                 raise StaleWriteError('Original body association changed')
             return current
 
@@ -217,6 +219,7 @@ class WorkspaceTaskHost:
         self.configuration_error = None
         self._paper_configuration = None
         self._foreground = set()
+        self.document_processing = DocumentProcessing(self)
         self._change = None
         self._closed = False
         self._epoch = self._access_epoch = self._browser_epoch = self._authentication_epoch = 0
@@ -302,13 +305,14 @@ class WorkspaceTaskHost:
         contents = read_text_exact(self.config_path)
         config = load_config(self.config_path, contents=contents, read_only=True)
         location = self.inspect_workspace(config)
-        workspace_issue = None
+        workspace_issue, workspace_retired = None, False
         try:
             database = validate_workspace_contents(location)
         except ConfigurationError as error:
             if not allow_unusable_workspace:
                 raise
             database, workspace_issue = None, str(error)
+            workspace_retired = isinstance(error, RetiredWorkspace)
         before = self._accepted
         if before is not None:
             same = before.workspace_location.same_directory(location)
@@ -329,7 +333,8 @@ class WorkspaceTaskHost:
                 or self.inspect_workspace(config, path=location.path) != location
                 or (credentials, unavailable) != self._read_credentials(allow_unavailable_credentials)):
             raise ContentChangedError('Saved configuration changed while capturing task inputs')
-        return AcceptedConfiguration(config, browser, location, credentials, unavailable, database, workspace_issue)
+        return AcceptedConfiguration(config, browser, location, credentials, unavailable, database,
+                                     workspace_issue, workspace_retired)
 
     def publish_configuration(self, accepted, *, defer_workspace=False):
         # A switched path cannot become visible to Paper reads under the
@@ -460,11 +465,16 @@ class WorkspaceTaskHost:
                             if not configuration.workspace_location.same_directory(
                                     self.inspect_workspace(configuration.config)):
                                 raise UnsafePaperDatabase('Workspace directory was replaced before binding')
-                            registry = self._registry = WorkspaceRegistry(workspace, factory=self.factory,
+                            registry = WorkspaceRegistry(workspace, factory=self.factory,
                                 browser_lock=self.browser_lock, bridge=self.bridge, diagnostics=self.diagnostics,
                                 authority_capture=self._capture_authority, inputs_capture=self.capture_inputs,
                                 expected_database=expected,
+                                on_original_associated=self.document_processing.original_associated,
                                 on_resources_changed=lambda source, domain, ids: self._registry_changes(binding, source, domain, ids))
+                            # The new gate is still private. Publish this binding
+                            # only after its initial recovery has succeeded.
+                            self.document_processing.bind(registry, inputs)
+                            self._registry = registry
                     except BaseException:
                         self._registry_binding = None
                         raise
@@ -783,6 +793,7 @@ class WorkspaceTaskHost:
             registry.join()
         for owner in foreground:
             owner.wait_released()
+        self.document_processing.close()
         if registry is not None and registry.active:
             raise RuntimeError('Workspace task resources or state could not be settled')
         if self.browser_lock is not None:

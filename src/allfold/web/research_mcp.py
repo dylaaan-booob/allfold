@@ -23,6 +23,7 @@ from starlette.routing import Route
 from allfold.application.research import (
     ContextUpdate, MaterialRequest, PaperTarget, ReadRequest, ResearchTarget, ScreeningRequest, WorkspaceName,
 )
+from allfold.persistence.paper_models import MaterialId
 from allfold.application.research_queries import SearchQuery
 from allfold.persistence.paper_repository import PaperStorageError
 from allfold.persistence.safe_write import ContentChangedError
@@ -179,15 +180,23 @@ def install_research_mcp(app, service, *, authority, valid_csrf, publish):
         return await call(ctx, service.acquire_material, target, request, command=True)
 
     @sdk.tool(structured_output=True)
-    async def research_locate_material(target: PaperTarget, material_id: UUID, ctx: Context) -> dict[str, Any]:
-        """Find one current managed original for local reading with your own file tools."""
-        return await call(ctx, service.locate_material, target, material_id, command=True)
+    async def research_locate_material(target: PaperTarget, material_id: MaterialId, ctx: Context,
+                                       representation: Literal['original', 'processed'] = 'original',
+                                       result_id: UUID | None = None) -> dict[str, Any]:
+        """Locate the current original or processed Markdown group from a Paper Read for use with local file tools."""
+        return await call(ctx, service.locate_material, target, material_id, representation, result_id,
+                          command=True, refresh_configuration=False)
+
+    @sdk.tool(structured_output=True)
+    async def research_process_material(target: PaperTarget, material_id: MaterialId, task_id: UUID, ctx: Context) -> dict[str, Any]:
+        """Retry or reprocess one current PDF using its latest observed processing task ID."""
+        return await call(ctx, service.process_material, target, material_id, task_id, command=True)
 
     @sdk.tool(structured_output=True)
     async def research_cancel_paper_task(target: PaperTarget, task_id: UUID, ctx: Context,
-                                         attempt: int | None = None) -> dict[str, Any]:
-        """Cancel the identified shared Paper task. Include attempt for a material task."""
-        return await call(ctx, service.cancel_paper_task, target, task_id, attempt,
+                                         attempt: int | None = None, material_id: MaterialId | None = None) -> dict[str, Any]:
+        """Cancel a shared Paper task. Supply an attempt for acquisition or a material ID for document processing."""
+        return await call(ctx, service.cancel_paper_task, target, task_id, attempt, material_id,
                           command=True, refresh_configuration=False)
 
     app.router.routes.append(Route('/mcp', endpoint=_AuthorizedMCP(sdk.streamable_http_app(), access),

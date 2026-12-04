@@ -15,6 +15,8 @@ from allfold.models import EvidenceDate
 from allfold.paper_dates import date_value
 from allfold.pdf_facts import stable_discovery_url
 from allfold.persistence.paper_database import UnsafePaperDatabase
+from allfold.persistence.document_files import DocumentFiles
+from allfold.persistence.document_state import processing_payload
 from allfold.persistence.safe_write import ContentChangedError
 from allfold.persistence.paper_repository import PaperStorageError, PaperDatabaseMissing, PaperRepository, StaleWriteError
 from allfold.source_identity import OpenAlexSource, PreprintPlatform
@@ -72,11 +74,34 @@ def _material_payload(material):
     if material is None:
         return None
     reference = material.reference
-    return dict(id=str(material.material_id), source_version=material.source_version,
+    return dict(id=material.material_id, original_task_id=str(material.original_task_id), source_version=material.source_version,
                 acquired_at=material.acquired_at.isoformat(), available=material.available,
                 size_bytes=reference.size_bytes, pdf_source=reference.pdf_source,
                 fallback_used=reference.fallback_used, source_url=reference.source_url,
-                display_name=material.display_name, acquisition=material.acquisition)
+                display_name=material.display_name, acquisition=material.acquisition,
+                is_pdf=material.is_pdf, processing=processing_payload(material))
+
+
+def material_page_payload(repository, paper_id, page, processing):
+    items = []
+    for material, available in zip(page.materials, page.availability, strict=True):
+        result = (material.processing or {}).get('result')
+        result_available = False
+        if result is not None:
+            try:
+                DocumentFiles(repository, paper_id, material.material_id).locate(result)
+            except FileNotFoundError:
+                pass
+            except (OSError, PaperStorageError, ValueError):
+                result_available = None
+            else:
+                result_available = True
+        facts = _material_payload(material)
+        facts.pop('id')
+        items.append(dict(facts, material_id=material.material_id, kind=material.kind, available=available,
+            processing=processing_payload(material, result_available=result_available,
+                ended_before_save=processing.ended_before_save(repository, paper_id, material))))
+    return dict(items=items, tasks=page.tasks, next_offset=page.next_offset)
 
 
 def download_payload(paper, tasks, *, available, connected):

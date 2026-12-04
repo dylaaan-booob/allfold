@@ -9,6 +9,7 @@ import time
 from uuid import UUID
 
 import httpx
+import pymupdf
 import pytest
 import uvicorn
 from mcp import ClientSession
@@ -125,7 +126,12 @@ def test_mcp_import_and_locate_shared_material_after_workspace_deletion(tmp_path
                         metadata=PaperMetadata(title='Shared material', abstract='An abstract')).paper
                     repository.delete_workspace(workspace_id)
                 target = dict(repository_id=created['repository_id'], paper_id=str(paper.id))
-                for kind, content in (('body', b'%PDF-1.7\ncontrolled'), ('supplement', b'fixture,data\n')):
+                with pymupdf.open() as original:
+                    original.new_page().insert_textbox(pymupdf.Rect(72, 180, 480, 440),
+                        'Shared PDF document read with local tools. The experiment ran across several independent '
+                        'study sites. Observations remained stable throughout the trial.', fontsize=13)
+                    pdf = original.tobytes()
+                for kind, content in (('body', pdf), ('supplement', b'fixture,data\n')):
                     handoff = await call(session, 'material_handoff', target=target)
                     staged = Path(handoff['path'])
                     staged.write_bytes(content)
@@ -133,12 +139,12 @@ def test_mcp_import_and_locate_shared_material_after_workspace_deletion(tmp_path
                     accepted = await call(session, 'acquire_material', target=target,
                         request=dict(kind=kind, operation='import', handoff_id=handoff['handoff_id'], filename='same.pdf'))
                     assert accepted['outcome'] == 'accepted'
-                    deadline = time.monotonic() + 6
+                    deadline = time.monotonic() + 12
                     while True:
-                        data = await research_read(session, 'materials', **target)
-                        material = next((item for item in data['items']
+                        data = await research_read(session, 'paper', **target)
+                        material = next((item for item in data['paper']['materials']['items']
                                          if item['material_id'] == accepted['material_id']), None)
-                        if material is not None:
+                        if material is not None and (kind == 'supplement' or material['processing']['result_available']):
                             break
                         assert time.monotonic() < deadline, data
                         await asyncio.sleep(.02)
@@ -146,7 +152,16 @@ def test_mcp_import_and_locate_shared_material_after_workspace_deletion(tmp_path
                     assert 'path' not in material
                     located = await call(session, 'locate_material', target=target, material_id=material['material_id'])
                     assert located['status'] == 'available' and Path(located['path']).read_bytes() == content
-                assert len(data['items']) == 2
+                    if kind == 'body':
+                        result = await call(session, 'locate_material', target=target, material_id=material['material_id'],
+                                            representation='processed', result_id=material['processing']['result_id'])
+                        assert 'Shared PDF document' in Path(result['path']).read_text()
+                        assert Path(result['pages_path']).is_file()
+                        assert Path(result['directory'], 'assets').is_dir()
+                assert len(data['paper']['materials']['items']) == 2
+                for scope in ('material', 'materials'):
+                    removed = await session.call_tool('research_read', dict(request=dict(scope=scope, **target)))
+                    assert removed.isError
                 forbidden = await session.call_tool('research_acquire_material', dict(target=target,
                     request=dict(kind='supplement', operation='import', path=str(staged))))
                 assert forbidden.isError

@@ -41,7 +41,7 @@ def saved_body(tmp_path):
     path.write_bytes(b'normal transfer bytes')
     with PaperRepository.open(workspace) as repository:
         paper = seed_body(repository, paper.token, 'Documents/nested/retained.pdf')
-    return config, workspace, paper, path
+    return config, workspace, paper, workspace / paper.body.relative_path
 
 
 def request_for(client, paper):
@@ -66,7 +66,7 @@ def test_excluded_shared_original_can_open_and_locate_without_network_or_prepare
         assert located.status_code == 200, located.text
         assert located.json()['outcome'] == 'locate_requested'
         assert [data['action'] for _, data in bridge.calls] == ['open', 'locate']
-        assert all(data['body']['relative_path'] == 'Documents/nested/retained.pdf' for _, data in bridge.calls)
+        assert all(data['body']['relative_path'] == paper.body.relative_path for _, data in bridge.calls)
         assert path.read_bytes() == b'normal transfer bytes'
         assert read_paper(workspace, paper.id) == paper
         assert str(workspace) not in located.text and 'retained.pdf' not in located.text
@@ -173,7 +173,7 @@ def test_unsafe_or_inaccessible_body_preserves_association(tmp_path, monkeypatch
     else:
         original_open = os.open
         def denied(name, *args, **kwargs):
-            if name == 'retained.pdf':
+            if name == path.name:
                 raise PermissionError('private filesystem error')
             return original_open(name, *args, **kwargs)
         monkeypatch.setattr(os, 'open', denied)
@@ -263,8 +263,9 @@ def test_old_missing_native_result_cannot_clear_a_new_body(tmp_path):
             replacement = seed_body(repository, missing.token, paper.body.relative_path)
         bridge.future.set_result(dict(outcome='missing', resource_closed=True))
         assert pending.result(3).status_code == 409
-        assert replacement.material.material_id != paper.material.material_id
-        assert read_paper(workspace, paper.id) == replacement and path.read_bytes() == b'new current body'
+        assert replacement.material.material_id == paper.material.material_id
+        assert read_paper(workspace, paper.id) == replacement and not path.exists()
+        assert (workspace / replacement.body.relative_path).read_bytes() == b'new current body'
 
 
 def test_local_native_terminal_is_host_visible_and_drain_waits_outside_settings_lock(tmp_path):

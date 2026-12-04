@@ -139,7 +139,7 @@ def test_public_download_keeps_stable_cache_after_optional_refresh_without_prepa
             output_file=data['output']['file'], size_bytes=11, final_url=stable))
         result = task.future.result(3)
         assert result.status == 'completed' and result.paper.body.pdf_source == 'P5'
-        assert len(bridge.calls) == 1 and not app.state.workspace_tasks.active
+        assert len(bridge.calls) == 1 and not task.registry.active
         assert read_paper(workspace, paper.id).download.output is None
         assert (workspace/result.paper.body.relative_path).read_bytes() == b'%PDF-stable'
         if mapping == 'client-close':
@@ -266,7 +266,7 @@ def test_public_lww_empty_viewer_uses_only_its_captured_oce_capability(tmp_path,
                 content_type='text/html', status=200, body='<body>Empty viewer</body>', access=None)))
             if oce_context == 'permitted':
                 assert bridge.body_written.wait(2), 'The public body owner must enter its qualified OCE branch'
-                assert not task.future.done() and app.state.workspace_tasks.active
+                assert not task.future.done() and task.registry.active
                 assert read_paper(workspace, paper.id).download.status == 'running'
         finally:
             if oce_context == 'permitted':
@@ -302,7 +302,7 @@ def test_public_lww_empty_viewer_uses_only_its_captured_oce_capability(tmp_path,
         else:
             assert saved.body is None and saved.download.status == 'failed'
             assert not projection['body_present'] and not projection['body_acquired'] and projection['material'] is None
-        assert not app.state.workspace_tasks.active
+        assert not task.registry.active
 
 
 @pytest.mark.parametrize('html', [
@@ -351,7 +351,7 @@ def test_public_access_barrier_preserves_reason_and_continues_to_later_source(tm
         assert result.status=='completed'
         saved=read_paper(workspace,paper.id)
         assert saved.body.pdf_source=='P3' and saved.body.fallback_used and saved.metadata==paper.metadata
-        assert saved.download.output is None and not app.state.workspace_tasks.active
+        assert saved.download.output is None and not task.registry.active
         assert not list((workspace/'Documents').rglob('*.part'))
         projection=client.get('/api/ui/workspace').json()
         current=projection['papers'][0]
@@ -678,7 +678,7 @@ def test_confirmed_missing_original_refuses_stale_download_and_preserves_metadat
             saved = seed_body(repository, paper.token, 'Documents/shared.pdf', source_version='Version of Record')
         saved_view = client.get('/api/ui/workspace').json()['papers'][0]
         download = request | dict(qualification=download_qualification(saved_view['download']))
-        file.unlink()
+        (workspace / saved.body.relative_path).unlink()
 
         checked = client.post(f'{endpoint}/body/open', json=request | dict(body_generation=saved.body_generation))
         assert checked.status_code == 200 and checked.json()['outcome'] == 'missing'

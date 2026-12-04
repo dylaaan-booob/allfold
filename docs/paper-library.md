@@ -5,9 +5,14 @@ The configurable Repository root contains `papers.sqlite` and managed
 the device/inode checks that bind it to the accepted location. Each Research
 Workspace and Paper has its own durable UUID. Creating the first Workspace
 explicitly initializes an absent or empty dedicated root. Reads of an
-uninitialized root return an empty projection. The current schema is version 9. Earlier, unsafe and corrupt storage is refused.
-Use Settings to choose a new dedicated Repository directory. The old directory
-remains intact.
+uninitialized root return an empty projection. Binding checks the current
+schema by its SQLite structure and Allfold ownership.
+
+Settings → Application offers **Review Repository rebuild** for a recognized
+retired Allfold Repository. Confirmation clears its research records and
+association-owned originals at the same configured path. The new Repository
+has a fresh UUID. The operation drains Repository tasks first and preserves
+unrelated files. Unknown, unsafe and corrupt storage are refused.
 
 ## Research Workspaces
 
@@ -42,17 +47,17 @@ A Paper owns objective bibliography, dates and evidence, indexed terms and
 keywords, scholarly relationships and research materials. Direct IDs alone
 establish reliable identity. See [Paper identity](paper-identity.md).
 
-Shared material rows are keyed by original identity and owned by a Paper. The
-current body has a managed relative path, known origin facts and an optional
-version reported for its selected PDF link. Supplement originals have independent
-identities. Confirmed missing bodies
-advance the body generation and mark current unavailability. A missing original retains its identity and acquisition facts until a new original is associated. Metadata updates stop after the
-first successful body association, including after an original is confirmed
-missing. Physical root and database checks, material generations and attempt
-tokens fence stale work. A newly associated body gets a fresh material UUID.
-Future derived Markdown, assets, page maps and
-processing facts belong to the current result for their specific original
-material.
+Each Paper owns one Body and independently numbered Supplements with stable
+suffixes `body`, `supplement-1`, `supplement-2`, and so on. Each material records
+its current original path, file identity, type, acquisition and source facts.
+Confirming a missing Body advances its generation and changes its current
+availability. Acquisition facts and the metadata freeze survive confirmed
+absence. Repository and file identity checks and task tokens fence stale work.
+
+The current [processing state and result](document-processing.md) belong to the
+material and its associated original. Successful repair or replacement keeps
+the material ID and changes that association. Missing originals leave their
+applicable derived files available.
 
 The Library has its own global configuration scope. Its Source directory combines
 explicit follows with actual sources from shared Paper metadata. Following a

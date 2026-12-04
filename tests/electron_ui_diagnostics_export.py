@@ -13,7 +13,7 @@ def check_export(root, runtime_id, marker):
     raw = (store.root / 'scopes' / store.scope_id / 'electron' / 'events.0.jsonl').read_bytes()
     assert marker not in raw
     [event] = [json.loads(line) for line in raw.splitlines()]
-    assert event == dict(schema_version=1, time=event['time'], level='error', source='electron',
+    assert event == dict(time=event['time'], level='error', source='electron',
                          event='ui_exception', code='ui_exception', runtime_id=runtime_id,
                          scope_id=store.scope_id, ui_category='runtime', ui_error_type='TypeError',
                          ui_viewport_width=event['ui_viewport_width'], ui_viewport_height=event['ui_viewport_height'])

@@ -87,7 +87,7 @@ interrupted, never inferred successful.
 
 ## Event schema and privacy
 
-The versioned, data-only [schema](../src/allfold/diagnostic_schema.json) defines the
+The data-only [schema](../src/allfold/diagnostic_schema.json) defines the
 allowed field names, types, enums and identifier formats. Producers validate
 before persistence; the exporter independently validates stored records again.
 Arbitrary strings are excluded rather than merely truncated. Retired Zotero/
@@ -98,7 +98,7 @@ parent task relations and local-body `attachment` stage remain valid.
 
 | Field | Meaning |
 | --- | --- |
-| `schema_version`, `time`, `level`, `event`, `source` | Event format, UTC time, detail level, reviewed event name and emitting runtime |
+| `time`, `level`, `event`, `source` | UTC time, detail level, reviewed event name and emitting runtime |
 | `runtime_id` | One application startup |
 | `scope_id` | Opaque canonical configuration scope; no configuration path |
 | `workflow_id`, `task_id`, `parent_task_id` | Explicit business grouping and parent/child identity |

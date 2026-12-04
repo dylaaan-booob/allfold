@@ -98,6 +98,7 @@ def test_native_form_uses_original_bridge_capability_then_shared_completion(tmp_
             with PaperRepository.open(workspace) as repository:
                 paper=seed_body(repository,paper.token,f'Documents/{path.name}')
                 previous=paper.material.material_id
+                path = workspace / paper.body.relative_path
                 if mode=='repair':
                     path.unlink()
                     paper=repository.mark_body_missing(paper.token,paper.body)
@@ -121,7 +122,10 @@ def test_native_form_uses_original_bridge_capability_then_shared_completion(tmp_
         result=task.future.result(2)
         assert result.status=='completed' and result.paper.body.pdf_source=='P4'
         assert result.paper.body.fallback_used is False
-        assert result.paper.material.material_id!=previous
+        assert result.paper.material.material_id == f'{paper.id}-body'
+        if previous is not None:
+            assert result.paper.material.material_id == previous
+            assert result.paper.body.relative_path != paper.material.reference.relative_path
         assert (workspace/result.paper.body.relative_path).read_bytes()==b'original response'
         assert not leaf.parent.exists() and not host.active
     finally:

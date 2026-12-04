@@ -25,7 +25,7 @@ Setup installs locked dependencies and builds the UI. It creates a missing local
 2. Read the title, authors, Journal or Conference, dates and abstract in the Reader. Open **Info** for bibliography, identifiers, provenance and PDF actions. The same Paper and its body appear in each Workspace that includes it. Select starts shared metadata completion. Open **Materials** to download or import a body, add individual Supplements or repair a missing original.
 3. Open **Library → Sources** to see followed sources and sources of shared Papers. **Source File** opens those Papers and manages Follow, Unfollow and preprint platform Category. ARRAY and GRID organize followed Journals by Groups, Labels, covers and Access Services. Import a Research Scope through Preview / Confirm.
 4. In **Workflows**, use **Login** to prepare saved CARSI Services. Finish verification in the corresponding Browser group while the task waits. Manual Services have their own **Visit** action.
-5. Open **Settings → Application** to review and save a **Repository Path** change. The default is `workspace` beside the configuration. Choose a dedicated empty directory or a verified Repository. Saving the path settles affected work and preserves the prior directory.
+5. Open **Settings → Application** to review the **Repository Path**. The default is `workspace` beside the configuration. For a recognized retired Allfold Repository, **Review Repository rebuild** clears its research records and managed originals after confirmation and creates the current structure at the same path.
 
 The first Workspace creation initializes a new Repository. Its single SQLite
 database stores research Workspace records, Paper membership and exclusions,
@@ -112,8 +112,8 @@ authentication changes revoke and drain affected work.
 
 A fresh configuration starts with an empty Library. The optional
 `journal_registry` and `cover_assets_dir` settings select the Source Registry
-file and cover directory. Existing custom OpenAlex Journal Registry files remain
-readable at their configured paths. **Export User Data** transfers Research Scope between
+file and cover directory. A custom Registry must use the complete Sources format.
+**Export User Data** transfers Research Scope between
 configurations. Unfollowing narrows the followed ISSN scope while preserving
 Papers and their saved access mapping. Research Workspace changes leave the
 Library configuration scope, Service definitions and Browser Session intact.
@@ -133,4 +133,6 @@ history and diagnostics for the current configuration. See
 - [Release preparation](docs/release.md): source checks and distribution requirements.
 - [AGENTS](AGENTS.md): instructions for repository work.
 
-Python project code is MIT licensed under [LICENSE](LICENSE). Electron host adapters have separate AGPL-3.0-or-later licensing; see [Electron notices](electron/NOTICE.md) and [COPYING](electron/COPYING). Frontend assets retain their [individual sources and notices](frontend/ui/SOURCES.md).
+Allfold copyright © 2026 Adrian Gao. Allfold-owned code is licensed under
+AGPL-3.0-only. Retained adaptations, dependencies and assets carry their own
+terms and notices. [License](LICENSE) · [Third-party sources](docs/third-party.md).

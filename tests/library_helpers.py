@@ -36,17 +36,21 @@ def seed_body(repository, token, relative_path, *, source_url=None, size_bytes=N
     mode = 'initial' if paper.material is None else 'replace' if paper.material.available else 'repair'
     attempt = repository.begin_download(token, lifecycle_id=uuid4(), mode=mode,
         expected_material_id=paper.material.material_id if paper.material else None)
-    try:
-        info = (repository.workspace / relative_path).stat(follow_symlinks=False)
+    source = repository.workspace / relative_path
+    destination = repository.workspace / attempt.relative_path
+    if source.exists():
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        source.rename(destination)
+        info = destination.stat(follow_symlinks=False)
         device, inode = str(info.st_dev), str(info.st_ino)
-    except FileNotFoundError:
+    else:
         device, inode = '0', '0'
     with repository._database.transaction(write=True) as connection:
-        connection.execute("DELETE FROM paper_material WHERE paper_id = ? AND kind = 'body'", (str(paper.id),))
+        connection.execute("DELETE FROM paper_material WHERE paper_id = ? AND suffix = 'body'", (str(paper.id),))
         connection.execute("""INSERT INTO paper_material
-            (material_id, paper_id, kind, relative_path, source_url, source_version, size_bytes, acquired_at, available,
-             file_device, file_inode)
-            VALUES (?, ?, 'body', ?, ?, ?, ?, ?, 1, ?, ?)""", (str(attempt.material_id), str(paper.id), relative_path,
+            (paper_id, suffix, relative_path, source_url, source_version, size_bytes, acquired_at, available,
+             file_device, file_inode, is_pdf)
+            VALUES (?, 'body', ?, ?, ?, ?, ?, 1, ?, ?, 0)""", (str(paper.id), attempt.relative_path,
                 source_url, source_version, size_bytes, datetime.now(timezone.utc).isoformat(), device, inode))
         connection.execute('UPDATE paper_core SET body_generation = body_generation + 1 WHERE paper_id = ?', (str(paper.id),))
         connection.execute("""UPDATE paper_download SET status = 'completed', reason = NULL, output = NULL
@@ -74,3 +78,8 @@ def read_papers(workspace):
 def read_paper(workspace, paper_id):
     with PaperRepository.open(workspace) as repository:
         return repository.get(paper_id)
+
+
+def read_material_acquisition(service, paper):
+    with service.host.research_repository(read_only=True, expected_repository_id=paper.repository_id) as repository:
+        return service.materials(repository, paper.id)
