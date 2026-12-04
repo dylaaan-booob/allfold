@@ -26,7 +26,6 @@ from allfold.application.journal_covers import (
     MAX_IMAGE_BYTES, CoverConflict, cover_details, cover_image,
 )
 
-from allfold.application.workspace_reset import ResetRefused, preview_reset, execute_reset
 from allfold.application.settings import (
     SettingsDeletionApproval,
     SettingsDeletionPlan,
@@ -90,7 +89,7 @@ from allfold.persistence.paper_repository import PaperDatabaseBusy, PaperStorage
 class _PaperFieldEdit(BaseModel):
     model_config = ConfigDict(extra="forbid")
     csrf_token: str
-    workspace_id: UUID
+    repository_id: UUID
     revision: str = Field(pattern=r'^[0-9a-f]{64}$')
 
 
@@ -248,8 +247,6 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
     app.state.journal_cover_search.workspace_tasks = app.state.workspace_tasks
     app.state.workspace_tasks.initialize()
     app.state.paper_projection = PaperProjection(app.state.workspace_tasks)
-    from allfold.application.collection_planner import ProductionCollectionService
-    app.state.collection_service = ProductionCollectionService(app.state.workspace_tasks)
     from allfold.application.body_downloads import BodyDownloadService
     from allfold.application.local_body import LocalBodyService
     app.state.local_body = LocalBodyService(app.state.workspace_tasks)
@@ -340,9 +337,9 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
 
 
     @app.get('/api/papers/{paper_id}/fields')
-    def paper_field_snapshot(paper_id: UUID, workspace_id: UUID | None = None):
+    def paper_field_snapshot(paper_id: UUID, repository_id: UUID | None = None):
         try:
-            return JSONResponse(app.state.paper_projection.fields(paper_id, workspace_id),
+            return JSONResponse(app.state.paper_projection.fields(paper_id, repository_id),
                                 headers={'Cache-Control': 'no-store'})
         except (ContentChangedError, PaperDatabaseBusy) as error:
             return JSONResponse({'error': str(error)}, status_code=503)
@@ -354,16 +351,16 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
             return JSONResponse({'error': 'Invalid CSRF token'}, status_code=403)
         try:
             accept_task_configuration(app)
-            with app.state.settings_write_lock, app.state.reset_lock:
+            with app.state.settings_write_lock:
                 require_paper_context(request)
                 registry = app.state.workspace_tasks.current()
                 with registry.paper_gate():
-                    edit_paper_fields(registry.workspace, body.workspace_id, paper_id, body.revision,
+                    edit_paper_fields(registry.workspace, body.repository_id, paper_id, body.revision,
                                       workspace_registry=registry, **changes)
                     try:
-                        payload = app.state.paper_projection.single(paper_id, body.workspace_id, fields=True)
+                        payload = app.state.paper_projection.single(paper_id, body.repository_id, fields=True)
                     except (ConfigurationError, ContentChangedError, PaperStorageError, ValueError, OSError, RuntimeError):
-                        payload = dict(workspace_id=body.workspace_id,
+                        payload = dict(repository_id=body.repository_id,
                             refresh_error='字段已保存，但 Paper 状态读取失败。请刷新状态，无需重复操作。')
             return JSONResponse(jsonable_encoder(dict(saved=True, **payload)))
         except (ConfigurationError, PaperStorageError, ValueError, OSError, RuntimeError) as error:
@@ -384,86 +381,6 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
 
     from allfold.web.diagnostics_api import install_diagnostics_api
     logs_reset_preview = install_diagnostics_api(app)
-
-    def current_reset_plan():
-        plan = preview_reset(resolved_config_path, protected_paths=protected_paths)
-        host = app.state.workspace_tasks
-        accepted = host.accepted
-        if (accepted is None or accepted.workspace_location.identity != plan.workspace_identity
-                or not accepted.workspace_location.same_directory(host.inspect_workspace(accepted.config))
-                or (plan.workspace_identity is None and accepted.workspace_location.ancestor != plan.ancestor)):
-            raise ResetRefused('Saved Workspace has changed or is unavailable. Reload Settings before Reset.')
-        return plan
-
-    def reset_preview_context(scope: str = 'workspace') -> dict[str, object]:
-        if scope == 'logs':
-            return logs_reset_preview()
-        with admission_lock, app.state.reset_lock:
-            if scope != 'workspace':
-                app.state.reset_confirmation = None
-                return {'reset_plan': None, 'reset_token': None, 'reset_error': 'Unknown Reset scope.'}
-            # Each display supersedes its predecessor; POST cannot choose a path.
-            app.state.reset_confirmation = None
-            try:
-                plan = current_reset_plan()
-                token = secrets.token_urlsafe(32)
-                app.state.reset_confirmation = (token, plan, 'workspace', None)
-                return {"reset_plan": plan, "reset_token": token, "reset_error": None}
-            except (ResetRefused, OSError, ValueError) as error:
-                return {"reset_plan": None, "reset_token": None, "reset_error": str(error)}
-
-    @app.post("/settings/workspace-reset", response_class=JSONResponse)
-    async def reset_workspace_route(request: Request) -> JSONResponse:
-        form = await request.form()
-        csrf = form.get("csrf_token")
-        if not _csrf_valid(str(csrf) if csrf is not None else None, csrf_token):
-            return settings_error("Invalid or missing CSRF token.")
-        return await run_in_threadpool(reset_workspace, form)
-
-    def reset_workspace(form):
-        stamp = changes.context_stamp
-        change = None
-        result = None
-        message, status = 'Workspace Reset refused.', 409
-        try:
-            with admission_lock, app.state.reset_lock:
-                saved = app.state.reset_confirmation
-                app.state.reset_confirmation = None
-                token = form.get('reset_token')
-                if (saved is None or len(saved) < 3 or saved[2] != 'workspace'
-                        or not isinstance(token, str) or not token.isascii()
-                        or not secrets.compare_digest(token, saved[0])):
-                    raise ResetRefused('Reset confirmation is stale or already used. Reload Settings.')
-                if app.state.workspace_tasks.changing:
-                    raise ResetRefused('Workspace maintenance is already in progress.')
-                # Verify the exact preview before revoking any background work.
-                if current_reset_plan() != saved[1]:
-                    raise ResetRefused('Workspace or configuration changed; reload Settings to confirm.')
-                change = app.state.workspace_tasks.begin_change(whole=True)
-            # API-only/queued/write/cleanup work closes its captured resources and
-            # SQLite connections before the existing filesystem safety operation.
-            app.state.workspace_tasks.drain_change(change)
-            with admission_lock, app.state.reset_lock:
-                if current_reset_plan() != saved[1]:
-                    raise ResetRefused('Workspace or configuration changed while work settled.')
-                result = execute_reset(resolved_config_path, saved[1], protected_paths=protected_paths)
-                message, status = result.message, 200 if result.success else 409
-                if result.success or result.workspace_invalidated:
-                    app.state.diagnostics.workspace_reset()
-                    app.state.workspace_tasks.workspace_removed()
-        except (ResetRefused, PaperStorageError, ValueError, RuntimeError, OSError) as error:
-            message, status = str(error), 409
-        finally:
-            if change is not None:
-                with admission_lock:
-                    invalidated = result is not None and (result.success or result.workspace_invalidated)
-                    app.state.workspace_tasks.finish_change(change, notify=not invalidated)
-                    if invalidated:
-                        stamp = workspace_context_changed()
-        return JSONResponse(jsonable_encoder({
-            'reset_plan': None, 'reset_token': None, 'reset_error': message,
-            'reset_success': status == 200, 'reset_result': result,
-        }), status_code=status, headers={'Cache-Control': 'no-store', CONTEXT_HEADER: stamp})
 
     def markdown_reply(request: Request, values: SettingsFormValues, *, message: str,
                        plan=None, contents: str = "", filename: str = "",
@@ -839,6 +756,6 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
         )
 
     install_settings_api(app, resolved_config_path, csrf_token,
-                         reset_preview=reset_preview_context)
+                         reset_preview=logs_reset_preview)
     install_ui(app, csrf_token)
     return app

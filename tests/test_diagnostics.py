@@ -45,8 +45,6 @@ def test_history_survives_restart_and_never_promotes_an_unfinished_prepare(tmp_p
     assert records['run_1']['statistics'] == {'retrieved': 12, 'created': 3}
     assert records['save_1']['outcome'] == 'interrupted'
     assert records['save_1']['details']['reason'] == 'runtime_interrupted'
-    restarted.workspace_reset()
-    assert all(record['before_workspace_reset'] for record in restarted.history()['records'])
     exported = bundle(restarted, 'save_1')
     assert set(exported) == {'manifest.json', 'summary.json', 'events.jsonl', 'README.md'}
     assert json.loads(exported['summary.json'])['records'][0]['outcome'] == 'interrupted'

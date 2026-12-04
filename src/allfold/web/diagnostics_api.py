@@ -79,7 +79,7 @@ def install_diagnostics_api(app):
                 'history_records': len(store.history()['records']),
                 'includes_native': native is not None, 'includes_app_level': False,
                 'description': 'Clear history and diagnostic files for this configuration only. '
-                    'Workspace, settings, browser sessions and downloaded diagnostic bundles are preserved.'},
+                    'Repository, settings, browser sessions and downloaded diagnostic bundles are preserved.'},
                 'reset_token': token, 'reset_error': None}
         except (OSError, ValueError, RuntimeError, TimeoutError):
             return {'reset_plan': None, 'reset_token': None,

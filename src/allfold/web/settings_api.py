@@ -1,5 +1,6 @@
 """UI projections of the shared Settings operations."""
 from pathlib import Path
+from typing import Literal
 from dataclasses import replace
 import os
 import hmac
@@ -159,8 +160,8 @@ def install_settings_api(app, config_path, csrf_token, *, reset_preview):
         return json_response({"message": "Unknown diagnostic"}, 404)
 
     @app.get("/api/ui/settings/reset-preview")
-    def get_reset_preview(scope: str = 'workspace'):
-        return json_response(reset_preview(scope))
+    def get_reset_preview(scope: Literal['logs'] = 'logs'):
+        return json_response(reset_preview())
 
 
 def install_resource_api(app, config_path, csrf_token):

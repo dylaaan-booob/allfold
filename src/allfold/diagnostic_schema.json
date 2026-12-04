@@ -106,7 +106,6 @@
         "workflow_finished",
         "workflow_interrupted",
         "workflow_started",
-        "workspace_reset",
         "recovery_scheduled",
         "recovery_succeeded",
         "recovery_exhausted",
