@@ -19,7 +19,7 @@ from allfold.persistence.body_files import ManagedBodyFiles
 from allfold.persistence.user_state import load_user_state, compare_write_user_state
 from allfold.application.browser_services import BrowserServiceSnapshot
 from safety_config_helpers import current_library
-from library_helpers import seed_uncollected_paper
+from library_helpers import seed_paper
 
 
 def trace_native_adoption(owner, name):
@@ -132,8 +132,8 @@ async def main():
                     observed_at=datetime.now(timezone.utc), target_openalex=identity,
                     candidates=(PdfCandidateFact(stage='P5', rule_id='OPENALEX', url=fallback_url),)),)
             with PaperRepository.open(workspace) as repo:
-                paper = seed_uncollected_paper(repo, workspace, direct_ids=ExternalIds(openalex=identity),
-                    metadata=PaperMetadata(title='Public original body', publication_type='journal', journal='Biometrics',
+                paper = seed_paper(repo, direct_ids=ExternalIds(openalex=identity),
+                    metadata=PaperMetadata(title='Public original body', abstract='Fixture abstract', publication_type='journal', journal='Biometrics',
                         journal_issns=('0006-341X',), discovery_facts=facts))
             state = (await client.get('/api/ui/workspace')).json()
             projected = paper_projection(state, paper.id)
@@ -212,7 +212,7 @@ async def main():
             with PaperRepository.open(workspace) as repo:
                 stored = repo.get(paper.id)
                 assert stored.download.status == ('failed' if expected == 'local_failure' else 'cancelled' if expected in {'stale', 'expired'} else expected)
-                assert stored.collection is None
+                assert stored.completion is None
                 if no_item:
                     # Public HTTP, production Session/Main and reopened SQLite
                     # must retain the exact completed Paper/attempt association.

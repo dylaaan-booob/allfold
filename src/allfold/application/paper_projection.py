@@ -21,11 +21,6 @@ from allfold.source_identity import OpenAlexSource, PreprintPlatform
 from allfold.url_safety import normalize_public_http_url
 
 
-_COLLECTION_WARNINGS = {
-    'client-cleanup': '采集已结束，但客户端关闭时发生错误。',
-    'native-cleanup': '采集已结束，但辅助页面清理失败。',
-    'owner-cleanup': '采集已结束，但浏览器占用释放通知失败。',
-}
 _DOWNLOAD_WARNINGS = {
     'body-file-cleanup': '下载已结束，但临时文件清理失败。',
     'body-native-cleanup': '下载已结束，但辅助页面清理失败。',
@@ -52,17 +47,10 @@ def _metadata_source_payload(source):
     return payload
 
 
-def collection_payload(paper, tasks):
-    saved = paper.collection
-    ended = tasks.ended == 'collection'
-    return dict(status='failed' if ended else paper.collection_status,
-        attempt=saved.attempt if saved else 0,
-        reason='storage-error' if ended else saved.reason if saved else None,
-        warning=_COLLECTION_WARNINGS.get(tasks.collection_warning),
-        active=tasks.collection_active,
-        cleaning_up=tasks.collection_cleaning_up,
-        branches=[dict(name=branch.name, status='failed' if ended and branch.state in {'queued', 'running'} else branch.state)
-                  for branch in saved.branches] if saved else [])
+def completion_payload(completion):
+    if completion is None:
+        return None
+    return dict(asdict(completion), task_id=str(completion.task_id), active=completion.active)
 
 
 def _paper_source(paper):
@@ -87,7 +75,8 @@ def _material_payload(material):
     return dict(id=str(material.material_id), source_version=material.source_version,
                 acquired_at=material.acquired_at.isoformat(), available=material.available,
                 size_bytes=reference.size_bytes, pdf_source=reference.pdf_source,
-                fallback_used=reference.fallback_used)
+                fallback_used=reference.fallback_used, source_url=reference.source_url,
+                display_name=material.display_name, acquisition=material.acquisition)
 
 
 def download_payload(paper, tasks, *, available, connected):
@@ -100,6 +89,7 @@ def download_payload(paper, tasks, *, available, connected):
         item['subsequent_attempted'] = any(later['pdf_attempt'] > item['pdf_attempt'] for later in records[index+1:])
     return dict(status='failed' if ended else saved.status if saved else 'not_started',
         attempt=saved.token.attempt if saved else 0, reason='storage-error' if ended else saved.reason if saved else None,
+        operation=saved.token.operation if saved else None, mode=saved.token.mode if saved else None,
         warning=_DOWNLOAD_WARNINGS.get(tasks.download_warning), source_observations=records,
         active=current is not None, cleaning_up=bool(current and current.cleaning_up),
         available=permitted, unavailable_reason=reason,
@@ -113,7 +103,7 @@ def download_payload(paper, tasks, *, available, connected):
 
 
 def paper_payload(paper: RepositoryPaper, tasks: PaperTaskState, *, repository_open,
-                  download_open, connected) -> dict:
+                  download_open, connected, completion=None) -> dict:
     source_key, source_name = _paper_source(paper)
     proof_keys = {(item.provider, item.version, date_value(item)) for item in paper.preprint_evidence}
     preprints = [item.model_dump(mode='json', exclude_none=True) for item in paper.preprints
@@ -136,7 +126,7 @@ def paper_payload(paper: RepositoryPaper, tasks: PaperTaskState, *, repository_o
         journal_issns=list(paper.actual_journal_issns),
         source_identity=paper.source_identity.model_dump(mode="json") if paper.source_identity else None,
         discovered_at=paper.discovered_at.isoformat() if paper.discovered_at else None,
-        collection=collection_payload(paper.record, tasks),
+        completion=completion_payload(completion or paper.record.completion),
         body_present=paper.record.body is not None, body_acquired=paper.record.body_acquired,
         material=_material_payload(paper.record.material),
         download=download_payload(paper.record, tasks, available=download_open, connected=connected),
@@ -152,8 +142,9 @@ class RepositoryView:
 
 
 class PaperProjection:
-    def __init__(self, host):
+    def __init__(self, host, *, completion=None):
         self._host = host
+        self._completion = completion
 
     def _capture_configuration(self):
         accepted, epoch = self._host.capture_paper_configuration()
@@ -176,7 +167,7 @@ class PaperProjection:
                 read = self._host.read_papers(accepted, epoch, repository)
                 snapshot = repository_snapshot(read.papers, repository_id=repository.repository_id,
                                                revision=read.revision)
-            items = self._project(snapshot.papers, read, accepted.browser)
+            items = self._project(snapshot.papers, read, accepted)
             observation = read.observation
         except PaperDatabaseMissing as error:
             if accepted.workspace_database is not None or self._host.has_observed_database(accepted, epoch):
@@ -195,7 +186,7 @@ class PaperProjection:
         with self._open(accepted, repository_id) as repository:
             read = self._host.read_papers(accepted, epoch, repository, paper_id=paper_id)
         paper, = read.papers
-        payload = self._project((RepositoryPaper(paper),), read, accepted.browser)[paper_id]
+        payload = self._project((RepositoryPaper(paper),), read, accepted)[paper_id]
         result = dict(repository_id=paper.repository_id, revision=read.revision, observation=read.observation, paper=payload)
         if fields:
             result['fields'] = fields_payload(paper, read.revision)
@@ -209,7 +200,7 @@ class PaperProjection:
             raise UnsafePaperDatabase('Different Repository identity') from error
         with repository:
             read = self._host.read_papers(accepted, epoch, repository, paper_ids=paper_ids)
-        items = self._project((RepositoryPaper(paper) for paper in read.papers), read, accepted.browser)
+        items = self._project((RepositoryPaper(paper) for paper in read.papers), read, accepted)
         return dict(repository_id=repository_id, revision=read.revision, observation=read.observation,
             papers=list(items.values()), missing=[paper_id for paper_id in paper_ids if paper_id not in items])
 
@@ -227,8 +218,8 @@ class PaperProjection:
             return dict(health_repository=None, health_config_error=str(error))
         return dict(health_repository=dict(initialized=projection.repository.initialized), health_config_error=None)
 
-    @staticmethod
-    def _project(papers, read, scope):
+    def _project(self, papers, read, accepted):
+        scope = accepted.browser
         by_issn = defaultdict(set)
         for issn, service_id in scope.detached_source_access:
             by_issn[issn].add(service_id)
@@ -237,8 +228,13 @@ class PaperProjection:
                 for issn in journal.identifiers:
                     by_issn[issn].add(journal.access_service_id)
         empty = PaperTaskState()
-        return {paper.paper_id: dict(paper_payload(paper, read.states.get(paper.paper_id, empty),
+        items = {}
+        for paper in papers:
+            completion = (self._completion.observed_state(accepted.workspace_database, paper.record.repository_id,
+                paper.paper_id, paper.record.completion) if self._completion is not None else paper.record.completion)
+            items[paper.paper_id] = dict(paper_payload(paper, read.states.get(paper.paper_id, empty),
                 repository_open=read.admission.workspace_open, download_open=read.admission.browser_open,
-                connected=read.connected), observation=read.observation,
+                connected=read.connected, completion=completion), observation=read.observation,
                 access_service_ids=sorted({service_id for issn in paper.actual_journal_issns
-                                           for service_id in by_issn.get(issn, ())})) for paper in papers}
+                                           for service_id in by_issn.get(issn, ())}))
+        return items

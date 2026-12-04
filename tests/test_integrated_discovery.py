@@ -238,9 +238,6 @@ def test_europe_pmc_preserves_explicit_relations_and_per_version_dates(versions,
     assert any(d.record_id == 'PPR:PPR3' and d.version == '3' and d.year == 2025 for d in paper.date_evidence)
     if expected:
         assert any(d.record_id == 'PPR:PPR1' and d.first_version and d.day is None for d in paper.date_evidence)
-        from allfold.application.necessary_metadata import necessary_requests
-        assert necessary_requests((formal,preprint), root_ids={('doi','10.5555/formal')},
-            providers=('arxiv','biorxiv','medrxiv')) == ()
 
 
 @pytest.mark.parametrize('provider', ['dblp', 'zbmath'])

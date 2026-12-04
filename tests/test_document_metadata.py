@@ -1,16 +1,28 @@
-"""Fixed native task adapter, captured authority and actual worker settlement."""
-from concurrent.futures import Future, ThreadPoolExecutor
-from threading import Event
-import time
+"""Fixed native DTO, shared Web Completion and captured Browser authority."""
 
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing, contextmanager
+import json
+import sqlite3
+from time import time
+from uuid import uuid4
+
+import httpx
 import pytest
 
-from allfold.application.collection_runtime import WorkspaceRegistry
-from allfold.application.document_metadata import document_metadata_branch
-from allfold.application.task_clients import IndependentClientFactory
+from allfold.application.document_metadata import validate_document_metadata
+from allfold.application.paper_projection import PaperProjection
+from allfold.application.research import ReadRequest
 from allfold.models import ExternalIds
-from allfold.persistence.paper_repository import PaperMetadata, PaperRepository
-from library_helpers import research_fixture, submit_test_collection
+from allfold.persistence.paper_database import DATABASE_NAME
+from allfold.persistence.paper_repository import InvalidPaperState, StaleWriteError
+from electron_test_helpers import PendingBridge
+from safety_config_helpers import current_library
+from test_metadata_completion import admit, application, finished, saved_paper, select, settled, target
+
+
+DOI = '10.5555/formal'
+ABSTRACT = 'Background\nA short result.'
 
 
 def pdf_clues(**changes):
@@ -18,111 +30,89 @@ def pdf_clues(**changes):
         observed_at='2026-11-13T01:02:03.000Z', platform='nature', content_type='journal-article',
         identifiers=[], candidates=[], diagnostics=[]) | changes
 
-def envelope(*, abstract='Background\nA short result.', dates=None, diagnostics=()):
-    return {'outcome': 'retrieved', 'metadata_status': 'partial' if set(diagnostics) & {'abstract_candidate_failed', 'abstract_budget_exceeded', 'date_scan_failed'} else 'complete', 'pdf_clues': pdf_clues(), 'metadata': {'dates': dates if dates is not None else [
-        {'value': '2020-05-02', 'precision': 'day'}], 'abstract': abstract},
-        'extraction_diagnostics': list(diagnostics),
-        'diagnostics_status': {'available': False, 'incomplete': True}}
+
+def envelope(*, abstract=ABSTRACT, dates=None, diagnostics=()):
+    partial = {'abstract_candidate_failed', 'abstract_budget_exceeded', 'date_scan_failed'}
+    return {'outcome': 'retrieved', 'metadata_status': 'partial' if partial.intersection(diagnostics) else 'complete',
+        'pdf_clues': pdf_clues(), 'metadata': {'dates': dates if dates is not None else [
+            {'value': '2020-05-02', 'precision': 'day'}], 'abstract': abstract},
+        'extraction_diagnostics': list(diagnostics), 'diagnostics_status': {'available': False, 'incomplete': True}}
 
 
-def test_pdf_persistence_capacity_keeps_fields_and_partial_candidates():
-    from allfold.application.document_metadata import validate_document_metadata
-    value=envelope(abstract='Observed abstract.')
-    value['pdf_clues']['candidates']=[{'stage':'P3','rule_id':'GENERIC','field':'citation_pdf_url',
-        'url':f'https://cdn.example.org/body-{index}.pdf'} for index in range(400)]
-    assert len(__import__('json').dumps(value['pdf_clues']).encode())<65536
-    result=validate_document_metadata(value,target_doi='10.5555/formal')
-    facts,=result.delta.discovery_facts
-    assert result.delta.abstract=='Observed abstract.' and result.delta.ordinary_dates
-    assert facts.status=='partial' and 'overflow' in facts.diagnostics
-    assert facts.candidates and len(facts.model_dump_json().encode())<=65536
-    assert len(facts.candidates)<400
+def no_provider(request):
+    raise AssertionError(f'Explicit Web Completion must not call a Provider: {request.url.host}')
 
 
-class Bridge:
-    def __init__(self):
-        self.started = Event()
-        self.canceled = Event()
-        self.cancel_targets = []
-        self.operation = Future()
-        self.calls = []
-
-    def execute(self, action, data, *args, **kwargs):
-        self.calls.append((action, data, kwargs))
-        assert action != 'release_workflow_pages'
-        self.started.set()
-        return self.operation
-
-    def cancel_task(self, workflow_id, task_id):
-        self.cancel_targets.append((workflow_id, task_id))
-        self.canceled.set()
+@contextmanager
+def web_completion(tmp_path, **fields):
+    bridge = PendingBridge()
+    with application(tmp_path, no_provider, bridge) as research:
+        workspace = target(research, 'Document')
+        paper = admit(research, workspace, ExternalIds(doi=DOI), publication_type='journal', **fields)
+        ticket = research.completion.start(workspace.repository_id, paper.id, 'web')
+        try:
+            assert bridge.dispatched.wait(2)
+            yield research, workspace, paper, ticket, bridge
+        finally:
+            if bridge.future and not bridge.future.done():
+                bridge.future.set_result(envelope())
 
 
-def start(tmp_path, bridge, **kwargs):
-    path = tmp_path / 'workspace'
-    path.mkdir()
-    with PaperRepository.create(path):
-        pass
-    factory = IndependentClientFactory(tmp_path / 'missing-config.yaml')
-    registry = WorkspaceRegistry(path, factory=factory, bridge=bridge)
-    before_register = kwargs.pop('before_register', None)
-    direct_ids = kwargs.pop('direct_ids', ExternalIds(doi='10.5555/formal'))
-    branches = kwargs.pop('branches', (document_metadata_branch(),))
-    task = submit_test_collection(registry, register=False, direct_ids=direct_ids,
-        metadata=PaperMetadata(title='Original'), branches=branches, **kwargs)
-    if before_register:
-        before_register(path, task)
-    registry.register(task)
-    return path, registry, task
-
-
-def settle(registry, bridge):
-    if not bridge.operation.done():
-        bridge.operation.set_result(envelope())
-    registry.shutdown()
-    registry.join()
-
-
-def test_real_registry_native_payload_and_normal_page_close_preserve_verified_result(tmp_path):
-    bridge = Bridge()
-    path, registry, task = start(tmp_path, bridge, caller_deadline=time.monotonic() + 6)
-    try:
-        assert bridge.started.wait(2)
-        action, payload, options = bridge.calls[0]
+def test_real_native_contract_preserves_detached_dates_pdf_and_shared_membership(tmp_path):
+    with web_completion(tmp_path) as (research, workspace, paper, ticket, bridge):
+        action, payload = bridge.calls[0]
         assert action == 'extract_paper_metadata'
-        assert payload['identity'] == {'doi': '10.5555/formal'}
-        assert payload['paper_id'] == str(task.paper_id)
-        assert len(payload['workspace_identity']) == 64
-        assert payload['workspace_identity'] != str(task.repository_id)
-        assert payload['wantAbstract'] is True
-        assert 0 < payload['deadline_ms'] - int(time.time() * 1000) <= 6000
+        assert payload['identity'] == {'doi': DOI}
+        assert payload['paper_id'] == str(paper.id)
+        assert len(payload['workspace_identity']) == 64 and payload['wantAbstract'] is True
+        assert 0 < payload['deadline_ms'] - int(time() * 1000) <= 600000
+        assert payload['workflow_id'] == payload['task_id'] == ticket.task_id.hex
         assert not set(payload) & {'service_scope', 'service_id', 'service_entry'}
-        assert 'verify_recovery' not in options
-        # Main returns this small evidence only after its actual work-page close.
-        assert not task.future.done() and registry.active
-        bridge.operation.set_result(envelope())
-        paper = task.future.result(3)
-        assert paper.collection_status == 'completed'
-        assert paper.metadata.abstract == 'Background\nA short result.'
-        assert paper.metadata.ordinary_dates == ('2020-05-02',)
-        assert [item[0] for item in bridge.calls] == ['extract_paper_metadata']
-    finally:
-        settle(registry, bridge)
+        with pytest.raises(InvalidPaperState):
+            research.completion.start(workspace.repository_id, paper.id, 'api')
+        with research.host.research_repository(expected_repository_id=workspace.repository_id) as repository:
+            repository.exclude(workspace.workspace_id, direct_ids=ExternalIds(doi=DOI))
+            assert repository.workspace_snapshot(workspace.workspace_id)[2] == ()
+
+        native = envelope()
+        native['pdf_clues'] = pdf_clues(candidates=[{'stage': 'P3', 'rule_id': 'R037',
+            'field': 'citation_pdf_url', 'url': 'https://cdn.example/Paper.PDF?signature=temporary'}])
+        bridge.future.set_result(native)
+        result = finished(research, paper)
+        assert result.completion.status == 'completed'
+        assert result.metadata.abstract == ABSTRACT
+        assert result.metadata.ordinary_dates == ('2020-05-02',)
+        fact, = result.metadata.discovery_facts
+        assert fact.target_doi == DOI and fact.status == 'complete'
+        assert fact.candidates[0].url is None and fact.candidates[0].refresh.landing_url == fact.landing_url
+        assert [action for action, _ in bridge.calls] == ['extract_paper_metadata']
 
 
-@pytest.mark.parametrize('diagnostic', ['abstract_candidate_failed', 'abstract_budget_exceeded', 'date_scan_failed'])
-def test_partial_scanner_saves_dates_but_branch_remains_failed(tmp_path, diagnostic):
-    bridge = Bridge()
-    path, registry, task = start(tmp_path, bridge)
-    try:
-        assert bridge.started.wait(2)
-        bridge.operation.set_result(envelope(abstract=None, diagnostics=(diagnostic,)))
-        paper = task.future.result(3)
-        assert paper.collection_status == 'failed'
-        assert paper.metadata.ordinary_dates == ('2020-05-02',)
-        assert paper.collection.branches[0].reason == 'DocumentMetadataPartial'
-    finally:
-        settle(registry, bridge)
+@pytest.mark.parametrize('failed', ['metadata', 'pdf', 'partial-metadata'])
+def test_independent_scanner_results_survive_partial_completion(tmp_path, failed):
+    with web_completion(tmp_path) as (research, _, paper, _, bridge):
+        value = envelope()
+        if failed == 'metadata':
+            value.update(metadata=None, metadata_status='failed', extraction_diagnostics=['metadata_extraction_failed'])
+            value['pdf_clues'] = pdf_clues(candidates=[{
+                'stage': 'P4', 'rule_id': 'R037', 'url': 'https://cdn.example/main.pdf'}])
+        elif failed == 'pdf':
+            value['pdf_clues'] = pdf_clues(status='failed', diagnostics=['pdf_parse_failed'])
+        else:
+            value = envelope(abstract=None, diagnostics=('abstract_candidate_failed',))
+
+        bridge.future.set_result(value)
+        result = finished(research, paper)
+        assert result.completion.status == 'partial'
+        if failed == 'metadata':
+            assert result.metadata.abstract is None and not result.metadata.ordinary_dates
+            assert result.metadata.discovery_facts[0].candidates[0].url == 'https://cdn.example/main.pdf'
+        elif failed == 'pdf':
+            assert result.metadata.abstract == ABSTRACT
+            assert result.metadata.discovery_facts[0].status == 'failed'
+        else:
+            assert result.metadata.abstract is None
+            assert result.metadata.ordinary_dates == ('2020-05-02',)
 
 
 @pytest.mark.parametrize('bad', [
@@ -134,196 +124,162 @@ def test_partial_scanner_saves_dates_but_branch_remains_failed(tmp_path, diagnos
     envelope(abstract='😀' * 32769),
     envelope(abstract='Unsafe\x00text'),
     envelope(diagnostics=('untrusted-detail',)),
+    envelope() | {'pdf_clues': pdf_clues(status='failed')},
+    envelope() | {'pdf_clues': pdf_clues(diagnostics=['raw page error'])},
+    envelope() | {'pdf_clues': pdf_clues(candidates=[
+        {'stage': 'P4', 'rule_id': 'R037', 'url': 'https://cdn.example/main.pdf', 'body': 'secret'}])},
 ])
-def test_failed_or_invalid_native_result_never_becomes_empty_success(tmp_path, bad):
-    bridge = Bridge()
-    path, registry, task = start(tmp_path, bridge)
-    try:
-        assert bridge.started.wait(2)
-        bridge.operation.set_result(bad)
-        paper = task.future.result(3)
-        assert paper.collection_status == 'failed'
-        assert paper.metadata.abstract is None and paper.metadata.ordinary_dates == ()
-    finally:
-        settle(registry, bridge)
+def test_invalid_native_completion_never_commits_any_fields(tmp_path, bad):
+    with web_completion(tmp_path) as (research, _, paper, _, bridge):
+        bridge.future.set_result(bad)
+        result = finished(research, paper)
+        assert result.completion.status == 'failed'
+        assert result.metadata.abstract is None and not result.metadata.ordinary_dates and not result.metadata.discovery_facts
 
 
-@pytest.mark.parametrize('edited', ['Already filled by API.', None])
-def test_current_read_skips_abstract_without_renewing_manual_generation(tmp_path, edited):
-    def edit(path, task):
-        with PaperRepository.open(path) as repository:
-            repository.edit_metadata(task.token.write, {'abstract': edited, 'title': 'Manual title'})
-    bridge = Bridge()
-    path, registry, task = start(tmp_path, bridge, before_register=edit)
-    try:
-        assert bridge.started.wait(2)
-        assert bridge.calls[0][1]['wantAbstract'] is False
-        bridge.operation.set_result(envelope())
-        paper = task.future.result(3)
-        assert paper.metadata.abstract == edited
-        assert paper.metadata.title == 'Manual title'
-        assert paper.metadata.ordinary_dates == ('2020-05-02',)
-    finally:
-        settle(registry, bridge)
+def test_manual_edit_fences_late_abstract_and_new_explicit_task_can_fill_after_clear(tmp_path):
+    with web_completion(tmp_path) as (research, workspace, paper, first, bridge):
+        with research.host.research_repository(expected_repository_id=workspace.repository_id) as repository:
+            repository.edit_metadata(paper.token, {'abstract': None, 'title': 'Edited title'})
+
+        bridge.future.set_result(envelope())
+        result = finished(research, paper)
+        assert result.completion.status == 'completed'
+        assert result.metadata.title == 'Edited title' and result.metadata.abstract is None
+        assert result.metadata.ordinary_dates == ('2020-05-02',)
+
+        bridge.dispatched.clear()
+        second = research.completion.start(workspace.repository_id, paper.id, 'web')
+        assert second.task_id != first.task_id
+        assert bridge.dispatched.wait(2)
+        assert bridge.calls[-1][1]['wantAbstract']
+        bridge.future.set_result(envelope(abstract='Fresh explicit abstract.'))
+        assert finished(research, paper).metadata.abstract == 'Fresh explicit abstract.'
 
 
-def test_legal_empty_and_json_ld_warning_are_completed_not_failed(tmp_path):
-    bridge = Bridge()
-    path, registry, task = start(tmp_path, bridge)
-    try:
-        assert bridge.started.wait(2)
-        bridge.operation.set_result(envelope(abstract=None, dates=[], diagnostics=('json_ld_invalid',)))
-        paper = task.future.result(3)
-        assert paper.collection_status == 'completed'
-        assert paper.metadata.abstract is None and paper.metadata.ordinary_dates == ()
-    finally:
-        settle(registry, bridge)
+def test_retry_recovers_exact_terminal_state_after_a_busy_repository(tmp_path):
+    with web_completion(tmp_path) as (research, workspace, paper, ticket, bridge):
+        database = research.host.accepted.config.output_dir / DATABASE_NAME
+        with closing(sqlite3.connect(database)) as writer:
+            writer.execute('BEGIN IMMEDIATE')
+            bridge.future.set_result({'diagnostic': {'code': 'document_changed'}})
+            assert settled(lambda: not research.host.active)
+            with research.host.research_repository(read_only=True, expected_repository_id=workspace.repository_id) as repository:
+                assert repository.read_completion(paper.id).active
+            observed = research.read(ReadRequest(scope='completion', repository_id=workspace.repository_id,
+                paper_id=paper.id))['completion']
+            assert (observed.task_id, observed.status, observed.reason) == (ticket.task_id, 'failed', 'storage_error')
+            projection = PaperProjection(research.host, completion=research.completion)
+            completion = projection.single(paper.id, workspace.repository_id)['paper']['completion']
+            assert completion['status'] == 'failed' and not completion['active']
+            writer.rollback()
+
+        with pytest.raises(StaleWriteError):
+            research.completion.retry(workspace.repository_id, paper.id, uuid4())
+        assert research.completion.read(workspace.repository_id, paper.id).task_id == ticket.task_id
+        bridge.dispatched.clear()
+        retry = research.completion.retry(workspace.repository_id, paper.id, ticket.task_id)
+        assert retry.task_id != ticket.task_id
+        assert bridge.dispatched.wait(2)
+        bridge.future.set_result(envelope())
+        result = finished(research, paper)
+        assert result.completion.status == 'completed'
+        assert result.metadata.abstract == ABSTRACT
 
 
-def test_service_report_retains_bounded_native_annotations_and_partial_diagnostics():
-    from allfold.application.document_metadata import validate_document_metadata
-    value = envelope(abstract=None, diagnostics=('abstract_budget_exceeded',))
-    value['recovery'] = {'attempts': 1}
-    report = validate_document_metadata(value)
-    assert report.partial and report.diagnostics == ('abstract_budget_exceeded',)
-    assert report.recovery == value['recovery'] and report.diagnostics_status == value['diagnostics_status']
-    assert report.delta.ordinary_dates == ('2020-05-02',)
-    assert report.delta.discovery_facts[0].status == 'complete'
-
-
-@pytest.mark.parametrize('confirmed', [None, 'https://article.example/paper#route'])
-def test_doi_free_native_task_requires_explicit_upstream_article_confirmation(tmp_path, confirmed):
-    bridge = Bridge()
-    path, registry, task = start(tmp_path, bridge, direct_ids=ExternalIds(pmid='123'),
-        branches=(document_metadata_branch(confirmed_article_url=confirmed),))
-    try:
-        if confirmed:
-            assert bridge.started.wait(2)
-            assert bridge.calls[0][1]['identity'] == {'confirmed_article_url': confirmed}
-            bridge.operation.set_result(envelope())
-        paper = task.future.result(3)
-        assert paper.collection_status == ('completed' if confirmed else 'failed')
-        assert paper.metadata.abstract == ('Background\nA short result.' if confirmed else None)
-        if not confirmed:
-            assert not bridge.started.is_set()
-    finally:
-        settle(registry, bridge)
-
-
-def test_workspace_exclusion_preserves_shared_native_operation(tmp_path):
-    bridge = Bridge()
-    path, registry, task = start(tmp_path, bridge)
-    try:
-        assert bridge.started.wait(2)
-        with registry.paper_gate(), PaperRepository.open(path) as repository:
-            paper = repository.get(task.paper_id)
-            workspace = research_fixture(repository)
-            repository.exclude(workspace.id, direct_ids=ExternalIds(doi=paper.primary_identity.value))
-            assert repository.workspace_snapshot(workspace.id)[2] == ()
-        bridge.operation.set_result(envelope())
-        paper = task.future.result(3)
-        assert paper.collection_status == 'completed'
-        assert paper.metadata.abstract == 'Background\nA short result.'
-        assert paper.metadata.ordinary_dates == ('2020-05-02',)
-        assert len(bridge.calls) == 1
-    finally:
-        settle(registry, bridge)
-
-
-def test_service_revocation_cancels_native_extraction_and_waits_for_actual_cleanup(tmp_path):
-    from allfold.application.browser_runtime import BrowserTaskLock
-    from allfold.application.coordinators.login import LoginCoordinator
-    from allfold.application.workspace_tasks import WorkspaceTaskHost
-    from test_login import login_fixture, Native, opened
-
-    config, services = login_fixture(tmp_path, count=2)
-    service, login_native = services[-1], Native()
-    login = LoginCoordinator(login_native, BrowserTaskLock())
-    login.start(config, manual_service_id=service.id)
-    _, _, ready = login_native.operations.get(timeout=2)
-    ready.set_result(opened(17))
-    login.join()
-    path = tmp_path / 'workspace'
-    path.mkdir()
-    with PaperRepository.create(path):
-        pass
-    bridge = Bridge()
-    host = WorkspaceTaskHost(config, login=login, bridge=bridge)
-    try:
-        task = submit_test_collection(host.current(), direct_ids=ExternalIds(doi='10.5555/scoped'),
-            metadata=PaperMetadata(title='Scoped'), branches=(document_metadata_branch(),), service_id=service.id)
-        assert bridge.started.wait(2)
-        payload = bridge.calls[0][1]
-        assert payload['service_id'] == service.id
-        assert payload['service_entry'] is None and len(payload['service_scope']['scope_id']) == 64
-        login.invalidate_pages([17])
-        change = host.begin_change(services=(service.id,))
+def test_service_revocation_waits_for_actual_native_cleanup_and_rejects_late_result(tmp_path):
+    config, _, journal, service = current_library(tmp_path)
+    bridge = PendingBridge()
+    with application(tmp_path, no_provider, bridge, config=config) as research:
+        workspace = target(research, 'Scoped document')
+        paper = admit(research, workspace, ExternalIds(doi=DOI), publication_type='journal',
+            journal=journal.name, journal_issns=(journal.issn,))
+        research.completion.start(workspace.repository_id, paper.id, 'web')
         try:
-            with ThreadPoolExecutor(max_workers=1) as pool:
-                drained = pool.submit(host.drain_change, change)
-                try:
-                    assert bridge.canceled.wait(2)
-                    assert bridge.cancel_targets == [(payload['workflow_id'], payload['task_id'])]
-                    assert not drained.done() and not task.future.done()
-                finally:
-                    bridge.operation.set_result(envelope())
-                drained.result(3)
+            assert bridge.dispatched.wait(2)
+            _, payload = bridge.calls[0]
+            assert payload['service_id'] == service.id
+            change = research.host.begin_change(services=(service.id,))
+            try:
+                with ThreadPoolExecutor(max_workers=1) as pool:
+                    drained = pool.submit(research.host.drain_change, change)
+                    try:
+                        assert settled(lambda: bridge.cancelled_tasks) == [(payload['workflow_id'], payload['task_id'])]
+                        assert not drained.done() and saved_paper(research, paper).completion.active
+                    finally:
+                        bridge.future.set_result(envelope())
+                    drained.result(3)
+            finally:
+                research.host.finish_change(change)
         finally:
-            host.finish_change(change)
-        paper = task.future.result(3)
-        assert paper.collection_status == 'cancelled'
-        assert paper.metadata.abstract is None and paper.metadata.ordinary_dates == ()
-    finally:
-        if not bridge.operation.done():
-            bridge.operation.set_result(envelope())
-        host.shutdown()
-        host.join()
+            if bridge.future and not bridge.future.done():
+                bridge.future.set_result(envelope())
+        result = finished(research, paper)
+        assert (result.completion.status, result.completion.reason) == ('cancelled', 'authority_revoked')
+        assert result.metadata.abstract is None and not result.metadata.ordinary_dates
 
 
-def test_composite_document_saves_bounded_pdf_facts_once_under_original_attempt(tmp_path):
-    bridge = Bridge()
-    path, registry, task = start(tmp_path, bridge)
-    try:
-        assert bridge.started.wait(2)
-        value = envelope()
-        value['pdf_clues'] = pdf_clues(candidates=[{'stage': 'P3', 'rule_id': 'R037',
-            'field': 'citation_pdf_url', 'url': 'https://cdn.example/Paper.PDF?signature=temporary'}])
-        bridge.operation.set_result(value)
-        paper = task.future.result(3)
-        assert paper.collection_status == 'completed'
-        facts, = paper.metadata.discovery_facts
-        assert facts.target_doi == '10.5555/formal'
-        assert facts.status == 'complete' and facts.landing_url == 'https://www.nature.com/articles/one'
-        assert facts.candidates[0].url is None
-        assert facts.candidates[0].refresh.landing_url == facts.landing_url
-        assert paper.collection.branches[0].last_sequence == 2
-    finally:
-        settle(registry, bridge)
+def test_partial_api_falls_back_to_web_and_retry_replans_failed_api_work(tmp_path):
+    bridge = PendingBridge()
+    doi_calls = []
+
+    def respond(request):
+        if request.url.host == 'api.openalex.org':
+            return httpx.Response(200, json={'meta': {'count': 0}, 'results': []})
+        if request.url.path.endswith('/esearch.fcgi'):
+            return httpx.Response(200, json={'esearchresult': {'count': '0', 'idlist': []}})
+        filters = request.url.params['filter']
+        if filters == 'doi:' + DOI:
+            doi_calls.append(filters)
+            if len(doi_calls) == 1:
+                return httpx.Response(403)
+            return httpx.Response(200, json={'message': {'total-results': 1, 'items': [
+                {'DOI': DOI, 'type': 'journal-article', 'abstract': 'Verified API abstract.'}]}})
+        return httpx.Response(200, json={'message': {'total-results': 0, 'items': []}})
+
+    with application(tmp_path, respond, bridge) as research:
+        other = target(research, 'First')
+        paper = admit(research, other, ExternalIds(doi=DOI), publication_type='journal')
+        workspace = target(research, 'Selected', other.repository_id)
+        assert select(research, workspace, paper_id=paper.id).status == 'selected'
+        try:
+            assert bridge.dispatched.wait(2)
+            assert saved_paper(research, paper).completion.operation == 'web'
+            bridge.future.set_result(envelope(abstract=None))
+            result = finished(research, paper)
+            assert result.completion.status == 'partial'
+            assert result.metadata.ordinary_dates == ('2020-05-02',)
+            assert any(item.provider == 'pubmed' and item.capability == 'doi-confirmation' and item.status == 'empty'
+                       for item in result.metadata.lookups)
+
+            research.completion.retry(workspace.repository_id, paper.id, result.completion.task_id)
+            retried = finished(research, paper)
+            assert retried.completion.status == 'completed' and retried.completion.operation == 'api'
+            assert retried.metadata.abstract == 'Verified API abstract.'
+            assert len(doi_calls) == 2 and len(bridge.calls) == 1
+        finally:
+            if bridge.future and not bridge.future.done():
+                bridge.future.set_result(envelope())
 
 
-@pytest.mark.parametrize('failed', ['metadata', 'pdf'])
-def test_independent_document_failure_preserves_other_success(tmp_path, failed):
-    bridge = Bridge()
-    path, registry, task = start(tmp_path, bridge)
-    try:
-        assert bridge.started.wait(2)
-        value = envelope()
-        if failed == 'metadata':
-            value.update(metadata=None, metadata_status='failed', extraction_diagnostics=['metadata_extraction_failed'])
-            value['pdf_clues'] = pdf_clues(candidates=[{'stage': 'P4', 'rule_id': 'R037', 'url': 'https://cdn.example/main.pdf'}])
-        else:
-            value['pdf_clues'] = pdf_clues(status='failed', diagnostics=['pdf_parse_failed'])
-        bridge.operation.set_result(value)
-        paper = task.future.result(3)
-        assert paper.collection_status == 'failed'
-        if failed == 'metadata':
-            assert paper.metadata.abstract is None and not paper.metadata.ordinary_dates
-            assert paper.metadata.discovery_facts[0].candidates[0].url == 'https://cdn.example/main.pdf'
-        else:
-            assert paper.metadata.abstract == 'Background\nA short result.'
-            assert paper.metadata.discovery_facts[0].status == 'failed'
-    finally:
-        settle(registry, bridge)
+def test_pdf_persistence_capacity_keeps_fields_and_partial_candidates():
+    value = envelope(abstract='Observed abstract.')
+    value['pdf_clues']['candidates'] = [{'stage': 'P3', 'rule_id': 'GENERIC', 'field': 'citation_pdf_url',
+        'url': f'https://cdn.example.org/body-{index}.pdf'} for index in range(400)]
+    assert len(json.dumps(value['pdf_clues']).encode()) < 65536
+    result = validate_document_metadata(value, target_doi=DOI)
+    assert result.abstract == 'Observed abstract.' and result.dates and result.partial
+    assert result.facts.status == 'partial' and 'overflow' in result.facts.diagnostics
+    assert 0 < len(result.facts.candidates) < 400 and len(result.facts.model_dump_json().encode()) <= 65536
+
+
+def test_snapshot_dates_have_no_old_count_veto_and_keep_native_annotations():
+    dates = [{'value': f'{year}-01-02', 'precision': 'day'} for year in range(1700, 2000)]
+    value = envelope(dates=dates)
+    value['recovery'] = {'attempts': 1}
+    result = validate_document_metadata(value)
+    assert len(result.dates) == 300 and result.abstract == ABSTRACT
+    assert result.recovery == value['recovery'] and result.diagnostics_status == value['diagnostics_status']
 
 
 def test_pdf_only_validator_keeps_transient_current_candidate_and_durable_refresh_separate():
@@ -389,35 +345,3 @@ def test_invalid_reader_context_preserves_independent_current_pdf(change):
     assert result.current_candidates[0].url == body
     assert result.current_candidates[0].referer == value['pdf_clues']['candidates'][0]['referer']
     assert 'invalid-url' in result.facts.diagnostics
-
-
-@pytest.mark.parametrize('change', [
-    {'candidates': [{'stage': 'P4', 'rule_id': 'R037', 'url': 'https://cdn.example/main.pdf', 'body': 'secret'}]},
-    {'identifiers': [{'kind': 'pii', 'value': 'secret', 'rule_id': 'R024', 'cookie': 'secret'}]},
-    {'status': 'failed'},
-    {'status': 'complete', 'diagnostics': ['pdf_parse_failed']},
-    {'diagnostics': ['raw page error']},
-])
-def test_invalid_pdf_contract_invalidates_composite_before_any_emit(tmp_path, change):
-    bridge = Bridge()
-    path, registry, task = start(tmp_path, bridge)
-    try:
-        assert bridge.started.wait(2)
-        value = envelope()
-        value['pdf_clues'] = pdf_clues(**change)
-        bridge.operation.set_result(value)
-        paper = task.future.result(3)
-        assert paper.collection_status == 'failed'
-        assert paper.metadata.abstract is None and not paper.metadata.discovery_facts
-    finally:
-        settle(registry, bridge)
-
-
-def test_snapshot_dates_have_no_old_count_veto_or_document_envelope():
-    from allfold.application.document_metadata import validate_document_metadata
-    dates = [{'value': f'{year}-01-02', 'precision': 'day'} for year in range(1700, 2000)]
-    value = envelope(dates=dates)
-    assert 'document' not in value
-    result = validate_document_metadata(value)
-    assert len(result.delta.ordinary_dates) == 300
-    assert result.delta.abstract == 'Background\nA short result.'

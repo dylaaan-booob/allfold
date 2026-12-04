@@ -1714,7 +1714,7 @@ def test_explicit_unsupported_target_never_dispatches_any_stage_even_with_bound_
 
 @pytest.mark.parametrize('content_type', ['journal-article', 'conference-paper', 'unknown'])
 @pytest.mark.parametrize('cached', [False, True])
-def test_article_or_unknown_target_keeps_own_repository_preprint_p5(content_type, cached):
+def test_typed_formal_paper_does_not_accept_a_preprint_work_with_the_same_reported_doi(content_type, cached):
     from allfold.pdf_facts import openalex_discovery_facts
     paper = replace(target('unknown.example.org'), content_type=content_type)
     raw = {'doi': paper.doi, 'type': 'preprint', 'best_oa_location': {
@@ -1727,8 +1727,12 @@ def test_article_or_unknown_target_keeps_own_repository_preprint_p5(content_type
             return raw
     result = PdfDiscovery(paper, facts=facts, io=IO()).run(lambda c: calls.append(c.url)
         or CandidateResult.pdf(transfer_complete=True))
-    assert calls == ([] if cached else ['openalex']) + ['https://repository.example.org/Preprint.PDF']
-    assert (result.status, result.pdf_source) == ('transferred', 'P5')
+    if content_type == 'unknown':
+        assert calls == ([] if cached else ['openalex']) + ['https://repository.example.org/Preprint.PDF']
+        assert (result.status, result.pdf_source) == ('transferred', 'P5')
+    else:
+        assert calls == ['openalex']
+        assert result.status == 'exhausted'
 
 @pytest.mark.parametrize('preceded_by_failure',[False,True])
 def test_unavailable_condition_continues_without_creating_fallback(preceded_by_failure):

@@ -11,14 +11,18 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 
-from allfold.application import body_downloads, collection_runtime, dynamic_dispatch
+from allfold.application import body_downloads, workspace_registry, dynamic_dispatch
 from allfold.models import ExternalIds
 from allfold.pdf_facts import PdfDiscoveryFacts
 from allfold.persistence.paper_repository import PaperRepository
 from allfold.web.app import create_app
 from electron_test_helpers import PendingBridge
-from library_application_helpers import create_paper, download_qualification
+from library_application_helpers import create_paper as create_test_paper, download_qualification
 from library_helpers import research_fixture, seed_body
+
+
+def create_paper(tmp_path, **metadata):
+    return create_test_paper(tmp_path, **{'abstract': 'Saved Abstract', **metadata})
 
 
 @pytest.mark.parametrize('mapping', [
@@ -282,7 +286,7 @@ def test_public_lww_empty_viewer_uses_only_its_captured_oce_capability(tmp_path,
                 assert 'service_id' not in data
         assert task.authority.service_id is None and task.access_operation is None and not task.authority.native_access().payload()
         saved = read_paper(workspace, paper.id)
-        assert saved.metadata == paper.metadata and saved.collection_status == 'not_started'
+        assert saved.metadata == paper.metadata
         projection = client.get('/api/ui/workspace').json()['papers'][0]
         if oce_context == 'permitted' or fallback:
             assert result.status == 'completed' and saved.body.pdf_source == ('P5' if fallback else 'P4') and saved.body.fallback_used
@@ -390,7 +394,7 @@ def test_public_download_reuses_exact_attempt_and_projects_durable_completion(tm
     }
     now = [time.monotonic()]
     clock = SimpleNamespace(monotonic=lambda: now[0], time=time.time)
-    for module in (body_downloads, collection_runtime, dynamic_dispatch):
+    for module in (body_downloads, workspace_registry, dynamic_dispatch):
         monkeypatch.setattr(module, 'time', clock)
     with TestClient(app, base_url='http://localhost') as client:
         snapshot = client.get('/api/ui/workspace').json()
@@ -575,6 +579,9 @@ def test_workspace_exclusion_preserves_local_access_to_shared_original(tmp_path,
 
     config, workspace, paper = create_paper(tmp_path)
     doi = ExternalIds(doi=paper.primary_identity.value)
+    local = workspace / 'Documents' / 'retained.pdf'
+    local.parent.mkdir()
+    local.write_bytes(b'%PDF-retained')
     with PaperRepository.open(workspace) as repository:
         first = research_fixture(repository)
         second = repository.create_workspace('Other study')
@@ -600,7 +607,7 @@ def test_workspace_exclusion_preserves_local_access_to_shared_original(tmp_path,
         response = client.post(f'/api/papers/{paper.id}/body/download',
                                json=request | dict(qualification=download_qualification(download)))
         assert response.status_code == 200, response.text
-        assert seen == [(paper, 'open', workspace)]
+        assert not seen and response.json()['outcome'] == 'existing'
         item = response.json()['paper']
         assert item['body_present'] and item['body_acquired'] and not app.state.workspace_tasks.active
         assert item['material']['id'] == str(paper.material.material_id)
@@ -610,7 +617,7 @@ def test_workspace_exclusion_preserves_local_access_to_shared_original(tmp_path,
             assert repository.get(paper.id) == paper
 
 
-def test_public_download_refuses_preprint_before_reserving_or_reading_sources(tmp_path):
+def test_public_download_refuses_preprint_without_a_verified_platform_entrance(tmp_path):
     import httpx
     from allfold.persistence.paper_models import PaperMetadata
     from library_helpers import seed_paper
@@ -620,7 +627,7 @@ def test_public_download_refuses_preprint_before_reserving_or_reading_sources(tm
     workspace.mkdir()
     with PaperRepository.create(workspace) as repository:
         paper = seed_paper(repository, direct_ids=ExternalIds(doi='10.5555/preprint'),
-            metadata=PaperMetadata(title='Saved preprint', publication_type='preprint'))
+            metadata=PaperMetadata(title='Saved preprint', abstract='Saved Abstract', publication_type='preprint'))
         before = repository.snapshot(paper_id=paper.id)
     bridge = PendingBridge()
     app = create_app(config, electron_bridge=bridge, diagnostics_root=tmp_path / 'logs')
@@ -641,6 +648,10 @@ def test_public_download_refuses_preprint_before_reserving_or_reading_sources(tm
             csrf_token=snapshot['csrf_token'], repository_id=snapshot['repository_id'],
             qualification=dict(body_downloads.body_generations(paper), attempt=0)))
         assert response.status_code == 409 and not app.state.workspace_tasks.active
+        explicit = client.post(f'/api/papers/{paper.id}/materials/acquire', json=dict(
+            csrf_token=snapshot['csrf_token'], repository_id=snapshot['repository_id'],
+            material={'kind': 'body', 'operation': 'download'}))
+        assert explicit.status_code == 409 and not app.state.workspace_tasks.active
         assert not bridge.calls and not requests
         with PaperRepository.open(workspace, read_only=True) as repository:
             assert repository.snapshot(paper_id=paper.id) == before
@@ -717,8 +728,7 @@ def test_replaced_download_facts_keep_original_resource_occupancy_without_inheri
             with PaperRepository.open(workspace) as repository:
                 new = repository.begin_download(paper.token, lifecycle_id=uuid4())
             replacement = projected()
-            assert replacement['occupancy'] == dict(collection=False, download=True, local=None)
-            assert not replacement['collection']['cleaning_up']
+            assert replacement['occupancy']['download'] and replacement['occupancy']['local'] is None
             assert replacement['download']['attempt'] == new.attempt
             assert replacement['download']['task_id'] is None and replacement['download']['received_bytes'] == 0
             assert not replacement['download']['active'] and not replacement['download']['available']
@@ -793,4 +803,3 @@ def test_public_missing_input_api_shares_the_original_download_lifetime(tmp_path
         assert task.future.result(3).status=='completed'
         final=client.get('/api/ui/workspace').json()['papers'][0]
         assert final['download']['pdf_source']=='P2' and final['download']['fallback_used'] is False
-        assert final['collection']['status']=='not_started'

@@ -8,7 +8,7 @@ from urllib.parse import quote, urlencode
 
 from allfold.identifiers import normalize_doi, normalize_external_id, valid_doi
 from allfold.progress import ProgressEvent, ActivityUpdate, ActivityKind
-from allfold.models import ProviderWorkEvidence
+from allfold.models import ProviderWorkEvidence, with_metadata_lookup
 from allfold.providers.provider_http import (
     Cancelled, DiscoveryError, ProviderBudgetExceeded, ProviderFailure, ProviderHTTPError, ProviderReadClient,
     array_json, object_json,
@@ -471,7 +471,8 @@ class DiscoveryClient:
                                 'dates': tuple(dict.fromkeys((*known.dates, *record.dates))),
                                 'related_ids': tuple(dict.fromkeys((*known.related_ids, *record.related_ids))),
                             })
-                        self._remember_pubmed(record, capability)
+                        self._remember_pubmed(with_metadata_lookup(record, 'pmid', pmid, capability,
+                            complete=found == set(group)), capability)
                     with self._cache_lock:
                         for value in set(group)-found:
                             self.cache[('pmid',value,capability)] = DiscoveryError('Incomplete: PubMed exact batch omitted PMID ' + value)
@@ -637,6 +638,9 @@ class DiscoveryClient:
                             if not matches:
                                 problems.append('OpenAlex exact batch returned an unrequested Work')
                                 continue
+                            record = with_metadata_lookup(record, 'openalex',
+                                normalize_external_id('openalex', record.external_ids.openalex), 'work',
+                                complete=limitation is None)
                             if limitation:
                                 problems.append(limitation)
                                 records[record.provenance.record_id] = record

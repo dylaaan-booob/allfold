@@ -4,19 +4,15 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime
-import json
 import os
 from pathlib import Path
 import sqlite3
 import stat
 from uuid import UUID, uuid4
 
-from allfold.identifiers import strong_identifiers
-
 
 DATABASE_NAME = "papers.sqlite"
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 APPLICATION_ID = 0x41464C44  # AFLD; unrelated to configuration-level UserState.
 
 
@@ -72,18 +68,6 @@ PAPER_SCHEMA = (
         paper_id TEXT PRIMARY KEY NOT NULL REFERENCES paper_core(paper_id) ON DELETE RESTRICT,
         payload TEXT NOT NULL CHECK (json_valid(payload)),
         abstract_generation INTEGER NOT NULL DEFAULT 1 CHECK (abstract_generation > 0))""",
-    """CREATE TABLE paper_material (
-        material_id TEXT PRIMARY KEY NOT NULL,
-        paper_id TEXT NOT NULL REFERENCES paper_core(paper_id) ON DELETE RESTRICT,
-        kind TEXT NOT NULL CHECK (kind IN ('body', 'supplement')),
-        relative_path TEXT NOT NULL UNIQUE, source_url TEXT, source_version TEXT,
-        size_bytes INTEGER CHECK (size_bytes IS NULL OR size_bytes >= 0),
-        acquired_at TEXT NOT NULL,
-        available INTEGER NOT NULL CHECK (available IN (0, 1)),
-        pdf_source TEXT CHECK (pdf_source IN ('P1', 'P2', 'P3', 'P4', 'P5')),
-        fallback_used INTEGER CHECK (fallback_used IN (0, 1)),
-        CHECK ((pdf_source IS NULL) = (fallback_used IS NULL)))""",
-    "CREATE UNIQUE INDEX current_body_by_paper ON paper_material(paper_id) WHERE kind = 'body'",
 )
 
 
@@ -95,43 +79,27 @@ PROJECTION_SCHEMA = (
         revision INTEGER NOT NULL DEFAULT 1 CHECK (revision > 0),
         CHECK ((primary_namespace IS NULL) = (primary_value IS NULL)))""",
 )
-COLLECTION_SCHEMA = (
-    """CREATE TABLE paper_collection (
+COMPLETION_SCHEMA = (
+    """CREATE TABLE paper_completion_selection (
+        paper_id TEXT PRIMARY KEY NOT NULL REFERENCES paper_core(paper_id) ON DELETE RESTRICT)""",
+    """CREATE TABLE paper_completion (
         paper_id TEXT PRIMARY KEY NOT NULL REFERENCES paper_core(paper_id) ON DELETE RESTRICT,
-        metadata_generation INTEGER NOT NULL CHECK (metadata_generation > 0),
-        operation_generation INTEGER NOT NULL CHECK (operation_generation > 0),
-        abstract_generation INTEGER NOT NULL CHECK (abstract_generation > 0),
-        body_generation INTEGER NOT NULL CHECK (body_generation > 0),
-        attempt INTEGER NOT NULL CHECK (attempt > 0), lifecycle_id TEXT NOT NULL,
-        status TEXT NOT NULL CHECK (status IN ('queued', 'running', 'completed', 'failed', 'cancelled')),
-        cancel_requested INTEGER NOT NULL DEFAULT 0 CHECK (cancel_requested IN (0, 1)),
+        task_id TEXT NOT NULL UNIQUE, operation TEXT NOT NULL CHECK (operation IN ('api', 'web')),
+        status TEXT NOT NULL CHECK (status IN ('running', 'completed', 'partial', 'failed', 'cancelled', 'interrupted')),
+        automatic INTEGER NOT NULL CHECK (automatic IN (0, 1)),
+        cancel_requested INTEGER NOT NULL CHECK (cancel_requested IN (0, 1)),
         reason TEXT CHECK (reason IS NULL OR length(reason) <= 240))""",
-    """CREATE TABLE paper_collection_branch (
-        paper_id TEXT NOT NULL REFERENCES paper_collection(paper_id) ON DELETE CASCADE,
-        name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 64),
-        state TEXT NOT NULL CHECK (state IN ('queued', 'running', 'completed', 'skipped', 'failed', 'cancelled')),
-        last_sequence INTEGER NOT NULL DEFAULT 0 CHECK (last_sequence >= 0),
-        reason TEXT CHECK (reason IS NULL OR length(reason) <= 240),
-        PRIMARY KEY (paper_id, name))""",
-)
-DOWNLOAD_SCHEMA = (
-    """CREATE TABLE paper_download (
-        paper_id TEXT PRIMARY KEY NOT NULL REFERENCES paper_core(paper_id) ON DELETE RESTRICT,
-        metadata_generation INTEGER NOT NULL CHECK (metadata_generation > 0),
-        operation_generation INTEGER NOT NULL CHECK (operation_generation > 0),
-        body_generation INTEGER NOT NULL CHECK (body_generation > 0),
-        attempt INTEGER NOT NULL CHECK (attempt > 0), lifecycle_id TEXT NOT NULL,
-        primary_namespace TEXT NOT NULL, primary_value TEXT NOT NULL,
-        status TEXT NOT NULL CHECK (status IN ('queued', 'running', 'completed', 'failed', 'cancelled')),
-        reason TEXT CHECK (reason IS NULL OR length(reason) <= 240),
-        output TEXT CHECK (output IS NULL OR json_valid(output)))""",
+    """CREATE TABLE provider_empty_lookup (
+        provider TEXT NOT NULL, namespace TEXT NOT NULL, identifier TEXT NOT NULL, capability TEXT NOT NULL,
+        PRIMARY KEY (provider, namespace, identifier, capability))""",
 )
 WORKSPACE_SCHEMA = (
     """CREATE TABLE research_workspace (
         workspace_id TEXT PRIMARY KEY NOT NULL,
         name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 120),
         deleted_at TEXT,
-        context TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(context)))""",
+        context TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(context)),
+        context_revision INTEGER NOT NULL DEFAULT 0 CHECK (context_revision >= 0))""",
     """CREATE TABLE workspace_membership (
         workspace_id TEXT NOT NULL REFERENCES research_workspace(workspace_id) ON DELETE RESTRICT,
         paper_id TEXT NOT NULL REFERENCES paper_core(paper_id) ON DELETE RESTRICT,
@@ -153,36 +121,28 @@ WORKSPACE_SCHEMA = (
         workspace_id TEXT NOT NULL REFERENCES research_workspace(workspace_id) ON DELETE RESTRICT,
         identities TEXT NOT NULL CHECK (json_valid(identities)),
         metadata TEXT NOT NULL CHECK (json_valid(metadata)),
-        suggested_paper_id TEXT REFERENCES paper_core(paper_id) ON DELETE SET NULL)""",
+        suggested_paper_id TEXT REFERENCES paper_core(paper_id) ON DELETE SET NULL,
+        quarantined INTEGER NOT NULL DEFAULT 0 CHECK (quarantined IN (0, 1)))""",
     """CREATE TABLE workspace_search_history (
         search_id TEXT PRIMARY KEY NOT NULL,
         workspace_id TEXT NOT NULL REFERENCES research_workspace(workspace_id) ON DELETE RESTRICT,
         query TEXT NOT NULL CHECK (json_valid(query)),
-        execution TEXT NOT NULL CHECK (json_valid(execution)))""",
+        execution TEXT NOT NULL CHECK (json_valid(execution)),
+        started_at TEXT, ended_at TEXT, reason TEXT, issue TEXT,
+        retrieved_count INTEGER NOT NULL DEFAULT 0 CHECK (retrieved_count >= 0),
+        matched_count INTEGER CHECK (matched_count >= 0),
+        identified_count INTEGER NOT NULL DEFAULT 0 CHECK (identified_count >= 0),
+        new_count INTEGER NOT NULL DEFAULT 0 CHECK (new_count >= 0))""",
     """CREATE TABLE search_history_result (
         search_id TEXT NOT NULL REFERENCES workspace_search_history(search_id) ON DELETE CASCADE,
         position INTEGER NOT NULL CHECK (position >= 0),
         identities TEXT NOT NULL CHECK (json_valid(identities)),
+        title TEXT, staging_id TEXT, paper_id TEXT REFERENCES paper_core(paper_id) ON DELETE SET NULL,
+        exclusion_id TEXT, created_new INTEGER NOT NULL DEFAULT 0 CHECK (created_new IN (0, 1)),
+        admitted INTEGER NOT NULL DEFAULT 0 CHECK (admitted IN (0, 1)),
+        identified INTEGER NOT NULL DEFAULT 0 CHECK (identified IN (0, 1)),
         PRIMARY KEY (search_id, position))""",
 )
-SCHEMA_V6 = PAPER_SCHEMA + PROJECTION_SCHEMA + COLLECTION_SCHEMA + DOWNLOAD_SCHEMA + WORKSPACE_SCHEMA
-_RESEARCH_COLUMNS = {
-    "research_workspace": ("context_revision INTEGER NOT NULL DEFAULT 0 CHECK (context_revision >= 0)",),
-    "workspace_staging": ("quarantined INTEGER NOT NULL DEFAULT 0 CHECK (quarantined IN (0, 1))",),
-    "workspace_search_history": (
-        "started_at TEXT", "ended_at TEXT", "reason TEXT", "issue TEXT",
-        "retrieved_count INTEGER NOT NULL DEFAULT 0 CHECK (retrieved_count >= 0)",
-        "matched_count INTEGER CHECK (matched_count >= 0)",
-        "identified_count INTEGER NOT NULL DEFAULT 0 CHECK (identified_count >= 0)",
-        "new_count INTEGER NOT NULL DEFAULT 0 CHECK (new_count >= 0)",
-    ),
-    "search_history_result": (
-        "title TEXT", "staging_id TEXT", "paper_id TEXT REFERENCES paper_core(paper_id) ON DELETE SET NULL",
-        "exclusion_id TEXT", "created_new INTEGER NOT NULL DEFAULT 0 CHECK (created_new IN (0, 1))",
-        "admitted INTEGER NOT NULL DEFAULT 0 CHECK (admitted IN (0, 1))",
-        "identified INTEGER NOT NULL DEFAULT 0 CHECK (identified IN (0, 1))",
-    ),
-}
 _RESEARCH_INDEXES = (
     "CREATE INDEX membership_order_by_workspace ON workspace_membership(workspace_id)",
     "CREATE INDEX exclusions_by_workspace ON workspace_exclusion(workspace_id)",
@@ -211,54 +171,42 @@ _RESEARCH_INDEXES = (
 )
 
 
-def _research_schema(statement):
-    columns = _RESEARCH_COLUMNS.get(statement.split()[2])
-    if not columns:
-        return statement
-    fields, separator, primary_key = statement[:-1].partition(",\n        PRIMARY KEY")
-    return fields + ", " + ", ".join(columns) + separator + primary_key + ")"
+MATERIAL_SCHEMA = (
+    """CREATE TABLE paper_material (
+        material_id TEXT PRIMARY KEY NOT NULL,
+        paper_id TEXT NOT NULL REFERENCES paper_core(paper_id) ON DELETE RESTRICT,
+        kind TEXT NOT NULL CHECK (kind IN ('body', 'supplement')),
+        relative_path TEXT NOT NULL UNIQUE, source_url TEXT, source_version TEXT,
+        size_bytes INTEGER CHECK (size_bytes IS NULL OR size_bytes >= 0),
+        acquired_at TEXT NOT NULL,
+        available INTEGER NOT NULL CHECK (available IN (0, 1)),
+        display_name TEXT CHECK (display_name IS NULL OR length(display_name) BETWEEN 1 AND 240),
+        acquisition TEXT NOT NULL DEFAULT 'download' CHECK (acquisition IN ('download', 'import')),
+        file_device TEXT NOT NULL, file_inode TEXT NOT NULL,
+        pdf_source TEXT CHECK (pdf_source IN ('P1', 'P2', 'P3', 'P4', 'P5')),
+        fallback_used INTEGER CHECK (fallback_used IN (0, 1)),
+        CHECK ((pdf_source IS NULL) = (fallback_used IS NULL)))""",
+    "CREATE UNIQUE INDEX current_body_by_paper ON paper_material(paper_id) WHERE kind = 'body'",
+    "CREATE INDEX materials_by_paper ON paper_material(paper_id, acquired_at, material_id)",
+    """CREATE TABLE paper_download (
+        paper_id TEXT NOT NULL REFERENCES paper_core(paper_id) ON DELETE RESTRICT,
+        target_key TEXT NOT NULL,
+        metadata_generation INTEGER NOT NULL CHECK (metadata_generation > 0),
+        operation_generation INTEGER NOT NULL CHECK (operation_generation > 0),
+        body_generation INTEGER NOT NULL CHECK (body_generation > 0),
+        attempt INTEGER NOT NULL CHECK (attempt > 0), lifecycle_id TEXT NOT NULL,
+        primary_namespace TEXT NOT NULL, primary_value TEXT NOT NULL,
+        material_id TEXT NOT NULL UNIQUE, task_id TEXT NOT NULL UNIQUE, expected_material_id TEXT,
+        operation TEXT NOT NULL CHECK (operation IN ('download', 'import')),
+        mode TEXT NOT NULL CHECK (mode IN ('initial', 'repair', 'replace')),
+        display_name TEXT CHECK (display_name IS NULL OR length(display_name) BETWEEN 1 AND 240),
+        status TEXT NOT NULL CHECK (status IN ('queued', 'running', 'completed', 'failed', 'cancelled')),
+        reason TEXT CHECK (reason IS NULL OR length(reason) <= 240),
+        output TEXT CHECK (output IS NULL OR json_valid(output)),
+        PRIMARY KEY (paper_id, target_key))""",
+)
 
-
-SCHEMA = tuple(map(_research_schema, SCHEMA_V6)) + _RESEARCH_INDEXES
-
-
-def _legacy_direct_identities(payload):
-    values = json.loads(payload)
-    if isinstance(values, dict):
-        values = list(values.items())
-    if not isinstance(values, list):
-        return ()
-    identities = set()
-    for item in values:
-        if isinstance(item, dict):
-            item = (item.get("namespace"), item.get("value"))
-        if isinstance(item, (tuple, list)) and len(item) == 2 and isinstance(item[0], str):
-            identities.update(strong_identifiers({item[0]: item[1]}))
-    return sorted(identities)
-
-
-def _legacy_execution(payload):
-    values = json.loads(payload)
-    if not isinstance(values, dict):
-        values = {}
-
-    def count(key, default=0):
-        value = values.get(key)
-        return value if type(value) is int and 0 <= value < 2**63 else default
-
-    def timestamp(key):
-        value = values.get(key)
-        try:
-            return value if isinstance(value, str) and datetime.fromisoformat(value).utcoffset() is not None else None
-        except ValueError:
-            return None
-
-    def description(key):
-        value = values.get(key)
-        return value.strip()[:240] or None if isinstance(value, str) else None
-
-    return (timestamp("started_at"), timestamp("ended_at"), description("reason"), description("issue"),
-            count("retrieved_count"), count("matched_count", None), count("identified_count"), count("new_count"))
+SCHEMA = PAPER_SCHEMA + PROJECTION_SCHEMA + COMPLETION_SCHEMA + WORKSPACE_SCHEMA + _RESEARCH_INDEXES + MATERIAL_SCHEMA
 
 
 def _schema_definitions(connection):
@@ -400,7 +348,7 @@ class PaperDatabase:
             self.schema_version = self._schema_version(connection)
             self.repository_id = self._repository_identity(connection)
             if verify_schema:
-                self._verify_schema_definitions(connection, self.schema_version)
+                self._verify_schema_definitions(connection)
 
     def _identity(self):
         return tuple((info.st_dev, info.st_ino) for info in (self.workspace.stat(), self.path.stat()))
@@ -424,8 +372,8 @@ class PaperDatabase:
         if connection.execute("PRAGMA application_id").fetchone()[0] != APPLICATION_ID:
             raise PaperDatabaseCorrupt("Not an Allfold Paper database")
         version = connection.execute("PRAGMA user_version").fetchone()[0]
-        if version not in (6, 7, SCHEMA_VERSION):
-            raise UnsupportedPaperSchema(f"Unsupported Paper database schema {version}; supported versions are 6 through {SCHEMA_VERSION}")
+        if version != SCHEMA_VERSION:
+            raise UnsupportedPaperSchema(f"Unsupported Paper database schema {version}. Choose a dedicated Repository directory for schema {SCHEMA_VERSION}.")
         return version
 
     def _repository_identity(self, connection):
@@ -438,81 +386,18 @@ class PaperDatabase:
             raise PaperDatabaseCorrupt("Invalid Paper database schema or Repository identity") from error
 
     @staticmethod
-    def _verify_schema_definitions(connection, version):
-        if _schema_definitions(connection) != _expected_schema(SCHEMA_V6 if version == 6 else SCHEMA):
+    def _verify_schema_definitions(connection):
+        if _schema_definitions(connection) != _expected_schema(SCHEMA):
             raise PaperDatabaseCorrupt("Paper database schema does not match its recorded version")
 
     def _validate_schema(self, connection):
-        version = self._schema_version(connection)
-        self._verify_schema_definitions(connection, version)
+        self._schema_version(connection)
+        self._verify_schema_definitions(connection)
         if connection.execute("PRAGMA quick_check").fetchall()[0][0] != "ok":
             raise PaperDatabaseCorrupt("Paper database integrity check failed")
         if connection.execute("PRAGMA foreign_key_check").fetchone() is not None:
             raise PaperDatabaseCorrupt("Paper database contains broken references")
         return self._repository_identity(connection)
-
-    def migrate(self):
-        """Upgrade a bound Repository in its original transaction and inode."""
-        if self._read_only or self.schema_version == SCHEMA_VERSION:
-            return
-        with self.transaction(write=True) as connection:
-            version = self._schema_version(connection)
-            if self._validate_schema(connection) != self.repository_id:
-                raise PaperDatabaseCorrupt("Repository identity changed before migrating")
-            if version == 6:
-                for table, columns in _RESEARCH_COLUMNS.items():
-                    for column in columns:
-                        connection.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
-                for statement in _RESEARCH_INDEXES:
-                    connection.execute(statement)
-                self._index_legacy_research(connection)
-            if version in (6, 7):
-                # Before AI03 canonicalization put ordinary identity-link
-                # evidence into related_works. Preserve each entry as an
-                # association, including for Papers with frozen metadata.
-                for table, field in (("paper_metadata", "payload"), ("workspace_staging", "metadata")):
-                    connection.execute(f"""UPDATE {table}
-                        SET {field} = json_remove(json_set({field}, '$.associations',
-                              json_extract({field}, '$.related_works')), '$.related_works')
-                        WHERE json_type({field}, '$.associations') IS NULL
-                          AND json_array_length({field}, '$.related_works') > 0""")
-                connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
-                self._validate_schema(connection)
-        self.schema_version = SCHEMA_VERSION
-
-    @staticmethod
-    def _index_legacy_research(connection):
-        # AI01 reserved these tables without product writers. Preserve their
-        # contents and index reliable aliases if already present.
-        for search_id, execution in connection.execute("SELECT search_id, execution FROM workspace_search_history"):
-            connection.execute("""UPDATE workspace_search_history SET started_at = ?, ended_at = ?, reason = ?, issue = ?,
-                retrieved_count = ?, matched_count = ?, identified_count = ?, new_count = ? WHERE search_id = ?""",
-                (*_legacy_execution(execution), search_id))
-        for row in connection.execute("SELECT workspace_id, staging_id, identities FROM workspace_staging"):
-            workspace, staging, payload = row
-            identities = _legacy_direct_identities(payload)
-            quarantined = not identities
-            if identities:
-                connection.execute("UPDATE workspace_staging SET identities = ? WHERE staging_id = ?",
-                                   (json.dumps(identities), staging))
-            for namespace, value in identities:
-                key = (workspace, namespace, value)
-                indexed = connection.execute("""INSERT OR IGNORE INTO workspace_staging_identity
-                    VALUES (?, ?, ?, ?)""", (*key, staging)).rowcount
-                if not indexed:
-                    quarantined = True
-                    connection.execute("""UPDATE workspace_staging SET quarantined = 1 WHERE staging_id = (
-                        SELECT staging_id FROM workspace_staging_identity
-                        WHERE workspace_id = ? AND namespace = ? AND normalized_value = ?)""", key)
-            if quarantined:
-                connection.execute("UPDATE workspace_staging SET quarantined = 1 WHERE staging_id = ?", (staging,))
-        for search_id, position, payload in connection.execute("SELECT search_id, position, identities FROM search_history_result"):
-            identities = _legacy_direct_identities(payload)
-            if identities:
-                connection.execute("UPDATE search_history_result SET identities = ? WHERE search_id = ? AND position = ?",
-                                   (json.dumps(identities), search_id, position))
-                connection.executemany("INSERT INTO search_history_result_identity VALUES (?, ?, ?, ?)",
-                    [(search_id, namespace, value, position) for namespace, value in identities])
 
     def validate(self):
         """Explicit full diagnostic; ordinary current-format opens only read identity."""

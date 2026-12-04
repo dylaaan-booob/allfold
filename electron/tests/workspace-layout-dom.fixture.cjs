@@ -48,13 +48,13 @@ const journalDates=[
   {kind:'accepted',year:2026,month:2,provider:'crossref',record_id:'10.5555/layout-1',publication_type:'journal'},
   {kind:'received',year:2025,month:12,day:31,provider:'pubmed',record_id:'12345',publication_type:'journal'},
 ];
-const idleOccupancy=()=>({collection:false,download:false,local:null});
-const collectionState=(values={})=>({status:'not_started',attempt:0,active:false,cleaning_up:false,...values});
+const idleOccupancy=()=>({download:false,local:null});
+const completionState=(values={})=>({operation:'api',task_id:'fixture-completion',active:false,cancel_requested:false,...values});
 const downloadState=(values={})=>({status:'not_started',attempt:0,active:false,available:false,
   qualification:{metadata_generation:1,operation_generation:1,body_generation:1},...values});
 const paper=(i,body=false)=>({
   id:'paper-'+i,repository_id:'fixture-library',revision:0,occupancy:idleOccupancy(),
-  collection:collectionState(),download:downloadState(),body_present:body,body_acquired:body,title:'Synthetic Paper '+i,publication_date:'2026-10',
+  completion:null,download:downloadState(),body_present:body,body_acquired:body,title:'Synthetic Paper '+i,publication_date:'2026-10',
   ...(i===1?{journal:'Synthetic Journal',publication_type:'journal'}:{conference:'Synthetic Conference',publication_type:'conference'}),
   first_public_at:i===0?'2022-04':null,ordinary_dates:i===1?['2025-12-31','2026-02','2026-03-13']:['2026-10'],preprints:i===0?[{...conferenceDates[1],date:'2022-04'}]:[],identities:[{namespace:'openalex',value:'W123'}],identity_label:'openalex: W123',
   external_ids:{openalex:'W123',...(i===0?{}:{doi:'10.5555/layout-'+i})},indexed_terms:[{value:'statistics',kind:'topic',source:'openalex'}],
@@ -259,24 +259,25 @@ const server=http.createServer((req,res)=>{
       send({repository_id,workspace:target});
     });return;
   }
-  const bodyAction=route.match(/^\/api\/papers\/([^/]+)\/body\/(download|cancel|open|locate)$/);
+  const bodyAction=route.match(/^\/api\/papers\/([^/]+)\/(?:body\/(open|locate)|materials\/(acquire)|tasks\/(cancel))$/);
   if(bodyAction){
     let text='';req.on('data',chunk=>{text+=chunk;});req.on('end',()=>{
       const body=JSON.parse(text),item=records.flatMap(journal=>journal.papers).find(paper=>paper.id===bodyAction[1]);
-      bodyActions.push({id:bodyAction[1],action:bodyAction[2],body});
-      if(localRefreshFailure&&bodyAction[2]==='open'){
+      const action=bodyAction[2] || (bodyAction[3]?'download':'cancel');
+      bodyActions.push({id:bodyAction[1],action,body});
+      if(localRefreshFailure&&action==='open'){
         res.writeHead(200,{'Content-Type':'application/json'});
         res.end(JSON.stringify({repository_id:workspace.repository_id,outcome:'opened',
           refresh_error:'PDF 已打开，但状态刷新失败；无需重复操作。'}));return;
       }
-      if(bodyAction[2]==='download'){
+      if(action==='download'){
         item.occupancy.download=true;
         item.download={...item.download,status:'running',attempt:1,task_id:'body-fixture-1',active:true,
           available:false,cancel_available:true,received_bytes:2048,total_bytes:null,progress_sequence:1,deadline_ms:Date.now()+30000};
       }
-      else if(bodyAction[2]==='cancel')Object.assign(item.download,{cleaning_up:true,cancel_available:false});
+      else if(action==='cancel')Object.assign(item.download,{cleaning_up:true,cancel_available:false});
       item.revision++;workspace.revision++;
-      res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(paperEnvelope(item,{outcome:{open:'opened',locate:'locate_requested'}[bodyAction[2]] || 'accepted'})));
+      res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(paperEnvelope(item,{outcome:{open:'opened',locate:'locate_requested'}[action] || 'accepted'})));
     });return;
   }
   const field=route.match(/^\/api\/papers\/([^/]+)\/(fields|fields\/reset|abstract\/input)$/);
@@ -844,7 +845,7 @@ async function verifyWorkspaceDirectory() {
     if(!info.contains($('paper-date')) || info.closest('details') || $('paper-date').textContent!=='2099-02' ||
       !reader.contains(column) || column.clientWidth>720 || column.clientWidth>=reader.clientWidth)throw Error('Reader and Info layout');
     for(const id of ['previous-paper','next-paper','paper-position','paper-download','paper-download-cancel',
-      'paper-collection-status','paper-download-status','paper-locate']){
+      'paper-download-status','paper-locate']){
       if(!bar.contains($(id)))throw Error('Action outside the Action Bar: '+id);
     }
     const rect=bar.getBoundingClientRect();
@@ -2183,21 +2184,21 @@ app.whenReady().then(async()=>{
       window.wf08InfoHidden=$('list-sidebar').hidden;$('paper-detail').scrollTop=160;window.wf08Scroll=$('paper-detail').scrollTop;
       const range=document.createRange();range.selectNodeContents($('paper-abstract'));getSelection().removeAllRanges();getSelection().addRange(range);
     })()`);
-    Object.assign(records[0].papers[0],{occupancy:{...idleOccupancy(),collection:true},collection:collectionState({status:'queued',attempt:1,active:true})});
+    Object.assign(records[0].papers[0],{completion:completionState({status:'running',active:true})});
     records[0].papers[0].revision++;
     workspace.revision++;
     await js('window.uiWorkspace.refresh()');
     await js(`(()=>{
       const $=id=>document.getElementById(id);
       if($('list-index').firstElementChild!==wf08Index || $('paper-detail')!==wf08Reader || $('paper-abstract')!==wf08Abstract ||
-        $('paper-detail').scrollTop!==wf08Scroll || $('list-sidebar').hidden!==wf08InfoHidden || !getSelection().toString())throw Error('collection state refresh rebuilt reading state');
-      if($('paper-collection-status').textContent!=='等待采集')throw Error('queued collection was displayed as terminal cleanup');
+        $('paper-detail').scrollTop!==wf08Scroll || $('list-sidebar').hidden!==wf08InfoHidden || !getSelection().toString())throw Error('Completion state refresh rebuilt reading state');
+      if($('paper-completion-status').textContent!=='API Completion · 执行中' || !$('paper-complete-web').disabled)throw Error('Active API did not exclude Web Completion');
       getSelection().removeAllRanges();
     })()`);
-    Object.assign(records[0].papers[0],{collection:collectionState({status:'running',attempt:1,active:true})});
+    Object.assign(records[0].papers[0],{completion:completionState({operation:'web',status:'running',active:true})});
     records[0].papers[0].revision++;workspace.revision++;
     await js('window.uiWorkspace.refresh()');
-    await js(`(()=>{if(document.getElementById('paper-collection-status').textContent!=='正在采集')throw Error('running collection was displayed as terminal cleanup');})()`);
+    await js(`(()=>{if(document.getElementById('paper-completion-status').textContent!=='Web Completion · 执行中')throw Error('Web Completion was misprojected');})()`);
     // Discovery adds a Paper to the current Index and its source without replacing unchanged nodes.
     await js(`(()=>{
       window.stableDiscoveryPaper=paperStore.get('paper-0');
@@ -2238,16 +2239,16 @@ app.whenReady().then(async()=>{
     businessSocket.change({domain:'paper',resource:'paper-0'});
     const deliverPaperBatch=await paperBatchHeld;
     try {
-      Object.assign(records[0].papers[0],{occupancy:idleOccupancy(),collection:collectionState({status:'completed',attempt:1})});
+      Object.assign(records[0].papers[0],{completion:completionState({status:'completed'})});
       businessSocket.change({domain:'paper',resource:'paper-0'});
     }finally{deliverPaperBatch();}
-    await ready("document.getElementById('paper-collection-status').textContent==='采集完成'");
+    await ready("document.getElementById('paper-completion-status').textContent==='API Completion · 已完成'");
     await js("window.dispatchEvent(new Event('focus'))");
     if(workspaceReads()!==progressWorkspaceReads)
       throw Error('Paper invalidation or healthy focus reread the Workspace');
-    await js(`(()=>{if(document.getElementById('paper-collection-status').textContent!=='采集完成' || document.getElementById('paper-collection-retry'))throw Error('empty completed collection still loads or retries');})()`);
-    await capture('wf08-collection-completed');
-    // Collection is finished: public Download drives resource invalidations,
+    await js(`(()=>{if(document.getElementById('paper-completion-status').textContent!=='API Completion · 已完成' || !document.getElementById('paper-completion-retry').hidden)throw Error('Completed metadata still offers Retry');})()`);
+    await capture('wf08-completion-completed');
+    // Completion has settled: public Download drives resource invalidations,
     // while Reader and Workspace navigation stay available.
     const bodyPaper=records[0].papers[0];
     if(await js("document.getElementById('list-sidebar').hidden"))await click('[data-sidebar-trigger=info]');
@@ -2274,14 +2275,25 @@ app.whenReady().then(async()=>{
     await js('window.uiWorkspace.refresh()');
     await js("window.workspaceList.openPaper('paper-100')");
     await js(`(()=>{const status=document.getElementById('paper-download-status');if(status.hidden || !status.textContent.startsWith('下载成功') || !status.title.includes('尚未 Prepare') || !status.textContent.includes('临时文件清理失败'))throw Error('Later success lost earlier source evidence or cleanup warning');})()`);
+    const previousDownload=acquiredPaper.download;
+    acquiredPaper.download=downloadState({status:'failed',operation:'import',mode:'replace',reason:'non-pdf'});
+    acquiredPaper.revision++;
+    businessSocket.change({domain:'paper',resource:acquiredPaper.id});
+    await ready("document.getElementById('paper-download-status').textContent.includes('正文替换未完成') && document.getElementById('paper-download').textContent==='打开 PDF'");
+    acquiredPaper.download=downloadState({status:'cancelled',operation:'import',mode:'replace',reason:'cancelled'});
+    acquiredPaper.revision++;
+    businessSocket.change({domain:'paper',resource:acquiredPaper.id});
+    await ready("document.getElementById('paper-download-status').textContent==='正文替换已取消'");
+    acquiredPaper.download=previousDownload;acquiredPaper.revision++;
     await js("window.workspaceList.openPaper('paper-0')");
     bodyPaper.download.reason=null;
     bodyPaper.download.source_observations=[];
+    bodyPaper.completion=completionState({status:'running',active:true});
     await js('window.uiWorkspace.refresh()');
     const bodyWorkspaceReads=apiRequests.filter(route=>route==='/api/ui/workspace').length;
     await js("document.getElementById('paper-download').click()");
     await ready("!window.workspaceReader.busy() && document.getElementById('paper-download-status').textContent.includes('2 KB')");
-    if(bodyActions.length!==1 || Object.keys(bodyActions[0].body).sort().join(',')!=='csrf_token,qualification,repository_id' || bodyActions[0].body.qualification.attempt!==0)throw Error('Download request supplied network/file capabilities');
+    if(bodyActions.length!==1 || Object.keys(bodyActions[0].body).sort().join(',')!=='csrf_token,material,repository_id' || bodyActions[0].body.material.kind!=='body' || bodyActions[0].body.material.operation!=='download')throw Error('Download request supplied network/file capabilities');
     await js(`(()=>{if(window.workspaceReader.busy() || !window.uiWorkspace.ready())throw Error('Download locked unrelated Reader controls');})()`);
     const bodyBatchHeld=new Promise(resolve=>{holdPaperBatchResponse=resolve;});
     businessSocket.change({domain:'paper',resource:bodyPaper.id});
@@ -2396,15 +2408,13 @@ app.whenReady().then(async()=>{
     editable.abstract=originalAbstract;editable.ordinary_dates=originalDates;editable.revision++;workspace.revision++;
     await js("window.uiWorkspace.refresh().then(()=>{const toggle=document.getElementById('s-developer-mode');toggle.checked=false;toggle.dispatchEvent(new Event('change'));})");
     editable.revision++;workspace.revision++;
-    Object.assign(editable,{occupancy:{...idleOccupancy(),collection:true},
-      collection:collectionState({status:'failed',attempt:1,active:true,cleaning_up:true})});
+    Object.assign(editable,{completion:completionState({status:'running',active:true,cancel_requested:true})});
     await js('window.uiWorkspace.refresh()');
-    await ready("document.getElementById('paper-collection-status').textContent.includes('清理')");
+    await ready("document.getElementById('paper-completion-status').textContent.includes('正在取消')");
     editable.revision++;workspace.revision++;
-    Object.assign(editable,{occupancy:idleOccupancy(),
-      collection:collectionState({status:'failed',attempt:1,reason:'storage-error'})});
+    Object.assign(editable,{completion:completionState({status:'failed',reason:'storage_error'})});
     businessSocket.change({domain:'paper',resource:editable.id});
-    await ready("document.getElementById('paper-collection-status').textContent.includes('数据库')");
+    await ready("document.getElementById('paper-completion-status').textContent.includes('数据库')");
     await check(()=>{
       const $=id=>document.getElementById(id);
       if($('list-api-completion-open') || $('api-completion-dialog') || $('api-completion-open') || $('paper-preprint-lookup'))throw Error('Retired action UI is still present');
@@ -2709,7 +2719,7 @@ app.whenReady().then(async()=>{
     assert.deepEqual(await js(visualObservation),beforeObserving,'Component observation changed visual history or preferences');
     await capture('list-developer');
     await check(async()=>{
-      const status=document.getElementById('paper-collection-status'),scroll=layoutReader.scrollTop;
+      const status=document.getElementById('paper-download-status'),scroll=layoutReader.scrollTop;
       status.style.paddingBlockEnd='12px';
       await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
       const moved=layoutAnchorTop();
@@ -2726,7 +2736,7 @@ app.whenReady().then(async()=>{
       const reader=document.getElementById('paper-detail'),inspector=document.getElementById('developer-inspector');
       if(reader!==window.layoutReader || reader.parentElement!==layoutParent || reader.dataset.paperId!==layoutPaper ||
         Math.abs(layoutAnchorTop()-layoutPosition)>1 || inspector.hidden)throw Error('Overlay mode displaced the Reader anchor: '+layoutPosition+' → '+layoutAnchorTop());
-      document.getElementById('paper-collection-status').style.removeProperty('padding-block-end');
+      document.getElementById('paper-download-status').style.removeProperty('padding-block-end');
     });
     await withChromiumInput(async cdp=>{
       await realDrag(cdp,'#list-index-sidebar .sidebar-resize',async move=>{await move(20,0);});

@@ -1,5 +1,4 @@
 """Purpose-driven Provider clients, batch lookup and identity binding helpers."""
-from dataclasses import dataclass
 
 from allfold.application.provider_evidence import EvidenceIndex
 from allfold.models import ExternalIds, ProviderRecordRef, ProviderWorkEvidence
@@ -43,54 +42,25 @@ class LookupSettlement:
         return True
 
 
-@dataclass(frozen=True)
-class LookupIssue:
-    provider: str
-    identifier: str
-    message: str
-    status: str = 'failed'
-
-
-@dataclass(frozen=True)
-class LookupFact:
-    provider: str
-    namespace: str
-    identifier: str
-    status: str
-    capability: str | None = None
-
-
-def formal_records(records, root_ids):
-    """Expand direct formal identities only; declared relations never own a root."""
-    return EvidenceIndex(records).formal(root_ids)
-
-
 def _batch_lookup(client, provider, namespace, identifiers, capability, cancel_event):
     from allfold.providers.integrated import Cancelled, DiscoveryError
     from allfold.providers.supplemental import PartialLookup
     if cancel_event is not None and cancel_event.is_set():
-        return {identifier: Cancelled('Necessary metadata cancelled') for identifier in identifiers}
+        return {identifier: Cancelled('Metadata lookup cancelled') for identifier in identifiers}
     try:
         if client is None:
             raise DiscoveryError('Selected metadata adapter is unavailable')
-        if provider == 'crossref' and capability == 'preprints':
+        if provider == 'crossref' and capability == 'reverse':
             result = client.lookup_preprints(identifiers)
+        elif provider == 'pubmed' and capability == 'doi-confirmation':
+            result = client.resolve_pubmed_dois(identifiers)
         elif provider == 'pubmed':
-            result = client.lookup_many(namespace, identifiers, capability='fetch' if capability == 'fetch-preprint' else capability)
+            result = client.lookup_many(namespace, identifiers, capability=capability)
         else:
             result = client.lookup_many(namespace, identifiers)
         if isinstance(result, dict):
-            values = {identifier: result.get(identifier, DiscoveryError('Incomplete metadata batch response')) for identifier in identifiers}
-            if provider == 'pubmed' and capability == 'fetch-preprint':
-                from allfold.models import EvidenceDateKind
-                for identifier, rows in values.items():
-                    if isinstance(rows, Exception):
-                        continue
-                    values[identifier] = tuple(record.model_copy(update={'publication_type': 'preprint', 'journal': None,
-                        'dates': tuple(item.model_copy(update={'publication_type': 'preprint',
-                            'kind': EvidenceDateKind.PREPRINT if item.kind in {EvidenceDateKind.PUBLISHED, EvidenceDateKind.PUBLISHED_ONLINE}
-                                else item.kind, 'first_version': False}) for item in record.dates)}) for record in rows)
-            return values
+            return {identifier: result.get(identifier, DiscoveryError('Incomplete metadata batch response'))
+                    for identifier in identifiers}
         index = EvidenceIndex(result.records)
         locations = {}
         if (provider, namespace) == ('openalex', 'doi'):
@@ -118,19 +88,13 @@ def _batch_lookup(client, provider, namespace, identifiers, capability, cancel_e
                     # Preserve every accepted, anchor and mapped occurrence in that input order.
                     accepted = EvidenceIndex((*accepted, *anchors, *mapped)).bound(roots)
             if provider == 'pubmed' and hasattr(client, 'cached_lookup'):
-                cached = client.cached_lookup(namespace, identifier, 'fetch' if capability == 'fetch-preprint' else capability)
+                cached = client.cached_lookup(namespace, identifier, capability)
                 if isinstance(cached, Exception):
                     output[identifier] = cached
                     continue
                 if cached is not None:
                     accepted = list(cached)
-            if provider == 'pubmed' and capability == 'fetch-preprint':
-                from allfold.models import EvidenceDateKind
-                accepted = [record.model_copy(update={'publication_type': 'preprint', 'journal': None,
-                    'dates': tuple(item.model_copy(update={'publication_type': 'preprint',
-                        'kind': EvidenceDateKind.PREPRINT if item.kind in {EvidenceDateKind.PUBLISHED, EvidenceDateKind.PUBLISHED_ONLINE}
-                            else item.kind, 'first_version': False}) for item in record.dates)}) for record in accepted]
-            if provider == 'pubmed' and accepted:
+            if provider == 'pubmed' and accepted and result.status != 'cancelled':
                 output[identifier] = tuple(accepted)
                 continue
             if result.status in {'failed', 'partial', 'cancelled'}:
@@ -142,11 +106,3 @@ def _batch_lookup(client, provider, namespace, identifiers, capability, cancel_e
         return output
     except (ValueError, OSError, RuntimeError, TypeError, AttributeError) as error:
         return {identifier: error for identifier in identifiers}
-
-
-def bind_records(supplements, identities):
-    """A primary response identity establishes the root, never a related alias.
-
-    A native reverse response may also contain details linked by that root.
-    """
-    return EvidenceIndex(supplements).partition(identities)

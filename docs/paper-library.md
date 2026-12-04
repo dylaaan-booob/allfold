@@ -5,10 +5,9 @@ The configurable Repository root contains `papers.sqlite` and managed
 the device/inode checks that bind it to the accepted location. Each Research
 Workspace and Paper has its own durable UUID. Creating the first Workspace
 explicitly initializes an absent or empty dedicated root. Reads of an
-uninitialized root return an empty projection. An authorized writable open
-upgrades verified AI01 (v6) and AI02 (v7) Repositories to v8 in one transaction.
-Legacy ordinary associations retain their data under the corrected relationship field. Unsupported,
-unsafe and corrupt storage are refused.
+uninitialized root return an empty projection. The current schema is version 9. Earlier, unsafe and corrupt storage is refused.
+Use Settings to choose a new dedicated Repository directory. The old directory
+remains intact.
 
 ## Research Workspaces
 
@@ -47,11 +46,11 @@ Shared material rows are keyed by original identity and owned by a Paper. The
 current body has a managed relative path, known origin facts and an optional
 version reported for its selected PDF link. Supplement originals have independent
 identities. Confirmed missing bodies
-advance the body generation and mark current unavailability. The last material
-identity and acquisition facts are durable. Metadata updates stop after the
+advance the body generation and mark current unavailability. A missing original retains its identity and acquisition facts until a new original is associated. Metadata updates stop after the
 first successful body association, including after an original is confirmed
 missing. Physical root and database checks, material generations and attempt
-tokens fence stale work. Future derived Markdown, assets, page maps and
+tokens fence stale work. A newly associated body gets a fresh material UUID.
+Future derived Markdown, assets, page maps and
 processing facts belong to the current result for their specific original
 material.
 

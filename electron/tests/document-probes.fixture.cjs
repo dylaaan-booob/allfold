@@ -173,7 +173,7 @@ app.whenReady().then(async()=>{
     await wc.executeJavaScript('document.querySelector("dialog").remove()');
     assert.equal((await browser.waitForPage(tab,{signal,deadline:Date.now()+1000})).status,200);
     });
-    assert.equal(browser.paperPages.size,0);assert.equal(browser.tabs.size,1,'only explicit user duplicate remains');
+    assert.equal(browser.operations.size,0);assert.equal(browser.tabs.size,1,'only explicit user duplicate remains');
     assert.equal(browser.documents.pending.size,0);
     // Only the actual main request's response can establish a header challenge.
     const server=require('node:http').createServer((request,response)=>{

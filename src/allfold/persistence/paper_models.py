@@ -2,21 +2,22 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
+import re
 from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import ConfigDict, Field, field_validator
 
-from allfold.source_identity import SerialSource, SourceIdentity, reliable_serial_identifiers
-from allfold.abstract_text import normalize_abstract_text
+from allfold.source_identity import PreprintPlatform, SerialSource, SourceIdentity, reliable_serial_identifiers
 from allfold.identifiers import normalize_external_id, strong_identifiers
 from allfold.pdf_facts import PdfDiscoveryFacts, discovery_facts_from_records, merge_discovery_facts
 from allfold.paper_dates import date_value, known_preprint_families, preprint_query_refs
 from allfold.models import (
-    Author, CanonicalPaper, CitationCount, DomainModel, EvidenceDate, EvidenceDateKind, ExternalIds, MetadataSource, NonEmptyStr,
-    ProviderRecordRef, ProviderTopic, ProviderWorkEvidence, parse_publication_date,
+    Author, CanonicalPaper, CitationCount, DomainModel, EvidenceDate, EvidenceDateKind, ExternalIds, MetadataLookup,
+    MetadataSource, NonEmptyStr, ProviderRecordRef, ProviderTopic, ProviderWorkEvidence, merge_metadata_lookups,
+    parse_publication_date,
 )
 
 
@@ -87,6 +88,7 @@ class PaperMetadata(DomainModel):
     topics: tuple[ProviderTopic, ...] = ()
     indexed_terms: tuple[ProviderTopic, ...] = ()
     sources: tuple[MetadataSource, ...] = ()
+    lookups: tuple[MetadataLookup, ...] = ()
     discovery_facts: tuple[PdfDiscoveryFacts, ...] = Field(default=(), max_length=3)
     ordinary_dates: tuple[str, ...] = ()
     preprints: tuple[PreprintResult, ...] = ()
@@ -135,9 +137,14 @@ class PaperMetadata(DomainModel):
         return cls.model_validate(paper.metadata.model_dump() | fields | {
             "discovered_at": paper.workflow.discovered_at, "ordinary_dates": ordinary,
             "discovery_facts": facts, "preprint_evidence": proof, "preprints": tuple(preprints),
+            "lookups": merge_metadata_lookups((), (lookup for record in records for lookup in record.lookups)),
             "preprint_relations": tuple(sorted(relations, key=lambda ref: ref.model_dump_json())),
             "first_public_at": first_public,
         })
+
+    @property
+    def effective_publication_type(self):
+        return "preprint" if isinstance(self.source_identity, PreprintPlatform) else self.publication_type
 
     @property
     def actual_journal_issns(self) -> tuple[str, ...]:
@@ -191,44 +198,8 @@ class PaperMetadata(DomainModel):
         return tuple(sorted(set(value), key=lambda result: result.model_dump_json()))
 
 
-class MetadataDelta(DomainModel):
-    """Eligible automatic candidates for narrow, evidence-driven updates."""
-
-    model_config = ConfigDict(revalidate_instances="always", str_strip_whitespace=False)
-    abstract: str | None = None
-    ordinary_dates: tuple[str, ...] = ()
-    preprints: tuple[PreprintResult, ...] = ()
-    sources: tuple[MetadataSource, ...] = ()
-    discovery_facts: tuple[PdfDiscoveryFacts, ...] = Field(default=(), max_length=3)
-    date_evidence: tuple[EvidenceDate, ...] = ()
-    preprint_evidence: tuple[EvidenceDate, ...] = ()
-    preprint_relations: tuple[ProviderRecordRef, ...] = ()
-    first_public_at: str | None = None
-
-    @field_validator("preprint_evidence")
-    @classmethod
-    def validate_preprint_evidence(cls, values):
-        return PaperMetadata.validate_preprint_evidence(values)
-
-    @field_validator("first_public_at", mode="before")
-    @classmethod
-    def validate_first_public(cls, value):
-        return parse_publication_date(value)
-
-    @field_validator("abstract")
-    @classmethod
-    def validate_abstract(cls, value: str | None) -> str | None:
-        # Qualification is pure; the transaction normalizes a new candidate once.
-        return value if normalize_abstract_text(value) else None
-
-    @field_validator("ordinary_dates")
-    @classmethod
-    def validate_ordinary_dates(cls, value):
-        return normalize_ordinary_dates(value)
-
-
 class BodyReference(DomainModel):
-    """One logical PDF result; it conveys no filesystem or download authority."""
+    """One managed original reference without filesystem authority."""
 
     model_config = ConfigDict(revalidate_instances="always", str_strip_whitespace=False)
     relative_path: str
@@ -255,6 +226,10 @@ class MaterialRecord:
     source_version: str | None
     acquired_at: datetime
     available: bool
+    file_identity: tuple[int, int] = field(repr=False)
+    kind: Literal["body", "supplement"] = "body"
+    display_name: str | None = None
+    acquisition: Literal["download", "import"] = "download"
 
 
 @dataclass(frozen=True)
@@ -302,6 +277,15 @@ class SearchCandidate:
     metadata: PaperMetadata | None = None
     additional_identities: tuple[DirectIdentity, ...] = ()
     titleless_evidence: ProviderWorkEvidence | None = None
+
+    @staticmethod
+    def native_version_identities(record: ProviderWorkEvidence) -> tuple[DirectIdentity, ...]:
+        if record.provenance.provider != 'europe_pmc' or record.publication_type != 'preprint':
+            return ()
+        # Only Europe PMC's native PPR versionList produces these version references.
+        return tuple(DirectIdentity('europe_pmc', ref.record_id) for ref in record.related_ids
+                     if ref.provider == 'europe_pmc' and ref.relation == 'version'
+                     and ref.record_id.startswith('PPR:') and ref.record_id != record.external_ids.europe_pmc)
 
     @staticmethod
     def normalize_evidence(record: ProviderWorkEvidence) -> PaperMetadata | None:
@@ -384,61 +368,25 @@ class WriteToken:
 
     @property
     def body_identity(self):
-        return (self.repository_id, self.paper_id, self.metadata_generation,
-                self.operation_generation, self.body_generation)
+        return (self.repository_id, self.paper_id, self.body_generation)
+
+
+CompletionOperation = Literal["api", "web"]
+CompletionStatus = Literal["running", "completed", "partial", "failed", "cancelled", "interrupted"]
 
 
 @dataclass(frozen=True)
-class RetryToken:
-    """Original Paper lifetime authority; field edit generations do not admit Retry."""
-    repository_id: UUID
-    paper_id: UUID
-    metadata_generation: int
-    operation_generation: int
-
-
-CollectionStatus = Literal["queued", "running", "completed", "failed", "cancelled"]
-CollectionBranchState = Literal["queued", "running", "completed", "skipped", "failed", "cancelled"]
-
-
-@dataclass(frozen=True)
-class CollectionBranch:
-    name: str
-    state: CollectionBranchState
-    last_sequence: int = 0
-    reason: str | None = None
-
-
-@dataclass(frozen=True)
-class CollectionRecord:
-    metadata_generation: int
-    attempt: int
-    lifecycle_id: UUID
-    status: CollectionStatus
+class CompletionRecord:
+    task_id: UUID
+    operation: CompletionOperation
+    status: CompletionStatus
+    automatic: bool
     cancel_requested: bool
-    reason: str | None
-    branches: tuple[CollectionBranch, ...]
-    write: WriteToken
+    reason: str | None = None
 
     @property
     def active(self) -> bool:
-        """Includes cancellation/cleanup until the owner confirms actual settlement."""
-        return self.status in {"queued", "running"}
-
-
-@dataclass(frozen=True)
-class CollectionToken:
-    write: WriteToken
-    attempt: int
-    lifecycle_id: UUID
-
-    @property
-    def repository_id(self) -> UUID:
-        return self.write.repository_id
-
-    @property
-    def paper_id(self) -> UUID:
-        return self.write.paper_id
+        return self.status == "running"
 
 
 class OutputOwnership(DomainModel):
@@ -464,6 +412,13 @@ class DownloadToken:
     attempt: int
     lifecycle_id: UUID
     primary: DirectIdentity
+    target_key: str
+    material_id: UUID
+    task_id: str
+    expected_material_id: UUID | None
+    operation: Literal["download", "import"]
+    mode: Literal["initial", "repair", "replace"]
+    display_name: str | None
 
     @property
     def paper_id(self):
@@ -472,6 +427,26 @@ class DownloadToken:
     @property
     def repository_id(self):
         return self.write.repository_id
+
+    @property
+    def kind(self):
+        return "body" if self.target_key == "body" else "supplement"
+
+    @property
+    def output_id(self):
+        # The first body retains the existing stable managed PDF pathname.
+        return None if self.kind == "body" and self.mode == "initial" else self.material_id
+
+    @property
+    def extension(self):
+        if self.kind == "body":
+            return ".pdf"
+        _, dot, suffix = (self.display_name or "").rpartition(".")
+        return "." + suffix.lower() if dot and re.fullmatch(r"[A-Za-z0-9]{1,12}", suffix) else ".bin"
+
+    @property
+    def relative_path(self):
+        return f"Documents/{self.output_id or self.paper_id}{self.extension}"
 
 
 @dataclass(frozen=True)
@@ -499,8 +474,8 @@ class PaperRecord:
     material: MaterialRecord | None
     primary_identity: DirectIdentity | None = None
     revision: int = 0
-    collection: CollectionRecord | None = None
     download: DownloadRecord | None = None
+    completion: CompletionRecord | None = None
 
     @property
     def body_acquired(self) -> bool:
@@ -509,10 +484,6 @@ class PaperRecord:
     @property
     def body(self) -> BodyReference | None:
         return self.material.reference if self.material and self.material.available else None
-
-    @property
-    def collection_status(self) -> str:
-        return self.collection.status if self.collection is not None else "not_started"
 
     @property
     def token(self) -> WriteToken:
@@ -524,10 +495,3 @@ class PaperRecord:
 class CreationResult:
     paper: PaperRecord
     created: bool
-
-
-@dataclass(frozen=True)
-class CollectionAdmission:
-    paper: PaperRecord
-    token: CollectionToken | None
-    admitted: bool

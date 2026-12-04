@@ -1,8 +1,8 @@
 """Isolated SQLite setup for application and provider regression fixtures."""
+from datetime import datetime, timezone
 from uuid import uuid4
 
-from allfold.identifiers import strong_identifiers
-from allfold.persistence.paper_models import DirectIdentity, OutputOwnership, PaperMetadata
+from allfold.persistence.paper_models import PaperMetadata
 from allfold.persistence.paper_repository import PaperDatabaseMissing, PaperRepository
 
 
@@ -16,42 +16,43 @@ def admit_test_paper(repository, *, direct_ids, metadata, additional_identities=
                                   metadata=metadata, additional_identities=additional_identities)
 
 
-def queue_test_collection(repository, *, direct_ids, metadata, lifecycle_id, branches, additional_identities=()):
-    formal = admit_test_paper(repository, direct_ids=direct_ids, metadata=metadata,
-                              additional_identities=additional_identities)
-    return repository.queue_collection(formal.paper.token, lifecycle_id=lifecycle_id, branches=branches)
-
-
-def submit_test_collection(registry, *, direct_ids, metadata, additional_identities=(),
-                           register=True, **options):
-    with PaperRepository.open(registry.workspace, expected_repository_id=registry.repository_id) as repository:
-        formal = admit_test_paper(repository, direct_ids=direct_ids, metadata=metadata,
-                                  additional_identities=additional_identities)
-    submit = registry.submit if register else registry.admit
-    return submit(token=formal.paper.token, **options)
-
-
 def seed_paper(repository, *, direct_ids, metadata, additional_identities=()):
-    admission = queue_test_collection(repository, lifecycle_id=uuid4(), branches=(),
-        direct_ids=direct_ids, metadata=metadata, additional_identities=additional_identities)
-    return repository.finish_collection(admission.token) if admission.admitted else admission.paper
-
-
-def seed_uncollected_paper(repository, workspace, *, direct_ids, metadata, additional_identities=(),
-                           increment_ids=None):
-    aliases = (*additional_identities, *(DirectIdentity(*key) for key in strong_identifiers(increment_ids)))
     return admit_test_paper(repository, direct_ids=direct_ids, metadata=metadata,
-                            additional_identities=aliases).paper
+                           additional_identities=additional_identities).paper
+
+
+def begin_test_completion(repository, paper, operation='api'):
+    return repository.begin_completion(paper.id, task_id=uuid4(), operation=operation)
+
+
+def merge_test_completion(repository, captured, *, identities=(), **fields):
+    return repository.commit_completion(captured.token, captured.completion.task_id,
+        PaperMetadata(title=captured.metadata.title, **fields), identities=identities)
 
 
 def seed_body(repository, token, relative_path, *, source_url=None, size_bytes=None, source_version=None):
-    """Record an already-settled fixture association without opening any file."""
-    output = OutputOwnership(temporary='Documents/.fixture-body.pdf', target=relative_path,
-        workspace=(0, 0), documents=(0, 0), staging=(0, 0), disposal=(0, 0))
-    attempt = repository.begin_download(token, lifecycle_id=uuid4())
-    repository.record_download_output(attempt, output)
-    return repository.complete_download(attempt, size_bytes=size_bytes, source_url=source_url,
-                                        source_version=source_version)
+    """Record an already-settled fixture association, with file proof when present."""
+    paper = repository.get(token.paper_id)
+    mode = 'initial' if paper.material is None else 'replace' if paper.material.available else 'repair'
+    attempt = repository.begin_download(token, lifecycle_id=uuid4(), mode=mode,
+        expected_material_id=paper.material.material_id if paper.material else None)
+    try:
+        info = (repository.workspace / relative_path).stat(follow_symlinks=False)
+        device, inode = str(info.st_dev), str(info.st_ino)
+    except FileNotFoundError:
+        device, inode = '0', '0'
+    with repository._database.transaction(write=True) as connection:
+        connection.execute("DELETE FROM paper_material WHERE paper_id = ? AND kind = 'body'", (str(paper.id),))
+        connection.execute("""INSERT INTO paper_material
+            (material_id, paper_id, kind, relative_path, source_url, source_version, size_bytes, acquired_at, available,
+             file_device, file_inode)
+            VALUES (?, ?, 'body', ?, ?, ?, ?, ?, 1, ?, ?)""", (str(attempt.material_id), str(paper.id), relative_path,
+                source_url, source_version, size_bytes, datetime.now(timezone.utc).isoformat(), device, inode))
+        connection.execute('UPDATE paper_core SET body_generation = body_generation + 1 WHERE paper_id = ?', (str(paper.id),))
+        connection.execute("""UPDATE paper_download SET status = 'completed', reason = NULL, output = NULL
+            WHERE paper_id = ? AND target_key = 'body'""", (str(paper.id),))
+        repository._changed(connection, paper.id)
+    return repository.get(paper.id)
 
 
 def capture_papers(papers, workspace):

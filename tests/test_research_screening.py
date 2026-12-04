@@ -5,67 +5,9 @@ from uuid import uuid4
 import pytest
 
 from allfold.models import ExternalIds, MetadataSource, ProviderRecordRef
-from allfold.persistence.paper_database import APPLICATION_ID, DATABASE_NAME
+from allfold.persistence.paper_database import DATABASE_NAME
 from allfold.persistence.paper_models import LiteratureRef, ResearchContext, SearchCandidate
 from allfold.persistence.paper_repository import PaperMetadata, PaperRepository, PaperStorageError, StaleWriteError
-
-
-def test_ai01_database_can_be_qualified_read_only_then_migrated_in_place(tmp_path):
-    from allfold.persistence.paper_database import SCHEMA_V6
-
-    repository_id, workspace_id, paper_id, material_id = uuid4(), uuid4(), uuid4(), uuid4()
-    staging_id, search_id = uuid4(), uuid4()
-    path = tmp_path / DATABASE_NAME
-    with closing(sqlite3.connect(path)) as connection, connection:
-        for statement in SCHEMA_V6:
-            connection.execute(statement)
-        connection.execute(f"PRAGMA application_id = {APPLICATION_ID}")
-        connection.execute("PRAGMA user_version = 6")
-        connection.execute("INSERT INTO repository_info VALUES (1, ?)", (str(repository_id),))
-        connection.execute("INSERT INTO repository_state VALUES (1, 4)")
-        connection.execute("INSERT INTO research_workspace(workspace_id, name, context) VALUES (?, ?, ?)",
-                           (str(workspace_id), "Existing topic", '{"topic":"Existing context"}'))
-        connection.execute("INSERT INTO paper_core(paper_id) VALUES (?)", (str(paper_id),))
-        connection.execute("INSERT INTO paper_projection(paper_id, primary_namespace, primary_value) VALUES (?, 'pmid', '123')",
-                           (str(paper_id),))
-        connection.execute("INSERT INTO paper_identities VALUES ('pmid', '123', ?)", (str(paper_id),))
-        connection.execute("INSERT INTO paper_metadata(paper_id, payload) VALUES (?, ?)",
-                           (str(paper_id), '{"title":"Existing Paper"}'))
-        connection.execute("INSERT INTO workspace_membership VALUES (?, ?)", (str(workspace_id), str(paper_id)))
-        connection.execute("""INSERT INTO paper_material(material_id, paper_id, kind, relative_path, acquired_at, available)
-            VALUES (?, ?, 'body', 'Documents/original.pdf', '2026-12-04T00:00:00Z', 0)""", (str(material_id), str(paper_id)))
-        connection.execute("INSERT INTO workspace_staging VALUES (?, ?, ?, ?, ?)",
-            (str(staging_id), str(workspace_id), '{"pmid":"124"}', '{"title":"Existing staging"}', str(paper_id)))
-        connection.execute("INSERT INTO workspace_search_history VALUES (?, ?, ?, ?)", (str(search_id), str(workspace_id),
-            '{"provider":"pubmed","query":"Existing query"}', '{"reason":"completed","retrieved_count":1,"matched_count":1}'))
-        connection.execute("INSERT INTO search_history_result VALUES (?, 0, ?)", (str(search_id), '{"pmid":"124"}'))
-    original = path.stat().st_ino, path.read_bytes()
-
-    with PaperRepository.open(tmp_path, read_only=True, verify_schema=True) as repository:
-        assert repository.schema_version == 6
-        assert repository.list_workspaces()[0].id == workspace_id
-    with pytest.raises(StaleWriteError):
-        PaperRepository.open(tmp_path, expected_repository_id=uuid4())
-    assert (path.stat().st_ino, path.read_bytes()) == original
-
-    with PaperRepository.open(tmp_path, expected_repository_id=repository_id) as repository:
-        assert repository.schema_version > 6
-        assert repository.revision == 4
-        assert repository.get_context_snapshot(workspace_id) == (0, ResearchContext(topic="Existing context"))
-        assert repository.workspace_snapshot(workspace_id)[2] == (paper_id,)
-        assert repository.get(paper_id).material.material_id == material_id
-        staged, = repository.list_staging(workspace_id)
-        assert staged.staging_id == staging_id and staged.title == "Existing staging" and staged.paper_id is None
-        assert repository.get_literature(workspace_id, staging_id=staging_id).material is None
-        history = repository.get_search_history(workspace_id, search_id)
-        assert history.query["query"] == "Existing query" and history.reason == "completed" and history.retrieved_count == 1
-        current, = repository.list_search_results(workspace_id, search_id)
-        assert current.identity.value == "124"
-        repository.validate()
-    assert path.stat().st_ino == original[0]
-
-    with PaperRepository.open(tmp_path, read_only=True, verify_schema=True) as repository:
-        assert repository.repository_id == repository_id
 
 
 def test_successful_batches_deduplicate_direct_aliases_and_retain_actual_counts(tmp_path):
@@ -101,7 +43,7 @@ def test_successful_batches_deduplicate_direct_aliases_and_retain_actual_counts(
         assert repository.list_search_results(first.id, search, limit=1, offset=1) == current[1:]
 
 
-def test_select_keeps_history_and_reuses_existing_paper_without_collection(tmp_path):
+def test_select_keeps_history_and_reuses_existing_paper(tmp_path):
     with PaperRepository.create(tmp_path) as repository:
         first = repository.create_workspace("First")
         second = repository.create_workspace("Second")
@@ -121,7 +63,7 @@ def test_select_keeps_history_and_reuses_existing_paper_without_collection(tmp_p
         assert repeated.status == "unchanged" and repeated.paper_id == saved.id
         assert repository.workspace_snapshot(first.id)[2] == (saved.id,)
         assert repository.workspace_snapshot(second.id)[2] == (saved.id,)
-        assert repository.get(saved.id).collection is None
+        assert repository.get(saved.id).completion is None
 
         repository.reset_staging(first.id)
         assert not repository.list_staging(first.id)

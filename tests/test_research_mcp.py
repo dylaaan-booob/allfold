@@ -2,9 +2,11 @@
 
 import asyncio
 from contextlib import asynccontextmanager, contextmanager
+from pathlib import Path
 import socket
 import threading
 import time
+from uuid import UUID
 
 import httpx
 import pytest
@@ -13,6 +15,8 @@ from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
 from allfold.application.provider_lookup import provider_client
+from allfold.models import ExternalIds
+from allfold.persistence.paper_repository import PaperMetadata, PaperRepository
 from allfold.web.app import create_app
 from allfold.web.electron_bridge import ElectronBridge
 from safety_config_helpers import A, current_library, monitor
@@ -103,6 +107,51 @@ async def settled_search(session, target, search_id):
             return history
         await asyncio.sleep(.02)
     pytest.fail(f'Search did not settle: {history}')
+
+
+def test_mcp_import_and_locate_shared_material_after_workspace_deletion(tmp_path):
+    def unused_provider(_request):
+        pytest.fail('Shared material operations should not contact a Provider')
+
+    with research_server(tmp_path, unused_provider) as (ui, csrf):
+        access = mcp_action(ui, csrf, 'enable')
+
+        async def exercise():
+            async with mcp_session(access) as session:
+                created = await call(session, 'create_workspace', name='Materials test', repository_id=None)
+                with PaperRepository.open(tmp_path / 'workspace') as repository:
+                    workspace_id = UUID(created['workspace']['id'])
+                    paper = repository.admit_paper(workspace_id, direct_ids=ExternalIds(doi='10.5555/shared-material'),
+                        metadata=PaperMetadata(title='Shared material', abstract='An abstract')).paper
+                    repository.delete_workspace(workspace_id)
+                target = dict(repository_id=created['repository_id'], paper_id=str(paper.id))
+                for kind, content in (('body', b'%PDF-1.7\ncontrolled'), ('supplement', b'fixture,data\n')):
+                    handoff = await call(session, 'material_handoff', target=target)
+                    staged = Path(handoff['path'])
+                    staged.write_bytes(content)
+                    staged.chmod(0o600)
+                    accepted = await call(session, 'acquire_material', target=target,
+                        request=dict(kind=kind, operation='import', handoff_id=handoff['handoff_id'], filename='same.pdf'))
+                    assert accepted['outcome'] == 'accepted'
+                    deadline = time.monotonic() + 6
+                    while True:
+                        data = await research_read(session, 'materials', **target)
+                        material = next((item for item in data['items']
+                                         if item['material_id'] == accepted['material_id']), None)
+                        if material is not None:
+                            break
+                        assert time.monotonic() < deadline, data
+                        await asyncio.sleep(.02)
+                    assert material['available'] and material['kind'] == kind
+                    assert 'path' not in material
+                    located = await call(session, 'locate_material', target=target, material_id=material['material_id'])
+                    assert located['status'] == 'available' and Path(located['path']).read_bytes() == content
+                assert len(data['items']) == 2
+                forbidden = await session.call_tool('research_acquire_material', dict(target=target,
+                    request=dict(kind='supplement', operation='import', path=str(staged))))
+                assert forbidden.isError
+
+        asyncio.run(exercise())
 
 
 def test_loopback_mcp_runs_search_read_select_and_revisioned_context(tmp_path):

@@ -1,23 +1,23 @@
-"""Minimal current-body file authority, independent of historical download output."""
+"""Current material file authority, independent of historical download output."""
 from contextlib import ExitStack
 import os
 from pathlib import Path
 import stat
 
 from allfold.persistence.body_files import identity
-from allfold.persistence.paper_database import UnsafePaperDatabase
-from allfold.persistence.paper_models import BodyReference
+from allfold.persistence.paper_database import PaperStorageError, UnsafePaperDatabase
 from allfold.persistence.safe_write import _open_directory_nofollow
 
 
 class CurrentBodyFile:
-    def __init__(self, workspace, body, *, expected_workspace):
+    def __init__(self, workspace, material, *, expected_workspace):
         self.workspace = Path(workspace).absolute()
         if '..' in self.workspace.parts:
             raise UnsafePaperDatabase('Canonical Workspace required')
-        self.relative_path = BodyReference.model_validate(body).relative_path
+        self.relative_path = material.reference.relative_path
         self.parts = self.relative_path.split('/')
         self.expected_workspace = expected_workspace
+        self.expected_file = material.file_identity
         self._stack = ExitStack()
         self.directories = []
         self.missing_name = None
@@ -92,8 +92,8 @@ class CurrentBodyFile:
             self._live()
             return False
         self._regular(info)
-        if identity(info) != self.file:
-            raise UnsafePaperDatabase('Body file changed')
+        if identity(info) != self.file or self.file != self.expected_file:
+            raise UnsafePaperDatabase('Managed file changed')
         self._live()
         return True
 
@@ -102,3 +102,14 @@ class CurrentBodyFile:
             raise FileNotFoundError('Body is absent')
         return dict(relative_path=self.relative_path, workspace=self.expected_workspace,
             directories=[identity(os.fstat(descriptor)) for _, _, descriptor in self.directories], file=self.file)
+
+
+def material_available(workspace, material, *, expected_workspace):
+    """Read availability without altering the association or returning a pathname."""
+    if not material.available:
+        return False
+    try:
+        with CurrentBodyFile(workspace, material, expected_workspace=expected_workspace) as file:
+            return file.verify()
+    except (OSError, PaperStorageError):
+        return None

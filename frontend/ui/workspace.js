@@ -54,6 +54,8 @@ function renderPaper(previous) {
   else if(!link && $('paper-doi').hasAttribute('href'))$('paper-doi').removeAttribute('href');
   detail.dataset.paperId=paper.id;
   if (changed) detail.scrollTop=0;
+  if(changed)resetMaterialList();
+  refreshMaterialList(paper);
   renderPaperTools((!previous || ['abstract','authors','publication_date'].some(differs)) && !paperToolsBusy());
   renderReadingControls({background:true});
 }
@@ -63,26 +65,53 @@ function renderReadingControls({background=false}={}) {
   const busy=paperToolsBusy();
   const single=readingIds.length<=1;
   for(const id of ['previous-paper','next-paper'])$(id).disabled=busy || single;
-  const collection=paper.collection;
-  $('paper-collection-status').hidden=collection.status==='not_started' && !collection.cleaning_up;
-  const collectionLabels={not_started:'尚未采集',queued:'等待采集',running:'正在采集',completed:'采集完成',failed:'采集未完成',cancelled:'采集已取消'};
-  let collectionStatus=collectionLabels[collection.status] || '';
-  if(collection.cleaning_up)collectionStatus='正在清理采集资源…';
-  else if(!collection.active && paper.occupancy.collection)collectionStatus='正在等待此前的采集资源释放…';
-  else if(!collection.active && ['queued','running'].includes(collection.status))collectionStatus='上次采集未结束';
-  else if(collection.status==='failed' && collection.reason==='storage-error')collectionStatus='采集已结束，但数据库终态保存失败。';
-  else if(collection.reason && ['failed','cancelled'].includes(collection.status))
-    collectionStatus+=' · '+collection.reason;
-  if(collection.warning)collectionStatus=[collectionStatus,collection.warning].filter(Boolean).join(' ');
-  $('paper-collection-status').textContent=collectionStatus;
+  renderCompletionControls(paper);
   renderBodyControls(paper);
+  renderMaterialControls(paper);
 }
 const bodyRequests=new Set();
+const completionRequests=new Set();
+const taskStateLabels={queued:'等待执行',running:'执行中',completed:'已完成',partial:'部分完成',failed:'未完成',
+  cancelled:'已取消',cancelling:'正在取消',interrupted:'已中断',cleaning_up:'正在释放资源'};
+const completionReasons={storage_error:'数据库写入失败',body_acquired:'正文已关联',authority_revoked:'执行权限已变更',
+  application_restart:'应用已重启',cancelled:'',expired:'已达执行期限'};
+function renderCompletionControls(paper) {
+  const completion=paper.completion, active=Boolean(completion?.active);
+  const unavailable=completionRequests.has(paper.id) || !paper.admission.repository || paper.body_acquired;
+  $('paper-completion').hidden=paper.body_acquired && !active;
+  $('paper-complete-api').disabled=unavailable || active;
+  $('paper-complete-web').disabled=unavailable || active || !paper.admission.native;
+  $('paper-completion-retry').hidden=!['failed','partial','cancelled','interrupted'].includes(completion?.status);
+  $('paper-completion-retry').disabled=unavailable || active || (completion?.operation==='web' && !paper.admission.native);
+  $('paper-completion-cancel').hidden=!active;
+  $('paper-completion-cancel').disabled=completionRequests.has(paper.id) || completion?.cancel_requested;
+  $('paper-completion-status').hidden=!completion;
+  const label=completion?.operation==='web'?'Web Completion':'API Completion';
+  const reason=completionReasons[completion?.reason] ?? completion?.reason;
+  $('paper-completion-status').textContent=completion?[label,completion.cancel_requested && active?'正在取消':taskStateLabels[completion.status],reason].filter(Boolean).join(' · '):'';
+}
+for(const operation of ['api','web'])$('paper-complete-'+operation).addEventListener('click',()=>{
+  void completionAction('completion',{operation});
+});
+$('paper-completion-retry').addEventListener('click',()=>void completionAction('completion/retry',{task_id:currentPaper()?.completion?.task_id}));
+$('paper-completion-cancel').addEventListener('click',()=>void completionAction('tasks/cancel',{task_id:currentPaper()?.completion?.task_id}));
+async function completionAction(path,body) {
+  const paper=currentPaper();if(!paper || completionRequests.has(paper.id))return;
+  const epoch=allfoldUI.repositoryEpoch;
+  completionRequests.add(paper.id);renderCompletionControls(paper);
+  try {await paperCommand(paper,path,body);}
+  finally {
+    if(epoch===allfoldUI.repositoryEpoch){completionRequests.delete(paper.id);renderReadingControls({background:true});}
+  }
+}
+
 function renderBodyControls(paper) {
   const download=paper.download;
   const active=download.active;
-  $('paper-download').hidden=!paper.body_present && active;
-  $('paper-download').textContent=paper.body_present?'打开 PDF':'Download';
+  const replacing=download.mode==='replace',cancelled=download.status==='cancelled';
+  const unsuccessful=(!paper.body_present || replacing) && ['failed','queued','running','cancelled'].includes(download.status);
+  $('paper-download').hidden=!paper.body_present && (active || paper.body_acquired);
+  $('paper-download').textContent=paper.body_present?'打开 PDF':'下载正文';
   $('paper-download').disabled=bodyRequests.has(paper.id) || !paper.admission.repository || (paper.body_present?!paper.admission.native:!download.available);
   $('paper-locate').hidden=!paper.body_present;
   $('paper-locate').disabled=bodyRequests.has(paper.id) || !paper.admission.repository || !paper.admission.native;
@@ -95,12 +124,15 @@ function renderBodyControls(paper) {
   const accessIssues=(download?.source_observations || []).filter(item=>serviceReasons[item.pdf_reason]);
   let text='';
   if(active){
-    text=download.cleaning_up?'正在清理下载资源…':download.status==='queued'?'等待下载':'正在下载';
+    text=download.cleaning_up?'正在释放材料获取资源…':download.status==='queued'?'等待获取正文':download.operation==='import'?'正在导入正文':'正在下载正文';
     if(download.received_bytes>0)text+=' · '+bytes(download.received_bytes)+(download.total_bytes?' / '+bytes(download.total_bytes):'');
   }else if(paper.occupancy.download)text='正在等待此前的下载资源释放…';
-  else if(!paper.body_present && ['failed','queued','running','cancelled'].includes(download.status))text=download.status==='cancelled'?'下载已取消':'下载未完成';
+  else if(unsuccessful){
+    const action=replacing?'正文替换':download.mode==='repair'?'正文修复':download.operation==='import'?'导入':'下载';
+    text=action+(cancelled?'已取消':'未完成');
+  }
   else if(!paper.body_present && paper.body_acquired)text='PDF 原件当前不可用。';
-  if(!active && !paper.body_present && download?.reason){
+  if(!active && unsuccessful && download.reason && !(replacing && cancelled)){
     const reasons={'storage-error':'数据库写入失败；存储恢复后可重新下载。','path-conflict':'目标 PDF 已存在，未覆盖文件。',
       'output-cleanup':'下载已结束，但临时文件清理失败。','file-io':'正文文件写入失败。',
       'native-output':'原生下载输出文件无法安全使用。','local-completion':'正文文件发布或关联失败。',
@@ -114,7 +146,8 @@ function renderBodyControls(paper) {
       ...serviceReasons,
       'response-loop':'当前来源重复返回相同响应。','expired':'下载已到达父任务期限。',
       'cancelled':'下载已取消。','stale':'本次下载的 Paper 或任务资格已失效。'};
-    text=reasons[download.reason] || [text,download.reason].filter(Boolean).join(' · ');
+    const reason=reasons[download.reason];
+    text=!replacing && reason?reason:[text,reason || download.reason].filter(Boolean).join(' · ');
   }
   if(!active && !paper.body_present && download?.source_observations?.some(item=>item.subsequent_attempted))text+=' 已尝试后续来源。';
   if(!active && paper.body_present && download?.status==='completed' && accessIssues.length)text='下载成功。已跳过无法使用的机构访问来源。';
@@ -126,26 +159,135 @@ function renderBodyControls(paper) {
 }
 async function bodyAction(action) {
   const paper=currentPaper();if(!paper || bodyRequests.has(paper.id))return;
-  const repositoryId=paper.repository_id,epoch=allfoldUI.repositoryEpoch,id=paper.id;
-  const qualification=action==='cancel'?{task_id:paper.download.task_id,attempt:paper.download.attempt}:
-    ['open','locate'].includes(action)?{body_generation:paper.download.qualification.body_generation}:
-      {qualification:{...paper.download.qualification,attempt:paper.download.attempt}};
-  bodyRequests.add(id);renderBodyControls(paper);
+  const epoch=allfoldUI.repositoryEpoch;
+  bodyRequests.add(paper.id);renderReadingControls({background:true});
   try {
-    const result=await allfoldUI.request(`/api/papers/${id}/body/${action}`,{repository_id:repositoryId,...qualification});
-    const message=confirmPaperCommand(result,id,epoch);
-    if(epoch===allfoldUI.repositoryEpoch){
-      if(message)allfoldUI.notice(message);
-      else if(result.outcome==='missing')allfoldUI.notice('PDF 文件已缺失，已标记为不可用。');
-    }
-  }catch(error){if(epoch===allfoldUI.repositoryEpoch && !error.stale)allfoldUI.notice(error.message);}
+    const path=action==='cancel'?'tasks/cancel':`body/${action}`;
+    const body=action==='cancel'?{task_id:paper.download.task_id,attempt:paper.download.attempt}:
+      {body_generation:paper.download.qualification.body_generation};
+    const result=await paperCommand(paper,path,body);
+    if(result?.outcome==='missing')allfoldUI.notice('PDF 文件已缺失。可在 Materials 中修复正文。');
+  }
   finally{
-    if(epoch===allfoldUI.repositoryEpoch){bodyRequests.delete(id);renderReadingControls();}
+    if(epoch===allfoldUI.repositoryEpoch){bodyRequests.delete(paper.id);renderReadingControls({background:true});}
   }
 }
-$('paper-download').addEventListener('click',()=>void bodyAction(currentPaper()?.body_present?'open':'download'));
+$('paper-download').addEventListener('click',()=>{
+  if(currentPaper()?.body_present)void bodyAction('open');
+  else void acquireMaterial('body','download');
+});
 $('paper-locate').addEventListener('click',()=>void bodyAction('locate'));
 $('paper-download-cancel').addEventListener('click',()=>void bodyAction('cancel'));
+
+async function paperCommand(paper,path,body) {
+  const epoch=allfoldUI.repositoryEpoch;
+  try {
+    const result=await allfoldUI.request(`/api/papers/${paper.id}/${path}`,{repository_id:paper.repository_id,...body});
+    if(epoch!==allfoldUI.repositoryEpoch)return;
+    const message=confirmPaperCommand(result,paper.id,epoch);
+    if(!result.repository_id)paperUpdates.invalidate(paper.id);
+    if(message)allfoldUI.notice(message);
+    if(result.accepted===false)allfoldUI.notice('该任务已结束或已变化。');
+    return result;
+  }catch(error){if(epoch===allfoldUI.repositoryEpoch && !error.stale)allfoldUI.notice(error.message);}
+}
+
+const materialList={request:null,offset:0,next:null,refresh:false};
+function resetMaterialList() {
+  materialList.request?.abort();
+  Object.assign(materialList,{request:null,offset:0,next:null,refresh:false});
+  $('paper-supplement-url').value='';
+  $('paper-material-status').textContent='';
+  $('paper-material-prev').hidden=$('paper-material-next').hidden=true;
+  $('paper-material-list').replaceChildren();$('paper-material-tasks').replaceChildren();
+}
+function renderMaterialControls(paper) {
+  const active=paper.occupancy.download || bodyRequests.has(paper.id);
+  const usable=paper.admission.repository;
+  const hasAbstract=Boolean(paper.abstract?.trim());
+  const bodyImport=$('paper-body-import');
+  bodyImport.textContent=paper.body_present?'导入替换正文':paper.body_acquired?'重新导入正文':'导入正文';
+  bodyImport.disabled=!usable || !paper.admission.native || active || (!hasAbstract && !paper.body_acquired);
+  $('paper-body-fetch').hidden=!paper.body_acquired;
+  $('paper-body-fetch').textContent=paper.body_present?'下载替换正文':'重新下载正文';
+  $('paper-body-fetch').disabled=!usable || active || !paper.admission.native;
+  $('paper-supplement-import').disabled=!usable || !paper.admission.native;
+  $('paper-supplement-download').querySelector('button[type=submit]').disabled=!usable;
+}
+async function acquireMaterial(kind,operation,url) {
+  const paper=currentPaper();if(!paper)return;
+  const isBody=kind==='body';
+  const material={kind,operation};
+  if(url)material.url=url;
+  if(isBody && paper.body_acquired){
+    if(paper.body_present && !window.confirm('确认替换当前正文？新原件成功保存后才会取代当前文件。'))return;
+    material.mode=paper.body_present?'replace':'repair';
+    material.expected_material_id=paper.material.id;
+  }
+  const epoch=allfoldUI.repositoryEpoch;
+  if(isBody){bodyRequests.add(paper.id);renderMaterialControls(paper);renderBodyControls(paper);}
+  try {
+    const result=await paperCommand(paper,'materials/acquire',{material});
+    if(result?.outcome==='accepted' && url && currentPaper()?.id===paper.id) $('paper-supplement-url').value='';
+  }finally{
+    if(epoch===allfoldUI.repositoryEpoch && isBody){bodyRequests.delete(paper.id);renderReadingControls({background:true});}
+  }
+}
+$('paper-body-import').addEventListener('click',()=>void acquireMaterial('body','import'));
+$('paper-body-fetch').addEventListener('click',()=>void acquireMaterial('body','download'));
+$('paper-supplement-import').addEventListener('click',()=>void acquireMaterial('supplement','import'));
+$('paper-supplement-download').addEventListener('submit',event=>{
+  event.preventDefault();
+  void acquireMaterial('supplement','download',$('paper-supplement-url').value.trim());
+});
+
+function materialButton(label,run) {
+  const button=document.createElement('button');button.type='button';button.className='s-button';button.textContent=label;
+  button.addEventListener('click',run);return button;
+}
+function showMaterials(page,paper) {
+  $('paper-material-list').replaceChildren(...page.items.map(item=>{
+    const row=document.createElement('li');
+    row.textContent=[item.kind==='body'?'正文':item.display_name || 'Supplement',item.source_version,item.source_url,
+      item.available===false?'原件缺失':item.available===null?'可用性未知':null].filter(Boolean).join(' · ');
+    if(item.available!==false)row.append(materialButton('复制文件路径',async()=>{
+      const result=await paperCommand(paper,`materials/${item.material_id}/locate`,{});
+      if(result?.status==='missing')allfoldUI.notice('材料原件缺失。');
+      if(result?.path)try{await navigator.clipboard.writeText(result.path);allfoldUI.notice('已复制材料路径。');}
+      catch{allfoldUI.notice('无法复制材料路径。');}
+    }));
+    return row;
+  }));
+  $('paper-material-tasks').replaceChildren(...page.tasks.filter(task=>task.kind==='supplement' && task.status!=='completed').map(task=>{
+    const row=document.createElement('li');
+    row.textContent=[task.operation==='import'?'导入 Supplement':'下载 Supplement',taskStateLabels[task.status],task.reason].filter(Boolean).join(' · ');
+    if(task.can_cancel)row.append(materialButton('取消',()=>void paperCommand(paper,'tasks/cancel',{task_id:task.task_id,attempt:task.attempt})));
+    return row;
+  }));
+  materialList.next=page.next_offset;
+  $('paper-material-prev').hidden=materialList.offset===0;
+  $('paper-material-next').hidden=page.next_offset==null;
+}
+async function refreshMaterialList(paper=currentPaper()) {
+  if(!paper || !$('paper-materials').open)return;
+  if(materialList.request){materialList.refresh=true;return;}
+  const request=materialList.request=new AbortController();
+  const query=new URLSearchParams({repository_id:paper.repository_id,offset:materialList.offset,limit:20});
+  try {
+    const page=await allfoldUI.request(`/api/papers/${paper.id}/materials?${query}`,undefined,{signal:request.signal});
+    if(materialList.request===request && currentPaper()?.id===paper.id){$('paper-material-status').textContent='';showMaterials(page,paper);}
+  }catch(error){
+    if(materialList.request===request && !error.stale)$('paper-material-status').textContent=error.message;
+  }finally{
+    if(materialList.request===request){
+      materialList.request=null;
+      if(materialList.refresh){materialList.refresh=false;void refreshMaterialList();}
+    }
+  }
+}
+$('paper-materials').addEventListener('toggle',()=>{if($('paper-materials').open)void refreshMaterialList();});
+$('paper-material-prev').addEventListener('click',()=>{materialList.offset=Math.max(0,materialList.offset-20);void refreshMaterialList();});
+$('paper-material-next').addEventListener('click',()=>{if(materialList.next!=null){materialList.offset=materialList.next;void refreshMaterialList();}});
 function renderPaperTools(reload=false) {
   const paper=currentPaper();
   const visible=Boolean(ready && listActive() && paper && !paper.body_acquired && window.visualDebug.enabled);
@@ -337,7 +479,8 @@ function closeReader() {
   renderedPaper=null;readingIds=[];
   paragraphLayout?.clear();
   for(const id of ['view-paper-title','paper-position','paper-authors','paper-date','paper-source',
-    'paper-identifiers','paper-indexed-terms','paper-providers','paper-doi','paper-abstract','paper-collection-status','paper-download-status'])$(id).replaceChildren();
+    'paper-identifiers','paper-indexed-terms','paper-providers','paper-doi','paper-abstract','paper-completion-status','paper-download-status'])$(id).replaceChildren();
+  resetMaterialList();
   window.allfoldPaperDates.render(null,$('paper-dates'),$('paper-date-evidence'));
   $('paper-doi').removeAttribute('href');delete $('paper-detail').dataset.paperId;
   renderPaperTools();
@@ -355,7 +498,7 @@ window.addEventListener('developer-mode-change',()=>renderReadingControls());
 window.addEventListener('business-workspace-context',()=>{
   ready=false;explicitSync=undefined;
   allfoldUI.resetRepository();paperStore.clear();orderedIds=sources=undefined;repositorySources.clear();
-  bodyRequests.clear();
+  bodyRequests.clear();completionRequests.clear();resetMaterialList();
   Object.assign(paperTools,{paperId:null,fields:null,loading:false,error:'',pending:false,focus:null,needsReload:false,
     resetRevision:null,inputTarget:null,generation:paperTools.generation+1});
   if($('paper-tools-dialog').open)$('paper-tools-dialog').close();

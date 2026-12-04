@@ -7,7 +7,7 @@ from urllib.parse import parse_qs, unquote, urljoin, urlsplit
 
 from allfold.http_access import html_access
 from allfold.identifiers import valid_doi
-from allfold.pdf_rules import ATYPON_HOSTS, body_resource_key
+from allfold.pdf_rules import ARTICLE_TYPES, ATYPON_HOSTS, body_resource_key
 from allfold.url_safety import normalize_public_http_url
 
 
@@ -361,8 +361,11 @@ def parse_current_response(candidate, response, *, report=lambda code: None, exc
     dois = {doi for key, value in head_meta if key in doi_fields and (doi := valid_doi(value.strip() or None))}
     direct = candidate.target.direct_dois
     types = (' '.join(value.split()) for key, value in head_meta if key in {'citation_type', 'dc.type'})
-    negative_type = any(_NEGATIVE_ROLE.fullmatch(value) or re.search(
-        r'\b(?:supplement(?:s|al|ary)?|supporting (?:information|materials?|data))\b', value, re.I)
+    formal = candidate.target.content_type in ARTICLE_TYPES
+    negative_type = any(
+        _NEGATIVE_ROLE.fullmatch(value)
+        or re.search(r'\b(?:supplement(?:s|al|ary)?|supporting (?:information|materials?|data))\b', value, re.I)
+        or formal and re.fullmatch(r'(?:info:eu-repo/semantics/)?(?:pre[ -]?print|posted[ -]?content)', value, re.I)
         for value in types)
     if (direct and dois - direct) or negative_type:
         exclude_urls({body_resource_key(response.url)})
@@ -371,7 +374,7 @@ def parse_current_response(candidate, response, *, report=lambda code: None, exc
     # An observed article relationship can carry through later HTML.
     actual_doi = re.search(r'/doi/(?:abs/|full/|pdf/|epdf/|pdfplus/)?(10\.[0-9]{4,9}/.+)$', unquote(actual.path))
     article = candidate.target.article_url
-    established = (candidate.article_verified
+    established = (candidate.target.content_type == 'preprint' or candidate.article_verified
         or bool(article and body_resource_key(article) == body_resource_key(response.url))
         or bool(actual_doi and valid_doi(actual_doi[1]) in direct))
     if not (kind or direct and dois or established):

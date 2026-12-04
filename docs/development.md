@@ -24,7 +24,7 @@ configuration, covers, Repository files and Zotero outside test fixtures.
 The [Repository](paper-library.md) uses standard-library SQLite. The first
 Workspace creation initializes `workspace/papers.sqlite`. Read-only projections
 keep an uninitialized root empty. The current schema is initialized directly.
-Application activation upgrades verified AI01 (v6) and AI02 (v7) Repositories to v8 in place.
+The current Repository uses schema v9. Select a new dedicated Repository directory in Settings when using an earlier database.
 Archived schemas, corrupt databases and unsafe paths receive distinct errors.
 Run the loopback protocol and controlled Provider scenarios with
 `uv run --locked pytest tests/test_research_mcp.py`. See
@@ -72,7 +72,7 @@ from an authenticated MCP client, native Browser navigation against its own
 loopback server, and normal quit. Profile, Session, logs and screenshots
 belong to this disposable copy. It adds no product configuration
 or port policy. If a personal instance occupies 18767, leave it running and
-defer this smoke. The complete collection/stream/original-item compositions run
+defer this smoke. The Web Completion, stream and original-item compositions run
 separately in the standard suites. Record actual versions and results in the PR;
 real-service and OS evidence remains separate from source startup.
 
@@ -371,7 +371,7 @@ related verification without turning every row into a requirement for every PR.
 | CI scope | `tests/test_ci_scope.py`: disposable Git histories and workflow-command outputs, including full PR/push, docs, mixed, deletion/rename and unavailable diff |
 | Paper and Workspace storage | `test_paper_repository.py`, `test_paper_repository_safety.py`, `test_repository_storage.py` exercise actual SQLite, independent ownership and safe path initialization |
 | Task authority | `test_workspace_tasks.py`, `test_electron_shutdown.py`, `test_task_authority.py` exercise maintenance scope, settlement and late writes |
-| Provider queries / HTTP | `test_necessary_metadata.py`, `test_http_client.py`, `test_provider_resilience.py`, `test_wos.py` exercise independent clients and synthetic responses |
+| Provider queries / HTTP | `test_api_completion.py`, `test_http_client.py`, `test_provider_resilience.py`, `test_wos.py` exercise independent clients and synthetic responses |
 
 | Page limits / settings effects | `test_page_limits.py` and `browser-runtime.test.cjs`; unchanged limits, granted tickets across decreases, queue wakeup and actual cancellation |
 | Document extraction / PDF sources | `test_document_metadata.py`, `test_pdf_rules.py`, `test_pdf_source_facts.py`, `test_pdf_discovery.py`, `test_pdf_http.py`; serial `document-probes`, `document-extraction`, `pdf-clues` Electron tests |
@@ -390,7 +390,7 @@ temporary hard-link cleanup failure, successful shell receipts with failed
 projection refresh, and ended attempts whose terminal storage write failed.
 They also retain the contrary cases: unfinished writers/items/native Futures,
 original-token/Workspace protection, no-clobber output and real association
-failure. Owner release needs no extra revision; a single-slot collection test
+failure. Owner release needs no extra revision; a shared task lifecycle test
 guards against diagnostics retaining scheduler execution capacity. Reader fixtures
 check storage-error controls and successful actions with refresh-only errors.
 Real institutions, publishers, default PDF apps and file managers require separate

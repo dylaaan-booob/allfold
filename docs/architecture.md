@@ -138,9 +138,9 @@ Browser Runtime reopens one stable disk-backed business Session on launch.
 PDF discovery separates qualified rules, exact-target source facts and a
 result-driven P1–P5 coordinator. The Provider normalizers project reusable
 OpenAlex/Crossref facts before bibliography normalization. Formal Paper admission
-and qualified metadata increments can persist them in SQLite. Collection reads page clues without following PDF
+and qualified metadata increments can persist them in SQLite. Web Completion reads page clues without following PDF
 candidates. PDF-only refresh lets Download reuse the coordinator without reopening
-completed metadata collection. [Source rules](pdf-source-discovery.md) own platform
+completed Metadata Completion. [Source rules](pdf-source-discovery.md) own platform
 applicability and research evidence; [body downloads](body-downloads.md) owns public
 Session/original-response transfer, files, local operations and the accepted native
 cancellation limit. Download captures the saved Service inputs at admission and
@@ -227,7 +227,7 @@ The renderer initializes appearance before the business and visual consumers. Th
 
 On the first load of a main-window page session, the startup entry reads UI Preferences and effective Appearance. A session marker covers playback and pre-skipped launches across renderer reloads. When playback is enabled, the entry opens a skippable modal before importing the 2D scene. A single animation-frame clock advances from 1.76 to 21.92. Workspace loads underneath and continues to own its static loading, ready and error states. Finishing or dismissing the modal releases the scene and its clock. Settings stores the startup skip flag separately from Appearance.
 
-Workspace initializes from Research Workspace and Repository snapshots independently of Library. Library lists followed Journals, including Journals without Papers. ARRAY draws the shelves and Inspection in the central Canvas. GRID and shelves project the filtered Journal array into the same ordered logical Groups. GRID owns its DOM sections and viewport geometry. A GRID drop repositions one Journal in the full Library draft and adopts the target Group in one autosave edit. GRID and Source File use the same cover crop in original image coordinates. A Journal selection updates File and the active layout. Collection and classification changes update the affected directory and layout projections. ARRAY loads 60 Inspection frames during its lift. A worker colours WHITE artwork for CUSTOM in memory. The bounded Hero and shelf cache is keyed by validated recipe and asset revision. Each stage retries failures in the affected view.
+Workspace initializes from Research Workspace and Repository snapshots independently of Library. Library lists followed Journals, including Journals without Papers. ARRAY draws the shelves and Inspection in the central Canvas. GRID and shelves project the filtered Journal array into the same ordered logical Groups. GRID owns its DOM sections and viewport geometry. A GRID drop repositions one Journal in the full Library draft and adopts the target Group in one autosave edit. GRID and Source File use the same cover crop in original image coordinates. A Journal selection updates File and the active layout. Changes to followed Journals and classification update the affected directory and layout projections. ARRAY loads 60 Inspection frames during its lift. A worker colours WHITE artwork for CUSTOM in memory. The bounded Hero and shelf cache is keyed by validated recipe and asset revision. Each stage retries failures in the affected view.
 
 The Developer Inspector is a renderer-only floating panel. Visual parameter state
 loads before the layout consumers and resolves normal preferences and session overrides

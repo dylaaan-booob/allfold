@@ -11,11 +11,11 @@ import pytest
 from allfold.models import ExternalIds
 from allfold.persistence.body_files import ManagedBodyFiles
 from allfold.persistence.paper_repository import (
-    BodyReference, IdentityConflict, InvalidPaperState, MetadataDelta, PaperMetadata,
+    BodyReference, IdentityConflict, InvalidPaperState, PaperMetadata,
     PaperNotFoundError, PaperRepository, PreprintResult, StaleWriteError, WorkspaceNotFoundError,
 )
-from library_helpers import research_fixture, seed_body, seed_paper
-from library_helpers import queue_test_collection
+from allfold.persistence.paper_models import DirectIdentity
+from library_helpers import begin_test_completion, merge_test_completion, research_fixture, seed_body, seed_paper
 
 
 def test_create_close_reopen_preserves_workspace_and_paper(tmp_path):
@@ -53,10 +53,10 @@ def create(library, **ids):
                       metadata=PaperMetadata(title="An article"))
 
 
-def admit(library, *, direct_ids=None, metadata=None, branches=("api",), **qualification):
-    return queue_test_collection(library, lifecycle_id=uuid4(), branches=branches,
-        direct_ids=ExternalIds(doi="10.1234/main") if direct_ids is None else direct_ids,
-        metadata=PaperMetadata(title="An article") if metadata is None else metadata, **qualification)
+def admit_for_completion(library, *, direct_ids=None, metadata=None):
+    paper = seed_paper(library, direct_ids=ExternalIds(doi="10.1234/main") if direct_ids is None else direct_ids,
+                       metadata=PaperMetadata(title="An article") if metadata is None else metadata)
+    return begin_test_completion(library, paper)
 
 
 @pytest.mark.parametrize("ids", [
@@ -73,7 +73,7 @@ def test_supported_direct_identity_can_create_without_doi(library, ids):
 @pytest.mark.parametrize("ids", [{}, {"crossref": "unknown"}, {"doi": "not-a-doi"}, {"dblp": "retired", "pmid": "123"}])
 def test_missing_or_retired_reliable_identity_cannot_create(library, ids):
     with pytest.raises(ValueError):
-        admit(library, direct_ids=ExternalIds(**ids),
+        admit_for_completion(library, direct_ids=ExternalIds(**ids),
                                 metadata=PaperMetadata(title="A title"))
     assert library.list_papers() == ()
 
@@ -81,7 +81,7 @@ def test_missing_or_retired_reliable_identity_cannot_create(library, ids):
 @pytest.mark.parametrize("title", [None, "", " \n\t"])
 def test_invalid_title_cannot_create(library, title):
     with pytest.raises(ValueError):
-        admit(library, direct_ids=ExternalIds(pmid="123"),
+        admit_for_completion(library, direct_ids=ExternalIds(pmid="123"),
                                 metadata={"title": title})
     assert library.list_papers() == ()
 
@@ -127,55 +127,52 @@ def test_wrong_workspace_does_not_create(library, tmp_path):
 
 
 def test_dates_merge_by_precision_without_preprint_or_publication_inference(library):
-    paper = admit(library, direct_ids=ExternalIds(pmid="123"),
+    paper = admit_for_completion(library, direct_ids=ExternalIds(pmid="123"),
                   metadata=PaperMetadata(title="Article", publication_date="2024"))
-    first = MetadataDelta(ordinary_dates=("2027-02", "2024-02-29", "2027-02-03"),
+    first = PaperMetadata(title="Article", ordinary_dates=("2027-02", "2024-02-29", "2027-02-03"),
                           preprints=(PreprintResult(provider="arxiv", identifier="2401.12345v2", date="2027-02-03"),))
-    second = MetadataDelta(ordinary_dates=("2027-02-04", "2027-02", "2024-02-29"))
+    second = PaperMetadata(title="Article", ordinary_dates=("2027-02-04", "2027-02", "2024-02-29"))
     expected = ("2024-02-29", "2027-02-03", "2027-02-04")
-    library.commit_collection_branch(paper.token, "api", sequence=1, delta=first)
-    merged = library.commit_collection_branch(paper.token, "api", sequence=2, delta=second)
+    library.commit_completion(paper.token, paper.completion.task_id, first)
+    merged = library.commit_completion(paper.token, paper.completion.task_id, second)
     assert merged.metadata.ordinary_dates == expected
     assert merged.metadata.publication_date == "2024"
     assert len(merged.metadata.preprints) == 1
     assert merged.metadata.preprints[0].identifier == "2401.12345"
     assert library.match(ExternalIds(arxiv="2401.12345")) is None
-    other = admit(library, direct_ids=ExternalIds(pmid="456"))
-    library.commit_collection_branch(other.token, "api", sequence=1, delta=second)
-    reversed_result = library.commit_collection_branch(other.token, "api", sequence=2, delta=first)
+    other = admit_for_completion(library, direct_ids=ExternalIds(pmid="456"))
+    library.commit_completion(other.token, other.completion.task_id, second)
+    reversed_result = library.commit_completion(other.token, other.completion.task_id, first)
     assert reversed_result.metadata.ordinary_dates == expected
     assert reversed_result.metadata.publication_date is None
-    preprint_only = admit(library, direct_ids=ExternalIds(pmid="789"))
-    result = library.commit_collection_branch(preprint_only.token, "api", sequence=1,
-        delta=MetadataDelta(preprints=first.preprints))
+    preprint_only = admit_for_completion(library, direct_ids=ExternalIds(pmid="789"))
+    result = merge_test_completion(library, preprint_only, preprints=first.preprints)
     assert result.metadata.ordinary_dates == ()
 
 
 @pytest.mark.parametrize("dates", tuple(permutations(("2026-03", "2026-03-13", "2026-03-14"))))
 def test_date_arrival_order_and_duplicates_have_the_same_result(library, dates):
-    paper = admit(library)
-    for sequence, value in enumerate(dates, 1):
-        result = library.commit_collection_branch(paper.token, "api", sequence=sequence,
-            delta=MetadataDelta(ordinary_dates=(value, value)))
+    paper = admit_for_completion(library)
+    for value in dates:
+        result = merge_test_completion(library, paper, ordinary_dates=(value, value))
     assert result.metadata.ordinary_dates == ("2026-03-13", "2026-03-14")
 
 
 @pytest.mark.parametrize("value", ["2026", "2026-00", "2026-13", "2026-02-29", "2024-04-31", "2026-2", "0000-01"])
 def test_invalid_or_year_only_ordinary_date_is_rejected_without_guessing(library, value):
-    admission = admit(library)
+    admission = admit_for_completion(library)
     with pytest.raises(ValueError):
-        library.commit_collection_branch(admission.token, "api", sequence=1, delta={"ordinary_dates": (value,)})
-    assert library.get(admission.paper.id) == admission.paper
+        merge_test_completion(library, admission, ordinary_dates=(value,))
+    assert library.get(admission.id) == admission
 
 
 @pytest.mark.parametrize('original_abstract', ['Methods: Results: Existing formal abstract', 'Abstract', 'No abstract available.', '…', '  Literal <T> &lt; notation\n\nMethods  '])
 def test_existing_abstract_and_user_fields_survive_all_automatic_candidates(library, original_abstract):
     metadata = PaperMetadata(title="  Title  ", abstract=original_abstract)
-    admission = admit(library, direct_ids=ExternalIds(pmid="123"), metadata=metadata)
-    for sequence, candidate in enumerate((None, "", " \n", "New automatic abstract"), 1):
-        result = library.commit_collection_branch(admission.token, "api", sequence=sequence,
-            delta=MetadataDelta(abstract=candidate))
-        assert result.metadata == admission.paper.metadata
+    admission = admit_for_completion(library, direct_ids=ExternalIds(pmid="123"), metadata=metadata)
+    for candidate in (None, "", " \n", "New automatic abstract"):
+        result = merge_test_completion(library, admission, abstract=candidate)
+        assert result.metadata == admission.metadata
         assert result.metadata.abstract == original_abstract
 
 
@@ -190,38 +187,34 @@ def test_existing_abstract_and_user_fields_survive_all_automatic_candidates(libr
      "Background: α < β.\nMethods: n < 5.\nResults: x ≥ 2."),
 ])
 def test_new_abstract_preserves_internal_headings_science_and_paragraphs(library, candidate, expected):
-    paper = admit(library)
-    result = library.commit_collection_branch(paper.token, "api", sequence=1, delta=MetadataDelta(abstract=candidate))
+    paper = admit_for_completion(library)
+    result = merge_test_completion(library, paper, abstract=candidate)
     assert result.metadata.abstract == expected
     library.edit_metadata(result.token, {"title": "Human title"})
-    merged = library.commit_collection_branch(paper.token, "api", sequence=2,
-        delta=MetadataDelta(ordinary_dates=("2026-11",)))
+    merged = merge_test_completion(library, paper, ordinary_dates=("2026-11",))
     assert merged.metadata.abstract == expected
 
 
 @pytest.mark.parametrize("candidate", ["Abstract", "Summary:", "<h2>Abstract</h2>", "<h3>Methods</h3>", "<script>unsafe()</script>", "<!-- no abstract -->", '<img alt="No text"/>',
     'No abstract available', 'No abstract available.', 'No abstract\navailable.', '<p>Abstract unavailable.</p>', 'Please sign in to read the abstract.', 'Read more', '…', '...'])
 def test_ineligible_abstract_does_not_claim_first_candidate(library, candidate):
-    paper = admit(library)
-    empty = library.commit_collection_branch(paper.token, "api", sequence=1, delta=MetadataDelta(abstract=candidate))
+    paper = admit_for_completion(library)
+    empty = merge_test_completion(library, paper, abstract=candidate)
     assert empty.metadata.abstract is None
-    populated = library.commit_collection_branch(paper.token, "api", sequence=2,
-        delta=MetadataDelta(abstract="Short complete result."))
+    populated = merge_test_completion(library, paper, abstract="Short complete result.")
     assert populated.metadata.abstract == "Short complete result."
 
 
 def test_empty_abstract_does_not_claim_first_candidate_and_unrelated_edits_preserve_authority(library):
-    paper = admit(library)
-    for sequence, empty in enumerate((None, "", " \n\t", "<p> </p>"), 1):
-        result = library.commit_collection_branch(paper.token, "api", sequence=sequence,
-            delta=MetadataDelta(abstract=empty))
+    paper = admit_for_completion(library)
+    for empty in (None, "", " \n\t", "<p> </p>"):
+        result = merge_test_completion(library, paper, abstract=empty)
         assert result.metadata.abstract is None
-    edited = library.edit_metadata(paper.paper.token, {"title": "Human title"})
-    result = library.commit_collection_branch(paper.token, "api", sequence=5,
-        delta=MetadataDelta(abstract="<p>First valid abstract</p>"))
+    edited = library.edit_metadata(paper.token, {"title": "Human title"})
+    result = merge_test_completion(library, paper, abstract="<p>First valid abstract</p>")
     assert result.metadata.title == edited.metadata.title
     assert result.metadata.abstract == "First valid abstract"
-    later = library.commit_collection_branch(paper.token, "api", sequence=6, delta=MetadataDelta(abstract="Second"))
+    later = merge_test_completion(library, paper, abstract="Second")
     assert later.metadata.abstract == "First valid abstract"
 
 
@@ -229,55 +222,48 @@ def test_empty_abstract_does_not_claim_first_candidate_and_unrelated_edits_prese
 
 
 def test_manual_abstract_edit_revokes_only_older_abstract_candidates(library, manual):
-    paper = admit(library)
-    library.edit_metadata(paper.paper.token, {"abstract": manual})
-    result = library.commit_collection_branch(paper.token, "api", sequence=1,
-        delta=MetadataDelta(abstract="Old candidate", ordinary_dates=("2026-11",)))
+    paper = admit_for_completion(library)
+    library.edit_metadata(paper.token, {"abstract": manual})
+    result = merge_test_completion(library, paper, abstract="Old candidate", ordinary_dates=("2026-11",))
     assert result.metadata.abstract == (manual or None)
     assert result.metadata.ordinary_dates == ("2026-11",)
     with pytest.raises(StaleWriteError):
-        library.edit_metadata(paper.paper.token, {"abstract": "Stale local edit"})
+        library.edit_metadata(paper.token, {"abstract": "Stale local edit"})
     if not manual:
-        library.commit_collection_branch(paper.token, "api", sequence=2, outcome="failed")
-        failed = library.finish_collection(paper.token)
-        retry = library.retry_collection(failed.token, expected_attempt=paper.token.attempt,
-            lifecycle_id=uuid4(), branches=("api",))
-        refreshed = library.commit_collection_branch(retry.token, "api", sequence=1,
-            delta=MetadataDelta(abstract="Fresh candidate"))
+        library.finish_completion(paper.id, paper.completion.task_id, status="failed")
+        retry = begin_test_completion(library, paper)
+        refreshed = merge_test_completion(library, retry, abstract="Fresh candidate")
         assert refreshed.metadata.abstract == "Fresh candidate"
 
 
 def test_concurrent_automatic_abstracts_fill_once_without_lost_dates(library, tmp_path):
-    paper = admit(library, branches=("candidate-1", "candidate-2", "candidate-3"))
+    paper = admit_for_completion(library)
     barrier = Barrier(3)
 
     def worker(index):
         with PaperRepository.open(tmp_path / "Workspace") as repository:
             barrier.wait(timeout=5)
-            return repository.commit_collection_branch(paper.token, f"candidate-{index}", sequence=1,
-                delta=MetadataDelta(abstract=f"Candidate {index}", ordinary_dates=(f"2026-11-0{index}",)))
+            return merge_test_completion(repository, paper, abstract=f"Candidate {index}", ordinary_dates=(f"2026-11-0{index}",))
 
     with ThreadPoolExecutor(max_workers=3) as pool:
         results = tuple(pool.map(worker, (1, 2, 3)))
     assert len({result.metadata.abstract for result in results}) == 1
-    assert library.get(paper.paper.id).metadata.ordinary_dates == ("2026-11-01", "2026-11-02", "2026-11-03")
+    assert library.get(paper.id).metadata.ordinary_dates == ("2026-11-01", "2026-11-02", "2026-11-03")
 
 
 def test_incremental_identities_are_atomic_and_survive_exclusion(library):
-    paper = admit(library, direct_ids=ExternalIds(doi="10.1234/first"))
-    merged = library.commit_collection_branch(paper.token, "api", sequence=1,
-        direct_ids=ExternalIds(doi="10.1234/second", pmid="123"))
+    paper = admit_for_completion(library, direct_ids=ExternalIds(doi="10.1234/first"))
+    merged = merge_test_completion(library, paper, identities=(DirectIdentity("doi", '10.1234/first'), DirectIdentity('doi', "10.1234/second"), DirectIdentity('pmid', "123"),))
     assert len(merged.identities) == 3
     assert library.match(ExternalIds(doi="10.1234/second")).id == merged.id
     other = create(library, wos="WOS:456")
     with pytest.raises(IdentityConflict):
-        library.commit_collection_branch(paper.token, "api", sequence=2, delta=MetadataDelta(abstract="Must roll back"),
-            direct_ids=ExternalIds(wos="WOS:456", pmcid="PMC789"))
+        merge_test_completion(library, paper, abstract="Must roll back", identities=(DirectIdentity('wos', "WOS:456"), DirectIdentity('pmcid', "PMC789"),))
     assert library.get(merged.id) == merged
     assert library.get(other.id) == other
     assert library.match(ExternalIds(pmcid="PMC789")) is None
-    library.commit_collection_branch(paper.token, "api", sequence=2, outcome="completed")
-    finished = library.finish_collection(paper.token)
+    library.finish_completion(paper.id, paper.completion.task_id, status="completed")
+    finished = library.get(paper.id)
     library.exclude(research_fixture(library).id, direct_ids=ExternalIds(doi="10.1234/first"))
     assert library.get(finished.id).identities == merged.identities
     assert library.match(ExternalIds(doi="10.1234/first")).id == merged.id
@@ -285,14 +271,14 @@ def test_incremental_identities_are_atomic_and_survive_exclusion(library):
 
 
 def test_wrong_workspace_or_missing_paper_tokens_do_not_mutate(library):
-    paper = admit(library)
-    wrong_workspace = replace(paper.token, write=replace(paper.token.write, repository_id=uuid4()))
-    missing_paper = replace(paper.token, write=replace(paper.token.write, paper_id=uuid4()))
+    paper = admit_for_completion(library)
+    wrong_workspace = replace(paper.token, repository_id=uuid4())
+    missing_paper = replace(paper.token, paper_id=uuid4())
     with pytest.raises(StaleWriteError):
-        library.commit_collection_branch(wrong_workspace, "api", sequence=1, delta=MetadataDelta(abstract="Wrong Workspace"))
+        library.commit_completion(wrong_workspace, paper.completion.task_id, PaperMetadata(title="Invalid"))
     with pytest.raises(PaperNotFoundError):
-        library.commit_collection_branch(missing_paper, "api", sequence=1, delta=MetadataDelta(abstract="Missing Paper"))
-    assert library.get(paper.paper.id) == paper.paper
+        library.commit_completion(missing_paper, paper.completion.task_id, PaperMetadata(title="Invalid"))
+    assert library.get(paper.id) == paper
 
 
 def test_arxiv_doi_mapping_reuses_existing_direct_normalization(library):
@@ -335,28 +321,27 @@ def test_concurrent_download_admissions_have_one_current_body_slot(library, tmp_
 
 def test_invalid_model_copy_is_revalidated_before_creation(library):
     with pytest.raises(ValueError):
-        admit(library, direct_ids=ExternalIds(pmid="123"),
+        admit_for_completion(library, direct_ids=ExternalIds(pmid="123"),
                                 metadata=PaperMetadata(title="Valid").model_copy(update={"title": " "}))
     with pytest.raises(ValueError):
-        admit(library, direct_ids=ExternalIds(pmid="123").model_copy(update={"dblp": "retired"}),
+        admit_for_completion(library, direct_ids=ExternalIds(pmid="123").model_copy(update={"dblp": "retired"}),
                                 metadata=PaperMetadata(title="Valid"))
     assert library.list_papers() == ()
 
 
 def test_library_snapshot_revision_covers_local_edits_and_identity_primary_is_stable(library):
     from datetime import datetime, timezone
-    from allfold.persistence.paper_repository import DirectIdentity
 
     discovered = datetime(2026, 1, 2, 3, 4, tzinfo=timezone.utc)
     first_revision, papers = library.snapshot()
     assert first_revision == 0 and papers == ()
-    admission = admit(library, direct_ids=ExternalIds(doi='10.1234/primary', pmid='123'),
+    admission = admit_for_completion(library, direct_ids=ExternalIds(doi='10.1234/primary', pmid='123'),
         metadata=PaperMetadata(title='Original title', discovered_at=discovered))
-    created = admission.paper
+    created = admission
     assert created.primary_identity == DirectIdentity('doi', '10.1234/primary')
     before, _ = library.snapshot()
     edited = library.edit_metadata(created.token, {'title': 'Human title'})
-    merged = library.commit_collection_branch(admission.token, 'api', sequence=1, direct_ids=ExternalIds(doi='10.1234/alias'))
+    merged = merge_test_completion(library, admission, identities=(DirectIdentity("doi", '10.1234/primary'), DirectIdentity('doi', '10.1234/alias'),))
     revision, papers = library.snapshot()
     assert revision > before > first_revision
     assert papers == (merged,)
@@ -366,7 +351,6 @@ def test_library_snapshot_revision_covers_local_edits_and_identity_primary_is_st
 
 
 def test_primary_identity_and_all_formal_ids_survive_multi_identity_capture(library):
-    from allfold.persistence.paper_repository import DirectIdentity
     identities = (DirectIdentity('doi', '10.1234/another'), DirectIdentity('openalex', 'W123'))
     paper = seed_paper(library, direct_ids=ExternalIds(doi='10.1234/primary'),
         additional_identities=identities, metadata=PaperMetadata(title='Article'))

@@ -460,7 +460,7 @@ def test_saved_preprint_proof_reopens_without_queries_and_old_routes_are_unmatch
                 assert retired.json() == unmatched.json()
         current = read_paper(workspace, paper.id)
         assert current.metadata == paper.metadata and current.body == paper.body
-        assert current.identities == paper.identities and current.collection_status == paper.collection_status
+        assert current.identities == paper.identities and current.completion == paper.completion
     assert body.read_bytes() == b'%PDF-isolated-saved-body'
 
 
@@ -483,7 +483,7 @@ def test_full_workspace_wire_matches_generic_encoding_of_projected_papers(tmp_pa
     workspace.mkdir()
     with PaperRepository.create(workspace) as repository:
         rich = seed_paper(repository, direct_ids=ExternalIds(doi='10.5555/rich', pmid='42'),
-            metadata=PaperMetadata(title='A “β” 论文', journal_issns=('0006-341X',), journal='Biometrics',
+            metadata=PaperMetadata(title='A “β” 论文', journal_issns=('0006-341X',), journal='Biometrics', abstract='Fixture abstract',
                 discovered_at=stamp, publication_date='2026', ordinary_dates=('2025-02-04',),
                 preprint_evidence=(EvidenceDate(kind='preprint', provider='arxiv', year=2024, month=5,
                     url=f'http://127.0.0.1/{private}'),), sources=(MetadataSource(provider='pubmed', record_id='42',

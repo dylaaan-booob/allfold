@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlsplit
+
+from allfold.url_safety import normalize_public_http_url
 
 
 _ISSN_PATTERN = re.compile(r"^[0-9]{4}-[0-9]{3}[0-9X]$")
@@ -121,25 +125,53 @@ def related_identifiers(record: Any) -> frozenset[tuple[str, str]]:
     return frozenset(identities)
 
 
-def supported_preprint_uri(value: Any) -> tuple[str, str] | None:
-    """Interpret only anchored official preprint locations; never fetch a URI."""
-    from urllib.parse import urlsplit
+def native_rxiv_doi(value: str) -> str | None:
+    """Recognize a DOI that can name a bioRxiv or medRxiv article route."""
+    doi = normalize_external_id('biorxiv', value)
+    return doi if doi and re.fullmatch(r'10\.(?:1101|64898)/[a-z0-9][a-z0-9.-]*', doi) else None
+
+
+@dataclass(frozen=True)
+class NativePreprintLocation:
+    platform: str
+    identifier: str
+    version: str | None
+    is_pdf: bool
+
+    @property
+    def identity(self) -> tuple[str, str]:
+        return self.platform, self.identifier
+
+
+def native_preprint_location(value: Any) -> NativePreprintLocation | None:
+    """Identify the exact native article or body route and its explicit version."""
     if not isinstance(value, str):
         return None
     try:
+        if not normalize_public_http_url(value):
+            return None
         url = urlsplit(value)
-        if (url.scheme not in {'http', 'https'} or url.username or url.password or url.query or url.fragment
-                or url.port not in {None, 80 if url.scheme == 'http' else 443}):
+        if url.port not in {None, 80 if url.scheme == 'http' else 443}:
             return None
     except ValueError:
         return None
     if url.hostname in {'arxiv.org', 'www.arxiv.org', 'export.arxiv.org'}:
-        matched = re.fullmatch(r'/(?:abs|pdf)/(.+?)(?:\.pdf)?', url.path)
-        if matched and (identifier := normalize_external_id('arxiv', matched[1])):
-            return 'arxiv', identifier
+        matched = re.fullmatch(r'/(abs|pdf)/(.+?)(v[1-9][0-9]{0,62})?(\.pdf)?', url.path)
+        if matched and (identifier := normalize_external_id('arxiv', matched[2])) == matched[2]:
+            if matched[1] == 'pdf' or not matched[4]:
+                return NativePreprintLocation('arxiv', identifier, matched[3], matched[1] == 'pdf')
     for platform in ('biorxiv', 'medrxiv'):
         if url.hostname in {platform + '.org', 'www.' + platform + '.org'}:
-            matched = re.fullmatch(r'/content/((?:10\.1101|10\.64898)/[A-Za-z0-9./-]+?)(?:v[0-9]+)?(?:\.full(?:\.pdf)?)?', url.path)
-            if matched and (doi := valid_doi(matched[1])):
-                return platform, doi
+            matched = re.fullmatch(r'/content/((?:10\.1101|10\.64898)/[A-Za-z0-9.-]+?)(v[1-9][0-9]{0,62})?(\.full(?:\.pdf)?)?', url.path)
+            if matched and (doi := native_rxiv_doi(matched[1])) == matched[1].casefold():
+                return NativePreprintLocation(platform, doi, matched[2], matched[3] == '.full.pdf')
+    return None
+
+
+def supported_preprint_uri(value: Any) -> tuple[str, str] | None:
+    """Interpret an official preprint relation without session or query fields."""
+    if location := native_preprint_location(value):
+        url = urlsplit(value)
+        if not (url.query or url.fragment):
+            return location.identity
     return None

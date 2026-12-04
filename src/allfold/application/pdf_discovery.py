@@ -1,14 +1,73 @@
 """Download discovery reads under the captured Paper and access operation."""
 from concurrent.futures import Future
 from contextlib import ExitStack
+from dataclasses import replace
+import re
 import time
+from urllib.parse import unquote, urlsplit
 
 from allfold.application.browser_services import browser_workspace_identity
 from allfold.application.dynamic_dispatch import SettledFuture
+from allfold.identifiers import native_preprint_location, native_rxiv_doi, normalize_external_id, valid_doi
 from allfold.integrations.openalex_credentials import OpenAlexCredentialError
 from allfold.pdf_discovery import PdfSourceReadError
+from allfold.pdf_facts import discovery_target_matches, hosted_preprint_url, openalex_preprint_links
+from allfold.pdf_rules import ARTICLE_TYPES, PdfTarget
 from allfold.persistence.paper_repository import InvalidPaperState
 from allfold.providers.provider_http import Cancelled
+from allfold.source_identity import PreprintPlatform
+
+
+def saved_pdf_target(paper):
+    """Capture direct identity and only source evidence bound to that Paper."""
+    direct = tuple((item.namespace, item.value) for item in paper.identities)
+    primary = paper.primary_identity
+    doi = primary.value if primary is not None and primary.namespace == 'doi' else None
+    content_type = {'journal': 'journal-article', 'conference': 'conference-paper',
+                    'preprint': 'preprint'}.get(paper.metadata.effective_publication_type, 'unknown')
+    formal = content_type in ARTICLE_TYPES
+    facts = tuple(fact for fact in paper.metadata.discovery_facts if discovery_target_matches(fact, direct)
+        and not (formal and (fact.content_type == 'preprint' or hosted_preprint_url(fact.landing_url)))
+        and not (doi and fact.target_doi and fact.target_doi != doi))
+    source = paper.metadata.source_identity
+    platform = source.platform if content_type == 'preprint' and isinstance(source, PreprintPlatform) else None
+    target = PdfTarget(str(paper.id), doi=doi, platform=platform, content_type=content_type, direct_identities=direct)
+    if content_type == 'preprint':
+        if platform is None and target.preprint_identity is None:
+            dois = {identifier for value in target.direct_dois if (identifier := native_rxiv_doi(value))}
+            platforms = {location.platform for fact in facts for link in openalex_preprint_links(fact)
+                if (location := native_preprint_location(link)) and location.identifier in dois}
+            if len(platforms) == 1:
+                target = replace(target, platform=platforms.pop())
+        return replace(target, preprint_links=_saved_preprint_links(paper, target)), facts
+
+    article = next((fact.landing_url for fact in facts if fact.source == 'document' and fact.landing_url), None)
+    if article is None:
+        article = next((link.url for fact in facts if fact.source == 'crossref' for link in fact.links
+                        if link.kind == 'landing' and not (formal and hosted_preprint_url(link.url))), None)
+    if article is None:
+        article = next((fact.landing_url for fact in facts if fact.landing_url), None)
+    if article and doi:
+        spelling = re.search(r'10\.[0-9]{4,9}/.+', unquote(urlsplit(article).path))
+        if spelling and valid_doi(spelling[0]) == doi:
+            doi = spelling[0]
+    return replace(target, doi=doi, article_url=article), facts
+
+
+def _saved_preprint_links(paper, target):
+    identity = target.preprint_identity
+    if identity is None:
+        return ()
+    platform, identifier = identity
+    links = {}
+    for source in paper.metadata.sources:
+        record = source.record_id if platform == 'arxiv' else source.record_id.split(':', 1)[0]
+        if source.provider != platform or normalize_external_id(platform, record) != identifier:
+            continue
+        for url in (source.pdf_url, source.landing_url):
+            if (location := native_preprint_location(url)) and location.identity == identity:
+                links[url] = location.version or ''
+    return tuple(sorted(links, key=lambda url: (len(links[url]), links[url]), reverse=True)[:64])
 
 
 class PdfDiscoveryContext:
@@ -29,7 +88,8 @@ class PdfDiscoveryContext:
         self.guard()
         with self.registry.paper_gate():
             self.registry._require_live(self.reservation)
-            return self.registry._require_reservation(self.reservation, self.repository)
+            current = self.registry._require_reservation(self.reservation, self.repository)
+            return self.reservation.body_request.captured_paper or current
 
     def native_payload(self):
         self.guard()
@@ -82,7 +142,7 @@ class PdfDiscoveryContext:
         return self._oce_access
 
     def close_native(self):
-        from allfold.application.collection_runtime import _CleanupUnconfirmed
+        from allfold.application.workspace_registry import _CleanupUnconfirmed
         unconfirmed = False
         for future in self.native:
             try:
@@ -99,7 +159,7 @@ class PdfDiscoveryContext:
 
 def query_captured_openalex(reservation, doi, http_options):
     """Settle only OpenAlex I/O if its original authority is revoked."""
-    from allfold.application.collection_runtime import PaperAccessRevoked
+    from allfold.application.workspace_registry import PaperAccessRevoked
 
     registry = reservation.registry
     try:

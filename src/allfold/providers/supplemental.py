@@ -161,24 +161,33 @@ class SupplementalClient(DiscoveryClient):
                 IdentityMismatch('arXiv response contains an unexpected identity') if wrong else ())
         return results, wrong, count
 
-    def _europe_many(self, namespace, identifiers):
-        """Formal PMID association batches and exact preprint IDs only."""
+    def lookup_europe_core(self, namespace, identifiers):
+        if self.provider != 'europe_pmc' or namespace not in {'europe_pmc', 'doi'}:
+            raise DiscoveryError('Europe PMC core lookup requires an exact native ID or DOI')
+        return self._europe_many(namespace, identifiers, core=True)
+
+    def _europe_many(self, namespace, identifiers, *, core=False):
+        """Exact core records or preprint relationship evidence."""
         from allfold.providers.discovery_evidence import normalize_europe_pmc
         requested = []
         for value in dict.fromkeys(identifiers):
             key = normalize_external_id(namespace, value)
-            if not key or namespace == 'europe_pmc' and not key.startswith('PPR:'):
+            if not key or namespace == 'europe_pmc' and not core and not key.startswith('PPR:'):
                 raise DiscoveryError('Europe PMC completion requires a formal PMID or known preprint identity')
             if namespace == 'doi' and any(char in key for char in '\\"'):
                 raise DiscoveryError('Invalid DOI in Europe PMC preprint query')
             requested.append(key)
         def query(group):
+            if core and namespace == 'europe_pmc':
+                targets = (value.split(':', 1) for value in group)
+                return ' OR '.join(f'(SRC:{source} AND EXT_ID:{value})' for source, value in targets)
             if namespace == 'pmid':
                 return 'SRC:MED AND HAS_PREPRINT:Y AND (' + ' OR '.join('EXT_ID:' + value for value in group) + ')'
             if namespace == 'europe_pmc':
                 return 'SRC:PPR AND (' + ' OR '.join('EXT_ID:' + value.partition(':')[2] for value in group) + ')'
             if namespace == 'doi':
-                return 'SRC:PPR AND (' + ' OR '.join('DOI:"' + value + '"' for value in group) + ')'
+                terms = ' OR '.join('DOI:"' + value + '"' for value in group)
+                return terms if core else 'SRC:PPR AND (' + terms + ')'
             raise DiscoveryError('Europe PMC ordinary formal metadata lookup is not a completion path')
         groups, group = [], []
         for key in requested:

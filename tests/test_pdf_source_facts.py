@@ -1,6 +1,5 @@
 """Provider PDF facts retain the original Paper identity and storage restrictions."""
 from datetime import datetime, timezone
-from uuid import uuid4
 
 import pytest
 
@@ -9,7 +8,7 @@ from allfold.models import ExternalIds
 from allfold.persistence.paper_repository import PaperMetadata, PaperRepository
 from allfold.providers.discovery_evidence import normalize_openalex
 from allfold.providers.integrated import SourceScope
-from library_helpers import admit_test_paper, queue_test_collection, research_fixture, seed_body
+from library_helpers import admit_test_paper, begin_test_completion, merge_test_completion, research_fixture, seed_body
 from safety_config_helpers import current_library
 
 
@@ -53,64 +52,21 @@ def test_normalized_openalex_facts_survive_repository_reopen(tmp_path):
         assert paper.body is None
 
 
-def test_crossref_response_facts_emit_through_necessary_branch_without_relation_ownership(tmp_path):
-    import httpx
-    from allfold.application.necessary_metadata import necessary_metadata_branch
-    from test_necessary_metadata import execute
-
-    requests = []
-    def response(request):
-        requests.append(request)
-        filters = request.url.params.get('filter', '')
-        if 'relation.type:' in filters:
-            rows = []
-        elif '10.5555/formal' in filters:
-            rows = [{'DOI': '10.5555/formal', 'type': 'journal-article',
-                'alternative-id': ['S1234567890123456'],
-                'resource': {'primary': {'URL': 'https://publisher.example/pii/S1234567890123456'}},
-                'link': [{'URL': 'https://publisher.example/Target.PDF', 'content-type': 'application/pdf', 'content-version': 'vor'},
-                    {'URL': 'https://publisher.example/Target.xml', 'content-type': 'application/vnd.jats+xml'},
-                    {'URL': 'https://publisher.example/Target.json', 'content-type': 'application/json'}],
-                'relation': {'has-preprint': [{'id-type': 'doi', 'id': '10.5555/preprint'}]}}]
-        else:
-            rows = [{'DOI': '10.5555/preprint', 'type': 'posted-content',
-                'link': [{'URL': 'https://repository.example/Related.PDF', 'content-type': 'application/pdf'}]}]
-        return httpx.Response(200, json={'message': {'total-results': len(rows), 'items': rows}})
-
-    saved, _ = execute(tmp_path, necessary_metadata_branch(providers=('crossref',)), transport=response)
-    with PaperRepository.open(tmp_path / 'workspace') as repository:
-        paper = repository.get(saved.id)
-        facts, = (fact for fact in paper.metadata.discovery_facts if fact.source == 'crossref')
-        assert facts.target_doi == '10.5555/formal' and facts.status == 'complete'
-        assert [(item.kind, item.url) for item in facts.links] == [
-            ('landing', 'https://publisher.example/pii/S1234567890123456'),
-            ('pdf', 'https://publisher.example/Target.PDF'),
-            ('jats', 'https://publisher.example/Target.xml'),
-            ('json', 'https://publisher.example/Target.json')]
-        assert [(item.kind, item.value) for item in facts.identifiers] == [('alternative-id', 'S1234567890123456')]
-        assert [item.url for item in facts.candidates] == ['https://publisher.example/Target.PDF']
-        assert facts.candidates[0].source_version == 'vor'
-        assert 'Related.PDF' not in facts.model_dump_json()
-        assert len(requests) == 3
-
-
 def test_facts_cannot_be_attached_to_a_different_paper_or_merged_across_works(tmp_path):
     from allfold.pdf_facts import PdfDiscoveryFacts, merge_discovery_facts
-    from allfold.persistence.paper_repository import IdentityConflict, MetadataDelta, PaperMetadata
+    from allfold.persistence.paper_repository import IdentityConflict, PaperMetadata
 
     facts = PdfDiscoveryFacts(source='openalex', capability='openalex-locations', status='complete',
         observed_at=NOW, target_doi='10.5555/other', target_openalex='W123')
     with PaperRepository.create(tmp_path) as repository:
-        admission = queue_test_collection(repository, lifecycle_id=uuid4(), branches=('api',),
-            direct_ids=ExternalIds(doi='10.5555/formal'), metadata=PaperMetadata(title='Paper'))
-        saved = admission.paper
+        paper = admit_test_paper(repository, direct_ids=ExternalIds(doi='10.5555/formal'),
+                                 metadata=PaperMetadata(title='Paper')).paper
+        saved = begin_test_completion(repository, paper)
         with pytest.raises(IdentityConflict):
-            repository.commit_collection_branch(admission.token, 'api', sequence=1,
-                delta=MetadataDelta(discovery_facts=(facts,)))
+            merge_test_completion(repository, saved, discovery_facts=(facts,))
         assert repository.get(saved.id) == saved
         with pytest.raises(IdentityConflict):
-            queue_test_collection(repository, lifecycle_id=uuid4(), branches=('api',),
-                direct_ids=ExternalIds(doi='10.5555/new'), metadata=PaperMetadata(title='Other', discovery_facts=(facts,)))
+            admit_test_paper(repository, direct_ids=ExternalIds(doi='10.5555/new'), metadata=PaperMetadata(title='Other', discovery_facts=(facts,)))
         assert len(repository.list_papers()) == 1
     wrong_work = facts.model_copy(update={'target_openalex': 'W456'})
     with pytest.raises(ValueError, match='target'):
@@ -148,7 +104,6 @@ def test_openalex_capability_empty_partial_and_best_first_candidates():
 def test_sqlite_fact_merge_size_overflow_preserves_preferred_snapshot_and_independent_content(tmp_path, preferred_is_new):
     from datetime import timedelta
     from allfold.pdf_facts import PdfCandidateFact, PdfDiscoveryFacts
-    from allfold.persistence.paper_repository import MetadataDelta, PaperMetadata
     def snapshot(prefix, count, status, observed):
         return PdfDiscoveryFacts(source='document', capability='document-pdf', status=status,
             observed_at=observed, target_doi='10.5555/formal',
@@ -159,10 +114,10 @@ def test_sqlite_fact_merge_size_overflow_preserves_preferred_snapshot_and_indepe
     preferred = second if preferred_is_new else first
     assert len(first.model_dump_json().encode()) < 65536 and len(second.model_dump_json().encode()) < 65536
     with PaperRepository.create(tmp_path) as repository:
-        admission = queue_test_collection(repository, lifecycle_id=uuid4(), branches=('api',),
-            direct_ids=ExternalIds(doi='10.5555/formal'), metadata=PaperMetadata(title='Paper', discovery_facts=(first,)))
-        saved = repository.commit_collection_branch(admission.token, 'api', sequence=1, outcome='completed',
-            delta=MetadataDelta(abstract='Independent abstract.', ordinary_dates=('2026-01-02',), discovery_facts=(second,)))
+        paper = admit_test_paper(repository, direct_ids=ExternalIds(doi='10.5555/formal'),
+            metadata=PaperMetadata(title='Paper', discovery_facts=(first,))).paper
+        saved = merge_test_completion(repository, begin_test_completion(repository, paper),
+            abstract='Independent abstract.', ordinary_dates=('2026-01-02',), discovery_facts=(second,))
     with PaperRepository.open(tmp_path) as repository:
         reopened = repository.get(saved.id)
         facts, = reopened.metadata.discovery_facts
@@ -174,38 +129,30 @@ def test_sqlite_fact_merge_size_overflow_preserves_preferred_snapshot_and_indepe
 
 def test_independent_connections_preserve_fields_and_reject_late_facts_after_body_acquisition(tmp_path):
     from allfold.pdf_facts import PdfCandidateFact, PdfDiscoveryFacts
-    from allfold.persistence.paper_repository import MetadataDelta, PaperMetadata, StaleWriteError
+    from allfold.persistence.paper_repository import StaleWriteError
 
     facts = PdfDiscoveryFacts(source='document', capability='document-pdf', status='complete', observed_at=NOW,
         target_doi='10.5555/formal', landing_url='https://publisher.example/article',
         candidates=(PdfCandidateFact(stage='P3', rule_id='META', url='https://publisher.example/Article.PDF'),))
     with PaperRepository.create(tmp_path) as owner:
         identity = ExternalIds(doi='10.5555/formal')
-        admission = queue_test_collection(owner, lifecycle_id=uuid4(), branches=('api', 'document'),
-            direct_ids=identity, metadata=PaperMetadata(title='Article'))
-        original, token = admission.paper, admission.token
-        owner.mark_collection_running(token)
+        paper = admit_test_paper(owner, direct_ids=identity, metadata=PaperMetadata(title='Article')).paper
+        original = begin_test_completion(owner, paper)
         with PaperRepository.open(tmp_path) as independent:
-            current = independent.get(original.id)
-            current = independent.edit_metadata(current.token, {'abstract': 'Human abstract'})
-            independent.commit_collection_branch(token, 'api', sequence=1, outcome='completed',
-                delta=MetadataDelta(ordinary_dates=('2026-01-02',), abstract='Late API abstract'))
-        saved = owner.commit_collection_branch(token, 'document', sequence=1, outcome='completed',
-            delta=MetadataDelta(discovery_facts=(facts,)))
-        repeated = owner.commit_collection_branch(token, 'document', sequence=1, outcome='completed',
-            delta=MetadataDelta(discovery_facts=(facts.model_copy(update={'status': 'partial'}),)))
-        assert repeated == saved
-        finished = owner.finish_collection(token)
-        assert finished.metadata.abstract == 'Human abstract'
-        assert finished.metadata.title == 'Article' and finished.metadata.ordinary_dates == ('2026-01-02',)
-        assert finished.metadata.discovery_facts == (facts,)
+            independent.edit_metadata(paper.token, {'abstract': 'Human abstract'})
+            merge_test_completion(independent, original, ordinary_dates=('2026-01-02',), abstract='Late API abstract')
+        saved = merge_test_completion(owner, original, discovery_facts=(facts,))
+        assert merge_test_completion(owner, original, discovery_facts=(facts,)) == saved
+        assert saved.metadata.abstract == 'Human abstract'
+        assert saved.metadata.title == 'Article' and saved.metadata.ordinary_dates == ('2026-01-02',)
+        assert saved.metadata.discovery_facts == (facts,)
         with PaperRepository.open(tmp_path) as independent:
             topic = research_fixture(independent)
             independent.exclude(topic.id, direct_ids=identity)
-            acquired = seed_body(independent, finished.token, 'Documents/existing.pdf')
+            acquired = seed_body(independent, saved.token, 'Documents/existing.pdf')
             missing = independent.mark_body_missing(acquired.token, acquired.body)
         with pytest.raises(StaleWriteError):
-            owner.commit_collection_branch(token, 'document', sequence=2, delta=MetadataDelta(discovery_facts=(facts,)))
+            merge_test_completion(owner, original, ordinary_dates=('2026-01-03',))
         assert owner.get(original.id) == missing
         assert missing.body_acquired and missing.material.material_id == acquired.material.material_id
         assert missing.metadata.discovery_facts == (facts,)
@@ -213,49 +160,27 @@ def test_independent_connections_preserve_fields_and_reject_late_facts_after_bod
         assert reopened.get(original.id) == missing
 
 
-def test_source_facts_cancellation_refuses_a_late_sequence_and_explicit_retry_keeps_good_facts(tmp_path):
+def test_source_facts_cancellation_refuses_a_late_result_and_explicit_retry_keeps_good_facts(tmp_path):
     from allfold.pdf_facts import PdfDiscoveryFacts
-    from allfold.persistence.paper_repository import MetadataDelta, PaperMetadata, StaleWriteError
+    from allfold.persistence.paper_repository import StaleWriteError
 
     good = PdfDiscoveryFacts(source='document', capability='document-pdf', status='complete', observed_at=NOW,
         target_doi='10.5555/formal')
     with PaperRepository.create(tmp_path) as owner:
-        admitted = queue_test_collection(owner, lifecycle_id=uuid4(), branches=('document', 'api'),
-            direct_ids=ExternalIds(doi='10.5555/formal'), metadata=PaperMetadata(title='Article'))
-        owner.commit_collection_branch(admitted.token, 'document', sequence=1, outcome='completed',
-            delta=MetadataDelta(discovery_facts=(good,)))
+        paper = admit_test_paper(owner, direct_ids=ExternalIds(doi='10.5555/formal'),
+                                 metadata=PaperMetadata(title='Article')).paper
+        captured = begin_test_completion(owner, paper, 'web')
+        merge_test_completion(owner, captured, discovery_facts=(good,))
         with PaperRepository.open(tmp_path) as independent:
-            independent.request_collection_cancel(admitted.token)
+            independent.request_completion_cancel(paper.id, captured.completion.task_id)
         with pytest.raises(StaleWriteError):
-            owner.commit_collection_branch(admitted.token, 'api', sequence=1,
-                delta=MetadataDelta(discovery_facts=(good.model_copy(update={'status': 'partial'}),)))
-        owner.commit_collection_branch(admitted.token, 'api', sequence=1, outcome='cancelled')
-        cancelled = owner.finish_collection(admitted.token)
-        retry = owner.retry_collection(cancelled.token, expected_attempt=cancelled.collection.attempt, lifecycle_id=uuid4(), branches=('document', 'api'))
-        assert retry.paper.metadata.discovery_facts == (good,) and retry.token.attempt == 2
+            merge_test_completion(owner, captured, discovery_facts=(good.model_copy(update={'status': 'partial'}),))
+        owner.finish_completion(paper.id, captured.completion.task_id, status='cancelled')
+        retry = begin_test_completion(owner, paper, 'web')
+        assert retry.metadata.discovery_facts == (good,) and retry.completion.task_id != captured.completion.task_id
         with pytest.raises(StaleWriteError):
-            owner.commit_collection_branch(admitted.token, 'api', sequence=2, delta=MetadataDelta(discovery_facts=(good,)))
+            merge_test_completion(owner, captured, discovery_facts=(good,))
 
-
-@pytest.mark.parametrize(('failed', 'expected_status'), [(False, 'complete'), (True, 'failed')])
-def test_necessary_exact_response_without_records_persists_complete_empty_or_failure(tmp_path, failed, expected_status):
-    import httpx
-    from allfold.application.necessary_metadata import NecessaryRequest, necessary_metadata_branch
-    from test_necessary_metadata import execute
-
-    requests = []
-    def response(request):
-        requests.append(request)
-        return (httpx.Response(400) if failed else
-            httpx.Response(200, json={'message': {'total-results': 0, 'items': []}}))
-    paper, _ = execute(tmp_path, necessary_metadata_branch(providers=('crossref',), discover_relations=False,
-        required=(NecessaryRequest('crossref', 'doi', '10.5555/formal', 'exact'),)), transport=response)
-    with PaperRepository.open(tmp_path / 'workspace') as repository:
-        facts, = repository.get(paper.id).metadata.discovery_facts
-        assert facts.status == expected_status and facts.candidates == ()
-        assert facts.target_doi == '10.5555/formal'
-        assert facts.diagnostics == (('parse-failed',) if failed else ())
-    assert len(requests) == 1
 
 
 def test_signed_source_links_become_refresh_facts_and_never_enter_workspace_projection(tmp_path):
@@ -287,27 +212,22 @@ def test_signed_source_links_become_refresh_facts_and_never_enter_workspace_proj
         assert 'secret123' not in response.text and 'discovery_facts' not in response.text
 
 
-def test_two_branch_connections_merge_source_facts_with_dates_without_losing_either(tmp_path):
-    from concurrent.futures import ThreadPoolExecutor
-    from threading import Barrier
+def test_separate_search_and_completion_connections_preserve_source_facts_and_dates(tmp_path):
     from allfold.pdf_facts import PdfDiscoveryFacts
-    from allfold.persistence.paper_repository import MetadataDelta, PaperMetadata
+    from allfold.persistence.paper_models import SearchCandidate
 
+    identity = ExternalIds(doi='10.5555/formal')
     with PaperRepository.create(tmp_path) as repository:
-        admitted = queue_test_collection(repository, lifecycle_id=uuid4(), branches=('api', 'document'),
-            direct_ids=ExternalIds(doi='10.5555/formal'), metadata=PaperMetadata(title='Article'))
-    barrier = Barrier(2)
-    def commit(branch):
-        with PaperRepository.open(tmp_path) as repository:
-            barrier.wait(timeout=3)
-            delta = (MetadataDelta(ordinary_dates=('2026-01-02',), abstract='API abstract') if branch == 'api' else
-                MetadataDelta(discovery_facts=(PdfDiscoveryFacts(source='document', capability='document-pdf',
-                    status='complete', observed_at=NOW, target_doi='10.5555/formal'),)))
-            repository.commit_collection_branch(admitted.token, branch, sequence=1, outcome='completed', delta=delta)
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        tuple(pool.map(commit, ('api', 'document')))
-    with PaperRepository.open(tmp_path) as repository:
-        paper = repository.finish_collection(admitted.token)
-        assert len(paper.metadata.discovery_facts) == 1
-        assert paper.metadata.ordinary_dates == ('2026-01-02',) and paper.metadata.abstract == 'API abstract'
-        assert paper.metadata.title == 'Article' and paper.body is None
+        paper = admit_test_paper(repository, direct_ids=identity, metadata=PaperMetadata(title='Article')).paper
+        captured = begin_test_completion(repository, paper, 'web')
+        workspace = research_fixture(repository)
+        search = repository.start_search(workspace.id, {'provider': 'crossref'})
+        with PaperRepository.open(tmp_path) as independent:
+            independent.save_search_batch(workspace.id, search, (SearchCandidate(identity,
+                PaperMetadata(title='Provider title', ordinary_dates=('2026-01-02',), abstract='API abstract')),),
+                retrieved_count=1)
+        saved = merge_test_completion(repository, captured, discovery_facts=(PdfDiscoveryFacts(source='document',
+            capability='document-pdf', status='complete', observed_at=NOW, target_doi='10.5555/formal'),))
+        assert len(saved.metadata.discovery_facts) == 1
+        assert saved.metadata.ordinary_dates == ('2026-01-02',) and saved.metadata.abstract == 'API abstract'
+        assert saved.metadata.title == 'Article' and saved.body is None

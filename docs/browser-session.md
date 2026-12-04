@@ -56,7 +56,7 @@ Cover's origin cooldown uses the parent deadline and cancellation signal. After
 cooldown, Main rechecks both before sending the request. The request and its
 response read have up to 20 seconds from dispatch, capped by the remaining parent
 deadline. Retries and recovery continue under the original parent deadline.
-See [task budgets](collection-runtime.md#queueing-and-execution-deadlines).
+See [task budgets](paper-tasks.md#queueing-and-execution-deadlines).
 
 Ordinary body streams can use a qualified native Page in the same Session as
 their partition context. The Page can have a valid context while the HTTP
@@ -236,7 +236,7 @@ OCE navigation revalidates that exact prepared context. LWW authority alone does
 not enable it. The known OCE viewer's `file` field supplies a current signed
 assets candidate without a new native listener or PDF-byte receiver.
 
-Production collection uses the same Session, origin cooldown and physical
+Web Completion uses the same Session, origin cooldown and physical
 page ledger across Browser and shared Paper tasks. Cancellation carries
 only its captured parent identity; it cannot cancel transferred Paper native
 requests. Each branch retains its own workflow/task through actual Future/page

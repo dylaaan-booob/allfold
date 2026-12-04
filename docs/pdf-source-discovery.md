@@ -1,8 +1,7 @@
 # PDF source discovery — rules and fixed evidence
 
-The current P1–P5 coordinator serves public Download. Workspace collection saves
-reusable page/API clues; PDF-only refresh does not restart completed metadata
-collection. Transfer, original DownloadItem responses, file publication and local
+The P1–P5 coordinator serves formal body Download. API and Web Completion save
+reusable source facts. PDF-only refresh belongs to the transfer. Transfer, original DownloadItem responses, file publication and local
 body operations are described in [body downloads](body-downloads.md).
 
 This document owns source order, platform/input conditions and the R/API/S
@@ -14,8 +13,8 @@ policy belongs to the linked module guides, not the historical research process.
 
 | Entry | Responsibility |
 | --- | --- |
-| `document_metadata_branch()` / `collect_document_metadata()` | One captured collection branch reads independent Date/Abstract and PDF clues in one detached snapshot, emits one increment, and settles partial failure explicitly. |
-| `read_document_pdf_clues(context, ...)` | PDF-only article/qualified-reader refresh; returns current candidates, operation-local navigation/access and separately persistable facts without emitting or restarting collection. |
+| Web Completion | One captured Document reads date, abstract and PDF clues. Qualified partial results use the shared Paper metadata merge. |
+| `read_document_pdf_clues(context, ...)` | PDF-only article/qualified-reader refresh; returns current candidates, operation-local navigation/access and separately persistable facts for the original transfer. |
 | `iter_p1_candidates()` / `iter_p2_candidates()` | Pure Host/type/input-qualified lazy rules; no requests or completion claims. |
 | `PdfDiscovery(...).run(consume)` | P1–P5 coordination with downstream `CandidateResult` feedback, source/fallback semantics and captured cancellation/authority. |
 | `PdfHttpClient` / `PdfDiscoveryIO` | Independent paced HTTP, bounded current response/API parsing and optional fixed native reads; no temporary downloader. |
@@ -26,15 +25,13 @@ metadata in `pdf_catalog.py`, response parsing in `pdf_responses.py`, and scoped
 HTTP in `pdf_http.py`. `pdf_facts.py` owns the bounded version-1 persistable
 contract. `application/body_downloads.py` composes public Download with read
 support from `application/pdf_discovery.py` for the captured Paper, fixed native
-clues and optional OpenAlex access. Production Run registers metadata Collection
-through `application/collection_planner.py` and the Workspace registry.
+clues and optional OpenAlex access.
 
-The core accepts canonical `journal-article`, `conference-paper` or `unknown`
-target types. Explicitly unsupported types return `not-applicable` without
-consuming a candidate or querying, including when cached clues exist. Download
-admission checks the type, saved primary DOI and complete direct-identity
-closure before reserving a Paper. The target Work's own repository/Preprint PDF
-locations remain eligible.
+Formal targets use the existing article types and source rules. Native arXiv,
+bioRxiv and medRxiv targets use their identified platform, official PDF
+entries and qualified saved source facts within the same transfer pipeline.
+An associated preprint cannot provide the formal Paper body. Publisher and
+native candidates keep the original task's identity evidence across redirects.
 
 Only a downstream PDF-type result with normal transfer completion sets a
 successful `pdf_source`. A PDF response without that consumer remains pending;
@@ -556,7 +553,7 @@ Atypon 共享有条件的路径选择；Silverchair 共享 PDF DOM 读取并保�
 
 #### F11.4 与完整工作流的衔接
 
-当前采集由 [Workspace runtime](collection-runtime.md) 管理；传输、原响应接管、文件与终态由 [body downloads](body-downloads.md) 说明。来源目录不另行规定任务阶段或文件提交工作流。
+共享任务的权限见 [Paper tasks](paper-tasks.md)。传输、原响应接管及文件提交见 [Material Acquisition](body-downloads.md)。
 
 ## PDF 规则、接口与来源总目录
 

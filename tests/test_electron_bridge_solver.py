@@ -256,7 +256,7 @@ def test_internal_extraction_contract_preserves_empty_success(action):
             bridge.execute('extract_paper_pdf_clues', {'reader_access_only': 'true', 'deadline_ms': int(time.time() * 1000) + 5000}).result(2)
         parameters = {'wantAbstract': False} if action == 'extract_paper_metadata' else {}
         future = bridge.execute(action, parameters | {
-            'workflow_id': 'collection', 'task_id': 'captured',
+            'workflow_id': 'article', 'task_id': 'captured',
             'deadline_ms': int(time.time() * 1000) + 5000,
         })
         request = socket.receive_json()

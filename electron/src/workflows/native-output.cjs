@@ -5,13 +5,14 @@ const failure=()=>Object.assign(Error('native-output'),{bodyLocal:true});
 class NativeOutput {
   constructor(data) {
     this.root=data.workspace_root;this.proof=data.output;
-    const p=this.proof;
-    if(!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(data.paper_id)
+    const p=this.proof, managedId=data.managed_material_id??data.paper_id;
+    const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+    if(!uuid.test(data.paper_id)||!uuid.test(managedId)
       ||!Number.isSafeInteger(data.attempt)||data.attempt<1||!Number.isSafeInteger(data.deadline_ms)
       ||!path.isAbsolute(this.root)||path.normalize(this.root)!==this.root||!p||p.file!==null
       ||typeof p.temporary!=='string'
       ||!new RegExp(`^Documents/\\.downloads/${data.paper_id}\\.${data.attempt}\\.[a-f0-9]{32}\\.native/body\\.part$`).test(p.temporary)
-      ||p.target!==`Documents/${data.paper_id}.pdf`)throw failure();
+      ||p.target!==`Documents/${managedId}.pdf`)throw failure();
     this.filename=path.join(this.root,p.temporary);this.directory=path.dirname(this.filename);this.file=null;
     this.check();this.absent();
   }

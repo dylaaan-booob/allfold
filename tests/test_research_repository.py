@@ -139,7 +139,7 @@ def test_shared_download_survives_exclusion_and_deleted_workspace_and_freezes_me
         repository.admit_paper(second.id, direct_ids=doi, metadata=metadata)
         token = repository.begin_download(paper.token, lifecycle_id=uuid4())
         repository.record_download_output(token, OutputOwnership(
-            temporary="Documents/.test.pdf", target="Documents/test.pdf", file=(1, 5),
+            temporary="Documents/.test.pdf", target=token.relative_path, file=(1, 5),
             workspace=(1, 1), documents=(1, 2), staging=(1, 3), disposal=(1, 4)))
         repository.exclude(first.id, direct_ids=doi)
         repository.delete_workspace(second.id)
@@ -159,7 +159,8 @@ def test_shared_download_survives_exclusion_and_deleted_workspace_and_freezes_me
             repository.edit_metadata(missing.token, {"abstract":"Still frozen"})
         with pytest.raises(StaleWriteError):
             repository.mark_body_missing(saved.token, saved.body)
-        assert not repository.queue_collection(missing.token, lifecycle_id=uuid4(), branches=("api",)).admitted
+        with pytest.raises(StaleWriteError):
+            repository.begin_completion(missing.id, task_id=uuid4(), operation='api')
         assert repository.workspace_snapshot(second.id)[2] == (paper.id,)
 
 
@@ -176,8 +177,8 @@ def test_supplement_materials_have_independent_ids_and_do_not_freeze_the_body(tm
     supplements = (str(uuid4()), str(uuid4()))
     with closing(sqlite3.connect(tmp_path / 'papers.sqlite')) as db, db:
         db.executemany("""INSERT INTO paper_material
-            (material_id, paper_id, kind, relative_path, acquired_at, available)
-            VALUES (?, ?, 'supplement', ?, '2026-12-04T01:00:00+00:00', 1)""",
+            (material_id, paper_id, kind, relative_path, acquired_at, available, file_device, file_inode)
+            VALUES (?, ?, 'supplement', ?, '2026-12-04T01:00:00+00:00', 1, '0', '0')""",
             [(material, str(paper.id), f'Documents/supplement-{index}.zip') for index, material in enumerate(supplements)])
     with PaperRepository.open(tmp_path, verify_schema=True) as repository:
         unchanged = repository.get(paper.id)

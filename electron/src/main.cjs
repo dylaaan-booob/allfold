@@ -53,6 +53,7 @@ function publishDiagnosticStatus() {
 const {matchesXmuSchool}=require('./auth/xmu-auth.cjs');
 const CONTROL_ACTIONS=new Set(['cas_credentials','diagnostics_reset','browser_session_reset']);
 const RESOURCE_ACTIONS=new Set(['invalidate_access','release_workflow_pages','pause_authentication','resume_authentication']);
+const LOCAL_ACTIONS=new Set(['local_paper_body','choose_material_file']);
 function pendingOperation(message) {
   const current=operations.get(message.id);
   return current?.action===message.action?current:null;
@@ -120,7 +121,7 @@ async function executeControl(message,signal) {
     browser.resetting=true;
     try {
       const active=[...operations.values()].filter(op=>op.id!==message.id
-        && op.action!=='local_paper_body' && !RESOURCE_ACTIONS.has(op.action));
+        && !LOCAL_ACTIONS.has(op.action) && !RESOURCE_ACTIONS.has(op.action));
       active.forEach(op=>op.controller.abort());
       await Promise.allSettled(active.map(op=>op.settlement));
       return await browser.resetSession();
@@ -133,7 +134,8 @@ async function executeControl(message,signal) {
   return {ok:false,error:'unsupported_operation'};
 }
 async function execute(message) {
-  if(!CONTROL_ACTIONS.has(message.action) && !RESOURCE_ACTIONS.has(message.action) && !['prepare_service','visit_manual_service','search_journal_cover','wos_query','wos_export','extract_paper_metadata','extract_paper_pdf_clues','stream_paper_body','native_paper_body','local_paper_body'].includes(message.action)){
+  if(!CONTROL_ACTIONS.has(message.action) && !RESOURCE_ACTIONS.has(message.action) && !LOCAL_ACTIONS.has(message.action)
+    && !['prepare_service','visit_manual_service','search_journal_cover','wos_query','wos_export','extract_paper_metadata','extract_paper_pdf_clues','stream_paper_body','native_paper_body'].includes(message.action)){
     send({type:'result',id:message.id,action:message.action,data:{diagnostic:{stage:'navigation',code:'unsupported_operation'}}});return;
   }
   const control=CONTROL_ACTIONS.has(message.action);
@@ -145,6 +147,10 @@ async function execute(message) {
     return;
   }
   if(operations.has(message.id))throw Error('Duplicate native Request ID');
+  if(message.action==='choose_material_file' && [...operations.values()].some(op=>op.action===message.action)) {
+    send({type:'result',id:message.id,action:message.action,data:{outcome:'busy'}});
+    return;
+  }
   const activeControl=[...operations.values()].find(value=>CONTROL_ACTIONS.has(value.action));
   if(control && activeControl || message.action==='diagnostics_reset' && operations.size
     || activeControl && activeControl.action!=='cas_credentials' && !RESOURCE_ACTIONS.has(message.action)) {
@@ -157,6 +163,20 @@ async function execute(message) {
   current.settlement=Promise.resolve().then(async()=>{
     if(control) {
       const data=await executeControl(message,current.controller.signal);
+      send({type:'result',id:message.id,action:message.action,data});
+      return;
+    }
+    if(message.action==='choose_material_file') {
+      let data;
+      try {
+        const result=await dialog.showOpenDialog(window,{properties:['openFile']});
+        if(result.canceled || current.controller.signal.aborted) data={outcome:'cancelled'};
+        else {
+          const [selected]=result.filePaths;
+          const info=await fs.promises.lstat(selected,{bigint:true});
+          data=info.isFile()?{outcome:'selected',path:selected,identity:[String(info.dev),String(info.ino)]}:{outcome:'failed'};
+        }
+      }catch(_) {data={outcome:'failed'};}
       send({type:'result',id:message.id,action:message.action,data});
       return;
     }

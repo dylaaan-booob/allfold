@@ -842,7 +842,7 @@ test('Article pages are reused only within their active operation and close on c
     const page=browser.state().tabs.find(tab=>tab.id===first.pageId);assert.equal(page.managed,true);assert.equal(page.busy,true);
     await assert.rejects(browser.command({action:'reload',id:page.id}),/active task page/i);stop.abort();
   });
-  assert.equal(browser.tabs.has(first.pageId),false);assert.equal(browser.paperPages.size,0);
+  assert.equal(browser.tabs.has(first.pageId),false);assert.equal(browser.operations.size,0);
   const signal=new AbortController().signal;
   await browser.runTask(signal,{...data,request_id:'retry'},async()=>{
     const opened=await browser.openPaperPage(data,doi,{role:'article',signal});assert.notEqual(opened.pageId,first.pageId);
@@ -850,11 +850,58 @@ test('Article pages are reused only within their active operation and close on c
     const other=await browser.openPaperPage({...data,workspace_identity:'b'.repeat(64)},doi,{role:'article',signal});
     assert.notEqual(other.pageId,opened.pageId);
   });
-  assert.equal(browser.tabs.size,0);assert.equal(browser.paperPages.size,0);
+  assert.equal(browser.tabs.size,0);assert.equal(browser.operations.size,0);
   await assert.rejects(browser.runTask(signal,{...data,request_id:'failed'},async()=>{
     await browser.openPaperPage(data,doi,{role:'article',signal});throw Error('fixture article failure');
   }),/fixture article failure/);
-  assert.equal(browser.tabs.size,0);assert.equal(browser.paperPages.size,0);
+  assert.equal(browser.tabs.size,0);assert.equal(browser.operations.size,0);
+});
+
+test('Web Completion and body acquisition keep independent article pages for the same Paper',async t=>{
+  const {BrowserRuntime}=fixture(t),browser=new BrowserRuntime();
+  t.after(()=>browser.close());await browser.ready;
+  const data={workspace_identity:'a'.repeat(64),paper_id:'fd8460a2-7cf1-4f02-b346-cbcbd2fe6e45',
+    identity:{doi:'10.5555/fixture'}};
+  const completion=new AbortController(),body=new AbortController();
+  let capturedMetadata,capturedClues,releaseMetadata,releaseClues;
+  const readingMetadata=new Promise(resolve=>{capturedMetadata=resolve;});
+  const readingClues=new Promise(resolve=>{capturedClues=resolve;});
+  const metadataGate=new Promise(resolve=>{releaseMetadata=resolve;});
+  const cluesGate=new Promise(resolve=>{releaseClues=resolve;});
+  const read=browser.readDocument.bind(browser);
+  browser.readDocument=async(tab,action,options)=>{
+    if(action==='extract') {
+      capturedMetadata(tab.id);await metadataGate;
+      return {metadata:{abstract:'Valid abstract'}};
+    }
+    if(action==='pdf') {
+      capturedClues(tab.id);await cluesGate;
+      return {clues:{status:'complete',candidates:[{url:'https://publisher.example/paper.pdf'}]}};
+    }
+    return read(tab,action,options);
+  };
+  const metadataRequest={...data,wantAbstract:false,request_id:'metadata',task_id:'metadata'};
+  const metadata=browser.runTask(completion.signal,metadataRequest,()=>browser.extractPaperMetadata(metadataRequest,
+    {signal:completion.signal}));
+  let clues;
+  try {
+    const metadataPage=await Promise.race([readingMetadata,metadata]);
+    const bodyRequest={...data,request_id:'body',task_id:'body'};
+    clues=browser.runTask(body.signal,bodyRequest,()=>browser.extractPaperPdfClues(bodyRequest,{signal:body.signal}));
+    const bodyPage=await Promise.race([readingClues,clues]);
+    assert.notEqual(metadataPage,bodyPage);
+    const stopped=assert.rejects(metadata,/canceled/);
+    completion.abort();releaseMetadata();
+    await stopped;
+    assert.equal(browser.tabs.has(metadataPage),false);
+    assert.equal(browser.pageAssociation(bodyPage).active,true);
+    releaseClues();
+    assert.equal((await clues).pdf_clues.candidates[0].url,'https://publisher.example/paper.pdf');
+  } finally {
+    releaseMetadata();releaseClues();
+    await Promise.allSettled([metadata,clues]);
+  }
+  assert.equal(browser.tabs.size,0);
 });
 
 test('an explicit PDF snapshot failure ends toolbar polling without erasing an earlier read',async t=>{

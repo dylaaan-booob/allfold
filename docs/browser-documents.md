@@ -38,8 +38,7 @@ Workspace/Paper/attempt and field generations govern persistence.
 
 A ScienceDirect toolbar that reports loading or still has an empty placeholder
 can prompt another PDF-only snapshot within the Download deadline. A ready
-toolbar with no qualified PDF leaves other sources eligible. Date/Abstract
-collection keeps its independent observation. Current valid URLs and fields
+toolbar with no qualified PDF leaves other sources eligible. The Web Completion date and abstract observation is independent of this refresh. Current valid URLs and fields
 can survive an invalid auxiliary URL or a partial durable projection.
 
 EBSCO results and record details return fixed data from the observed page.
@@ -82,12 +81,10 @@ production metadata/PDF operations, without a standalone public IPC/button. A DO
 at `doi.org`; the owning operation uses an already identified Paper. DOI-free
 callers must supply an upstream-established `{confirmed_article_url}` relation.
 A request URL alone is insufficient. Established article URLs retain their
-fragment routes during navigation. The owning Workspace
-branch settles collection; this page helper does not write it.
+fragment routes during navigation. The owning Web Completion or Material Acquisition task settles its own results.
 
 Callers navigate through access handling before the fixed snapshot read. Missing,
-repeated or conflicting page DOI Meta and multiple article elements do not deny
-collection. There is no article reauthentication action or final page recheck.
+repeated or conflicting page DOI Meta and multiple article elements do not by themselves deny the fixed read. There is no article reauthentication action or final page recheck.
 Candidate-specific DOI/URL, supplement and recommendation exclusions still protect
 PDF selection. Reliable Paper creation/merging is separately owned by
 [Paper identity](paper-identity.md).
@@ -189,11 +186,10 @@ Retained host adaptations keep their [third-party notices](third-party.md).
 
 ## Internal combined Document operation
 
-The internal authenticated Bridge action is `extract_paper_metadata`, called by a
-captured Workspace branch through `BranchContext.execute_native()` after base
-Paper admission. It has no standalone public extraction button. Date/Abstract and
-independent PDF clues share one detached snapshot. The parallel necessary-API branch
-has separate resources; only all planned branch results and actual cleanup settle the Paper.
+Web Completion calls the authenticated `extract_paper_metadata` Bridge action for
+a shared Paper. Date and Abstract extraction and independent PDF clues share one
+detached snapshot. The native operation owns its article page through cleanup.
+A simultaneous body Download uses its own page under the same Session limits.
 
 The payload carries the existing workflow/task/Paper association,
 `workspace_identity` (the existing 64-hex live Workspace path/inode hash, **not**
@@ -244,9 +240,9 @@ size/work failures and malformed JSON-LD remain local diagnostics.
 
 A valid empty DTO is `retrieved`. Fixed local diagnostics distinguish JSON-LD or
 abstract failure from empty success. An independent PDF-reader failure can leave
-valid Date/Abstract data and vice versa; the collection branch reports partial
-failure explicitly. Page changes and normal owned-page cleanup do not
-retroactively revoke a returned result; Python commits using original Workspace/Paper/attempt eligibility.
+valid Date/Abstract data and vice versa; Web Completion reports partial failure while retaining the qualified increment. Page changes and normal owned-page cleanup do not
+retroactively revoke a returned result. The shared Repository checks the exact
+Paper and Completion task, including the body acquisition freeze, at commit.
 
 ### Independent PDF clues and refresh
 
@@ -256,9 +252,7 @@ the captured `landing_url`, `observed_at`, platform/content type, bounded
 identifiers, ordered P3/P4 candidates and finite diagnostics. A local metadata
 failure can leave valid PDF facts, and a local PDF failure can leave valid
 Date/Abstract values. Failure remains explicit; a legal complete-empty PDF read
-is normal. The collection adapter emits a single combined increment, then
-settles a partial branch as failed. It never returns that increment for a second
-commit. Cancellation and task authority remain owned by the captured operation.
+is normal. Web Completion saves one combined increment through the common Paper merge. Cancellation and task authority remain owned by the captured operation.
 
 The fixed runtime `pdf` action accepts only a validated reader kind, never a
 caller-supplied selector/evaluator. It reads Meta in citation-then-fulltext order,
@@ -274,12 +268,11 @@ unambiguous scholarly Meta or a supported DOI path. For a given Paper DOI, a
 conflicting recognized head DOI fails the article's PDF clue read while valid
 Date and Abstract values can still be returned. Host-owned Unicode casefold data keeps Meta, control
 DOI and DOI-path comparisons consistent; public arguments cannot supply code or
-normalization data. PDF clues use the existing IPC byte capacity and local time budget. Oversized individual fields are skipped with a partial diagnostic while qualified earlier and later values survive; candidate/identifier counts are not separate whole-list gates. Article precollection reads candidates without fetching, probing, clicking
+normalization data. PDF clues use the existing IPC byte capacity and local time budget. Oversized individual fields are skipped with a partial diagnostic while qualified earlier and later values survive; candidate/identifier counts are not separate whole-list gates. Web Completion reads candidates without fetching, probing, clicking
 or submitting them.
 
 `extract_paper_pdf_clues` and Python `read_document_pdf_clues()` refresh PDF
-clues under the accepted [Download](body-downloads.md) attempt. This leaves
-Date/Abstract and Collection state untouched.
+clues under the accepted [Download](body-downloads.md) attempt. This operation reads PDF clues for the captured transfer.
 A known reader has separate rule/Host/path/internal-ID/source-chain qualification
 bound to the original target. It uses the captured request/target, access context and cancellation even when
 article DOI/h1 proof is absent.
@@ -432,4 +425,4 @@ failure. An optional explicit temporary output path to
 structured DTO for cross-language integration; append `--sample-only` to execute
 just that real Main/Document sample. Generated profiles/results are
 not source artifacts. No institution account, live publisher acceptance, actual
-PDF or production collection concurrency is established by these fixtures.
+PDF or production Web Completion concurrency is established by these fixtures.

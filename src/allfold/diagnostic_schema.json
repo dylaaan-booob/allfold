@@ -136,7 +136,8 @@
         "visit_manual_service",
         "wos_export",
         "wos_query",
-        "local_paper_body"
+        "local_paper_body",
+        "choose_material_file"
       ]
     },
     "kind": {
@@ -144,8 +145,7 @@
       "enum": [
         "covers",
         "prepare",
-        "login",
-        "collection"
+        "login"
       ]
     },
     "provider": {
@@ -184,8 +184,7 @@
         "preparation",
         "wos_dom",
         "wos_download",
-        "provider",
-        "collection"
+        "provider"
       ]
     },
     "step": {
@@ -633,17 +632,6 @@
       "type": "string",
       "pattern": "^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$"
     },
-    "collection_status": {
-      "type": "string",
-      "enum": [
-        "not_started",
-        "queued",
-        "running",
-        "completed",
-        "failed",
-        "cancelled"
-      ]
-    },
     "access_state": {
       "type": "string",
       "enum": [
@@ -679,7 +667,7 @@
     },
     "pdf_rule": {
       "type": "string",
-      "pattern": "^(?:R[0-9]{3}|API[0-9]{2}|GENERIC|OPENALEX|DOCUMENT|QUERY)$"
+      "pattern": "^(?:R[0-9]{3}|API[0-9]{2}|GENERIC|OPENALEX|DOCUMENT|PREPRINT|QUERY)$"
     },
     "pdf_reason": {
       "type": "string",

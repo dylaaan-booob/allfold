@@ -21,7 +21,7 @@ from starlette.datastructures import Headers
 from starlette.routing import Route
 
 from allfold.application.research import (
-    ContextUpdate, ReadRequest, ResearchTarget, ScreeningRequest, WorkspaceName,
+    ContextUpdate, MaterialRequest, PaperTarget, ReadRequest, ResearchTarget, ScreeningRequest, WorkspaceName,
 )
 from allfold.application.research_queries import SearchQuery
 from allfold.persistence.paper_repository import PaperStorageError
@@ -157,6 +157,38 @@ def install_research_mcp(app, service, *, authority, valid_csrf, publish):
     async def research_create_workspace(name: WorkspaceName, repository_id: UUID | None, ctx: Context) -> dict[str, Any]:
         """Create a Research Workspace. Use null repository_id for an uninitialized Repository."""
         return await call(ctx, service.create_workspace, name, repository_id, command=True)
+
+    @sdk.tool(structured_output=True)
+    async def research_complete_metadata(target: PaperTarget, operation: Literal['api', 'web'], ctx: Context) -> dict[str, Any]:
+        """Start API Completion or Web Completion on a shared Paper. Read scope completion for its outcome."""
+        return await call(ctx, service.complete_metadata, target, operation, command=True)
+
+    @sdk.tool(structured_output=True)
+    async def research_retry_completion(target: PaperTarget, task_id: UUID, ctx: Context) -> dict[str, Any]:
+        """Retry the identified failed or cancelled Completion using the current Paper evidence."""
+        return await call(ctx, service.retry_completion, target, task_id, command=True)
+
+    @sdk.tool(structured_output=True)
+    async def research_material_handoff(target: PaperTarget, ctx: Context) -> dict[str, Any]:
+        """Reserve a local import handoff. Copy one file to the returned path with your local file tools and owner-only permissions."""
+        return await call(ctx, service.material_handoff, target, command=True)
+
+    @sdk.tool(structured_output=True)
+    async def research_acquire_material(target: PaperTarget, request: MaterialRequest, ctx: Context) -> dict[str, Any]:
+        """Download a body or selected public Supplement, or import from an approved handoff. Refer to the current material ID for repair or replacement."""
+        return await call(ctx, service.acquire_material, target, request, command=True)
+
+    @sdk.tool(structured_output=True)
+    async def research_locate_material(target: PaperTarget, material_id: UUID, ctx: Context) -> dict[str, Any]:
+        """Find one current managed original for local reading with your own file tools."""
+        return await call(ctx, service.locate_material, target, material_id, command=True)
+
+    @sdk.tool(structured_output=True)
+    async def research_cancel_paper_task(target: PaperTarget, task_id: UUID, ctx: Context,
+                                         attempt: int | None = None) -> dict[str, Any]:
+        """Cancel the identified shared Paper task. Include attempt for a material task."""
+        return await call(ctx, service.cancel_paper_task, target, task_id, attempt,
+                          command=True, refresh_configuration=False)
 
     app.router.routes.append(Route('/mcp', endpoint=_AuthorizedMCP(sdk.streamable_http_app(), access),
                                    methods=['GET', 'POST', 'DELETE']))

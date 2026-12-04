@@ -11,7 +11,7 @@ import stat
 import threading
 
 from allfold.application.browser_services import BrowserServiceSnapshot, service_access
-from allfold.application.collection_runtime import WorkspaceRegistry
+from allfold.application.workspace_registry import WorkspaceRegistry
 from allfold.application.paper_task_state import PaperAdmission, PaperRead
 from allfold.application.task_authority import TaskAuthority
 from allfold.application.task_clients import IndependentClientFactory, new_provider_pacing

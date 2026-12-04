@@ -356,17 +356,36 @@ finish. [Browser pages](browser-pages.md)
 
 ## Shared Paper operations
 
-Paper actions use the captured Repository identity and relevant field or
-material generations. Metadata writes obey the durable body-acquisition freeze.
-The internal task runtime can operate on already admitted Papers. See
-[collection runtime](collection-runtime.md) for ownership and actual settlement.
+Paper actions use the captured Repository identity and the target Paper. Metadata
+writes obey the durable body-acquisition freeze. See [Paper tasks](paper-tasks.md)
+for ownership and settlement.
 
-## Single-Paper body service
+`POST /api/papers/{paper_uuid}/completion` takes `operation` (`api` or `web`).
+`completion/retry` takes the settled `task_id`. Read the latest state from
+the Paper response's `completion` or the research Read scope `completion`.
+
+`GET /api/papers/{paper_uuid}/materials` takes `repository_id`, `limit` and
+`offset`. It returns current material facts and task status. The same facts
+are available from local Research Read.
+
+`POST /api/papers/{paper_uuid}/materials/acquire` takes a `material` request
+with `kind`, `operation` and optional `mode`. Body repair/replacement requires
+`expected_material_id`. Supplement Download requires the selected `url`.
+The renderer uses the native chooser for Import. A local client can request a
+private slot through `materials/handoff` and submit its `handoff_id`. An accepted
+acquisition returns the original task ID and attempt. `tasks/cancel` uses that
+pair for an exact material owner, or only a task ID for Completion.
+
+`POST /api/papers/{paper_uuid}/materials/{material_uuid}/locate` returns a
+checked current file location when available. The response contains no file
+contents. All POST operations require the current state context and UI token.
+
+### Body transport
 
 `POST /api/papers/{paper_uuid}/body/download` accepts CSRF, Repository identity and
 finite `qualification` containing captured metadata/operation/body generations
 and observed download attempt. It accepts no URL, path, header, cookie or script.
-An existing body takes the local-file path with its captured qualification.
+An existing body is returned without opening its file.
 Duplicate requests for the same active attempt can reuse that task and deadline.
 A new attempt checks the original qualification without abstract generation.
 `body/cancel` requires the exact task ID and attempt.
