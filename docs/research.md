@@ -1,11 +1,10 @@
 # Research Search and local MCP
 
-Use **Workspace → Literature** to review Staging and formal Papers, screen
-Papers, add from the shared Library and undo Exclusions. **Context** stores the
-topic, research questions, and concept groups with chosen terms and database
-identifiers. **Search History** opens an execution's current and new records
-and shows its effective conditions, counts and end reason. It also offers
-Cancel and shows when WoS needs login or verification in Browser.
+External AI uses Research MCP for Search, Select, Exclude, Undo Exclusion and
+Context updates. **Workspace** shows Papers, Staging, Exclusions, Context and
+Search History. Readers can reset Staging, cancel an active Search from its
+History, and open or locate available originals. History also shows when WoS
+needs login or verification in Browser.
 
 ## Connect a local client
 
@@ -15,9 +14,10 @@ Cancel and shows when WoS needs login or verification in Browser.
 4. Initialize the connection and discover the Allfold research tools. Settings shows the most recent authenticated request it observed.
 
 MCP starts disabled each application launch. Rotate token revokes the previous
-token. Disable stops new MCP requests. An admitted Search still belongs to
-Allfold and can be cancelled from its Workspace. A client can close its
-connection and use a new connection to read the Search or cancel it.
+token. Disable stops new MCP requests. An admitted Search with a Search ID
+belongs to Allfold. A client can reconnect to read it or request cancellation.
+Concept Lookup, Count and Group By return directly to the caller without a
+Search ID or History row. Remove stops both kinds of query in that Workspace.
 
 For Codex, the following configuration references an environment variable
 available to the process launching Codex. Enter the copied token in that
@@ -95,9 +95,9 @@ Select the relevant records with
 `{"action":"select","records":[{"staging_id":"<Staging UUID>"}]}` in
 `research_screen`'s `request`. The same command accepts a `paper_id` from
 `library_papers`, which adds the existing shared Paper. Excluding a Paper acts
-on the target Workspace. Reset discards temporary screening records and their
-temporary history links. Search statistics and formal Paper provenance can
-outlive the records originally shown.
+on the target Workspace. Reset ends active Searches with History and discards
+temporary screening records and their History links. It preserves the query,
+execution times, counts, recorded ending and formal Paper provenance.
 
 ## Research in the app
 
@@ -111,6 +111,10 @@ exclusion.
 Search History displays saved execution details and counts. Open an execution
 to browse Current Results or New Records, or cancel a Search that is still
 running. Reading saved results uses local facts.
+
+Remove preserves committed results and History. It also stops active direct
+queries, which release their Provider resources as they finish. Other
+Workspaces and shared Paper tasks keep their existing execution authority.
 
 Library Papers, Source File → View Papers and Quick Open share Workspace's
 Paper list and details. Library Papers can display all shared Papers or the
@@ -207,8 +211,11 @@ bioRxiv and medRxiv need both posted-date endpoints and accept a native
 Citation and Related Search use a reliable native seed identifier from an
 existing Paper, Staging Read or the caller. Read `relation_facts` to page
 through temporarily retained raw or unresolved entries. This read reports
-availability and truncation. The stored History retains the native relation
-count and the execution facts after the temporary entries expire. OpenCitations
+availability and truncation. Reset Staging discards the target Workspace's
+temporary entries and subsequent reads report `available: false`. Remove
+retains those entries while the cache holds them and Delete discards them.
+Stored History retains the native relation count and execution facts after
+the temporary entries expire. OpenCitations
 Index gives the observed relationship identifiers. To acquire Papers for them,
 issue a separate Exact Lookup with a Provider of your choice. PubMed Similar
 Articles keep ELink rank for the returned articles and omit the seed.

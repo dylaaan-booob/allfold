@@ -20,7 +20,8 @@ Original form output retains the measured
 HTTP and MCP target the captured Repository and Paper IDs. First body acquisition
 requires a formal Paper with a reliable direct identity and Abstract. Metadata
 Completion may still be running. Repair and replacement carry the current material
-ID, which stays stable after a successful association. Cancel carries the exact task ID and attempt. Supplement Download accepts one
+ID and original task ID. The material ID stays stable after a successful association.
+Cancel carries the exact task ID and attempt. Supplement Download accepts one
 selected URL. Local Import uses a private handoff or the trusted native chooser.
 
 Admission uses the current Repository host, Paper gate and scheduler:
@@ -29,7 +30,7 @@ Admission uses the current Repository host, Paper gate and scheduler:
 | --- | --- |
 | Current body is available | Ordinary acquisition returns the existing material. Open and Locate are separate actions. |
 | Captured body is missing | Explicit repair can Download or Import a new original. |
-| Current body is available and replacement is authorized | Replace using its exact material ID. The existing association survives until the new original commits. |
+| Current body is available and replacement is authorized | Use the exact material and original task IDs. The existing association survives until the new original commits. |
 | A write already owns the material target | The owner remains through actual settlement. Independent Supplements and Metadata Completion keep their own owners. |
 | Failed, cancelled or interrupted attempt | An explicit repair or replacement retry settles the preceding attempt's owned output before admission. If cleanup cannot be confirmed, the previous proof stays available. An initial Body retry can proceed once the old writer has closed, using a new attempt path. |
 
@@ -482,9 +483,10 @@ owner's `download.active` and `download.cleaning_up`. `occupancy.download`
 accounts for retained resources from earlier attempts. Display reads copy finite
 progress, source observations and cleanup warnings under the Paper gate.
 Bridge connectivity and Host admission changes invalidate affected
-availability even when no Paper is written.
-The Download command uses the same response's `download.attempt` and
-`download.qualification` generations. Local actions use its body generation.
+availability even when no Paper is written. The acquisition receipt and live
+projection provide the task ID and attempt for Cancel. Reusing an existing
+original returns its material ID without a transfer. Open and Locate use the
+top-level `body_generation` while the original is available.
 A successful Open or Locate can carry a warning if descriptor closure is
 unconfirmed. That operation remains in the Paper occupancy summary.
 

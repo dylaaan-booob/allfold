@@ -155,8 +155,8 @@ def test_retired_monitor_run_has_no_http_execution_route(tmp_path):
 def test_retired_monitor_inputs_do_not_block_settings_or_library(tmp_path):
     config_path, workspace_path = write_valid_config(tmp_path)
     text = config_path.read_text()
-    config_path.write_text(text.replace("keyword_expression: causal", "keyword_expression: 'not valid ['")
-        .replace("from_month: 2026-01", "from_month: ignored") + "enabled_providers: [retired]\n")
+    config_path.write_text(text + "keyword_expression: 'not valid ['\nfrom_month: ignored\n"
+                           "to_month: ignored\nenabled_providers: [retired]\n")
     app = create_app(config_path, electron_bridge=OfflineBridge(),
                      diagnostics_root=tmp_path / "diagnostics")
     with TestClient(app, base_url="http://127.0.0.1:18767") as client:

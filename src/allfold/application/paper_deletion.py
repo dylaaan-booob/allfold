@@ -24,9 +24,10 @@ class _Preview:
 
 
 class PaperDeletion:
-    def __init__(self, host, browser_lock):
+    def __init__(self, host, browser_lock, *, on_workspace_deleted):
         self.host = host
         self.browser_lock = browser_lock
+        self._on_workspace_deleted = on_workspace_deleted
         self._preview = None
 
     def preview(self, repository_id, workspace_id, verify_context):
@@ -54,6 +55,7 @@ class PaperDeletion:
 
     def confirm(self, repository_id, token, disposition: Disposition, verify_context):
         owner = change = None
+        deleted_workspace = None
         try:
             with self.host.settings_lock:
                 verify_context()
@@ -69,15 +71,20 @@ class PaperDeletion:
             self.host.drain_change(change)
             with self.host.idle_repository(change, repository_id=repository_id,
                                            database_identity=preview.database_identity) as repository:
-                return self._apply(repository, preview, disposition)
+                self._confirm_targets(repository, preview)
+                deleted_workspace = preview.workspace
+                return self._dispose_papers(repository, preview, disposition)
         finally:
             with self.host.settings_lock:
+                if deleted_workspace is not None:
+                    self._on_workspace_deleted(preview.database_identity, repository_id, deleted_workspace.id)
                 if change is not None:
                     self.host.finish_change(change)
                 if owner is not None:
                     self.browser_lock.release(owner)
 
-    def _apply(self, repository, preview, disposition):
+    @staticmethod
+    def _confirm_targets(repository, preview):
         paper_ids = tuple(preview.papers)
         if preview.workspace is None:
             if repository.deletion_targets(None)[1] != paper_ids:
@@ -87,6 +94,8 @@ class PaperDeletion:
                 repository.delete_removed_workspace(preview.workspace, paper_ids)
             except WorkspaceNotFoundError as error:
                 raise StaleWriteError('Workspace changed. Review deletion again.') from error
+
+    def _dispose_papers(self, repository, preview, disposition):
         files = ManagedPaperDeletionFiles(repository.workspace, repository.database_identity[0])
         def move_to_trash(paper_id, root, directories):
             self._trash(repository.repository_id, paper_id, root, directories)

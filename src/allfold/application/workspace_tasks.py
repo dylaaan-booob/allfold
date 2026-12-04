@@ -607,7 +607,7 @@ class WorkspaceTaskHost:
 
     def read_papers(self, accepted, epoch, repository, *, paper_id=None, paper_ids=None):
         """Capture saved facts and live observations from one Paper database lifetime."""
-        config, browser = accepted.config, accepted.browser
+        config = accepted.config
         read = (partial(repository.snapshot, paper_id=paper_id) if paper_ids is None
                 else partial(repository.snapshot_many, paper_ids))
         revision, papers = read()
@@ -625,14 +625,11 @@ class WorkspaceTaskHost:
                 self._require_paper_configuration(accepted, epoch)
                 if self._registry is not registry:
                     raise ContentChangedError('Workspace task state changed while reading Paper state')
-                change = self._change
                 identity = (epoch, repository.repository_id, repository.database_identity)
                 known = self._paper_read_identity
                 if known is not None and known[0] == epoch and known != identity:
                     raise UnsafePaperDatabase('Observed Workspace database was replaced')
-                admission = PaperAdmission(self.admission_open(), self.admission_open(browser=True),
-                    change.services if change else frozenset(), bool(change and change.authentication),
-                    bool(change and change.all_access))
+                admission = PaperAdmission(self.admission_open(), self.admission_open(browser=True))
                 states = {}
                 if registry is not None:
                     if snapshot is None:
@@ -641,11 +638,9 @@ class WorkspaceTaskHost:
                     if stopped:
                         admission = PaperAdmission(False, False)
                 connected = bool(self.bridge and self.bridge.connected)
-                opened_manual_services = self.login.opened_manual_services(browser) if self.login else frozenset()
                 self._paper_read_identity = identity
                 self._paper_observation += 1
-                return PaperRead(revision, self._paper_observation, papers, admission, connected, states,
-                                 opened_manual_services)
+                return PaperRead(revision, self._paper_observation, papers, admission, connected, states)
 
     def has_observed_database(self, accepted, epoch):
         with self._lock:

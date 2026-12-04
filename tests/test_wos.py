@@ -355,7 +355,7 @@ def research_search_fixture(tmp_path, rows):
 def run_research_search(host, service, target):
     query = KeywordSearch(query_type='keyword', provider='wos', expression='TS=(causal)',
                          service_id=wos_arguments(host)['service_id'])
-    search_id = service.start(target, query)['search_id']
+    search_id = service.admit_search(target, query)['search_id']
     request = ReadRequest(scope='current_results', search_id=search_id, **target.model_dump())
     deadline = time.monotonic() + 5
     while True:

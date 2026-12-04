@@ -6,7 +6,6 @@ from pathlib import Path
 import socket
 import threading
 import time
-from uuid import UUID
 
 import httpx
 import pymupdf
@@ -16,14 +15,11 @@ from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
 from allfold.application.provider_lookup import provider_client
-from allfold.models import ExternalIds
-from allfold.persistence.paper_repository import PaperMetadata, PaperRepository
 from allfold.web.app import create_app
 from allfold.web.electron_bridge import ElectronBridge
 from safety_config_helpers import A, current_library, monitor
 
 READ = '/api/research/workspaces/views/read'
-ACTIONS = '/api/research/workspaces/actions/'
 
 
 def work(number):
@@ -38,7 +34,7 @@ def work(number):
 
 
 @contextmanager
-def research_server(tmp_path, handler, *, provider="openalex", followed=True):
+def research_server(tmp_path, handler, *, provider="openalex", followed=True, transport_factory=httpx.MockTransport):
     config = current_library(tmp_path)[0] if followed else monitor(tmp_path)
     with socket.socket() as listener:
         listener.bind(('127.0.0.1', 0))
@@ -50,7 +46,7 @@ def research_server(tmp_path, handler, *, provider="openalex", followed=True):
             assert requested == provider
             if requested == 'openalex':
                 kwargs['api_key'] = 'isolated-openalex'
-            return provider_client(requested, **(kwargs | {'interval': 0, 'transport': httpx.MockTransport(handler)}))
+            return provider_client(requested, **(kwargs | {'interval': 0, 'transport': transport_factory(handler)}))
 
         app.state.workspace_tasks.factory.client_factory = factory
         server = uvicorn.Server(uvicorn.Config(app, port=0, log_level='warning', access_log=False, proxy_headers=False))
@@ -110,22 +106,35 @@ async def settled_search(session, target, search_id):
     pytest.fail(f'Search did not settle: {history}')
 
 
-def test_mcp_import_and_locate_shared_material_after_workspace_deletion(tmp_path):
-    def unused_provider(_request):
-        pytest.fail('Shared material operations should not contact a Provider')
+def test_mcp_search_select_import_process_and_reuse_shared_material(tmp_path):
+    record = work(44)
+    record.pop('doi')
+    requests = []
 
-    with research_server(tmp_path, unused_provider) as (ui, csrf):
+    def openalex(request):
+        requests.append(request.url)
+        if request.url.path == '/works/W44':
+            return httpx.Response(200, json=record)
+        assert request.url.path == '/works'
+        return httpx.Response(200, json={'meta': {'count': 1}, 'results': [record]})
+
+    with research_server(tmp_path, openalex) as (ui, csrf):
         access = mcp_action(ui, csrf, 'enable')
 
         async def exercise():
             async with mcp_session(access) as session:
                 created = await call(session, 'create_workspace', name='Materials test', repository_id=None)
-                with PaperRepository.open(tmp_path / 'workspace') as repository:
-                    workspace_id = UUID(created['workspace']['id'])
-                    paper = repository.admit_paper(workspace_id, direct_ids=ExternalIds(doi='10.5555/shared-material'),
-                        metadata=PaperMetadata(title='Shared material', abstract='An abstract')).paper
-                    repository.remove_workspace(workspace_id)
-                target = dict(repository_id=created['repository_id'], paper_id=str(paper.id))
+                workspace = dict(repository_id=created['repository_id'], workspace_id=created['workspace']['id'])
+                search = await call(session, 'search', target=workspace,
+                                    query=dict(query_type='keyword', provider='openalex', expression='fixture'))
+                search_id = search['search_id']
+                assert (await settled_search(session, workspace, search_id))['new_count'] == 1
+                staged, = (await research_read(session, 'new_records', **workspace, search_id=search_id))['items']
+                selected = await call(session, 'screen', target=workspace, request=dict(action='select',
+                    records=[{'staging_id': staged['staging_id']}]))
+                paper, = selected['items']
+                assert paper['status'] == 'selected'
+                target = dict(repository_id=created['repository_id'], paper_id=paper['paper_id'])
                 with pymupdf.open() as original:
                     original.new_page().insert_textbox(pymupdf.Rect(72, 180, 480, 440),
                         'Shared PDF document read with local tools. The experiment ran across several independent '
@@ -153,12 +162,36 @@ def test_mcp_import_and_locate_shared_material_after_workspace_deletion(tmp_path
                     located = await call(session, 'locate_material', target=target, material_id=material['material_id'])
                     assert located['status'] == 'available' and Path(located['path']).read_bytes() == content
                     if kind == 'body':
+                        body_material = material
                         result = await call(session, 'locate_material', target=target, material_id=material['material_id'],
                                             representation='processed', result_id=material['processing']['result_id'])
                         assert 'Shared PDF document' in Path(result['path']).read_text()
                         assert Path(result['pages_path']).is_file()
                         assert Path(result['directory'], 'assets').is_dir()
+                        processed = result
                 assert len(data['paper']['materials']['items']) == 2
+
+                second = await call(session, 'create_workspace', name='Reuse the same Paper',
+                                    repository_id=target['repository_id'])
+                other = dict(repository_id=target['repository_id'], workspace_id=second['workspace']['id'])
+                shared, = (await research_read(session, 'library_papers', repository_id=target['repository_id']))['items']
+                selected = await call(session, 'screen', target=other, request=dict(action='select',
+                    records=[{'paper_id': shared['paper_id']}]))
+                assert selected['items'][0]['paper_id'] == target['paper_id']
+                removed = await asyncio.to_thread(ui.post, f"/api/research/workspaces/{workspace['workspace_id']}/remove",
+                    json={'repository_id': target['repository_id'], 'csrf_token': csrf})
+                assert removed.status_code == 200, removed.text
+                before_reuse = list(requests)
+                existing = await call(session, 'acquire_material', target=target,
+                                      request=dict(kind='body', operation='download'))
+                assert existing['outcome'] == 'existing' and existing['material_id'] == body_material['material_id']
+                reused = await call(session, 'locate_material', target=target, material_id=existing['material_id'],
+                                    representation='processed', result_id=body_material['processing']['result_id'])
+                assert reused == processed
+                members = (await research_read(session, 'paper', **target))['paper']['workspaces']
+                assert {item['id'] for item in members} == {workspace['workspace_id'], other['workspace_id']}
+                assert requests == before_reuse
+
                 for scope in ('material', 'materials'):
                     removed = await session.call_tool('research_read', dict(request=dict(scope=scope, **target)))
                     assert removed.isError
@@ -302,6 +335,139 @@ def test_search_batches_survive_cancel_and_revoked_tasks_cannot_repopulate(tmp_p
             asyncio.run(exercise())
         finally:
             release.set()
+
+
+def test_remove_stops_only_the_target_short_search_and_releases_its_transport(tmp_path):
+    from test_provider_retrieval_limits import _issn
+
+    entered = {name: threading.Event() for name in ('target', 'other')}
+    closed = {name: threading.Event() for name in entered}
+    release = threading.Event()
+    calls = []
+
+    class TrackingTransport(httpx.MockTransport):
+        def handle_request(self, request):
+            self.expression = request.url.params['search']
+            return super().handle_request(request)
+
+        def close(self):
+            super().close()
+            closed[self.expression].set()
+
+    def openalex(request):
+        expression = request.url.params['search']
+        calls.append(expression)
+        if not entered[expression].is_set():
+            entered[expression].set()
+            assert release.wait(6)
+        return httpx.Response(200, json={'meta': {'count': 1}})
+
+    with research_server(tmp_path, openalex, transport_factory=TrackingTransport) as (ui, csrf):
+        access = mcp_action(ui, csrf, 'enable')
+
+        async def exercise():
+            async with mcp_session(access) as session:
+                first = await call(session, 'create_workspace', name='Target', repository_id=None)
+                repository_id = first['repository_id']
+                second = await call(session, 'create_workspace', name='Other', repository_id=repository_id)
+                first_query = dict(query_type='keyword', provider='openalex', result='count', expression='target',
+                                   issns=[_issn(9900000 + index) for index in range(101)])
+                jobs = [asyncio.create_task(call(session, 'search', target={
+                    'repository_id': repository_id, 'workspace_id': row['workspace']['id'],
+                }, query=query)) for row, query in ((first, first_query),
+                    (second, first_query | {'expression': 'other', 'issns': [A]}))]
+                try:
+                    for event in entered.values():
+                        assert await asyncio.to_thread(event.wait, 3)
+                    response = await asyncio.to_thread(ui.post,
+                        f"/api/research/workspaces/{first['workspace']['id']}/remove",
+                        json={'repository_id': repository_id, 'csrf_token': csrf})
+                    assert response.status_code == 200, response.text
+                finally:
+                    release.set()
+                    cancelled, unaffected = await asyncio.gather(*jobs)
+                assert cancelled['reason'] == 'cancelled' and cancelled['matched_count'] is None
+                assert unaffected['reason'] == 'exhausted' and unaffected['matched_count'] == 1
+                for event in closed.values():
+                    assert event.is_set()
+                for row in (first, second):
+                    history = await research_read(session, 'search_history', repository_id=repository_id,
+                                                  workspace_id=row['workspace']['id'])
+                    assert history['items'] == []
+
+        asyncio.run(exercise())
+    assert sorted(calls) == ['other', 'target']
+
+
+def test_reset_clears_only_its_relation_facts_and_preserves_history(tmp_path):
+    entered, release, closed = threading.Event(), threading.Event(), threading.Event()
+
+    class TrackingTransport(httpx.MockTransport):
+        late = False
+
+        def handle_request(self, request):
+            self.late = '/W19' in request.url.path
+            return super().handle_request(request)
+
+        def close(self):
+            super().close()
+            if self.late:
+                closed.set()
+
+    def openalex(request):
+        seed = request.url.path.split('/')[2]
+        if request.url.path.endswith('/references'):
+            if seed == 'W19':
+                entered.set()
+                assert release.wait(6)
+            return httpx.Response(200, json={'references': [{'raw_reference_string': f'Reference from {seed}'}]})
+        return httpx.Response(200, json={'id': f'https://openalex.org/{seed}'})
+
+    with research_server(tmp_path, openalex, transport_factory=TrackingTransport) as (ui, csrf):
+        access = mcp_action(ui, csrf, 'enable')
+
+        async def exercise():
+            async with mcp_session(access) as session:
+                async def workspace(name, repository_id=None):
+                    created = await call(session, 'create_workspace', name=name, repository_id=repository_id)
+                    return dict(repository_id=created['repository_id'], workspace_id=created['workspace']['id'])
+
+                async def references(target, seed):
+                    started = await call(session, 'search', target=target, query=dict(query_type='citation',
+                        provider='openalex', namespace='openalex', identifier=seed, direction='raw_references'))
+                    return started['search_id']
+
+                target = await workspace('Reset target')
+                other = await workspace('Other', target['repository_id'])
+                earlier = await references(target, 'W12')
+                retained = await references(other, 'W15')
+                before = await settled_search(session, target, earlier)
+                await settled_search(session, other, retained)
+                assert before['relation_count'] == 1
+
+                for action in ('remove', 'restore'):
+                    response = await asyncio.to_thread(ui.post, f"/api/research/workspaces/{target['workspace_id']}/{action}",
+                        json={'repository_id': target['repository_id'], 'csrf_token': csrf})
+                    assert response.status_code == 200, response.text
+                facts = await research_read(session, 'relation_facts', **target, search_id=earlier)
+                assert facts['available'] and facts['items'][0]['raw_reference_string'] == 'Reference from W12'
+
+                late = await references(target, 'W19')
+                try:
+                    assert await asyncio.to_thread(entered.wait, 3)
+                    await call(session, 'screen', target=target, request={'action': 'reset_staging'})
+                finally:
+                    release.set()
+                assert await asyncio.to_thread(closed.wait, 3)
+                facts = await research_read(session, 'relation_facts', **target, search_id=earlier)
+                assert facts['search'] == before
+                assert not facts['available'] and facts['items'] == []
+                stopped = await research_read(session, 'relation_facts', **target, search_id=late)
+                assert not stopped['available'] and stopped['search']['reason'] == 'staging_reset'
+                unaffected = await research_read(session, 'relation_facts', **other, search_id=retained)
+                assert unaffected['available'] and unaffected['items'][0]['raw_reference_string'] == 'Reference from W15'
+
+        asyncio.run(exercise())
 
 
 def test_mcp_enable_and_revoke_are_separate_from_renderer_and_origin_authority(tmp_path):

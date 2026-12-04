@@ -47,8 +47,12 @@ In a saved Journal's Service dialog, **Discover GOKB** queries current evidence.
 A unique reliable candidate is selected in the CARSI picker. Save it with
 **Save CARSI**, or choose another product. A failed query reports an error
 distinct from an empty result, and the picker remains available.
-A Paper's actual bibliography determines its source. A matching reliable ISSN
-can qualify a saved journal assignment for access. See [GOKB contract](gokb-api.md).
+A Paper needs a directly matching configured ISSN for the journal's Service.
+An identified conflict between the Paper's Source ID and the configured
+journal's accepted Source ID disqualifies that carrier. Paper projection,
+Web Completion and Body Download use this rule. Matching carriers with
+different assignments, including No Service, leave the Service ambiguous.
+See [GOKB contract](gokb-api.md).
 
 ## Export and backup
 

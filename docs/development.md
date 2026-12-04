@@ -251,7 +251,7 @@ bootstrap, origin checks, bounded delivery, reconnect and snapshots, plus
 post-commit delivery and out-of-order updates.
 
 Download's captured target, Provider scope and cleanup are exercised through
-the public Download service with controlled transports and native operations.
+Material Acquisition with controlled transports and native operations.
 Workspace runtime and Download tests use controlled clocks for scheduler queue
 and execution budgets. Electron BrowserRuntime, Session and WoS tests cover
 page-grant rechecks, the Cover cooldown and response deadline, and confirmed

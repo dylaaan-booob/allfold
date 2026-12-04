@@ -135,7 +135,8 @@ def test_exclusion_undo_keeps_search_history_without_restoring_prior_literature(
         repository.save_search_batch(first.id, search, (SearchCandidate(ExternalIds(pmid="44")),), retrieved_count=1)
         assert [row.exclusion_id for row in repository.list_search_results(first.id, search)] == [excluded.exclusion_id]
         assert repository.remove_exclusion(first.id, excluded.exclusion_id)
-        assert not repository.list_literature(first.id)
+        assert not repository.list_workspace_papers(first.id)
+        assert not repository.list_staging(first.id)
         assert repository.get_search_history(first.id, search).new_count == 1
 
 

@@ -9,7 +9,6 @@ import sys
 
 import httpx
 from fastapi import WebSocketDisconnect
-from library_application_helpers import download_qualification
 from allfold.web.app import create_app
 from allfold.web.electron_bridge import ElectronBridge
 from allfold.models import ExternalIds
@@ -138,9 +137,9 @@ async def main():
             state = (await client.get('/api/ui/workspace')).json()
             projected = paper_projection(state, paper.id)
             assert projected['download']['available'], kind
-            request = dict(csrf_token=state['csrf_token'], repository_id=str(paper.repository_id), qualification=download_qualification(projected['download']))
-            accepted = await client.post(f'/api/papers/{paper.id}/body/download', json=request)
-            assert accepted.status_code == 200, accepted.text
+            request = dict(csrf_token=state['csrf_token'], repository_id=str(paper.repository_id), material={'kind': 'body', 'operation': 'download'})
+            accepted = await client.post(f'/api/papers/{paper.id}/materials/acquire', json=request)
+            assert accepted.status_code == 202, accepted.text
             current = host.current()
             with current.paper_gate():
                 task = current._reservations[paper.id]
@@ -193,10 +192,10 @@ async def main():
                         await asyncio.sleep(.005)
                 assert not projected['body_present']
                 if kind == 'cancel':
-                    cancel = await client.post(f'/api/papers/{paper.id}/body/cancel', json={
+                    cancel = await client.post(f'/api/papers/{paper.id}/tasks/cancel', json={
                         'csrf_token': state['csrf_token'], 'repository_id': str(paper.repository_id),
                         'task_id': task.task_id, 'attempt': task.download_token.attempt})
-                    assert cancel.status_code == 200, cancel.text
+                    assert cancel.status_code == 200 and cancel.json()['accepted'], cancel.text
                 else:
                     from allfold.web.electron_server import drain_application
                     await drain_application(application)

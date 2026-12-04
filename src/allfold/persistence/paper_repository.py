@@ -1077,23 +1077,14 @@ class PaperRepository:
             self._read_workspace(connection, workspace_id)
             return self._staging_page(connection, workspace_id, *pagination)
 
-    def list_literature(self, workspace_id: UUID, *, formal_only: bool = False, limit: int = 50,
-                        offset: int = 0) -> tuple[LiteratureSummary, ...]:
+    def list_workspace_papers(self, workspace_id: UUID, *, limit: int = 50, offset: int = 0) -> tuple[LiteratureSummary, ...]:
         pagination = _page(limit, offset)
         with self._database.transaction() as connection:
             self._read_workspace(connection, workspace_id)
-            formal = tuple(self._literature_summary(row) for row in connection.execute(f"""SELECT {_PAPER_SUMMARY},
+            return tuple(self._literature_summary(row) for row in connection.execute(f"""SELECT {_PAPER_SUMMARY},
                 'formal' AS state FROM workspace_membership AS member JOIN paper_projection AS p USING (paper_id)
                 {_PAPER_SUMMARY_JOINS} WHERE member.workspace_id = ? ORDER BY member.rowid DESC LIMIT ? OFFSET ?""",
                 (str(workspace_id), *pagination)))
-            if formal_only or len(formal) == limit:
-                return formal
-            stage_offset = 0
-            if offset and not formal:
-                count = connection.execute("SELECT count(*) FROM workspace_membership WHERE workspace_id = ?",
-                                           (str(workspace_id),)).fetchone()[0]
-                stage_offset = max(0, offset - count)
-            return formal + self._staging_page(connection, workspace_id, limit - len(formal), stage_offset)
 
     def list_exclusions(self, workspace_id: UUID, *, limit: int = 50, offset: int = 0) -> tuple[WorkspaceExclusion, ...]:
         pagination = _page(limit, offset)

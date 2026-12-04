@@ -21,7 +21,3 @@ def create_paper(tmp_path, *, journal_issns=('0006-341X',), **metadata):
 def read_paper(workspace, paper_id):
     with PaperRepository.open(workspace) as repository:
         return repository.get(paper_id)
-
-
-def download_qualification(download):
-    return dict(download['qualification'], attempt=download['attempt'])

@@ -57,11 +57,11 @@ const journalDates=[
 ];
 const idleOccupancy=()=>({download:false,local:null});
 const completionState=(values={})=>({operation:'api',task_id:'fixture-completion',active:false,cancel_requested:false,...values});
-const downloadState=(values={})=>({status:'not_started',attempt:0,active:false,available:false,
-  qualification:{metadata_generation:1,operation_generation:1,body_generation:1},...values});
+const downloadState=(values={})=>({status:'not_started',attempt:0,active:false,available:false,...values});
 const paper=(i,body=false)=>({
   id:'paper-'+i,repository_id:'fixture-library',revision:0,occupancy:idleOccupancy(),
-  completion:null,download:downloadState(),body_present:body,body_acquired:body,title:'Synthetic Paper '+i,publication_date:'2026-10',
+  completion:null,download:downloadState(),body_present:body,body_acquired:body,body_generation:body?1:null,
+  title:'Synthetic Paper '+i,publication_date:'2026-10',
   ...(i===1?{journal:'Synthetic Journal',publication_type:'journal'}:{conference:'Synthetic Conference',publication_type:'conference'}),
   first_public_at:i===0?'2022-04':null,ordinary_dates:i===1?['2025-12-31','2026-02','2026-03-13']:['2026-10'],preprints:i===0?[{...conferenceDates[1],date:'2022-04'}]:[],identities:[{namespace:'openalex',value:'W123'}],identity_label:'openalex: W123',
   external_ids:{openalex:'W123',...(i===0?{}:{doi:'10.5555/layout-'+i})},indexed_terms:[{value:'statistics',kind:'topic',source:'openalex'}],
@@ -342,23 +342,33 @@ const server=http.createServer((req,res)=>{
       const body=JSON.parse(text),item=records.flatMap(journal=>journal.papers).find(paper=>paper.id===bodyAction[1]);
       const action=bodyAction[2] || (bodyAction[3]?body.material.operation:'cancel');
       bodyActions.push({id:bodyAction[1],action,body});
+      const send=(status,data)=>{
+        res.writeHead(status,{'Content-Type':'application/json','X-Allfold-State-Context':businessSocket.stamp()});
+        res.end(JSON.stringify(data));
+      };
+      const repository_id=workspace.repository_id;
       if(body.material?.kind==='supplement'){
-        res.writeHead(202,{'Content-Type':'application/json'});
-        res.end(JSON.stringify({repository_id:workspace.repository_id,outcome:'cancelled'}));return;
+        send(202,{repository_id,outcome:'cancelled'});return;
       }
       if(localRefreshFailure&&action==='open'){
-        res.writeHead(200,{'Content-Type':'application/json'});
-        res.end(JSON.stringify({repository_id:workspace.repository_id,outcome:'opened',
-          refresh_error:'PDF 已打开，但状态刷新失败；无需重复操作。'}));return;
+        send(200,{repository_id,outcome:'opened',refresh_error:'PDF 已打开，但状态刷新失败；无需重复操作。'});return;
       }
-      if(action==='download'){
+      if(bodyAction[3]){
+        const attempt=item.download.attempt+1,task_id=attempt.toString(16).padStart(32,'0');
         item.occupancy.download=true;
-        item.download={...item.download,status:'running',attempt:1,task_id:'body-fixture-1',active:true,
-          available:false,cancel_available:true,received_bytes:2048,total_bytes:null,progress_sequence:1,deadline_ms:Date.now()+30000};
+        item.download=downloadState({status:'running',operation:action,mode:body.material.mode || 'initial',
+          attempt,task_id,active:true,cancel_available:true,received_bytes:2048,total_bytes:null,
+          progress_sequence:1,deadline_ms:Date.now()+30000});
+        item.revision++;workspace.revision++;
+        send(202,{repository_id,paper_id:item.id,outcome:'accepted',task_id,attempt,material_id:item.id+'-body'});return;
       }
-      else if(action==='cancel')Object.assign(item.download,{cleaning_up:true,cancel_available:false});
-      item.revision++;workspace.revision++;
-      res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(paperEnvelope(item,{outcome:{open:'opened',locate:'locate_requested'}[action] || 'accepted'})));
+      if(action==='cancel'){
+        const {task_id,attempt,cancel_available}=item.download;
+        const accepted=cancel_available===true && body.task_id===task_id && body.attempt===attempt;
+        if(accepted)Object.assign(item.download,{cleaning_up:true,cancel_available:false});
+        send(200,{accepted});return;
+      }
+      send(200,paperEnvelope(item,{outcome:action==='open'?'opened':'locate_requested'}));
     });return;
   }
   const abstract=route.match(/^\/api\/papers\/([^/]+)\/abstract\/input$/);
@@ -1703,7 +1713,6 @@ async function verifySharedPaperPresentation() {
   await ready("document.getElementById('research-content').textContent.includes('0006-341X')");
   await js("[...document.querySelectorAll('#research-content button')].find(button=>button.textContent==='New Records').click()");
   await ready("document.getElementById('research-content').textContent.includes('No records in this view')");
-  assert.equal(apiMutations.includes('/api/research/workspaces/actions/search'),false);
   await click('[data-research-tab=literature]');
   await click('[data-research-view=reader]');
   await click('[data-index-id=paper-1]');
@@ -2357,8 +2366,7 @@ app.whenReady().then(async()=>{
     // while Reader and Workspace navigation stay available.
     const bodyPaper=records[0].papers[0];
     if(await js("document.getElementById('list-sidebar').hidden"))await click('[data-sidebar-trigger=info]');
-    bodyPaper.download={status:'not_started',active:false,available:true,cancel_available:false,attempt:0,
-      qualification:{metadata_generation:1,operation_generation:1,body_generation:1}};
+    bodyPaper.download=downloadState({available:true,cancel_available:false});
     bodyPaper.body_present=false;bodyPaper.revision++;workspace.revision++;
     await js('window.uiWorkspace.refresh()');
     Object.assign(bodyPaper.download,{status:'failed',reason:'storage-error'});
@@ -2418,9 +2426,9 @@ app.whenReady().then(async()=>{
       getSelection().removeAllRanges();getSelection().addRange(range);
       window.wf10SelectedText=range.toString();reader.scrollTop=160;window.wf10BodyScroll=reader.scrollTop;
     });
-    Object.assign(bodyPaper,{body_present:true,body_acquired:true,occupancy:idleOccupancy(),
-      download:{...bodyPaper.download,status:'completed',active:false,cancel_available:false,pdf_source:'P3',fallback_used:false,
-        qualification:{metadata_generation:1,operation_generation:1,body_generation:2}}});
+    Object.assign(bodyPaper,{body_present:true,body_acquired:true,body_generation:2,occupancy:idleOccupancy(),
+      material:{id:'paper-0-body',original_task_id:bodyPaper.download.task_id,available:true,is_pdf:true},
+      download:{...bodyPaper.download,status:'completed',active:false,cancel_available:false,pdf_source:'P3',fallback_used:false}});
     bodyPaper.revision++;workspace.revision++;
     businessSocket.change({domain:'paper',resource:bodyPaper.id});
     await ready("paperStore.get('paper-0').body_present");
@@ -2446,7 +2454,7 @@ app.whenReady().then(async()=>{
     await js("document.getElementById('paper-locate').click()");
     await ready("!document.getElementById('paper-locate').disabled");
     if(bodyActions.at(-1)?.action!=='locate' || Object.keys(bodyActions.at(-1).body).sort().join(',')!=='body_generation,csrf_token,repository_id' || bodyActions.at(-1).body.body_generation!==2)
-      throw Error('Locate did not carry only the current body qualification');
+      throw Error('Locate did not carry the current body generation');
     localRefreshFailure=true;
     await js("document.getElementById('paper-download').click()");
     await ready("!document.getElementById('paper-download').disabled");
@@ -2458,7 +2466,8 @@ app.whenReady().then(async()=>{
     await js('window.uiWorkspace.refresh()');
     if(bodyActions.length!==localCount)throw Error('Refresh repeated the successful shell action');
     await js('window.allfoldUI.notice(\'\')');
-    bodyPaper.body_present=false;bodyPaper.revision++;workspace.revision++;
+    bodyPaper.body_present=false;bodyPaper.body_generation=null;bodyPaper.material.available=false;
+    bodyPaper.download.repair_available=true;bodyPaper.revision++;workspace.revision++;
     await js('window.uiWorkspace.refresh()');
     await ready("paperStore.get('paper-0').body_acquired && document.getElementById('paper-locate').hidden");
     await check(()=>{
@@ -2466,6 +2475,23 @@ app.whenReady().then(async()=>{
         ['paper-download','paper-body-import'].some(id=>document.getElementById(id).hidden))
         throw Error('Missing original did not expose the normal acquisition actions or unlocked the Abstract');
     });
+    const repair={kind:'body',mode:'repair',expected_material_id:bodyPaper.material.id,
+      expected_original_task_id:bodyPaper.material.original_task_id};
+    await js("document.getElementById('paper-download').click()");
+    await ready("paperStore.get('paper-0').download.mode==='repair' && !document.getElementById('paper-download-cancel').disabled");
+    assert.deepEqual(bodyActions.at(-1).body.material,{...repair,operation:'download'});
+    await js("document.getElementById('paper-download-cancel').click()");
+    await ready("paperStore.get('paper-0').download.cleaning_up");
+    assert.deepEqual(bodyActions.at(-1).body,{csrf_token:'fixture',repository_id:workspace.repository_id,
+      task_id:bodyPaper.download.task_id,attempt:bodyPaper.download.attempt});
+    bodyPaper.occupancy=idleOccupancy();
+    Object.assign(bodyPaper.download,{status:'cancelled',active:false,cleaning_up:false,repair_available:true});
+    bodyPaper.revision++;workspace.revision++;
+    businessSocket.change({domain:'paper',resource:bodyPaper.id});
+    await ready("!document.getElementById('paper-body-import').disabled");
+    await js("document.getElementById('paper-body-import').click()");
+    await ready("paperStore.get('paper-0').download.operation==='import'");
+    assert.deepEqual(bodyActions.at(-1).body.material,{...repair,operation:'import'});
     await click('#list-sidebar [data-sidebar-close]');
 
     // A saved Abstract hides input. Independent date updates preserve an open draft.

@@ -25,12 +25,11 @@ const settings={config_path:'/fixture/monitor.yaml',csrf_token:'fixture',issues:
   library:{journals,access_services:services,sources:[],preprint_categories:{}},
 }};
 const paper={id:'paper-1',revision:0,observation:0,admission:{repository:true,native:true},source_key:sourceKey,source_name:'Synthetic Journal',title:'Synthetic downloaded paper',repository_id:'fixture-library',external_ids:{doi:'10.5555/presentation'},
-  occupancy:{collection:false,download:false,local:null},collection:{status:'completed',active:false},
-  download:{status:'completed',active:false,qualification:{metadata_generation:1,operation_generation:1,body_generation:2}},
-  body_present:true,publication_date:'2026-10-01',body_acquired:true,identities:[],ordinary_dates:[],preprints:[],abstract:'Synthetic fixture only',authors:[]};
+  occupancy:{download:false,local:null},download:{status:'completed',active:false},
+  body_present:true,body_generation:2,publication_date:'2026-10-01',body_acquired:true,identities:[],ordinary_dates:[],preprints:[],abstract:'Synthetic fixture only',authors:[]};
 const editablePaper={...paper,id:'paper-fields',title:'Paper with editable abstract',external_ids:{doi:'10.5555/fields'},
-  collection:{status:'not_started',active:false},download:{status:'not_started',active:false},
-  body_present:false,body_acquired:false,abstract:null,abstract_revision:'fixture-abstract'};
+  download:{status:'not_started',active:false},
+  body_present:false,body_generation:null,body_acquired:false,abstract:null,abstract_revision:'fixture-abstract'};
 const libraryOnlyPaper={...paper,id:'paper-library',title:'Paper outside this Workspace',external_ids:{doi:'10.5555/library'},source_key:'other-source'};
 const workspace={repository_id:'fixture-library',revision:0,observation:0,initialized:true,csrf_token:'fixture',
   sources:[{key:sourceKey,name:journals[0].name}],papers:[paper,editablePaper,libraryOnlyPaper]};

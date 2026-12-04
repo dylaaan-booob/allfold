@@ -868,15 +868,11 @@ def _schedule_material(reservation, run, progress=None):
     return reservation
 
 
-def body_qualification(paper, *, occupied=False, connected=False, available=True, ended=None, repair=False):
-    """The same finite Paper rule drives both UI and server admission."""
+def body_download_availability(paper, *, occupied, connected, available, ended):
+    """Project readiness for the current initial or repair Download action."""
     if paper.body is not None:
         return False, 'local-body'
-    if paper.body_acquired and not repair:
-        return False, 'repair-required'
-    if repair and not paper.body_acquired:
-        return False, 'no-original'
-    if paper.primary_identity is None or not repair and not paper.metadata.abstract:
+    if paper.primary_identity is None or not paper.body_acquired and not paper.metadata.abstract:
         return False, 'metadata-required'
     if paper.metadata.effective_publication_type == 'preprint' and saved_pdf_target(paper)[0].preprint_identity is None:
         return False, 'unsupported-content-type'
@@ -887,11 +883,6 @@ def body_qualification(paper, *, occupied=False, connected=False, available=True
     return True, None
 
 
-def body_generations(paper):
-    return dict(metadata_generation=paper.metadata_generation, operation_generation=paper.operation_generation,
-                body_generation=paper.body_generation)
-
-
 class BodyDownloadService:
     """Qualify shared Paper material operations through the Repository host."""
     def __init__(self, host, *, http_options=None, supplement_transport=PublicMaterialTransfer):
@@ -900,10 +891,10 @@ class BodyDownloadService:
         self.supplement_transport = supplement_transport
 
     def _service(self, paper, browser):
-        if paper.metadata.effective_publication_type == 'preprint':
-            return None, None, ()
         from allfold.application.browser_services import paper_access_scope
         service_id, assignment, related = paper_access_scope(paper.metadata, browser)
+        if paper.metadata.effective_publication_type == 'preprint':
+            return service_id, None, related
         return service_id, {'ambiguous': 'service-ambiguous', 'unassigned': 'service-unassigned'}.get(assignment), related
 
     @staticmethod
@@ -913,42 +904,6 @@ class BodyDownloadService:
             if not current.verify():
                 return repository.mark_body_missing(paper.token, paper.body)
         return paper
-
-    def start(self, paper_id, repository_id, *, qualification=None, inputs=None):
-        inputs = inputs if inputs is not None else self.host.capture_inputs()
-        registry = self.host.current(inputs=inputs)
-        if registry.repository_id != UUID(str(repository_id)):
-            raise StaleWriteError('Different Repository')
-        with registry.paper_gate():
-            with registry._repository() as repository:
-                paper = repository.get(paper_id)
-                qualification = dict(qualification or {})
-                attempt = qualification.pop('attempt', None)
-                if qualification != body_generations(paper) or type(attempt) is not int:
-                    raise StaleWriteError('Original Download qualification changed')
-                saved_attempt = paper.download.token.attempt if paper.download else 0
-                if paper.body is not None:
-                    if attempt != saved_attempt:
-                        raise StaleWriteError('Original local body changed')
-                    paper = self._observe_body(repository, paper)
-                    if paper.body is None:
-                        raise InvalidPaperState('A missing original requires explicit repair')
-                    return BodyResult('existing', paper)
-            if (existing := registry.reuse_body_attempt(paper, attempt)) is not None:
-                return existing
-            if attempt != saved_attempt:
-                raise StaleWriteError('Original Download qualification changed')
-            permitted, _ = body_qualification(paper, occupied=registry.body_busy(paper.id),
-                connected=bool(registry.bridge and registry.bridge.connected), available=not registry.stopped,
-                ended=registry.ended_kind(paper))
-            if not permitted:
-                raise InvalidPaperState('Paper is unavailable for Download')
-            registry.settle_ended(paper_id)
-        service_id, service_reason, service_ids = self._service(paper, inputs.browser)
-        target, facts = saved_pdf_target(paper)
-        return submit_body_download(self.host, paper, target=target, facts=facts, service_id=service_id,
-            service_reason=service_reason, service_ids=service_ids, inputs=inputs,
-            http_options=self.http_options, require_abstract=True, on_body_acquired=self.on_body_acquired)
 
     def start_material(self, paper_id, repository_id, *, kind, operation, mode='initial', expected_material_id=None,
                        expected_original_task_id=None, filename=None, url=None, handoff_id=None, source_version=None, inputs=None,

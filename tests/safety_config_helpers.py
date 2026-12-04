@@ -12,8 +12,8 @@ P1, P2 = "https://openalex.org/P1", "https://openalex.org/P2"
 
 def monitor(tmp_path):
     path = tmp_path / "monitor.yaml"
-    path.write_text(f"name: Test Monitor\njournal_registry: {REGISTRY_FIXTURE}\ncover_assets_dir: journal-assets\nkeyword_expression: causal\n"
-                    "output_dir: workspace\nfrom_month: 2026-01\nto_month: 2026-01\n")
+    path.write_text(f"name: Test Monitor\njournal_registry: {REGISTRY_FIXTURE}\ncover_assets_dir: journal-assets\n"
+                    "output_dir: workspace\n")
     return path
 
 

@@ -33,8 +33,11 @@ Paper tasks.
 
 A Search uses the originally captured Repository and Workspace for every
 batch. Reset Staging and Workspace Remove end old Search History in the same
-transaction as the corresponding workspace mutation. Repository switch and
-shutdown revoke batch authority through the task host. Terminal settlement
+transaction as the corresponding Workspace mutation. Reset clears only that
+Workspace's temporary relation cache under the same admission lock. Remove
+also signals its direct queries, which stop at the Provider request guard and
+release foreground ownership after their resources close. Repository switch
+and shutdown revoke batch authority through the task host. Terminal settlement
 can finish the original, physically qualified History row. A recognized retired
 Repository can be rebuilt in place through explicit Settings confirmation.
 

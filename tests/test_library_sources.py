@@ -371,6 +371,12 @@ def test_source_projection_keeps_the_papers_actual_configured_carrier(tmp_path, 
             })
         expected = dict.fromkeys(evidence, 'openalex:S1')
         expected.update(Print=f'issn:{print_number}', Online=f'issn:{online_number}')
+        expected_access = dict.fromkeys(evidence, [])
+        both = sorted((print_service.id, online_service.id))
+        expected_access.update(Print=[print_service.id], Online=[online_service.id],
+                               **{'Plain both carriers': both})
+        if scenario == 'saved-aliases':
+            expected_access['With both carriers'] = both
     else:
         seed_library(config, print_journal, access_services=(print_service,))
         evidence = {
@@ -378,6 +384,7 @@ def test_source_projection_keeps_the_papers_actual_configured_carrier(tmp_path, 
             'Conflicting ID': SerialSource(issn=print_number, openalex_source_id='S44'),
         }
         expected = {'Print': f'issn:{print_number}', 'Conflicting ID': 'openalex:S44'}
+        expected_access = {'Print': [print_service.id], 'Conflicting ID': []}
     with PaperRepository.create(workspace) as repository:
         topic = repository.create_workspace('Fixture topic')
         for index, (title, identity) in enumerate(evidence.items()):
@@ -387,6 +394,7 @@ def test_source_projection_keeps_the_papers_actual_configured_carrier(tmp_path, 
     with TestClient(create_app(config, electron_bridge=OfflineBridge()), base_url='http://localhost') as client:
         papers = client.get('/api/ui/workspace').json()['papers']
         assert {paper['title']: paper['source_key'] for paper in papers} == expected
+        assert {paper['title']: paper['access_service_ids'] for paper in papers} == expected_access
         directory = client.get('/api/ui/library/sources').json()
         for key in set(expected.values()):
             row = next(row for row in directory['items'] if row['key'] == key)

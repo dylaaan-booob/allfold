@@ -8,7 +8,6 @@ import threading
 
 import httpx
 from fastapi import WebSocketDisconnect
-from library_application_helpers import download_qualification
 from allfold.web.electron_bridge import ElectronBridge
 from allfold.web.app import create_app
 from allfold.application.body_downloads import submit_body_download, BodyResult
@@ -83,11 +82,10 @@ async def main():
             assert repo.workspace_snapshot(a.id)[2] == ()
             assert repo.workspace_snapshot(b.id)[2] == (public.id,)
         state = (await client.get('/api/ui/workspace')).json()
-        public_projection = next(paper for paper in state['papers'] if paper['id'] == str(public.id))
         public_request = dict(csrf_token=state['csrf_token'], repository_id=str(public.repository_id),
-            qualification=download_qualification(public_projection['download']))
-        accepted = await client.post(f'/api/papers/{public.id}/body/download', json=public_request)
-        assert accepted.status_code == 200, accepted.text
+            material={'kind': 'body', 'operation': 'download'})
+        accepted = await client.post(f'/api/papers/{public.id}/materials/acquire', json=public_request)
+        assert accepted.status_code == 202, accepted.text
         current = host.current()
         with current.paper_gate():
             public_task = current._reservations[public.id]
@@ -102,10 +100,7 @@ async def main():
         print(json.dumps({'type':'fixture_public','status':'completed','paper':str(public.id),
                           'original_path':public_task.download_token.relative_path}), flush=True)
         local_request = dict(csrf_token=state['csrf_token'], repository_id=str(public.repository_id),
-            body_generation=projected['download']['qualification']['body_generation'])
-        existing = await client.post(f'/api/papers/{public.id}/body/download', json=dict(csrf_token=state['csrf_token'],
-            repository_id=str(public.repository_id), qualification=download_qualification(projected['download'])))
-        assert existing.status_code == 200 and existing.json()['outcome'] == 'existing', existing.text
+            body_generation=projected['body_generation'])
         opened = await client.post(f'/api/papers/{public.id}/body/open', json=local_request)
         assert opened.status_code == 200 and opened.json()['outcome'] == 'opened', opened.text
         located = await client.post(f'/api/papers/{public.id}/body/locate', json=local_request)
@@ -121,6 +116,10 @@ async def main():
                 raise AssertionError('Body association did not freeze late Completion facts')
             repo.finish_completion(public.id, captured.completion.task_id, status='cancelled')
             repo.remove_workspace(b.id)
+            assert repo.workspace_snapshot(b.id)[2] == (public.id,)
+        existing = await client.post(f'/api/papers/{public.id}/materials/acquire', json=public_request)
+        assert existing.status_code == 202 and existing.json()['outcome'] == 'existing', existing.text
+        assert existing.json()['material_id'] == projected['material']['id']
         reading = await client.post(f'/api/papers/{public.id}/body/open', json=local_request)
         assert reading.status_code == 200 and reading.json()['outcome'] == 'opened', reading.text
 
@@ -316,11 +315,10 @@ async def main():
                 metadata=PaperMetadata(title='Licensed fixture', abstract='Fixture abstract', journal='Biometrics', publication_type='journal',
                     journal_issns=(A,), discovery_facts=ebsco_facts))
         state = (await client.get('/api/ui/workspace')).json()
-        licensed_projection = next(paper for paper in state['papers'] if paper['id'] == str(licensed.id))
-        accepted = await client.post(f'/api/papers/{licensed.id}/body/download', json=dict(
+        accepted = await client.post(f'/api/papers/{licensed.id}/materials/acquire', json=dict(
             csrf_token=state['csrf_token'], repository_id=str(licensed.repository_id),
-            qualification=download_qualification(licensed_projection['download'])))
-        assert accepted.status_code == 200, accepted.text
+            material={'kind': 'body', 'operation': 'download'}))
+        assert accepted.status_code == 202, accepted.text
         with current.paper_gate():
             licensed_task = current._reservations[licensed.id]
         assert (await asyncio.to_thread(licensed_task.future.result, 8)).status == 'completed'

@@ -334,10 +334,7 @@ def test_public_download_tries_prepared_ebsco_before_other_sources(
     try:
         service = BodyDownloadService(host, http_options={'resolver': lambda *_: ('8.8.8.8',),
             'transport': httpx.MockTransport(lambda _: httpx.Response(404))})
-        from allfold.application.paper_projection import PaperProjection
-        from library_application_helpers import download_qualification
-        qualification = download_qualification(PaperProjection(host).single(paper.id, paper.repository_id)['paper']['download'])
-        task = service.start(paper.id, paper.repository_id, qualification=qualification)
+        task = service.start_material(paper.id, paper.repository_id, kind='body', operation='download')
         result = task.future.result(3)
         assert result.status == 'completed'
         if has_licensed_body:

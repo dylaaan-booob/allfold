@@ -1,10 +1,13 @@
 import pytest
+from fastapi.testclient import TestClient
 
-from allfold.application.workspace import load_repository
 from allfold.persistence.paper_repository import PaperRepository
 from allfold.persistence.paper_models import PaperMetadata
 from allfold.models import ExternalIds
+from allfold.web.app import create_app
+from electron_test_helpers import OfflineBridge
 from library_helpers import seed_body, seed_paper
+from test_web_app import write_valid_config
 
 
 def test_only_a_missing_abstract_can_be_entered_through_the_shared_paper(tmp_path):
@@ -34,9 +37,11 @@ def test_only_a_missing_abstract_can_be_entered_through_the_shared_paper(tmp_pat
 
 
 def test_repository_reads_only_sqlite_and_keeps_shared_material(tmp_path):
-    workspace = tmp_path / 'workspace'
-    assert not load_repository(workspace).initialized
-    assert not workspace.exists()
+    config, workspace = write_valid_config(tmp_path)
+    with TestClient(create_app(config, electron_bridge=OfflineBridge()), base_url='http://localhost') as client:
+        empty = client.get('/api/ui/workspace').json()
+        assert not empty['initialized'] and empty['papers'] == []
+        assert not workspace.exists()
     workspace.mkdir()
     (workspace / 'unrelated.md').write_text('Existing standalone file')
     with PaperRepository.create(workspace) as repository:
@@ -46,11 +51,12 @@ def test_repository_reads_only_sqlite_and_keeps_shared_material(tmp_path):
         topic, = repository.list_workspaces()
         repository.remove_workspace(topic.id)
 
-    snapshot = load_repository(workspace)
-    assert snapshot.initialized
-    projected, = snapshot.papers
-    assert projected.record.body_acquired and projected.paper_id == paper.id
-    assert projected.title == 'A real paper' and projected.identity_label == 'doi:10.5555/paper'
+    with TestClient(create_app(config, electron_bridge=OfflineBridge()), base_url='http://localhost') as client:
+        snapshot = client.get('/api/ui/workspace').json()
+        assert snapshot['initialized']
+        projected, = snapshot['papers']
+        assert projected['body_acquired'] and projected['id'] == str(paper.id)
+        assert projected['title'] == 'A real paper' and projected['identity_label'] == 'doi:10.5555/paper'
     assert (workspace / 'unrelated.md').read_text() == 'Existing standalone file'
 
 
@@ -424,20 +430,18 @@ def test_workspace_reads_stay_on_old_path_until_context_advances(tmp_path, monke
 
 def test_workspace_projection_uses_saved_primary_doi_with_multiple_direct_aliases(tmp_path):
     from allfold.persistence.paper_models import DirectIdentity
-    from allfold.application.paper_projection import paper_payload
-    from allfold.application.paper_task_state import PaperTaskState
-    workspace = tmp_path / 'workspace'
+    config, workspace = write_valid_config(tmp_path)
     workspace.mkdir()
     with PaperRepository.create(workspace) as repository:
         paper = seed_paper(repository, direct_ids=ExternalIds(doi='10.5555/zzz'),
             additional_identities=(DirectIdentity('doi', '10.5555/aaa'),),
             metadata=PaperMetadata(title='Article', publication_type='journal'))
-    projected, = load_repository(workspace).papers
-    assert projected.paper_id == paper.id and projected.external_ids.doi == '10.5555/zzz'
-    assert projected.identity_label == 'doi:10.5555/zzz'
-    payload = paper_payload(projected, PaperTaskState(), repository_open=False,
-                            download_open=False, connected=False)
-    assert 'doi' not in payload and payload['external_ids']['doi'] == '10.5555/zzz'
+    with TestClient(create_app(config, electron_bridge=OfflineBridge()), base_url='http://localhost') as client:
+        response = client.get('/api/papers', params={'repository_id': str(paper.repository_id), 'paper_id': str(paper.id)})
+        response.raise_for_status()
+        projected, = response.json()['papers']
+        assert projected['id'] == str(paper.id) and projected['identity_label'] == 'doi:10.5555/zzz'
+        assert 'doi' not in projected and projected['external_ids']['doi'] == '10.5555/zzz'
 
 
 def test_saved_preprint_proof_reopens_without_queries_and_old_routes_are_unmatched(tmp_path, monkeypatch):

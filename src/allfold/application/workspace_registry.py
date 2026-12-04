@@ -14,7 +14,7 @@ from allfold.application.dynamic_dispatch import DynamicScheduler, SettledFuture
 from allfold.application.paper_task_state import DownloadExecution, PaperOccupancy, PaperTaskState
 from allfold.application.task_authority import NativeAccessBinding, TaskAuthority
 from allfold.persistence.body_files import ManagedBodyFiles
-from allfold.persistence.paper_database import DATABASE_NAME
+from allfold.persistence.paper_database import DATABASE_NAME, PaperDatabaseBusy
 from allfold.persistence.paper_models import DownloadToken, material_suffix
 from allfold.persistence.paper_repository import (
     InvalidPaperState, PaperStorageError, PaperRecord, PaperRepository, StaleWriteError,
@@ -337,7 +337,12 @@ class WorkspaceRegistry:
             with self._repository() as repository:
                 paper = repository.get(paper_id)
                 if self.ended_kind(paper) == 'body':
-                    repository.finish_download(token, status='failed', reason='storage-error')
+                    try:
+                        repository.finish_download(token, status='failed', reason='storage-error')
+                    except PaperDatabaseBusy:
+                        raise
+                    except PaperStorageError:
+                        raise InvalidPaperState('Could not settle the previous Body attempt. Retry after storage recovers.') from None
             if self._ended_attempts.get(paper_id) == token:
                 del self._ended_attempts[paper_id]
                 self.paper_changed(paper_id)
@@ -463,7 +468,7 @@ class WorkspaceRegistry:
             return paper_id in self._reservations or paper_id in self._local_operations
 
     def reuse_body_attempt(self, paper, prior_attempt):
-        """Only the original start request can reuse an occupied Download."""
+        """Coalesce matching concurrent admission from the same captured Body state."""
         with self._gate:
             owner = self._reservations.get(paper.id)
             if owner is None:

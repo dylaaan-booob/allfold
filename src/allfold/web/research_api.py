@@ -9,7 +9,6 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
 
 from allfold.application.research import MaterialRequest, PaperTarget, ReadRequest, ResearchTarget, ScreeningRequest
-from allfold.application.research_queries import SearchQuery, is_short_search
 from allfold.config import ConfigurationError
 from allfold.persistence.paper_models import MaterialId
 from allfold.persistence.paper_repository import (
@@ -27,10 +26,6 @@ class _Write(BaseModel):
 
     csrf_token: str | None = None
     target: ResearchTarget
-
-
-class _Start(_Write):
-    query: SearchQuery
 
 
 class _Cancel(_Write):
@@ -99,19 +94,12 @@ def install_research_api(app, service, valid_csrf, *, authority):
     def read(query: Annotated[ReadRequest, Query()]):
         return research_response(lambda: service.read(query))
 
-    def write(request, body, fn, *, status=200, accept_configuration=True, resolve=None):
+    def write(request, body, fn, *, status=200, accept_configuration=True):
         if not valid_csrf(body.csrf_token):
             return JSONResponse({'message': 'Invalid or missing CSRF token.'}, status_code=403)
 
         return research_response(lambda: admit_research_command(app, fn,
-            check=lambda: require_paper_context(request), refresh_configuration=accept_configuration,
-            resolve=resolve), status=status)
-
-    @app.post(f'{RESEARCH_PATH}/actions/search', status_code=202)
-    def search(request: Request, body: _Start):
-        status = 200 if is_short_search(body.query) else 202
-        return write(request, body, lambda: service.admit_search(body.target, body.query), status=status,
-                     resolve=service.resolve_admitted)
+            check=lambda: require_paper_context(request), refresh_configuration=accept_configuration), status=status)
 
     @app.post(f'{RESEARCH_PATH}/actions/cancel')
     def cancel(request: Request, body: _Cancel):

@@ -11,9 +11,6 @@ from allfold.persistence.paper_models import PaperRecord
 class PaperAdmission:
     workspace_open: bool
     browser_open: bool
-    changing_services: frozenset[str] = frozenset()
-    authentication_changing: bool = False
-    all_access_changing: bool = False
 
 
 @dataclass(frozen=True)
@@ -54,4 +51,3 @@ class PaperRead:
     admission: PaperAdmission
     connected: bool
     states: dict[UUID, PaperTaskState]
-    opened_manual_services: frozenset[str]

@@ -300,13 +300,12 @@ appropriate, and the target Workspace, Search or record IDs when applicable.
 Collections accept `limit` and `offset`. Repeat `fields` for requested Paper
 detail groups.
 
-Send JSON to `POST /api/research/workspaces/actions/{search|cancel|reset-staging}`
-with `target: {repository_id, workspace_id}`. Search requires `query` and Cancel
+Send JSON to `POST /api/research/workspaces/actions/{cancel|reset-staging}`
+with `target` containing `repository_id` and `workspace_id`. Cancel also
 requires `search_id`. Include the renderer CSRF token and current
-`X-Allfold-State-Context`. Search responds with HTTP 202 and a Search ID. Progress
-and committed rows are available through Read. Workspace and Search invalidations
-use the existing business WebSocket. Research MCP owns Context updates and
-interactive screening decisions.
+`X-Allfold-State-Context`. Read returns progress and committed rows. Workspace
+and Search invalidations use the business WebSocket. Research MCP starts
+Search and handles screening and Context updates.
 
 `/mcp` serves the same Research Service under the [local MCP access contract](research.md).
 
@@ -336,7 +335,7 @@ obtained from the current Repository snapshot, including first creation.
 `POST /api/research/workspaces` creates a Workspace and can initialize an absent
 Repository. `POST /api/research/workspaces/{workspace_id}/{action}` targets an
 existing Workspace for `rename`, `remove` or `restore`. Remove preserves its
-data and ends its Searches. The Workspace's `removed_at` timestamp identifies
+data and stops its active Searches and direct queries. The Workspace's `removed_at` timestamp identifies
 the Removed state. Restore retains its memberships subject to its saved
 exclusions. The renderer owns the current selection.
 
@@ -411,16 +410,24 @@ the Paper response's `completion` or the Research Read scope `completion`.
 `repository_id` gives the current originals and processing states in
 `paper.materials`. `limit` and `offset` page its items and acquisition tasks.
 
-`POST /api/papers/{paper_uuid}/materials/acquire` takes a `material` request
-with `kind`, `operation` and optional `mode`. The renderer uses the native chooser
+`POST /api/papers/{paper_uuid}/materials/acquire` takes `repository_id` and a
+`material` request with `kind`, `operation` and optional `mode`. The renderer uses the native chooser
 for Body and Supplement imports. Body repair requires `expected_material_id`
 and `expected_original_task_id` from the observed material's `material_id` and
 `original_task_id`. Initial Body Download and Import, Body repair and initial
 Supplement Import are available through this adapter. Professional acquisition,
-handoff, replacement and reprocessing are available through Research MCP. An
-accepted acquisition returns the original task ID and attempt. `tasks/cancel` uses that
-pair for acquisition, a task ID and `material_id` for processing, or a task ID
-for Completion.
+handoff, replacement and reprocessing are available through Research MCP.
+An accepted acquisition returns HTTP 202 with `outcome: "accepted"`,
+`repository_id`, `paper_id`, `material_id`, `task_id` and `attempt`. Reusing a
+current original returns `outcome: "existing"` and its material ID without
+starting a transfer. Import chooser cancellation returns `outcome: "cancelled"`.
+Read the Paper or its materials to confirm current state.
+
+`POST /api/papers/{paper_uuid}/tasks/cancel` uses `repository_id`, `task_id`
+and `attempt` for acquisition. It returns `accepted` as a boolean. Processing
+cancellation uses `task_id` and `material_id`. Completion cancellation uses
+`task_id` and returns the relevant Completion state. Resource occupancy can
+outlast cancellation while the original task settles.
 
 `POST /api/papers/{paper_uuid}/materials/{material_id}/locate` accepts
 `representation` (`original` by default, or `processed`). For a processed
@@ -431,22 +438,13 @@ tools and the locations returned by the API.
 
 ### Body transport
 
-`POST /api/papers/{paper_uuid}/body/download` accepts CSRF, Repository identity and
-finite `qualification` containing captured metadata/operation/body generations
-and observed download attempt. It accepts no URL, path, header, cookie or script.
-An existing body is returned without opening its file.
-Duplicate requests for the same active attempt can reuse that task and deadline.
-A new attempt checks the original qualification without abstract generation.
-`body/cancel` requires the exact task ID and attempt.
-
-In the Paper response, `download.attempt` and the generation fields in
-`download.qualification` supply the command qualification. An unavailable
-Download without a local body has a null qualification. `download.status`
-reports the saved or known ended result. `download.active`, `cleaning_up`
-and byte progress report only the matching live owner.
-Progress changes advance live observations without writing SQLite or exposing
-output proof. The attempt binding and [Paper ordering](#workspace-paper-reads)
-prevent late projections from restoring a spinner or body association.
+Body Download uses the saved Paper identity to resolve candidates. Another
+submission cannot start a second writer for the same body. `download.status`
+reports the saved or known ended result. `download.active`, `cleaning_up`,
+`task_id` and byte progress report only the matching live owner. Use its
+`task_id` and `download.attempt` for cancellation. Progress changes advance
+live observations without writing SQLite or exposing output proof. The attempt
+binding and [Paper ordering](#workspace-paper-reads) fence late projections.
 
 Reusable PDF requests begin in the selected Chromium Session through authenticated
 `stream_paper_body`. Python HTTPX never probes that PDF first; bounded API/JSON/
@@ -458,7 +456,8 @@ Other unsupported native entries are skipped before dispatch. Dispatched actions
 are never replayed or converted into replacement GETs. Native output retains the
 [accepted Chromium cancellation risk](body-downloads.md#native-output-and-accepted-cancellation-risk).
 
-`POST /api/papers/{paper_uuid}/body/open` and `body/locate` carry a UI token
-and the captured Repository and body qualification. The trusted application
-and native owner resolve the managed association. Native waiting happens
-outside the settings and SQLite write locks.
+`POST /api/papers/{paper_uuid}/body/open` and `body/locate` carry a UI token,
+the captured `repository_id` and `body_generation` from the Paper's current
+original. The trusted application and native owner verify the managed
+association and file identity. Native waiting happens outside the settings
+and SQLite write locks.

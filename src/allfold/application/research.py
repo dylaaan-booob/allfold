@@ -26,7 +26,7 @@ from allfold.identifiers import strong_identifiers
 from allfold.integrations.openalex_credentials import OpenAlexCredentialError
 from allfold.persistence.paper_database import PaperDatabaseMissing
 from allfold.persistence.paper_models import DirectIdentity, MaterialId, ResearchContext, SearchCandidate
-from allfold.persistence.paper_repository import PaperStorageError, StaleWriteError
+from allfold.persistence.paper_repository import InvalidPaperState, PaperStorageError, StaleWriteError
 from allfold.persistence.safe_write import ContentChangedError
 from allfold.progress import ActivityKind
 from allfold.providers.provider_http import Cancelled, ProviderBudgetExceeded, ProviderFailure, ProviderHTTPError
@@ -197,6 +197,7 @@ class ResearchService:
         # The Host's settings admission lock also orders Search admission, batch
         # commits, cancellation and Workspace screening.
         self._jobs = {}
+        self._short_queries: dict[Event, ResearchTarget] = {}
         self._relation_facts = OrderedDict()
 
     def read(self, query: ReadRequest) -> dict:
@@ -257,7 +258,7 @@ class ResearchService:
             revision, context = repository.get_context_snapshot(workspace)
             return dict(context=context, revision=revision)
         if scope == 'papers':
-            return _page(repository.list_literature(workspace, formal_only=True, **paging), query)
+            return _page(repository.list_workspace_papers(workspace, **paging), query)
         if scope in _WORKSPACE_LISTS:
             items = getattr(repository, _WORKSPACE_LISTS[scope])(workspace, **paging)
             if scope == 'search_history':
@@ -270,7 +271,7 @@ class ResearchService:
             if scope == 'search':
                 return {'search': history}
             if scope == 'relation_facts':
-                retained = self._relation_facts.get((repository.database_identity, repository.repository_id, search))
+                retained = self._relation_facts.get((repository.database_identity, repository.repository_id, workspace, search))
                 items, truncated = retained if retained is not None else ((), False)
                 return {'search': history, 'available': retained is not None, 'truncated': truncated,
                         **_page(items[query.offset:query.offset + query.limit + 1], query)}
@@ -296,7 +297,10 @@ class ResearchService:
         options = request.model_dump()
         if selected_path is not None:
             options.update(selected_path=selected_path, selected_identity=selected_identity)
-        result = self._materials.start_material(target.paper_id, target.repository_id, **options)
+        try:
+            result = self._materials.start_material(target.paper_id, target.repository_id, **options)
+        except OSError:
+            raise InvalidPaperState('The material file could not be accessed safely.') from None
         receipt = dict(repository_id=target.repository_id, paper_id=target.paper_id)
         if getattr(result, 'download_token', None) is None:
             return dict(receipt, outcome=result.status, material_id=result.paper.material.material_id)
@@ -384,6 +388,7 @@ class ResearchService:
             if request.action == 'reset_staging':
                 result = dict(removed=repository.reset_staging(workspace))
                 jobs = self._stop_workspace(target, 'staging_reset')
+                self.clear_relation_facts(repository.database_identity, repository.repository_id, workspace)
             elif request.action == 'undo_exclusion':
                 result = {'items': [dict(exclusion_id=key, removed=repository.remove_exclusion(workspace, key))
                                     for key in request.exclusion_ids]}
@@ -400,9 +405,6 @@ class ResearchService:
             for paper_id in first_selections:
                 completion.start_selected(target.repository_id, paper_id)
         return {'repository_id': target.repository_id, **result}
-
-    def start(self, target: ResearchTarget, query: SearchQuery):
-        return self.resolve_admitted(self.admit_search(target, query))
 
     @staticmethod
     def resolve_admitted(admitted):
@@ -450,6 +452,7 @@ class ResearchService:
         cancel, settled = Event(), Event()
         registration = self.host.register_foreground(inputs, **plan.scope, cancel=cancel.set, wait=settled.wait,
                                                      request_cancel=cancel.set)
+        self._short_queries[cancel] = target
         return partial(self._short_result, target, query, inputs, plan, empty_scope, cancel, settled, registration)
 
     def _short_result(self, target, query, inputs, plan, empty_scope, cancel, settled, registration):
@@ -479,8 +482,8 @@ class ResearchService:
                 outcome = (concept_lookup(client, query) if isinstance(query, ConceptSearch)
                            else keyword_aggregate(client, query, plan.issns,
                                                   journal_issn_groups=plan.journal_issn_groups))
-                guard()
-                return result | outcome
+            guard()
+            return result | outcome
         except Cancelled:
             return result | {'reason': 'cancelled'}
         except ProviderBudgetExceeded:
@@ -493,8 +496,10 @@ class ResearchService:
         except ValueError:
             return result | {'reason': 'upstream_failure', 'detail': 'Provider returned an unreadable or incomplete response'}
         finally:
-            registration.release()
-            settled.set()
+            with self.host.settings_lock:
+                self._short_queries.pop(cancel)
+                registration.release()
+                settled.set()
 
     def cancel(self, target: ResearchTarget, search_id: UUID):
         with self.host.research_repository(read_only=True, expected_repository_id=target.repository_id) as repository:
@@ -509,6 +514,10 @@ class ResearchService:
         return dict(repository_id=target.repository_id, search_id=search_id, cancellation_requested=accepted)
 
     def _stop_workspace(self, target, reason):
+        if reason == 'workspace_removed':
+            for cancel, workspace in self._short_queries.items():
+                if workspace == target:
+                    cancel.set()
         jobs = [job for job in self._jobs.values() if job.target == target]
         for job in jobs:
             job.stop(reason)
@@ -544,9 +553,11 @@ class ResearchService:
         target = job.target
         with self.host.research_repository(job.inputs, expected_repository_id=target.repository_id) as repository:
             self._guard(job)
-            key = (repository.database_identity, repository.repository_id, job.search_id)
+            key = (repository.database_identity, repository.repository_id, target.workspace_id, job.search_id)
             if count:
                 repository.save_search_batch(target.workspace_id, job.search_id, (), retrieved_count=0, relation_count=count)
+            elif repository.get_search_history(target.workspace_id, job.search_id).ended_at is not None:
+                raise StaleWriteError('This Search no longer has authority to save relations')
             previous, previous_truncated = self._relation_facts.get(key, ((), False))
             remaining = _TEMP_RELATION_FACTS - len(previous)
             sample = unresolved[:remaining]
@@ -554,6 +565,13 @@ class ResearchService:
             self._relation_facts.move_to_end(key)
             while len(self._relation_facts) > _TEMP_RELATION_SEARCHES:
                 self._relation_facts.popitem(last=False)
+
+    def clear_relation_facts(self, database_identity, repository_id, workspace_id):
+        with self.host.settings_lock:
+            prefix = database_identity, repository_id, workspace_id
+            for key in tuple(self._relation_facts):
+                if key[:3] == prefix:
+                    del self._relation_facts[key]
 
     def _retrieve(self, job, query):
         from allfold.application.provider_search import SearchOutcome, exact_lookup, keyword_search, relation_search
