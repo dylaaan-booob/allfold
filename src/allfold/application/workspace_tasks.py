@@ -479,8 +479,8 @@ class WorkspaceTaskHost:
         if initialize and read_only:
             raise ValueError("A read cannot initialize the Repository")
         with self.settings_lock:
-            inputs = inputs or self.capture_inputs(credentials=False)
             if not read_only:
+                inputs = inputs or self.capture_inputs(credentials=False)
                 inputs.verify()
             with self._lock:
                 configuration = self._paper_configuration if read_only else self._accepted
