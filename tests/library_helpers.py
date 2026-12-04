@@ -7,7 +7,7 @@ from allfold.persistence.paper_repository import PaperDatabaseMissing, PaperRepo
 
 
 def research_fixture(repository):
-    active = next((workspace for workspace in repository.list_workspaces() if workspace.deleted_at is None), None)
+    active = next((workspace for workspace in repository.list_workspaces() if workspace.removed_at is None), None)
     return active or repository.create_workspace('Test Workspace')
 
 

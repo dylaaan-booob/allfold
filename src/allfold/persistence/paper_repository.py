@@ -392,7 +392,7 @@ class PaperRepository:
         if row is None:
             raise WorkspaceNotFoundError(str(workspace_id))
         if require_active and row['deleted_at'] is not None:
-            raise InvalidPaperState("This Research Workspace has been deleted")
+            raise InvalidPaperState("This Research Workspace has been removed")
         return row
 
     @staticmethod
@@ -476,22 +476,22 @@ class PaperRepository:
                 self._workspace_changed(connection, workspace_id)
         return ResearchWorkspace(workspace_id, name, None)
 
-    def delete_workspace(self, workspace_id: UUID) -> ResearchWorkspace:
-        return self._set_workspace_deleted(workspace_id, delete=True)
+    def remove_workspace(self, workspace_id: UUID) -> ResearchWorkspace:
+        return self._set_workspace_removed(workspace_id, remove=True)
 
     def restore_workspace(self, workspace_id: UUID) -> ResearchWorkspace:
-        return self._set_workspace_deleted(workspace_id, delete=False)
+        return self._set_workspace_removed(workspace_id, remove=False)
 
-    def _set_workspace_deleted(self, workspace_id, *, delete):
+    def _set_workspace_removed(self, workspace_id, *, remove):
         with self._database.transaction(write=True) as connection:
             state = self._workspace(self._read_workspace(connection, workspace_id))
-            if (state.deleted_at is not None) == delete:
+            if (state.removed_at is not None) == remove:
                 return state
-            deleted_at = datetime.now(timezone.utc) if delete else None
+            removed_at = datetime.now(timezone.utc) if remove else None
             connection.execute("UPDATE research_workspace SET deleted_at = ? WHERE workspace_id = ?",
-                               (deleted_at.isoformat() if deleted_at else None, str(workspace_id)))
-            if delete:
-                self._end_searches(connection, "workspace_deleted", workspace_id)
+                               (removed_at.isoformat() if removed_at else None, str(workspace_id)))
+            if remove:
+                self._end_searches(connection, "workspace_removed", workspace_id)
             else:
                 connection.execute(f"""DELETE FROM workspace_membership AS member
                     WHERE member.workspace_id = ? AND {_MEMBER_IS_EXCLUDED}""", (str(workspace_id),))
@@ -500,7 +500,62 @@ class PaperRepository:
                     WHERE workspace_id = ? AND quarantined = 0 ORDER BY rowid""", (str(workspace_id),)).fetchall()
                 self._requalify_staging_rows(connection, stages)
             self._workspace_changed(connection, workspace_id)
-            return ResearchWorkspace(workspace_id, state.name, deleted_at)
+            return ResearchWorkspace(workspace_id, state.name, removed_at)
+
+    def deletion_targets(self, workspace_id: UUID | None):
+        with self._database.transaction() as connection:
+            return self._deletion_targets(connection, workspace_id)
+
+    def _deletion_targets(self, connection, workspace_id):
+        if workspace_id is None:
+            rows = connection.execute("""SELECT p.paper_id FROM paper_core AS p
+                WHERE NOT EXISTS (SELECT 1 FROM workspace_membership AS m WHERE m.paper_id = p.paper_id)
+                ORDER BY p.paper_id""")
+            return None, tuple(UUID(row[0]) for row in rows)
+        workspace = self._workspace(self._read_workspace(connection, workspace_id))
+        if workspace.removed_at is None:
+            raise InvalidPaperState('Only a Removed Workspace can be deleted')
+        rows = connection.execute("""SELECT m.paper_id FROM workspace_membership AS m
+            WHERE m.workspace_id = ? AND NOT EXISTS (SELECT 1 FROM workspace_membership AS other
+                WHERE other.paper_id = m.paper_id AND other.workspace_id <> m.workspace_id)
+            ORDER BY m.paper_id""", (str(workspace_id),))
+        return workspace, tuple(UUID(row[0]) for row in rows)
+
+    def delete_removed_workspace(self, workspace: ResearchWorkspace, paper_ids: tuple[UUID, ...]) -> None:
+        with self._database.transaction(write=True) as connection:
+            if self._deletion_targets(connection, workspace.id) != (workspace, paper_ids):
+                raise StaleWriteError('Deletion targets changed. Review the current selection.')
+            for table in ('workspace_membership', 'workspace_exclusion', 'workspace_staging',
+                          'workspace_search_history', 'research_workspace'):
+                connection.execute(f'DELETE FROM {table} WHERE workspace_id = ?', (str(workspace.id),))
+            self._workspace_changed(connection, workspace.id)
+
+    def require_unreferenced_paper(self, paper_id: UUID) -> None:
+        # Use a write transaction to also check the current Repository UUID.
+        with self._database.transaction(write=True) as connection:
+            self._require_unreferenced_paper(connection, paper_id)
+
+    @staticmethod
+    def _require_unreferenced_paper(connection, paper_id):
+        key = (str(paper_id),)
+        if connection.execute('SELECT 1 FROM paper_core WHERE paper_id = ?', key).fetchone() is None:
+            raise PaperNotFoundError(str(paper_id))
+        if connection.execute('SELECT 1 FROM workspace_membership WHERE paper_id = ?', key).fetchone():
+            raise InvalidPaperState('A Workspace retains this Paper')
+
+    def delete_unreferenced_paper(self, paper_id: UUID) -> None:
+        with self._database.transaction(write=True) as connection:
+            self._require_unreferenced_paper(connection, paper_id)
+            key = (str(paper_id),)
+            for row in connection.execute("""SELECT workspace_id FROM workspace_staging WHERE suggested_paper_id = ?
+                UNION SELECT h.workspace_id FROM search_history_result AS r
+                    JOIN workspace_search_history AS h USING (search_id) WHERE r.paper_id = ?""", key * 2):
+                self._database.record_workspace_change(UUID(row[0]))
+            # Staging and Search History keep their own facts through ON DELETE SET NULL.
+            for table in ('paper_download', 'paper_material', 'paper_completion', 'paper_completion_selection',
+                          'paper_identities', 'paper_metadata', 'paper_projection', 'paper_core'):
+                connection.execute(f'DELETE FROM {table} WHERE paper_id = ?', key)
+            self._changed(connection, paper_id)
 
     def get_research_context(self, workspace_id: UUID) -> ResearchContext:
         return self.get_context_snapshot(workspace_id)[1]

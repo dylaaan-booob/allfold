@@ -124,7 +124,7 @@ def test_mcp_import_and_locate_shared_material_after_workspace_deletion(tmp_path
                     workspace_id = UUID(created['workspace']['id'])
                     paper = repository.admit_paper(workspace_id, direct_ids=ExternalIds(doi='10.5555/shared-material'),
                         metadata=PaperMetadata(title='Shared material', abstract='An abstract')).paper
-                    repository.delete_workspace(workspace_id)
+                    repository.remove_workspace(workspace_id)
                 target = dict(repository_id=created['repository_id'], paper_id=str(paper.id))
                 with pymupdf.open() as original:
                     original.new_page().insert_textbox(pymupdf.Rect(72, 180, 480, 440),
@@ -253,7 +253,7 @@ def test_loopback_mcp_runs_search_read_select_and_revisioned_context(tmp_path):
 
 
 @pytest.mark.parametrize(('stop', 'reason'), [('cancel', 'cancelled'), ('reset', 'staging_reset'),
-                                              ('delete_restore', 'workspace_deleted')])
+                                              ('remove_restore', 'workspace_removed')])
 def test_search_batches_survive_cancel_and_revoked_tasks_cannot_repopulate(tmp_path, stop, reason):
     entered, release = threading.Event(), threading.Event()
 
@@ -287,7 +287,7 @@ def test_search_batches_survive_cancel_and_revoked_tasks_cannot_repopulate(tmp_p
                 elif stop == 'reset':
                     await call(session, 'screen', target=target, request={'action': 'reset_staging'})
                 else:
-                    for action in ('delete', 'restore'):
+                    for action in ('remove', 'restore'):
                         response = await asyncio.to_thread(ui.post, f"/api/research/workspaces/{target['workspace_id']}/{action}",
                             json={'repository_id': target['repository_id'], 'csrf_token': csrf})
                         assert response.status_code == 200, response.text

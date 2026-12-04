@@ -308,7 +308,7 @@ def test_exact_cancel_occupies_paper_until_provider_transport_releases(tmp_path)
         # The shared Paper can be completed with no Research Workspace membership.
         with research.host.research_repository(expected_repository_id=workspace.repository_id) as repository:
             repository.remove_membership(workspace.workspace_id, paper.id)
-            repository.delete_workspace(workspace.workspace_id)
+            repository.remove_workspace(workspace.workspace_id)
         task = completion.start(workspace.repository_id, paper.id, 'api')
         try:
             assert received.wait(2)

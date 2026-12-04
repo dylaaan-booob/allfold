@@ -35,8 +35,10 @@ def test_workspace_lifecycle_projects_membership_separately_from_shared_papers(t
         assert client.get(f"{base}/{first['id']}", params=lookup).json()["paper_ids"] == [str(shared.id)]
         assert client.get(f"{base}/{other['id']}", params=lookup).json()["paper_ids"] == []
         assert [p["id"] for p in client.get("/api/ui/workspace").json()["papers"]] == [str(shared.id)]
-        deleted = client.post(f"{base}/{first['id']}/delete", json=bound).json()["workspace"]
-        assert deleted["deleted_at"]
+        assert client.post(f"{base}/{first['id']}/delete", json=bound).status_code == 422
+        assert client.get(f"{base}/{first['id']}", params=lookup).json()["workspace"] == first
+        removed = client.post(f"{base}/{first['id']}/remove", json=bound).json()["workspace"]
+        assert removed["removed_at"]
         assert client.get(f"{base}/{first['id']}", params=lookup).json()["paper_ids"] == [str(shared.id)]
         assert client.post(f"{base}/{first['id']}/rename", json={**bound, "name": "Revised"}).status_code == 409
         restored = client.post(f"{base}/{first['id']}/restore", json=bound).json()["workspace"]

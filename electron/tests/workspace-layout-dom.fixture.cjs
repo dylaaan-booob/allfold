@@ -230,7 +230,7 @@ const server=http.createServer((req,res)=>{
     if(holdPaperBatchResponse){const release=holdPaperBatchResponse;holdPaperBatchResponse=null;release(send);}else send();
     return;
   }
-  const research=route.match(/^\/api\/research\/workspaces(?:\/([^/]+)(?:\/(rename|delete|restore))?)?$/);
+  const research=route.match(/^\/api\/research\/workspaces(?:\/([^/]+)(?:\/(rename|remove|restore))?)?$/);
   if(research){
     const [,id,action]=research;
     const entry=researchWorkspaces.get(id),repository_id=workspace.repository_id;
@@ -249,14 +249,22 @@ const server=http.createServer((req,res)=>{
       if(body.repository_id!==repository_id || body.csrf_token!=='fixture'){send({message:'Wrong Repository'},409);return;}
       let target=entry?.workspace;
       if(!id){
-        target={id:'workspace-'+ ++workspaceSequence,name:body.name,deleted_at:null};
+        target={id:'workspace-'+ ++workspaceSequence,name:body.name,removed_at:null};
         researchWorkspaces.set(target.id,{workspace:target,paper_ids:[]});
       }else if(!target){send({message:'Missing Workspace'},404);return;}
       else if(action==='rename')target.name=body.name;
-      else target.deleted_at=action==='delete'?new Date().toISOString():null;
+      else target.removed_at=action==='remove'?new Date().toISOString():null;
       workspace.revision++;
       businessSocket.change({domain:'research-workspace',resource:target.id});
       send({repository_id,workspace:target});
+    });return;
+  }
+  if(route==='/api/papers/deletion/preview'){
+    let text='';req.on('data',chunk=>{text+=chunk;});req.on('end',()=>{
+      const {repository_id,workspace_id}=JSON.parse(text);
+      res.writeHead(200,{'Content-Type':'application/json','X-Allfold-State-Context':businessSocket.stamp()});
+      res.end(JSON.stringify({repository_id,workspace:researchWorkspaces.get(workspace_id)?.workspace || null,
+        confirmation_token:'fixture-preview',paper_count:1,estimated_bytes:321,unavailable_directories:0}));
     });return;
   }
   const bodyAction=route.match(/^\/api\/papers\/([^/]+)\/(?:body\/(open|locate)|materials\/(acquire)|tasks\/(cancel))$/);
@@ -1694,13 +1702,23 @@ async function verifyWorkspaceManagement() {
   assert.ok(await js("paperStore.get('paper-1')===sharedRepositoryPaper"));
   await select('workspace-1');
   await ready("workspaceReader.ids().join(',')==='paper-1'");
-  await save('delete',null,`document.getElementById('${picker}').value==='' && !document.getElementById('research-workspace-deleted').hidden`);
+  await save('remove',null,`document.getElementById('${picker}').value==='' && !document.getElementById('research-workspace-removed').hidden`);
   assert.deepEqual(await names(),['Repository','Applications']);
   assert.ok((await rows()).includes('paper-1'));
-  await click('#research-workspace-deleted summary');
-  await click('#research-workspace-deleted-list button');
+  await click('#research-workspace-removed summary');
+  await click('#research-workspace-removed-list button[aria-label^=Delete]');
+  await ready("document.getElementById('paper-deletion-dialog').open && !document.getElementById('paper-deletion-submit').disabled");
+  assert.match(await js("document.getElementById('paper-deletion-summary').textContent"),/Methods revised.*1 Paper.*321 B/);
+  assert.equal(await js("document.getElementById('paper-deletion-trash').checked"),true);
+  await click('#paper-deletion-form input[value=permanent]');
+  assert.match(await js("document.getElementById('paper-deletion-hint').textContent"),/removed directly/);
+  await click('#paper-deletion-close');
+  await click('#research-workspace-removed-list button[aria-label^=Delete]');
+  await ready("document.getElementById('paper-deletion-trash').checked && !document.getElementById('paper-deletion-submit').disabled");
+  await click('#paper-deletion-close');
+  await click('#research-workspace-removed-list button[aria-label^=Restore]');
   await ready(`document.getElementById('${picker}').value==='workspace-1' && workspaceReader.ids().join(',')==='paper-1'`);
-  assert.ok(await js("paperStore.get('paper-1')===sharedRepositoryPaper && document.getElementById('research-workspace-deleted').hidden"));
+  assert.ok(await js("paperStore.get('paper-1')===sharedRepositoryPaper && document.getElementById('research-workspace-removed').hidden"));
   assert.equal(workspaceReads(),reads,'Switching Workspaces reread the Repository');
   assert.equal(settings.values.library_revision_digest,libraryRevision);
   researchWorkspaces.get('workspace-1').paper_ids=['paper-2'];workspace.revision++;

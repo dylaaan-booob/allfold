@@ -588,7 +588,7 @@ def test_workspace_exclusion_preserves_local_access_to_shared_original(tmp_path,
         repository.admit_paper(second.id, direct_ids=doi, metadata=paper.metadata)
         paper = seed_body(repository, paper.token, 'Documents/retained.pdf')
         repository.exclude(first.id, direct_ids=doi)
-        repository.delete_workspace(second.id)
+        repository.remove_workspace(second.id)
     app = create_app(config, electron_bridge=OfflineBridge(), diagnostics_root=tmp_path / 'logs')
     seen = []
     app.state.body_downloads.local_body = lambda captured, *, action, inputs: seen.append(

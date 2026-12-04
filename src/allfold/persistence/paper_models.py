@@ -309,7 +309,7 @@ class MaterialRecord:
 class ResearchWorkspace:
     id: UUID
     name: str
-    deleted_at: datetime | None
+    removed_at: datetime | None
 
 
 class VocabularyIdentifier(DomainModel):

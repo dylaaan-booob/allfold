@@ -16,11 +16,11 @@ unrelated files. Unknown, unsafe and corrupt storage are refused.
 
 ## Research Workspaces
 
-Active and Deleted Workspaces share one Repository. Create, Rename, Delete and
-Restore act on an explicit Workspace. Deletion records time and retains
-membership, exclusions and research data. Deleted Workspaces reject new
-research writes. Both kinds of membership are references to shared Papers. Zero
-active Workspaces is valid. The current view uses a renderer preference.
+Active and Removed Workspaces share one Repository. Remove retains memberships,
+Exclusions, Staging, Context and Search History and stops the Workspace's
+Searches. Removed Workspaces reject new research writes. Restore reconciles
+saved memberships with existing exclusions. Membership in either state
+retains the shared Paper. The current selection is a renderer preference.
 
 Formal admission confirms reliable direct identities and establishes membership
 in one short transaction. A Paper can have one membership per Workspace and can
@@ -30,7 +30,7 @@ can exist independently of any Paper. Excluding removes the target membership
 when present and leaves other memberships and shared content intact. Removing
 the exclusion leaves admission to a subsequent explicit operation. When a new
 alias identifies an already excluded Paper, that Workspace's exclusion applies
-in the identity transaction. For a Deleted Workspace it applies on Restore.
+in the identity transaction. For a Removed Workspace it applies on Restore.
 
 Research Topic, Concepts & Vocabulary, Staging and Search History are
 Workspace-owned. Staging has a separate record ID and can refer to an existing
@@ -40,6 +40,30 @@ Select rechecks exclusions and identities before admitting a Paper and clearing
 its staging record. Alias expansion can revoke excluded membership. Scoped
 Reset clears temporary records and their temporary History relationships.
 [Research Search](research.md) describes the actual Search counts and reads.
+
+## Paper deletion
+
+**Removed Workspaces → Delete** previews the Workspace and Papers that would
+lose their final formal membership. **Settings → Data → Delete Unreferenced
+Papers** previews all Papers without a Workspace membership. Staging,
+Exclusions, Search History, source configuration and Library browsing supply
+no retention authority.
+
+Each preview estimates file size and defaults to **Move to Trash**. Choose
+**Delete Permanently** to remove the managed files directly. Both choices
+delete the corresponding database records on successful file disposal. Only
+the files placed in the system Trash are recoverable there. The Trash can
+still occupy disk space. Close the materials and stop external tasks before
+confirming.
+
+The Workspace command first removes that Workspace's data and memberships.
+Each unreferenced Paper is then processed independently. The entire
+`Documents/<Paper UUID>/` is its file container, including unregistered
+internal files. A successful disposal or a missing directory allows removal
+of the Paper's material, metadata and identity records. File or database
+failures leave the Paper for another **Delete Unreferenced Papers** preview.
+Surviving Workspaces' Staging, Exclusions and Search History keep their independent
+facts and original Search counts.
 
 ## Shared Paper fields and materials
 

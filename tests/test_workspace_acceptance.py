@@ -420,8 +420,8 @@ def test_research_lifecycle_has_explicit_targets_and_preserves_global_state(tmp_
         assert_members(a_id)
         assert_members(b_id)
         assert _research(client, workspace_id=a_id, action='rename', name='Renamed A').json()['workspace']['id'] == a_id
-        assert _research(client, workspace_id=a_id, action='delete').json()['workspace']['deleted_at']
-        assert _research(client, workspace_id=b_id, action='delete').json()['workspace']['deleted_at']
+        assert _research(client, workspace_id=a_id, action='remove').json()['workspace']['removed_at']
+        assert _research(client, workspace_id=b_id, action='remove').json()['workspace']['removed_at']
         assert client.get('/api/ui/workspace').headers[CONTEXT_HEADER] == context
         assert client.get('/api/ui/workspace').json()['papers'][0]['id'] == str(paper.id)
         assert client.get('/api/ui/library').json()['library'] == library_before
@@ -431,8 +431,8 @@ def test_research_lifecycle_has_explicit_targets_and_preserves_global_state(tmp_
     with client:
         listing = client.get('/api/research/workspaces').json()
         assert listing['repository_id'] == repository_id
-        assert all(item['deleted_at'] for item in listing['workspaces'])
+        assert all(item['removed_at'] for item in listing['workspaces'])
         restored = _research(client, workspace_id=a_id, action='restore').json()
-        assert restored['workspace'] == {'id': a_id, 'name': 'Renamed A', 'deleted_at': None}
+        assert restored['workspace'] == {'id': a_id, 'name': 'Renamed A', 'removed_at': None}
         assert_members(a_id)
         assert config.read_bytes() == yaml_before
