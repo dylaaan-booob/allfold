@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from allfold.application.journal_covers import cover_details, cover_details_for_journals
 from allfold.application.settings import accepted_settings, load_settings, SettingsIssueSource, SettingsIssue
-from allfold.application.journal_lookup import local_journal_metadata, search_journals
+from allfold.application.journal_lookup import local_journal_metadata
 from allfold.application.library_sources import SourceChange, change_source, read_library_sources, search_library_sources
 from allfold.providers.openalex import OpenAlexError
 from allfold.config import ConfigurationError, WORKFLOW_CONCURRENCY_FIELDS, resolve_workspace_path
@@ -148,6 +148,12 @@ def install_repository_rebuild_api(app, csrf_token):
         return response
 
 
+class _SourceConversion(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    csrf_token: str
+    base_revision: str
+
+
 def install_settings_api(app, config_path, csrf_token, *, reset_preview):
     install_repository_rebuild_api(app, csrf_token)
     install_resource_api(app, config_path, csrf_token)
@@ -177,14 +183,16 @@ def install_settings_api(app, config_path, csrf_token, *, reset_preview):
         return json_response(library_state(disk, csrf_token))
 
     @app.get('/api/ui/library/sources')
-    def source_directory(request: Request, followed: bool = False):
+    def source_directory(request: Request):
         try:
             accepted, projection, repository_id, issue = read_library_sources(app.state.workspace_tasks)
             require_library_context(request)
-            items = sorted((row for row in projection.sources.values() if not followed or row.followed),
+            items = sorted(projection.sources.values(),
                            key=lambda row: (row.name.casefold(), row.key))
             return json_response(dict(items=items, repository_id=repository_id, repository_issue=issue,
-                                      revision=accepted.browser.revision.digest, csrf_token=csrf_token))
+                                      revision=accepted.browser.revision.digest, csrf_token=csrf_token,
+                                      association_revision=projection.association_revision,
+                                      services=accepted.browser.services, retired_access=accepted.browser.retired_access))
         except (ConfigurationError, ContentChangedError) as error:
             return settings_error(str(error), 409)
 
@@ -198,13 +206,13 @@ def install_settings_api(app, config_path, csrf_token, *, reset_preview):
         except (ConfigurationError, ContentChangedError, OpenAlexError, OSError, ValueError) as error:
             return settings_error(str(error), 409)
 
-    @app.post('/api/ui/library/sources/preferences')
+    @app.post('/api/ui/library/sources/configuration')
     def save_source(request: Request, body: SourceChange):
         if not body.csrf_token or not body.csrf_token.isascii() or not hmac.compare_digest(body.csrf_token, csrf_token):
             return settings_error('Invalid CSRF token')
         try:
             accepted, projection, _, _ = read_library_sources(app.state.workspace_tasks,
-                include_repository=body.source_key.startswith('openalex:') and body.journal_issn is None)
+                include_repository=body.action == 'add')
             revision = accepted.browser.revision
             if revision.digest != body.base_revision:
                 raise ContentChangedError('Library changed. Review the saved Sources and try again.')
@@ -231,6 +239,34 @@ def install_settings_api(app, config_path, csrf_token, *, reset_preview):
                 PaperStorageError, ValueError) as error:
             return settings_error(str(error), 409)
 
+    @app.post('/api/ui/library/sources/convert')
+    def convert_sources(request: Request, body: _SourceConversion):
+        if not body.csrf_token.isascii() or not hmac.compare_digest(body.csrf_token, csrf_token):
+            return settings_error('Invalid CSRF token')
+        try:
+            accepted, _, _, _ = read_library_sources(app.state.workspace_tasks, include_repository=False)
+            revision = accepted.browser.revision
+            if body.base_revision != revision.digest or not accepted.browser.retired_access:
+                raise ContentChangedError('Open the current Library conversion and review the mappings again.')
+
+            def preflight():
+                if read_text_exact(config_path) != accepted.browser.config_contents:
+                    raise ContentChangedError('Library configuration changed. Reload Settings.')
+                current = read_user_state(config_path)
+                if current.revision != revision or current.retired_access != accepted.browser.retired_access:
+                    raise ContentChangedError('Library changed. Review the current conversion.')
+                return current
+
+            def write():
+                current = preflight()
+                return compare_write_user_state(config_path, current.state, revision, confirm_conversion=True)
+
+            saved = commit_user_state(app, services=accepted.browser.services, preflight=preflight,
+                                     write=write, verify_context=lambda: require_library_context(request))
+            return json_response(dict(revision=saved.revision.digest))
+        except (ConfigurationError, ContentChangedError, OSError, RuntimeError, PaperStorageError, ValueError) as error:
+            return settings_error(str(error), 409)
+
     @app.get('/api/ui/library/covers/{journal_key}/detail')
     def saved_cover_detail(journal_key: str):
         try:
@@ -251,16 +287,6 @@ def install_settings_api(app, config_path, csrf_token, *, reset_preview):
         except (ConfigurationError, ContentChangedError, ValueError, OSError):
             return settings_error('Saved Browser Services are unavailable; check Settings.', 409)
 
-
-    @app.get("/api/ui/library/journals/search")
-    def lookup_journals(q: str):
-        configuration = app.state.workspace_tasks.accepted
-        if configuration is None:
-            return settings_error('Library configuration has not been accepted.', 409)
-        try:
-            return json_response({"candidates": search_journals(configuration.config.journal_registry, q)})
-        except (ConfigurationError, OpenAlexError) as error:
-            return json_response({"message": str(error)}, 409)
 
     @app.get("/api/ui/settings/diagnostics/{kind}")
     def diagnostics(kind: str):
@@ -387,8 +413,6 @@ def install_autosave_api(app, config_path, csrf_token):
                 convert_collection = {
                     'journals': lambda rows: tuple(SettingsJournalRow(**row) for row in rows),
                     'access_services': lambda rows: tuple(SettingsAccessServiceRow(**row) for row in rows),
-                    'groups': tuple,
-                    'custom_labels': tuple,
                 }
                 if (not isinstance(library, dict) or not library.keys() <= convert_collection.keys()
                         or any(not isinstance(rows, list) for rows in library.values())):

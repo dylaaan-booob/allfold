@@ -30,7 +30,7 @@ def test_cover_result_survives_unrelated_edits_but_cannot_replace_changed_target
     search.start(path, (journal,), journal.key, config_path=config)
     assert bridge.dispatched.wait(2)
     if change == 'unrelated':
-        compare_write_user_state(config, replace(state.state, groups=(*state.state.groups, 'Other Group')), state.revision)
+        compare_write_user_state(config, replace(state.state, platform_categories=(('arxiv', ('math.ST',)),)), state.revision)
     elif change == 'display':
         compare_write_user_state(config, replace(state.state,
             journals=(journal.model_copy(update={'name': 'Journal alias', 'access_service_id': None}),)), state.revision)

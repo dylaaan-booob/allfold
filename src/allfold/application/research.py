@@ -14,7 +14,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 from allfold.application.browser_runtime import ElectronDisconnected
-from allfold.application.library_sources import RepositorySources, followed_scope
+from allfold.application.library_sources import RepositorySources, configured_scope
 from allfold.application.paper_projection import material_page_payload
 from allfold.application.research_queries import (
     ConceptSearch, ExactSearch, KeywordSearch, RelationSearch, SearchPlan, SearchQuery,
@@ -96,7 +96,7 @@ class ReadRequest(BaseModel):
     scope: Literal['workspaces', 'context', 'staging', 'papers', 'exclusions', 'library_papers',
                    'search_history', 'search', 'current_results', 'new_records', 'paper',
                    'completion', 'query_guide',
-                   'relation_facts', 'followed_sources']
+                   'relation_facts', 'configured_sources']
     repository_id: UUID | None = None
     workspace_id: UUID | None = None
     search_id: UUID | None = None
@@ -203,9 +203,9 @@ class ResearchService:
         if query.scope == 'query_guide':
             configuration = self.host.accepted
             return provider_query_guide(configuration.browser if configuration else None)
-        if query.scope == 'followed_sources':
+        if query.scope == 'configured_sources':
             configuration = self.host.accepted
-            return followed_scope(configuration.browser if configuration else None, offset=query.offset, limit=query.limit)
+            return configured_scope(configuration.browser if configuration else None, offset=query.offset, limit=query.limit)
         if query.scope != 'workspaces' and query.repository_id is None:
             raise ValueError('Supply repository_id from the Workspace list')
         try:
@@ -571,7 +571,7 @@ class ResearchService:
             try:
                 outcome = self._wos.execute(inputs=job.inputs, service_id=query.service_id, query=job.plan.wos_expression,
                     cancel_event=job.cancel, workflow_id=job.search_id.hex, limit=query.limit, records_callback=batch,
-                    followed_issns=job.plan.issns, progress_callback=lambda event: self._progress(job, event))
+                    scope_issns=job.plan.issns, progress_callback=lambda event: self._progress(job, event))
             except Cancelled:
                 raise
             except (ElectronDisconnected, ValueError):

@@ -45,7 +45,7 @@ from allfold.application.settings import (
 from allfold.application.workspace_tasks import WorkspaceTaskHost
 from allfold.application.paper_projection import PaperProjection
 from allfold.application.task_clients import new_provider_pacing
-from allfold.config import ConfigurationError, LoadedConfig, load_config, parse_research_scope_text
+from allfold.config import ConfigurationError, LoadedConfig, load_config
 from allfold.application.research_scope import (
     MAX_MARKDOWN_BYTES, preview_research_scope, confirm_research_scope, export_research_scope,
 )

@@ -190,7 +190,7 @@ def _pubmed_search(client, params, issns):
     total = _count(data.get("count"), "PubMed ESearch count")
     missing = (data.get("errorlist") or {}).get("phrasesnotfound") or ()
     if total and set(issns).issubset(missing):
-        raise _InvalidResponse("PubMed: matches returned without an indexed followed ISSN")
+        raise _InvalidResponse("PubMed: matches returned without an indexed ISSN from the requested scope")
     return data, total
 
 
@@ -416,7 +416,7 @@ def _openalex_disjoint_shards(plans, group_by, limit):
             params.update(per_page=1, select='id')
         else:
             params.update(group_by=group_by, per_page=limit + 1)
-        # An OpenAlex source can use several followed ISSNs. Exclude all
+        # An OpenAlex source can use several ISSNs from the effective scope. Exclude all
         # previous positive shards before combining native aggregate counts.
         params['filter'] = ','.join([params['filter'], *prior])
         if len(urlencode(params)) > 6000:

@@ -3,17 +3,13 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 
-test('GRID groups filtered Journals in Library order, leaving ungrouped last',async()=>{
-  const {groupJournals}=await import('../../frontend/ui/library-groups.js');
-  const groups=['Biology','Physics','Empty'].map(name=>({id:name,name}));
-  const journals=[
-    {id:'A',groupId:'Physics',labels:['Data','Theory']},{id:'B',groupId:null,labels:['Data']},
-    {id:'C',groupId:'Biology',labels:['Data']},{id:'D',groupId:'Biology',labels:[]},
-    {id:'E',groupId:'Physics',labels:['Data']},
-  ];
-  const sections=groupJournals(groups,journals.filter(j=>j.labels.includes('Data')));
-  assert.deepEqual(sections.map(({name,journals})=>[name,journals.map(j=>j.id)]),
-    [['Biology',['C']],['Physics',['A','E']],['Ungrouped',['B']]]);
+test('GRID and ARRAY group Sources by their Service and keep unassigned sources last',async()=>{
+  const {sourceSections}=await import('../../frontend/ui/library-view.js');
+  const services=[{id:'A',name:'Service A'},{id:'B',name:'Service B'},{id:'empty',name:'Empty Service'}];
+  const sources=[{id:'one',serviceId:'B'},{id:'arxiv'},{id:'two',serviceId:'A'},{id:'three',serviceId:'B'}];
+  const sections=sourceSections(services,sources);
+  assert.deepEqual(sections.map(({name,journals})=>[name,journals.map(source=>source.id)]),
+    [['Service A',['two']],['Service B',['one','three']],['No Service',['arxiv']]]);
 });
 
 test('density selects feasible cover columns using the available central rectangle',async()=>{
@@ -28,7 +24,7 @@ test('density selects feasible cover columns using the available central rectang
   assert.deepEqual(gridGeometry({...viewport,width:45,density:80}),{columns:1,side:45,captions:false});
 });
 
-test('keyboard navigation follows actual rows across partial Group boundaries',async()=>{
+test('keyboard navigation follows actual rows across partial Service-section boundaries',async()=>{
   const {nextGridId}=await import('../../frontend/ui/library-grid.js');
   const rows=[['A','B','C'],['D','E'],['F','G','H'],['I']];
   const tops={A:0,D:100,F:258,I:360};

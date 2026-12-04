@@ -385,8 +385,7 @@ class WorkspaceTaskHost:
         def assignments(items):
             return {(identifier, journal.access_service_id) for journal in items for identifier in journal.identifiers}
 
-        if (login_changed or before.browser.detached_source_access != actual.browser.detached_source_access
-                or assignments(journals) != assignments(previous_journals)):
+        if login_changed or assignments(journals) != assignments(previous_journals):
             self._publish_change('paper-availability')
 
     def _record_workspace_initialization(self, inputs, directory_identity, *, database_identity=None, issue=None):

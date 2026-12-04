@@ -19,7 +19,7 @@ def title_matches(candidate, name):
     }
 
 
-def follow_name(candidate, query):
+def configuration_name(candidate, query):
     """A clicked result can use its main title or a verified, explicitly entered alias."""
     if title_matches(candidate, query):
         return query
@@ -28,7 +28,7 @@ def follow_name(candidate, query):
     return None
 
 
-def follow_options(name, identifiers):
+def add_options(name, identifiers):
     if not name or not saveable_journal_name(name):
         return []
     return [dict(name=name, identifier=identifier) for identifier in identifiers]
@@ -101,7 +101,7 @@ def _snapshot_date(connection, path):
 
 
 def local_source_candidates(registry_path: Path, query: str, *, limit=None, prefer_exact=False,
-                            for_follow=False, journals_only=False) -> list[dict]:
+                            for_configuration=False, journals_only=False) -> list[dict]:
     path = registry_path.absolute()
     try:
         identifier = normalize_journal_issn(query)
@@ -119,8 +119,8 @@ def local_source_candidates(registry_path: Path, query: str, *, limit=None, pref
                 except (AttributeError, TypeError, ValueError) as error:
                     raise ConfigurationError(f'Invalid Journal Registry row for {query} (S{key}): {error}',
                                              field='journal_registry', path=path) from error
-                if for_follow and candidate['type'] == 'journal':
-                    name = follow_name(candidate, query)
+                if for_configuration and candidate['type'] == 'journal':
+                    name = configuration_name(candidate, query)
                     # The saved name + single ISSN must distinguish this Source after its ID is discarded.
                     unique = [issn for issn in candidate['identifiers'] if name and (not identifier or issn == identifier)
                               and not connection.execute(
@@ -128,13 +128,13 @@ def local_source_candidates(registry_path: Path, query: str, *, limit=None, pref
                                 'JOIN sources s ON s.id=i.source_id '
                                 "WHERE i.issn=? AND n.norm=? AND i.source_id!=? AND s.type='journal' LIMIT 1",
                                 (issn, normalized_title(name), key)).fetchone()]
-                    candidate['follow_options'] = follow_options(name, unique)
+                    candidate['add_options'] = add_options(name, unique)
                 rows.append(candidate)
             return rows
     except (sqlite3.Error, OSError) as error:
         raise ConfigurationError(f'Journal Registry unavailable: {path}: {error}', field='journal_registry', path=path) from error
 
 
-def local_candidates(registry_path: Path, query: str, *, limit=None, prefer_exact=False, for_follow=False) -> list[dict]:
+def local_candidates(registry_path: Path, query: str, *, limit=None, prefer_exact=False, for_configuration=False) -> list[dict]:
     return local_source_candidates(registry_path, query, limit=limit, prefer_exact=prefer_exact,
-                                   for_follow=for_follow, journals_only=True)
+                                   for_configuration=for_configuration, journals_only=True)

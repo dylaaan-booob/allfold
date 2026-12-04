@@ -3,11 +3,14 @@ from fastapi.testclient import TestClient
 from allfold.config import JournalConfig
 from allfold.web.app import create_app
 from electron_test_helpers import OfflineBridge
-from settings_api_helpers import seed_library
+from settings_api_helpers import registry, seed_library
 from test_web_app import write_valid_config
 
 
-def test_followed_platform_category_is_local_and_independent_of_journal_issns(tmp_path):
+platforms = {'platform:arxiv', 'platform:biorxiv', 'platform:medrxiv'}
+
+
+def test_platform_category_is_local_and_independent_of_papers_or_journal_issns(tmp_path):
     config, workspace = write_valid_config(tmp_path)
     seed_library(config, JournalConfig(name='Biometrics', issn='0006-341X', eissn='1541-0420'))
 
@@ -15,31 +18,25 @@ def test_followed_platform_category_is_local_and_independent_of_journal_issns(tm
         url = '/api/ui/library/sources'
         read = '/api/research/workspaces/views/read'
         snapshot = client.get(url).json()
-        assert [row['key'] for row in snapshot['items']] == ['issn:0006-341X']
+        assert {row['key'] for row in snapshot['items']} == platforms | {'issn:0006-341X'}
         result = client.get(url + '/search', params={'q': 'arXiv'}).json()
         assert result['candidates'][0]['identity'] == {'kind': 'platform', 'platform': 'arxiv'}
 
         command = dict(csrf_token=snapshot['csrf_token'], base_revision=snapshot['revision'],
-                       source_key='platform:arxiv', followed=True, categories=['stat.ML', 'cs.AI'])
-        assert client.post(url + '/preferences', json=command | {'csrf_token': ''}).status_code == 403
-        assert client.post(url + '/preferences', json=command).status_code == 200
-        assert client.post(url + '/preferences', json=command | {'categories': ['math.ST']}).status_code == 409
-        data = client.get(read, params={'scope': 'followed_sources'}).json()
-        assert data['followed_journal_issns'] == ['0006-341X', '1541-0420']
-        platform = next(item for item in data['items'] if item['key'] == 'platform:arxiv')
-        assert platform['categories'] == ['stat.ML', 'cs.AI']
-        assert platform['followed'] is True
-
-        command['base_revision'] = client.get(url).json()['revision']
-        del command['categories']
-        assert client.post(url + '/preferences', json=command | {'followed': False}).status_code == 200
-        assert [row['key'] for row in client.get(url).json()['items']] == ['issn:0006-341X']
+                       source_key='platform:arxiv', action='categories', categories=['stat.ML', 'cs.AI'])
+        assert client.post(url + '/configuration', json=command | {'csrf_token': ''}).status_code == 403
+        assert client.post(url + '/configuration', json=command).status_code == 200
+        assert client.post(url + '/configuration', json=command | {'categories': ['math.ST']}).status_code == 409
+        data = client.get(read, params={'scope': 'configured_sources'}).json()
+        assert data['default_journal_issns'] == ['0006-341X', '1541-0420']
+        assert [row['key'] for row in data['items']] == ['issn:0006-341X']
+        assert data['platform_categories'] == {'arxiv': ['stat.ML', 'cs.AI'], 'biorxiv': [], 'medrxiv': []}
         result = client.get(url + '/search', params={'q': 'arXiv'}).json()
         assert result['candidates'][0]['categories'] == ['stat.ML', 'cs.AI']
         assert not workspace.exists()
 
 
-def test_all_and_followed_use_shared_sources_without_changing_repository_membership(tmp_path):
+def test_configured_and_actual_sources_share_paper_associations_and_remove_only_its_mapping(tmp_path):
     from allfold.config import AccessService
     from allfold.models import ExternalIds
     from allfold.persistence.paper_models import PaperMetadata
@@ -48,10 +45,11 @@ def test_all_and_followed_use_shared_sources_without_changing_repository_members
     from library_helpers import research_fixture
 
     config, workspace = write_valid_config(tmp_path)
+    registry(tmp_path, [('Biometrics', ('0006-341X', '1541-0420'), 'Publisher', ())])
     service = AccessService.create('Archive service', 'https://example.org/', access_method='manual')
     journal = JournalConfig(name='Biometrics', issn='0006-341X', eissn='1541-0420',
-                            group='Statistics', labels=('Read',), access_service_id=service.id)
-    seed_library(config, journal, groups=('Statistics',), custom_labels=('Read',), access_services=(service,))
+                            access_service_id=service.id)
+    seed_library(config, journal, access_services=(service,))
     workspace.mkdir()
     with PaperRepository.create(workspace) as repository:
         workspace_id = research_fixture(repository).id
@@ -81,11 +79,12 @@ def test_all_and_followed_use_shared_sources_without_changing_repository_members
         scope = client.get(url).json()
         index = {row['key']: row for row in scope['items']}
         assert scope['repository_id'] == repository_id and scope['repository_issue'] is None
-        assert set(index) == {'issn:0006-341X', 'platform:medrxiv', 'openalex:S404'}
+        assert set(index) == platforms | {'issn:0006-341X', 'openalex:S404'}
         assert index['platform:medrxiv']['name'] == 'medRxiv'
         assert index['issn:0006-341X']['paper_count'] == 2
-        followed, = client.get(url, params={'followed': True}).json()['items']
-        assert followed['identifiers'] == ['0006-341X', '1541-0420']
+        configured = index['issn:0006-341X']
+        assert configured['configured'] and configured['service_id'] == service.id
+        assert configured['identifiers'] == ['0006-341X', '1541-0420']
 
         def papers(**fields):
             return client.get(read, params={'scope': 'library_papers', 'repository_id': repository_id,
@@ -99,29 +98,34 @@ def test_all_and_followed_use_shared_sources_without_changing_repository_members
         assert result['next_offset'] is None
         assert [row['paper_id'] for row in papers(source_key='platform:medrxiv')['items']] == [ids['preprint']]
 
-        def follow(key, followed):
+        def configure(key, action, **choice):
             state = client.get(url).json()
-            return client.post(url + '/preferences', json=dict(csrf_token=state['csrf_token'],
-                               base_revision=state['revision'], source_key=key, followed=followed))
+            return client.post(url + '/configuration', json=dict(csrf_token=state['csrf_token'],
+                               base_revision=state['revision'], source_key=key, action=action, **choice))
 
-        assert follow('openalex:S404', True).status_code == 200
-        assert follow(followed['key'], False).status_code == 200
-        assert [row['key'] for row in client.get(url, params={'followed': True}).json()['items']] == ['openalex:S404']
-        assert client.get(read, params={'scope': 'followed_sources'}).json()['followed_journal_issns'] == []
-        assert [row['paper_id'] for row in papers(source_key=followed['key'])['items']] == [ids['another'], ids['article']]
+        assert configure('openalex:S404', 'add').status_code == 200
+        assert configure(configured['key'], 'remove').status_code == 200
+        directory = client.get(url).json()
+        assert [row['key'] for row in directory['items'] if row['configured']] == ['openalex:S404']
+        assert [row['id'] for row in directory['services']] == [service.id]
+        assert next(row for row in directory['items'] if row['key'] == configured['key'])['service_id'] is None
+        assert client.get(read, params={'scope': 'configured_sources'}).json()['default_journal_issns'] == []
+        assert [row['paper_id'] for row in papers(source_key=configured['key'])['items']] == [ids['another'], ids['article']]
         assert [row['paper_id'] for row in client.get(read, params={'scope': 'papers', 'repository_id': repository_id,
             'workspace_id': str(other_workspace)}).json()['items']] == [ids['article']]
         view = client.get('/api/ui/workspace').json()
-        assert next(row for row in view['papers'] if row['id'] == ids['article'])['access_service_ids'] == [service.id]
+        article = next(row for row in view['papers'] if row['id'] == ids['article'])
+        assert article['source_key'] == configured['key']
+        assert article['access_service_ids'] == []
+        assert view['association_revision'] == directory['association_revision']
 
-        assert follow(followed['key'], True).status_code == 200
-        assert client.get(read, params={'scope': 'followed_sources'}).json()['followed_journal_issns'] == ['0006-341X', '1541-0420']
+        assert configure(configured['key'], 'add', journal_name=journal.name).status_code == 200
+        assert client.get(read, params={'scope': 'configured_sources'}).json()['default_journal_issns'] == ['0006-341X']
         restored, = client.get('/api/ui/library').json()['library']['journals']
-        assert restored == dict(name=journal.name, issn=journal.issn, eissn=journal.eissn,
-                                group='Statistics', labels='Read', access_service_id=service.id)
+        assert restored['access_service_id'] == ''
 
 
-def test_source_read_keeps_followed_config_available_when_papers_cannot_be_opened(tmp_path):
+def test_source_read_keeps_configured_sources_available_when_papers_cannot_be_opened(tmp_path):
     config, workspace = write_valid_config(tmp_path)
     seed_library(config, JournalConfig(name='Biometrics', issn='0006-341X'))
     workspace.mkdir()
@@ -129,13 +133,13 @@ def test_source_read_keeps_followed_config_available_when_papers_cannot_be_opene
     with TestClient(create_app(config, electron_bridge=OfflineBridge()), base_url='http://localhost') as client:
         directory = client.get('/api/ui/library/sources').json()
         assert directory['repository_id'] is None and directory['repository_issue']
-        assert [row['key'] for row in directory['items']] == ['issn:0006-341X']
-        assert client.get('/api/research/workspaces/views/read', params={'scope': 'followed_sources'}).json()[
-            'followed_journal_issns'] == ['0006-341X']
+        assert {row['key'] for row in directory['items']} == platforms | {'issn:0006-341X'}
+        assert client.get('/api/research/workspaces/views/read', params={'scope': 'configured_sources'}).json()[
+            'default_journal_issns'] == ['0006-341X']
     assert (workspace / 'papers.sqlite').read_bytes() == b'unsafe fixture'
 
 
-def test_mcp_reads_the_same_saved_followed_categories_as_http(tmp_path):
+def test_mcp_reads_the_same_saved_platform_categories_as_http(tmp_path):
     import asyncio
 
     from test_research_mcp import mcp_action, mcp_session, research_read, research_server
@@ -146,19 +150,19 @@ def test_mcp_reads_the_same_saved_followed_categories_as_http(tmp_path):
     with research_server(tmp_path, reject_provider) as (ui, csrf):
         url = '/api/ui/library/sources'
         before = ui.get(url).json()
-        response = ui.post(url + '/preferences', json=dict(
+        response = ui.post(url + '/configuration', json=dict(
             csrf_token=csrf, base_revision=before['revision'], source_key='platform:biorxiv',
-            followed=True, categories=['scientific communication and education']))
+            action='categories', categories=['scientific communication and education']))
         assert response.status_code == 200
-        http = ui.get('/api/research/workspaces/views/read', params={'scope': 'followed_sources'}).json()
+        http = ui.get('/api/research/workspaces/views/read', params={'scope': 'configured_sources'}).json()
         access = mcp_action(ui, csrf, 'enable')
 
         async def exercise():
             async with mcp_session(access) as session:
-                return await research_read(session, 'followed_sources')
+                return await research_read(session, 'configured_sources')
 
         assert asyncio.run(exercise()) == http
-        assert next(item for item in http['items'] if item['key'] == 'platform:biorxiv')['categories'] == [
+        assert http['platform_categories']['biorxiv'] == [
             'scientific communication and education']
 
 
@@ -187,7 +191,7 @@ def test_repository_sources_join_reported_serial_aliases_and_qualify_unverified_
 
     with TestClient(create_app(config, electron_bridge=OfflineBridge()), base_url='http://localhost') as client:
         sources = client.get('/api/ui/library/sources').json()
-        related = [row for row in sources['items'] if row['identity']]
+        related = [row for row in sources['items'] if row['identity'] and row['identity']['kind'] == 'serial']
         assert len(related) == 1, related
         serial = related[0]
         assert set(serial['identifiers']) == {'0090-5364', '2168-8966'}
@@ -201,14 +205,14 @@ def test_repository_sources_join_reported_serial_aliases_and_qualify_unverified_
 
     seed_library(config, JournalConfig(name='Journal of Library Studies', issn='0090-5364'))
     with TestClient(create_app(config, electron_bridge=OfflineBridge()), base_url='http://localhost') as client:
-        source, = client.get('/api/ui/library/sources', params={'followed': True}).json()['items']
+        source, = [row for row in client.get('/api/ui/library/sources').json()['items'] if row['configured']]
         assert source['identifiers'] == ['0090-5364']
         assert source['actual_identifiers'] == ['0090-5364', '2168-8966'] and source['paper_count'] == 2
-        followed = client.get('/api/research/workspaces/views/read', params={'scope': 'followed_sources'}).json()
-        assert followed['followed_journal_issns'] == ['0090-5364']
+        followed = client.get('/api/research/workspaces/views/read', params={'scope': 'configured_sources'}).json()
+        assert followed['default_journal_issns'] == ['0090-5364']
 
 
-def test_followed_issn_does_not_merge_distinct_openalex_sources(tmp_path):
+def test_configured_issn_does_not_merge_distinct_openalex_sources(tmp_path):
     from allfold.models import ExternalIds
     from allfold.persistence.paper_models import PaperMetadata
     from allfold.persistence.paper_repository import PaperRepository
@@ -229,9 +233,10 @@ def test_followed_issn_does_not_merge_distinct_openalex_sources(tmp_path):
         directory = client.get('/api/ui/library/sources').json()
         assert {row['key']: row['paper_count'] for row in directory['items']} == {
             'issn:0006-341X': 0, 'openalex:S101': 1, 'openalex:S102': 1,
+            **dict.fromkeys(platforms, 0),
         }
         read = '/api/research/workspaces/views/read'
-        assert client.get(read, params={'scope': 'followed_sources'}).json()['followed_journal_issns'] == ['0006-341X']
+        assert client.get(read, params={'scope': 'configured_sources'}).json()['default_journal_issns'] == ['0006-341X']
         for source_key, expected in [('openalex:S101', ['First article']), ('openalex:S102', ['Second article']),
                                      ('issn:0006-341X', [])]:
             result = client.get(read, params=dict(scope='library_papers', repository_id=directory['repository_id'],
@@ -239,7 +244,7 @@ def test_followed_issn_does_not_merge_distinct_openalex_sources(tmp_path):
             assert [item['title'] for item in result['items']] == expected
 
 
-def test_a_known_openalex_journal_requires_explicit_issn_to_follow(tmp_path):
+def test_a_known_openalex_journal_requires_explicit_issn_to_configure(tmp_path):
     from allfold.models import ExternalIds
     from allfold.persistence.paper_models import PaperMetadata
     from allfold.persistence.paper_repository import PaperRepository
@@ -260,9 +265,40 @@ def test_a_known_openalex_journal_requires_explicit_issn_to_follow(tmp_path):
     with TestClient(create_app(config, electron_bridge=OfflineBridge()), base_url='http://localhost') as client:
         url = '/api/ui/library/sources'
         before = client.get(url).json()
-        command = dict(csrf_token=before['csrf_token'], base_revision=before['revision'], followed=True)
-        unqualified = client.post(url + '/preferences', json=command | {'source_key': 'openalex:S101'})
+        command = dict(csrf_token=before['csrf_token'], base_revision=before['revision'], action='add')
+        unqualified = client.post(url + '/configuration', json=command | {'source_key': 'openalex:S101'})
         assert unqualified.status_code == 409
         assert 'explicit ISSN' in unqualified.text
-        assert client.post(url + '/preferences', json=command | {'source_key': 'openalex:S102'}).status_code == 200
-        assert [item['key'] for item in client.get(url, params={'followed': True}).json()['items']] == ['openalex:S102']
+        assert client.post(url + '/configuration', json=command | {'source_key': 'openalex:S102'}).status_code == 200
+        assert [item['key'] for item in client.get(url).json()['items'] if item['configured']] == ['openalex:S102']
+
+
+def test_staging_does_not_create_a_library_source_and_select_does_not_expand_default_scope(tmp_path):
+    from allfold.models import ExternalIds
+    from allfold.persistence.paper_models import LiteratureRef, PaperMetadata, SearchCandidate
+    from allfold.persistence.paper_repository import PaperRepository
+    from allfold.source_identity import OpenAlexSource
+
+    config, workspace = write_valid_config(tmp_path)
+    seed_library(config)
+    workspace.mkdir()
+    with PaperRepository.create(workspace) as repository:
+        topic = repository.create_workspace('Confirmed topic')
+        search = repository.start_search(topic.id, {'provider': 'openalex'})
+        repository.save_search_batch(topic.id, search, (SearchCandidate(
+            ExternalIds(doi='10.5555/isolated'), PaperMetadata(title='One result',
+                source_name='Fixture conference', source_identity=OpenAlexSource(source_id='S711'),
+                source_type='conference')),), retrieved_count=1, matched_count=1)
+        repository.finish_search(topic.id, search)
+        staging, = repository.list_staging(topic.id)
+
+        with TestClient(create_app(config, electron_bridge=OfflineBridge()), base_url='http://localhost') as client:
+            url = '/api/ui/library/sources'
+            assert {row['key'] for row in client.get(url).json()['items']} == platforms
+            selected, = repository.select_batch(topic.id, (LiteratureRef(staging_id=staging.staging_id),))
+            assert selected.status == 'selected'
+            source, = (row for row in client.get(url).json()['items'] if row['key'] == 'openalex:S711')
+            assert source['paper_count'] == 1 and not source['configured']
+            assert client.get('/api/research/workspaces/views/read', params={'scope': 'configured_sources'}).json()[
+                'default_journal_issns'] == []
+            assert client.get('/api/ui/workspace').json()['papers'][0]['source_key'] == source['key']

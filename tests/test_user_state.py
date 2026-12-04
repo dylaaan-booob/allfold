@@ -12,7 +12,7 @@ def test_exchange_file_is_never_read_as_saved_library(tmp_path):
     config, exchange, journal, service = current_library(tmp_path)
     before = exchange.read_bytes()
     first = load_user_state(config)
-    assert first.state == LibraryState((journal,), ("Statistics",), (), (service,))
+    assert first.state == LibraryState((journal,), (service,))
     changed = replace(first.state, journals=(journal.model_copy(update={"name": "Updated journal"}),))
     saved = compare_write_user_state(config, changed, first.revision)
     assert saved.state == changed
@@ -48,7 +48,7 @@ def test_saved_multiline_journal_remains_readable_and_can_be_corrected(tmp_path)
         export_research_scope(config)
     assert load_user_state(config) == legacy
     opened = load_settings(config).draft
-    assert save_settings(config, replace(opened, groups=('Statistics', 'New'))).outcome is SettingsSaveOutcome.SAVED
+    assert save_settings(config, replace(opened, name='New')).outcome is SettingsSaveOutcome.SAVED
     preserved = load_user_state(config)
     assert preserved.state.journals == (unsafe,)
     compare_write_user_state(config, replace(preserved.state, journals=(journal,)), preserved.revision)
@@ -63,7 +63,7 @@ def test_scopes_are_independent_and_stale_write_cannot_replay(tmp_path):
     assert first.revision != second.revision
     changed = replace(first.state, journals=(journal.model_copy(update={"name": "Statistics"}),))
     compare_write_user_state(config, changed, first.revision)
-    assert load_user_state(other).state == second.state == LibraryState((), (), (), ())
+    assert load_user_state(other).state == second.state == LibraryState()
     from allfold.persistence.safe_write import ContentChangedError
     with pytest.raises(ContentChangedError):
         compare_write_user_state(config, first.state, first.revision)
@@ -88,17 +88,17 @@ def test_settings_and_runtime_read_sqlite_and_settings_uses_cas(tmp_path):
     opened = load_settings(config)
     original = legacy.read_bytes()
     original_config = config.read_bytes()
-    changed = replace(opened.draft, groups=("Statistics", "New Group"))
+    changed = replace(opened.draft, journals=(journal.model_copy(update={"access_service_id": None}),))
     saved = save_settings(config, changed)
     assert saved.outcome is SettingsSaveOutcome.SAVED
     assert saved.library_written and not saved.monitor_written
     assert config.read_bytes() == original_config
-    assert load_settings(config).draft.groups == ("Statistics", "New Group")
-    assert load_user_state(config).state.groups == ("Statistics", "New Group")
+    assert load_settings(config).draft.journals[0].access_service_id is None
+    assert load_user_state(config).state.journals[0].access_service_id is None
     assert save_settings(config, changed).outcome is SettingsSaveOutcome.REVISION_CONFLICT
     assert legacy.read_bytes() == original
     legacy.unlink()
-    assert load_config(config).journals == (journal,)
+    assert load_config(config).journals == changed.journals
     assert load_settings(config).draft.access_services == (service,)
 
 
@@ -106,7 +106,7 @@ def test_new_scope_can_be_created_with_missing_revision_without_markdown(tmp_pat
     from allfold.persistence.user_state import ContentRevision
     from allfold.persistence.safe_write import ContentChangedError
     config = tmp_path / "fresh.yaml"
-    state = LibraryState((JournalConfig(name="Biometrics", issn="0006-341X"),), (), (), ())
+    state = LibraryState((JournalConfig(name="Biometrics", issn="0006-341X"),))
     snapshot = compare_write_user_state(config, state, ContentRevision(False, None))
     assert load_user_state(config).state == state
     with pytest.raises(ContentChangedError):
@@ -142,34 +142,33 @@ def test_statistics_and_machine_learning_keep_distinct_complete_scopes(tmp_path)
     statistics.write_bytes(original.read_bytes())
     machine_learning.write_bytes(original.read_bytes())
     from settings_api_helpers import seed_library
-    seed_library(statistics, journal, groups=("Statistics",), access_services=(service,))
+    seed_library(statistics, journal, access_services=(service,))
     statistics_opened = load_settings(statistics).draft
     machine_opened = load_settings(machine_learning).draft
     euclid = AccessService.create("Project Euclid", "https://projecteuclid.org/", access_method="manual")
-    machine_journal = JournalConfig(name="Fixture Journal", issn="0090-5364", group="Learning", labels=("Priority",),
+    machine_journal = JournalConfig(name="Fixture Journal", issn="0090-5364",
                                     access_service_id=euclid.id)
     # Persistence already validates identity collisions; use the saved identity
     # at this boundary so the test exercises scope ownership without a provider.
-    machine_state = LibraryState((machine_journal,), ("Learning", "Unused"), ("Priority", "Later"), (euclid,))
+    machine_state = LibraryState((machine_journal,), (euclid,))
     compare_write_user_state(machine_learning, machine_state, machine_opened.library_revision)
-    statistics_changed = replace(statistics_opened, groups=("Statistics", "Inference"), custom_labels=("Read",),
-                                 journals=(journal.model_copy(update={"labels": ("Read",)}),))
+    statistics_changed = replace(statistics_opened,
+        journals=(journal.model_copy(update={"access_service_id": None}),))
     assert save_settings(statistics, statistics_changed).outcome is SettingsSaveOutcome.SAVED
     assert load_user_state(machine_learning).state == machine_state
     assert load_config(machine_learning).journals == (machine_journal,)
     assert load_settings(statistics).draft.access_services == (service,)
-    assert load_settings(statistics).draft.groups == ("Statistics", "Inference")
-    assert load_settings(statistics).draft.custom_labels == ("Read",)
+    assert load_settings(statistics).draft.journals == statistics_changed.journals
 
 
-def test_saved_service_order_labels_and_manual_mapping_survive_reload(tmp_path):
+def test_saved_service_order_and_manual_mapping_survive_reload(tmp_path):
     from allfold.config import AccessService
     config, legacy, journal, service = current_library(tmp_path)
     snapshot = load_user_state(config)
     manual = AccessService.create("Project Euclid", "https://projecteuclid.org", access_method="manual")
     wos = AccessService.create("Web of Science")
-    other = JournalConfig(name="Annals", issn="0090-5364", group="Statistics", labels=("Read",), access_service_id=manual.id)
-    changed = LibraryState((other, journal), ("Statistics", "Empty group"), ("Read", "Unused"), (wos, manual, service))
+    other = JournalConfig(name="Annals", issn="0090-5364", access_service_id=manual.id)
+    changed = LibraryState((other, journal), (wos, manual, service))
     compare_write_user_state(config, changed, snapshot.revision)
     assert load_user_state(config).state == changed
 
@@ -242,7 +241,7 @@ def test_sqlite_state_rejects_hardlinks_before_in_place_write(tmp_path):
     other.hardlink_to(snapshot.database_path)
     original = other.read_bytes()
     with pytest.raises(UserStateError, match="single-link"):
-        compare_write_user_state(config, replace(snapshot.state, groups=("Statistics", "Added")), snapshot.revision)
+        compare_write_user_state(config, replace(snapshot.state, journals=()), snapshot.revision)
     assert other.read_bytes() == original
 
 
@@ -268,7 +267,7 @@ def test_user_state_rejects_unsafe_sidecars_before_opening(tmp_path, suffix, kin
         if operation == "read":
             read_user_state(config)
         else:
-            compare_write_user_state(config, replace(snapshot.state, groups=("Statistics", "Added")), snapshot.revision)
+            compare_write_user_state(config, replace(snapshot.state, journals=()), snapshot.revision)
     assert target.read_bytes() == original
 
 def test_new_user_scope_contains_only_current_fields(tmp_path):
@@ -282,7 +281,7 @@ def test_new_user_scope_contains_only_current_fields(tmp_path):
         columns = [row[1] for row in database.execute('PRAGMA table_info(user_scopes)')]
         (payload,) = database.execute('SELECT payload FROM user_scopes WHERE config_path = ?', (str(config),)).fetchone()
     assert columns == ['config_path', 'revision', 'payload']
-    assert set(json.loads(payload)) == {'journals', 'groups', 'custom_labels', 'access_services'}
+    assert set(json.loads(payload)) == {'journals', 'sources', 'platform_categories', 'access_services'}
 
 
 def test_deleted_settings_api_cannot_read_or_recreate_retired_sources(tmp_path):

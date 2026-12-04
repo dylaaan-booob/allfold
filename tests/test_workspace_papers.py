@@ -270,7 +270,7 @@ def test_batch_interrupted_by_a_catalog_save_is_retryable_without_invalidating_w
         try:
             assert captured.wait(5)
             accepted = host.accepted
-            host.publish_configuration(replace(accepted, browser=replace(accepted.browser, groups=('New group',))))
+            host.publish_configuration(replace(accepted, browser=replace(accepted.browser, platform_categories=(('arxiv', ('math.ST',)),))))
         finally:
             release.set()
         interrupted = pending.result(5)
@@ -558,7 +558,7 @@ def test_full_workspace_wire_matches_generic_encoding_of_projected_papers(tmp_pa
         assert papers[0]['download']['source_observations'][0]['subsequent_attempted']
         assert papers[0]['download']['unavailable_reason'] == 'paper-busy'
         expected_wire = JSONResponse(jsonable_encoder(dict(repository_id=rich.repository_id, revision=revision,
-            observation=observation, initialized=True, papers=papers, sources=[dict(key='issn:0006-341X', name='Biometrics')],
+            association_revision=expected['association_revision'], observation=observation, initialized=True, papers=papers, sources=[dict(key='issn:0006-341X', name='Biometrics')],
             csrf_token=app.state.csrf_token)),
             headers={'Cache-Control': 'no-store'})
         result = client.get('/api/ui/workspace')
