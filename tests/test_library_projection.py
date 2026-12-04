@@ -159,7 +159,7 @@ def test_conflicting_registry_component_cannot_supply_a_publication_profile(tmp_
         assert snapshot['issues'] == []
 
 
-def test_workspace_exposes_only_minimal_followed_sources_even_with_no_papers(tmp_path):
+def test_followed_journals_do_not_create_repository_sources(tmp_path):
     config, _ = write_valid_config(tmp_path)
     journals = (JournalConfig(name='Biometrics', issn='0006-341X'),
                 JournalConfig(name='Annals', issn='0090-5364'))
@@ -168,10 +168,10 @@ def test_workspace_exposes_only_minimal_followed_sources_even_with_no_papers(tmp
     app = create_app(config, electron_bridge=OfflineBridge())
     with TestClient(app, base_url='http://localhost') as client:
         workspace = client.get('/api/ui/workspace').json()
-        assert workspace['sources'] == [{'key': '0090-5364', 'name': 'Annals'},
-                                        {'key': '0006-341X', 'name': 'Biometrics'}]
-        assert workspace['papers'] == []
-        assert workspace['counts'] == {'candidates': 0, 'downloaded': 0, 'trash': 0}
+        assert workspace['sources'] == [] and workspace['papers'] == []
+        assert [journal['name'] for journal in client.get('/api/ui/library').json()['library']['journals']] == [
+            'Biometrics', 'Annals',
+        ]
         assert {'journals', 'groups', 'issues'}.isdisjoint(workspace)
 
 
@@ -200,7 +200,7 @@ def test_library_and_paper_updates_and_refollow_keep_saved_paper_facts(tmp_path)
     from allfold.models import ExternalIds
     from allfold.persistence.paper_models import PaperMetadata
     from allfold.persistence.paper_repository import PaperRepository
-    from library_helpers import read_paper, seed_body, seed_paper
+    from library_helpers import read_paper, research_fixture, seed_body, seed_paper
     from test_cover_authority import image_data
     from test_settings_autosave import patch_body
 
@@ -238,7 +238,8 @@ def test_library_and_paper_updates_and_refollow_keep_saved_paper_facts(tmp_path)
         settings = client.get('/api/ui/settings?accepted=true').json()
         endpoint = '/api/ui/settings/autosave'
         view = client.get('/api/ui/workspace').json()
-        assert view['papers'][0]['journal_key'] == journal.key
+        assert view['papers'][0]['source_key'] == 'issn:1541-0420'
+        assert view['sources'] == [{'key': 'issn:1541-0420', 'name': 'Biometrics'}]
         settings = client.post(endpoint, json=patch_body(settings, groups=['New group'])).json()
         assert settings['saved']
         changes = changes_before('classifications')
@@ -255,24 +256,26 @@ def test_library_and_paper_updates_and_refollow_keep_saved_paper_facts(tmp_path)
         assert client.get('/api/ui/library').json()['covers'][journal.key]['state'] == 'Uploaded'
 
         row, = settings['values']['library']['journals']
-        for rows, expected in (([], None), ([row], journal.key)):
+        for rows in ([], [row]):
             settings = client.post(endpoint, json=patch_body(settings, journals=rows)).json()
             assert settings['saved']
             changes = changes_before('follow' if rows else 'unfollow')
-            assert {'domain': 'library'} in changes and {'domain': 'workspace-structure'} in changes
+            assert {'domain': 'library'} in changes and {'domain': 'workspace-structure'} not in changes
             current = client.get('/api/ui/workspace').json()
-            assert current['workspace_id'] == view['workspace_id'] and current['revision'] == view['revision']
-            assert current['papers'][0] == {**view['papers'][0], 'journal_key': expected,
-                                           'observation': current['papers'][0]['observation']}
-            assert current['papers'][0]['status'] == 'downloaded'
+            assert current['repository_id'] == view['repository_id'] and current['revision'] == view['revision']
+            assert current['sources'] == view['sources']
+            assert current['papers'][0] == {**view['papers'][0], 'observation': current['papers'][0]['observation']}
+            assert current['papers'][0]['body_present'] and current['papers'][0]['body_acquired']
             assert read_paper(workspace, paper.id) == saved_paper
             assert body.read_bytes() == content
 
         library_before = client.get('/api/ui/library').json()
-        result = client.post(f'/api/ui/papers/{paper.id}/reject',
-                             json={'csrf_token': settings['csrf_token'], 'workspace_id': view['workspace_id']})
-        assert result.status_code == 200
-        changes = changes_before('paper')
-        assert {'domain': 'paper', 'resource': str(paper.id)} in changes
+        with app.state.workspace_tasks.research_repository(expected_repository_id=paper.repository_id) as repository:
+            target = research_fixture(repository)
+            repository.exclude(target.id, direct_ids=ExternalIds(doi='10.5555/source-change'))
+        changes = changes_before('membership')
+        assert {'domain': 'research-workspace', 'resource': str(target.id)} in changes
+        assert {'domain': 'paper', 'resource': str(paper.id)} not in changes
         assert {'domain': 'library'} not in changes
         assert client.get('/api/ui/library').json() == library_before
+        assert read_paper(workspace, paper.id) == saved_paper

@@ -377,15 +377,12 @@ class WorkspaceTaskHost:
             self._publish_change('browser-services')
         if login_changed:
             self._publish_change('login')
-        if (login_changed
-                or getattr(before.browser, 'detached_source_access', ()) != getattr(actual.browser, 'detached_source_access', ())
-                or {(journal.key, journal.access_service_id) for journal in journals if journal.access_service_id}
-                != {(journal.key, journal.access_service_id) for journal in previous_journals if journal.access_service_id}):
+        def assignments(items):
+            return {(identifier, journal.access_service_id) for journal in items for identifier in journal.identifiers}
+
+        if (login_changed or before.browser.detached_source_access != actual.browser.detached_source_access
+                or assignments(journals) != assignments(previous_journals)):
             self._publish_change('paper-availability')
-        if (before is None
-                or {(journal.key, journal.name, journal.identifiers) for journal in journals}
-                != {(journal.key, journal.name, journal.identifiers) for journal in previous_journals}):
-            self._publish_change('workspace-structure')
 
     def _record_workspace_initialization(self, inputs, directory_identity, *, database_identity=None, issue=None):
         with self._lock:
@@ -482,8 +479,8 @@ class WorkspaceTaskHost:
         if initialize and read_only:
             raise ValueError("A read cannot initialize the Repository")
         with self.settings_lock:
-            inputs = inputs or self.capture_inputs(credentials=False)
             if not read_only:
+                inputs = inputs or self.capture_inputs(credentials=False)
                 inputs.verify()
             with self._lock:
                 configuration = self._paper_configuration if read_only else self._accepted
@@ -741,7 +738,7 @@ class WorkspaceTaskHost:
 
     def _maintenance_changed(self):
         if self._publish_change is not None:
-            for domain in ('settings', 'run', 'login', 'library-cover-search', 'paper-availability'):
+            for domain in ('settings', 'login', 'library-cover-search', 'paper-availability'):
                 self._publish_change(domain)
 
     def close_admission(self):

@@ -1,4 +1,4 @@
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 import sqlite3
@@ -7,6 +7,7 @@ import sys
 
 import pytest
 
+from allfold.application import repository_storage
 from allfold.application.repository_storage import initialize_repository
 from allfold.application.workspace_paths import inspect_workspace_location, validate_workspace_contents
 from allfold.config import ConfigurationError
@@ -73,6 +74,28 @@ def test_initialization_refuses_a_file_added_after_path_acceptance(tmp_path, loc
 
     assert personal.read_bytes() == b"untouched"
     assert sorted(root.iterdir()) == [personal]
+    assert inputs.workspace_database is None
+
+
+def test_file_arriving_under_the_initialization_lock_is_preserved(tmp_path, location, monkeypatch):
+    root = tmp_path / "repository"
+    root.mkdir()
+    inputs = AcceptedInputs(location(root))
+    personal = root / "research.pdf"
+    original = repository_storage.workspace_operation_lock
+
+    @contextmanager
+    def concurrent_arrival(*args, **kwargs):
+        with original(*args, **kwargs) as lock:
+            personal.write_bytes(b"untouched")
+            yield lock
+
+    monkeypatch.setattr(repository_storage, "workspace_operation_lock", concurrent_arrival)
+    with pytest.raises(ContentChangedError, match="contents changed"):
+        initialize_repository(inputs)
+
+    assert personal.read_bytes() == b"untouched"
+    assert not (root / "papers.sqlite").exists()
     assert inputs.workspace_database is None
 
 

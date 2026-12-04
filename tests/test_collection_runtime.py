@@ -16,6 +16,7 @@ from allfold.models import ExternalIds
 from allfold.persistence.paper_repository import InvalidPaperState, MetadataDelta, PaperMetadata, PaperRepository, StaleWriteError
 from allfold.persistence.paper_database import PaperDatabaseBusy
 from body_reservation_helpers import end_body, reserve_body
+from library_helpers import admit_test_paper, queue_test_collection, research_fixture, submit_test_collection
 
 
 def workspace(tmp_path):
@@ -27,45 +28,8 @@ def workspace(tmp_path):
 
 
 def submit(registry, suffix, branches, **kwargs):
-    return registry.submit(direct_ids=ExternalIds(doi=f'10.1234/{suffix}'),
+    return submit_test_collection(registry, direct_ids=ExternalIds(doi=f'10.1234/{suffix}'),
         metadata=PaperMetadata(title=f'Paper {suffix}'), branches=branches, **kwargs)
-
-
-def test_reject_during_authority_capture_keeps_original_admission_and_never_renews_token(tmp_path):
-    capturing, finish_capture = Event(), Event()
-    captured = []
-    def capture(service_id, providers):
-        captured.append((service_id, providers))
-        capturing.set()
-        assert finish_capture.wait(3)
-        return Authority(service_id)
-    path = workspace(tmp_path)
-    registry = WorkspaceRegistry(path, factory=IndependentClientFactory(tmp_path / 'config.yaml'),
-        authority_capture=capture)
-    try:
-        task = submit(registry, 'late-admit', [BranchSpec('empty', lambda _: pytest.fail('Rejected executed'))])
-        assert capturing.wait(2)
-        with PaperRepository.open(path) as repository:
-            original = repository.get(task.paper_id)
-            rejected = repository.exclude(original.token)
-        targets = registry.prepare_cancel_paper(task.paper_id)
-        with PaperRepository.open(path) as repository:
-            restored = repository.restore(rejected.token)
-            assert restored.token != task.token.write
-        registry.signal_cancel_targets(targets)
-        assert registry.admit(direct_ids=ExternalIds(doi='10.1234/late-admit'),
-            metadata=PaperMetadata(title='Repeat'), branches=task.branches) is task
-        assert not task.future.done()
-        finish_capture.set()
-        finished = task.future.result(3)
-        assert finished.id == original.id and finished.collection_status == 'cancelled'
-        assert finished.collection.attempt == 1
-        assert captured == [(None, ())]
-        assert not registry.active
-    finally:
-        finish_capture.set()
-        registry.shutdown()
-        registry.join()
 
 
 def test_native_branch_failure_remains_retryable_after_callback_returns(tmp_path):
@@ -125,7 +89,7 @@ def test_final_diagnostic_write_does_not_retain_finished_paper_or_scheduler_slot
         completed = task.future.result(.5)
         with PaperRepository.open(path) as repository:
             assert repository.get(task.paper_id).collection_status == 'completed'
-        assert not registry.active and not registry.busy(task.paper_id, registry.workspace_id)
+        assert not registry.active and not registry.busy(task.paper_id, registry.repository_id)
         assert task.future.done()
         next_task = submit(registry, 'after-diagnostic', [BranchSpec('empty', lambda _: None)])
         assert next_task.future.result(.5).collection_status == 'completed'
@@ -171,8 +135,10 @@ def test_admitted_before_registration_is_atomic_against_download(tmp_path):
     path = workspace(tmp_path)
     registry = WorkspaceRegistry(path, factory=IndependentClientFactory(tmp_path / 'config.yaml'))
     try:
-        args = dict(direct_ids=ExternalIds(doi='10.1234/same'), metadata=PaperMetadata(title='Same'),
-                    branches=[BranchSpec('empty', lambda _: None)])
+        with PaperRepository.open(path) as repository:
+            paper = admit_test_paper(repository, direct_ids=ExternalIds(doi='10.1234/same'),
+                                     metadata=PaperMetadata(title='Same')).paper
+        args = dict(token=paper.token, branches=[BranchSpec('empty', lambda _: None)])
         with ThreadPoolExecutor(max_workers=8) as pool:
             handles = list(pool.map(lambda _: registry.admit(**args), range(20)))
         assert all(handle is handles[0] for handle in handles)
@@ -249,7 +215,7 @@ def test_failure_retains_incremental_results_and_occupancy_until_cleanup_then_re
             assert paper.collection_status == 'running'
             assert {b.name: b.state for b in paper.collection.branches} == {
                 'success': 'completed', 'failure': 'failed', 'cleanup': 'queued'}
-        assert registry.busy(task.paper_id, registry.workspace_id)
+        assert registry.busy(task.paper_id, registry.repository_id)
         with pytest.raises(InvalidPaperState):
             reserve_body(registry, task.paper_id)
         with pytest.raises(InvalidPaperState):
@@ -316,7 +282,7 @@ def test_queued_cancel_and_expiry_never_create_clients_or_native_pages(tmp_path)
         cancelled = submit(registry, 'cancelled', [BranchSpec('late', lambda _: pytest.fail('cancelled started'))])
         expired = submit(registry, 'expired', [BranchSpec('late', lambda _: pytest.fail('expired started'))],
                          caller_deadline=time.monotonic() + .03)
-        assert registry.cancel_paper(cancelled.paper_id, cancelled.workspace_id)
+        assert registry.cancel_paper(cancelled.paper_id, cancelled.repository_id)
         cancelled_collection = cancelled.future.result(2).collection
         expired_collection = expired.future.result(2).collection
         assert (cancelled_collection.status, cancelled_collection.reason) == ('cancelled', 'cancelled')
@@ -364,52 +330,6 @@ def test_queued_collection_starts_one_budget_after_claiming_execution(tmp_path, 
         release.set()
         assert waiting.future.result(3).collection_status == 'completed'
         assert observed == [600, 510]
-    finally:
-        release.set()
-        registry.shutdown()
-        registry.join()
-
-
-def test_reject_restore_blocks_old_writes_and_occupancy_until_actual_worker_exit(tmp_path):
-    path = workspace(tmp_path)
-    entered, release = Event(), Event()
-    contexts = []
-    registry = WorkspaceRegistry(path, factory=IndependentClientFactory(tmp_path / 'config.yaml'))
-
-    def collect(context):
-        contexts.append(context)
-        context.emit(MetadataDelta(abstract='Before reject'), sequence=1)
-        entered.set()
-        assert release.wait(3)
-        context.emit(MetadataDelta(abstract='After restore'), sequence=2)
-
-    try:
-        task = submit(registry, 'reject', [BranchSpec('metadata', collect)])
-        assert entered.wait(2)
-        with PaperRepository.open(path) as repository:
-            paper = repository.exclude(repository.get(task.paper_id).token)
-        assert paper.excluded
-        registry.cancel_paper(task.paper_id, task.workspace_id)
-        with PaperRepository.open(path) as repository:
-            paper = repository.restore(repository.get(task.paper_id).token)
-            assert not paper.excluded
-            with pytest.raises(InvalidPaperState):
-                repository.clear_metadata(paper.token)
-        with pytest.raises(InvalidPaperState):
-            reserve_body(registry, task.paper_id)
-        # A separate Paper still writes while the first Paper cleans up.
-        other = submit(registry, 'unrelated', [BranchSpec('metadata', lambda _: MetadataDelta(abstract='Other'))])
-        assert other.future.result(3).metadata.abstract == 'Other'
-        release.set()
-        assert task.future.result(3).collection_status == 'cancelled'
-        retry = registry.retry(task.paper_id, branches=[BranchSpec('metadata', lambda _: MetadataDelta(ordinary_dates=('2026-11',)))])
-        assert retry.future.result(3).collection.attempt == 2
-        with pytest.raises(StaleWriteError):
-            contexts[0].emit(MetadataDelta(ordinary_dates=('2025-01-01',)), sequence=3)
-        with PaperRepository.open(path) as repository:
-            paper = repository.get(task.paper_id)
-            assert paper.metadata.abstract == 'Before reject'
-            assert paper.metadata.ordinary_dates == ('2026-11',)
     finally:
         release.set()
         registry.shutdown()
@@ -488,7 +408,7 @@ def test_recheck_authority_at_register_and_dispatch_prevents_late_execution(tmp_
     registry = WorkspaceRegistry(path, factory=IndependentClientFactory(tmp_path / 'config.yaml'),
         authority_capture=lambda service_id, providers: authority, limit=1, group_limit=1)
     try:
-        task = registry.admit(direct_ids=ExternalIds(doi='10.1234/revoked'),
+        task = submit_test_collection(registry, register=False, direct_ids=ExternalIds(doi='10.1234/revoked'),
             metadata=PaperMetadata(title='Revoked'), service_id='a',
             branches=[BranchSpec('late', lambda _: pytest.fail('revoked started'))])
         authority.revoked.set()
@@ -721,7 +641,7 @@ def test_parent_deadline_cancels_exact_native_task_but_waits_actual_request_term
         registry.join()
 
 
-def test_independent_client_survives_source_run_close_and_unrelated_paper_cancel(tmp_path, monkeypatch):
+def test_independent_client_survives_another_client_close_and_unrelated_paper_cancel(tmp_path, monkeypatch):
     from allfold.providers import integrated
     from http_test_helpers import http_server, isolate_proxy_environment
 
@@ -754,9 +674,9 @@ def test_independent_client_survives_source_run_close_and_unrelated_paper_cancel
             context.emit(MetadataDelta(abstract=result['abstract']), sequence=1)
 
         try:
-            task = submit(registry, 'http', [BranchSpec('metadata', collect, providers=('crossref',))], source_run_id='finished-source-run')
+            task = submit(registry, 'http', [BranchSpec('metadata', collect, providers=('crossref',))])
             assert collector_started.wait(2)
-            unrelated = registry.admit(direct_ids=ExternalIds(doi='10.1234/unrelated-cancel'),
+            unrelated = submit_test_collection(registry, register=False, direct_ids=ExternalIds(doi='10.1234/unrelated-cancel'),
                 metadata=PaperMetadata(title='Unrelated'), branches=[BranchSpec('unused', lambda _: None)])
             registry.cancel_paper(unrelated.paper_id)
             registry.register(unrelated).future.result(3)
@@ -882,7 +802,7 @@ def test_closed_factory_submission_failure_and_admit_shutdown_have_explicit_term
         task = submit(registry, 'submission-failed', [BranchSpec('never', lambda _: pytest.fail('submission failure executed'))])
         assert task.future.result(3).collection_status == 'failed'
         monkeypatch.undo()
-        queued = registry.admit(direct_ids=ExternalIds(doi='10.1234/shutdown-gap'),
+        queued = submit_test_collection(registry, register=False, direct_ids=ExternalIds(doi='10.1234/shutdown-gap'),
             metadata=PaperMetadata(title='Queued'), branches=[BranchSpec('never', lambda _: pytest.fail('shutdown gap executed'))])
         registry.shutdown()
         registry.join()
@@ -898,13 +818,13 @@ def test_first_lifecycle_bind_interrupts_old_tasks_once_without_network_or_repla
     path = workspace(tmp_path)
     old_lifecycle = uuid4()
     with PaperRepository.open(path) as repository:
-        admission = repository.admit_collection(repository.workspace_id, lifecycle_id=old_lifecycle,
+        admission = queue_test_collection(repository, lifecycle_id=old_lifecycle,
             branches=('successful', 'unfinished'), direct_ids=ExternalIds(doi='10.1234/interrupted'),
             metadata=PaperMetadata(title='Interrupted'))
         repository.mark_collection_running(admission.token)
         repository.commit_collection_branch(admission.token, 'successful', sequence=1,
             delta=MetadataDelta(abstract='Durable increment'), outcome='completed')
-        completed = repository.admit_collection(repository.workspace_id, lifecycle_id=old_lifecycle,
+        completed = queue_test_collection(repository, lifecycle_id=old_lifecycle,
             branches=(), direct_ids=ExternalIds(doi='10.1234/previously-empty'), metadata=PaperMetadata(title='Empty'))
         repository.finish_collection(completed.token)
     factory = IndependentClientFactory(tmp_path / 'config.yaml')
@@ -999,7 +919,7 @@ def test_dynamic_registry_admits_new_service_during_work_and_reuses_idle_schedul
         registry.join()
 
 
-def test_collection_diagnostics_preserve_captured_attempt_and_source_without_history_growth(tmp_path):
+def test_collection_diagnostics_preserve_captured_attempt_without_history_growth(tmp_path):
     import io
     import json
     import zipfile
@@ -1009,7 +929,7 @@ def test_collection_diagnostics_preserve_captured_attempt_and_source_without_his
     store = DiagnosticStore(tmp_path / 'config.yaml', root=tmp_path / 'logs')
     registry = WorkspaceRegistry(path, factory=IndependentClientFactory(tmp_path / 'config.yaml'), diagnostics=store)
     try:
-        task = submit(registry, 'diagnostic', [BranchSpec('empty', lambda _: None)], source_run_id='source-run')
+        task = submit(registry, 'diagnostic', [BranchSpec('empty', lambda _: None)])
         assert task.future.result(3).collection_status == 'completed'
         with zipfile.ZipFile(io.BytesIO(store.export())) as archive:
             events = [json.loads(line) for line in archive.read('events.jsonl').decode().splitlines()]
@@ -1017,8 +937,8 @@ def test_collection_diagnostics_preserve_captured_attempt_and_source_without_his
         assert [event['collection_status'] for event in collection] == ['queued']
         with PaperRepository.open(path) as repository:
             assert repository.get(task.paper_id).collection_status == 'completed'
-        assert all(event['workspace_id'] == str(task.workspace_id) and event['paper_id'] == str(task.paper_id)
-                   and event['attempt'] == 1 and event['parent_task_id'] == 'source-run' for event in collection)
+        assert all(event['repository_id'] == str(task.repository_id) and event['paper_id'] == str(task.paper_id)
+                   and event['attempt'] == 1 for event in collection)
         assert store.history()['records'] == []
     finally:
         registry.shutdown()
@@ -1031,12 +951,12 @@ def test_close_admission_does_not_cancel_until_shutdown_and_unregistered_cancel_
     registry = WorkspaceRegistry(path, factory=IndependentClientFactory(tmp_path / 'config.yaml'), bridge=bridge,
         authority_capture=lambda service_id, providers: Authority(service_id))
     try:
-        task = registry.admit(direct_ids=ExternalIds(doi='10.1234/not-registered'), metadata=PaperMetadata(title='Unregistered'),
+        task = submit_test_collection(registry, register=False, direct_ids=ExternalIds(doi='10.1234/not-registered'), metadata=PaperMetadata(title='Unregistered'),
             service_id='a', branches=[BranchSpec('never', lambda _: pytest.fail('cancelled registration started'))])
         assert registry.cancel_services(('a',)) == (task,)
         assert task.future.result(3).collection_status == 'cancelled'
         assert registry.register(task) is task
-        queued = registry.admit(direct_ids=ExternalIds(doi='10.1234/close-admission'), metadata=PaperMetadata(title='Close'),
+        queued = submit_test_collection(registry, register=False, direct_ids=ExternalIds(doi='10.1234/close-admission'), metadata=PaperMetadata(title='Close'),
             branches=[BranchSpec('never', lambda _: pytest.fail('closed admission started'))])
         bridge.cancelled.clear()
         registry.close_admission()
@@ -1072,7 +992,7 @@ def test_prepare_cancel_is_atomic_without_native_callbacks(tmp_path):
     registry = WorkspaceRegistry(path, factory=IndependentClientFactory(tmp_path / 'config.yaml'), bridge=bridge,
         authority_capture=lambda service_id, providers: Authority(service_id))
     try:
-        task = registry.admit(direct_ids=ExternalIds(doi='10.1234/prepared-cancel'), metadata=PaperMetadata(title='Cancel'),
+        task = submit_test_collection(registry, register=False, direct_ids=ExternalIds(doi='10.1234/prepared-cancel'), metadata=PaperMetadata(title='Cancel'),
             service_id='a', branches=[BranchSpec('never', lambda _: pytest.fail('cancel preparation started'))])
         bridge.cancelled.clear()
         captured = registry.prepare_cancel_services(('a',))
@@ -1153,7 +1073,7 @@ def test_base_is_queued_before_branch_authority_failure_and_independent_branch_s
             assert paper.collection.active
         with pytest.raises(InvalidPaperState):
             reserve_body(registry, task.paper_id)
-        assert registry.admit(direct_ids=ExternalIds(doi='10.1234/authority-gap'),
+        assert submit_test_collection(registry, register=False, direct_ids=ExternalIds(doi='10.1234/authority-gap'),
             metadata=PaperMetadata(title='Repeat'), branches=task.branches) is task
         finish_capture.set()
         api_release.set()
@@ -1253,7 +1173,7 @@ def test_same_paper_branches_overlap_with_thread_owned_client_cache_and_sqlite(t
         registry.shutdown(); registry.join(); real.close()
 
 
-@pytest.mark.parametrize('change', ['notes', 'abstract', 'body', 'reject_restore', 'clear', 'rebuild', 'attempt', 'workspace'])
+@pytest.mark.parametrize('change', ['title', 'abstract', 'body', 'membership', 'attempt', 'repository'])
 def test_retry_final_admission_uses_original_paper_and_attempt_after_access_capture(tmp_path, change):
     from uuid import uuid4
     from library_helpers import seed_body
@@ -1275,29 +1195,20 @@ def test_retry_final_admission_uses_original_paper_and_attempt_after_access_capt
         failed = task.future.result(3)
         original = failed.token
         def edit_during_capture():
-            if change == 'workspace':
+            if change == 'repository':
                 (path / 'papers.sqlite').rename(path / 'retired.sqlite')
                 with PaperRepository.create(path):
                     pass
                 return
             with PaperRepository.open(path) as repository:
-                if change in {'notes', 'abstract'}:
+                if change in {'title', 'abstract'}:
                     repository.edit_metadata(original, {change: 'Manual value'})
                 elif change == 'body':
                     associated = seed_body(repository, original, 'Documents/existing.pdf')
-                    repository.clear_current_body(associated.token, associated.body)
-                elif change in {'reject_restore', 'clear', 'rebuild'}:
-                    rejected = repository.exclude(original)
-                    if change == 'reject_restore':
-                        repository.restore(rejected.token)
-                    else:
-                        cleared = repository.clear_metadata(rejected.token)
-                        released = repository.unexclude(cleared.token)
-                        if change == 'rebuild':
-                            rebuilt = repository.admit_collection(repository.workspace_id, lifecycle_id=uuid4(), branches=(),
-                                direct_ids=ExternalIds(doi='10.1234/retry-race'), metadata=PaperMetadata(title='Rebuilt metadata'),
-                                expected_token=released.token, allow_rebuild=True)
-                            repository.finish_collection(rebuilt.token)
+                    repository.mark_body_missing(associated.token, associated.body)
+                elif change == 'membership':
+                    repository.exclude(research_fixture(repository).id,
+                                       direct_ids=ExternalIds(doi='10.1234/retry-race'))
                 else:
                     other = repository.retry_collection(original, expected_attempt=1, lifecycle_id=uuid4(), branches=('api',))
                     repository.commit_collection_branch(other.token, 'api', sequence=1, outcome='failed')
@@ -1305,12 +1216,12 @@ def test_retry_final_admission_uses_original_paper_and_attempt_after_access_capt
         mutate = edit_during_capture
         arguments = dict(branches=[BranchSpec('api', lambda _: MetadataDelta(abstract='Automatic result'))],
             expected_token=original, expected_attempt=1)
-        if change in {'notes', 'abstract', 'body'}:
+        if change in {'title', 'abstract', 'membership'}:
             result = registry.retry(failed.id, **arguments).future.result(3)
             assert result.collection.attempt == 2 and result.collection_status == 'completed'
             assert result.metadata.abstract == ('Manual value' if change == 'abstract' else 'Automatic result')
-            if change == 'notes':
-                assert result.metadata.notes == 'Manual value'
+            if change == 'title':
+                assert result.metadata.title == 'Manual value'
             with PaperRepository.open(path) as repository:
                 with pytest.raises(StaleWriteError):
                     repository.commit_collection_branch(task.token, 'api', sequence=2,
@@ -1320,17 +1231,15 @@ def test_retry_final_admission_uses_original_paper_and_attempt_after_access_capt
                 registry.retry(failed.id, **arguments)
             assert not registry.active
             with PaperRepository.open(path) as repository:
-                if change == 'workspace':
-                    assert repository.workspace_id != failed.workspace_id and repository.list_papers() == ()
+                if change == 'repository':
+                    assert repository.repository_id != failed.repository_id and repository.list_papers() == ()
                 else:
                     current = repository.get(failed.id)
-                    if change == 'clear':
-                        assert current.collection is None
-                    elif change == 'rebuild':
-                        assert current.metadata.title == 'Rebuilt metadata'
-                        assert current.collection_status == 'completed' and current.collection.attempt == 1
+                    if change == 'body':
+                        assert current.body_acquired and current.body is None
+                        assert current.collection.attempt == 1
                     else:
-                        assert current.collection.attempt == (2 if change == 'attempt' else 1)
+                        assert current.collection.attempt == 2
     finally:
         registry.shutdown()
         registry.join()

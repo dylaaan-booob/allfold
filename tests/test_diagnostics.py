@@ -337,3 +337,24 @@ def test_recent_export_uses_one_seven_day_utc_window_but_task_export_keeps_older
     assert any(event['runtime_id'] == 'old_runtime' for event in
                (json.loads(line) for line in explicit['events.jsonl'].splitlines()))
     assert json.loads(explicit['manifest.json'])['collection_range'] is None
+
+
+def test_diagnostics_reopen_keeps_login_and_drops_retired_monitor_observations(tmp_path):
+    config, root = tmp_path / 'config.yaml', tmp_path / 'logs'
+    store = DiagnosticStore(config, root=root, runtime_id='previous')
+    assert store.begin('prepare', 'retained_service')
+    assert store.finish('retained_service', 'opened')
+    history_path = root / 'scopes' / store.scope_id / 'python' / 'history.json'
+    payload = json.loads(history_path.read_text())
+    old = {**payload['records'][0], 'kind': 'run', 'task_id': 'retired-search',
+           'details': {'run_sources': [{'provider': 'PRIVATE_LEGACY_INPUT'}]}}
+    payload['records'].append(old)
+    history_path.write_text(json.dumps(payload))
+
+    reopened = DiagnosticStore(config, root=root, runtime_id='current')
+    record, = reopened.history()['records']
+    assert record['task_id'] == 'retained_service' and record['outcome'] == 'opened'
+    assert not reopened.begin('run', 'new-monitor-run')
+    exported = bundle(reopened)
+    assert 'retired-search' not in exported['summary.json']
+    assert 'PRIVATE_LEGACY_INPUT' not in ''.join(exported.values())

@@ -238,7 +238,7 @@ const page=renderer({workspaceNavigation:{current:()=>'library'},
   allfoldAppearance:{current:{palette:'custom',resolvedMode:'dark',reducedMotion:true}}});
 withLogContext({workflow_id:'login_workflow',task_id:'login_task',request_id:'native_request'},()=>{
   const error=new TypeError('PRIVATE_SENTINEL title, token and configuration path');
-  error.stack='PRIVATE_SENTINEL\n    at fail ('+origin+'/static/ui/ui-transitions.js:19:8)';
+  error.stack='PRIVATE_SENTINEL\n    at fail ('+origin+'/static/ui/workspace.js:19:8)';
   page.emit('error',new ErrorEvent({error}));
   page.emit('unhandledrejection',{reason:{message:'PRIVATE_SENTINEL',url:'https://private.test'}});
   page.window.allfoldUIDiagnostics.introFailure(error);
@@ -257,7 +257,7 @@ withLogContext({workflow_id:'login_workflow',task_id:'login_task',request_id:'na
         runtime = next(e for e in faults if e['ui_category'] == 'runtime')
         assert runtime == dict(schema_version=1, time=runtime['time'], level='error', source='electron',
             event='ui_exception', code='ui_exception', runtime_id='ui_fixture', scope_id=store.scope_id,
-            ui_category='runtime', ui_error_type='TypeError', ui_script='ui-transitions.js', ui_line=19, ui_column=8,
+            ui_category='runtime', ui_error_type='TypeError', ui_script='workspace.js', ui_line=19, ui_column=8,
             ui_view='library', ui_layout='array', ui_palette='custom', ui_mode='dark', ui_reduced_motion=True,
             ui_viewport_width=1280, ui_viewport_height=720)
         assert all(not {'workflow_id', 'task_id', 'request_id'} & e.keys() for e in faults)

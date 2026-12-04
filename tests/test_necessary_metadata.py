@@ -5,6 +5,7 @@ import httpx
 import pytest
 
 from allfold.models import Author, ExternalIds, MetadataSource, ProviderWorkEvidence
+from library_helpers import submit_test_collection
 
 
 def record(provider='crossref', doi='10.5555/formal', **values):
@@ -59,7 +60,7 @@ def test_provider_change_during_client_close_keeps_completed_lookup_evidence(tmp
     host = WorkspaceTaskHost(config, factory=IndependentClientFactory(config, client_factory=clients))
     registry = host.current()
     try:
-        task = registry.submit(direct_ids=ExternalIds(doi='10.5555/formal', pmid='42'),
+        task = submit_test_collection(registry, direct_ids=ExternalIds(doi='10.5555/formal', pmid='42'),
             metadata=PaperMetadata(title='Formal', publication_type='journal'), branches=(
                 necessary_metadata_branch(providers=('pubmed',), discover_relations=False,
                     required=(NecessaryRequest('pubmed', 'pmid', '42', 'summary'),)),))
@@ -111,7 +112,7 @@ def execute(tmp_path, branch, *, transport, metadata=None, on_task=None, direct_
             pass
     registry = WorkspaceRegistry(path, factory=factory, authority_capture=lambda *_: Authority())
     try:
-        task = registry.submit(direct_ids=direct_ids or ExternalIds(doi='10.5555/formal'),
+        task = submit_test_collection(registry, direct_ids=direct_ids or ExternalIds(doi='10.5555/formal'),
             metadata=metadata or PaperMetadata(title='Original', journal='Journal', publication_type='journal'),
             additional_identities=additional_identities, branches=(branch,))
         if on_task:
@@ -503,14 +504,14 @@ def test_guarded_read_never_renews_captured_abstract_generation(tmp_path):
         first = context.read_paper()
         with PaperRepository.open(tmp_path / 'workspace') as repository:
             changed = repository.edit_metadata(first.token, {'abstract': 'User edit'})
-            repository.edit_metadata(changed.token, {'abstract': None, 'notes': 'User note'})
+            repository.edit_metadata(changed.token, {'abstract': None, 'title': 'Manual title'})
         current = context.read_paper()
         captured.append((token, context.token, current.abstract_generation))
         context.emit(MetadataDelta(abstract='Stale automatic value', ordinary_dates=('2026-02',)), sequence=1)
     paper, _ = execute(tmp_path, BranchSpec('read', collect), transport=lambda _: pytest.fail('Unexpected HTTP'))
     original, current, generation = captured[0]
     assert original is current and generation != original.write.abstract_generation
-    assert paper.metadata.abstract is None and paper.metadata.notes == 'User note'
+    assert paper.metadata.abstract is None and paper.metadata.title == 'Manual title'
     assert paper.metadata.ordinary_dates == ('2026-02',)
 
 
@@ -688,7 +689,7 @@ def test_cancellation_during_response_discards_candidate_and_waits_for_client_cl
             'DOI': '10.5555/formal', 'type': 'journal-article', 'abstract': 'Must not commit'}]}})
     def cancel(registry, task):
         assert entered.wait(2)
-        assert registry.cancel_paper(task.paper_id, task.workspace_id)
+        assert registry.cancel_paper(task.paper_id, task.repository_id)
         assert not task.future.done()
         finish.set()
     paper, clients = execute(tmp_path, necessary_metadata_branch(providers=('crossref',)),

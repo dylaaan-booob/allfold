@@ -1,4 +1,4 @@
-"""Integrated Run exhausts scoped results without application quotas."""
+"""Provider queries exhaust scoped results across pages."""
 from datetime import date
 
 import httpx
@@ -20,11 +20,11 @@ def test_discovery_retains_all_5100_results_across_51_pages():
         numbers = range(offset, offset + 100)
         next_cursor = str(offset + 100) if offset + 100 < total else None
         body = {'results': [{'id': f'https://openalex.org/W{n + 1}', 'title': 'Learning',
-                'primary_location':{'source':{'id':'https://openalex.org/S1','issn':['1234-567X']}}} for n in numbers],
+                'primary_location':{'source':{'id':'https://openalex.org/S1','issn':['1234-5679']}}} for n in numbers],
                     'meta': {'count': total, 'next_cursor': next_cursor}}
         return httpx.Response(200, json=body)
 
-    source = SourceScope('journal', 'Journal', issns=('1234-567X',))
+    source = SourceScope('journal', 'Journal', issns=('1234-5679',))
     with DiscoveryClient(provider, api_key='fixture',transport=httpx.MockTransport(handler), interval=0) as client:
         result = client.discover(source, parse_keyword_expression('learning'), date(2026, 1, 1), date(2026, 12, 31))
     assert result.status == 'complete'

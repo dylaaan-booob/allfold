@@ -156,7 +156,7 @@ def test_partial_save_publishes_the_committed_settings_and_structure(tmp_path, m
             assert actual['library']['groups'] == groups
 
 
-def test_saved_workspace_switch_advances_context_before_new_library_exists(tmp_path):
+def test_saved_repository_path_change_advances_context_before_initialization(tmp_path):
     from allfold.persistence.paper_repository import PaperRepository
     from settings_api_helpers import form
 
@@ -164,7 +164,7 @@ def test_saved_workspace_switch_advances_context_before_new_library_exists(tmp_p
     initial_path = tmp_path / 'workspace'
     initial_path.mkdir()
     with PaperRepository.create(initial_path) as repository:
-        initial_workspace = str(repository.workspace_id)
+        initial_repository = str(repository.repository_id)
     target = tmp_path / 'new-workspace'
     origin = 'http://127.0.0.1:18767'
     with TestClient(create_app(config, electron_bridge=OfflineBridge()), base_url=origin) as client:
@@ -172,7 +172,7 @@ def test_saved_workspace_switch_advances_context_before_new_library_exists(tmp_p
         with client.websocket_connect('ws://127.0.0.1:18767/api/business/ws', headers={'origin': origin}) as socket:
             socket.send_json({'type': 'auth', 'token': token})
             ready = socket.receive_json()
-            assert client.get('/api/ui/workspace').json()['workspace_id'] == initial_workspace
+            assert client.get('/api/ui/workspace').json()['repository_id'] == initial_repository
             library = client.get('/api/ui/library')
             old_context = library.headers['x-allfold-state-context']
             cover = '/api/ui/library/covers/0006-341X'
@@ -187,7 +187,7 @@ def test_saved_workspace_switch_advances_context_before_new_library_exists(tmp_p
                 event = socket.receive_json()
             assert event['type'] == 'resync' and event['reason'] == 'context'
             current = client.get('/api/ui/workspace').json()
-            assert current['workspace_id'] is None and not current['initialized']
+            assert current['repository_id'] is None and not current['initialized']
             stale = {'x-allfold-state-context': old_context}
             assert client.get('/api/ui/library', headers=stale).status_code == 409
             assert client.get(cover + '/detail', headers=stale).status_code == 409

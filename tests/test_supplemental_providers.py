@@ -148,7 +148,7 @@ def test_biorxiv_follows_known_formal_doi_to_original_versions_without_year_limi
     formal = ProviderWorkEvidence(provenance=MetadataSource(provider="europe_pmc", record_id="MED:42",
         retrieved_at=datetime(2026, 1, 1, tzinfo=timezone.utc), role="discovery"),
         title="Formal", journal="Journal", publication_date="2026-01-02", publication_type="journal",
-        monitor_journal_issns=("0006-341X",), external_ids=ExternalIds(doi="10.5555/formal"))
+        journal_issns=("0006-341X",), external_ids=ExternalIds(doi="10.5555/formal"))
     result = canonicalize_records((formal, *records))
     assert not result.issues
     assert len(result.papers) == 2

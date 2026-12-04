@@ -1,21 +1,20 @@
-"""Workspace selection and configuration acceptance through the local API."""
+"""Repository paths and Research Workspace lifecycle through the local API."""
 
 from contextlib import closing
 import sqlite3
 import unicodedata
+from uuid import UUID
 
 from fastapi.testclient import TestClient
 import pytest
 import yaml
 
-from allfold.application.run_commit import capture_run_workspace
 from allfold.models import ExternalIds
 from allfold.persistence.paper_models import PaperMetadata
-from allfold.persistence.paper_repository import PaperRepository
+from allfold.persistence.paper_repository import InvalidPaperState, PaperRepository
 from allfold.web.app import create_app
 from allfold.web.business_state import CONTEXT_HEADER
 from electron_test_helpers import OfflineBridge
-from library_helpers import seed_uncollected_paper
 from safety_config_helpers import current_library
 from settings_api_helpers import form
 
@@ -40,6 +39,17 @@ def _save(client, value):
     state = client.get('/api/ui/settings').json()
     return client.post('/settings/save', data=form(state) | {'output_dir': str(value)})
 
+def _research(client, *, name=None, workspace_id=None, action=None, repository_id=None, headers=None):
+    scope = client.get('/api/ui/workspace')
+    values = {'csrf_token': scope.json().get('csrf_token') or client.app.state.csrf_token,
+              'repository_id': repository_id if repository_id is not None else scope.json().get('repository_id')}
+    if name is not None:
+        values['name'] = name
+    path = '/api/research/workspaces'
+    if workspace_id is not None:
+        path += f'/{workspace_id}/{action}'
+    return client.post(path, json=values, headers=headers or {CONTEXT_HEADER: scope.headers[CONTEXT_HEADER]})
+
 
 @pytest.mark.parametrize('existing_empty', [False, True])
 def test_external_settings_switch_and_restart(tmp_path, monkeypatch, existing_empty):
@@ -47,8 +57,10 @@ def test_external_settings_switch_and_restart(tmp_path, monkeypatch, existing_em
     old = config.parent / 'workspace'
     old.mkdir()
     with PaperRepository.create(old) as library:
-        seed_uncollected_paper(library, old, direct_ids=ExternalIds(doi='10.5555/old'),
-                               metadata=PaperMetadata(title='Original Workspace'))
+        workspace = library.create_workspace('Existing topic')
+        library.admit_paper(workspace.id, direct_ids=ExternalIds(doi='10.5555/old'),
+                            metadata=PaperMetadata(title='Existing shared Paper'))
+        original_repository_id = str(library.repository_id)
     body = old / 'Documents' / 'old.pdf'
     body.parent.mkdir(exist_ok=True)
     body.write_bytes(b'%PDF-local')
@@ -61,6 +73,8 @@ def test_external_settings_switch_and_restart(tmp_path, monkeypatch, existing_em
     with client:
         before = (old / 'papers.sqlite').read_bytes()
         prior = client.get('/api/ui/workspace')
+        old_authority = app.state.workspace_tasks.capture_inputs()
+        assert prior.json()['repository_id'] == original_repository_id
         saved = _save(client, external)
         assert saved.json()['saved'], saved.text
         assert saved.headers[CONTEXT_HEADER] != prior.headers[CONTEXT_HEADER]
@@ -70,16 +84,26 @@ def test_external_settings_switch_and_restart(tmp_path, monkeypatch, existing_em
             assert not external.exists()
         assert not client.get('/api/ui/workspace').json()['initialized']
         assert (old / 'papers.sqlite').read_bytes() == before and body.read_bytes() == b'%PDF-local'
-        with capture_run_workspace(config, inputs=app.state.workspace_tasks.capture_inputs()) as run:
-            assert run.config.output_dir == external
-            workspace_id = str(run.workspace_id)
-        assert client.get('/api/ui/workspace').json()['workspace_id'] == workspace_id
+        with pytest.raises(InvalidPaperState):
+            old_authority.verify()
+        stale = _research(client, name='Stale topic', repository_id=original_repository_id,
+                          headers={CONTEXT_HEADER: prior.headers[CONTEXT_HEADER]})
+        assert stale.status_code == 409
+        created = _research(client, name='New topic')
+        assert created.status_code in {200, 201}, created.text
+        repository_id = created.json()['repository_id']
+        assert repository_id != original_repository_id
+        assert client.get('/api/ui/workspace').json()['repository_id'] == repository_id
 
     restarted, client = _open(config)
     with client:
-        assert client.get('/api/ui/workspace').json()['workspace_id'] == workspace_id
+        assert client.get('/api/ui/workspace').json()['repository_id'] == repository_id
         assert restarted.state.workspace_tasks.current().workspace == external
-        assert client.get('/api/ui/settings/reset-preview').json()['reset_plan']['workspace'] == str(external)
+        assert client.get('/api/ui/settings').json()['values']['output_dir'] == str(external)
+        stale = _research(client, name='Wrong repository', repository_id=original_repository_id)
+        assert stale.status_code == 409
+        after = client.get('/api/research/workspaces').json()
+        assert [item['name'] for item in after['workspaces']] == ['New topic']
 
         # On filesystems where the spelling is an alias rather than a different
         # directory, saving it keeps the original business context and binding.
@@ -131,7 +155,7 @@ def test_unsafe_path_refused_at_save_reload_task_and_startup(tmp_path, kind):
         token = app.state.csrf_token
         assert not client.post('/settings/reload', data={
             'csrf_token': token, 'reload_step': 'confirm', 'reload_word': 'RELOAD'}).json()['saved']
-        assert client.post('/api/ui/run', json={'csrf_token': token}).status_code == 409
+        assert _research(client, name='Unsafe path must refuse admission').status_code == 409
         assert app.state.workspace_tasks.accepted.config.output_dir == config.parent / 'workspace'
 
     restarted, client = _open(config, native_state_paths=(protected,))
@@ -158,7 +182,7 @@ def test_explicit_save_repairs_an_external_file_edit_without_adopting_it(tmp_pat
         assert file.read_bytes() == b'Keep me'
 
 
-def test_reset_cannot_refresh_a_missing_workspace_under_a_replaced_parent(tmp_path):
+def test_initialization_cannot_follow_a_replaced_parent(tmp_path):
     config = _config(tmp_path)
     parent = tmp_path / 'parent'
     parent.mkdir()
@@ -169,12 +193,9 @@ def test_reset_cannot_refresh_a_missing_workspace_under_a_replaced_parent(tmp_pa
     app, client = _open(config)
     with client:
         before = app.state.workspace_tasks.accepted
-        preview = client.get('/api/ui/settings/reset-preview').json()
-        assert preview['reset_token']
         parent.rename(parent.with_name('retired'))
         parent.mkdir()
-        response = client.post('/settings/workspace-reset', data={
-            'csrf_token': app.state.csrf_token, 'reset_token': preview['reset_token']})
+        response = _research(client, name='Refused')
         assert response.status_code == 409
         assert app.state.workspace_tasks.accepted is before
         assert not workspace.exists()
@@ -195,9 +216,9 @@ def test_protected_native_directory_rejects_os_equivalent_spelling(tmp_path):
         assert not list(native.iterdir())
 
 
-def test_failed_first_run_can_reset_its_new_external_directory_in_the_same_session(tmp_path, monkeypatch):
+def test_failed_initialization_preserves_files_and_allows_selecting_a_safe_location(tmp_path, monkeypatch):
     config = _config(tmp_path)
-    workspace = tmp_path / 'Workspace with a failed initialization'
+    workspace = tmp_path / 'Repository with a failed initialization'
     app, client = _open(config)
 
     def fail(*_args, **_kwargs):
@@ -205,18 +226,68 @@ def test_failed_first_run_can_reset_its_new_external_directory_in_the_same_sessi
 
     with client:
         assert _save(client, workspace).json()['saved']
-        csrf = app.state.csrf_token
         with monkeypatch.context() as fault:
             fault.setattr(PaperRepository, 'create', fail)
-            response = client.post('/api/ui/run', json={'csrf_token': csrf})
+            response = _research(client, name='Cannot complete')
             assert response.status_code == 409
         assert workspace.is_dir()
         assert not (workspace / 'papers.sqlite').exists()
-        preview = client.get('/api/ui/settings/reset-preview').json()
-        assert preview['reset_token'], preview
-        response = client.post('/settings/workspace-reset', data={
-            'csrf_token': csrf, 'reset_token': preview['reset_token']})
-        assert response.json()['reset_success'], response.text
-        assert not workspace.exists()
-        with capture_run_workspace(config, inputs=app.state.workspace_tasks.capture_inputs()):
-            assert (workspace / 'papers.sqlite').is_file()
+        assert client.post('/settings/workspace-reset', data={'csrf_token': app.state.csrf_token}).status_code == 404
+
+        new = tmp_path / 'New safe Repository'
+        assert _save(client, new).json()['saved']
+        assert _research(client, name='Created in new Repository').status_code in {200, 201}
+        assert (new / 'papers.sqlite').is_file()
+        assert workspace.is_dir()
+
+
+def test_research_lifecycle_has_explicit_targets_and_preserves_global_state(tmp_path):
+    config = _config(tmp_path)
+    root = config.parent / 'workspace'
+    yaml_before = config.read_bytes()
+    _, client = _open(config)
+    with client:
+        context = client.get('/api/ui/workspace').headers[CONTEXT_HEADER]
+        assert client.get('/api/research/workspaces').json()['workspaces'] == []
+        services_before = client.get('/api/ui/browser-services').json()
+        library_before = client.get('/api/ui/library').json()['library']
+        assert client.get('/api/ui/settings').json()['values']['output_dir'] == 'workspace'
+        assert client.get('/api/login/state').is_success
+        assert not root.exists()
+
+        a = _research(client, name='Topic A').json()
+        b = _research(client, name='Topic B').json()
+        a_id, b_id = a['workspace']['id'], b['workspace']['id']
+        repository_id = a['repository_id']
+        assert b['repository_id'] == repository_id and a_id != b_id
+
+        ids = ExternalIds(doi='10.5555/lifecycle')
+        metadata = PaperMetadata(title='Shared fixture Paper')
+        with PaperRepository.open(root) as repository:
+            paper = repository.admit_paper(UUID(a_id), direct_ids=ids, metadata=metadata).paper
+            assert repository.admit_paper(UUID(b_id), direct_ids=ids, metadata=metadata).paper.id == paper.id
+
+        def assert_members(workspace_id):
+            path = f'/api/research/workspaces/{workspace_id}'
+            details = client.get(path, params={'repository_id': repository_id}).json()
+            assert details['paper_ids'] == [str(paper.id)]
+
+        assert_members(a_id)
+        assert_members(b_id)
+        assert _research(client, workspace_id=a_id, action='rename', name='Renamed A').json()['workspace']['id'] == a_id
+        assert _research(client, workspace_id=a_id, action='delete').json()['workspace']['deleted_at']
+        assert _research(client, workspace_id=b_id, action='delete').json()['workspace']['deleted_at']
+        assert client.get('/api/ui/workspace').headers[CONTEXT_HEADER] == context
+        assert client.get('/api/ui/workspace').json()['papers'][0]['id'] == str(paper.id)
+        assert client.get('/api/ui/library').json()['library'] == library_before
+        assert client.get('/api/ui/browser-services').json() == services_before
+
+    _, client = _open(config)
+    with client:
+        listing = client.get('/api/research/workspaces').json()
+        assert listing['repository_id'] == repository_id
+        assert all(item['deleted_at'] for item in listing['workspaces'])
+        restored = _research(client, workspace_id=a_id, action='restore').json()
+        assert restored['workspace'] == {'id': a_id, 'name': 'Renamed A', 'deleted_at': None}
+        assert_members(a_id)
+        assert config.read_bytes() == yaml_before

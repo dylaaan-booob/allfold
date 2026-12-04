@@ -1,5 +1,4 @@
 """Isolated SQLite setup for application and provider regression fixtures."""
-from dataclasses import replace
 from uuid import uuid4
 
 from allfold.identifiers import strong_identifiers
@@ -8,8 +7,8 @@ from allfold.persistence.paper_repository import PaperDatabaseMissing, PaperRepo
 
 
 def research_fixture(repository):
-    return next((workspace for workspace in repository.list_workspaces() if workspace.deleted_at is None), None
-                ) or repository.create_workspace('Test Workspace')
+    active = next((workspace for workspace in repository.list_workspaces() if workspace.deleted_at is None), None)
+    return active or repository.create_workspace('Test Workspace')
 
 
 def admit_test_paper(repository, *, direct_ids, metadata, additional_identities=()):
@@ -20,8 +19,7 @@ def admit_test_paper(repository, *, direct_ids, metadata, additional_identities=
 def queue_test_collection(repository, *, direct_ids, metadata, lifecycle_id, branches, additional_identities=()):
     formal = admit_test_paper(repository, direct_ids=direct_ids, metadata=metadata,
                               additional_identities=additional_identities)
-    admission = repository.queue_collection(formal.paper.token, lifecycle_id=lifecycle_id, branches=branches)
-    return replace(admission, created=formal.created)
+    return repository.queue_collection(formal.paper.token, lifecycle_id=lifecycle_id, branches=branches)
 
 
 def submit_test_collection(registry, *, direct_ids, metadata, additional_identities=(),

@@ -21,6 +21,7 @@ from allfold.persistence.paper_models import (
     OutputOwnership, PaperMetadata, PaperRecord, PreprintResult, ResearchContext, ResearchWorkspace,
     RetryToken, WorkspaceExclusion, WriteToken,
 )
+from allfold.paper_dates import merge_dates
 from allfold.pdf_facts import discovery_target_matches, merge_discovery_facts
 
 
@@ -268,8 +269,13 @@ class PaperRepository:
 
     @staticmethod
     def _workspace(row):
-        deleted_at = datetime.fromisoformat(row['deleted_at']) if row['deleted_at'] is not None else None
-        return ResearchWorkspace(UUID(row['workspace_id']), row['name'], deleted_at)
+        try:
+            deleted_at = datetime.fromisoformat(row['deleted_at']) if row['deleted_at'] is not None else None
+            if deleted_at is not None and deleted_at.utcoffset() is None:
+                raise ValueError("Workspace deletion time requires a timezone")
+            return ResearchWorkspace(UUID(row['workspace_id']), row['name'], deleted_at)
+        except ValueError as error:
+            raise PaperDatabaseCorrupt("Invalid Research Workspace") from error
 
     @staticmethod
     def _workspace_name(name):
@@ -290,7 +296,9 @@ class PaperRepository:
     def list_workspaces(self) -> tuple[ResearchWorkspace, ...]:
         return self.research_snapshot()[1]
 
-    def workspace_snapshot(self, workspace_id: UUID):
+    def workspace_snapshot(self, workspace_id: UUID) -> tuple[
+        int, ResearchWorkspace, tuple[UUID, ...], tuple[WorkspaceExclusion, ...]
+    ]:
         with self._database.transaction() as connection:
             revision = connection.execute("SELECT revision FROM repository_state WHERE singleton = 1").fetchone()[0]
             workspace = self._workspace(self._read_workspace(connection, workspace_id))
@@ -345,7 +353,11 @@ class PaperRepository:
 
     def get_research_context(self, workspace_id: UUID) -> ResearchContext:
         with self._database.transaction() as connection:
-            return ResearchContext.model_validate_json(self._read_workspace(connection, workspace_id)['context'])
+            row = self._read_workspace(connection, workspace_id)
+            try:
+                return ResearchContext.model_validate_json(row['context'])
+            except ValueError as error:
+                raise PaperDatabaseCorrupt("Invalid Research Context") from error
 
     def set_research_context(self, workspace_id: UUID, context: ResearchContext) -> None:
         payload = ResearchContext.model_validate(context).model_dump_json()
@@ -376,7 +388,7 @@ class PaperRepository:
             if self._exclusion_ids(connection, workspace_id, known):
                 raise InvalidPaperState("This Paper is excluded from the target Workspace")
             if paper is None:
-                paper = self._create_or_match(connection, direct_ids, identities, metadata).paper
+                paper = self._create_paper(connection, direct_ids, identities, metadata)
             elif known.difference(paper.identities):
                 self._add_identities(connection, paper.id, known)
                 self._changed(connection, paper.id)
@@ -390,19 +402,21 @@ class PaperRepository:
     def remove_membership(self, workspace_id: UUID, paper_id: UUID) -> bool:
         with self._database.transaction(write=True) as connection:
             self._read_workspace(connection, workspace_id, require_active=True)
-            return self._remove_membership(connection, workspace_id, paper_id)
+            removed = self._remove_membership(connection, workspace_id, paper_id)
+            if removed:
+                self._workspace_changed(connection, workspace_id)
+            return removed
 
-    def _remove_membership(self, connection, workspace_id, paper_id):
-        removed = connection.execute("DELETE FROM workspace_membership WHERE workspace_id = ? AND paper_id = ?",
-                                     (str(workspace_id), str(paper_id))).rowcount
-        if removed:
-            self._workspace_changed(connection, workspace_id)
-        return bool(removed)
+    @staticmethod
+    def _remove_membership(connection, workspace_id, paper_id):
+        return bool(connection.execute("DELETE FROM workspace_membership WHERE workspace_id = ? AND paper_id = ?",
+                                       (str(workspace_id), str(paper_id))).rowcount)
 
     def exclude(self, workspace_id: UUID, *, direct_ids: ExternalIds, title: str | None = None,
                 additional_identities: tuple[DirectIdentity, ...] = ()) -> WorkspaceExclusion:
         identities = _match_identities(direct_ids, additional_identities)
-        title = title.strip() or None if title is not None else None
+        if title is not None:
+            title = title.strip() or None
         with self._database.transaction(write=True) as connection:
             self._read_workspace(connection, workspace_id, require_active=True)
             owner = self._match(connection, identities)
@@ -488,10 +502,7 @@ class PaperRepository:
         connection.executemany("INSERT OR IGNORE INTO paper_identities VALUES (?, ?, ?)",
                                [(identity.namespace, identity.value, str(paper_id)) for identity in identities])
 
-    def _create_or_match(self, connection, direct_ids, identities, metadata):
-        owner = self._match(connection, identities)
-        if owner is not None:
-            return CreationResult(self._read(connection, owner), False)
+    def _create_paper(self, connection, direct_ids, identities, metadata):
         self._require_discovery_targets(metadata.discovery_facts, identities)
         paper_id = uuid4()
         connection.execute("INSERT INTO paper_core (paper_id) VALUES (?)", (str(paper_id),))
@@ -503,7 +514,7 @@ class PaperRepository:
         connection.execute("INSERT INTO paper_metadata (paper_id, payload) VALUES (?, ?)",
                            (str(paper_id), metadata.model_dump_json()))
         self._database.record_paper_change(paper_id)
-        return CreationResult(self._read(connection, paper_id), True)
+        return self._read(connection, paper_id)
 
     @staticmethod
     def _collection_branches(branches):
@@ -706,6 +717,7 @@ class PaperRepository:
                 "preprints": paper.metadata.preprints + delta.preprints,
                 "sources": tuple(dict.fromkeys(paper.metadata.sources + delta.sources)),
                 "discovery_facts": merge_discovery_facts(paper.metadata.discovery_facts, delta.discovery_facts),
+                "date_evidence": merge_dates(paper.metadata.date_evidence, delta.date_evidence),
                 "preprint_evidence": tuple(dict.fromkeys(paper.metadata.preprint_evidence + delta.preprint_evidence)),
                 "preprint_relations": tuple(dict.fromkeys(paper.metadata.preprint_relations + delta.preprint_relations)),
                 "first_public_at": paper.metadata.first_public_at or delta.first_public_at,
@@ -843,9 +855,15 @@ class PaperRepository:
 
     def complete_download(self, token, *, size_bytes, source_url=None, pdf_source=None, fallback_used=None,
                           direct_identities=None, source_version: str | None = None):
+        if source_version is not None:
+            if not isinstance(source_version, str) or not source_version.strip():
+                raise ValueError("Material source version requires explicit text")
+            source_version = source_version.strip()
         with self._database.transaction(write=True) as connection:
             paper = self._require_download(connection, token, settlement=True)
             if paper.download.status == 'completed':
+                if paper.body is None or paper.body_generation != token.write.body_generation + 1:
+                    raise StaleWriteError("The completed download is no longer the current original")
                 return paper
             self._require_download(connection, token)
             if direct_identities is not None and tuple((item.namespace, item.value) for item in paper.identities) != direct_identities:

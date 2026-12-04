@@ -328,7 +328,7 @@ class DiscoveryClient:
                         continue
                     record = record.model_copy(update={'provenance': record.provenance.model_copy(update={'role':'discovery'})})
                     for scope in matches:
-                        records[scope].append(record.model_copy(update={'monitor_journal_issns':scope.issns}))
+                        records[scope].append(record)
                     verified.append(record)
                 if verified and records_callback:
                     self.check_cancel()

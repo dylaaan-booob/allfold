@@ -880,6 +880,7 @@
         "paper-updates.js",
         "paragraph-layout.js",
         "research-scope-import.js",
+        "research-workspaces.js",
         "room-artwork.js",
         "room-scene.js",
         "settings.js",
