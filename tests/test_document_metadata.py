@@ -10,6 +10,7 @@ from allfold.application.document_metadata import document_metadata_branch
 from allfold.application.task_clients import IndependentClientFactory
 from allfold.models import ExternalIds
 from allfold.persistence.paper_repository import PaperMetadata, PaperRepository
+from library_helpers import research_fixture, submit_test_collection
 
 
 def pdf_clues(**changes):
@@ -67,7 +68,7 @@ def start(tmp_path, bridge, **kwargs):
     before_register = kwargs.pop('before_register', None)
     direct_ids = kwargs.pop('direct_ids', ExternalIds(doi='10.5555/formal'))
     branches = kwargs.pop('branches', (document_metadata_branch(),))
-    task = registry.admit(direct_ids=direct_ids,
+    task = submit_test_collection(registry, register=False, direct_ids=direct_ids,
         metadata=PaperMetadata(title='Original'), branches=branches, **kwargs)
     if before_register:
         before_register(path, task)
@@ -92,7 +93,7 @@ def test_real_registry_native_payload_and_normal_page_close_preserve_verified_re
         assert payload['identity'] == {'doi': '10.5555/formal'}
         assert payload['paper_id'] == str(task.paper_id)
         assert len(payload['workspace_identity']) == 64
-        assert payload['workspace_identity'] != str(task.workspace_id)
+        assert payload['workspace_identity'] != str(task.repository_id)
         assert payload['wantAbstract'] is True
         assert 0 < payload['deadline_ms'] - int(time.time() * 1000) <= 6000
         assert not set(payload) & {'service_scope', 'service_id', 'service_entry'}
@@ -151,7 +152,7 @@ def test_failed_or_invalid_native_result_never_becomes_empty_success(tmp_path, b
 def test_current_read_skips_abstract_without_renewing_manual_generation(tmp_path, edited):
     def edit(path, task):
         with PaperRepository.open(path) as repository:
-            repository.edit_metadata(task.token.write, {'abstract': edited, 'notes': 'Keep notes'})
+            repository.edit_metadata(task.token.write, {'abstract': edited, 'title': 'Manual title'})
     bridge = Bridge()
     path, registry, task = start(tmp_path, bridge, before_register=edit)
     try:
@@ -160,7 +161,7 @@ def test_current_read_skips_abstract_without_renewing_manual_generation(tmp_path
         bridge.operation.set_result(envelope())
         paper = task.future.result(3)
         assert paper.metadata.abstract == edited
-        assert paper.metadata.notes == 'Keep notes'
+        assert paper.metadata.title == 'Manual title'
         assert paper.metadata.ordinary_dates == ('2020-05-02',)
     finally:
         settle(registry, bridge)
@@ -209,17 +210,21 @@ def test_doi_free_native_task_requires_explicit_upstream_article_confirmation(tm
         settle(registry, bridge)
 
 
-def test_reject_restore_refuses_old_native_result_without_reopening_page(tmp_path):
+def test_workspace_exclusion_preserves_shared_native_operation(tmp_path):
     bridge = Bridge()
     path, registry, task = start(tmp_path, bridge)
     try:
         assert bridge.started.wait(2)
         with registry.paper_gate(), PaperRepository.open(path) as repository:
-            repository.restore(repository.exclude(repository.get(task.paper_id).token).token)
+            paper = repository.get(task.paper_id)
+            workspace = research_fixture(repository)
+            repository.exclude(workspace.id, direct_ids=ExternalIds(doi=paper.primary_identity.value))
+            assert repository.workspace_snapshot(workspace.id)[2] == ()
         bridge.operation.set_result(envelope())
         paper = task.future.result(3)
-        assert paper.collection_status == 'cancelled'
-        assert paper.metadata.abstract is None and paper.metadata.ordinary_dates == ()
+        assert paper.collection_status == 'completed'
+        assert paper.metadata.abstract == 'Background\nA short result.'
+        assert paper.metadata.ordinary_dates == ('2020-05-02',)
         assert len(bridge.calls) == 1
     finally:
         settle(registry, bridge)
@@ -245,7 +250,7 @@ def test_service_revocation_cancels_native_extraction_and_waits_for_actual_clean
     bridge = Bridge()
     host = WorkspaceTaskHost(config, login=login, bridge=bridge)
     try:
-        task = host.current().submit(direct_ids=ExternalIds(doi='10.5555/scoped'),
+        task = submit_test_collection(host.current(), direct_ids=ExternalIds(doi='10.5555/scoped'),
             metadata=PaperMetadata(title='Scoped'), branches=(document_metadata_branch(),), service_id=service.id)
         assert bridge.started.wait(2)
         payload = bridge.calls[0][1]

@@ -208,7 +208,6 @@ class ProviderWorkEvidence(DomainModel):
     external_ids: ExternalIds = Field(default_factory=ExternalIds)
     dates: tuple[EvidenceDate, ...] = ()
     supplements: tuple[ProviderRecordRef, ...] = ()
-    monitor_journal_issns: tuple[str, ...] = ()
     discovery_facts: tuple[PdfDiscoveryFacts, ...] = Field(default=(), max_length=3)
 
     @field_validator("publication_date", "first_public_at", mode="before")

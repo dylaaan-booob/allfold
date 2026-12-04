@@ -223,11 +223,12 @@ def paper_evidence(paper):
     direct = {identity.namespace: identity.value for identity in paper.identities}
     if paper.primary_identity is not None:
         direct[paper.primary_identity.namespace] = paper.primary_identity.value
-    return ProviderWorkEvidence(provenance=MetadataSource(provider='workspace', record_id=str(paper.id),
+    return ProviderWorkEvidence(provenance=MetadataSource(provider='repository', record_id=str(paper.id),
         retrieved_at=datetime.now(timezone.utc)), external_ids=ExternalIds(**direct),
         publication_type=metadata.publication_type, journal=metadata.journal, conference=metadata.conference,
         dates=metadata.preprint_evidence,
-        related_ids=tuple(dict.fromkeys((*metadata.preprint_relations, *preprint_query_refs(metadata.preprint_evidence)))),
+        related_ids=tuple(dict.fromkeys((*metadata.preprint_relations, *metadata.related_works,
+                                        *preprint_query_refs(metadata.preprint_evidence)))),
         first_public_at=metadata.first_public_at)
 
 
@@ -270,7 +271,8 @@ def _increment(records, root_ids, *, preprint_root=False, target_doi=None):
     for item in formal:
         if text := normalize_abstract_text(item.abstract):
             abstracts.setdefault(text, item.abstract)
-    dates = tuple(date_value(item) for item in collect_dates(formal)
+    formal_dates = collect_dates(formal)
+    dates = tuple(date_value(item) for item in formal_dates
         if item.kind != EvidenceDateKind.PREPRINT and item.publication_type != 'preprint' and item.month is not None)
     proof = tuple(item for item in collect_dates(records) if item.kind == EvidenceDateKind.PREPRINT)
     relations = tuple(dict.fromkeys(ref for item in records for ref in item.related_ids))
@@ -282,8 +284,9 @@ def _increment(records, root_ids, *, preprint_root=False, target_doi=None):
                 and ('doi', fact.target_doi) in root_ids))}) for item in records)
     delta = MetadataDelta(ordinary_dates=dates, abstract=next(iter(abstracts.values())) if len(abstracts) == 1 else None,
         discovery_facts=discovery_facts_from_records(discovery_records, root_ids, preprint_root=preprint_root),
+        date_evidence=tuple(dict.fromkeys((*formal_dates, *proof))),
         preprint_evidence=proof, preprint_relations=relations,
-        sources=tuple(dict.fromkeys(item.provenance for item in records if item.provenance.provider != 'workspace')))
+        sources=tuple(dict.fromkeys(item.provenance for item in records if item.provenance.provider != 'repository')))
     identities = defaultdict(set)
     for item in formal:
         for namespace, value in strong_identifiers(item.external_ids):

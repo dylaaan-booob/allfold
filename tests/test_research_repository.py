@@ -161,3 +161,23 @@ def test_source_identity_and_paper_relationships_are_persisted_without_merging(t
         assert not other.metadata.actual_journal_issns and unknown.metadata.source_identity is None
         assert unknown.metadata.pages == "1–12"
         assert repository.match(ExternalIds(doi="10.1234/related")) is None
+
+
+def test_actual_source_is_taken_from_the_work_and_not_the_query_scope():
+    from allfold.canonicalize import canonicalize_records
+    from allfold.providers.discovery_evidence import normalize_openalex
+    from allfold.providers.integrated import SourceScope
+    from allfold.source_identity import OpenAlexSource
+
+    followed = SourceScope("journal", name="Followed Journal", issns=("0006-341X",))
+    source = {"id":"https://openalex.org/S71", "display_name":"Conference archive", "type":"repository"}
+    actual = {"id":"https://openalex.org/W100", "title":"Study", "primary_location":{"source":source}}
+    unknown = {"id":"https://openalex.org/W101", "title":"Other study"}
+    actual_record = normalize_openalex(actual, followed)
+    unknown_record = normalize_openalex(unknown, followed)
+    known, unknown = canonicalize_records((actual_record, unknown_record)).papers
+    saved = PaperMetadata.from_canonical(known, records=(actual_record,))
+    assert saved.source_identity == OpenAlexSource(source_id="S71")
+    assert saved.source_name == "Conference archive" and not saved.actual_journal_issns
+    assert saved.journal is None and saved.discovery_facts
+    assert unknown.source_name is None and not unknown.journal_issns
