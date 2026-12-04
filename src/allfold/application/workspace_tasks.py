@@ -11,6 +11,7 @@ import stat
 import threading
 
 from allfold.application.browser_services import BrowserServiceSnapshot, service_access
+from allfold.application.document_processing import DocumentProcessing
 from allfold.application.workspace_registry import WorkspaceRegistry
 from allfold.application.paper_task_state import PaperAdmission, PaperRead
 from allfold.application.task_authority import TaskAuthority
@@ -217,6 +218,7 @@ class WorkspaceTaskHost:
         self.configuration_error = None
         self._paper_configuration = None
         self._foreground = set()
+        self.document_processing = DocumentProcessing(self)
         self._change = None
         self._closed = False
         self._epoch = self._access_epoch = self._browser_epoch = self._authentication_epoch = 0
@@ -450,7 +452,8 @@ class WorkspaceTaskHost:
                 if self._closed or self._change is not None and self._change.blocks_workspace:
                     raise InvalidPaperState('Repository task admission is closed for maintenance')
                 registry = self._registry
-                if registry is None:
+                binding_required = registry is None
+                if binding_required:
                     binding = self._registry_binding = object()
                     observed = self._paper_read_identity
                     expected = (observed[1:] if observed is not None and observed[0] == self._epoch
@@ -464,6 +467,7 @@ class WorkspaceTaskHost:
                                 browser_lock=self.browser_lock, bridge=self.bridge, diagnostics=self.diagnostics,
                                 authority_capture=self._capture_authority, inputs_capture=self.capture_inputs,
                                 expected_database=expected,
+                                on_original_associated=self.document_processing.original_associated,
                                 on_resources_changed=lambda source, domain, ids: self._registry_changes(binding, source, domain, ids))
                     except BaseException:
                         self._registry_binding = None
@@ -471,6 +475,8 @@ class WorkspaceTaskHost:
             # Never wait on an existing Paper gate while holding the host mutex.
             if registry.workspace != workspace or registry.stopped:
                 raise InvalidPaperState('Repository lifetime changed; a fresh binding is required')
+            if binding_required:
+                self.document_processing.bind(registry, inputs)
             return registry
 
     @contextmanager
@@ -783,6 +789,7 @@ class WorkspaceTaskHost:
             registry.join()
         for owner in foreground:
             owner.wait_released()
+        self.document_processing.close()
         if registry is not None and registry.active:
             raise RuntimeError('Workspace task resources or state could not be settled')
         if self.browser_lock is not None:

@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt
 from allfold.application.research import ContextUpdate, MaterialRequest, PaperTarget, ReadRequest, ResearchTarget, ScreeningRequest
 from allfold.application.research_queries import SearchQuery, is_short_search
 from allfold.config import ConfigurationError
+from allfold.persistence.paper_models import MaterialId
 from allfold.persistence.paper_repository import (
     PaperNotFoundError, PaperStorageError, PaperDatabaseBusy, WorkspaceNotFoundError,
 )
@@ -61,10 +62,16 @@ class _TaskAction(_PaperWrite):
 
 class _CancelPaperTask(_TaskAction):
     attempt: StrictInt | None = Field(default=None, ge=1)
+    material_id: MaterialId | None = None
 
 
 class _Acquire(_PaperWrite):
     material: MaterialRequest
+
+
+class _Locate(_PaperWrite):
+    representation: Literal['original', 'processed'] = 'original'
+    result_id: UUID | None = None
 
 
 def research_response(fn, *, status=200):
@@ -120,12 +127,6 @@ def install_research_api(app, service, valid_csrf, *, authority):
             return write(request, body, lambda: service.update_context(body.target, body.update))
         return JSONResponse({'message': 'Supply the payload for the requested action.'}, status_code=422)
 
-    @app.get('/api/papers/{paper_id}/materials')
-    def materials(paper_id: UUID, repository_id: UUID, limit: Annotated[int, Query(ge=1, le=100)] = 40,
-                  offset: Annotated[int, Query(ge=0, le=2**63 - 102)] = 0):
-        return research_response(lambda: service.read(ReadRequest(scope='materials', paper_id=paper_id,
-            repository_id=repository_id, limit=limit, offset=offset)))
-
     @app.post('/api/papers/{paper_id}/completion')
     def complete(request: Request, paper_id: UUID, body: _Complete):
         return write(request, body, lambda: service.complete_metadata(body.target(paper_id), body.operation), status=202)
@@ -136,7 +137,8 @@ def install_research_api(app, service, valid_csrf, *, authority):
 
     @app.post('/api/papers/{paper_id}/tasks/cancel')
     def cancel_paper_task(request: Request, paper_id: UUID, body: _CancelPaperTask):
-        return write(request, body, lambda: service.cancel_paper_task(body.target(paper_id), body.task_id, body.attempt),
+        return write(request, body, lambda: service.cancel_paper_task(
+            body.target(paper_id), body.task_id, body.attempt, body.material_id),
                      accept_configuration=False)
 
     @app.post('/api/papers/{paper_id}/materials/handoff')
@@ -144,8 +146,13 @@ def install_research_api(app, service, valid_csrf, *, authority):
         return write(request, body, lambda: service.material_handoff(body.target(paper_id)))
 
     @app.post('/api/papers/{paper_id}/materials/{material_id}/locate')
-    def locate(request: Request, paper_id: UUID, material_id: UUID, body: _PaperWrite):
-        return write(request, body, lambda: service.locate_material(body.target(paper_id), material_id))
+    def locate(request: Request, paper_id: UUID, material_id: MaterialId, body: _Locate):
+        return write(request, body, lambda: service.locate_material(
+            body.target(paper_id), material_id, body.representation, body.result_id), accept_configuration=False)
+
+    @app.post('/api/papers/{paper_id}/materials/{material_id}/process')
+    def process(request: Request, paper_id: UUID, material_id: MaterialId, body: _TaskAction):
+        return write(request, body, lambda: service.process_material(body.target(paper_id), material_id, body.task_id), status=202)
 
     @app.post('/api/papers/{paper_id}/materials/acquire')
     def acquire(request: Request, paper_id: UUID, body: _Acquire):

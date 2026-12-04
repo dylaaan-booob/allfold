@@ -214,11 +214,16 @@ function renderMaterialControls(paper) {
   $('paper-supplement-import').disabled=!usable || !paper.admission.native;
   $('paper-supplement-download').querySelector('button[type=submit]').disabled=!usable;
 }
-async function acquireMaterial(kind,operation,url) {
+async function acquireMaterial(kind,operation,url,missingSupplement) {
   const paper=currentPaper();if(!paper)return;
   const isBody=kind==='body';
   const material={kind,operation};
   if(url)material.url=url;
+  if(missingSupplement){
+    if(paper.id!==missingSupplement.paperId)return;
+    material.mode='repair';
+    material.expected_material_id=missingSupplement.id;
+  }
   if(isBody && paper.body_acquired){
     if(paper.body_present && !window.confirm('确认替换当前正文？新原件成功保存后才会取代当前文件。'))return;
     material.mode=paper.body_present?'replace':'repair';
@@ -245,17 +250,36 @@ function materialButton(label,run) {
   const button=document.createElement('button');button.type='button';button.className='s-button';button.textContent=label;
   button.addEventListener('click',run);return button;
 }
+const documentStatusLabels={pending:'等待转换',queued:'等待转换',running:'转换中',succeeded:'已转换',
+  failed:'转换失败',cancelled:'转换已取消',interrupted:'转换已中断'};
+async function copyMaterialLocation(paper,item,processing) {
+  const selection=processing?{representation:'processed',result_id:processing.result_id}:{};
+  const result=await paperCommand(paper,`materials/${item.material_id}/locate`,selection);
+  if(result?.status==='missing')allfoldUI.notice(processing?'处理结果文件缺失。':'材料原件缺失。');
+  if(!result?.path)return;
+  try{await navigator.clipboard.writeText(result.path);allfoldUI.notice(processing?'已复制 Markdown 路径。':'已复制原件路径。');}
+  catch{allfoldUI.notice('无法复制材料路径。');}
+}
 function showMaterials(page,paper) {
   $('paper-material-list').replaceChildren(...page.items.map(item=>{
     const row=document.createElement('li');
+    const processing=item.processing;
     row.textContent=[item.kind==='body'?'正文':item.display_name || 'Supplement',item.source_version,item.source_url,
-      item.available===false?'原件缺失':item.available===null?'可用性未知':null].filter(Boolean).join(' · ');
-    if(item.available!==false)row.append(materialButton('复制文件路径',async()=>{
-      const result=await paperCommand(paper,`materials/${item.material_id}/locate`,{});
-      if(result?.status==='missing')allfoldUI.notice('材料原件缺失。');
-      if(result?.path)try{await navigator.clipboard.writeText(result.path);allfoldUI.notice('已复制材料路径。');}
-      catch{allfoldUI.notice('无法复制材料路径。');}
-    }));
+      item.available===false?'原件缺失':item.available===null?'原件可用性未知':null,
+      processing && documentStatusLabels[processing.status],processing?.reason,...(processing?.warnings || [])].filter(Boolean).join(' · ');
+    if(item.available!==false)row.append(materialButton('复制原件路径',()=>void copyMaterialLocation(paper,item)));
+    else if(item.kind==='supplement' && paper.admission.repository && paper.admission.native){
+      row.append(materialButton('重新导入',()=>void acquireMaterial('supplement','import',null,{paperId:paper.id,id:item.material_id})));
+    }
+    if(processing?.result_available)row.append(materialButton('复制 Markdown 路径',()=>void copyMaterialLocation(paper,item,processing)));
+    if(processing?.result_id && !processing.result_available)row.append(document.createTextNode(
+      processing.result_available===false?'处理结果文件缺失':'处理结果可用性未知'));
+    if(processing?.can_cancel)row.append(materialButton('取消转换',()=>void paperCommand(paper,'tasks/cancel',{
+      task_id:processing.task_id,material_id:item.material_id})));
+    else if(processing && item.available===true && paper.admission.repository){
+      row.append(materialButton(processing.status==='succeeded'?'重新转换':'重试转换',()=>void paperCommand(
+        paper,`materials/${item.material_id}/process`,{task_id:processing.task_id})));
+    }
     return row;
   }));
   $('paper-material-tasks').replaceChildren(...page.tasks.filter(task=>task.kind==='supplement' && task.status!=='completed').map(task=>{
@@ -272,10 +296,10 @@ async function refreshMaterialList(paper=currentPaper()) {
   if(!paper || !$('paper-materials').open)return;
   if(materialList.request){materialList.refresh=true;return;}
   const request=materialList.request=new AbortController();
-  const query=new URLSearchParams({repository_id:paper.repository_id,offset:materialList.offset,limit:20});
+  const query=new URLSearchParams({scope:'paper',paper_id:paper.id,repository_id:paper.repository_id,offset:materialList.offset,limit:20});
   try {
-    const page=await allfoldUI.request(`/api/papers/${paper.id}/materials?${query}`,undefined,{signal:request.signal});
-    if(materialList.request===request && currentPaper()?.id===paper.id){$('paper-material-status').textContent='';showMaterials(page,paper);}
+    const detail=await allfoldUI.request(`/api/research/workspaces/views/read?${query}`,undefined,{signal:request.signal});
+    if(materialList.request===request && currentPaper()?.id===paper.id){$('paper-material-status').textContent='';showMaterials(detail.paper.materials,paper);}
   }catch(error){
     if(materialList.request===request && !error.stale)$('paper-material-status').textContent=error.message;
   }finally{

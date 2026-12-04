@@ -14,6 +14,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 from allfold.application.browser_runtime import ElectronDisconnected
 from allfold.application.library_sources import RepositorySources, followed_scope
+from allfold.application.paper_projection import material_page_payload
 from allfold.application.research_queries import (
     ConceptSearch, ExactSearch, KeywordSearch, RelationSearch, SearchPlan, SearchQuery,
     is_short_search, prepare_search, provider_query_guide,
@@ -22,9 +23,8 @@ from allfold.application.workspace_tasks import CapturedTaskInputs, WorkspaceTas
 from allfold.application.wos_discovery import WoSBrowserQuery
 from allfold.identifiers import strong_identifiers
 from allfold.integrations.openalex_credentials import OpenAlexCredentialError
-from allfold.persistence.local_body_files import material_available
 from allfold.persistence.paper_database import PaperDatabaseMissing
-from allfold.persistence.paper_models import DirectIdentity, ResearchContext, SearchCandidate
+from allfold.persistence.paper_models import DirectIdentity, MaterialId, ResearchContext, SearchCandidate
 from allfold.persistence.paper_repository import PaperStorageError, StaleWriteError
 from allfold.persistence.safe_write import ContentChangedError
 from allfold.progress import ActivityKind
@@ -52,7 +52,7 @@ class MaterialRequest(BaseModel):
     kind: Literal['body', 'supplement']
     operation: Literal['download', 'import']
     mode: Literal['initial', 'repair', 'replace'] = 'initial'
-    expected_material_id: UUID | None = None
+    expected_material_id: MaterialId | None = None
     url: Annotated[str, StringConstraints(min_length=1, max_length=8192)] | None = None
     handoff_id: UUID | None = None
     filename: Annotated[str, StringConstraints(min_length=1, max_length=255)] | None = None
@@ -91,7 +91,7 @@ class ReadRequest(BaseModel):
     model_config = ConfigDict(extra='forbid', frozen=True)
 
     scope: Literal['workspaces', 'context', 'staging', 'papers', 'exclusions', 'library_papers',
-                   'search_history', 'search', 'current_results', 'new_records', 'paper', 'material', 'materials',
+                   'search_history', 'search', 'current_results', 'new_records', 'paper',
                    'completion', 'query_guide',
                    'relation_facts', 'followed_sources']
     repository_id: UUID | None = None
@@ -182,16 +182,6 @@ def _record_detail(detail, fields):
     return data
 
 
-def _material_detail(repository, detail):
-    material = detail.material
-    if material is None:
-        return None
-    available = material_available(repository.workspace, material, expected_workspace=repository.database_identity[0])
-    return dict(paper_id=detail.summary.paper_id, material_id=material.material_id,
-                source_version=material.source_version, acquired_at=material.acquired_at,
-                size_bytes=material.reference.size_bytes, available=available)
-
-
 def _page(items, query):
     return dict(items=items[:query.limit], next_offset=query.offset + query.limit if len(items) > query.limit else None)
 
@@ -215,16 +205,6 @@ class ResearchService:
             return followed_scope(configuration.browser if configuration else None, offset=query.offset, limit=query.limit)
         if query.scope != 'workspaces' and query.repository_id is None:
             raise ValueError('Supply repository_id from the Workspace list')
-        if query.scope == 'materials':
-            if query.paper_id is None:
-                raise ValueError('Material catalogue requires paper_id')
-            page = self._materials.materials(query.paper_id, query.repository_id, offset=query.offset, limit=query.limit)
-            return dict(repository_id=query.repository_id, paper_id=query.paper_id, next_offset=page.next_offset,
-                        tasks=page.tasks, items=[dict(material_id=item.material_id, kind=item.kind,
-                            display_name=item.display_name, acquisition=item.acquisition,
-                            source_url=item.reference.source_url, source_version=item.source_version,
-                            acquired_at=item.acquired_at, available=available, size_bytes=item.reference.size_bytes)
-                            for item, available in zip(page.materials, page.availability, strict=True)])
         try:
             with self.host.research_repository(read_only=True, expected_repository_id=query.repository_id) as repository:
                 return {'repository_id': repository.repository_id, **self._read(repository, query)}
@@ -254,14 +234,16 @@ class ResearchService:
                     return RepositorySources.read(configuration.browser, facts).papers.get(query.source_key, ())
                 return _page(repository.list_library(select_source_papers=select_source, **paging), query)
             return _page(repository.list_library(**paging), query)
-        if scope in {'paper', 'material'}:
+        if scope == 'paper':
             ref = RecordRef(staging_id=query.staging_id, paper_id=query.paper_id)
             if ref.staging_id is not None and workspace is None:
                 raise ValueError('A staging record requires workspace_id')
             detail = repository.get_literature(workspace, **ref.model_dump())
-            if scope == 'material':
-                return {'material': _material_detail(repository, detail)}
-            return {'paper': _record_detail(detail, query.fields)}
+            paper = _record_detail(detail, query.fields)
+            if ref.paper_id is not None:
+                page = self._materials.materials(ref.paper_id, repository.repository_id, offset=query.offset, limit=query.limit)
+                paper['materials'] = material_page_payload(repository, ref.paper_id, page)
+            return {'paper': paper}
         if workspace is None:
             raise ValueError('This Read scope requires workspace_id')
         if scope == 'context':
@@ -314,10 +296,23 @@ class ResearchService:
         return dict(receipt, outcome='accepted', task_id=result.task_id, attempt=result.download_token.attempt,
                     material_id=result.download_token.material_id)
 
-    def locate_material(self, target: PaperTarget, material_id: UUID):
+    def locate_material(self, target: PaperTarget, material_id: MaterialId,
+                        representation: Literal['original', 'processed'] = 'original', result_id: UUID | None = None):
+        if representation == 'processed':
+            return self.host.document_processing.locate(target, material_id, result_id)
+        if result_id is not None:
+            raise ValueError('A result ID requires the processed representation')
         return self._materials.locate(target.paper_id, target.repository_id, material_id)
 
-    def cancel_paper_task(self, target: PaperTarget, task_id: UUID, attempt: int | None = None):
+    def process_material(self, target: PaperTarget, material_id: MaterialId, task_id: UUID):
+        return self.host.document_processing.start(target, material_id, task_id)
+
+    def cancel_paper_task(self, target: PaperTarget, task_id: UUID, attempt: int | None = None,
+                          material_id: MaterialId | None = None):
+        if material_id is not None:
+            if attempt is not None:
+                raise ValueError('Use a material ID for document processing or an attempt for acquisition')
+            return dict(accepted=self.host.document_processing.cancel(target, material_id, task_id))
         if attempt is None:
             return {'completion': self.completion.cancel(target.repository_id, target.paper_id, task_id)}
         # Runtime material task IDs use the hexadecimal UUID spelling.

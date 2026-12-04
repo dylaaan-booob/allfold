@@ -281,11 +281,16 @@ evidence. Library scope does not admit or protect a formal Paper.
 
 One application host owns Repository tasks and their immutable captures,
 attempts, cancellations, progress and actual resource settlement. Paper
-metadata writes and body publication check their original Repository and Paper
-authority. Body association creates a durable acquisition fact and assigns its
-material identity. Confirmation of a missing original changes its availability
-without revoking that historical fact. Research Workspace deletion, exclusion
-and selection leave shared tasks free to finish under their original authority.
+metadata writes and original publication check their captured Repository and
+Paper authority. Body association records a durable acquisition fact.
+Confirmation of a missing original updates current availability while retaining
+that fact. Research Workspace deletion, exclusion and selection leave shared
+tasks free to finish under their original authority.
+
+Material association records pending processing for each PDF. The task host
+owns a serial local subprocess queue. Each child reads a pinned original and
+writes its own staging group. Main verifies the child's actual end, exact
+original and output objects before associating a result. [Document Processing](document-processing.md)
 
 A genuine storage path change drains the affected host binding before advancing
 the renderer's Repository context. Provider credentials, authentication,

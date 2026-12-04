@@ -364,21 +364,27 @@ for ownership and settlement.
 `completion/retry` takes the settled `task_id`. Read the latest state from
 the Paper response's `completion` or the research Read scope `completion`.
 
-`GET /api/papers/{paper_uuid}/materials` takes `repository_id`, `limit` and
-`offset`. It returns current material facts and task status. The same facts
-are available from local Research Read.
+`GET /api/research/workspaces/views/read` with `scope=paper`, `paper_id` and
+`repository_id` gives the current originals and processing states in
+`paper.materials`. `limit` and `offset` page its items and acquisition tasks.
 
 `POST /api/papers/{paper_uuid}/materials/acquire` takes a `material` request
-with `kind`, `operation` and optional `mode`. Body repair/replacement requires
+with `kind`, `operation` and optional `mode`. Repair and Body replacement require
 `expected_material_id`. Supplement Download requires the selected `url`.
 The renderer uses the native chooser for Import. A local client can request a
 private slot through `materials/handoff` and submit its `handoff_id`. An accepted
 acquisition returns the original task ID and attempt. `tasks/cancel` uses that
-pair for an exact material owner, or only a task ID for Completion.
+pair for acquisition, a task ID and `material_id` for processing, or a task ID
+for Completion.
 
-`POST /api/papers/{paper_uuid}/materials/{material_uuid}/locate` returns a
-checked current file location when available. The response contains no file
-contents. All POST operations require the current state context and UI token.
+`POST /api/papers/{paper_uuid}/materials/{material_id}/locate` accepts
+`representation` (`original` by default, or `processed`). For a processed
+result it returns the verified Markdown `path`, result `directory`, `pages_path`
+and `result_id`. Pass the observed `result_id` to require that exact result.
+`POST /api/papers/{paper_uuid}/materials/{material_id}/process` retries or
+reprocesses the current PDF using the observed processing `task_id`. All POST
+operations require the current state context and UI token. File reads use local
+tools and the locations returned by the API.
 
 ### Body transport
 
