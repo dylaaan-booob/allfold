@@ -220,6 +220,7 @@ def _lookup_group(client, requests, cancel_event, guard):
 
 def paper_evidence(paper):
     metadata = paper.metadata
+    linked_identities = (ref for ref in metadata.associations if ref.kind is None)
     direct = {identity.namespace: identity.value for identity in paper.identities}
     if paper.primary_identity is not None:
         direct[paper.primary_identity.namespace] = paper.primary_identity.value
@@ -227,7 +228,7 @@ def paper_evidence(paper):
         retrieved_at=datetime.now(timezone.utc)), external_ids=ExternalIds(**direct),
         publication_type=metadata.publication_type, journal=metadata.journal, conference=metadata.conference,
         dates=metadata.preprint_evidence,
-        related_ids=tuple(dict.fromkeys((*metadata.preprint_relations, *metadata.related_works,
+        related_ids=tuple(dict.fromkeys((*metadata.preprint_relations, *linked_identities,
                                         *preprint_query_refs(metadata.preprint_evidence)))),
         first_public_at=metadata.first_public_at)
 

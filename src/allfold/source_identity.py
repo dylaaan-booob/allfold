@@ -2,18 +2,16 @@
 
 from __future__ import annotations
 
-import re
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from allfold.identifiers import normalize_journal_issn
+from allfold.identifiers import normalize_journal_issn, normalize_openalex_source_id
 
-def normalize_openalex_source(value: str) -> str:
-    match = re.fullmatch(r"(?:https://openalex[.]org/)?(S[0-9]+)", value.strip(), re.IGNORECASE)
-    if not match:
+def _validated_openalex_source(value: str) -> str:
+    if (key := normalize_openalex_source_id(value)) is None:
         raise ValueError("Invalid OpenAlex Source ID")
-    return match[1].upper()
+    return key
 
 
 class SerialSource(BaseModel):
@@ -29,7 +27,7 @@ class SerialSource(BaseModel):
     @field_validator("openalex_source_id")
     @classmethod
     def openalex_identifier(cls, value):
-        return normalize_openalex_source(value) if value is not None else None
+        return _validated_openalex_source(value) if value is not None else None
 
     @field_validator("issn", "eissn", "issn_l")
     @classmethod
@@ -61,7 +59,7 @@ class OpenAlexSource(BaseModel):
     @field_validator("source_id")
     @classmethod
     def source_identifier(cls, value):
-        return normalize_openalex_source(value)
+        return _validated_openalex_source(value)
 
 
 class PreprintPlatform(BaseModel):

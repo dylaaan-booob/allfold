@@ -21,9 +21,11 @@ def normalize_journal_issn(raw: str) -> str:
     return issn
 
 
-def normalize_openalex_source_id(raw: str) -> str | None:
+def normalize_openalex_source_id(raw: Any) -> str | None:
     """Recognize a native Source ID or its canonical OpenAlex URL."""
-    match = re.fullmatch(r"(?:https://openalex[.]org/)?(S[1-9][0-9]*)", raw.strip(), re.I)
+    if not isinstance(raw, str):
+        return None
+    match = re.fullmatch(r"(?:https://openalex[.]org/)?(S[0-9]+)", raw.strip(), re.I)
     return match[1].upper() if match else None
 
 

@@ -127,3 +127,20 @@ def test_a_shared_doi_claim_cannot_merge_a_known_preprint_into_a_formal_paper(tm
         selected = repository.get_literature(workspace.id, paper_id=formal.id)
         assert selected.metadata.publication_type == 'journal'
         assert {(item.namespace, item.value) for item in selected.identities} == {('doi', doi)}
+
+
+def test_existing_collection_can_use_ordinary_identity_evidence_without_searching_related_works(tmp_path):
+    from allfold.application.necessary_metadata import necessary_work_requests, paper_evidence
+    from allfold.models import ExternalIds, ProviderRecordRef
+    from allfold.persistence.paper_repository import PaperRepository
+
+    with PaperRepository.create(tmp_path) as repository:
+        workspace = repository.create_workspace('Metadata purposes')
+        start = repository.admit_paper(workspace.id, direct_ids=ExternalIds(doi='10.5555/direct'),
+            metadata=PaperMetadata(title='A saved article',
+                associations=(ProviderRecordRef(provider='openalex', record_id='W17'),
+                              ProviderRecordRef(provider='openalex', record_id='W19', kind='work_link')),
+                related_works=(ProviderRecordRef(provider='openalex', record_id='W18'),)))
+        evidence = paper_evidence(start.paper)
+    work = necessary_work_requests((evidence,))
+    assert {item.identifier for item in work} == {'W17'}

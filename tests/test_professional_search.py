@@ -98,22 +98,25 @@ def test_openalex_raw_references_preserve_conflicting_ids_without_followup(tmp_p
     assert calls == ['/works/W12', '/works/W12/references']
 
 
-def test_openalex_related_search_stages_confirmed_works_and_reports_unresolved_targets(tmp_path):
+@pytest.mark.parametrize('caller_limit', [None, 1])
+def test_openalex_related_search_stages_confirmed_works_and_reports_unresolved_targets(tmp_path, caller_limit):
     def provider(request):
         if request.url.path == '/works/W12':
             return httpx.Response(200, json={'id': 'https://openalex.org/W12',
                                               'related_works': ['https://openalex.org/W15', 'https://openalex.org/W16']})
         assert request.url.path == '/works'
-        assert request.url.params['filter'] == 'ids.openalex:W15|W16'
+        assert request.url.params['filter'] == ('ids.openalex:W15' if caller_limit else 'ids.openalex:W15|W16')
         return httpx.Response(200, json={'meta': {'count': 1}, 'results': [work(15)]})
 
     with research_server(tmp_path, provider) as (ui, csrf):
         target = workspace_target(ui, csrf)
-        response = search(ui, csrf, target, query_type='related', provider='openalex', namespace='openalex', identifier='W12')
+        response = search(ui, csrf, target, query_type='related', provider='openalex', namespace='openalex',
+                          identifier='W12', limit=caller_limit)
         assert response.status_code == 202, response.text
         lookup = {**target, 'search_id': response.json()['search_id']}
         facts = wait_read(ui, {'scope': 'relation_facts', **lookup})
         assert facts['search']['relation_count'] == 2
+        assert facts['search']['reason'] == ('limit_reached' if caller_limit else 'exhausted')
         assert facts['search']['retrieved_count'] == facts['search']['identified_count'] == 1
         assert facts['items'] == [{'relation': 'related', 'namespace': 'openalex', 'identifier': 'W16'}]
         rows = ui.get(READ, params={'scope': 'current_results', **lookup}).json()['items']

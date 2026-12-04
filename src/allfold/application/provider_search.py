@@ -640,6 +640,7 @@ def _openalex_resolve_targets(run, values, seed, relation):
     offset = 0
     while offset < len(identifiers):
         if run.remaining == 0:
+            _openalex_unresolved(run, identifiers[offset:], (), relation)
             return True
         group = identifiers[offset:offset + run.page_size(100)]
         allowed, found = set(group), set()

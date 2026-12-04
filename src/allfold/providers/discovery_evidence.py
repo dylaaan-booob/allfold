@@ -3,13 +3,12 @@ from datetime import datetime, timezone
 import re
 from urllib.parse import quote, urlparse, unquote
 
-from allfold.identifiers import normalize_external_id, valid_doi, supported_preprint_uri
+from allfold.identifiers import normalize_external_id, normalize_openalex_source_id, valid_doi, supported_preprint_uri
 from allfold.models import (Author, CitationCount, EvidenceDateKind, ExternalIds,
     MetadataSource, ProviderRecordRef, ProviderTopic, ProviderWorkEvidence)
 from allfold.providers.integrated import DiscoveryError
 from allfold.paper_dates import source_date
-from allfold.source_identity import (OpenAlexSource, PreprintPlatform, SerialSource, normalize_openalex_source,
-                                     reliable_serial_identifiers)
+from allfold.source_identity import OpenAlexSource, PreprintPlatform, SerialSource, reliable_serial_identifiers
 from allfold.pdf_facts import openalex_discovery_facts, stable_discovery_url
 
 
@@ -41,7 +40,7 @@ def _openalex_associations(raw, now):
                 related.add(doi)
             if target := supported_preprint_uri(url):
                 platform, identifier = target
-                refs.add(ProviderRecordRef(provider=platform, record_id=identifier))
+                refs.add(ProviderRecordRef(provider=platform, record_id=identifier, kind='hosted_location'))
                 if platform in {'biorxiv', 'medrxiv'}:
                     related.add(identifier)
     return related, refs, locations
@@ -109,11 +108,7 @@ def normalize_openalex(raw, _source):
             refs.add(ProviderRecordRef(provider=namespace, record_id=identifier))
     venue = location.get('source') or {}
     venue_type = venue.get('type')
-    source_id = venue.get('id')
-    try:
-        source_id = normalize_openalex_source(source_id) if isinstance(source_id, str) else None
-    except ValueError:
-        source_id = None
+    source_id = normalize_openalex_source_id(venue.get('id'))
     issns, linking = (), ()
     if venue_type in {None, 'journal'}:
         issns = reliable_serial_identifiers(value for value in venue.get('issn') or [] if isinstance(value, str))
@@ -160,7 +155,8 @@ def normalize_openalex(raw, _source):
     for field in ('parent_works', 'pull_notice_works'):
         for item in _records(raw.get(field)):
             if (identifier := normalize_external_id('openalex', item.get('id'))) and identifier != root:
-                hosted.add(ProviderRecordRef(provider='openalex', record_id=identifier, note=item.get('link_type') or None))
+                hosted.add(ProviderRecordRef(provider='openalex', record_id=identifier, kind='work_link',
+                                             note=item.get('link_type') or None))
     return ProviderWorkEvidence(provenance=MetadataSource(provider='openalex', record_id=record_id, retrieved_at=now, url=record_id),
         title=raw.get('title'), journal=source_name if is_journal else None, journal_issns=issns,
         source_identity=source_identity, source_name=source_name, source_type=venue_type,

@@ -14,7 +14,8 @@ import time
 from threading import Event
 from urllib.parse import parse_qs, urldefrag, urlsplit
 
-from allfold.pdf_facts import PdfDiscoveryFacts, crossref_pdf_refresh_required, discovery_target_matches, reported_pdf_version
+from allfold.pdf_facts import (PdfDiscoveryFacts, crossref_pdf_refresh_required, discovery_target_matches,
+                               hosted_preprint_url, reported_pdf_version)
 from allfold.pdf_catalog import API_CATALOG, RULE_CATALOG
 from allfold.pdf_rules import (ARTICLE_TYPES, ATYPON_HOSTS, PdfCandidate, PdfRuleInputs, PdfTarget, KnownPdfUrl,
     body_resource_key, content_platform, iter_p1_candidates, iter_p2_candidates, linkinghub_article_origin, needs_p2_query)
@@ -118,7 +119,7 @@ def _eligible(candidate):
         or not candidate.accepts_url(candidate.url))
 
 
-def openalex_pdf_locations(raw, doi):
+def openalex_pdf_locations(raw, doi, *, formal=False):
     """Exact-DOI, best-first, deduplicated candidates on current data.
 
     Do not pass current signed URLs through the durable-fact projection: that
@@ -134,7 +135,7 @@ def openalex_pdf_locations(raw, doi):
     found = {}
     for row in rows:
         value = row.get('pdf_url') if isinstance(row, dict) else None
-        if not isinstance(value, str):
+        if not isinstance(value, str) or formal and hosted_preprint_url(value, row.get('landing_page_url')):
             continue
         try:
             url = normalize_public_http_url(value)
@@ -499,6 +500,9 @@ class PdfDiscovery:
         if cached and cached.status in {'complete', 'partial'}:
             stable = []
             for item in cached.candidates:
+                if self.target.content_type in ARTICLE_TYPES and hosted_preprint_url(
+                        item.url, item.refresh.landing_url if item.refresh else None):
+                    continue
                 if item.refresh and not refreshed:
                     # Refresh at its best-first position, then retain every
                     # stable cached location even if that optional read fails.
@@ -530,7 +534,8 @@ class PdfDiscovery:
         except OpenAlexRequestError as error:
             self._note('P5', 'OPENALEX', error.kind.value)
             return
-        for url, version in openalex_pdf_locations(raw, self.target.identity_doi):
+        for url, version in openalex_pdf_locations(
+                raw, self.target.identity_doi, formal=self.target.content_type in ARTICLE_TYPES):
             yield PdfCandidate(self.target, 'P5', 'OPENALEX', 'openalex', url, source_version=version)
 
     def _chain(self, original, consume, *, viewer_fallback):

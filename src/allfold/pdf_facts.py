@@ -302,11 +302,25 @@ def discovery_facts_from_records(records, root_ids, *, preprint_root=False):
     return merge_discovery_facts((), accepted)
 
 
+def hosted_preprint_url(*values):
+    hosts = {'arxiv.org', 'www.arxiv.org', 'export.arxiv.org',
+             'biorxiv.org', 'www.biorxiv.org', 'medrxiv.org', 'www.medrxiv.org'}
+    for value in values:
+        if isinstance(value, str):
+            try:
+                if (urlsplit(value).hostname or '').casefold().rstrip('.') in hosts:
+                    return True
+            except ValueError:
+                continue
+    return False
+
+
 def openalex_discovery_facts(raw, observed_at):
     """Extract best-first PDF fields before generic MetadataSource deduplication."""
     candidates, links, diagnostics = [], [], []
     locations = raw.get('locations')
     best = raw.get('best_oa_location')
+    preprint = raw.get('type') in {'preprint', 'posted-content'}
     complete = ('best_oa_location' in raw and (best is None or isinstance(best, dict))
         and isinstance(locations, list) and isinstance(raw.get('locations_count', len(locations)), int)
         and raw.get('locations_count', len(locations)) <= len(locations))
@@ -320,6 +334,8 @@ def openalex_discovery_facts(raw, observed_at):
             complete = False
             continue
         landing = stable_discovery_url(location.get('landing_page_url'))
+        if not preprint and hosted_preprint_url(location.get('landing_page_url'), location.get('pdf_url')):
+            continue
         if landing:
             link = PdfLinkFact(kind='landing', url=landing, field=field + '.landing_page_url')
             if link not in links:
@@ -350,7 +366,7 @@ def openalex_discovery_facts(raw, observed_at):
         status='complete' if complete else 'partial', observed_at=observed_at,
         target_doi=normalize_external_id('doi', raw.get('doi')),
         target_openalex=normalize_external_id('openalex', raw.get('id')),
-        content_type='preprint' if raw.get('type') in {'preprint', 'posted-content'} else 'journal-article',
+        content_type='preprint' if preprint else 'journal-article',
         candidates=tuple(candidates), links=tuple(links), diagnostics=_ordered(diagnostics))
 
 
