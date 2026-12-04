@@ -1,13 +1,14 @@
 """Frozen public native Provider responses and normalized evidence."""
+from calendar import monthrange
+from datetime import date
 import json
 from pathlib import Path
 
 import httpx
 import pytest
 
-from calendar import monthrange
-from allfold.keywords import parse_keyword_expression
-from allfold.providers.integrated import DiscoveryClient, SourceScope
+from allfold.application.provider_search import keyword_search
+from allfold.providers.integrated import DiscoveryClient
 
 
 def samples():
@@ -16,14 +17,16 @@ def samples():
 
 def replay(provider, issn, keyword, month, respond):
     year, number = (int(part) for part in month.split('-'))
-    scope = SourceScope('journal', 'Replay journal', issns=(issn,))
+    records = []
     with DiscoveryClient(provider, interval=0, transport=httpx.MockTransport(respond)) as client:
-        return client.discover(scope, parse_keyword_expression(keyword),
-            f'{month}-01', f'{month}-{monthrange(year, number)[1]:02}')
+        outcome = keyword_search(client, expression=keyword, issns=(issn,), start=date(year, number, 1),
+                                 end=date(year, number, monthrange(year, number)[1]), limit=None,
+                                 batch=lambda rows, *_: records.extend(rows))
+    return outcome, records
 
 
 @pytest.mark.parametrize('singleton', ['complete', 'unavailable', 'wrong_work', 'still_truncated'])
-def test_truncated_openalex_uses_verified_singleton_fields(singleton):
+def test_necessary_openalex_lookup_still_uses_verified_singleton_fields(singleton):
     sample = samples()
     authors = sample['authors']
     single = dict(sample['openalex_work'], locations=[{}] * sample['openalex_work']['locations_count'],
@@ -44,7 +47,8 @@ def test_truncated_openalex_uses_verified_singleton_fields(singleton):
             return httpx.Response(200, json=listing)
         return httpx.Response(200, json=single)
 
-    result = replay('openalex', '0031-9007', 'gravitational', '2016-02', respond)
+    with DiscoveryClient('openalex', interval=0, transport=httpx.MockTransport(respond)) as client:
+        result = client.lookup_many('openalex', ('W2252795400',))
     complete = singleton == 'complete'
     paper, = result.records
     assert result.status == ('complete' if complete else 'partial')
@@ -75,18 +79,19 @@ def test_pubmed_scientific_title_and_abstract_are_readable():
         assert request.url.path.endswith('/efetch.fcgi')
         return httpx.Response(200, text=xml)
 
-    result = replay('pubmed', sample['issn'], 'clock', '2023-05', respond)
-    paper, = result.records
+    result, records = replay('pubmed', sample['issn'], 'clock', '2023-05', respond)
+    assert result.reason == 'exhausted'
+    paper, = records
     assert paper.title == '^(176)Lu^(+) clock comparison at the 10^(-18) level via correlation spectroscopy.'
     assert paper.abstract == ('10^(18) | 10^(-18) | 10^(-19)\n'
                                        'CONTROL: In plain text, H_(2)O; x^(+2), SO_(4)^(2−).')
 
 
 @pytest.mark.parametrize('query,month,keyword,status,retained', [
-    ('phrase', '2010-04', '"publication echo"', 'failed', 0),
-    ('and_mar', '2010-03', 'publication AND echo', 'empty', 0),
-    ('and_apr', '2010-04', 'publication AND echo', 'complete', 1),
-    ('partial', '2010-04', '"publication echo" OR echo', 'partial', 1),
+    ('phrase', '2010-04', '"publication echo"[tiab]', 'upstream_failure', 0),
+    ('and_mar', '2010-03', 'publication[tiab] AND echo[tiab]', 'zero_matches', 0),
+    ('and_apr', '2010-04', 'publication[tiab] AND echo[tiab]', 'exhausted', 1),
+    ('partial', '2010-04', '"publication echo"[tiab] OR echo[tiab]', 'upstream_failure', 1),
 ])
 def test_pubmed_phrase_warning_preserves_scope_and_verified_records(query, month, keyword, status, retained):
     from test_pubmed_discovery import article
@@ -100,21 +105,20 @@ def test_pubmed_phrase_warning_preserves_scope_and_verified_records(query, month
     def respond(request):
         if request.url.path.endswith('/esearch.fcgi'):
             term = request.url.params['term']
-            if query == 'partial':
-                assert '("publication echo"[Title/Abstract] OR echo[Title/Abstract])' in term
-            else:
-                assert term == original['term']
+            assert term.startswith(f'({keyword}) AND (1386-5056[ISSN])')
+            assert term.endswith('[dp])')
             return httpx.Response(200, json={'esearchresult': data})
         return httpx.Response(200, text='<PubmedArticleSet>' + article('20153685', '1386-5056') + '</PubmedArticleSet>')
 
-    result = replay('pubmed', '1386-5056', keyword, month, respond)
-    assert result.status == status
-    assert len(result.records) == retained
-    assert bool(result.limitations) == (status in ('partial', 'failed'))
+    result, rows = replay('pubmed', '1386-5056', keyword, month, respond)
+    assert result.reason == status
+    assert len(rows) == retained
+    assert bool(result.detail) == (status == 'upstream_failure')
 
 
 @pytest.mark.parametrize('timed_out,has_hit,status', [
-    (True, False, 'failed'), (True, True, 'partial'), (False, False, 'empty'), (False, True, 'complete'),
+    (True, False, 'provider_limit'), (True, True, 'provider_limit'),
+    (False, False, 'zero_matches'), (False, True, 'exhausted'),
 ])
 def test_openalex_timeout_preserves_verified_hits(timed_out, has_hit, status):
     from test_openalex_discovery_many import work
@@ -123,7 +127,8 @@ def test_openalex_timeout_preserves_verified_hits(timed_out, has_hit, status):
         return httpx.Response(200, json={'meta': {'count': int(has_hit), 'timed_out': timed_out},
                                         'results': [work(1)] if has_hit else []})
 
-    result = replay('openalex', '0006-341X', 'causal', '2026-10', respond)
-    assert result.status == status
-    assert len(result.records) == int(has_hit)
-    assert bool(result.limitations) == timed_out
+    result, rows = replay('openalex', '0006-341X', 'causal', '2026-10', respond)
+    assert result.reason == status
+    assert result.matched_total == (None if timed_out else int(has_hit))
+    assert len(rows) == int(has_hit)
+    assert bool(result.detail) == timed_out
