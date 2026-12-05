@@ -152,6 +152,41 @@ def test_native_region_ranges_keep_text_and_insert_empty_regions_in_index_order(
     ]
 
 
+def test_worker_warns_once_for_pages_with_replacement_characters_in_markdown(tmp_path, monkeypatch):
+    source = tmp_path / "replacement-characters.pdf"
+    with pymupdf.open() as document:
+        for _ in range(3):
+            document.new_page()
+        document.save(source)
+
+    published_pages = ["First \uFFFD and second \uFFFD.\n", "Clean text.\n", "Another \uFFFD.\n"]
+
+    def native_regions(document, **options):
+        ignored_header = "Header \uFFFD\n"
+        return [
+            {
+                "metadata": {"page_number": page_number},
+                "text": ignored_header + page_text,
+                "page_boxes": [
+                    {"index": 0, "class": "page-header", "pos": (0, len(ignored_header))},
+                    {"index": 1, "class": "text", "pos": (len(ignored_header), len(ignored_header + page_text))},
+                ],
+            }
+            for page_number, page_text in enumerate(published_pages, start=1)
+        ]
+
+    monkeypatch.setattr(pymupdf.Document, "to_markdown", native_regions)
+    destination = tmp_path / "output"
+    destination.mkdir()
+
+    assert main([str(source), str(destination)]) == 0
+    assert (destination / "document.md").read_text(encoding="utf-8") == "".join(published_pages)
+    receipt = json.loads((destination / "receipt.json").read_text())
+    assert receipt["error"] is None
+    replacement_warnings = [warning for warning in receipt["warnings"] if "U+FFFD" in warning]
+    assert replacement_warnings == ["Markdown contains U+FFFD on PDF pages 1, 3. Verify the original PDF."]
+
+
 def test_worker_reports_password_instead_of_publishing_empty_markdown(tmp_path):
     source = tmp_path / "protected.pdf"
     with pymupdf.open() as doc:

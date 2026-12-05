@@ -37,6 +37,9 @@ original is missing, its applicable derived files can still be located. A
 successful repair or replacement clears the previous result and fences its old
 task. A PDF replacement starts its own first processing. Markdown and diagnostic
 warnings describe the converter's output. Use the source PDF to verify a relevant
-detail or check an omitted region.
+detail or check an omitted region. If the Markdown contains Unicode replacement
+characters (U+FFFD), one warning lists the affected PDF pages. If the list exceeds
+the warning limit, it gives the count and the first affected pages. Use
+`pages.json` to trace any remaining replacement characters to the source PDF.
 
 Read and locate operations are described in [Research MCP](research.md).

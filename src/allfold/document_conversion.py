@@ -12,6 +12,7 @@ from threading import Thread
 import warnings
 
 IMAGE_REGIONS = {"formula", "table", "picture"}
+MESSAGE_LIMIT = 240
 
 
 class ConversionError(RuntimeError):
@@ -41,6 +42,7 @@ def _write_document(pymupdf, document, chunks, destination, assets, images, owne
         raise ConversionError("Layout did not return a chunk for every PDF page.")
 
     pages = []
+    replacement_pages = []
     has_text = False
     next_line = 1
     with (destination / "document.md").open("x", encoding="utf-8", newline="\n") as markdown:
@@ -79,11 +81,13 @@ def _write_document(pymupdf, document, chunks, destination, assets, images, owne
             if not rendered.endswith("\n"):
                 rendered += "\n"
             markdown.write(rendered)
+            if "\uFFFD" in rendered:
+                replacement_pages.append(page_number)
             line_count = rendered.count("\n")
             pages.append({"page": page_number, "start_line": next_line, "end_line": next_line + line_count - 1})
             next_line += line_count
     _write_json(destination / "pages.json", pages, owned)
-    return has_text
+    return has_text, replacement_pages
 
 
 def _write_json(path, data, owned):
@@ -124,7 +128,19 @@ def _convert(original, destination, images, ownership):
 
 
 def _bounded(message):
-    return " ".join(str(message).split())[:240]
+    return " ".join(str(message).split())[:MESSAGE_LIMIT]
+
+
+def _replacement_character_warning(pages):
+    label = "page" if len(pages) == 1 else "pages"
+    prefix = f"Markdown contains U+FFFD on PDF {label} "
+    suffix = ". Verify the original PDF."
+    page_numbers = ", ".join(map(str, pages))
+    if len(prefix) + len(page_numbers) + len(suffix) > MESSAGE_LIMIT:
+        prefix = f"Markdown contains U+FFFD on {len(pages)} PDF pages, including "
+        available = MESSAGE_LIMIT - len(prefix) - len(suffix)
+        page_numbers = page_numbers[:available].rpartition(",")[0]
+    return prefix + page_numbers + suffix
 
 
 def _wait_for_owner(control):
@@ -169,8 +185,11 @@ def main(argv=None):
             pymupdf.set_messages(stream=messages)
             pymupdf.TOOLS.reset_mupdf_warnings()
             try:
-                if not _convert(original, destination, images, ownership):
+                has_text, replacement_pages = _convert(original, destination, images, ownership)
+                if not has_text:
                     facts.append("Conversion produced no readable text.")
+                if replacement_pages:
+                    facts.append(_replacement_character_warning(replacement_pages))
             finally:
                 facts.extend(pymupdf.TOOLS.mupdf_warnings().splitlines())
         except Exception as error:
