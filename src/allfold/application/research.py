@@ -6,6 +6,7 @@ from contextlib import nullcontext
 from dataclasses import asdict, dataclass, field
 from functools import partial
 import json
+from itertools import islice
 import logging
 from threading import Event, Thread
 import time
@@ -24,6 +25,7 @@ from allfold.application.workspace_tasks import CapturedTaskInputs, WorkspaceTas
 from allfold.application.wos_discovery import WoSBrowserQuery
 from allfold.identifiers import strong_identifiers
 from allfold.integrations.openalex_credentials import OpenAlexCredentialError
+from allfold.pagination import PageLimit, PageOffset, fetch_limit, next_offset
 from allfold.persistence.paper_database import PaperDatabaseBusy, PaperDatabaseMissing
 from allfold.persistence.paper_models import DirectIdentity, MaterialId, ResearchContext, SearchCandidate
 from allfold.persistence.paper_repository import InvalidPaperState, PaperNotFoundError, PaperStorageError, StaleWriteError
@@ -104,16 +106,16 @@ class ReadRequest(BaseModel):
     staging_id: UUID | None = None
     source_key: Annotated[str, StringConstraints(min_length=1, max_length=1024)] | None = None
     fields: tuple[Literal['abstract', 'terms', 'dates', 'relations', 'sources'], ...] = ()
-    offset: int = Field(default=0, ge=0, le=2**63 - 102)
-    limit: int = Field(default=40, ge=1, le=100)
+    offset: PageOffset = 0
+    limit: PageLimit | None = None
 
 
 class ScreeningRequest(BaseModel):
     model_config = ConfigDict(extra='forbid', frozen=True)
 
     action: Literal['select', 'exclude', 'undo_exclusion', 'reset_staging']
-    records: tuple[RecordRef, ...] = Field(default=(), max_length=100)
-    exclusion_ids: tuple[UUID, ...] = Field(default=(), max_length=100)
+    records: tuple[RecordRef, ...] = ()
+    exclusion_ids: tuple[UUID, ...] = ()
 
     @model_validator(mode='after')
     def validate_items(self):
@@ -186,7 +188,7 @@ def _record_detail(detail, fields):
 
 
 def _page(items, query):
-    return dict(items=items[:query.limit], next_offset=query.offset + query.limit if len(items) > query.limit else None)
+    return dict(items=items[:query.limit], next_offset=next_offset(len(items), query.offset, query.limit))
 
 
 class ResearchService:
@@ -223,7 +225,7 @@ class ResearchService:
 
     def _read(self, repository, query):
         scope, workspace, search = query.scope, query.workspace_id, query.search_id
-        paging = dict(limit=query.limit + 1, offset=query.offset)
+        paging = dict(limit=fetch_limit(query.limit), offset=query.offset)
         if scope == 'completion':
             if query.paper_id is None:
                 raise ValueError('Completion status requires paper_id')
@@ -260,8 +262,10 @@ class ResearchService:
             revision, context = repository.get_context_snapshot(workspace)
             return dict(context=context, revision=revision)
         if scope == 'papers':
-            return _page(repository.list_workspace_papers(workspace, **paging), query)
+            return _page(repository.list_workspace_papers(workspace, include_abstract='abstract' in query.fields, **paging), query)
         if scope in _WORKSPACE_LISTS:
+            if scope == 'staging':
+                paging['include_abstract'] = 'abstract' in query.fields
             items = getattr(repository, _WORKSPACE_LISTS[scope])(workspace, **paging)
             if scope == 'search_history':
                 items = [self._history(item) for item in items]
@@ -276,10 +280,14 @@ class ResearchService:
                 self._bind_relation_facts(repository)
                 retained = self._relation_facts.get((workspace, search))
                 items, truncated = retained if retained is not None else ({}, False)
+                limit = paging['limit']
+                start = min(query.offset, len(items))
+                stop = None if limit is None else min(len(items), start + limit)
+                facts = tuple(islice(items.values(), start, stop))
                 return {'search': history, 'available': retained is not None, 'truncated': truncated,
-                        **_page(tuple(items.values())[query.offset:query.offset + query.limit + 1], query)}
+                        **_page(facts, query)}
             items = repository.list_search_results(workspace, search,
-                view='new' if scope == 'new_records' else 'current', **paging)
+                view='new' if scope == 'new_records' else 'current', include_abstract='abstract' in query.fields, **paging)
             return {'search': history, **_page(items, query)}
         raise ValueError('Unsupported Read scope')
 

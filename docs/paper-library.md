@@ -97,6 +97,8 @@ associations across Workspaces. Only formal Workspace membership retains a Paper
 Each handler or worker owns one thread-confined connection. Explicit mutations
 use short transactions and publish affected Paper or Research Workspace IDs
 after commit. Full and bounded HTTP snapshots use read-only connections.
+Research list queries project the requested pages and optional abstracts in
+SQLite. Shared Paper metadata supplies summary abstracts for matched records.
 True Repository path changes drain Repository work and advance the shared
 read context. Research Workspace selection changes the list projection while
 shared task authority and Paper IDs persist.

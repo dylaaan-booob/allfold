@@ -87,9 +87,15 @@ A native keyword Search payload has this shape.
 
 Follow at `research_read` with `scope: "search"`, the same IDs and the returned
 `search_id`. Read `current_results` to see identifiable hits and `new_records`
-to see the ones added to this Workspace's Staging. Paged Reads return
-`items` and `next_offset`. Pass that offset to continue reading present local
-records. A `paper` Read accepts one `paper_id` or `staging_id`. Request the
+to see the ones added to this Workspace's Staging. Local lists return all
+current rows from `offset` when `limit` is omitted or null. A positive integer
+`limit` returns one page. Pass `next_offset` to continue when more current
+rows are readable. Offsets start at zero. Limits and offsets accept signed
+SQLite integer bounds. The desktop supplies its display page size explicitly.
+Add `fields: ["abstract"]` to Current Results, New Records, Staging or Papers
+to include each row's current saved abstract. A missing abstract returns null.
+When a Staging record matches a shared Paper, the shared Paper supplies the
+abstract. A `paper` Read accepts one `paper_id` or `staging_id`. Request the
 `abstract`, `terms`, `dates`, `relations` or `sources` field groups only as
 needed. The `relations` group includes `version_relations` for a saved Paper.
 Each entry gives the peer's role (`preprint` or `published`), identifier
@@ -104,7 +110,8 @@ Select the relevant records with
 `{"action":"select","records":[{"staging_id":"<Staging UUID>"}]}` in
 `research_screen`'s `request`. The same command accepts a `paper_id` from
 `library_papers`, which adds the existing shared Paper. Excluding a Paper acts
-on the target Workspace. Reset ends active Searches with History and discards
+on the target Workspace. Select, Exclude and Undo Exclusion accept explicit
+batches. Reset ends active Searches with History and discards
 temporary screening records and their History links. It preserves the query,
 execution times, counts, recorded ending and formal Paper provenance.
 

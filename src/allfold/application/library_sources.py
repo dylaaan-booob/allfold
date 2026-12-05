@@ -9,6 +9,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter
 
+from allfold.pagination import next_offset
 from allfold.application import journal_lookup
 from allfold.config import CategoryValues, ConfigurationError, ConfiguredSource, JournalConfig, configured_journal_issns
 from allfold.persistence.paper_database import PaperDatabaseMissing, PaperStorageError
@@ -71,9 +72,10 @@ def configured_scope(saved, *, offset, limit):
     items = _sort_sources(_configured_sources(saved)) if saved is not None else []
     issns = sorted(configured_journal_issns(saved.journals)) if saved is not None else []
     categories = dict(saved.platform_categories) if saved is not None else {}
-    return dict(items=items[offset:offset + limit], default_journal_issns=issns,
+    stop = None if limit is None else offset + limit
+    return dict(items=items[offset:stop], default_journal_issns=issns,
                 platform_categories={platform: categories.get(platform, ()) for platform in PLATFORM_NAMES},
-                next_offset=offset + limit if len(items) > offset + limit else None)
+                next_offset=next_offset(len(items) - offset, offset, limit))
 
 
 def _sort_sources(items):

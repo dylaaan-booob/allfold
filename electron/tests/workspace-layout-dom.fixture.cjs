@@ -246,6 +246,9 @@ const server=http.createServer((req,res)=>{
   }
   if(route==='/api/research/workspaces/views/read' || (papersOnly && route==='/api/research/workspaces/actions/reset-staging')){
     const scope=url.searchParams.get('scope');
+    const limit=url.searchParams.get('limit');
+    if (scope==='paper') assert.equal(limit, url.searchParams.has('workspace_id')?'40':'20');
+    else if (scope && scope!=='context') assert.equal(limit,'40');
     const repository_id=workspace.repository_id;
     const send=payload=>{
       res.writeHead(200,{'Content-Type':'application/json','X-Allfold-State-Context':businessSocket.stamp()});
