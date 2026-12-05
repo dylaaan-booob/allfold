@@ -53,7 +53,7 @@ Read 只返回已有事实。筛选摘要时在 `current_results`、`new_records
 
 - **select** 的 records 逐项给 staging_id 或可靠的现有 paper_id。纳入有当前或后续价值的 Paper，创建或匹配共享身份、复用既有事实。首次正式纳入有相应补全；纳入与立即下载、通读分别决定。摘要缺失可保留待定或按其他充分线索纳入。身份冲突、已排除或状态变化则回读，不强行归并。
 - **exclude** 用于持续有效的排除，影响本 Workspace 的排除与成员关系，不直接删除共享材料。暂未读或本次噪声可留在 Staging。新证据改变判断时用 **undo_exclusion** 交回 exclusion_ids，解除后另行判断是否 Select。
-- **reset_staging** 作用于整个目标 Workspace。分支收束、查询跑偏或问题更换后，主动判断剩余临时内容是否还有用；对仍有价值的查询先等其完成，对论文先 Select 并核对回执，对未解析的决定性线索先保留。确实可以放弃时 Reset 会终止仍在写入的普通 Search，清理 Staging、临时结果及相关缓存。Context、历史查询执行条件和统计、正式成员、纳入来源和 Exclusions 保留。避免把所有噪声逐条 Exclude，或以删除共享 Paper 代替 Reset。Workspace 的 Remove/Restore、不可逆 Delete 和共享保留引用按应用规则与授权单独处理。
+- **reset_staging** 作用于整个目标 Workspace。分支收束、查询跑偏或问题更换后，主动判断剩余临时内容是否还有用。仍有价值的查询先等其完成，需保留的论文先 Select 并核对回执，未解析的决定性线索先保留。清理会移除已用于研究判断的临时证据时，在研究记录中保留可回查的标识及足以复核判断的出处或内容。确实可以放弃时 Reset 会终止仍在写入的普通 Search，清理 Staging、临时结果及相关缓存。Context、历史查询执行条件和统计、正式成员、纳入来源和 Exclusions 保留。避免把所有噪声逐条 Exclude，或以删除共享 Paper 代替 Reset。Workspace 的 Remove/Restore、不可逆 Delete 和共享保留引用按应用规则与授权单独处理。
 
 ## 中断后的接续
 

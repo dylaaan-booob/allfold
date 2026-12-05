@@ -27,7 +27,7 @@ description: 围绕科研问题开展领域与前沿调查、论文阅读、概�
 | 当前材料不足以支撑一项具体主张 | 用作品标识、实际版本和所需证据位置做[材料获取与阅读](references/methods/evidence-acquisition-reading.md)，协调访问，读到足以判断的原文、图表、证明或实现。 |
 | 卡在概念、假设或公式 | 按项目符号和用户理解困难做[概念理解](references/methods/conceptual-understanding.md)。用特例解释假设的作用，涉及系统推导时转入独立理论方法。 |
 | 两个结果看似冲突或可以互相替代 | 用两者的对象、信息、条件、目标及确切结果做[比较研究](references/methods/comparative-research.md)，据实判断等价、推广、互补、替代或不可比。 |
-| 一个想法是否值得继续 | 结合实际困难、候选版本、最接近的已知结果和反对证据做[科学问题形成与决策](references/methods/research-question-development.md)。分开评价问题价值、差异和原则可行性。 |
+| 要形成或取舍研究问题，或用户否决、纠正了候选 | 结合实际困难、候选版本、最接近的已知结果和反对证据做[科学问题形成与决策](references/methods/research-question-development.md)。分开评价问题价值、差异和原则可行性。 |
 | 哪种证据能区分解释或检验主张 | 用目标、量词、可用数据与资源做[研究设计与验证](references/methods/research-design-validation.md)。说明什么观测会改变判断，以及设计或执行到了哪一步。 |
 | 新认识改变了原有理论图景 | 基于定义、依赖、证据位置和已有项目记录做[知识整合](references/methods/knowledge-integration.md)，只更新受影响的结论。 |
 
