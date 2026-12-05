@@ -48,14 +48,15 @@ The PDF-only native action uses the same reviewed operation diagnostics and
 actual settlement boundary; it adds no public Download history product. The
 [discovery specification](pdf-source-discovery.md) defines stop/fallback semantics.
 
-`pdf_source_result` adds fixed source phase/rule/reason, origin-only location,
-physical candidate-path index and known fallback outcome; Reader/redirect continuation retains its index. The current registry exposes
-64 recent observations with whether a later physical candidate was attempted.
-Diagnostics buffers 256 validated observations for explicit export, using a small
-separate memory lock so file/export I/O cannot retain a Download worker. This
-buffer expires on restart and Logs Reset; native request logs and the SQLite
-terminal reason/provenance retain their normal lifetimes. No extra Download
-business state or persistent attempt history is introduced.
+`pdf_source_result` records source phase, rule, reviewed reason, origin-only location,
+physical candidate index, and observed fallback. Actual dispatches carry
+`attempt-started`. Reader/redirect continuation and retries on the same source keep
+its index. Current observations and validated recovery facts follow the exact Body
+Acquisition task through settlement, including when other Papers are active. The
+recent export includes the current source observations without adding file I/O to
+the Download worker. A subsequent attempt, Paper deletion, Repository rebind,
+restart or Logs Reset clears the applicable transient evidence. The SQLite task and
+material records retain their own final reason and provenance.
 
 ## Storage and limits
 
@@ -66,19 +67,23 @@ writers own separate subdirectories under `scopes/<scope_id>/`. Standalone isola
 application fixtures use a supplied root or their own application-data directory.
 Logs are independent of the Repository and the Journal/Service SQLite databases.
 
-| Data | Maximum retained per configuration |
-| --- | --- |
-| User history | 200 records, at most 1 MiB |
-| Python diagnostic events | Four JSONL files, at most 1 MiB each |
-| Electron diagnostic events | Four JSONL files, at most 1 MiB each |
-| Exported event data | 4 MiB, plus bounded history, metadata and README |
+Set retention in the application YAML under `diagnostics`. Python and Electron use
+the same startup `file_bytes` and `files` settings for their separate event logs.
+An ordinary Settings save preserves these values. Restart after editing them.
 
-Rotation discards oldest files. History discards oldest records. Integrity metadata
-reports rotation, omitted or invalid events, evicted history and recording failures.
-These limits apply to each configuration separately; separately exported ZIP files
-are user-owned and are not automatically removed. Directories use mode `0700` and
-managed files `0600`. Writers reject unexpected ownership, links and replaced
-targets, and do not retain an open event-file handle across Reset.
+| Field | Default | Applies to |
+| --- | --- | --- |
+| `history_bytes` | 1 MiB | Python Task History file, including per-Service results |
+| `file_bytes` | 1 MiB | Each producer's JSONL event file |
+| `files` | 4 | Event files retained for each producer |
+
+Rotation discards oldest files. History discards oldest records when the byte
+budget is reached. A decreased startup budget drops event files outside the new
+limits and trims History to fit. Integrity metadata reports rotation, omitted or
+invalid events, evicted history and recording failures. Separately exported ZIP
+files are user-owned. Directories use mode `0700` and managed files `0600`.
+Writers reject unexpected ownership, links and replaced targets, and do not retain
+an open event-file handle across Reset.
 
 Recording failure leaves stderr available and marks evidence incomplete. It cannot
 change a decided business result or replay a business action. Normal writes are local;
@@ -157,21 +162,15 @@ Task History offers **导出本次诊断** for a retained task. Settings offers 
 for problems without a selected task. Exports use recorded identities and retained
 files, so the original page need not still exist. A task export collects its
 explicit workflow across all retained dates and startups. Recent export collects
-current-configuration evidence within the last seven UTC days, including several
-startups when applicable. One captured export time defines the inclusive start
-and end of that window for both history and events. History is selected by its
-latest recorded start, finish or interrupted-task recovery time; events by their
-recorded UTC time. Older and future-dated evidence is excluded from recent export.
+all retained current-configuration evidence, including older startups and current
+Body Acquisition source observations.
 
-The ZIP contains `manifest.json` (version, environment, scope, limits and integrity),
-`summary.json` (recorded task relations, known results and uncertainty),
+The ZIP contains `manifest.json` (version, environment, scope, storage limits and
+integrity), `summary.json` (recorded task relations, outcomes, errors and uncertainty),
 `events.jsonl` (validated events ordered by UTC time), and `README.md` (field
-meanings, privacy and evidence limits). Summaries are deterministic and do not use
-AI. The manifest's `collection_range` states the intentional recent-export window;
-`time_range` states the actual included event range. `range_excluded_history` and
-`range_excluded_events` count intentional range exclusions separately from
-rotation, capacity omissions and writing failures that limit completeness. Task
-exports do not apply the seven-day window. Missing or rotated evidence is disclosed.
+meanings, privacy and evidence limits). `time_range` states the included event
+range. The error summary includes every retained error in the collection. Missing
+or rotated evidence is disclosed.
 Native or transport completion remains separate from durable body completion in
 the Paper library; filenames and response observations do not establish it.
 Export creates a local download only. Users decide whether

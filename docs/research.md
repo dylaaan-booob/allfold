@@ -175,6 +175,17 @@ observed `original_task_id` as `expected_original_task_id` so the operation
 applies to the original you inspected. The material ID stays the same after
 a successful repair or replacement.
 
+The Paper Read lists current acquisition records in `paper.materials.tasks`,
+matched by `task_id` and `attempt`. For Body Download, `source_observations`
+contains reviewed phases, rules, reasons, candidate indexes and applicable saved
+Service IDs. `recovery` records the observed actions and outcomes. An empty
+array means the matching task has no observations of that type. `null` means
+those observations are unavailable, have been cleared, or do not apply to this
+operation. The task exposes `terminal_status` and `terminal_reason` separately
+from `release_state` (`pending`, `released`, `unconfirmed` or `unknown`). A
+failed terminal write reports `storage-error`. A canceled transfer can still be
+pending resource release. Task evidence contains no URLs or page contents.
+
 For Import, call `research_material_handoff` on the intended Paper. Copy the
 source file into the returned `path` with the client's local file tools. The copy
 must be an owner-only regular file with its own inode. Call

@@ -1,5 +1,6 @@
 """History/export/reset HTTP seams, isolated from browser and personal data."""
 import io
+import json
 import zipfile
 
 from fastapi.testclient import TestClient
@@ -90,3 +91,33 @@ def test_native_partial_reset_reports_failure_and_preserves_python_history(tmp_p
         assert response.json()['reset_result']['native']['partial']
         assert len(client.get('/api/history').json()['records']) == 1
         assert client.post('/settings/logs-reset', data=data).status_code == 409
+
+
+def test_configured_diagnostic_budgets_apply_to_http_and_survive_an_ordinary_settings_save(tmp_path):
+    from dataclasses import replace
+    from allfold.application.settings import load_settings, save_settings, SettingsSaveOutcome
+    from allfold.config import load_config
+
+    config = configuration(tmp_path)
+    with config.open('a') as output:
+        output.write('diagnostics:\n  history_bytes: 2048\n  file_bytes: 2048\n  files: 5\n')
+    before = load_settings(config)
+    saved = save_settings(config, replace(before.draft, name='Renamed Synthetic'))
+    assert saved.outcome is SettingsSaveOutcome.SAVED
+    assert load_config(config).diagnostics.model_dump() == dict(history_bytes=2048, file_bytes=2048, files=5)
+    root = tmp_path / 'logs'
+    app = create_app(config, electron_bridge=OfflineBridge(), diagnostics_root=root)
+    for index in range(24):
+        task = f'cover_{index}'
+        app.state.diagnostics.begin('covers', task)
+        app.state.diagnostics.finish(task, 'completed')
+    with TestClient(app, base_url='http://localhost') as client:
+        history = client.get('/api/history').json()
+        assert history['records'][0]['task_id'] == 'cover_23' and history['integrity']['evicted_history'] > 0
+        exported = client.post('/api/diagnostics/export', json={'csrf_token': app.state.csrf_token})
+        assert exported.status_code == 200
+        with zipfile.ZipFile(io.BytesIO(exported.content)) as archive:
+            assert json.loads(archive.read('manifest.json'))['limits'] == dict(
+                history_bytes=2048, file_bytes=2048, producer_files=5)
+    events = list((root / 'scopes' / app.state.diagnostics.scope_id / 'python').glob('events*.jsonl'))
+    assert len(events) == 5 and all(path.stat().st_size <= 2048 for path in events)

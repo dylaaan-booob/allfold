@@ -8,7 +8,7 @@ import threading
 SCHEMA = json.loads(Path(__file__).with_name('diagnostic_schema.json').read_text())
 RECOVERY_ACTIONS = frozenset(SCHEMA['fields']['recovery_action']['enum'])
 _EVIDENCE_FIELDS = SCHEMA['recovery_evidence_fields']
-_MAX_COUNT = 1_000_000
+_MAX_COUNT = 2**53 - 1
 _OUTCOMES = {
     'recovery_scheduled': 'stopped',
     'recovery_succeeded': 'recovered',

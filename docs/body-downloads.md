@@ -527,8 +527,8 @@ can request fresh results, then merges/deduplicates them with the remaining stab
 cached URLs. Provider unavailability, failure, not-found and empty refresh results
 cannot erase those URLs or require a successful API request before consumption.
 IEEE, Springer and Elsevier match actual records and fields in their responses.
-The 64 KiB limit applies to the durable discovery snapshot. Excess durable
-fields become partial facts while current valid entries remain eligible.
+Durable discovery retains normalized, deduplicated facts in one snapshot per
+capability. The native Document payload and safe URL rules still apply.
 Discovery tracks compact request and response fingerprints, including access
 context. HTTPX keeps its own redirect limit and checks each actual destination.
 Download and its recovery share the effective deadline fixed at worker claim.
@@ -551,14 +551,15 @@ temporary-profile Electron, controlled HTTP and shell adapters. Public stream,
 public original-item composition and rendered reader evidence are distinct from
 real-site and OS effects. Actual default-app/file-manager effects, real
 publishers/institution sessions/proxies/CDNs and manual challenges require
-separate acceptance and task-specific authorization. Source observations expose only phase/rule, fixed reason, related saved Service ID where applicable, origin, physical candidate-path
-index and whether a later candidate was actually attempted. Reader/redirect continuation
-and same-candidate retries retain the same index. The current registry
-retains 64 recent observations; diagnostics retains 256 in-memory validated
-observations for explicit recent export, without blocking the worker on diagnostic
-file I/O. These extra observations expire on restart/Logs Reset; normal native
-request records and the final SQLite reason/provenance keep their existing
-lifetimes. No signed URL, HTML, request body or Cookie is exported. Latest PR CI and remaining
+separate acceptance and task-specific authorization. Source observations record the
+phase, rule, fixed result or dispatch fact, applicable saved Service ID and physical
+candidate index. A later dispatch establishes that a subsequent candidate was
+actually attempted, even if its result is pending. Reader/redirect continuation
+and same-candidate retries retain the same index. The current attempt's source and
+recovery observations follow its exact token through completion and release, with
+no eviction caused by unrelated Papers. Logs Reset, a newer attempt, Paper deletion
+or Repository rebinding clears the applicable transient observations. SQLite keeps
+the final reason and provenance. No signed URL, HTML, request body or Cookie is exported. Latest PR CI and remaining
 unverified effects are reported in the PR; neither old live samples nor a PDF
 viewer display establish success of the current public path.
 [PR #107](https://github.com/dylaaan-booob/allfold/pull/107) found Optica clues but

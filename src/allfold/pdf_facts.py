@@ -1,4 +1,4 @@
-"""Bounded, non-secret PDF discovery metadata; no download or live-page authority.
+"""Normalized, non-secret PDF discovery metadata; no download or live-page authority.
 
 Absent facts mean unknown. A complete snapshot with no candidates is distinct
 from an incomplete/failed read. URLs here are reusable facts, not proof of PDF
@@ -23,7 +23,6 @@ DiscoveryStatus = Literal['complete', 'partial', 'failed']
 DiscoveryDiagnostic = Literal['parse-failed', 'overflow', 'invalid-url', 'invalid-field',
     'incomplete-response', 'ephemeral-url', 'identity-mismatch']
 RefreshKind = Literal['document-pdf', 'openalex-work', 'crossref-work']
-_MAX_SNAPSHOT_BYTES = 65536
 
 
 class _Fact(BaseModel):
@@ -151,6 +150,11 @@ class PdfDiscoveryFacts(_Fact):
 
     _url = field_validator('landing_url')(_stable_url)
 
+    @field_validator('identifiers', 'candidates', 'links')
+    @classmethod
+    def deduplicate(cls, values):
+        return tuple(dict.fromkeys(values))
+
     @field_validator('target_doi', 'target_openalex')
     @classmethod
     def validate_identity(cls, value, info):
@@ -177,8 +181,6 @@ class PdfDiscoveryFacts(_Fact):
             raise ValueError('A Provider snapshot requires its exact response target')
         if self.status == 'failed' and (self.candidates or self.links or self.identifiers):
             raise ValueError('Positive failed-read facts require partial status')
-        if len(self.model_dump_json().encode('utf-8')) > _MAX_SNAPSHOT_BYTES:
-            raise ValueError('Discovery snapshot exceeds payload budget')
         return self
 
 
@@ -194,7 +196,7 @@ def crossref_pdf_refresh_required(facts):
 
 
 def merge_discovery_facts(existing, incoming):
-    """Keep one bounded snapshot per source/capability, never an attempt history."""
+    """Keep one normalized snapshot per source/capability, never an attempt history."""
     output = {(item.source, item.capability): item for item in existing}
     rank = {'failed': 0, 'partial': 1, 'complete': 2}
     for new in incoming:
@@ -223,40 +225,15 @@ def merge_discovery_facts(existing, incoming):
             candidates = tuple(unique)
         identifiers = _ordered(preferred.identifiers, other.identifiers)
         links = _ordered(preferred.links, other.links)
-        merged = bounded_discovery_facts(**({name: getattr(preferred, name) for name in type(preferred).model_fields} | {
+        output[key] = PdfDiscoveryFacts(**({name: getattr(preferred, name) for name in type(preferred).model_fields} | {
             'candidates': candidates, 'identifiers': identifiers, 'links': links,
             'landing_url': preferred.landing_url or other.landing_url,
             'target_doi': preferred.target_doi or other.target_doi,
             'target_openalex': preferred.target_openalex or other.target_openalex,
             'platform': preferred.platform or other.platform}))
-        output[key] = PdfDiscoveryFacts.model_validate(merged)
     if len(output) > 3:
         raise ValueError('Too many PDF discovery capability snapshots')
     return tuple(output.values())
-
-
-def bounded_discovery_facts(**values):
-    groups = {name: values.pop(name, ()) for name in ('candidates', 'identifiers', 'links')}
-    if len((values.get('landing_url') or '').encode('utf-8')) > _MAX_SNAPSHOT_BYTES - 1024:
-        values.update(landing_url=None, status='partial', diagnostics=_ordered(values.get('diagnostics', ()), ('overflow',)))
-    snapshot = PdfDiscoveryFacts(**values)
-    overflow = False
-    for name, items in groups.items():
-        kept = []
-        for item in items:
-            if item in kept:
-                continue
-            proposed = snapshot.model_copy(update={name: (*kept, item)})
-            # Reserve a little room for the explicit partial-observation reason.
-            if len(proposed.model_dump_json().encode('utf-8')) > _MAX_SNAPSHOT_BYTES - 128:
-                overflow = True
-                continue
-            kept.append(item)
-            snapshot = proposed
-    if overflow:
-        snapshot = snapshot.model_copy(update={'status': 'partial',
-            'diagnostics': _ordered(snapshot.diagnostics, ('overflow',))})
-    return PdfDiscoveryFacts.model_validate(snapshot)
 
 
 def discovery_target_matches(facts, root_ids):
@@ -383,7 +360,7 @@ def openalex_discovery_facts(raw, observed_at):
             diagnostics.append('invalid-url')
     if not complete:
         diagnostics.append('incomplete-response')
-    return bounded_discovery_facts(source='openalex', capability='openalex-locations',
+    return PdfDiscoveryFacts(source='openalex', capability='openalex-locations',
         status='complete' if complete else 'partial', observed_at=observed_at,
         target_doi=doi,
         target_openalex=normalize_external_id('openalex', raw.get('id')),
@@ -453,7 +430,7 @@ def crossref_discovery_facts(raw, observed_at):
             diagnostics.append('invalid-url')
     if not complete:
         diagnostics.append('incomplete-response')
-    return bounded_discovery_facts(source='crossref', capability='crossref-links',
+    return PdfDiscoveryFacts(source='crossref', capability='crossref-links',
         status='complete' if complete else 'partial', observed_at=observed_at,
         target_doi=normalize_external_id('doi', raw.get('DOI')),
         content_type={'journal-article': 'journal-article', 'proceedings-article': 'conference-paper',

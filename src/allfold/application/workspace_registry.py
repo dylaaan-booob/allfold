@@ -1,7 +1,6 @@
 """Shared Repository material reservations and resource settlement."""
 from __future__ import annotations
 
-from collections import deque
 from concurrent.futures import Future
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -11,41 +10,42 @@ import time
 from uuid import UUID, uuid4
 
 from allfold.application.dynamic_dispatch import DynamicScheduler, SettledFuture, absolute_deadline
+from allfold.application.history import observe
 from allfold.application.paper_task_state import DownloadExecution, PaperOccupancy, PaperTaskState
 from allfold.application.task_authority import NativeAccessBinding, TaskAuthority
 from allfold.config import DEFAULT_WORKFLOW
+from allfold.diagnostics import BodySourceObservations
 from allfold.persistence.body_files import ManagedBodyFiles
 from allfold.persistence.paper_database import DATABASE_NAME
 from allfold.persistence.paper_models import DownloadToken, material_suffix
+from allfold.recovery_diagnostics import RecoverySummary, merge_recovery
 from allfold.persistence.paper_repository import (
     InvalidPaperState, PaperStorageError, PaperRecord, PaperRepository, StaleWriteError,
 )
 
 
-_WARNING_PHASES = frozenset({'body-file-cleanup', 'body-native-cleanup', 'discovery-client-cleanup', 'body-owner-cleanup'})
+_WARNING_PHASES = frozenset({'body-file-cleanup', 'body-native-cleanup', 'body-reader-cleanup',
+                            'discovery-client-cleanup', 'body-owner-cleanup'})
 
 
-class _PaperObservations:
-    """A bounded diagnostic history with exact-token reads."""
+def _reservation_key(token):
+    return token.paper_id if token.kind == 'body' else (token.paper_id, token.target_key)
 
-    def __init__(self):
-        self.history = deque()
-        self._by_token = {}
 
-    def append(self, token, value):
-        self.history.append((token, value))
-        self._by_token.setdefault(token, deque()).append(value)
-        if len(self.history) > 64:
-            evicted, _ = self.history.popleft()
-            values = self._by_token[evicted]
-            values.popleft()
-            if not values:
-                del self._by_token[evicted]
-            return evicted
-        return None
+@dataclass
+class _BodyEvidence:
+    native_recovery: list = field(default_factory=list)
+    provider_recovery: RecoverySummary = field(default_factory=RecoverySummary)
 
-    def for_token(self, token):
-        return self._by_token.get(token, ())
+    def recovery(self):
+        return merge_recovery(self.provider_recovery.snapshot(), self.native_recovery)
+
+
+@dataclass
+class _MaterialAttempt:
+    token: DownloadToken
+    body_evidence: _BodyEvidence | None
+    released: bool = False
 
 
 @dataclass(eq=False)
@@ -75,8 +75,7 @@ class PaperReservation:
 
     @property
     def key(self):
-        token = self.download_token
-        return token.paper_id if token.kind == "body" else (token.paper_id, token.target_key)
+        return _reservation_key(self.download_token)
 
     def guard(self):
         """Verify this exact reservation without capturing a replacement token."""
@@ -174,7 +173,8 @@ class WorkspaceRegistry:
         self.workspace = Path(workspace).absolute()
         self.factory, self.browser_lock, self.bridge = factory, browser_lock, bridge
         self.diagnostics = diagnostics
-        self._body_observations = _PaperObservations()
+        self.body_sources = getattr(diagnostics, 'body_sources', None) or BodySourceObservations()
+        self._attempts = {}
         self._on_resources_changed = on_resources_changed
         self.on_original_associated = on_original_associated
         self._gate = admission_lock if admission_lock is not None else threading.RLock()
@@ -184,7 +184,7 @@ class WorkspaceRegistry:
         self._stopped = False
         self._shutdown_started = False
         self._reservations = {}
-        self._faults = _PaperObservations()
+        self._faults = {}
         # Exact tokens whose work ended but whose necessary terminal write did
         # not. These are not active owners and are retried only by an explicit
         # operation on that Paper, never by projection, a timer or a scan.
@@ -253,7 +253,7 @@ class WorkspaceRegistry:
     @property
     def faults(self):
         with self._gate:
-            return tuple(dict(fault) for _, fault in self._faults.history)
+            return tuple(dict(fault) for phases in self._faults.values() for _, fault in phases.values())
 
     @property
     def active(self):
@@ -283,8 +283,23 @@ class WorkspaceRegistry:
             return None
 
     def _warning_for_token(self, token):
-        return next((fault['phase'] for fault in reversed(self._faults.for_token(token))
-                     if fault['phase'] in _WARNING_PHASES), None)
+        if token is None:
+            return None
+        faults = self._faults.get(token.paper_id, {})
+        return next((fault['phase'] for recorded, fault in reversed(tuple(faults.values()))
+                     if recorded == token and fault['phase'] in _WARNING_PHASES), None)
+
+    def _attempt_for(self, token):
+        return self._attempts.get(token.paper_id, {}).get(token.target_key)
+
+    def material_observations(self, token):
+        """While holding the Paper gate, match the repository's complete attempt token."""
+        key = _reservation_key(token)
+        owner = self._reservations.get(key)
+        attempt = self._attempt_for(token)
+        return (owner if owner is not None and owner.download_token == token else None,
+                attempt if attempt is not None and attempt.token == token else None,
+                self._ended_attempts.get(key) == token)
 
     def paper_states(self, database_identity, papers):
         """Copy finite observations for records read from this physical database."""
@@ -304,7 +319,9 @@ class WorkspaceRegistry:
                 occupancy = PaperOccupancy(reservation is not None, local)
                 download_token = paper.download.token if paper.download else None
                 download_warning = self._warning_for_token(download_token)
-                observations = self._body_observations.for_token(download_token)
+                attempt = self._attempt_for(download_token) if download_token is not None else None
+                evidence = attempt.body_evidence if attempt is not None and attempt.token == download_token else None
+                observations = self.body_sources.for_attempt(download_token) if evidence is not None else ()
                 ended = self.ended_kind(paper)
                 if not (occupancy.any or ended or download_warning or observations):
                     continue
@@ -321,12 +338,57 @@ class WorkspaceRegistry:
                     tuple(observations))
             return self._stopped, states
 
+    def _current_body_evidence(self, handle):
+        if isinstance(handle, PaperAccessOperation):
+            reservation = handle.parent
+            if reservation.access_operation is not handle:
+                return None
+        else:
+            reservation = handle
+        if reservation.download_token.kind == 'body' and self._reservations.get(reservation.key) is reservation:
+            return self._attempt_for(reservation.download_token).body_evidence
+        return None
+
     def record_body_source(self, reservation, values):
         with self._gate:
-            if self._reservations.get(reservation.key) is reservation:
-                evicted = self._body_observations.append(reservation.download_token, tuple(values.items()))
-                ids = (reservation.paper_id,) if evicted is None else (reservation.paper_id, evicted.paper_id)
-                self._resources_changed('paper', ids)
+            if self._current_body_evidence(reservation) is not None and observe(self.body_sources, 'record', dict(values,
+                    paper_id=str(reservation.paper_id), attempt=reservation.download_token.attempt,
+                    workflow_id=reservation.workflow_id, task_id=reservation.task_id,
+                    repository_id=str(reservation.repository_id))):
+                self.paper_changed(reservation.paper_id)
+
+    def record_body_native_recovery(self, operation, result):
+        if not isinstance(result, dict) or not result.get('recovery'):
+            return
+        with self._gate:
+            evidence = self._current_body_evidence(operation)
+            if evidence is not None:
+                evidence.native_recovery = merge_recovery(evidence.native_recovery, result['recovery'])
+                self.paper_changed(operation.paper_id)
+
+    def record_body_provider_recovery(self, handle, event, details):
+        with self._gate:
+            evidence = self._current_body_evidence(handle)
+            if evidence is not None:
+                evidence.provider_recovery.record(event, details)
+                self.paper_changed(handle.paper_id)
+
+    def clear_body_evidence(self):
+        with self._gate:
+            changed = []
+            for paper_id, targets in self._attempts.items():
+                attempt = targets.get('body')
+                if attempt is not None and attempt.body_evidence is not None:
+                    attempt.body_evidence = None
+                    changed.append(paper_id)
+            self._resources_changed('paper', changed)
+
+    def forget_paper(self, paper_id):
+        with self._gate:
+            for attempt in self._attempts.pop(paper_id, {}).values():
+                self._ended_attempts.pop(_reservation_key(attempt.token), None)
+            self._faults.pop(paper_id, None)
+            self.body_sources.discard(str(self.repository_id), str(paper_id))
 
     def settle_ended(self, paper_id):
         """Finish only a known ended original attempt, at explicit admission."""
@@ -535,6 +597,17 @@ class WorkspaceRegistry:
                 body_request, authority, caller_deadline, task_id=download_token.task_id, inputs=inputs,
                 browser_started=browser)
             self._reservations[reservation.key] = reservation
+            evidence = _BodyEvidence() if browser else None
+            self._attempts.setdefault(paper_id, {})[download_token.target_key] = _MaterialAttempt(download_token, evidence)
+            if is_body:
+                self.body_sources.discard(str(self.repository_id), str(paper_id))
+            faults = self._faults.get(paper_id)
+            if faults is not None:
+                for key in tuple(faults):
+                    if key[0] == download_token.target_key:
+                        del faults[key]
+                if not faults:
+                    self._faults.pop(paper_id)
             self.paper_changed(paper_id)
             return reservation
 
@@ -582,6 +655,7 @@ class WorkspaceRegistry:
                 reservation.cleanup_ended = True
                 del self._reservations[reservation.key]
                 reservation.released = True
+                self._attempt_for(reservation.download_token).released = True
                 self.paper_changed(reservation.paper_id)
                 self._settled_condition.notify_all()
 
@@ -604,10 +678,16 @@ class WorkspaceRegistry:
         token = (handle.download.token if isinstance(handle, PaperRecord) and handle.download
                  else getattr(handle, 'download_token', None) or handle.token)
         with self._gate:
-            evicted = self._faults.append(token, {'paper_id': str(token.paper_id),
+            if isinstance(token, DownloadToken):
+                attempt = self._attempt_for(token)
+                if attempt is not None and attempt.token != token:
+                    return
+            phases = self._faults.setdefault(token.paper_id, {})
+            key = (getattr(token, 'target_key', None), phase, type(error).__name__)
+            phases.pop(key, None)
+            phases[key] = (token, {'paper_id': str(token.paper_id),
                 'attempt': getattr(token, 'attempt', None), 'phase': phase, 'reason': type(error).__name__})
-            ids = (token.paper_id,) if evicted is None else (token.paper_id, evicted.paper_id)
-            self._resources_changed('paper', ids)
+            self.paper_changed(token.paper_id)
 
     def _signal(self, target):
         target.cancel_event.set()

@@ -35,13 +35,13 @@ def work(number):
 
 @contextmanager
 def research_server(tmp_path, handler, *, provider="openalex", followed=True, transport_factory=httpx.MockTransport,
-                    config=None):
+                    config=None, native=None):
     if config is None:
         config = current_library(tmp_path)[0] if followed else monitor(tmp_path)
     with socket.socket() as listener:
         listener.bind(('127.0.0.1', 0))
         authority = f'127.0.0.1:{listener.getsockname()[1]}'
-        app = create_app(config, electron_bridge=ElectronBridge('isolated-bridge', authority),
+        app = create_app(config, electron_bridge=native or ElectronBridge('isolated-bridge', authority),
                          ui_authority=authority, diagnostics_root=tmp_path / 'diagnostics')
 
         def factory(requested, **kwargs):
@@ -51,6 +51,8 @@ def research_server(tmp_path, handler, *, provider="openalex", followed=True, tr
             return provider_client(requested, **(kwargs | {'interval': 0, 'transport': transport_factory(handler)}))
 
         app.state.workspace_tasks.factory.client_factory = factory
+        if native is not None:
+            app.state.body_downloads.http_options = {'transport': transport_factory(handler)}
         server = uvicorn.Server(uvicorn.Config(app, port=0, log_level='warning', access_log=False, proxy_headers=False))
         thread = threading.Thread(target=server.run, kwargs={'sockets': [listener]})
         thread.start()
@@ -661,3 +663,126 @@ log.error("project-log-still-active")
                             text=True, capture_output=True, timeout=10)
     assert 'project-log-still-active' in result.stderr
     assert 'synthetic-private-query' not in result.stderr
+
+
+def test_paper_read_follows_body_evidence_through_cancellation_release_and_retry(tmp_path):
+    from concurrent.futures import Future
+    from datetime import datetime, timezone
+    from electron_test_helpers import PendingBridge
+    from library_application_helpers import create_paper
+    from library_helpers import seed_paper
+    from allfold.models import ExternalIds
+    from allfold.pdf_facts import crossref_discovery_facts
+    from allfold.persistence.paper_models import PaperMetadata
+    from allfold.persistence.paper_repository import PaperRepository
+
+    def facts(doi, candidates):
+        return crossref_discovery_facts({'DOI': doi, 'link': [
+            {'URL': f'https://repository.example/{name}.pdf', 'content-type': 'application/pdf'}
+            for name in candidates]}, datetime.now(timezone.utc))
+
+    fallback = facts('10.5555/decision', ('first', 'next'))
+    config, workspace, paper = create_paper(tmp_path, abstract='Saved Abstract', discovery_facts=(fallback,))
+    with PaperRepository.open(workspace) as repository:
+        doi = '10.5555/other'
+        other = seed_paper(repository, direct_ids=ExternalIds(doi=doi), metadata=PaperMetadata(
+            title='Other Paper', publication_type='journal', abstract='Synthetic',
+            discovery_facts=(facts(doi, range(132)),)))
+
+    class Native(PendingBridge):
+        def execute(self, action, data, progress=None, **kwargs):
+            if data.get('paper_id') == str(other.id):
+                future = Future()
+                future.set_result(dict(kind='failed', diagnostic_code='not-found'))
+                return future
+            return super().execute(action, data, progress, **kwargs)
+
+    native = Native()
+    recovery = [{'recovery_action': 'pdf_get', 'count': 1, 'outcome': 'exhausted',
+        'first': {'stage': 'download', 'url': 'https://example.org/first?signature=PRIVATE', 'status': 503},
+        'last': {'stage': 'download', 'status': 503, 'error': 'PRIVATE'}}]
+    with research_server(tmp_path, lambda _: httpx.Response(404), config=config, native=native) as (ui, csrf):
+        access = mcp_action(ui, csrf, 'enable')
+        target = dict(repository_id=str(paper.repository_id), paper_id=str(paper.id))
+        acquire = dict(kind='body', operation='download')
+        async def exercise():
+            async with mcp_session(access) as session:
+                async def task(paper_id=target['paper_id']):
+                    payload = await research_read(session, 'paper', **(target | {'paper_id': paper_id}))
+                    return payload['paper']['materials']['tasks'][0]
+
+                async def released(paper_id=target['paper_id']):
+                    deadline = time.monotonic() + 5
+                    while True:
+                        current = await task(paper_id)
+                        if current.get('release_state') == 'released':
+                            return current
+                        assert time.monotonic() < deadline, current
+                        await asyncio.sleep(.01)
+
+                try:
+                    receipt = await call(session, 'acquire_material', target=target, request=acquire)
+                    assert receipt['outcome'] == 'accepted'
+                    assert await asyncio.to_thread(native.dispatched.wait, 3)
+                    first = await task()
+                    assert first['task_id'] == receipt['task_id'] and first['attempt'] == receipt['attempt']
+                    assert first['release_state'] == 'pending'
+                    assert [(item['pdf_attempt'], item['pdf_reason']) for item in first['source_observations']] == [(1, 'attempt-started')]
+                    native.dispatched.clear()
+                    native.future.set_result(dict(kind='failed', diagnostic_code='access-blocked', recovery=recovery))
+                    assert await asyncio.to_thread(native.dispatched.wait, 3)
+                    active = await task()
+                    assert active['terminal_status'] is None and active['terminal_reason'] is None
+                    assert any(item['pdf_reason'] == 'access-blocked' and item['pdf_attempt'] == 1 and item['subsequent_attempted']
+                               for item in active['source_observations'])
+                    summary, = active['recovery']
+                    assert summary['recovery_action'] == 'pdf_get' and summary['outcome'] == 'exhausted'
+                    assert summary['last']['status'] == 503
+                    assert 'PRIVATE' not in str(active) and 'https://' not in str(active)
+                    other_target = target | {'paper_id': str(other.id)}
+                    assert (await call(session, 'acquire_material', target=other_target, request=acquire))['outcome'] == 'accepted'
+                    other_result = await released(str(other.id))
+                    assert other_result['terminal_status'] == 'failed'
+                    assert any(item['pdf_attempt'] == 132 for item in other_result['source_observations'])
+                    assert active == await task()
+                    exported = await asyncio.to_thread(ui.post, '/api/diagnostics/export', json={'csrf_token': csrf})
+                    from io import BytesIO
+                    from zipfile import ZipFile
+                    with ZipFile(BytesIO(exported.content)) as archive:
+                        assert receipt['task_id'] in archive.read('events.jsonl').decode()
+                    cancelled = await asyncio.to_thread(ui.post, f"/api/papers/{paper.id}/tasks/cancel", json={
+                        'csrf_token': csrf, 'repository_id': target['repository_id'],
+                        'task_id': receipt['task_id'], 'attempt': receipt['attempt']})
+                    assert cancelled.json() == {'accepted': True}
+                    stopping = await task()
+                    assert stopping['status'] == 'cancelling' and stopping['release_state'] == 'pending'
+                    assert stopping['terminal_status'] is None
+                    native.future.set_result(dict(kind='cancelled', diagnostic_code='access-blocked'))
+                    terminal = await released()
+                    assert terminal['terminal_status'] == 'cancelled' and terminal['terminal_reason'] == 'cancelled'
+                    assert terminal['release_state'] == 'released'
+                    assert any(item['pdf_attempt'] == 1 and item['subsequent_attempted']
+                               for item in terminal['source_observations'])
+                    native.dispatched.clear()
+                    retried = await call(session, 'acquire_material', target=target, request=acquire)
+                    assert retried['attempt'] == receipt['attempt'] + 1 and retried['task_id'] != receipt['task_id']
+                    assert await asyncio.to_thread(native.dispatched.wait, 3)
+                    current = await task()
+                    assert [(item['pdf_attempt'], item['pdf_reason']) for item in current['source_observations']] == [(1, 'attempt-started')]
+                    assert current['recovery'] == []
+                    assert current['terminal_status'] is None and current['release_state'] == 'pending'
+                    native.future.set_result(dict(kind='cancelled'))
+                    assert (await released())['terminal_status'] == 'cancelled'
+                    native.connected = False
+                    plan = await asyncio.to_thread(ui.get, '/api/ui/settings/reset-preview?scope=logs')
+                    reset = await asyncio.to_thread(ui.post, '/settings/logs-reset', data={
+                        'csrf_token': csrf, 'reset_token': plan.json()['reset_token']})
+                    assert reset.status_code == 200 and reset.json()['reset_success']
+                    cleared = await task()
+                    assert cleared['source_observations'] is None and cleared['recovery'] is None
+                    assert cleared['terminal_status'] == 'cancelled' and cleared['release_state'] == 'released'
+                finally:
+                    if native.future is not None and not native.future.done():
+                        native.future.set_result(dict(kind='cancelled'))
+
+        asyncio.run(exercise())

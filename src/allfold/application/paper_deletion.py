@@ -73,7 +73,7 @@ class PaperDeletion:
                                            database_identity=preview.database_identity) as repository:
                 self._confirm_targets(repository, preview)
                 deleted_workspace = preview.workspace
-                return self._dispose_papers(repository, preview, disposition)
+                return self._dispose_papers(repository, preview, disposition, change.registry)
         finally:
             with self.host.settings_lock:
                 if deleted_workspace is not None:
@@ -95,7 +95,7 @@ class PaperDeletion:
             except WorkspaceNotFoundError as error:
                 raise StaleWriteError('Workspace changed. Review deletion again.') from error
 
-    def _dispose_papers(self, repository, preview, disposition):
+    def _dispose_papers(self, repository, preview, disposition, registry):
         files = ManagedPaperDeletionFiles(repository.workspace, repository.database_identity[0])
         def move_to_trash(paper_id, root, directories):
             self._trash(repository.repository_id, paper_id, root, directories)
@@ -109,6 +109,8 @@ class PaperDeletion:
                     raise UnsafePaperDatabase('The Paper directory could not be checked. Check access and review again.')
                 files.dispose(paper_id, target, trash=trash)
                 repository.delete_unreferenced_paper(paper_id)
+                if registry is not None:
+                    registry.forget_paper(paper_id)
                 deleted.append(paper_id)
             except (UnsafePaperDatabase, _TrashFailure, InvalidPaperState) as error:
                 failures.append(dict(paper_id=paper_id, message=str(error)))

@@ -7,6 +7,21 @@ from uuid import UUID
 from allfold.persistence.paper_models import PaperRecord
 
 
+def body_source_payload(observations, *, include_origin=False):
+    records = []
+    following = -1
+    for value in reversed(observations):
+        item = dict(value)
+        if not include_origin:
+            item.pop('source_origin', None)
+        number = item['pdf_attempt']
+        item['subsequent_attempted'] = following > number
+        following = max(following, number)
+        records.append(item)
+    records.reverse()
+    return records
+
+
 @dataclass(frozen=True)
 class PaperAdmission:
     workspace_open: bool

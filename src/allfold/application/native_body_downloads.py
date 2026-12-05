@@ -23,7 +23,7 @@ def native_applicable(candidate):
         and candidate.platform == 'microbiology' and candidate.rule_id == 'R059')
 
 
-def transfer_native(reservation, repository, files, candidate, progress=None):
+def transfer_native(reservation, repository, files, candidate, progress=None, *, dispatched=None):
     """Await actual native item/page terminal, returning only proven completed output.
 
     Private inode observations are persisted immediately for scoped cleanup after
@@ -95,7 +95,10 @@ def transfer_native(reservation, repository, files, candidate, progress=None):
         if not isinstance(future, Future):
             raise TypeError('Native body transport requires a real Future')
         reservation.native_future = future
+        if dispatched is not None:
+            dispatched(candidate)
     value = future.result()  # Actual item done and runTask source destruction; cancellation unlink can remain queued.
+    registry.record_body_native_recovery(reservation, value)
     if future.cancelled() or not isinstance(value, dict) or value.get('resource_closed') is False:
         error = RuntimeError('Native body resource settlement is unconfirmed')
         registry.fail_reservation(reservation, phase='body-native-cleanup', error=error, unconfirmed=True)

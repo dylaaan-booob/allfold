@@ -289,15 +289,15 @@ def test_partial_api_falls_back_to_web_and_retry_replans_failed_api_work(tmp_pat
                 bridge.future.set_result(envelope())
 
 
-def test_pdf_persistence_capacity_keeps_fields_and_partial_candidates():
+def test_pdf_persistence_keeps_all_normalized_candidates_from_a_safe_native_payload():
     value = envelope(abstract='Observed abstract.')
     value['pdf_clues']['candidates'] = [{'stage': 'P3', 'rule_id': 'GENERIC', 'field': 'citation_pdf_url',
         'url': f'https://cdn.example.org/body-{index}.pdf'} for index in range(400)]
     assert len(json.dumps(value['pdf_clues']).encode()) < 65536
     result = validate_document_metadata(value, target_doi=DOI)
-    assert result.abstract == 'Observed abstract.' and result.dates and result.partial
-    assert result.facts.status == 'partial' and 'overflow' in result.facts.diagnostics
-    assert 0 < len(result.facts.candidates) < 400 and len(result.facts.model_dump_json().encode()) <= 65536
+    assert result.abstract == 'Observed abstract.' and result.dates and not result.partial
+    assert result.facts.status == 'complete' and 'overflow' not in result.facts.diagnostics
+    assert len(result.facts.candidates) == 400 and len(result.facts.model_dump_json().encode()) > 65536
 
 
 def test_snapshot_dates_have_no_old_count_veto_and_keep_native_annotations():

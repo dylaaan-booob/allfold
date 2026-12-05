@@ -18,6 +18,7 @@ from allfold.integrations.openalex_credentials import read_credential, write_cre
 from allfold.config import (
     AccessService,
     DEFAULT_COVER_ASSETS_DIR,
+    DiagnosticsConfig,
     library_resource_paths,
     LibraryState,
     DEFAULT_PROVIDER_ORDER,
@@ -214,6 +215,7 @@ class _DraftFields:
     log_level: LogLevel | str
     institution: InstitutionConfig | None = None
     workflow: WorkflowConfig = WorkflowConfig()
+    diagnostics: DiagnosticsConfig | None = None
     provider_aliases: dict[str, str] = field(default_factory=dict)
     provider_order: tuple[str, ...] = DEFAULT_PROVIDER_ORDER
     crossref_mailto: str = ""
@@ -377,6 +379,7 @@ def _monitor_fields(
             log_level=definition.log_level,
             institution=definition.institution,
             workflow=definition.workflow,
+            diagnostics=definition.diagnostics if "diagnostics" in raw else None,
             provider_order=definition.provider_order, provider_aliases=definition.provider_aliases, crossref_mailto=definition.crossref_mailto,
         ),
         (),
@@ -473,6 +476,8 @@ def _draft_monitor_mapping(
         raw["journal_registry"] = storage_fields.journal_registry
     raw["institution"] = draft.institution
     raw["workflow"] = draft.workflow
+    if storage_fields.diagnostics is not None:
+        raw["diagnostics"] = storage_fields.diagnostics
     return raw
 
 
@@ -553,6 +558,8 @@ def _render_monitor_yaml(
     if draft.institution is not None and draft.institution.configured:
         values["institution"] = draft.institution.model_dump(exclude_none=True)
     values["workflow"] = draft.workflow.model_dump(exclude_none=True)
+    if storage_fields.diagnostics is not None:
+        values["diagnostics"] = storage_fields.diagnostics.model_dump(exclude_unset=True)
     return yaml.safe_dump(values, sort_keys=False, allow_unicode=True)
 
 
