@@ -17,13 +17,17 @@ Allfold is an Electron-managed Python application with a Web UI. Keep changes wi
 
 - Use isolated test files and transports. Preserve local configuration, credentials, Workspace, covers and Zotero data unless the user explicitly authorizes their modification.
 - Keep official vendor sources pristine. Adapt in host code; generate UI through its build script. The retired Translator Runtime is not a build input.
-- For changed behavior, update callers and focused safety checks. Select local checks by changed behavior using [development](docs/development.md#checks); full offline commands remain available. Distinguish source/build evidence from rendered UI and real-site/system PDF acceptance. Browser control requires task-specific user consent.
+- For changed behavior, update callers and focused safety checks. Classify the complete change and select local checks and CI using [development](docs/development.md#checks). Distinguish source/build evidence from rendered UI and real-site/system PDF acceptance. Browser control requires task-specific user consent.
 - Include source, necessary helpers and non-sensitive fixtures; keep generated resources, environments, local data, credentials and reports out of public candidates.
 - Keep dependency pins and product scope unless their change is authorized. Repository initialization, commits, push, tags, publishing and deployment require explicit authorization for the action; existing authorization remains valid within its scope.
 
 ## Agent skills
 
-Use `mattpocock-skills` as the default engineering workflow. Select the steps needed for the requested result; supporting skills do not add separate approval gates or replace that workflow. Reuse settled requirements and existing test interfaces, and include uncommitted work when reviewing the current change. Local implementation and validation do not require a commit or an issue first; external actions still follow the authorization requirements above.
+Use [task workflow selection](docs/development.md#task-workflow) for ordinary
+`mattpocock-skills` engineering and eligible lightweight work. Reuse settled
+requirements and existing test interfaces. Include uncommitted work when
+reviewing the current change. External actions follow the authorization
+requirements above.
 
 ### Issue tracker
 

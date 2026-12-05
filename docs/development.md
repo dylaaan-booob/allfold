@@ -193,18 +193,24 @@ Research Scope use Journal candidates and the explicitly saved ISSN range.
 
 ## Checks
 
-Local validation follows the changed behavior. Use the existing file/name selectors
-for relevant checks and regression tests. Cross-Python/Electron protocols,
-persistence or task-lifecycle changes need the corresponding combined fixtures
-and both sides of the interface. Existing behavior tests stay active until their
-own implementation changes; a retired requirement alone is not grounds to hide
-or delete a test that still covers production code.
+Classify the complete change by the contracts it affects. Trace inputs and
+callers through runtime, builds, tests, release preparation and repository
+safeguards before treating a path as independent. Run the checks and regression
+tests that give feedback on those effects locally. Use existing file and test
+name selectors. Cross-Python/Electron protocols, persistence and task lifecycles
+need the corresponding combined fixtures and coverage on both sides of the
+interface. Keep tests that still cover supported production behavior.
+
+GitHub CI supplies the complete offline application suite for application and
+unclassified changes. Use a complete local run when the risk, debugging,
+release requirements or the user's request calls for it. Otherwise run the
+focused checks locally and verify the latest PR's actual CI results.
 
 From the repository root, for example:
 
 ```sh
 # Python: file selection, then a narrower existing test name.
-uv run --locked pytest tests/test_ci_scope.py tests/test_pdf_rules.py
+uv run --locked pytest tests/test_ci_scope.py tests/test_check_skills.py
 uv run --locked pytest tests/test_pdf_rules.py -k rule_catalog
 
 # Electron/Node: select files; keep native fixture processes serial.
@@ -227,11 +233,8 @@ npm --prefix electron test
 ```
 
 `check` discovers owned JS/CJS/MJS in Electron sources/scripts, UI and tools. It
-excludes dependencies, third-party assets and generated output; tests parse their
-own files. Full Python and Electron suites are not mandatory after every local
-edit, and a local full pass need not be repeated unconditionally when relevant
-latest-PR CI already supplies that evidence. Production-code, test and CI changes
-require the latest PR's actual full offline CI, even when local validation is targeted.
+excludes dependencies, third-party assets and generated output. Tests parse
+their own files.
 
 The Electron entry stays serial: native input fixtures briefly show their own
 windows, and Electron's
@@ -265,6 +268,24 @@ and execution budgets. Electron BrowserRuntime, Session and WoS tests cover
 page-grant rechecks, the Cover cooldown and response deadline, and confirmed
 export followed by real resource settlement in the fixture.
 
+### Task workflow
+
+Use `mattpocock-skills` for ordinary software changes. Select engineering and
+review steps for the actual risk, including changes to behavior, authority,
+safety, executable resources or complex contracts.
+
+For a reviewed independent change with clear scope and low risk, use
+`writing-for-agents` first for Skill instructions and other agent-facing edits.
+Handle ordinary explanatory docs and other eligible independent resources
+directly. Check the complete diff against the request and repository rules, run
+the applicable local checks, and follow the existing Git, PR and CI requirements.
+Use Issues when the work needs persistent tracking. `implement`, TDD, ticket
+splitting and separate `code-review` are optional for these lightweight tasks.
+
+Choose this workflow by the impact of the content. An application-independent
+Skill or agent instruction may still change permissions, tool behavior or
+other consequential rules and need targeted engineering and review.
+
 ### GitHub Actions scope
 
 [Safety checks](../.github/workflows/ci.yml) runs on PRs, pushes to `main` and manual
@@ -278,15 +299,44 @@ pushes compare `before` to `after`, covering the whole push. Rename detection is
 disabled so both paths count, including deletions. Missing history, ambiguous or
 empty diffs, unrecognized events and unclassified paths choose full validation.
 
-Only a complete diff consisting of the explicitly listed explanatory documents
-skips dependency installation, UI build and heavy Python/Electron checks.
-`README.md` is Python build metadata. The exchange example and UI notices are checked inputs. The PDF rule catalog contract test reads
-`docs/pdf-source-discovery.md`, so changes to that document run full validation.
-New documentation paths need an input-usage review before joining the allowlist.
-Any code, test/fixture, CI, script, dependency, lock or runtime-configuration change
-runs existing locked setup plus all three commands above. Mixed changes do too.
-Manual dispatch always runs full validation. Scope and reason appear in the log
-and Job summary; failures in executed steps remain failures.
+| Changed inputs | Required CI coverage |
+| --- | --- |
+| Explicitly reviewed explanatory docs, including `AGENTS.md`, agent guides and the AI4Research specification | Git diff check on those paths. Markdown hard breaks are allowed. Review changed links locally. |
+| `SKILL.md` and `references/**/*.md` in the two registered AI4Research packages | Validate both portable packages, including frontmatter, entry points and relative Markdown file links. Checking both packages also covers links from unchanged files after deletes and renames. |
+| The two portable Skill `LICENSE` copies | The same package check verifies each copy against the repository `LICENSE`. Their license notices travel with the portable Skills. |
+| Application, tests and fixtures, CI, dependencies, runtime or build configuration, release inputs, and everything outside the reviewed lightweight paths | Locked application setup and UI build, JavaScript syntax, full Python tests and serial Electron tests. |
+
+Review actual consumers before adding lightweight paths. Update the selector
+when a new dependency turns a reviewed file into an application input. For
+example, `README.md` is Python package metadata, the Research Scope example
+is importable, the UI and Registry ship licensed resources, and a test reads
+the PDF rules and anchors in `docs/pdf-source-discovery.md`. The resource
+generators create inputs used by the application or its distribution.
+Git ignore rules protect local configuration, secrets and generated files.
+Keep these paths on full validation.
+
+Mixed changes run the union of applicable checks. A full-scope input schedules
+the complete application suite. Non-regular or executable files at reviewed
+paths also require full validation. Manual dispatch or an unavailable change
+set runs the full application suite and portable Skill checks. The CI log and
+Job summary show the scope, reason and outcomes, including skipped steps.
+
+For local lightweight checks, run from the repository root. Check the complete
+diff including relevant new files. The first command illustrates checking
+explanatory paths against the branch base. Inspect changed internal links as
+part of the diff review.
+
+```sh
+git -c core.whitespace=-blank-at-eol diff --check "$(git merge-base origin/main HEAD)" -- AGENTS.md docs ai4research/requirements.md
+uv run --no-project --script tools/check_skills.py
+```
+
+The portable Skill command uses Python 3.12 and the same PyYAML version pinned
+by Allfold, in a separate script environment. It requires a unique-key YAML
+mapping, a name matching the directory, a nonempty description within the
+format limit, and instructions after the metadata. It resolves inline local
+file links within each bundle. Review changes to scientific content or tool use
+through the affected workflows when warranted. [Agent Skills format](https://agentskills.io/specification)
 
 This keeps the required workflow present as described by GitHub's
 [required-status guidance](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks)
@@ -375,7 +425,7 @@ related verification without turning every row into a requirement for every PR.
 
 | Changed area | Existing focused verification |
 | --- | --- |
-| CI scope | `tests/test_ci_scope.py`: disposable Git histories and workflow-command outputs, including full PR/push, docs, mixed, deletion/rename and unavailable diff |
+| CI scope and portable Skills | `tests/test_ci_scope.py` exercises complete disposable PR/push histories and documentation diff checks. `tests/test_check_skills.py` covers valid bundles and failures for broken metadata, local references and package files. |
 | Paper and Workspace storage | `test_paper_repository.py`, `test_paper_repository_safety.py`, `test_repository_storage.py` exercise actual SQLite, independent ownership and safe path initialization |
 | Task authority | `test_workspace_tasks.py`, `test_electron_shutdown.py`, `test_task_authority.py` exercise maintenance scope, settlement and late writes |
 | Provider queries / HTTP | `test_api_completion.py`, `test_http_client.py`, `test_provider_resilience.py`, `test_wos.py` exercise independent clients and synthetic responses |
