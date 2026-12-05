@@ -46,7 +46,9 @@ def saved_body(tmp_path):
 
 def request_for(client, paper):
     snapshot = client.get('/api/ui/workspace').json()
-    return dict(csrf_token=snapshot['csrf_token'], repository_id=snapshot['repository_id'], body_generation=paper.body_generation)
+    projected = next(item for item in snapshot['papers'] if item['id'] == str(paper.id))
+    return dict(csrf_token=snapshot['csrf_token'], repository_id=snapshot['repository_id'],
+                body_generation=projected['body_generation'])
 
 
 def test_excluded_shared_original_can_open_and_locate_without_network_or_prepare(tmp_path):
@@ -152,9 +154,18 @@ def test_confirmed_missing_retains_acquisition_and_original_material_identity(tm
     bridge = LocalBridge()
     app = create_app(config, electron_bridge=bridge, diagnostics_root=tmp_path/'logs')
     with TestClient(app, base_url='http://localhost') as client:
-        missing = client.post(f'/api/papers/{paper.id}/body/{action}', json=request_for(client, paper))
+        request = request_for(client, paper)
+        endpoint = f'/api/papers/{paper.id}'
+        missing = client.post(f'{endpoint}/body/{action}', json=request)
         assert missing.status_code == 200, missing.text
         assert missing.json()['outcome'] == 'missing'
+        current = missing.json()['paper']
+        assert current['body_generation'] is None and current['abstract_revision'] is None
+        assert client.post(f'{endpoint}/body/{action}', json=request).status_code == 409
+        request.pop('body_generation')
+        initial = client.post(f'{endpoint}/materials/acquire',
+            json=request | {'material': {'kind': 'body', 'operation': 'download'}})
+        assert initial.status_code == 409 and 'explicit repair' in initial.json()['message']
         saved = read_paper(workspace, paper.id)
         assert saved.body is None and saved.metadata == paper.metadata
         assert saved.body_acquired and not saved.material.available
@@ -184,6 +195,12 @@ def test_unsafe_or_inaccessible_body_preserves_association(tmp_path, monkeypatch
         assert failed.status_code == 409, failed.text
         assert read_paper(workspace, paper.id) == paper and bridge.calls == []
         assert 'private filesystem error' not in failed.text and str(path) not in failed.text
+        request = request_for(client, paper)
+        request.pop('body_generation')
+        acquisition = client.post(f'/api/papers/{paper.id}/materials/acquire',
+            json=request | {'material': {'kind': 'body', 'operation': 'download'}})
+        assert acquisition.status_code == 409 and bridge.calls == []
+        assert 'private filesystem error' not in acquisition.text and str(path) not in acquisition.text
 
 
 def test_local_requests_reject_forged_capabilities_and_stale_generation(tmp_path):

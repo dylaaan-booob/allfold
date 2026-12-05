@@ -58,31 +58,14 @@ class _DeletionConfirmation(_Action):
     disposition: Disposition
 
 
-class _BodyQualification(BaseModel):
-    model_config = ConfigDict(extra='forbid')
-    metadata_generation: StrictInt = Field(ge=1)
-    operation_generation: StrictInt = Field(ge=1)
-    body_generation: StrictInt = Field(ge=1)
-    attempt: StrictInt = Field(ge=0)
-
-
-class _BodyDownload(_Action):
-    repository_id: UUID
-    qualification: _BodyQualification | None = None
-
-
-class _BodyCancel(_BodyDownload):
-    task_id: str = Field(min_length=1, max_length=128)
-    attempt: StrictInt = Field(ge=1)
-
-
 class _LocalBody(_Action):
     repository_id: UUID
     body_generation: StrictInt = Field(ge=1)
 
 
 def install_ui(app: FastAPI, csrf_token: str) -> None:
-    deletion = PaperDeletion(app.state.workspace_tasks, app.state.browser_task_lock)
+    deletion = PaperDeletion(app.state.workspace_tasks, app.state.browser_task_lock,
+                             on_workspace_deleted=app.state.research.clear_relation_facts)
 
     def valid(body: _Action) -> bool:
         return secrets.compare_digest((body.csrf_token or "").encode(), csrf_token.encode())
@@ -219,38 +202,6 @@ def install_ui(app: FastAPI, csrf_token: str) -> None:
         with app.state.settings_write_lock:
             require_paper_context(request)
             return app.state.workspace_tasks.capture_inputs()
-
-    @app.post('/api/papers/{paper_id}/body/download')
-    def body_download(request: Request, paper_id: UUID, body: _BodyDownload):
-        if not valid(body):
-            return response({'message':'Invalid or missing CSRF token; refresh the page.'}, 403)
-        try:
-            accept_task_configuration(app)
-            inputs = capture_paper_inputs(request)
-            result = app.state.body_downloads.start(paper_id, body.repository_id, inputs=inputs,
-                qualification=body.qualification.model_dump() if body.qualification is not None else None)
-            outcome = getattr(result, 'status', 'accepted')
-            return paper_response(request, paper_id, body.repository_id, outcome=outcome, warning=getattr(result, 'warning', None),
-                **({'status':409, 'message':'PDF 本地操作失败，请刷新状态后重试。'} if getattr(result, 'failed', False) else {}))
-        except (StaleWriteError, InvalidPaperState, ConfigurationError, ValueError, RuntimeError):
-            return response({'message':'当前 Paper 无法下载，请刷新状态后重试。'}, 409)
-        except PaperStorageError:
-            return response({'message':'Paper 数据库读写失败；存储恢复后可重新下载。'}, 409)
-        except OSError:
-            return response({'message':'正文文件无法创建或清理；请检查目标文件与目录权限。'}, 409)
-
-    @app.post('/api/papers/{paper_id}/body/cancel')
-    def body_cancel(request: Request, paper_id: UUID, body: _BodyCancel):
-        if not valid(body):
-            return response({'message':'Invalid or missing CSRF token; refresh the page.'}, 403)
-        try:
-            inputs = capture_paper_inputs(request)
-            accepted = app.state.body_downloads.cancel(paper_id, body.repository_id, body.task_id, body.attempt, inputs=inputs)
-        except (ConfigurationError, InvalidPaperState, StaleWriteError, OSError, ValueError):
-            accepted = False
-        if not accepted:
-            return response({'message':'下载任务已变化，请刷新状态。'}, 409)
-        return paper_response(request, paper_id, body.repository_id, outcome='cancel_requested')
 
     @app.post('/api/papers/{paper_id}/body/{action}')
     def local_body(request: Request, paper_id: UUID, action: Literal['open', 'locate'], body: _LocalBody):

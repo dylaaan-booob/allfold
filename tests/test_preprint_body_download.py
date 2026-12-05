@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from allfold.application.body_downloads import BodyDownloadService, body_generations
+from allfold.application.body_downloads import BodyDownloadService
 from allfold.application.workspace_tasks import WorkspaceTaskHost
 from allfold.models import ExternalIds, MetadataSource
 from allfold.persistence.paper_repository import PaperMetadata, PaperRepository
@@ -49,8 +49,7 @@ def download(tmp_path, direct_ids, metadata, response):
     stream = NativeStream(workspace, response)
     host = WorkspaceTaskHost(config, bridge=stream)
     try:
-        task = BodyDownloadService(host).start(paper.id, paper.repository_id,
-            qualification=body_generations(paper) | {'attempt': 0})
+        task = BodyDownloadService(host).start_material(paper.id, paper.repository_id, kind='body', operation='download')
         assert task.future.result(3).status == 'completed'
         with PaperRepository.open(workspace, read_only=True) as repository:
             saved = repository.get(paper.id)

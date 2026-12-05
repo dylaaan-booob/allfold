@@ -73,7 +73,7 @@ def finished(research, paper):
 
 
 def search_ended(research, workspace, query):
-    search = research.start(workspace, query)
+    search = research.admit_search(workspace, query)
 
     def history():
         result = research.read(ReadRequest(scope='search', **workspace.model_dump(), search_id=search['search_id']))['search']

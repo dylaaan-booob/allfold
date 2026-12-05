@@ -65,12 +65,13 @@ terminal logs on its receive loop.
 
 FastAPI composes the application. Research mutations name the target Workspace UUID. Shared operations use Repository and Paper UUIDs instead of arbitrary paths. Provider normalization uses shared identifiers rather than application workflow helpers.
 
-Research Search and Read use the same service from MCP and renderer HTTP.
-Search starts a foreground owner in the existing Repository task host. It
-captures the Provider and Workspace authorities and commits evidence and
-History in short transactions. MCP's ASGI transport runs in the FastAPI
-lifespan. The renderer tracks Search History and Workspace resources through
-business invalidations. See [Research Search](research.md).
+Research MCP starts Search and shares local Research Read and Workspace
+controls with the renderer HTTP adapters. Search work registers a foreground
+owner in the Repository task host. Searches that produce Paper records or
+relation facts commit evidence and History in short transactions. Concept
+Lookup and aggregations return directly. MCP's ASGI transport runs in the
+FastAPI lifespan. The renderer tracks Search History and Workspace resources
+through business invalidations. See [Research Search](research.md).
 
 ## Business state subscriptions
 
@@ -113,7 +114,10 @@ describes authority and resource boundaries.
 
 Python snapshots saved Journals and Access Services for each invocation. The bridge
 carries canonical configuration scope, configuration revision and User State
-revision alongside the saved Service ID. Actual ISSN/eISSN evidence qualifies matches to saved Service mappings. Formal membership is explicit. These
+revision alongside the saved Service ID. Paper access requires actual ISSN/eISSN
+evidence and excludes a carrier when accepted Source IDs conflict. The Paper
+Store indexes the resulting candidate Service IDs for scoped invalidations,
+including candidates when the tasks have no unique Service. These
 snapshots describe the captured association. Prepare uses the captured institution
 entry, authentication authorization and selected Service. The host tracks access
 changes separately from configuration/User State revisions. WoS keeps the captured

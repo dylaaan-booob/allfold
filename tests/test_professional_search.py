@@ -1,4 +1,4 @@
-"""Professional Research queries through the application's loopback HTTP boundary."""
+"""Professional Research queries through the local Research interface."""
 
 import asyncio
 import time
@@ -12,7 +12,7 @@ from allfold.application.research_vocabulary import concept_lookup
 from allfold.providers.integrated import DiscoveryClient
 from safety_config_helpers import A
 from test_provider_retrieval_limits import _issn
-from test_research_mcp import ACTIONS, READ, call, mcp_action, mcp_session, research_server, work
+from test_research_mcp import READ, call, mcp_action, mcp_session, research_server, work
 
 
 def workspace_target(ui, csrf):
@@ -24,7 +24,13 @@ def workspace_target(ui, csrf):
 
 
 def search(ui, csrf, target, **query):
-    return ui.post(ACTIONS + 'search', json={'csrf_token': csrf, 'target': target, 'query': query})
+    access = mcp_action(ui, csrf, 'enable')
+
+    async def request():
+        async with mcp_session(access) as session:
+            return await call(session, 'search', target=target, query=query)
+
+    return asyncio.run(request())
 
 
 def wait_read(ui, params):
@@ -56,12 +62,11 @@ def test_openalex_filter_only_count_uses_followed_scope_and_core_without_history
 
     with research_server(tmp_path, provider) as (ui, csrf):
         target = workspace_target(ui, csrf)
-        response = search(ui, csrf, target, query_type='keyword', provider='openalex', result='count',
+        returned = search(ui, csrf, target, query_type='keyword', provider='openalex', result='count',
                           keyword_ids=['https://openalex.org/keywords/machine-learning'],
                           topic_ids=['T10286', 'T10287'], primary_topic_ids=['T10286'], from_date='2023-01-01')
-        assert response.status_code == 200, response.text
-        assert response.json()['matched_count'] == 84
-        assert response.json()['query']['corpus'] == 'core'
+        assert returned['matched_count'] == 84
+        assert returned['query']['corpus'] == 'core'
         assert ui.get(READ, params={'scope': 'search_history', **target}).json()['items'] == []
 
 
@@ -81,10 +86,9 @@ def test_openalex_raw_references_preserve_conflicting_ids_without_followup(tmp_p
 
     with research_server(tmp_path, provider) as (ui, csrf):
         target = workspace_target(ui, csrf)
-        response = search(ui, csrf, target, query_type='citation', provider='openalex', namespace='openalex',
+        returned = search(ui, csrf, target, query_type='citation', provider='openalex', namespace='openalex',
                           identifier='W12', direction='raw_references')
-        assert response.status_code == 202, response.text
-        params = {'scope': 'relation_facts', **target, 'search_id': response.json()['search_id'], 'limit': 1}
+        params = {'scope': 'relation_facts', **target, 'search_id': returned['search_id'], 'limit': 1}
         first = wait_read(ui, params)
         assert first['search']['relation_count'] == 2
         assert first['search']['retrieved_count'] == first['search']['identified_count'] == 0
@@ -110,10 +114,9 @@ def test_openalex_related_search_stages_confirmed_works_and_reports_unresolved_t
 
     with research_server(tmp_path, provider) as (ui, csrf):
         target = workspace_target(ui, csrf)
-        response = search(ui, csrf, target, query_type='related', provider='openalex', namespace='openalex',
+        returned = search(ui, csrf, target, query_type='related', provider='openalex', namespace='openalex',
                           identifier='W12', limit=caller_limit)
-        assert response.status_code == 202, response.text
-        lookup = {**target, 'search_id': response.json()['search_id']}
+        lookup = {**target, 'search_id': returned['search_id']}
         facts = wait_read(ui, {'scope': 'relation_facts', **lookup})
         assert facts['search']['relation_count'] == 2
         assert facts['search']['reason'] == ('limit_reached' if caller_limit else 'exhausted')
@@ -170,10 +173,9 @@ def test_openalex_preprints_apply_native_date_and_sort_without_followed_issns(tm
 
     with research_server(tmp_path, provider) as (ui, csrf):
         target = workspace_target(ui, csrf)
-        response = search(ui, csrf, target, query_type='keyword', provider='openalex', scope='preprint',
+        returned = search(ui, csrf, target, query_type='keyword', provider='openalex', scope='preprint',
                           from_date='2025-01-01', sort='publication_date:desc', limit=1)
-        assert response.status_code == 202, response.text
-        page = wait_read(ui, {'scope': 'current_results', **target, 'search_id': response.json()['search_id']})
+        page = wait_read(ui, {'scope': 'current_results', **target, 'search_id': returned['search_id']})
         assert page['search']['reason'] == 'limit_reached'
         assert [row['title'] for row in page['items']] == ['Controlled Paper 35']
     assert calls == ['*']
@@ -284,10 +286,9 @@ def test_europe_pmc_native_versions_share_one_selected_paper(tmp_path, separate_
 
     with research_server(tmp_path, provider, provider='europe_pmc') as (ui, csrf):
         target = workspace_target(ui, csrf)
-        response = search(ui, csrf, target, query_type='keyword', provider='europe_pmc', scope='preprint',
+        returned = search(ui, csrf, target, query_type='keyword', provider='europe_pmc', scope='preprint',
                           expression='evidence')
-        assert response.status_code == 202, response.text
-        page = wait_read(ui, {'scope': 'current_results', **target, 'search_id': response.json()['search_id']})
+        page = wait_read(ui, {'scope': 'current_results', **target, 'search_id': returned['search_id']})
         assert (page['search']['retrieved_count'], page['search']['new_count'], page['search']['reason']) == (2, 1, 'exhausted')
         staged, = ui.get(READ, params={'scope': 'staging', **target}).json()['items']
         access = mcp_action(ui, csrf, 'enable')
@@ -344,10 +345,8 @@ def test_openalex_aggregation_keeps_selected_issn_pairs_in_the_same_shard(tmp_pa
     with research_server(tmp_path, provider, followed=False) as (ui, csrf):
         target = workspace_target(ui, csrf)
         aggregate = {'group_by': 'publication_year'} if result == 'group_by' else {}
-        response = search(ui, csrf, target, query_type='keyword', provider='openalex', result=result,
+        returned = search(ui, csrf, target, query_type='keyword', provider='openalex', result=result,
                           issns=[*single, *pair, temporary], **aggregate)
-        response.raise_for_status()
-        returned = response.json()
         assert returned['query']['issns'] == sorted((*single, *pair, temporary))
         assert returned['matched_count'] == 4
         if result == 'group_by':
@@ -375,9 +374,8 @@ def test_europe_pmc_doi_lookup_qualifies_native_papers_across_cursor_pages(tmp_p
 
     with research_server(tmp_path, provider, provider='europe_pmc') as (ui, csrf):
         target = workspace_target(ui, csrf)
-        response = search(ui, csrf, target, query_type='exact', provider='europe_pmc', namespace='doi', identifiers=[doi])
-        assert response.status_code == 202, response.text
-        page = wait_read(ui, {'scope': 'current_results', **target, 'search_id': response.json()['search_id']})
+        returned = search(ui, csrf, target, query_type='exact', provider='europe_pmc', namespace='doi', identifiers=[doi])
+        page = wait_read(ui, {'scope': 'current_results', **target, 'search_id': returned['search_id']})
         expected = {'PPR:PPR21'}
         reason = 'access_unavailable'
         if second_status == 200:

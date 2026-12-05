@@ -334,10 +334,7 @@ def test_public_download_tries_prepared_ebsco_before_other_sources(
     try:
         service = BodyDownloadService(host, http_options={'resolver': lambda *_: ('8.8.8.8',),
             'transport': httpx.MockTransport(lambda _: httpx.Response(404))})
-        from allfold.application.paper_projection import PaperProjection
-        from library_application_helpers import download_qualification
-        qualification = download_qualification(PaperProjection(host).single(paper.id, paper.repository_id)['paper']['download'])
-        task = service.start(paper.id, paper.repository_id, qualification=qualification)
+        task = service.start_material(paper.id, paper.repository_id, kind='body', operation='download')
         result = task.future.result(3)
         assert result.status == 'completed'
         if has_licensed_body:
@@ -1558,7 +1555,7 @@ def test_settled_final_resource_must_qualify_before_publication(tmp_path, final_
 
 
 @pytest.mark.parametrize('failures', [1, 8, 24])
-def test_failed_transfers_release_candidate_pins_before_next_dispatch(tmp_path, failures):
+def test_failed_transfers_release_candidate_pins_before_next_dispatch(tmp_path, monkeypatch, failures):
     import os
     from concurrent.futures import Future
     from pathlib import Path
@@ -1578,6 +1575,9 @@ def test_failed_transfers_release_candidate_pins_before_next_dispatch(tmp_path, 
         return count
 
     host, workspace, paper, bridge, entry = application_host(tmp_path)
+    # The descriptor probe also sees the independent conversion worker's pins
+    # to Workspace and Documents. Isolate the Download owner for this check.
+    monkeypatch.setattr(host.current(), 'on_original_associated', None)
     counts, directories = [], set()
     def respond(action, data, *args, **kwargs):
         assert action == 'stream_paper_body'

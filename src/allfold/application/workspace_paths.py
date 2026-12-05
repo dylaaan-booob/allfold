@@ -47,6 +47,10 @@ class RetiredWorkspace(ConfigurationError):
     """The saved Allfold database has an identified retired structure."""
 
 
+class RepositoryIdentityChanged(ConfigurationError):
+    """The saved Repository directory or database no longer has its accepted identity."""
+
+
 def _fold(path: Path) -> Path:
     return Path(workspace_lock_key(path))
 

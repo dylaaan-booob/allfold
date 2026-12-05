@@ -86,8 +86,7 @@ def test_replacing_registry_while_closed_preserves_library_workspace_and_actual_
     ])
     path = tmp_path / 'monitor.yaml'
     path.write_text(f'name: Update fixture\njournal_registry: {REGISTRY_FIXTURE}\ncover_assets_dir: covers\n'
-                    'keyword_expression: causal\noutput_dir: workspace\nfrom_month: 2026-01\nto_month: 2026-01\n'
-                    'enabled_providers: [pubmed, openalex, wos]\n')
+                    'output_dir: workspace\n')
     service = AccessService.create('Fixture Library', 'https://library.example/', access_method='manual')
     saved = JournalConfig(name='First Journal', issn=print_id, eissn=old_online,
                           access_service_id=service.id)

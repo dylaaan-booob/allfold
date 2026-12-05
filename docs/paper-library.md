@@ -18,7 +18,7 @@ unrelated files. Unknown, unsafe and corrupt storage are refused.
 
 Active and Removed Workspaces share one Repository. Remove retains memberships,
 Exclusions, Staging, Context and Search History and stops the Workspace's
-Searches. Removed Workspaces reject new research writes. Restore reconciles
+active Searches and direct queries. Removed Workspaces reject new research writes. Restore reconciles
 saved memberships with existing exclusions. Membership in either state
 retains the shared Paper. The current selection is a renderer preference.
 
@@ -38,7 +38,8 @@ Paper temporarily. That association is outside formal membership and retention
 accounting. Indexed direct aliases qualify Staging and shared Paper matches.
 Select rechecks exclusions and identities before admitting a Paper and clearing
 its staging record. Alias expansion can revoke excluded membership. Scoped
-Reset clears temporary records and their temporary History relationships.
+Reset clears temporary records, their temporary History links and cached
+relation facts while keeping the execution's saved counts.
 [Research Search](research.md) describes the actual Search counts and reads.
 
 ## Paper deletion
@@ -57,6 +58,7 @@ still occupy disk space. Close the materials and stop external tasks before
 confirming.
 
 The Workspace command first removes that Workspace's data and memberships.
+It also discards the Workspace's temporary relation facts.
 Each unreferenced Paper is then processed independently. The entire
 `Documents/<Paper UUID>/` is its file container, including unregistered
 internal files. A successful disposal or a missing directory allows removal

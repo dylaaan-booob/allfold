@@ -16,6 +16,7 @@ from allfold.application.research import ReadRequest
 from allfold.models import ExternalIds
 from allfold.persistence.paper_database import DATABASE_NAME
 from allfold.persistence.paper_repository import InvalidPaperState, StaleWriteError
+from allfold.source_identity import SerialSource
 from electron_test_helpers import PendingBridge
 from safety_config_helpers import current_library
 from test_metadata_completion import admit, application, finished, saved_paper, select, settled, target
@@ -217,6 +218,27 @@ def test_service_revocation_waits_for_actual_native_cleanup_and_rejects_late_res
         result = finished(research, paper)
         assert (result.completion.status, result.completion.reason) == ('cancelled', 'authority_revoked')
         assert result.metadata.abstract is None and not result.metadata.ordinary_dates
+
+
+def test_conflicting_source_uses_public_web_completion_and_survives_workspace_remove(tmp_path):
+    config, _, journal, _ = current_library(tmp_path)
+    bridge = PendingBridge()
+    with application(tmp_path, no_provider, bridge, config=config) as research:
+        workspace = target(research, 'Scoped document')
+        paper = admit(research, workspace, ExternalIds(doi=DOI), publication_type='journal', source_type='journal',
+            source_identity=SerialSource(issn=journal.issn, openalex_source_id='S44'))
+        research.completion.start(workspace.repository_id, paper.id, 'web')
+        try:
+            assert bridge.dispatched.wait(2)
+            _, payload = bridge.calls[0]
+            assert not set(payload) & {'service_scope', 'service_id', 'service_entry'}
+            research.change_workspace(workspace, 'remove', None)
+            assert not bridge.cancelled_tasks
+        finally:
+            if bridge.future and not bridge.future.done():
+                bridge.future.set_result(envelope())
+        result = finished(research, paper)
+        assert result.completion.status == 'completed' and result.metadata.abstract == ABSTRACT
 
 
 def test_partial_api_falls_back_to_web_and_retry_replans_failed_api_work(tmp_path):

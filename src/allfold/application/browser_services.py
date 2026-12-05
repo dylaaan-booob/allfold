@@ -1,11 +1,13 @@
 """Saved Service identities for one browser invocation, never a second mapping."""
 from dataclasses import dataclass
+from functools import cached_property
 import hashlib
 from pathlib import Path
 
 from allfold.config import AccessService, InstitutionConfig, JournalConfig, ConfiguredSource, load_config
 from allfold.persistence.safe_write import ContentChangedError, read_text_exact
 from allfold.persistence.user_state import ContentRevision, read_user_state
+from allfold.source_identity import SerialSource
 
 
 def browser_workspace_identity(identity: tuple[int, int]) -> str:
@@ -62,11 +64,28 @@ class BrowserServiceSnapshot:
     def service_scope(self, service_id: str) -> str:
         return f'service:{self.scope_id}:{service_id}'
 
+    @cached_property
+    def journal_access_by_issn(self):
+        source_ids = dict(self.journal_source_ids)
+        return {issn: (source_ids.get(journal.key, journal.openalex_source_id), journal.access_service_id)
+                for journal in self.journals for issn in journal.identifiers}
+
 
 def paper_access_scope(paper, snapshot: BrowserServiceSnapshot):
-    """Resolve access from the Paper's actual ISSNs and the saved application scope."""
-    issns = set(paper.actual_journal_issns)
-    choices = {journal.access_service_id for journal in snapshot.journals if issns.intersection(journal.identifiers)}
+    """Resolve direct ISSN access with the accepted identity evidence for each carrier."""
+    if paper.effective_publication_type == 'preprint' or paper.source_type not in {None, 'journal'}:
+        return None, 'unassigned', ()
+    identity = paper.source_identity
+    actual_source = identity.openalex_source_id if isinstance(identity, SerialSource) else None
+    choices = set()
+    for issn in paper.actual_journal_issns:
+        carrier = snapshot.journal_access_by_issn.get(issn)
+        if carrier is None:
+            continue
+        configured_source, service_id = carrier
+        if actual_source and configured_source and actual_source != configured_source:
+            continue
+        choices.add(service_id)
     services = tuple(sorted(choices - {None}))
     if len(choices) == 1 and services:
         return services[0], "assigned", services

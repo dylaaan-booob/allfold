@@ -24,7 +24,7 @@ const runFixture=require('./fixture-process.cjs');
 test('an uncaught TypeError in a sandboxed Electron window reaches the recent diagnostics ZIP',{timeout:35000},async t=>{
   const root=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'allfold-ui-ipc-')));
   t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
-  fs.writeFileSync(path.join(root,'fixture.yaml'),'keyword_expression: synthetic\n');
+  fs.writeFileSync(path.join(root,'fixture.yaml'),'name: Synthetic\n');
   const runtimeId=randomUUID(),marker='private-ui-message-'+randomUUID();
   const project=path.resolve(__dirname,'../..');
   const run=(executable,script,env)=>runFixture(t,executable,[script,root,runtimeId,marker],{

@@ -32,7 +32,7 @@ def test_pdf_source_observations_export_without_worker_file_io_or_private_data(t
 
 def test_history_survives_restart_and_never_promotes_an_unfinished_prepare(tmp_path):
     config = tmp_path / 'monitor.yaml'
-    config.write_text('keyword_expression: synthetic\n')
+    config.write_text('name: Synthetic\n')
     root = tmp_path / 'logs'
     store = DiagnosticStore(config, root=root, runtime_id='runtime_first')
     store.begin('covers', 'run_1', provider='crossref')
@@ -150,11 +150,11 @@ def test_logs_reset_is_one_use_configuration_and_file_identity_bound(tmp_path):
     import pytest
     from allfold.diagnostics import DiagnosticRefused
     config = tmp_path / 'config.yaml'
-    config.write_text('keyword_expression: synthetic\n')
+    config.write_text('name: Synthetic\n')
     store = DiagnosticStore(config, root=tmp_path / 'logs', runtime_id='runtime_one')
     store.begin('covers', 'run_one')
     plan = store.preview_reset()
-    config.write_text('keyword_expression: changed\n')
+    config.write_text('name: Changed\n')
     with pytest.raises(DiagnosticRefused):
         store.reset(plan)
     assert len(store.history()['records']) == 1
@@ -182,7 +182,7 @@ def test_logs_confirmation_survives_wait_and_remains_single_use(tmp_path, monkey
     clock = [1.0]
     monkeypatch.setattr(diagnostics, 'time', SimpleNamespace(monotonic=lambda: clock[0]), raising=False)
     config = tmp_path / 'config.yaml'
-    config.write_text('keyword_expression: synthetic\n')
+    config.write_text('name: Synthetic\n')
     store = DiagnosticStore(config, root=tmp_path / 'logs')
     store.begin('covers', 'run_one')
     plan = store.preview_reset()

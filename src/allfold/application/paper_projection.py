@@ -1,10 +1,10 @@
 """Application-owned Paper response assembled from saved facts and exact task observations."""
 
-from collections import defaultdict
 from dataclasses import asdict, dataclass
 from uuid import UUID
 
-from allfold.application.body_downloads import body_generations, body_qualification
+from allfold.application.body_downloads import body_download_availability
+from allfold.application.browser_services import paper_access_scope
 from allfold.application.library_sources import RepositorySources
 from allfold.application.paper_abstract import missing_abstract_revision
 from allfold.application.paper_task_state import PaperTaskState
@@ -90,10 +90,8 @@ def material_page_payload(repository, paper_id, page, processing):
 
 
 def download_payload(paper, tasks, *, available, connected):
-    permitted, reason = body_qualification(paper, occupied=tasks.occupancy.any, ended=tasks.ended,
+    permitted, reason = body_download_availability(paper, occupied=tasks.occupancy.any, ended=tasks.ended,
         connected=connected, available=available)
-    repair = reason == 'repair-required' and body_qualification(paper, occupied=tasks.occupancy.any, ended=tasks.ended,
-        connected=connected, available=available, repair=True)[0]
     saved, current = paper.download, tasks.download
     ended = tasks.ended == 'body'
     records = [dict(item) for item in tasks.source_observations]
@@ -104,14 +102,14 @@ def download_payload(paper, tasks, *, available, connected):
         operation=saved.token.operation if saved else None, mode=saved.token.mode if saved else None,
         warning=_DOWNLOAD_WARNINGS.get(tasks.download_warning), source_observations=records,
         active=current is not None, cleaning_up=bool(current and current.cleaning_up),
-        available=permitted, repair_available=repair, unavailable_reason=reason,
+        available=permitted and not paper.body_acquired, repair_available=permitted and paper.body_acquired,
+        unavailable_reason=reason,
         task_id=current.task_id if current else None, deadline_ms=current.deadline_ms if current else None,
         cancel_available=bool(current and current.cancel_available),
         received_bytes=current.received_bytes if current else 0, total_bytes=current.total_bytes if current else None,
         progress_sequence=current.progress_sequence if current else 0,
         pdf_source=paper.body.pdf_source if paper.body else None,
-        fallback_used=paper.body.fallback_used if paper.body else None,
-        qualification=body_generations(paper) if permitted or paper.body is not None else None)
+        fallback_used=paper.body.fallback_used if paper.body else None)
 
 
 def paper_payload(paper: RepositoryPaper, tasks: PaperTaskState, *, repository_open,
@@ -141,6 +139,7 @@ def paper_payload(paper: RepositoryPaper, tasks: PaperTaskState, *, repository_o
         discovered_at=paper.discovered_at.isoformat() if paper.discovered_at else None,
         completion=completion_payload(completion or paper.record.completion),
         body_present=paper.record.body is not None, body_acquired=paper.record.body_acquired,
+        body_generation=paper.record.body_generation if paper.record.body is not None else None,
         material=_material_payload(paper.record.material),
         download=download_payload(paper.record, tasks, available=download_open, connected=connected),
         occupancy=asdict(tasks.occupancy), admission=dict(repository=repository_open, native=connected))
@@ -246,21 +245,15 @@ class PaperProjection:
         return sources
 
     def _project(self, papers, read, accepted, sources):
-        scope = accepted.browser
-        by_issn = defaultdict(set)
-        for journal in scope.journals:
-            if journal.access_service_id is not None:
-                for issn in journal.identifiers:
-                    by_issn[issn].add(journal.access_service_id)
         empty = PaperTaskState()
         items = {}
         for paper in papers:
+            _, _, access_service_ids = paper_access_scope(paper.record.metadata, accepted.browser)
             completion = (self._completion.observed_state(accepted.workspace_database, paper.record.repository_id,
                 paper.paper_id, paper.record.completion) if self._completion is not None else paper.record.completion)
             items[paper.paper_id] = dict(paper_payload(paper, read.states.get(paper.paper_id, empty),
                 repository_open=read.admission.workspace_open, download_open=read.admission.browser_open,
                 connected=read.connected, source=sources.source_for_paper(paper.paper_id), completion=completion),
                 observation=read.observation,
-                access_service_ids=sorted({service_id for issn in paper.actual_journal_issns
-                                           for service_id in by_issn.get(issn, ())}))
+                access_service_ids=list(access_service_ids))
         return items

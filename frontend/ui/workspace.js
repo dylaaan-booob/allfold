@@ -159,7 +159,7 @@ async function bodyAction(action) {
   try {
     const path=action==='cancel'?'tasks/cancel':`body/${action}`;
     const body=action==='cancel'?{task_id:paper.download.task_id,attempt:paper.download.attempt}:
-      {body_generation:paper.download.qualification.body_generation};
+      {body_generation:paper.body_generation};
     const result=await paperCommand(paper,path,body);
     if(result?.outcome==='missing')allfoldUI.notice('正文原件已缺失，可重新下载或导入。');
   }

@@ -2,7 +2,7 @@
 
 The Research Service addresses Metadata Completion and Material Acquisition by
 Repository and Paper UUID. A Research Workspace controls screening and retention.
-Its selection, Exclusion and recoverable deletion leave shared tasks in place.
+Its selection, Exclusion and Remove leave shared tasks in place.
 
 ## Metadata Completion
 

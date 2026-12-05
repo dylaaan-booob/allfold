@@ -105,14 +105,8 @@ class LoginCoordinator:
         binding = self.prepared_authority(saved, service_id)
         return binding.page_id if binding is not None else None
 
-    def opened_manual_services(self, saved):
-        """Read Manual Session readiness without acquiring the Login mutex."""
-        scope, services = self._opened
-        return services if saved.scope_id == scope else frozenset()
-
     def _publish_manual_preparation(self):
-        # Login admission can acquire the Host lock. Publish an immutable
-        # observation under the Login mutex so Paper reads never reverse it.
+        # Invalidate Papers indexed by the Services whose readiness changed.
         old_scope, old_services = self._opened
         services = frozenset(service_id for service_id in self._manual_service_ids
             if (result := self._results.get(service_id)) is not None and result.status == 'Opened'

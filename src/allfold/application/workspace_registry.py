@@ -463,7 +463,7 @@ class WorkspaceRegistry:
             return paper_id in self._reservations or paper_id in self._local_operations
 
     def reuse_body_attempt(self, paper, prior_attempt):
-        """Only the original start request can reuse an occupied Download."""
+        """Coalesce matching concurrent admission from the same captured Body state."""
         with self._gate:
             owner = self._reservations.get(paper.id)
             if owner is None:
