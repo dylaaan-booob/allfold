@@ -42,18 +42,20 @@ function matchRecord(value,scope) {
 
 async function readRecordJSON(browser,url,document,{signal,deadline,verify}) {
   const owner=browser.operation;
-  const {response,requests}=await browser.sessionEvents.fetch(url.href,{
+  const {response,requests,clearDeadline}=await browser.sessionEvents.fetch(url.href,{
     method:'GET',credentials:'include',redirect:'error',
     headers:{Accept:'application/json',Referer:document.url},
   },{owner,attemptId:owner.association.request_id,document,signal,deadline,validate:verify});
-  const carrier=requests.at(-1)?.responses.at(-1);
-  if(carrier?.url!==url.href || carrier.statusCode!==response.status || !response.ok || !response.body) {
-    await response.body?.cancel();
-    return null;
-  }
-  const result=await response.json();
-  verify();
-  return result;
+  try {
+    const carrier=requests.at(-1)?.responses.at(-1);
+    if(carrier?.url!==url.href || carrier.statusCode!==response.status || !response.ok || !response.body) {
+      await response.body?.cancel();
+      return null;
+    }
+    const result=await response.json();
+    verify();
+    return result;
+  } finally {clearDeadline?.();}
 }
 
 async function resolveDirectPdf(browser,scope,record,document,options) {

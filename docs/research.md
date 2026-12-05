@@ -190,7 +190,9 @@ array means the matching task has no observations of that type. `null` means
 those observations are unavailable, have been cleared, or do not apply to this
 operation. The task exposes `terminal_status` and `terminal_reason` separately
 from `release_state` (`pending`, `released`, `unconfirmed` or `unknown`). A
-failed terminal write reports `storage-error`. A canceled transfer can still be
+failed terminal write reports `storage-error`. When Body candidate search is
+exhausted, the terminal reason is `no-pdf-candidates` and source observations
+retain individual failure reasons. A canceled transfer can still be
 pending resource release. Task evidence contains no URLs or page contents.
 
 For Import, call `research_material_handoff` on the intended Paper. Copy the

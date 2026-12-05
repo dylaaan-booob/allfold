@@ -49,8 +49,9 @@ actual settlement boundary; it adds no public Download history product. The
 [discovery specification](pdf-source-discovery.md) defines stop/fallback semantics.
 
 `pdf_source_result` records source phase, rule, reviewed reason, origin-only location,
-physical candidate index, and observed fallback. Actual dispatches carry
-`attempt-started`. Reader/redirect continuation and retries on the same source keep
+physical candidate index, and observed fallback. Successfully dispatched native
+commands carry `attempt-started`. Responses and transfer results are observed
+separately. Reader/redirect continuation and retries on the same source keep
 its index. Current observations and validated recovery facts follow the exact Body
 Acquisition task through settlement, including when other Papers are active. The
 recent export includes the current source observations without adding file I/O to

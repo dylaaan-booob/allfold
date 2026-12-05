@@ -1,5 +1,5 @@
 """One original browser response; source order and durable completion stay with its caller."""
-from concurrent.futures import Future
+from concurrent.futures import FIRST_COMPLETED, Future, wait
 from dataclasses import dataclass
 import threading
 import time
@@ -21,6 +21,17 @@ def native_applicable(candidate):
     """Keep actual form actions native; qualified ordinary URLs use Session."""
     return (not candidate.credential and candidate.action == 'refresh_form'
         and candidate.platform == 'microbiology' and candidate.rule_id == 'R059')
+
+
+def record_native_dispatch(future, candidate, dispatched):
+    if dispatched is None:
+        return
+    acknowledgment = getattr(future, 'dispatch_ack', None)
+    if acknowledgment is not None:
+        observed, _ = wait((acknowledgment, future), return_when=FIRST_COMPLETED)
+        if acknowledgment not in observed:
+            return
+    dispatched(candidate)
 
 
 def transfer_native(reservation, repository, files, candidate, progress=None, *, dispatched=None):
@@ -95,8 +106,7 @@ def transfer_native(reservation, repository, files, candidate, progress=None, *,
         if not isinstance(future, Future):
             raise TypeError('Native body transport requires a real Future')
         reservation.native_future = future
-        if dispatched is not None:
-            dispatched(candidate)
+    record_native_dispatch(future, candidate, dispatched)
     value = future.result()  # Actual item done and runTask source destruction; cancellation unlink can remain queued.
     registry.record_body_native_recovery(reservation, value)
     if future.cancelled() or not isinstance(value, dict) or value.get('resource_closed') is False:

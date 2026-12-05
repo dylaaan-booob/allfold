@@ -14,12 +14,13 @@ function checkCanceled(signal) {
 function timeoutFailure(stage,step) {
   const error=new BrowserFailure(stage,'timeout');error.diagnostic.step=step;return error;
 }
-function scheduleDeadline(deadline,expire) {
+function scheduleDeadline(deadline,expire,{unref=false}={}) {
   let timer;
   const arm=()=>{
     const remaining=deadline-Date.now();
     // Node turns delays above its timer range into a one-millisecond delay.
     timer=remaining>MAX_TIMER_DELAY_MS?setTimeout(arm,MAX_TIMER_DELAY_MS):setTimeout(expire,Math.max(0,remaining));
+    if(unref)timer.unref?.();
   };
   if(Number.isFinite(deadline))arm();
   return ()=>clearTimeout(timer);

@@ -114,7 +114,7 @@ function renderBodyControls(paper) {
   $('paper-download-cancel').disabled=bodyRequests.has(paper.id) || !download?.cancel_available;
   const bytes=value=>value>=1048576?(value/1048576).toFixed(1)+' MB':value>=1024?Math.round(value/1024)+' KB':value+' B';
   const serviceReasons={'service-unassigned':'当前机构访问来源没有对应的 Service。','service-ambiguous':'当前机构访问来源的 Service 映射有歧义。',
-    'service-missing':'当前机构访问来源的 Service 已不存在。','service-unprepared':'当前机构访问来源的 Service 尚未 Prepare。',
+    'service-missing':'当前机构访问来源的 Service 已不存在。','service-unprepared':'该次任务未获得可用的机构入口。',
     'service-unavailable':'当前机构访问来源的 Service 没有可用入口。',
     'service-invalidated':'当前来源使用的 Service 访问上下文已失效。'};
   const accessIssues=(download?.source_observations || []).filter(item=>serviceReasons[item.pdf_reason]);

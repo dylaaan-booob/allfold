@@ -743,7 +743,9 @@ def test_paper_read_follows_body_evidence_through_cancellation_release_and_retry
                     assert (await call(session, 'acquire_material', target=other_target, request=acquire))['outcome'] == 'accepted'
                     other_result = await released(str(other.id))
                     assert other_result['terminal_status'] == 'failed'
-                    assert any(item['pdf_attempt'] == 132 for item in other_result['source_observations'])
+                    assert other_result['terminal_reason'] == 'no-pdf-candidates'
+                    assert any(item['pdf_attempt'] == 132 and item['pdf_reason'] == 'not-found'
+                               for item in other_result['source_observations'])
                     assert active == await task()
                     exported = await asyncio.to_thread(ui.post, '/api/diagnostics/export', json={'csrf_token': csrf})
                     from io import BytesIO

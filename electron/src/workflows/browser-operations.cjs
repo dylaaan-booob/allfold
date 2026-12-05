@@ -567,7 +567,7 @@ async function searchJournalCoverWithinDeadline(browser,data,{signal,progress},r
         || /^(localhost|127\.|0\.|10\.|192\.168\.|169\.254\.|\[)/i.test(source.hostname)
         || /\.(local|localhost)$/i.test(source.hostname))throw Error('Unsafe image target');
       // Reuse Chromium and its identity; public cover downloads omit credentials as before.
-      const {response,signal:requestSignal,checkDeadline}=await browser.sessionEvents.fetch(source.href,{redirect:'follow',credentials:'omit'},
+      const {response,signal:requestSignal,checkDeadline,clearDeadline}=await browser.sessionEvents.fetch(source.href,{redirect:'follow',credentials:'omit'},
         {owner:browser.operation,attemptId:randomBytes(16).toString('hex'),document:doc,signal,
           deadline:requestDeadline,
           requestTimeoutMs:browser.workflowTiming?.cover_request_ms ?? DEFAULT_BROWSER_TIMING.cover_request_ms,validate:()=>{
@@ -592,7 +592,7 @@ async function searchJournalCoverWithinDeadline(browser,data,{signal,progress},r
       } catch(error) {
         if(requestSignal.aborted)checkDeadline();
         throw error;
-      }
+      } finally {clearDeadline?.();}
       return {source_url:source.href,image_base64:Buffer.concat(chunks).toString('base64')};
     }
     if(Date.now()>=Math.min(deadline,requestDeadline))throw new BrowserFailure('navigation','timeout');

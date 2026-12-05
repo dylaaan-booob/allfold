@@ -504,9 +504,19 @@ class DiagnosticStore:
     def _save(self):
         try:
             payload = json.dumps(self._history_payload(), separators=(',', ':')).encode()
-            while len(payload) > self.max_history_bytes and self._records:
-                self._records.pop(0)
-                self._integrity['evicted_history'] += 1
+            if len(payload) > self.max_history_bytes and self._records:
+                remaining = len(payload)
+                previous = self._integrity['evicted_history']
+                removed = 0
+                for record in self._records:
+                    remaining -= len(json.dumps(record, separators=(',', ':')).encode())
+                    removed += 1
+                    if removed < len(self._records):
+                        remaining -= 1  # Separator between this record and the next.
+                    if remaining + len(str(previous + removed)) - len(str(previous)) <= self.max_history_bytes:
+                        break
+                del self._records[:removed]
+                self._integrity['evicted_history'] = previous + removed
                 payload = json.dumps(self._history_payload(), separators=(',', ':')).encode()
             with self._directory() as directory:
                 self._atomic(directory, 'history.json', payload)

@@ -158,8 +158,9 @@ class PdfDiscovery:
     """One invocation binds one immutable Paper and never renews its authority.
 
     io may expose query_missing(target, inputs, facts), document(target),
-    reader(candidate), ebsco_candidates(target), and openalex(doi).
-    ebsco_candidates returns None without a currently prepared EBSCO Service.
+    reader(candidate), ebsco_candidates(target, probe_direct), and openalex(doi).
+    Known EBSCO routes keep their existing priority. An unidentified Direct
+    entry can be probed during the existing institutional fallback.
     query_missing lazily yields qualified PdfRuleInputs until the first sufficient answer.
     Every IO/consumer dispatch is preceded and followed by the captured guard.
     """
@@ -423,7 +424,7 @@ class PdfDiscovery:
             return ()
         candidates = ()
         try:
-            candidates = self._call(self.io.ebsco_candidates, self.target)
+            candidates = self._call(self.io.ebsco_candidates, self.target, not defer_unprepared)
         except PdfSourceReadError as error:
             self._note('P4', 'R073', error.diagnostic, service_id=error.service_id)
             if error.diagnostic == 'condition-unavailable':

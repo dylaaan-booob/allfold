@@ -75,6 +75,7 @@ class BodyResult:
     status: str
     paper: PaperRecord | None = None
     candidate_result: CandidateResult | None = None
+    terminal_reason: str | None = None
 
 
 @dataclass(frozen=True)
@@ -199,7 +200,9 @@ def _finish_unpublished(reservation, repository, result):
             registry._fault(reservation, 'body-file-cleanup', error)
             result = BodyResult('local_failure', candidate_result=CandidateResult('local_failure', diagnostic='output-cleanup'))
     cancelled = result.status in {'cancelled', 'stale', 'expired'}
-    reason = result.candidate_result.diagnostic if result.candidate_result and not cancelled else None
+    reason = result.terminal_reason
+    if reason is None and result.candidate_result and not cancelled:
+        reason = result.candidate_result.diagnostic
     repository.finish_download(reservation.download_token, status='cancelled' if cancelled else 'failed',
                                reason=reason or result.status)
     return result
@@ -356,7 +359,7 @@ def _resume_body_access(reservation, repository, files, candidate, progress, *, 
 def _consume(reservation, repository, files, candidate, progress, *, dispatched, recover_service=False):
     registry = reservation.registry
     registry._guard(reservation)
-    from allfold.application.native_body_downloads import native_applicable, transfer_native
+    from allfold.application.native_body_downloads import native_applicable, record_native_dispatch, transfer_native
     if native_applicable(candidate):
         native = transfer_native(reservation, repository, files, candidate, progress, dispatched=dispatched)
         if not (native.result.pdf_type and native.result.transfer_complete) and native.output is not None:
@@ -412,7 +415,7 @@ def _consume(reservation, repository, files, candidate, progress, *, dispatched,
         if not isinstance(future, Future):
             raise TypeError('Body transport requires a real native Future')
         reservation.native_future = future
-        dispatched(candidate)
+    record_native_dispatch(future, candidate, dispatched)
     value = future.result()  # The authenticated native terminal follows pipeline and fd close.
     registry.record_body_native_recovery(reservation, value)
     if future.cancelled():
@@ -540,7 +543,7 @@ class _BodyDiscoveryIO:
     def document(self, target):
         return self._read(lambda operation, io: io.document(target))
 
-    def ebsco_candidates(self, target):
+    def ebsco_candidates(self, target, probe_direct=False):
         request = self.reservation.body_request
         if not request.service_id or not target.identity_doi or target.content_type not in {'journal-article', 'unknown'}:
             return None
@@ -553,7 +556,7 @@ class _BodyDiscoveryIO:
             raise PdfSourceReadError('EBSCO access changed', diagnostic='service-invalidated',
                 service_id=request.service_id) from None
         binding = authority.native_access()
-        if binding.pdf_source != 'ebsco':
+        if binding.pdf_source != 'ebsco' and not (probe_direct and binding.access_url):
             return None
         return self._read_ebsco(target, authority, 'ebsco')
 
@@ -729,6 +732,8 @@ def _run(reservation, request, progress):
                         reason = (result.candidate_result.diagnostic if result.candidate_result else None) or next((code
                             for _, _, code in reversed(discovery.diagnostics) if code not in {'partial-response','no-pdf-entry'}), None)
                         result = BodyResult('failed', candidate_result=CandidateResult.failed(reason or 'no-pdf-candidates'))
+                    if discovery.status == 'exhausted':
+                        result = replace(result, terminal_reason='no-pdf-candidates')
             except (TimeoutError, ProviderBudgetExceeded):
                 result = BodyResult('expired')
             except Cancelled:

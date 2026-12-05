@@ -366,7 +366,8 @@ class ElectronBridge:
         except _SOCKET_ERRORS:
             pass
 
-    async def _execute(self, action: str, data: dict, progress: Callable | None, verify_recovery: Callable | None) -> dict:
+    async def _execute(self, action: str, data: dict, progress: Callable | None, verify_recovery: Callable | None,
+                       dispatch_ack: Future | None = None) -> dict:
         if action not in _CONTROL_ACTIONS | _BUSINESS_ACTIONS:
             raise ValueError('Unsupported native operation')
         if verify_recovery is not None and action != 'local_paper_body':
@@ -396,6 +397,8 @@ class ElectronBridge:
         try:
             try:
                 await self._send(socket, pending.envelope("execute", data=data))
+                if dispatch_ack is not None:
+                    dispatch_ack.set_result(None)
             except _SOCKET_ERRORS:
                 # Dispatch may have reached Main. Trigger controlled teardown and
                 # leave this request pending until native writes have drained.
@@ -416,7 +419,12 @@ class ElectronBridge:
         """Register from a business worker; await the result outside its stop mutex."""
         if self._loop is None:
             raise ElectronDisconnected("Electron has not connected")
-        return asyncio.run_coroutine_threadsafe(self._execute(action, data, progress, verify_recovery), self._loop)
+        dispatch_ack = Future() if action in {'stream_paper_body', 'native_paper_body'} else None
+        future = asyncio.run_coroutine_threadsafe(self._execute(action, data, progress, verify_recovery, dispatch_ack),
+                                                 self._loop)
+        if dispatch_ack is not None:
+            future.dispatch_ack = dispatch_ack
+        return future
 
     async def _cancel(self, workflow_id: str | None, task_id: str | None) -> bool:
         pending = [operation for operation in self._pending.values() if not operation.result.done()

@@ -251,7 +251,7 @@ async function executeBodyStream(browser,data,{signal,progress=()=>{},observe=()
   const deadlineController=new AbortController(),bounded=deadlineController.signal;
   const clearDeadline=scheduleDeadline(data.deadline_ms,()=>deadlineController.abort());
   const stop=AbortSignal.any([signal,controller.signal,bounded].filter(Boolean));
-  let fd,writer,response,body,localError,requests=[],size=0,lastProgress=0,closeError,redirect,completed=false,partitionCookies=null,navigationCookie;
+  let fd,writer,response,body,localError,clearFetchDeadline,requests=[],size=0,lastProgress=0,closeError,redirect,completed=false,partitionCookies=null,navigationCookie;
   try {
     await waitFor(()=>browser.ready,stop,data.deadline_ms);checkCanceled(stop);
     const verify=browser.pinPreparedPaperAccess(data);
@@ -306,7 +306,7 @@ async function executeBodyStream(browser,data,{signal,progress=()=>{},observe=()
     }
     validate();
     const requestAt=performance.now();
-    ({response,requests}=await browser.sessionEvents.fetch(url,
+    ({response,requests,clearDeadline:clearFetchDeadline}=await browser.sessionEvents.fetch(url,
       {method:'GET',redirect:'follow',credentials:'include',headers,referrerPolicy:'strict-origin-when-cross-origin'},
       {owner,attemptId:data.attempt_id,deadline:data.deadline_ms,signal:stop,validate,validateRequest,
         partitionCookies,navigationCookie,observeCookies:true}));
@@ -393,6 +393,7 @@ async function executeBodyStream(browser,data,{signal,progress=()=>{},observe=()
         }
       }
       finally {
+        clearFetchDeadline?.();
         if(writer&&!writer.closed){const closed=new Promise(resolve=>writer.once('close',resolve));writer.destroy();await closed;}
         if(fd!==undefined)fs.closeSync(fd);
       }

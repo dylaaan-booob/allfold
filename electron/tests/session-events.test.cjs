@@ -205,3 +205,27 @@ test('original navigation ownership binds an exact native request before accepti
   assert.equal(item.filename,'/tmp/original');assert.equal(accepted.request.id,42);assert.equal(accepted.response.url,base.url);
   item.emit('done',{},'completed');assert.equal(await accepted.terminal,'completed');handle.dispose();events.dispose();
 });
+
+
+test('Session fetch and original download registration accept distant parent deadlines',async()=>{
+  const {session,events}=fixture();
+  session.fetch=async()=>new Response('body');
+  const deadline=Date.now()+5_000_000_000;
+  const owner={task_id:'distant-task'},contents=new EventEmitter();
+  contents.id=7;
+  const frame={processId:1,frameToken:'distant-frame'};
+  try {
+    const result=await events.fetch('https://fixture.example/',{},{owner,attemptId:'distant',deadline});
+    try {
+      assert.equal(await result.response.text(),'body');
+      result.checkDeadline();
+    } finally {result.clearDeadline();}
+    const registration=events.registerDownload({owner,attemptId:'distant',contents,frame,
+      document:{documentId:'distant-document'},filename:'/tmp/unused-fixture',deadline,validate:()=>true});
+    try {
+      await new Promise(resolve=>setTimeout(resolve,10));
+      registration.bindRequest({id:99,method:'GET',url:'https://fixture.example/',
+        webContentsId:contents.id,resourceType:'mainFrame',frame});
+    } finally {registration.dispose();}
+  } finally {events.dispose();}
+});

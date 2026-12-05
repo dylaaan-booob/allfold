@@ -26,6 +26,10 @@ const {BrowserRuntime}=require('../src/browser/browser-runtime.cjs');
     new URL(path,ebscoPdf).href);
   const serve=(request,response)=>{requests.push({url:request.url,referer:request.headers.referer,method:request.method});
     const current=new URL(request.url,'http://fixture.invalid');
+    if(current.pathname==='/direct-ebsco-entry') {
+      response.writeHead(302,{location:'https://search.ebscohost.com/Community.aspx'});
+      response.end();return;
+    }
     const ebscoHub='<a href="'+ebscoProfile+'/search">Search the collection</a>';
     const subframePost=ebscoMode==='profile-postback-subframe';
     const multiProfile=ebscoMode==='profile-postback-several';
@@ -497,9 +501,16 @@ const {BrowserRuntime}=require('../src/browser/browser-runtime.cjs');
         browser.retainAccessPage(retained,scoped);
       });
     };
-    await prepareEbsco();
     let licensed={...scoped,prepared_source:'ebsco',
       identity:{doi:'10.5555/fixture'},target_title:'Licensed fixture'};
+    const directEntry={...licensed,service_entry:null,access_url:'http://www.nature.com:'+port+'/direct-ebsco-entry'};
+    assert.equal(browser.serviceContext(directEntry),null);
+    const unprepared=await invoke('extract_paper_pdf_clues',directEntry);
+    assert.equal(unprepared.pdf_clues?.candidates[0]?.url,ebscoPdf,JSON.stringify(unprepared));
+    assert.ok(requests.some(request=>request.url==='/direct-ebsco-entry'));
+    retained=browser.serviceContext(directEntry)?.tab;
+    assert.equal(retained?.view.webContents.getURL(),'https://search.ebscohost.com/Community.aspx');
+    await prepareEbsco();
     const freshProfile=async()=>{await prepareEbsco();licensed={...licensed,target_page_id:retained.id};};
     const found=await invoke('extract_paper_pdf_clues',licensed);
     assert.equal(found.outcome,'retrieved',JSON.stringify({found,requests}));

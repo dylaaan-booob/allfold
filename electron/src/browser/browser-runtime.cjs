@@ -1016,7 +1016,8 @@ class BrowserRuntime {
     let access,verify;
     const withAccess=step=>this.resumeServiceStep(data,options,async()=>{
       const context=this.serviceContext(data);
-      if(!context?.ebscoEntry)throw new BrowserFailure('authentication','service_page_required');
+      if(!context)throw new BrowserFailure('authentication','service_page_required');
+      if(!context.ebscoEntry)throw new BrowserFailure('authentication','service_unavailable');
       if(access!==context || !context.pins.has(this.operation)) {
         verify=this.pinPreparedPaperAccess(data,'ebsco');
         access=context;

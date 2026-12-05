@@ -143,8 +143,11 @@ Download starts with the EBSCO DOI search. A saved Journal ISSN
 assignment remains usable when the publication type is missing. A source-local failure
 or missing eligible body returns to the existing order within the same attempt.
 The native search requires a verified EBSCO target and can open it through the
-assigned CARSI or Direct Service. A deferred publisher challenge can give EBSCO a turn
-before opening another publisher page. Independent sources keep their own authority.
+assigned CARSI or Direct Service. An unclassified Direct entry can be tried at
+the existing institutional fallback. The Browser verifies the EBSCO landing
+and current Document before searching. A deferred publisher challenge can
+give EBSCO a turn before opening another publisher page. Independent sources
+keep their own authority.
 
 A verified profile can be reused by the same Service in its current Session.
 When the retained entry is still needed, follow its actual Community link or
