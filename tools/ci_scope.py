@@ -42,6 +42,7 @@ EXPLANATORY_DOCS = frozenset({
     'docs/third-party.md',
     'docs/workspace-layout.md',
     'docs/wos-export.md',
+    'tests/fixtures/http/README.md',
 })
 
 # These packages are copied to Skill hosts independently of the Allfold app.
@@ -59,6 +60,12 @@ class ValidationScope:
     skills: bool = False
     docs: tuple[str, ...] = ()
     revisions: tuple[str, ...] = ()
+
+
+def skill_markdown(package_file):
+    return package_file == 'SKILL.md' or (
+        package_file.startswith('references/') and package_file.endswith('.md')
+    )
 
 
 def git(*args):
@@ -116,10 +123,7 @@ def select_scope(event_name, event):
         group, _, subpath = path.partition('/')
         package, _, package_file = subpath.partition('/')
         in_skill = f'{group}/{package}' in SKILL_PACKAGES
-        skill_content = in_skill and (
-            package_file in {'SKILL.md', 'LICENSE'}
-            or (package_file.startswith('references/') and package_file.endswith('.md'))
-        )
+        skill_content = in_skill and (package_file == 'LICENSE' or skill_markdown(package_file))
         skills = skills or in_skill or path in SKILL_CHECK_INPUTS
         if regular and path in EXPLANATORY_DOCS:
             docs.append(path)

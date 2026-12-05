@@ -301,7 +301,7 @@ empty diffs, unrecognized events and unclassified paths choose full validation.
 
 | Changed inputs | Required CI coverage |
 | --- | --- |
-| Explicitly reviewed explanatory docs, including `AGENTS.md`, agent guides and the AI4Research specification | Git diff check on those paths. Markdown hard breaks are allowed. Review changed links locally. |
+| Explicitly reviewed explanatory docs, including `AGENTS.md`, agent guides, the AI4Research specification and the loopback TLS fixture guide | Git diff check on those paths. Markdown hard breaks are allowed. Review changed links locally. |
 | `SKILL.md` and `references/**/*.md` in the two registered AI4Research packages | Validate both portable packages, including frontmatter, entry points and relative Markdown file links. Checking both packages also covers links from unchanged files after deletes and renames. |
 | The two portable Skill `LICENSE` copies | The same package check verifies each copy against the repository `LICENSE`. Their license notices travel with the portable Skills. |
 | Application, tests and fixtures, CI, dependencies, runtime or build configuration, release inputs, and everything outside the reviewed lightweight paths | Locked application setup and UI build, JavaScript syntax, full Python tests and serial Electron tests. |
@@ -310,8 +310,9 @@ Review actual consumers before adding lightweight paths. Update the selector
 when a new dependency turns a reviewed file into an application input. For
 example, `README.md` is Python package metadata, the Research Scope example
 is importable, the UI and Registry ship licensed resources, and a test reads
-the PDF rules and anchors in `docs/pdf-source-discovery.md`. The resource
-generators create inputs used by the application or its distribution.
+the PDF rules and anchors in `docs/pdf-source-discovery.md`. The loopback TLS
+tests read the PEM fixtures. The resource generators create inputs used by the
+application or its distribution.
 Git ignore rules protect local configuration, secrets and generated files.
 Keep these paths on full validation.
 
@@ -327,16 +328,17 @@ explanatory paths against the branch base. Inspect changed internal links as
 part of the diff review.
 
 ```sh
-git -c core.whitespace=-blank-at-eol diff --check "$(git merge-base origin/main HEAD)" -- AGENTS.md docs ai4research/requirements.md
+git -c core.whitespace=-blank-at-eol diff --check "$(git merge-base origin/main HEAD)" -- AGENTS.md docs ai4research/requirements.md tests/fixtures/http/README.md
 uv run --no-project --script tools/check_skills.py
 ```
 
 The portable Skill command uses Python 3.12 and the same PyYAML version pinned
 by Allfold, in a separate script environment. It requires a unique-key YAML
 mapping, a name matching the directory, a nonempty description within the
-format limit, and instructions after the metadata. It resolves inline local
-file links within each bundle. Review changes to scientific content or tool use
-through the affected workflows when warranted. [Agent Skills format](https://agentskills.io/specification)
+format limit, and instructions after the metadata. It resolves local Markdown
+file links and section fragments used in the bundles. Review changes to scientific
+content or tool use through the affected workflows when warranted.
+[Agent Skills format](https://agentskills.io/specification)
 
 This keeps the required workflow present as described by GitHub's
 [required-status guidance](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks)

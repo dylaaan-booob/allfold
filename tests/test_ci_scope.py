@@ -119,6 +119,8 @@ def test_skill_reference_pr_uses_lightweight_validation(repo):
     ({'.github/workflows/ci.yml': 'changed'}, {'full'}),
     ({'tools/ci_scope.py': 'changed'}, {'full', 'skills'}),
     ({'tests/fixtures/example.md': 'test input'}, {'full'}),
+    ({'tests/fixtures/http/README.md': 'explain the public TLS fixture'}, {'docs'}),
+    ({'tests/fixtures/http/localhost-cert.pem': 'test input'}, {'full'}),
     ({'docs/pdf-source-discovery.md': 'updated rule contract'}, {'full'}),
     ({'pyproject.toml': 'changed'}, {'full'}),
     ({'uv.lock': 'changed'}, {'full'}),

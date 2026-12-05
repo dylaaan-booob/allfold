@@ -19,12 +19,13 @@ def skills_tree(tmp_path):
         (package / 'LICENSE').write_text(license_text, encoding='utf-8')
         (package / 'SKILL.md').write_text(
             f'---\nname: {name}\ndescription: |\n  An example Skill.\n---\n'
-            '\nSee [source notes](references/sources.md#example).\n',
+            '\nSee [source notes](references/sources.md).\n',
             encoding='utf-8',
         )
         (package / 'references' / 'sources.md').write_text(
             '# Example\n\n[External source](https://example.invalid/sample)\n'
             '[Skill instructions](../SKILL.md)\n'
+            '\n[This section][example]\n\n[example]: #example\n'
             '\n`[Example only](placeholder.md)`\n'
             '\n```markdown\n[Example only](placeholder.md)\n```\n',
             encoding='utf-8',
@@ -64,7 +65,31 @@ def test_deleting_a_reference_fails_check_of_unchanged_entrypoint(skills_tree):
     result = check(skills_tree)
     assert result.returncode == 1
     assert 'SKILL.md: missing or non-portable local reference' in result.stderr
-    assert 'references/sources.md#example' in result.stderr
+    assert 'references/sources.md' in result.stderr
+
+
+def test_link_to_file_with_parentheses_is_valid(skills_tree):
+    package = skills_tree / 'ai4research/research-methodology'
+    (package / 'references/sources.md').write_text(
+        '[Example](example(v2).md)\n', encoding='utf-8',
+    )
+    (package / 'references/example(v2).md').write_text('example notes\n', encoding='utf-8')
+    result = check(skills_tree)
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize(('markdown', 'broken_target'), [
+    ('~~~text\ncode example\n~~~~\n\n[Details](missing.md)\n', 'missing.md'),
+    ('[Details][doc]\n\n[doc]: missing.md\n', 'missing.md'),
+    ('[Details](../SKILL.md#missing-heading)\n', 'missing-heading'),
+    ('[Details](#missing-section)\n', 'missing-section'),
+])
+def test_broken_markdown_file_and_section_links_fail_check(skills_tree, markdown, broken_target):
+    reference = skills_tree / 'ai4research/research-methodology/references/sources.md'
+    reference.write_text(markdown, encoding='utf-8')
+    result = check(skills_tree)
+    assert result.returncode == 1
+    assert broken_target in result.stderr
 
 
 @pytest.mark.parametrize('target', ['Missing.md', 'Sources.md', '../../../LICENSE'])

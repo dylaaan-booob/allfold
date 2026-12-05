@@ -14,13 +14,17 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Check out repository
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
       - name: Select validation scope
         id: scope
         run: python3 tools/ci_scope.py
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+      - name: Set up Python
+        id: python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         if: steps.scope.outputs.full == 'true' || steps.scope.outputs.skills == 'true'
         with:
           python-version: '3.12'
@@ -28,7 +32,9 @@ jobs:
         id: uv
         if: steps.scope.outputs.full == 'true' || steps.scope.outputs.skills == 'true'
         run: python -m pip install uv==0.12.19
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+      - name: Set up Node.js
+        id: node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         if: steps.scope.outputs.full == 'true'
         with:
           node-version: '24'
@@ -59,7 +65,11 @@ jobs:
       - name: Summarize validation results
         if: always()
         env:
+          CHECKOUT: ${{ steps.checkout.outcome }}
           SCOPE: ${{ steps.scope.outcome }}
+          PYTHON_SETUP: ${{ steps.python.outcome }}
+          UV_SETUP: ${{ steps.uv.outcome }}
+          NODE_SETUP: ${{ steps.node.outcome }}
           APP_SETUP: ${{ steps.app_setup.outcome }}
           JAVASCRIPT: ${{ steps.javascript.outcome }}
           PYTHON_TESTS: ${{ steps.python_tests.outcome }}
@@ -70,7 +80,11 @@ jobs:
           {
             printf '\n| Validation | Result |\n| --- | --- |\n'
             printf '| %s | %s |\n' \
+              'Repository checkout' "$CHECKOUT" \
               'Scope selection' "$SCOPE" \
+              'Python setup' "$PYTHON_SETUP" \
+              'uv installation' "$UV_SETUP" \
+              'Node.js setup' "$NODE_SETUP" \
               'Application setup and UI build' "$APP_SETUP" \
               'JavaScript syntax' "$JAVASCRIPT" \
               'Python tests' "$PYTHON_TESTS" \

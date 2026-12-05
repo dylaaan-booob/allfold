@@ -3,6 +3,7 @@
 # dependencies = ["PyYAML==6.0.3"]
 # ///
 """Check Allfold's portable Skills without installing the application."""
+from html import unescape
 from pathlib import Path
 import posixpath
 import re
@@ -11,12 +12,18 @@ from urllib.parse import unquote, urlsplit
 
 import yaml
 
-from ci_scope import SKILL_PACKAGES
+from ci_scope import SKILL_PACKAGES, skill_markdown
 
 
-LINK = re.compile(r'\]\((?:<([^>\n]*)>|([^\s)]+))')
-FENCED_CODE = re.compile(r'^ {0,3}(`{3,}|~{3,})[^\n]*\n.*?(?:^ {0,3}\1[ \t]*$|\Z)', re.M | re.S)
+DESTINATION = r'(?:<([^>\n]+)>|((?:\\[()]|[^\s()\\]|\([^()\s]*\))+))'
+LINK = re.compile(r'(?:\]\([ \t]*|^ {0,3}\[[^\]\n]+\]:[ \t]*)' + DESTINATION, re.M)
+FENCE = re.compile(r'^ {0,3}(`{3,}|~{3,})')
 INLINE_CODE = re.compile(r'(`+)[^`]*\1')
+HEADINGS = re.compile(
+    r'^ {0,3}(?:#{1,6}[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*|([^\s#][^\n]*)\n {0,3}(?:=+|-+)[ \t]*)$',
+    re.M,
+)
+NAMED_ANCHORS = re.compile(r'''<[A-Za-z][^>\n]*?[ \t](?:id|name)=["']([^"']+)["']''')
 
 
 class UniqueKeyLoader(yaml.SafeLoader):
@@ -44,18 +51,54 @@ def skill_instructions(text, name):
     return body
 
 
-def check_links(text, source, files):
-    prose = INLINE_CODE.sub('', FENCED_CODE.sub('', text))
+def markdown_prose(text):
+    lines = []
+    opener = ''
+    for line in text.splitlines():
+        fence = FENCE.match(line)
+        if opener:
+            if fence and fence[1].startswith(opener) and not line[fence.end():].strip():
+                opener = ''
+        elif fence:
+            opener = fence[1]
+            # A fenced example separates the surrounding Markdown blocks.
+            lines.append('')
+        else:
+            lines.append(line)
+    return '\n'.join(lines)
+
+
+def section_anchors(text):
+    # The bundles use Markdown heading fragments, including Unicode headings.
+    slugs = set()
+    for atx, underlined in HEADINGS.findall(text):
+        slug = re.sub(r'[^\w -]', '', unescape(atx or underlined).lower()).replace(' ', '-')
+        anchor = slug
+        suffix = 1
+        while anchor in slugs:
+            anchor = f'{slug}-{suffix}'
+            suffix += 1
+        slugs.add(anchor)
+    return slugs | set(NAMED_ANCHORS.findall(INLINE_CODE.sub('', text)))
+
+
+def check_links(text, source, files, markdown):
+    prose = INLINE_CODE.sub('', text)
     for bracketed, bare in LINK.findall(prose):
-        destination = bracketed or bare
+        destination = re.sub(r'\\([()])', r'\1', bracketed or bare)
         link = urlsplit(destination)
         if link.scheme == 'file':
             raise ValueError(f'{source}: local reference must be relative to the Skill: {destination!r}')
-        if link.scheme or link.netloc or not link.path:
+        if link.scheme or link.netloc:
             continue
-        target = posixpath.normpath(posixpath.join(posixpath.dirname(source), unquote(link.path)))
+        target = source
+        if link.path:
+            target = posixpath.normpath(posixpath.join(posixpath.dirname(source), unquote(link.path)))
         if target not in files:
             raise ValueError(f'{source}: missing or non-portable local reference {destination!r}')
+        if link.fragment and target in markdown:
+            if unquote(link.fragment) not in section_anchors(markdown[target]):
+                raise ValueError(f'{source}: missing local section {destination!r}')
 
 
 def check_package(package, repository_license):
@@ -69,11 +112,14 @@ def check_package(package, repository_license):
         raise ValueError('missing SKILL.md')
     if 'LICENSE' not in files or (package / 'LICENSE').read_bytes() != repository_license:
         raise ValueError('bundled LICENSE must match the repository LICENSE')
-    body = skill_instructions((package / 'SKILL.md').read_text(encoding='utf-8'), package.name)
-    check_links(body, 'SKILL.md', files)
-    for source in sorted(files):
-        if source.startswith('references/') and source.endswith('.md'):
-            check_links((package / source).read_text(encoding='utf-8'), source, files)
+    documents = {
+        source: (package / source).read_text(encoding='utf-8')
+        for source in sorted(files) if skill_markdown(source)
+    }
+    documents['SKILL.md'] = skill_instructions(documents['SKILL.md'], package.name)
+    markdown = {source: markdown_prose(text) for source, text in documents.items()}
+    for source, text in markdown.items():
+        check_links(text, source, files, markdown)
 
 
 def main():
