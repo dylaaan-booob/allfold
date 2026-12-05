@@ -352,7 +352,7 @@ def _europe_relations(run, direction, namespace, identifier):
     field = 'citation' if direction == 'citations' else 'reference'
     # The REST endpoint uses 1-based page numbers with a fixed page size. Keep
     # that size across the walk so a subsequent small quota cannot shift offsets.
-    size = min(run.page_size(100), 100)
+    size = run.page_size(100)
     page, fetched, advertised = 1, 0, None
     while True:
         data = run.client.request(path, {'format': 'json', 'pageSize': size, 'page': page})
@@ -431,4 +431,4 @@ def _index_fact(row, direction):
         if separator and namespace in {'doi', 'pmid', 'omid', 'openalex', 'isbn', 'issn', 'arxiv'} and value:
             identifiers.append({'namespace': namespace, 'identifier': value[:480]})
     return {key: value[:1200] for key in ('oci', 'citing', 'cited', 'creation', 'timespan', 'journal_sc', 'author_sc')
-            if isinstance(value := row.get(key), str)} | {'relation': direction, 'identifiers': identifiers[:50]}
+            if isinstance(value := row.get(key), str)} | {'relation': direction, 'identifiers': identifiers}

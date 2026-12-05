@@ -246,13 +246,14 @@ async def _new_target(session):
 
 def test_opencitations_mcp_has_relationships_and_no_paper_provider(tmp_path):
     requests = []
+    cited = [f'pmid:{number}' for number in range(200, 251)]
 
     def respond(request):
         requests.append(request.url)
         assert request.url.host == 'api.opencitations.net'
         return httpx.Response(200, json=[
             {'oci': '12-13', 'citing': 'pmid:111', 'cited': 'omid:br/13'},
-            {'oci': '12-14', 'citing': 'pmid:111', 'cited': 'omid:br/14 pmid:112 doi:10.5555/one doi:10.5555/two'},
+            {'oci': '12-14', 'citing': 'pmid:111', 'cited': ' '.join(cited)},
         ])
 
     with research_server(tmp_path, respond, provider='opencitations', followed=False) as (ui, csrf):
@@ -270,6 +271,8 @@ def test_opencitations_mcp_has_relationships_and_no_paper_provider(tmp_path):
                 relations = await research_read(session, 'relation_facts', **target, search_id=search_id)
                 assert [item['oci'] for item in relations['items']] == ['12-13', '12-14']
                 assert relations['items'][0]['identifiers'] == [{'namespace': 'omid', 'identifier': 'br/13'}]
+                assert relations['items'][1]['identifiers'] == [
+                    {'namespace': 'pmid', 'identifier': item.removeprefix('pmid:')} for item in cited]
                 assert (await research_read(session, 'staging', **target))['items'] == []
 
         asyncio.run(exercise())
