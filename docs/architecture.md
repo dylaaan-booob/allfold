@@ -123,6 +123,12 @@ entry, authentication authorization and selected Service. The host tracks access
 changes separately from configuration/User State revisions. WoS keeps the captured
 application access and the actual Query→Export Document binding.
 
+When changing source associations, search scope or Service eligibility, use the
+applicable [Library Sources regressions](../tests/test_library_sources.py) for
+alternate ISSNs or eISSNs of the same Source and for a shared ISSN or eISSN with
+conflicting verified Source IDs. Check the affected Paper association, default
+or explicit search scope, and Service eligibility against their existing contracts.
+
 Settings Access and MCP submit selected saved Service UUIDs to the same Login
 workflow and read its current state. Prepare belongs to the application
 configuration. A selection with CARSI Services starts with its first available

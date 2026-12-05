@@ -123,6 +123,12 @@ raw exception objects and unreviewed stacks. Page destruction or reuse does not
 remove already retained events. Associations are never reconstructed from time
 proximity or a page's domain.
 
+At cross-runtime handoffs that help locate a fault, use schema-approved stages
+and reason codes, with bounded counts where useful. Keep the specific reviewed
+cause available in diagnostics when the caller reports an overall failure.
+Where the distinction matters, separate native export or transfer completion
+from record conversion failures and Repository commit failures.
+
 The saved Settings Log Level controls optional technical detail on application
 startup; changes take effect after restarting. Settings also shows the active
 level for the current startup. An explicit
