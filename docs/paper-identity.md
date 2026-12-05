@@ -32,10 +32,27 @@ content. Library following uses an independent global ISSN scope.
 Ordinary dates normalize months and days and retain distinct qualified dates.
 A bibliographic year retains year precision. Independent preprint relations,
 native versions and date evidence are separate from bibliographic publication
-date. `first_public_at` requires verified earliest linked first-version proof.
-Unresolved relationships and later versions confer no first-version proof.
+date. One explicit native version relationship can bind a preprint and formal
+Paper. The current Repository resolves the peer through saved direct identities
+in either direction. When the peer is absent, the observed native identifier
+remains available. Version relationships contribute no memberships or
+retention authority. A commit that changes a saved peer's projected relationship
+or First Public also advances that peer's revision and invalidates its view.
+
+`first_public_at` is the earliest reliable first-public event currently known
+for the Paper and its explicitly related versions. Formal publication and
+native preprint v1 dates qualify at their saved precision. Received, Accepted
+and later preprint revision dates retain their independent meanings. Saved v1
+evidence matched to an explicit relation can supply First Public before the
+peer is saved. A later native version dated unambiguously before v1 disqualifies
+that v1 date. Other qualified preprints and formal publication dates remain
+eligible.
 
 The body association, material generation and historical acquisition live on
 the shared Paper. Metadata updates use their original Repository/Paper write
 token and, for abstract updates, the relevant field generation. Historical
-body acquisition freezes Paper metadata even if the original later disappears.
+body acquisition freezes ordinary Paper metadata even if the original later
+disappears. Qualified Search, Exact Lookup and Select can still record explicit
+version relationships, independent first-version dates and an earlier First Public.
+These operations use observed later revisions to qualify incoming v1 evidence.
+A later revision observed on its own during a frozen lookup remains transient.

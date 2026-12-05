@@ -390,7 +390,7 @@ def test_queried_publisher_access_failure_tries_later_prepared_ebsco_before_docu
         def query_missing(self, _, inputs, facts):
             yield P2Resolution(replace(inputs, known_pdf_urls=(KnownPdfUrl(denied, 'API06', 'link'),)))
 
-        def ebsco_candidates(self, target):
+        def ebsco_candidates(self, target, probe_direct=False):
             if denied not in seen:
                 return None
             return (PdfCandidate(target, 'P4', 'R073', 'ebsco', licensed),)
@@ -429,7 +429,7 @@ def test_prepared_ebsco_can_save_before_publisher_challenge_recovery(institution
     seen = []
 
     class IO:
-        def ebsco_candidates(self, target):
+        def ebsco_candidates(self, target, probe_direct=False):
             if institution_body in {'unprepared', 'direct'}:
                 return None
             seen.append('EBSCO lookup')
@@ -475,7 +475,7 @@ def test_linkinghub_publisher_challenge_preserves_the_ebsco_turn(prepared):
     calls = []
 
     class IO:
-        def ebsco_candidates(self, target):
+        def ebsco_candidates(self, target, probe_direct=False):
             if entry not in calls:
                 return None
             calls.append('EBSCO lookup')
@@ -509,7 +509,7 @@ def test_unavailable_ebsco_preserves_the_current_publisher_recovery_turn():
     seen = []
 
     class IO:
-        def ebsco_candidates(self, target):
+        def ebsco_candidates(self, target, probe_direct=False):
             return ()
 
         def reader(self, candidate, response):

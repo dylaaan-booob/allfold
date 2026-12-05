@@ -24,7 +24,7 @@ Setup installs locked dependencies and builds the UI. It creates a missing local
 1. Open **Workspace** to create or select a research topic. **Literature** shows its Papers, Staging and Exclusions. **Context** shows the saved topic, research questions and vocabulary. **Search History** shows executed queries and their recorded results.
 2. Open **Library → Papers** to browse all shared Papers. Workspace and Library use the same Reader and **Info**, with bibliography, identifiers, provenance and materials. Download or import a missing body, open or locate an available body, or import a local Supplement.
 3. Open **Library → Sources** to browse configured sources, sources of shared Papers and built-in preprint platforms in ARRAY or GRID. **Source File** configures the source, its eligible Service, cover and platform Categories. **View Papers** opens the source's Papers in Library. Import a Research Scope through Preview / Confirm.
-4. In **Settings → Access**, use **Login** to prepare saved CARSI Services and **Visit** to open a Manual Service. Complete any requested verification in the corresponding Browser group.
+4. In **Settings → Access**, select saved Services and use **Prepare** when you want to open their access routes in advance. Allfold can also open the applicable route during research. Complete any requested sign-in or verification in the corresponding Browser group.
 5. **Remove** keeps a Workspace and its memberships available to restore. **Delete** in Removed Workspaces permanently removes that topic and cleans up Papers that lose their final membership. **Settings → Data → Delete Unreferenced Papers** previews other unreferenced Papers. Both deletion dialogs default to **Move to Trash** for managed files and also offer **Delete Permanently**.
 
 The first Workspace creation initializes a new Repository. Its single SQLite
@@ -71,10 +71,9 @@ Open **Settings → Appearance** or use `>Appearance` in Quick Open. Choose an A
 Enable **Developer Mode** in Settings to open **Inspector** from the header. It shows live layout measurements, compares Docked with Overlay in any Workbench view, and can replay a settled Library Inspection. Turning Developer Mode off restores Docked and the normal appearance and widths. See [Inspector controls and saving](docs/workspace-layout.md#developer-inspector).
 
 **Task History** in Settings Diagnostics shows recent task results across restarts and offers **导出本次诊断**.
-Diagnostics also offers **导出最近诊断** for startup or connection problems, limited to
-the last seven UTC days across application starts. Task exports keep all retained
-evidence for that workflow. Diagnostic packages are local downloads; sharing them
-is your choice. See [local history and
+Diagnostics also offers **导出最近诊断** for startup or connection problems. It collects
+the current configuration's retained evidence across application starts. Task exports
+keep the retained evidence for that workflow. Diagnostic packages are local downloads. See [local history and
 diagnostics](docs/logging.md) for retention, privacy and evidence limits.
 
 Every Allfold Browser tab can handle supported Cloudflare challenges, including
@@ -101,6 +100,7 @@ Saved preprint proof and provenance remain visible in Paper Info.
 | `journal-assets/` | Journal covers | No |
 | Electron application logs directory | Bounded configuration-scoped task history and structured diagnostics | No |
 | `*.openalex-secrets.json`, `*.pubmed-secrets.json` | Optional API keys beside the configuration | No |
+| `*.mcp-secrets.json` | Private Research MCP authorization across restarts | No |
 
 PubMed and OpenAlex API-key changes have explicit confirmation. Optional Xiamen
 University credentials use Electron safeStorage separately from YAML, through

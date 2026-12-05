@@ -123,15 +123,17 @@ entry, authentication authorization and selected Service. The host tracks access
 changes separately from configuration/User State revisions. WoS keeps the captured
 application access and the actual Query→Export Document binding.
 
-Login starts the first selected available CARSI Service and waits for its final
-result. Its saved UUID anchors preparation and business access. Each Service
-prepares through the selected WAYFless URL from SQLite or its own CARSI Portal
-flow. Portal search, detail and Visit establish the local target. Both entry
-paths use the shared page readiness checks. Manual Visit is explicit.
+Settings Access and MCP submit selected saved Service UUIDs to the same Login
+workflow and read its current state. Prepare belongs to the application
+configuration. A selection with CARSI Services starts with its first available
+CARSI entry and waits for its final result. CARSI uses the selected WAYFless
+URL from SQLite or the Portal search, detail and Visit flow. A Direct Service
+opens its saved URL. Both use the shared page readiness checks. Business tasks
+can open the applicable entry on demand and qualify their own live Documents.
 
-Main applies a short shared delay immediately before new Service entry
-navigation, after page admission and cooldown. Once the first Service is ready,
-successive entries use uniform 0–1 second gaps and may remain active together.
+Main paces Direct and CARSI entry navigation after page admission and cooldown.
+After the first entry, successive entries use uniform 0–1 second gaps and may
+remain active together.
 BrowserRuntime coalesces in-progress recovery by Service and resumes the affected
 business step within its parent deadline. Query and Export retain the actual
 results Document and native download ownership across the WoS workflow.

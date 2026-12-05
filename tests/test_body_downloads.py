@@ -174,7 +174,7 @@ def application_host(tmp_path, *, metadata=None, publish_paper_changes=None, add
     return host,workspace,paper,bridge,candidate
 
 
-def prepared_application_host(tmp_path, *, metadata=None, service_updates=None, pdf_source=None):
+def prepared_application_host(tmp_path, *, metadata=None, service_updates=None, pdf_source=None, prepare=True):
     from allfold.application.browser_runtime import BrowserTaskLock
     from allfold.application.coordinators.login import LoginCoordinator
     from allfold.persistence.user_state import load_user_state, compare_write_user_state
@@ -186,12 +186,13 @@ def prepared_application_host(tmp_path, *, metadata=None, service_updates=None, 
     compare_write_user_state(host.config_path, replace(saved.state, access_services=(service,)), saved.revision)
     native, lock = Native(), BrowserTaskLock()
     login = LoginCoordinator(native, lock)
-    login.start(host.config_path, manual_service_id=service.id)
-    result = opened(17)
-    if pdf_source:
-        result['pdf_source'] = pdf_source
-    native.operations.get(timeout=2)[2].set_result(result)
-    login.join()
+    if prepare:
+        login.start(host.config_path, service_ids=(service.id,))
+        result = opened(17)
+        if pdf_source:
+            result['pdf_source'] = pdf_source
+        native.operations.get(timeout=2)[2].set_result(result)
+        login.join()
     host.login, host.browser_lock = login, lock
     authority = host._capture_authority(service.id, ())
     return host, workspace, paper, bridge, replace(candidate, access=authority)
@@ -242,6 +243,7 @@ def test_download_revisits_a_challenge_only_when_the_request_context_advances(tm
     (None, 'body', 'available', False), (None, 'body', 'authorization', False),
     (None, 'body', 'challenge', False), (None, 'body', None, True), (None, 'no-body', None, True),
     (None, 'closed', None, True), (None, 'busy', None, True), (None, 'unknown-type', None, True),
+    (None, 'direct-entry', None, False), (None, 'direct-entry', None, True),
 ])
 def test_public_download_tries_prepared_ebsco_before_other_sources(
         tmp_path, institutional_referer, ebsco, direct, publisher_available):
@@ -271,11 +273,13 @@ def test_public_download_tries_prepared_ebsco_before_other_sources(
             observed_at=now, target_doi=doi,
             candidates=(PdfCandidateFact(stage='P5', rule_id='OPENALEX', url=preprint),)),
     )
-    has_licensed_body = ebsco in {'body', 'unknown-type'}
+    prepare = ebsco != 'direct-entry'
+    has_licensed_body = ebsco in {'body', 'unknown-type'} or not prepare and not publisher_available
     metadata = PaperMetadata(title='Same title', abstract='Saved Abstract', publication_type=None if ebsco == 'unknown-type' else 'journal',
         journal_issns=(A,), discovery_facts=facts)
     host, workspace, paper, bridge, bound = prepared_application_host(tmp_path, metadata=metadata,
-        service_updates={'name': 'Licensed Library', 'access_url': 'https://proxy.example.org/library'}, pdf_source='ebsco')
+        service_updates={'name': 'Licensed Library', 'access_url': 'https://proxy.example.org/library'},
+        pdf_source='ebsco', prepare=prepare)
     if ebsco == 'closed':
         host.login.invalidate_pages((17,))
     owner = None
@@ -292,6 +296,7 @@ def test_public_download_tries_prepared_ebsco_before_other_sources(
             link = direct and source == 'ebsco'
             if institutional:
                 assert data['service_id'] == bound.access.service_id
+                assert data['access_url'] == 'https://proxy.example.org/library'
                 assert data['identity']['doi'] == doi and data['target_title'] == metadata.title
                 if source == 'ebsco-viewer':
                     assert data['prepared_record'] == record
@@ -346,12 +351,15 @@ def test_public_download_tries_prepared_ebsco_before_other_sources(
         assert (workspace / result.paper.body.relative_path).read_bytes() == expected
         assert result.paper.id == paper.id
         assert result.paper.body.pdf_source == ('P4' if has_licensed_body or publisher_available else 'P5')
-        if ebsco == 'no-body':
+        if ebsco in {'no-body', 'closed'}:
             assert result.paper.body.fallback_used
-        if ebsco in {'closed', 'busy'}:
+        if ebsco == 'busy':
             assert not result.paper.body.fallback_used
         document_sources = [data.get('prepared_source') for action, data in bridge.calls if action == 'extract_paper_pdf_clues']
-        if ebsco in {'closed', 'busy'}:
+        if not prepare:
+            assert bridge.calls[0][1].get('url') == denied
+            assert document_sources == ([] if publisher_available else ['ebsco'])
+        elif ebsco == 'busy':
             assert document_sources == []
         else:
             first_action, first_request = bridge.calls[0]
@@ -359,7 +367,7 @@ def test_public_download_tries_prepared_ebsco_before_other_sources(
             expected_sources = ['ebsco', 'ebsco-viewer'] if blocked_direct else ['ebsco']
             assert document_sources == (expected_sources if has_licensed_body or publisher_available else ['ebsco', None])
         assert not any(data.get('recover_access') for _, data in bridge.calls)
-        assert any(data.get('url') == denied for _, data in bridge.calls) is (not has_licensed_body)
+        assert any(data.get('url') == denied for _, data in bridge.calls) is (not prepare or not has_licensed_body)
         assert any(data.get('url') == preprint for _, data in bridge.calls) is (not has_licensed_body and not publisher_available)
         assert len(host.browser_lock.owners) == int(owner is not None)
     finally:

@@ -16,6 +16,11 @@ provider_aliases: {}
 crossref_mailto: ''
 output_dir: workspace
 log_level: INFO
+# Local diagnostics retention per producer, applied on startup.
+diagnostics:
+  history_bytes: 1048576
+  file_bytes: 1048576
+  files: 4
 institution:
   name: ''
   idp_entity_id: ''
@@ -23,3 +28,22 @@ institution:
 workflow:
   managed_page_service_limit: 4
   managed_page_global_limit: 16
+  user_page_limit: 16
+  scheduler_limit: 4
+  scheduler_group_limit: 2
+  metadata_execution_seconds: 600
+  body_execution_seconds: 600
+  short_query_seconds: 30
+  browser_task_seconds: 600
+  page_load_seconds: 85
+  cover_request_seconds: 20
+  browser_refresh_attempts: 2
+  browser_refresh_delay_seconds: 0.35
+  browser_rate_limit_delay_seconds: 1
+  provider_http:
+    connect_seconds: 30
+    read_seconds: 30
+    attempts: 3
+    recovery_seconds: 90
+  supplement_request_seconds: 10
+  supplement_redirects: 8

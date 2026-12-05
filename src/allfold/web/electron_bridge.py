@@ -25,7 +25,7 @@ from allfold.integrations.cloudflare_solver import solve_cloudflare
 _CONTROL_ACTIONS = {"diagnostics_reset", "cas_credentials", "browser_session_reset", "trash_paper_directory"}
 _RESOURCE_ACTIONS = {"invalidate_access", "release_workflow_pages", "pause_authentication", "resume_authentication"}
 _PAPER_ACTIONS = {"extract_paper_metadata", "extract_paper_pdf_clues", "stream_paper_body", "native_paper_body", "local_paper_body", "choose_material_file"}
-_BUSINESS_ACTIONS = _RESOURCE_ACTIONS | _PAPER_ACTIONS | {"prepare_service", "visit_manual_service", "search_journal_cover", "wos_query", "wos_export"}
+_BUSINESS_ACTIONS = _RESOURCE_ACTIONS | _PAPER_ACTIONS | {"prepare_service", "search_journal_cover", "wos_query", "wos_export"}
 _CONTEXT_FIELDS = ("workflow_id", "task_id", "parent_task_id", "service_id", "paper_id")
 _SOCKET_ERRORS = (WebSocketDisconnect, OSError, RuntimeError)
 _RECEIVE_ERRORS = (*_SOCKET_ERRORS, ValueError, TimeoutError)
@@ -83,6 +83,7 @@ class ElectronBridge:
         self.access_pages_closed = None
         self.connection_changed: Callable[[], None] | None = None
         self.page_limits = None
+        self.workflow_timing = None
 
     @property
     def connected(self) -> bool:
@@ -138,7 +139,8 @@ class ElectronBridge:
             observe(self.diagnostics, "native_status", hello.get("diagnostics_status"))
             limits = self.page_limits() if self.page_limits else None
             await self._send(socket, {"type": "ready", "log_level": getattr(self.diagnostics, "level", "info"),
-                **({'page_limits': limits} if limits is not None else {})})
+                **({'page_limits': limits} if limits is not None else {}),
+                **({'workflow_timing': self.workflow_timing} if self.workflow_timing else {})})
             while True:
                 message = await socket.receive_json()
                 if not isinstance(message, dict):
@@ -364,7 +366,8 @@ class ElectronBridge:
         except _SOCKET_ERRORS:
             pass
 
-    async def _execute(self, action: str, data: dict, progress: Callable | None, verify_recovery: Callable | None) -> dict:
+    async def _execute(self, action: str, data: dict, progress: Callable | None, verify_recovery: Callable | None,
+                       dispatch_ack: Future | None = None) -> dict:
         if action not in _CONTROL_ACTIONS | _BUSINESS_ACTIONS:
             raise ValueError('Unsupported native operation')
         if verify_recovery is not None and action != 'local_paper_body':
@@ -394,6 +397,8 @@ class ElectronBridge:
         try:
             try:
                 await self._send(socket, pending.envelope("execute", data=data))
+                if dispatch_ack is not None:
+                    dispatch_ack.set_result(None)
             except _SOCKET_ERRORS:
                 # Dispatch may have reached Main. Trigger controlled teardown and
                 # leave this request pending until native writes have drained.
@@ -414,7 +419,12 @@ class ElectronBridge:
         """Register from a business worker; await the result outside its stop mutex."""
         if self._loop is None:
             raise ElectronDisconnected("Electron has not connected")
-        return asyncio.run_coroutine_threadsafe(self._execute(action, data, progress, verify_recovery), self._loop)
+        dispatch_ack = Future() if action in {'stream_paper_body', 'native_paper_body'} else None
+        future = asyncio.run_coroutine_threadsafe(self._execute(action, data, progress, verify_recovery, dispatch_ack),
+                                                 self._loop)
+        if dispatch_ack is not None:
+            future.dispatch_ack = dispatch_ack
+        return future
 
     async def _cancel(self, workflow_id: str | None, task_id: str | None) -> bool:
         pending = [operation for operation in self._pending.values() if not operation.result.done()

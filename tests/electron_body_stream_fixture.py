@@ -11,7 +11,6 @@ from fastapi import WebSocketDisconnect
 from allfold.web.electron_bridge import ElectronBridge
 from allfold.web.app import create_app
 from allfold.application.body_downloads import submit_body_download, BodyResult
-from allfold.application.browser_services import BrowserServiceSnapshot
 from allfold.models import ExternalIds
 from allfold.pdf_rules import PdfTarget, PdfCandidate
 from allfold.persistence.paper_repository import PaperRepository, PaperMetadata
@@ -47,14 +46,13 @@ async def main():
     with PaperRepository.create(workspace):
         pass
     saved = load_user_state(config)
-    service = service.model_copy(update={'access_method': 'manual'})
+    service = service.model_copy(update={'access_method': 'manual', 'access_url': origin+'/access-entry'})
     compare_write_user_state(config, replace(saved.state, access_services=(service,)), saved.revision)
     socket = Socket()
     bridge = ElectronBridge('fixture-only', 'fixture')
     application = create_app(config, electron_bridge=bridge, diagnostics_root=root / 'logs')
     receiver = asyncio.create_task(bridge.connect(socket))
     await socket.ready.wait()
-    login = application.state.login
     host = application.state.workspace_tasks
     client = httpx.AsyncClient(transport=httpx.ASGITransport(app=application), base_url='http://localhost')
     try:
@@ -177,6 +175,7 @@ async def main():
                           'repaired_path':repaired.body.relative_path}), flush=True)
         cases=[(path,origin+'/'+path,None) for path in ['redirect?Signature=A%2FB', 'range-part', 'range-full', 'encoded', 'chunked', 'html.pdf', 'unknown', 'truncated', 'cancel', 'expiry', 'cross', 'cross-private', 'cross-unsafe', 'bad-encoding', 'close-delimited', 'challenge', 'disk-write', 'disk-flush', 'slow-writer', 'cross-referer', 'completed-late-signals', 'octet', 'missing-mime', 'wrong-mime', 'split-prefix', 'fake-pdf', 'cookie-progress']]
         cases.extend([
+            ('service-body',origin+'/service-body',None),
             ('protected-cdn',secure_origin+'/protected.pdf?Signature=fixture',None),
             ('protected-cdn-warm',secure_origin+'/protected.pdf?Signature=renewed',None),
             ('protected-cdn-inline',secure_origin+'/protected.pdf?Signature=inline',None),
@@ -207,7 +206,8 @@ async def main():
                 if value.get('received_bytes',0)>0:received.set()
                 if value.get('fixture_close_pending'):closing.set()
                 if value.get('waiting_for_user'):waiting.set()
-            task = await asyncio.to_thread(submit_body_download, host, paper, candidates=(candidate,), service_id=service.id,
+            task = await asyncio.to_thread(submit_body_download, host, paper, candidates=(candidate,),
+                service_id=None if path in {'html.pdf', 'fake-pdf'} else service.id,
                 caller_deadline=__import__('time').monotonic() + (.3 if path=='expiry' else 8),
                 progress=progress)
             if path in {'redirect?Signature=A%2FB','cancel','expiry'}:
@@ -252,7 +252,7 @@ async def main():
                 assert saved.download.reason == reason
             if path=='background-cloudflare':assert not saved.download.reason.startswith('access-')
             if path=='pending-challenge':assert result.status=='cancelled'
-            success = path.startswith('protected-cdn') or path in {'redirect?Signature=A%2FB','range-full','encoded','chunked','cross','close-delimited','slow-writer','cross-referer','completed-late-signals','oxford-cdn','ieee-reader','octet','missing-mime','wrong-mime','split-prefix','cookie-progress','cross-challenge','long-public-url'}
+            success = path.startswith('protected-cdn') or path in {'redirect?Signature=A%2FB','range-full','encoded','chunked','cross','close-delimited','slow-writer','cross-referer','completed-late-signals','oxford-cdn','ieee-reader','octet','missing-mime','wrong-mime','split-prefix','cookie-progress','cross-challenge','long-public-url','service-body'}
             assert (result.status == 'completed') == success, (path,result)
             assert (saved.body is not None) == success
             if success:
@@ -296,11 +296,6 @@ async def main():
         service = service.model_copy(update={'name': 'EBSCO',
             'access_url': 'https://research.ebsco.com/c/test-profile/search'})
         compare_write_user_state(config, replace(saved.state, access_services=(service,)), saved.revision)
-        started = await client.post('/api/login/start', json=dict(csrf_token=state['csrf_token'], service_id=service.id))
-        assert started.status_code == 200, started.text
-        await asyncio.to_thread(login.join)
-        access = login.snapshot(BrowserServiceSnapshot.read(config))['services'][0]['preparation']
-        assert access.status == 'Opened' and access.page_id, access
         doi = '10.5555/licensed'
         ebsco_facts = (
             PdfDiscoveryFacts(source='document', capability='document-pdf', status='complete',
@@ -327,6 +322,8 @@ async def main():
         assert licensed.body.pdf_source == 'P4' and licensed.download.status == 'completed', licensed.download
         assert licensed.body.source_url == 'https://content.ebscohost.com/'
         assert (workspace / licensed.body.relative_path).read_bytes() == b'%PDF-licensed-ebsco'
+        access = (await client.get('/api/login/state')).json()['services'][0]['preparation']
+        assert access['status'] == 'Not prepared' and not access['workflow_id'], access
         print(json.dumps({'type':'fixture_ebsco','status':'completed','paper':str(licensed.id),
                           'original_path':licensed.body.relative_path}),flush=True)
 

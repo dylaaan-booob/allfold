@@ -16,10 +16,10 @@ async function runClues(t,mode) {
 }
 test('actual composite and PDF-only Document clues preserve snapshot facts and cleanup',{timeout:60000},async t=>{
   const aggregate=await runClues(t,'document'),root=path.resolve(__dirname,'../..');
-  // The real native DTO must fit the later persistable-fact projection too;
-  // nullable/default fields must not turn a bounded PDF partial into total loss.
+  // Cross the actual native DTO boundary and retain all normalized candidates
+  // along with the independently complete Abstract.
   await promisify(execFile)('uv',['run','--locked','python','-c',
-    'import json,sys; from allfold.application.document_metadata import validate_document_metadata; r=validate_document_metadata(json.load(open(sys.argv[1]))); assert r.abstract == "A complete result." and r.partial and r.facts.status == "partial"',aggregate],
+    'import json,sys; from allfold.application.document_metadata import validate_document_metadata; r=validate_document_metadata(json.load(open(sys.argv[1]))); assert r.abstract == "A complete result." and not r.partial and r.facts.status == "complete" and len(r.facts.candidates) == 33',aggregate],
     {cwd:root,timeout:10000,env:{...process.env,PYTHONPATH:path.join(root,'src')}});
 });
 test('actual EBSCO Documents keep the selected record and Viewer access',{timeout:60000},async t=>{

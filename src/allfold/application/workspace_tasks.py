@@ -13,6 +13,7 @@ import threading
 from allfold.application.browser_services import BrowserServiceSnapshot, service_access
 from allfold.application.document_processing import DocumentProcessing
 from allfold.application.journal_lookup import journal_source_ids
+from allfold.application.history import observe
 from allfold.application.workspace_registry import WorkspaceRegistry
 from allfold.application.paper_task_state import PaperAdmission, PaperRead
 from allfold.application.task_authority import TaskAuthority
@@ -217,6 +218,7 @@ class WorkspaceTaskHost:
         self._paper_observation = 0
         self._paper_read_identity = None
         self._accepted = None
+        self._scheduler_limits = None
         self.configuration_error = None
         self._paper_configuration = None
         self._foreground = set()
@@ -344,6 +346,9 @@ class WorkspaceTaskHost:
         with self._lock:
             before = self._accepted
             self._accepted = accepted
+            if self._scheduler_limits is None:
+                workflow = accepted.config.workflow
+                self._scheduler_limits = (workflow.scheduler_limit, workflow.scheduler_group_limit)
             self.configuration_error = None
             if not defer_workspace:
                 # A subsequent ordinary save cannot expose a pending switch.
@@ -471,6 +476,7 @@ class WorkspaceTaskHost:
                                 browser_lock=self.browser_lock, bridge=self.bridge, diagnostics=self.diagnostics,
                                 authority_capture=self._capture_authority, inputs_capture=self.capture_inputs,
                                 expected_database=expected,
+                                limit=self._scheduler_limits[0], group_limit=self._scheduler_limits[1],
                                 on_original_associated=self.document_processing.original_associated,
                                 on_resources_changed=lambda source, domain, ids: self._registry_changes(binding, source, domain, ids))
                             # The new gate is still private. Publish this binding
@@ -608,8 +614,8 @@ class WorkspaceTaskHost:
     def read_papers(self, accepted, epoch, repository, *, paper_id=None, paper_ids=None):
         """Capture saved facts and live observations from one Paper database lifetime."""
         config = accepted.config
-        read = (partial(repository.snapshot, paper_id=paper_id) if paper_ids is None
-                else partial(repository.snapshot_many, paper_ids))
+        read = (partial(repository.snapshot, paper_id=paper_id, include_versions=True) if paper_ids is None
+                else partial(repository.snapshot_many, paper_ids, include_versions=True))
         revision, papers = read()
         registry = self.peek()
         with registry.paper_gate() if registry else self._unbound_paper_gate:
@@ -764,6 +770,8 @@ class WorkspaceTaskHost:
             if self._change is not change:
                 raise InvalidPaperState('Cannot finish another Workspace maintenance boundary')
             if change.whole and change.drained:
+                if change.registry is not None:
+                    observe(self.diagnostics, 'clear_pdf_sources', str(change.registry.repository_id))
                 self._registry = None
                 self._registry_binding = None
             self._change = None

@@ -109,7 +109,7 @@ def test_crossref_uses_exact_doi_and_only_explicit_same_work_relations_and_dates
     assert records[0].related_dois == ("10.5555/preprint",)
     paper = canonicalize_records(records).papers[0]
     assert any(d.kind.value=="accepted" and (d.year,d.month,d.day)==(2025,12,1) for d in paper.date_evidence)
-    assert paper.metadata.first_public_at is None
+    assert paper.metadata.first_public_at == '2026-01-02'
     assert records[0].provenance.role == "supplement"
 
 
@@ -202,7 +202,7 @@ def test_crossref_distinct_publication_fields_are_not_conflicting_snapshots():
     assert any(issue.stage=='date_conflict' and 'published date' in issue.message for issue in conflicting.issues)
 
 
-def test_explicit_crossref_preprint_relation_without_date_keeps_first_public_unsettled():
+def test_first_public_does_not_wait_for_all_related_preprint_dates():
     from allfold.models import EvidenceDate, EvidenceDateKind
     with SupplementalClient('crossref', interval=0, transport=httpx.MockTransport(lambda _: httpx.Response(200, json={
         'message': {'DOI': '10.5555/formal', 'type': 'journal-article', 'title': ['Formal'],
@@ -213,7 +213,7 @@ def test_explicit_crossref_preprint_relation_without_date_keeps_first_public_uns
         external_ids=ExternalIds(doi='10.5555/first'),
         dates=(EvidenceDate(kind=EvidenceDateKind.PREPRINT, year=2022, first_version=True),))
     paper = completion_metadata((formal, first))
-    assert paper.metadata.first_public_at is None
+    assert paper.metadata.first_public_at == '2022'
     assert any(ref.record_id == '10.5555/unknown' and ref.relation == 'preprint' for ref in formal.related_ids)
 
 

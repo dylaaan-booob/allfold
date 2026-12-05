@@ -262,8 +262,8 @@ def test_batch_interrupted_by_a_catalog_save_is_retryable_without_invalidating_w
     captured, release = Event(), Event()
     read = PaperRepository.snapshot_many
 
-    def delay_once(repository, papers):
-        snapshot = read(repository, papers)
+    def delay_once(repository, papers, **kwargs):
+        snapshot = read(repository, papers, **kwargs)
         if not captured.is_set():
             captured.set()
             assert release.wait(5)

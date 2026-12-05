@@ -24,8 +24,11 @@ Business snapshots read without recovery or initialization.
 
 Async writes keep the original Repository, Paper or material, attempt and
 relevant generation. A late result cannot obtain fresh authority by rereading
-tokens. A durable successful body acquisition freezes metadata inside each ordinary write transaction, including
-when the original is later missing. Manual abstract edits before acquisition
+tokens. A durable successful body acquisition freezes ordinary metadata inside
+each write transaction, including when the original is later missing. Authorized
+Search, Exact Lookup and Select can still add independently qualified version
+relations, version dates and an earlier First Public. They use the same
+Repository, identity and cancellation checks. Manual abstract edits before acquisition
 protect that field against stale results. Repository context, Paper revision and
 live observation order the renderer's saved and task projections. Workspace
 browsing and membership changes neither change that context nor revoke shared
@@ -34,17 +37,25 @@ Paper tasks.
 A Search uses the originally captured Repository and Workspace for every
 batch. Reset Staging and Workspace Remove end old Search History in the same
 transaction as the corresponding Workspace mutation. Reset clears only that
-Workspace's temporary relation cache under the same admission lock. Remove
-also signals its direct queries, which stop at the Provider request guard and
+Workspace's temporary relation cache under the same admission lock. A changed
+Repository context expires the previous cache. Delete discards that Workspace's
+temporary entries. Remove also signals its direct queries, which stop at the Provider request guard and
 release foreground ownership after their resources close. Repository switch
 and shutdown revoke batch authority through the task host. Terminal settlement
 can finish the original, physically qualified History row. A recognized retired
 Repository can be rebuilt in place through explicit Settings confirmation.
 
 Research MCP accepts Streamable HTTP on the existing loopback listener.
-Host, optional Origin and the actual peer are checked. Each request needs a
-separate process-local bearer token, enabled through the trusted renderer.
-The research tool surface uses Repository and Workspace identities and
+Host, optional Origin and the actual peer are checked. Each request needs the
+configuration-scoped bearer token enabled through the trusted renderer. The
+token or the explicit disabled state is stored in one owner-only
+`<config filename>.mcp-secrets.json` file beside the configuration. On macOS,
+Allfold checks the opened file and the staged write for extended ACLs before
+reading or writing the token. The file is excluded from Settings exports and
+diagnostic packages. MCP checks current authority again at tool execution and
+write admission. Missing, malformed or
+unsafe credentials refuse access. Rotation and revocation survive normal
+restarts. The research tool surface uses Repository and Workspace identities and
 qualified Paper records. It exposes material facts through bounded local reads
 and locates an exact current original after checking its association, managed
 path and saved file identity.
@@ -172,7 +183,12 @@ Institution differences include the entry parameters consumed by browser access.
 Access cleanup reserves the affected configuration scope and Service UUIDs
 through native settlement outside configuration write locks. Retained-page
 destruction drops the page handle and preserves the last observed Prepare result.
-Late Login results respect pages already closed. Covers final saves
+Late Login results respect pages already closed. Settings Access uses the desktop
+CSRF token. Local MCP authorizes again at command admission and can prepare only
+explicitly selected saved Services. Preparation holds configuration and Browser
+authority independently of a Workspace. Browser Reset, applicable configuration
+revocation and shutdown still settle the captured owner. Direct routes have the
+normal manual verification flow without CARSI form authority. Covers final saves
 protect the captured Journal and managed asset while allowing unrelated edits.
 Download Service changes revoke and drain only the currently dependent access
 operation. Its captured binding follows dependent continuations and is released

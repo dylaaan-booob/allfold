@@ -349,7 +349,7 @@ def install_resource_api(app, config_path, csrf_token):
             form = await validated_form(request)
             disk = load_settings(config_path)
             settings_form = FormData([(key, value) for key, value in form.multi_items() if key not in {'selection_method', 'selection_name', 'selection_url'}])
-            submitted, issues = settings_draft_from_form(settings_form_from_submission(settings_form))
+            submitted, issues = settings_draft_from_form(settings_form_from_submission(settings_form), workflow_base=disk.draft.workflow)
             if issues or disk.issues or submitted != disk.draft:
                 raise ContentChangedError('Save or Reload unsaved/stale Settings before choosing a Service')
             def commit_choice():
@@ -423,7 +423,7 @@ def install_autosave_api(app, config_path, csrf_token):
             if 'provider_order' in updates:
                 updates['provider_order'] = tuple(updates['provider_order'])
             values = replace(values, **updates)
-            draft, issues = settings_draft_from_form(values)
+            draft, issues = settings_draft_from_form(values, workflow_base=disk.draft.workflow)
         except (TypeError, ValueError, AttributeError):
             return refusal('INVALID_DRAFT', 'Configuration patch has invalid field values.')
         if draft is None or issues:

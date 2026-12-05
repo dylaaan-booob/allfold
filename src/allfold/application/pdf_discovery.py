@@ -67,7 +67,7 @@ def _saved_preprint_links(paper, target):
         for url in (source.pdf_url, source.landing_url):
             if (location := native_preprint_location(url)) and location.identity == identity:
                 links[url] = location.version or ''
-    return tuple(sorted(links, key=lambda url: (len(links[url]), links[url]), reverse=True)[:64])
+    return tuple(sorted(links, key=lambda url: (len(links[url]), links[url]), reverse=True))
 
 
 class PdfDiscoveryContext:
@@ -147,6 +147,7 @@ class PdfDiscoveryContext:
         for future in self.native:
             try:
                 value = future.result()  # A cancellation request never proves physical exit.
+                self.registry.record_body_native_recovery(self.reservation, value)
                 unconfirmed = unconfirmed or isinstance(value, dict) and value.get('resource_closed') is False
             except BaseException:
                 unconfirmed = unconfirmed or future.cancelled()
@@ -166,11 +167,15 @@ def query_captured_openalex(reservation, doi, http_options):
         authority = registry._authority(None, ('openalex',), inputs=reservation.inputs)
         with registry.access_operation(reservation, authority, browser=False) as operation:
             resources = ExitStack()
+            options = dict(http_options or {})
+            options['recovery_observer'] = lambda event, details: registry.record_body_provider_recovery(
+                operation, event, details)
             try:
                 _, openalex = resources.enter_context(registry.factory.open_pdf_discovery(
                     cancel_event=operation.cancel_event, request_guard=operation.guard,
-                    deadline=operation.deadline, http_options=http_options,
-                    openalex_key=authority.credential('openalex')))
+                    deadline=operation.deadline, http_options=options,
+                    openalex_key=authority.credential('openalex'),
+                    limits=reservation.inputs.config.workflow.provider_http if reservation.inputs else None))
                 return openalex.get_work_by_doi(doi)
             finally:
                 try:

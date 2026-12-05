@@ -180,7 +180,7 @@ initializeLogging({root:process.argv[2],scopeId:process.argv[3],runtimeId:'fixtu
 const recovery=invocationRecovery();
 withLogContext({workflow_id:'workflow',task_id:'prepare',request_id:'native',action:'prepare_service'},()=>{
   log('info','page_load_recovery',{page_id:7,attempt:1,generation:1});
-  const details={recovery_action:'resource_reentry',stage:'preparation',attempt:1,attempt_limit:1};
+  const details={recovery_action:'resource_reentry',stage:'preparation',attempt:7,attempt_limit:12};
   recovery.record('recovery_scheduled',{...details,code:'load_failed',net_code:-100,
     net_error:'ERR_CONNECTION_CLOSED',source_page_id:7,failure_kind:'transport',dispatch_outcome:'confirmed',
     wait_ms:300,remaining_ms:4000,url:'https://PRIVATE_SENTINEL'});
@@ -195,8 +195,9 @@ process.stdout.write(JSON.stringify(recovery.summary()));
         'recovery_action': 'resource_reentry', 'count': 1, 'outcome': 'recovered',
         'first': {'stage': 'preparation', 'code': 'load_failed', 'net_code': -100,
                   'net_error': 'ERR_CONNECTION_CLOSED', 'source_page_id': 7,
-                  'failure_kind': 'transport', 'dispatch_outcome': 'confirmed'},
-        'last': {'stage': 'preparation', 'source_page_id': 7, 'page_id': 9},
+                  'failure_kind': 'transport', 'dispatch_outcome': 'confirmed',
+                  'attempt': 7, 'attempt_limit': 12, 'wait_ms': 300, 'remaining_ms': 4000},
+        'last': {'stage': 'preparation', 'attempt': 7, 'attempt_limit': 12, 'source_page_id': 7, 'page_id': 9},
     }]
     assert store.finish('workflow', 'opened', details={'results': [{
         'service_id': 'svc_' + 'a' * 32, 'outcome': 'opened', 'recovery': recovery,
@@ -210,7 +211,7 @@ process.stdout.write(JSON.stringify(recovery.summary()));
         assert [event['event'] for event in native_events] == [
             'page_load_recovery', 'recovery_scheduled', 'recovery_succeeded',
         ]
-        assert native_events[1]['wait_ms'] == 300
+        assert native_events[1]['wait_ms'] == 300 and native_events[1]['attempt_limit'] == 12
         assert native_events[2]['page_id'] == 9
         assert json.loads(bundle.read('manifest.json'))['integrity']['invalid_records'] == 0
         assert b'PRIVATE_SENTINEL' not in bundle.read('events.jsonl')
@@ -294,7 +295,7 @@ def test_recent_export_preserves_historical_room_ui_event(tmp_path, monkeypatch)
         assert all(b'PRIVATE_RETIRED_PAYLOAD' not in recent.read(name) for name in recent.namelist())
 
 
-def test_crowded_recent_summary_retains_an_included_ui_fault(tmp_path):
+def test_crowded_recent_summary_retains_all_errors_and_the_ui_fault(tmp_path):
     store = DiagnosticStore(tmp_path / 'fixture.yaml', root=tmp_path / 'logs')
     store.begin('login', 'login_task')
     script = r"""
@@ -312,8 +313,8 @@ logger.logUIException({ui_category:'runtime',ui_error_type:'TypeError'});
         events = [json.loads(line) for line in recent.read('events.jsonl').splitlines()]
         assert sum(e['level'] == 'error' for e in events) == 101
         errors = json.loads(recent.read('summary.json'))['key_errors']
-        assert len(errors) == 100
-        assert [e['status'] for e in errors[:-1]] == list(range(400, 499))
+        assert len(errors) == 101
+        assert [e['status'] for e in errors[:-1]] == list(range(400, 500))
         assert errors[-1] == {'code': 'ui_exception'}
     with zipfile.ZipFile(io.BytesIO(store.export('login_task'))) as task:
         errors = json.loads(task.read('summary.json'))['key_errors']

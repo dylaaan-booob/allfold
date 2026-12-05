@@ -5,6 +5,9 @@ Science Access Service and its Core Collection page. They use the caller's
 explicit query, captured access, cancellation signal and workflow identity.
 The retained Page loan, Document checks and export resources settle inside the
 same operation scope. The export field list is fixed.
+Query can open the saved Direct entry on a fresh page before loading Advanced
+Search. CARSI uses its current institution route and may request sign-in or
+verification in Browser.
 
 Research Search groups the caller's native expression and intersects it with
 the effective journal ISSNs using `IS`. It verifies that the returned ISSNs
@@ -104,7 +107,7 @@ Duplicate accessions and incomplete bibliography are reported with the result.
 The Repository checks conflicting identities across the streamed batches. The
 query adapter supplies evidence and performs no Repository admission.
 
-WF04 keeps the prepared target in the same physical page ledger as other tasks.
+WF04 keeps the access target in the same physical page ledger as other tasks.
 Query transfers/pins the exact results Document for its captured workflow/task
 through consecutive Export operations. The Python finalizer releases that loan
 only after native operations and actual item terminals settle; stale releases

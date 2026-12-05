@@ -83,8 +83,8 @@ class WoSBrowserQuery:
                 if not self.bridge.connected:
                     raise ElectronDisconnected('Electron browser runtime is unavailable')
                 prepared = self.login.prepared_authority(saved, service.id)
-                if service.access_method == 'manual' and prepared is None:
-                    raise ValueError('Open the Manual Web of Science Service with Visit')
+                if service.access_method == 'manual' and not service.access_url:
+                    raise ValueError('The saved Direct Web of Science Service has no access URL')
                 entry = service_entry(service, saved.institution)
                 if entry and entry.get('unavailable_reason'):
                     raise ValueError(entry['unavailable_reason'])
@@ -217,6 +217,7 @@ class WoSBrowserQuery:
                     **data, 'task_id': task['id'], 'workflow_id': task['id'],
                     'service_id': task['service'].id, 'service_scope': inputs.browser.scope,
                     'service_entry': task['service_entry'],
+                    **({'access_url': task['service'].access_url} if task['service'].access_method == 'manual' else {}),
                 }, lambda value: self._electron_progress(task, value))
                 task['dispatched'] = True
         try:

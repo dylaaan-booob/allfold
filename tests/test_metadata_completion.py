@@ -4,6 +4,7 @@ from time import monotonic, sleep
 
 import httpx
 
+from allfold.application.body_downloads import BodyDownloadService
 from allfold.application.browser_runtime import BrowserTaskLock
 from allfold.application.metadata_completion import MetadataCompletionService
 from allfold.application.provider_lookup import provider_client
@@ -27,7 +28,8 @@ def application(tmp_path, respond, bridge=None, *, config=None):
     browser_lock = BrowserTaskLock(admission_lock=settings_lock)
     host = WorkspaceTaskHost(config, factory=factory, bridge=bridge, browser_lock=browser_lock, settings_lock=settings_lock)
     host.initialize()
-    research = ResearchService(host, bridge=bridge, login=None, browser_lock=browser_lock, publish=lambda *_: None)
+    research = ResearchService(host, bridge=bridge, login=None, browser_lock=browser_lock, publish=lambda *_: None,
+                               materials=BodyDownloadService(host))
     research.completion = MetadataCompletionService(host, bridge=bridge, login=None, browser_lock=browser_lock)
     try:
         yield research
@@ -87,13 +89,11 @@ def test_select_reuses_full_pubmed_fetch_and_never_restarts_on_another_membershi
 
     def respond(request):
         seen.append(request.url.path)
-        if request.url.path.endswith('/efetch.fcgi'):
-            return httpx.Response(200, text='''<PubmedArticleSet><PubmedArticle><MedlineCitation>
+        assert request.url.path.endswith('/efetch.fcgi')
+        return httpx.Response(200, text='''<PubmedArticleSet><PubmedArticle><MedlineCitation>
               <PMID>41</PMID><Article><ArticleTitle>Metadata from native Search</ArticleTitle>
               <Abstract><AbstractText>Verified abstract.</AbstractText></Abstract></Article>
               </MedlineCitation></PubmedArticle></PubmedArticleSet>''')
-        assert 'HAS_PREPRINT:Y' in request.url.params['query']
-        return httpx.Response(200, json={'hitCount': 0, 'resultList': {'result': []}})
 
     with application(tmp_path, respond) as research:
         workspace = target(research, 'First')
@@ -109,5 +109,50 @@ def test_select_reuses_full_pubmed_fetch_and_never_restarts_on_another_membershi
         other = target(research, 'Second', workspace.repository_id)
         assert select(research, other, paper_id=result.paper_id).status == 'selected'
         assert completion().task_id == task.task_id
-        assert len(seen) == 2 and seen[0].endswith('/efetch.fcgi') and seen[1].endswith('/search')
+        assert seen == ['/entrez/eutils/efetch.fcgi']
         assert not research.read(ReadRequest(scope='search_history', **other.model_dump()))['items']
+
+
+def test_metadata_default_budget_starts_with_worker_and_explicit_deadline_includes_queue(tmp_path):
+    from threading import Event
+
+    entered, release = Event(), Event()
+    seen = []
+
+    def respond(request):
+        seen.append(str(request.url))
+        if not entered.is_set():
+            entered.set()
+            assert release.wait(3)
+        if 'api.crossref.org' in str(request.url):
+            return httpx.Response(404)
+        return httpx.Response(200, json={'hitCount': 0, 'resultList': {'result': []}, 'meta': {'count': 0}, 'results': []})
+
+    config, _ = write_valid_config(tmp_path)
+    config.write_text(config.read_text() + """
+workflow:
+  scheduler_limit: 1
+  scheduler_group_limit: 1
+  metadata_execution_seconds: 0.3
+""")
+    with application(tmp_path, respond, config=config) as research:
+        workspace = target(research, 'Queue')
+        first = admit(research, workspace, {'doi': '10.5555/queue-first'})
+        second = admit(research, workspace, {'doi': '10.5555/queue-second'})
+        explicit = admit(research, workspace, {'doi': '10.5555/queue-explicit'})
+        try:
+            completion = research.completion
+            completion.start(workspace.repository_id, first.id, 'api')
+            assert entered.wait(2)
+            completion.start(workspace.repository_id, second.id, 'api')
+            completion.start(workspace.repository_id, explicit.id, 'api', caller_deadline=monotonic() + 0.02)
+            assert finished(research, explicit).completion.reason == 'budget_exhausted'
+            sleep(0.33)
+            assert completion.read(workspace.repository_id, second.id).active
+            assert len(seen) == 1
+        finally:
+            release.set()
+        assert finished(research, first).completion.reason == 'budget_exhausted'
+        assert finished(research, second).completion.reason != 'budget_exhausted'
+        assert any('queue-second' in path for path in seen)
+        assert all('queue-explicit' not in path for path in seen)

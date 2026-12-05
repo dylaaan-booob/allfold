@@ -54,6 +54,14 @@ resources before closing their Bridge and Session. Restart records interrupted
 attempts and preserves the stable profile. See
 [Shared Browser Session](browser-session.md).
 
+The monitor YAML accepts advanced resource settings under `workflow`.
+[Paper tasks](paper-tasks.md#queueing-and-execution-deadlines) covers Scheduler
+and task deadlines. [Browser pages](browser-pages.md#configuration-and-effect-timing)
+describes live page capacity and startup timing. Each newly admitted task
+captures its accepted Provider and transfer settings. Supplement GET uses
+`supplement_request_seconds` (10) for socket I/O and `supplement_redirects` (8)
+within the enclosing material deadline.
+
 ### Isolated source-startup smoke
 
 In a disposable source copy with no environments, dependencies, generated UI,
@@ -308,7 +316,7 @@ Use a disposable configuration and Workspace. Browser control, external accounts
 4. With an authorized task, check background page creation/navigation does not switch or focus the user's current page, while explicit **查看任务页面** reaches the existing task page. Check that a managed page rejects toolbar navigation and close, and allows reload when idle. Inspect popup and context-menu behavior in the main host.
 5. Open Quick Open and Task History while Browser is visible. Verify the native view is hidden while needed and restores the same page. During a Login manual handoff, Browser remains usable and returning restores the Access controls.
 6. In an isolated desktop window, open shared Papers in different Research Workspaces and Library Papers. Exercise Paper links and missing targets. Inspect a configured source without Papers in Library ARRAY, switch to GRID, and verify Source File and Settings Appearance.
-7. With authorized CARSI and Manual Services, check one login, independent
+7. With authorized CARSI and Direct Services, check unified Prepare, independent
 preparation pages, partial results and the exact manual verification page.
 Synthetic fixtures cover recovery paths when real services do not reproduce them.
 

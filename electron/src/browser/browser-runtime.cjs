@@ -16,7 +16,7 @@ const {institutionAuthPage}=require('../auth/institution-auth.cjs');
 const {xmuLoginContext,secureXmuLoginURL}=require('../auth/xmu-auth.cjs');
 const {ServiceEntryStarts}=require('./service-entry-starts.cjs');
 const {casErrorCode}=require('../auth/cas-credentials.cjs');
-const {waitFor,pause,checkCanceled,timeoutFailure,TASK_DEADLINE_MS}=require('./browser-task.cjs');
+const {waitFor,pause,checkCanceled,timeoutFailure,DEFAULT_BROWSER_TIMING,browserTiming}=require('./browser-task.cjs');
 const {NavigationRecovery,inspectPage,waitForPage}=require('./browser-navigation.cjs');
 const {reportRecovery,recoveryStop,pageRecoveryDetails,origin,loadFailure,reusableNavigationURL}=require('./browser-recovery.cjs');
 const {sharedSessionEvents}=require('./session-events.cjs');
@@ -49,6 +49,7 @@ class BrowserRuntime {
     this.readCASCredentials=readCASCredentials;
     this.isTaskRunning=isTaskRunning;
     this.recoveryTiming=recoveryTiming;
+    this.workflowTiming=DEFAULT_BROWSER_TIMING;
     this.pageBudget=new PageBudget(pageLimits);
     this.pageBudget.onBlocked=()=>{if(this.pageBudget.queue.length)this.reconsiderAdmission();};
     this.partition = configureBrowserSession(sharedBrowserSession());
@@ -605,7 +606,7 @@ class BrowserRuntime {
   async runTask(signal,data,run) {
     if(this.destroying || this.resetting)throw new BrowserFailure('navigation','canceled');
     const owner={signal,phase:'loading',authenticationRevision:this.authenticationRevision,association:operationAssociation(data),
-      taskTab:null,navigationAbort:null,paperPages:new Map()};
+      taskTab:null,navigationAbort:null,paperPages:new Map(),directEntryRetried:false};
     this.operations.add(owner);
     try {
       const result=await this.runInOperation(owner,run);
@@ -702,7 +703,8 @@ class BrowserRuntime {
     const owner=tab.taskOwner;
     const automatic=this.ownsPage(owner,tab.id) && (owner.taskTab===tab || tab.loadOwner===owner || (!!tab.opener && tab.opener===owner.taskTab));
     return {automatic,owner:automatic?owner:null,
-      ...(owner?.association.paper_id && {pageLoadLimit:null}),
+      pageLoadLimit:owner?.association.paper_id?null:this.workflowTiming.page_load_ms,
+      refreshAttempts:this.workflowTiming.refresh_attempts,refreshDelay:this.workflowTiming.refresh_delay_ms,
       signal:automatic?(signal || tab.taskSignal || owner?.signal):undefined,
       deadline:automatic?(deadline ?? tab.navigation?.current?.deadline ?? Infinity):Infinity,
       enabled:automatic && !this.destroying && owner.phase!=='business' && tab.loadAllowed!==false,
@@ -773,7 +775,16 @@ class BrowserRuntime {
   }
   async observeServiceTarget(data,target,options,observe) {
     const {tab,signal,onWaiting}=options,entry=data.service_entry;
-    if(!entry)return observe(options);
+    if(!entry) {
+      if(!data.access_url || !reusableNavigationURL(target) || this.operation.directEntryRetried)return observe(options);
+      return observe({...options,onWaiting:(diagnostic,doc)=>{
+        // A retained target records a prior opening. A current article can still need sign-in.
+        if(!diagnostic && doc?.markers.login && !doc.markers.mfa && this.documentCurrent(doc)
+          && (tab.association?.role==='article' || !this.serviceContext(data)))
+          throw new BrowserFailure('authentication','service_authentication_required');
+        onWaiting?.(diagnostic,doc);
+      }});
+    }
     if(entry.unavailable_reason)throw new BrowserFailure('preparation','service_unavailable');
     const context=this.beginAuthentication(tab,signal,entry);
     try {
@@ -802,10 +813,11 @@ class BrowserRuntime {
     const previous=this.serviceContext(data);
     try {return await step();}
     catch(error) {
-      if(!data.service_entry || error.diagnostic?.stage!=='authentication'
+      if(!(data.service_entry || data.access_url) || error.diagnostic?.stage!=='authentication'
         || !['service_authentication_required','service_page_required'].includes(error.diagnostic.code))throw error;
       const owner=this.operation,tab=owner.taskTab;
-      if(tab && this.ownsPage(owner,tab.id) && (tab.resourceOwner===owner || closeBlockedPage
+      if(!data.service_entry)owner.directEntryRetried=true;
+      if(tab && this.ownsPage(owner,tab.id) && (tab.resourceOwner===owner || closeBlockedPage && previous
         && tab.resourceOwner===previous && !previous.pins.size && !previous.loan))await this.closePage(tab,'service_recovery');
       previous?.pins.delete(owner);
       this.pageBudget.releaseUnused(owner);
@@ -816,7 +828,7 @@ class BrowserRuntime {
     }
   }
 
-  async openPaperPage(data,identity,{role,signal,onWaiting,deadline=Date.now()+TASK_DEADLINE_MS,documentOnly=false}={}) {
+  async openPaperPage(data,identity,{role,signal,onWaiting,deadline=Date.now()+this.workflowTiming.task_ms,documentOnly=false}={}) {
     const options={role,signal,onWaiting,deadline,documentOnly};
     return this.resumeServiceStep(data,options,()=>this.openArticle(data,identity,options));
   }
@@ -985,7 +997,7 @@ class BrowserRuntime {
     if(typeof data?.wantAbstract!=='boolean')throw new BrowserFailure('navigation','document_operation_failed');
     return this.extractPaperDocument(data,{...options,metadata:true});
   }
-  extractPaperPdfClues(data,options={}) {
+  async extractPaperPdfClues(data,options={}) {
     if(Object.hasOwn(data,'wantAbstract') || Object.hasOwn(data,'reader_access_only') && data.reader_access_only!==true)throw new BrowserFailure('navigation','document_operation_failed');
     if(Object.hasOwn(data,'prepared_source'))return this.extractEbscoSource(data,options);
     if(data.reader_access_only) {
@@ -993,7 +1005,7 @@ class BrowserRuntime {
         || !Number.isSafeInteger(data.deadline_ms))throw new BrowserFailure('navigation','document_operation_failed');
       checkCanceled(options.signal);if(Date.now()>=data.deadline_ms)throw timeoutFailure('navigation','document_operation');
       this.pinPreparedPaperAccess(data)();
-      const context=this.serviceContext(data);
+      const context=await this.directReaderContext(data,{...options,deadline:data.deadline_ms});
       const oce=!!context && new URL(context.tab.view.webContents.getURL()).hostname==='oce.ovid.com';
       return {outcome:'retrieved',reader_access:{oce}};
     }
@@ -1007,7 +1019,8 @@ class BrowserRuntime {
     let access,verify;
     const withAccess=step=>this.resumeServiceStep(data,options,async()=>{
       const context=this.serviceContext(data);
-      if(!context?.ebscoEntry)throw new BrowserFailure('authentication','service_page_required');
+      if(!context)throw new BrowserFailure('authentication','service_page_required');
+      if(!context.ebscoEntry)throw new BrowserFailure('authentication','service_unavailable');
       if(access!==context || !context.pins.has(this.operation)) {
         verify=this.pinPreparedPaperAccess(data,'ebsco');
         access=context;
@@ -1022,20 +1035,23 @@ class BrowserRuntime {
     }
   }
   async extractPaperDocument(data,options={}) {
-    const bounded={...options,deadline:options.deadline ?? Date.now()+TASK_DEADLINE_MS};
+    const bounded={...options,deadline:options.deadline ?? Date.now()+this.workflowTiming.task_ms};
     if(data.reader)return this.resumeServiceStep(data,bounded,()=>this.readPaperDocument(data,bounded));
     return this.readPaperDocument(data,bounded);
   }
   async readPaperDocument(data,{signal,deadline,onWaiting,metadata,observeReaderNavigation}) {
     if(metadata && (data.reader || Object.hasOwn(data,'reader_access_only') || Object.hasOwn(data,'prepared_source')))throw new BrowserFailure('navigation','document_operation_failed');
     const readerKind=data.reader?qualifyReader(data.reader,data.identity):null;
+    if(readerKind && (!/^[a-f0-9]{64}$/.test(data.workspace_identity) ||
+      !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(data.paper_id)))
+      throw new BrowserFailure('navigation','document_operation_failed');
+    if(readerKind==='oce')await this.directReaderContext(data,{signal,deadline,onWaiting});
     const verifyAccess=this.pinPreparedPaperAccess(data,readerKind==='oce'?'oce.ovid.com':null),owner=this.operation;
     owner.verifyPreparedAccess=verifyAccess;
     let requestGuard,headerGuard,readerFailure,readerRequest,priorCookies,lastReaderGet;
     try {
       let doc;
       if(readerKind) {
-        if(!/^[a-f0-9]{64}$/.test(data.workspace_identity)||!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(data.paper_id))throw new BrowserFailure('navigation','document_operation_failed');
         const tab=await this.newTaskPage({signal,deadline,managed:true});this.bindTaskPage(tab,signal);this.associatePage(tab,{role:'pdf-reader'});
         priorCookies=await waitFor(()=>this.sessionEvents.cookieContext(data.reader.url),signal,deadline);
         requestGuard=this.sessionEvents.subscribe('beforeRequest',details=>{
@@ -1091,6 +1107,12 @@ class BrowserRuntime {
         pdf_clues:readerKind?{...pdf,candidates:pdf.candidates.map(candidate=>({...candidate,stage:data.reader.stage,rule_id:data.reader.rule_id}))}:pdf};
     } catch(error){throw readerFailure || error;}
     finally {requestGuard?.dispose();headerGuard?.dispose();owner.verifyPreparedAccess=null;}
+  }
+  async directReaderContext(data,{signal,deadline,onWaiting}) {
+    const current=this.serviceContext(data);
+    if(current || data.service_entry || !data.access_url)return current;
+    return recoverService(this,data,{signal,deadline,
+      progress:value=>{if(value.waiting_for_user)onWaiting?.();}},null);
   }
   serviceContext(data) {
     if(!data.service_id)return null;
@@ -1236,6 +1258,10 @@ class BrowserRuntime {
     }
   }
   updatePageLimits(limits) {return this.pageBudget.update(limits);}
+  configureTiming(timing) {
+    this.workflowTiming=browserTiming(timing);
+    this.cooldown.rateLimitDelay=this.workflowTiming.rate_limit_delay_ms;
+  }
   pageBucket(owner) {
     const association=owner?.association;
     return (association?.service_scope?.scope_id || 'session')+':'+(association?.service_id || 'public');

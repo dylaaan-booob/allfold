@@ -245,8 +245,8 @@ async function mcpAccess(action='status') {
     mcpEndpoint.hidden=mcpCopy.hidden=mcpRotate.hidden=!mcpEnabled;
     mcpEndpoint.querySelector('input').value=state.url;
     mcpStatus.textContent=mcpEnabled?
-      state.last_request?'Last request '+new Date(state.last_request).toLocaleString():'Enabled · Waiting for client':
-      'Disabled';
+      state.last_request?'Last request '+new Date(state.last_request).toLocaleString():'Enabled across restarts · Waiting for client':
+      state.error || 'Disabled';
     if(action==='reveal' && state.token){
       await navigator.clipboard.writeText(state.token);
       mcpStatus.textContent='Token copied';
@@ -277,15 +277,15 @@ function rail(label,buttons,tool=false) {
 const loginAccess=$('login-access-settings'),providerPanel=settingsPage.querySelector('.s-provider-settings');
 loginAccess.append($('s-institution'),$('s-institution-auth'));
 const pageLimitFields=[
-  ['managed_page_service_limit','managedPageServiceLimit','Pages per Service',16,3],
-  ['managed_page_global_limit','managedPageGlobalLimit','Managed pages total',64,4],
+  ['managed_page_service_limit','managedPageServiceLimit','Pages per Service',3],
+  ['managed_page_global_limit','managedPageGlobalLimit','Managed pages total',4],
 ];
 function concurrencyGroup(fields,legend) {
   const group=document.createElement('fieldset');
   group.className='s-setting-group';
-  group.innerHTML=`<legend>${legend}</legend>`+fields.map(([,key,label,max,min])=>
+  group.innerHTML=`<legend>${legend}</legend>`+fields.map(([,key,label,min])=>
     `<label class="s-setting-row" data-field="${key}"><span class="s-setting-label">${label}</span>
-      <input type="number" data-monitor="${key}" min="${min}" max="${max}" step="1"></label>`).join('');
+      <input type="number" data-monitor="${key}" min="${min}" step="1"></label>`).join('');
   return group;
 }
 const applicationGroup=settingsPage.querySelector('.s-settings-main fieldset');applicationGroup.dataset.settingsSection='application';

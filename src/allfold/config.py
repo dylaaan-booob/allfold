@@ -9,6 +9,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path
+from threading import TIMEOUT_MAX
 from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
@@ -198,20 +199,78 @@ class InstitutionConfig(BaseModel):
         return value
 
 
+class DiagnosticsConfig(BaseModel):
+    """Startup storage budgets shared by the diagnostic writers."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    history_bytes: int = Field(default=1024 * 1024, strict=True, ge=2048, le=2**53 - 1)
+    file_bytes: int = Field(default=1024 * 1024, strict=True, ge=1024, le=2**53 - 1)
+    files: int = Field(default=4, strict=True, ge=1, le=2**53 - 1)
+
+
 WORKFLOW_CONCURRENCY_FIELDS = (
     "managed_page_service_limit", "managed_page_global_limit",
 )
 
 
+# Browser durations may go directly to a Node millisecond timer.
+_NODE_TIMER_SECONDS = 2_147_483_647 / 1000
+_JS_SAFE_INTEGER = 2**53 - 1
+_Seconds = Annotated[float, Field(strict=True, gt=0, le=TIMEOUT_MAX)]
+_BrowserSeconds = Annotated[float, Field(strict=True, ge=0.001, le=_NODE_TIMER_SECONDS)]
+
+
+class ProviderHTTPConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    connect_seconds: _Seconds = 30
+    read_seconds: _Seconds = 30
+    attempts: int = Field(default=3, strict=True, ge=1)
+    recovery_seconds: _Seconds = 90
+
+
 class WorkflowConfig(BaseModel):
-    """Managed Browser page capacities."""
+    """Resource budgets for execution, Browser admission and transport."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
-    managed_page_service_limit: int = Field(default=4, strict=True, ge=3, le=16)
-    managed_page_global_limit: int = Field(default=16, strict=True, ge=4, le=64)
+    managed_page_service_limit: int = Field(default=4, strict=True, ge=3, le=_JS_SAFE_INTEGER)
+    managed_page_global_limit: int = Field(default=16, strict=True, ge=4, le=_JS_SAFE_INTEGER)
+    user_page_limit: int = Field(default=16, strict=True, ge=1, le=_JS_SAFE_INTEGER)
+    scheduler_limit: int = Field(default=4, strict=True, ge=1)
+    scheduler_group_limit: int = Field(default=2, strict=True, ge=1)
+    metadata_execution_seconds: _Seconds = 600
+    body_execution_seconds: _Seconds = 600
+    short_query_seconds: _BrowserSeconds = 30
+    browser_task_seconds: _BrowserSeconds = 600
+    page_load_seconds: _BrowserSeconds = 85
+    cover_request_seconds: _BrowserSeconds = 20
+    browser_refresh_attempts: int = Field(default=2, strict=True, ge=0, le=_JS_SAFE_INTEGER)
+    browser_refresh_delay_seconds: _BrowserSeconds = 0.350
+    browser_rate_limit_delay_seconds: _BrowserSeconds = 1
+    provider_http: ProviderHTTPConfig = ProviderHTTPConfig()
+    supplement_request_seconds: _Seconds = 10
+    supplement_redirects: int = Field(default=8, strict=True, ge=0)
+
+    @model_validator(mode="after")
+    def validate_scheduler(self):
+        if self.scheduler_group_limit > self.scheduler_limit:
+            raise ValueError("Scheduler group concurrency cannot exceed total concurrency")
+        return self
 
     def page_limits(self) -> dict[str, int]:
-        return {"global_limit": self.managed_page_global_limit, "service_limit": self.managed_page_service_limit}
+        return {"global_limit": self.managed_page_global_limit, "service_limit": self.managed_page_service_limit,
+                "user_limit": self.user_page_limit}
+
+    def browser_timing(self) -> dict[str, int]:
+        return {
+            "task_ms": round(self.browser_task_seconds * 1000),
+            "page_load_ms": round(self.page_load_seconds * 1000),
+            "short_query_ms": round(self.short_query_seconds * 1000),
+            "cover_request_ms": round(self.cover_request_seconds * 1000),
+            "refresh_attempts": self.browser_refresh_attempts,
+            "refresh_delay_ms": round(self.browser_refresh_delay_seconds * 1000),
+            "rate_limit_delay_ms": round(self.browser_rate_limit_delay_seconds * 1000),
+        }
 
     @model_validator(mode="before")
     @classmethod
@@ -219,6 +278,10 @@ class WorkflowConfig(BaseModel):
         if isinstance(value, dict):
             return {key: item for key, item in value.items() if key not in ("prepare_service_concurrency", "pdf_concurrency")}
         return value
+
+
+DEFAULT_WORKFLOW = WorkflowConfig()
+
 
 class _Settings(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
@@ -229,7 +292,8 @@ class _Settings(BaseModel):
     output_dir: Path | None = None
     log_level: LogLevel = LogLevel.INFO
     institution: InstitutionConfig | None = None
-    workflow: WorkflowConfig = WorkflowConfig()
+    workflow: WorkflowConfig = DEFAULT_WORKFLOW
+    diagnostics: DiagnosticsConfig = DiagnosticsConfig()
     provider_aliases: dict[str, str] = Field(default_factory=dict)
     provider_order: tuple[str, ...] = DEFAULT_PROVIDER_ORDER
     crossref_mailto: str = ""
@@ -296,7 +360,8 @@ class LoadedConfig:
     log_level: LogLevel
     journals: tuple[JournalConfig, ...]
     institution: InstitutionConfig | None = None
-    workflow: WorkflowConfig = WorkflowConfig()
+    workflow: WorkflowConfig = DEFAULT_WORKFLOW
+    diagnostics: DiagnosticsConfig = DiagnosticsConfig()
     provider_aliases: dict[str, str] = field(default_factory=dict)
     provider_order: tuple[str, ...] = DEFAULT_PROVIDER_ORDER
     crossref_mailto: str = ""
@@ -313,7 +378,8 @@ class ApplicationDefinition:
     output_dir: Path
     log_level: LogLevel
     institution: InstitutionConfig | None = None
-    workflow: WorkflowConfig = WorkflowConfig()
+    workflow: WorkflowConfig = DEFAULT_WORKFLOW
+    diagnostics: DiagnosticsConfig = DiagnosticsConfig()
     provider_aliases: dict[str, str] = field(default_factory=dict)
     provider_order: tuple[str, ...] = DEFAULT_PROVIDER_ORDER
     crossref_mailto: str = ""
@@ -459,6 +525,7 @@ def parse_application_definition(path: Path, raw: Any) -> ApplicationDefinition:
         log_level=settings.log_level,
         institution=settings.institution,
         workflow=settings.workflow,
+        diagnostics=settings.diagnostics,
         provider_order=settings.provider_order, provider_aliases=settings.provider_aliases, crossref_mailto=settings.crossref_mailto,
     )
 
@@ -486,6 +553,7 @@ def build_loaded_config(
         journals=normalized_journals,
         institution=definition.institution,
         workflow=definition.workflow,
+        diagnostics=definition.diagnostics,
         provider_order=definition.provider_order, provider_aliases=definition.provider_aliases, crossref_mailto=definition.crossref_mailto,
     )
 

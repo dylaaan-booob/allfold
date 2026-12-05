@@ -10,7 +10,9 @@ from uuid import UUID
 
 from allfold.application.browser_services import browser_workspace_identity
 from allfold.application.material_transfer import MaterialTransferError, PublicMaterialTransfer, material_url
+from allfold.application.paper_task_state import body_source_payload
 from allfold.application.pdf_discovery import saved_pdf_target
+from allfold.pagination import fetch_limit, next_offset, sqlite_page
 from allfold.pdf_discovery import CandidateResult, CurrentResponse, PdfDiscovery, PdfSourceReadError, SUPPORTED_PDF_TARGET_TYPES
 from allfold.pdf_rules import PdfCandidate, PdfTarget, PdfRuleInputs
 from allfold.pdf_responses import access_limited, parse_current_response, reader_context
@@ -20,6 +22,7 @@ from allfold.persistence.material_imports import ImportSource, create_handoff
 from allfold.persistence.paper_models import MaterialId, MaterialRecord
 from allfold.persistence.paper_repository import PaperRecord, StaleWriteError, InvalidPaperState, PaperStorageError
 from allfold.providers.provider_http import Cancelled, ProviderBudgetExceeded
+from allfold.recovery_diagnostics import SCHEMA
 
 
 _BODY_API_SCOPES = {
@@ -27,6 +30,17 @@ _BODY_API_SCOPES = {
     'wiley_tdm': ('api.wiley.com', '/onlinelibrary/tdm/v1/articles/'),
     'aps_harvest': ('harvest.aps.org', '/v2/journals/articles/'),
 }
+
+
+_PUBLIC_MATERIAL_REASONS = frozenset(SCHEMA['fields']['pdf_reason']['enum']) | {
+    'failed', 'local_failure', 'closed', 'submission-failed', 'submission_failed', 'cleanup-unconfirmed',
+    'output-cleanup', 'material-file', 'incomplete-import', 'redirect-location',
+    'supplement-response', 'supplement-transport', 'incomplete-response',
+}
+
+
+def _material_reason(reason):
+    return reason if reason is None or reason in _PUBLIC_MATERIAL_REASONS else 'unknown'
 
 
 @dataclass(frozen=True)
@@ -61,6 +75,7 @@ class BodyResult:
     status: str
     paper: PaperRecord | None = None
     candidate_result: CandidateResult | None = None
+    terminal_reason: str | None = None
 
 
 @dataclass(frozen=True)
@@ -77,6 +92,12 @@ class MaterialTask:
     can_cancel: bool
     received_bytes: int
     total_bytes: int | None
+    terminal_status: str | None
+    terminal_reason: str | None
+    release_state: str
+    source_observations: list[dict] | None
+    recovery: list[dict] | None
+    cleanup_warning: str | None
 
 
 @dataclass(frozen=True)
@@ -178,9 +199,14 @@ def _finish_unpublished(reservation, repository, result):
         except (OSError, ValueError, PaperStorageError) as error:
             registry._fault(reservation, 'body-file-cleanup', error)
             result = BodyResult('local_failure', candidate_result=CandidateResult('local_failure', diagnostic='output-cleanup'))
-    repository.finish_download(reservation.download_token,
-        status='cancelled' if result.status in {'cancelled', 'stale', 'expired'} else 'failed',
-        reason=(result.candidate_result.diagnostic if result.candidate_result else None) or result.status)
+    cancelled = result.status in {'cancelled', 'stale', 'expired'}
+    reason = result.candidate_result.diagnostic if result.candidate_result and not cancelled else None
+    with registry.paper_gate():
+        repository.finish_download(reservation.download_token, status='cancelled' if cancelled else 'failed',
+                                   reason=reason or result.status)
+        _, attempt, _ = registry.material_observations(reservation.download_token)
+        if attempt is not None:
+            attempt.terminal_reason = result.terminal_reason
     return result
 
 
@@ -267,8 +293,6 @@ def _run_explicit(reservation, request, progress):
 
 
 def _record_source(reservation, stage, rule, reason, attempt, *, origin=None, fallback=None, service_id=None):
-    from allfold.application.history import observe
-    from allfold.recovery_diagnostics import SCHEMA
     if reason not in SCHEMA['fields']['pdf_reason']['enum']:
         reason = 'source-failed'
     value = dict(pdf_stage=stage, pdf_rule=rule, pdf_reason=reason, pdf_attempt=attempt)
@@ -278,19 +302,15 @@ def _record_source(reservation, stage, rule, reason, attempt, *, origin=None, fa
         value['fallback_used'] = fallback
     if origin and (public_origin := _source_projection(origin)):
         value['source_origin'] = public_origin
-    registry = reservation.registry
-    record = dict(value, paper_id=str(reservation.paper_id), attempt=reservation.download_token.attempt)
-    registry.record_body_source(reservation, value)
-    observe(registry.diagnostics, 'record_pdf_source', dict(record,
-        workflow_id=reservation.workflow_id, task_id=reservation.task_id,
-        repository_id=str(reservation.repository_id)))
+    reservation.registry.record_body_source(reservation, value)
 
 
-def _consume_access(reservation, repository, files, candidate, progress, *, recover_service=False):
+def _consume_access(reservation, repository, files, candidate, progress, *, dispatched, recover_service=False):
     from allfold.application.workspace_registry import PaperAccessBusy, PaperAccessRevoked
     try:
         with reservation.registry.access_operation(reservation, candidate.access) as operation:
-            result, output, final_url = _consume(operation, repository, files, candidate, progress, recover_service=recover_service)
+            result, output, final_url = _consume(operation, repository, files, candidate, progress,
+                dispatched=dispatched, recover_service=recover_service)
             if (output is not None and result.pdf_type and result.transfer_complete
                     and not candidate.accepts_transfer(final_url)):
                 files.cleanup(output)
@@ -322,27 +342,28 @@ def _consume_access(reservation, repository, files, candidate, progress, *, reco
     return result, output, final_url
 
 
-def _resume_body_access(reservation, repository, files, candidate, progress, *, fallback):
+def _resume_body_access(reservation, repository, files, candidate, progress, *, dispatched, fallback):
     """Retry an affected Session GET before any output can be associated."""
     from allfold.application.task_authority import ServiceAccessUnavailable
     try:
         authority = candidate.access or reservation.registry._authority(reservation.body_request.service_id, (),
             inputs=reservation.inputs)
-        if not authority.native_access().service_entry:
+        access = authority.native_access()
+        if not (access.service_entry or access.access_url):
             return fallback
         return _consume_access(reservation, repository, files, replace(candidate, access=authority), progress,
-            recover_service=True)
+            dispatched=dispatched, recover_service=True)
     except (ServiceAccessUnavailable, InvalidPaperState):
         reservation.registry._guard(reservation)
         return fallback
 
 
-def _consume(reservation, repository, files, candidate, progress, *, recover_service=False):
+def _consume(reservation, repository, files, candidate, progress, *, dispatched, recover_service=False):
     registry = reservation.registry
     registry._guard(reservation)
-    from allfold.application.native_body_downloads import native_applicable, transfer_native
+    from allfold.application.native_body_downloads import native_applicable, record_native_dispatch, transfer_native
     if native_applicable(candidate):
-        native = transfer_native(reservation, repository, files, candidate, progress)
+        native = transfer_native(reservation, repository, files, candidate, progress, dispatched=dispatched)
         if not (native.result.pdf_type and native.result.transfer_complete) and native.output is not None:
             files.cleanup(native.output)
             repository.record_download_output(reservation.download_token, None)
@@ -396,7 +417,9 @@ def _consume(reservation, repository, files, candidate, progress, *, recover_ser
         if not isinstance(future, Future):
             raise TypeError('Body transport requires a real native Future')
         reservation.native_future = future
+    record_native_dispatch(future, candidate, dispatched)
     value = future.result()  # The authenticated native terminal follows pipeline and fd close.
+    registry.record_body_native_recovery(reservation, value)
     if future.cancelled():
         raise RuntimeError('Native Future cancellation does not prove file close')
     if not isinstance(value, dict):
@@ -430,7 +453,6 @@ def _consume(reservation, repository, files, candidate, progress, *, recover_ser
     else:
         reason = 'file-io' if kind == 'local_failure' else None
         if kind == 'failed':
-            from allfold.recovery_diagnostics import SCHEMA
             diagnostic = value.get('diagnostic_code')
             if diagnostic in SCHEMA['fields']['pdf_reason']['enum']:
                 reason = diagnostic
@@ -501,9 +523,15 @@ class _BodyDiscoveryIO:
 
     def _http(self):
         if self.io.http is None:
-            http, _openalex = self.resources.enter_context(self.reservation.registry.factory.open_pdf_discovery(
-                cancel_event=self.reservation.cancel_event, request_guard=self.reservation.guard,
-                deadline=self.reservation.deadline, http_options=self.reservation.body_request.http_options))
+            reservation = self.reservation
+            registry = reservation.registry
+            options = dict(reservation.body_request.http_options or {})
+            options['recovery_observer'] = lambda event, details: registry.record_body_provider_recovery(
+                reservation, event, details)
+            http, _openalex = self.resources.enter_context(registry.factory.open_pdf_discovery(
+                cancel_event=reservation.cancel_event, request_guard=reservation.guard,
+                deadline=reservation.deadline, http_options=options,
+                limits=reservation.inputs.config.workflow.provider_http if reservation.inputs else None))
             self.io.http = http
         return self.io
 
@@ -517,7 +545,7 @@ class _BodyDiscoveryIO:
     def document(self, target):
         return self._read(lambda operation, io: io.document(target))
 
-    def ebsco_candidates(self, target):
+    def ebsco_candidates(self, target, probe_direct=False):
         request = self.reservation.body_request
         if not request.service_id or not target.identity_doi or target.content_type not in {'journal-article', 'unknown'}:
             return None
@@ -530,7 +558,7 @@ class _BodyDiscoveryIO:
             raise PdfSourceReadError('EBSCO access changed', diagnostic='service-invalidated',
                 service_id=request.service_id) from None
         binding = authority.native_access()
-        if binding.pdf_source != 'ebsco':
+        if binding.pdf_source != 'ebsco' and not (probe_direct and binding.access_url):
             return None
         return self._read_ebsco(target, authority, 'ebsco')
 
@@ -665,12 +693,14 @@ def _run(reservation, request, progress):
                     recovered_service = False
                     def consume(candidate):
                         nonlocal result, recovered_service
-                        candidate_result, output, final_url = _consume_access(reservation, repository, files, candidate, progress)
+                        candidate_result, output, final_url = _consume_access(reservation, repository, files, candidate, progress,
+                            dispatched=coordinator.source_dispatched)
                         if (not recovered_service and request.service_id and not candidate.action and not candidate.credential
                                 and candidate_result.diagnostic == 'access-login'):
                             recovered_service = True
                             candidate_result, output, final_url = _resume_body_access(
-                                reservation, repository, files, candidate, progress, fallback=(candidate_result, output, final_url))
+                                reservation, repository, files, candidate, progress, dispatched=coordinator.source_dispatched,
+                                fallback=(candidate_result, output, final_url))
                         result = BodyResult(candidate_result.kind, candidate_result=candidate_result)
                         if output is not None:
                             transferred.update(output=output, final_url=final_url)
@@ -704,6 +734,8 @@ def _run(reservation, request, progress):
                         reason = (result.candidate_result.diagnostic if result.candidate_result else None) or next((code
                             for _, _, code in reversed(discovery.diagnostics) if code not in {'partial-response','no-pdf-entry'}), None)
                         result = BodyResult('failed', candidate_result=CandidateResult.failed(reason or 'no-pdf-candidates'))
+                    if discovery.status == 'exhausted':
+                        result = replace(result, terminal_reason='no-pdf-candidates')
             except (TimeoutError, ProviderBudgetExceeded):
                 result = BodyResult('expired')
             except Cancelled:
@@ -885,7 +917,7 @@ def body_download_availability(paper, *, occupied, connected, available, ended):
 
 class BodyDownloadService:
     """Qualify shared Paper material operations through the Repository host."""
-    def __init__(self, host, *, http_options=None, supplement_transport=PublicMaterialTransfer):
+    def __init__(self, host, *, http_options=None, supplement_transport=None):
         self.host, self.http_options = host, http_options
         self.on_body_acquired = None
         self.supplement_transport = supplement_transport
@@ -979,7 +1011,8 @@ class BodyDownloadService:
                         for owner in registry._reservations.values()):
                     raise InvalidPaperState('Import handoff already owns an acquisition')
             else:
-                transfer = self.supplement_transport()
+                transfer = (self.supplement_transport() if self.supplement_transport is not None
+                            else PublicMaterialTransfer(workflow=inputs.config.workflow))
             request = _BodyRequest(paper.primary_identity, None,
                 direct=tuple((item.namespace, item.value) for item in paper.identities),
                 prior_attempt=paper.download.token.attempt if paper.download else 0,
@@ -998,37 +1031,48 @@ class BodyDownloadService:
             paper = repository.get(UUID(str(paper_id)))
             return create_handoff(repository.workspace, paper.id, repository.database_identity[0])
 
-    def materials(self, repository, paper_id, *, offset=0, limit=100):
-        if type(offset) is not int or not 0 <= offset < 2**63 or type(limit) is not int or not 1 <= limit <= 100:
-            raise ValueError('Invalid material page bounds')
+    def materials(self, repository, paper_id, *, offset=0, limit=None):
+        sqlite_page(limit, offset)
         registry = self.host.peek()
         if registry is not None and (registry.repository_id != repository.repository_id
                 or registry._identity != repository.database_identity):
             registry = None
         with registry.paper_gate() if registry is not None else nullcontext():
-            materials, saved = repository.materials(paper_id, offset=offset, limit=limit + 1)
-            owners = {owner.task_id: owner for owner in registry._reservations.values()} if registry is not None else {}
+            materials, saved = repository.materials(paper_id, offset=offset, limit=fetch_limit(limit))
             tasks = []
             for record in saved[:limit]:
                 token = record.token
-                owner = owners.get(token.task_id)
-                status, reason = record.status, record.reason
-                owner_key = token.paper_id if token.kind == 'body' else (token.paper_id, token.target_key)
-                if registry is not None and registry._ended_attempts.get(owner_key) == token:
+                owner, attempt, ended = registry.material_observations(token) if registry is not None else (None, None, False)
+                status, reason = record.status, _material_reason(record.reason)
+                if ended and record.active:
                     status, reason = 'failed', 'storage-error'
-                if owner is not None and record.active and owner.cancel_event.is_set():
-                    status, reason = 'cancelling', owner.cancel_reason
-                if owner is not None and owner.cleanup_failed:
-                    status, reason = 'cleaning_up', 'cleanup-unconfirmed'
+                terminal_status, terminal_reason = (status, reason) if ended or not record.active else (None, None)
+                if terminal_status == 'failed' and token.kind == 'body' and token.operation == 'download' and not ended:
+                    terminal_reason = (_material_reason(attempt.terminal_reason) or reason) if attempt is not None else None
+                release_state = 'unknown'
+                if attempt is not None and attempt.released:
+                    release_state = 'released'
+                if owner is not None:
+                    unconfirmed = owner.cleanup_failed or owner.cleanup_ended
+                    release_state = 'unconfirmed' if unconfirmed else 'pending'
+                    if unconfirmed:
+                        status, reason = 'cleaning_up', 'cleanup-unconfirmed'
+                    elif record.active and owner.cancel_event.is_set():
+                        status, reason = 'cancelling', _material_reason(owner.cancel_reason)
+                evidence = attempt.body_evidence if attempt is not None else None
                 progress = getattr(owner, 'progress', {})
                 tasks.append(MaterialTask(token.task_id, token.attempt, token.kind, token.material_id,
                     token.expected_material_id, token.operation, token.mode, status, reason,
                     owner is not None and status in {'queued', 'running'},
-                    progress.get('received_bytes', 0), progress.get('total_bytes')))
+                    progress.get('received_bytes', 0), progress.get('total_bytes'),
+                    terminal_status, terminal_reason, release_state,
+                    body_source_payload(registry.body_sources.for_attempt(token)) if evidence is not None else None,
+                    evidence.recovery() if evidence is not None else None,
+                    registry._warning_for_token(token) if registry is not None else None))
             availability = tuple(material_available(repository.workspace, item,
                 expected_workspace=repository.database_identity[0]) for item in materials[:limit])
             return MaterialPage(materials[:limit], availability, tuple(tasks),
-                offset + limit if max(len(materials), len(saved)) > limit else None)
+                next_offset(max(len(materials), len(saved)), offset, limit))
 
     def locate(self, paper_id, repository_id, material_id, *, inputs=None):
         """Check one current managed file and record only independently confirmed absence."""

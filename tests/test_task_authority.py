@@ -42,7 +42,7 @@ def test_business_authority_survives_page_loss_and_tracks_the_saved_target(tmp_p
     native, lock = Native(), BrowserTaskLock()
     login = LoginCoordinator(native, lock)
     service, other = services[-1], services[0]
-    login.start(config, manual_service_id=service.id)
+    login.start(config, service_ids=(service.id,))
     _, _, ready = native.operations.get(timeout=2)
     ready.set_result(opened(17))
     login.join()
@@ -71,12 +71,14 @@ def test_business_authority_survives_page_loss_and_tracks_the_saved_target(tmp_p
         authority.verify()
 
 
-def test_unprepared_or_unsaved_service_is_not_background_authority(tmp_path):
+def test_direct_service_authority_uses_the_saved_route_without_a_prior_prepare(tmp_path):
     config, services = login_fixture(tmp_path, count=2)
     login = LoginCoordinator(Native(), BrowserTaskLock())
     inputs = WorkspaceTaskHost(config).capture_inputs()
-    with pytest.raises(ValueError, match='Manual Service'):
-        TaskAuthority.from_inputs(inputs, login, services[-1].id, ())
+    direct = services[-1]
+    binding = TaskAuthority.from_inputs(inputs, login, direct.id, ()).native_access()
+    assert binding.payload()['access_url'] == direct.access_url
+    assert binding.payload()['service_entry'] is None
     with pytest.raises(ValueError, match='saved'):
         TaskAuthority.from_inputs(inputs, login, 'svc_' + '0' * 32, ())
 
@@ -88,7 +90,7 @@ def test_native_projection_has_stable_service_identity_but_no_page_authority(tmp
     native, lock = Native(), BrowserTaskLock()
     login = LoginCoordinator(native, lock)
     service = services[-1]
-    login.start(config, manual_service_id=service.id)
+    login.start(config, service_ids=(service.id,))
     _, _, ready = native.operations.get(timeout=2)
     ready.set_result(opened(17))
     login.join()

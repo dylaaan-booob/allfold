@@ -193,3 +193,24 @@ test('suppressed faults never reach the file writer or publish sink status, incl
   assert.equal(output.filter(e=>e.event==='ui_exception').length,limit);
   assert.doesNotMatch(JSON.stringify(output),/private/);
 });
+
+
+test('native event rotation uses its configured budgets and safely reopens with fewer retained files',t=>{
+  const root=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'allfold-event-retention-')));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const scopeId='1'.repeat(64),options={root,scopeId,runtimeId:'fixture',stderr(){}};
+  const native=createLogger({...options,maxBytes:1024,maxFiles:5});
+  for(let index=0;index<32;index++)native.log('info','app_started',{request_id:`request_${index}`});
+  const directory=path.join(root,'scopes',scopeId,'electron');
+  const names=()=>fs.readdirSync(directory).filter(name=>name.endsWith('.jsonl'));
+  assert.equal(names().length,5);
+  assert.ok(names().every(name=>fs.statSync(path.join(directory,name)).size<=1024));
+  assert.equal(native.readEvents().at(-1).request_id,'request_31');
+  const reduced=createLogger({...options,maxBytes:1024,maxFiles:2});
+  assert.equal(names().length,2);
+  assert.equal(reduced.readEvents().at(-1).request_id,'request_31');
+  assert.ok(reduced.status().incomplete);
+  const expanded=createLogger({...options,maxBytes:2*1024*1024,maxFiles:6});
+  assert.equal(expanded.status().max_file_bytes,2*1024*1024);
+  assert.equal(expanded.status().max_files,6);
+});

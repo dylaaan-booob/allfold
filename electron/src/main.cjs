@@ -13,7 +13,7 @@ const {BrowserFailure,diagnosticFor}=require('./browser/browser-errors.cjs');
 const {readerDiagnosticFields}=require('./browser/pdf-clues.cjs');
 const {log,errorCode,initializeLogging,withLogContext,associationLogContext,diagnosticsReset,diagnosticsStatus,setLogLevel} = require('./shared/logging.cjs');
 const {operationAssociation}=require('./browser/page-association.cjs');
-const {prepareService,visitManualService,searchJournalCover}=require('./workflows/browser-operations.cjs');
+const {prepareService,searchJournalCover}=require('./workflows/browser-operations.cjs');
 const {executeBodyStream}=require('./workflows/body-stream.cjs');
 const {executeBodyNative}=require('./workflows/body-native.cjs');
 const {executeLocalBody}=require('./workflows/local-body.cjs');
@@ -137,7 +137,7 @@ async function executeControl(message,signal) {
 }
 async function execute(message) {
   if(!CONTROL_ACTIONS.has(message.action) && !RESOURCE_ACTIONS.has(message.action) && !LOCAL_ACTIONS.has(message.action)
-    && !['prepare_service','visit_manual_service','search_journal_cover','wos_query','wos_export','extract_paper_metadata','extract_paper_pdf_clues','stream_paper_body','native_paper_body'].includes(message.action)){
+    && !['prepare_service','search_journal_cover','wos_query','wos_export','extract_paper_metadata','extract_paper_pdf_clues','stream_paper_body','native_paper_body'].includes(message.action)){
     send({type:'result',id:message.id,action:message.action,data:{diagnostic:{stage:'navigation',code:'unsupported_operation'}}});return;
   }
   const control=CONTROL_ACTIONS.has(message.action);
@@ -259,10 +259,9 @@ async function executeOperation(message,current) {
           return await executeBodyNative(browser,message.data,{signal:controller.signal,progress});
         } else if(message.action === 'stream_paper_body') {
           return await executeBodyStream(browser,message.data,{signal:controller.signal,progress,observe:value=>{streamTiming=value;}});
-        } else if(message.action === 'prepare_service' || message.action === 'visit_manual_service') {
+        } else if(message.action === 'prepare_service') {
           stage='preparation';
-          const prepare=message.action==='visit_manual_service'?visitManualService:prepareService;
-          return await prepare(browser,message.data,{signal:controller.signal,progress});
+          return await prepareService(browser,message.data,{signal:controller.signal,progress});
         } else if(['extract_paper_metadata','extract_paper_pdf_clues'].includes(message.action)) {
           if(!Number.isSafeInteger(message.data?.deadline_ms))throw new BrowserFailure('navigation','document_operation_failed');
           return await browser[message.action==='extract_paper_metadata'?'extractPaperMetadata':'extractPaperPdfClues'](message.data,{signal:controller.signal,deadline:message.data.deadline_ms,
@@ -316,7 +315,7 @@ async function startPython(config,cdpURL,nativeStatePaths) {
     readyToExit=true;
     if(base || exiting)app.quit();
   });
-  const port=await new Promise((resolve,reject)=>{
+  const {port,maxBytes,maxFiles}=await new Promise((resolve,reject)=>{
     let output='';
     const timer=setTimeout(()=>reject(Error('Python startup timed out')),30000);
     python.once('exit',()=>{clearTimeout(timer);reject(Error(portUnavailable
@@ -324,8 +323,12 @@ async function startPython(config,cdpURL,nativeStatePaths) {
       : 'Python exited during startup'));});
     python.stdout.on('data',bytes=>{
       output+=bytes.toString('utf8');
-      const match=output.match(/^ELECTRON_PORT=(\d+)\n/);
-      if(match){clearTimeout(timer);resolve(Number(match[1]));}
+      const match=output.match(/^ELECTRON_PORT=(\d+) DIAGNOSTICS=(\d+),(\d+)\n/);
+      if(match){
+        clearTimeout(timer);
+        resolve({port:Number(match[1]),maxBytes:Number(match[2]),maxFiles:Number(match[3])});
+        output=output.slice(match[0].length);
+      }
       if(output.includes('ELECTRON_SOLVERS_DRAINED\n'))dispatchCloudflare.drained();
       if(output.length>128){clearTimeout(timer);reject(Error('Invalid Python bootstrap'));}
     });
@@ -333,7 +336,7 @@ async function startPython(config,cdpURL,nativeStatePaths) {
   base='http://127.0.0.1:'+port;
   for(let i=0;i<200;i++) {
     if(python.exitCode !== null) throw Error('Python exited during startup');
-    try {if((await fetch(base+'/api/electron/health')).ok)return;} catch (_) {}
+    try {if((await fetch(base+'/api/electron/health')).ok)return {maxBytes,maxFiles};} catch (_) {}
     await new Promise(resolve=>setTimeout(resolve,100));
   }
   throw Error('FastAPI did not become ready');
@@ -346,7 +349,12 @@ async function connect() {
     socket.addEventListener('message',event=>{
       try {
         const message=JSON.parse(event.data);
-        if(message.type === 'ready') {setLogLevel(message.log_level);if(message.page_limits)browser.updatePageLimits(message.page_limits);bridgeReady=true;resolve();}
+        if(message.type === 'ready') {
+          setLogLevel(message.log_level);
+          if(message.page_limits)browser.updatePageLimits(message.page_limits);
+          if(message.workflow_timing)browser.configureTiming(message.workflow_timing);
+          bridgeReady=true;resolve();
+        }
         else if(message.type === 'page_limits')browser.updatePageLimits(message.page_limits);
         else if(message.type === 'cancel') {
           pendingOperation(message)?.controller.abort();
@@ -383,9 +391,9 @@ async function main() {
   process.env.ALLFOLD_DIAGNOSTICS_ROOT=logRoot;
   process.env.ALLFOLD_RUNTIME_ID=randomBytes(16).toString('hex');
   let canonicalConfig;try {canonicalConfig=fs.realpathSync(config);}catch(_){canonicalConfig=config;}
-  initializeLogging({root:logRoot,runtimeId:process.env.ALLFOLD_RUNTIME_ID,
-    scopeId:createHash('sha256').update(canonicalConfig).digest('hex'),onStatusChange:publishDiagnosticStatus});
-  log('info','app_started');
+  const diagnosticContext={runtimeId:process.env.ALLFOLD_RUNTIME_ID,
+    scopeId:createHash('sha256').update(canonicalConfig).digest('hex'),onStatusChange:publishDiagnosticStatus};
+  initializeLogging(diagnosticContext);
   let cdpURL='';
   const filename=path.join(sessionData,'DevToolsActivePort');
   // Chromium writes this file asynchronously; never reuse a previous run's endpoint.
@@ -401,9 +409,11 @@ async function main() {
     } catch (_) {}
     await new Promise(resolve=>setTimeout(resolve,100));
   }
-  if(!cdpURL)log('warn','cloudflare_solver_unavailable',{code:'cdp_unavailable'});
   // Protect the actual native state paths before the server accepts a Workspace.
-  await startPython(config,cdpURL,[app.getPath('userData'),sessionData,appLogs,logRoot]);
+  const limits=await startPython(config,cdpURL,[app.getPath('userData'),sessionData,appLogs,logRoot]);
+  initializeLogging({...diagnosticContext,root:logRoot,...limits});
+  log('info','app_started');
+  if(!cdpURL)log('warn','cloudflare_solver_unavailable',{code:'cdp_unavailable'});
   window=new BrowserWindow({width:1440,height:920,title:'Allfold',
     webPreferences:{preload:path.join(PRELOAD_DIR,'preload.cjs'),sandbox:true,
       contextIsolation:true,nodeIntegration:false,webSecurity:true}});

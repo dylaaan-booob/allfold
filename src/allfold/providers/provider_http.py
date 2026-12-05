@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from hashlib import sha256
+from math import ceil, log2
 from random import random
 import socket
 import ssl
@@ -14,13 +15,12 @@ import time
 
 import httpx
 
+from allfold.config import ProviderHTTPConfig
 from allfold.http_client import create_http_client
 from allfold.http_access import html_access
 from allfold.http_deadline import DEADLINE_REMAINING, HTTPDeadlineExceeded
 from allfold.progress import ActivityKind
 
-REGULAR_ATTEMPTS = 3
-RECOVERY_SECONDS = 90
 TRANSIENT_HTTP = {429, 500, 502, 503, 504}
 WAIT_FOR_AUTHORITY_INTERVAL = 0.25
 TRANSIENT_TIMEOUTS = (httpx.ConnectTimeout, httpx.ReadTimeout, httpx.WriteTimeout)
@@ -145,9 +145,9 @@ _APPLICATION_COOLDOWNS = ProviderCooldowns()
 @dataclass
 class ReadOperation:
     deadline: float
+    attempt_limit: int
     activity: Callable[[ActivityKind, str | None, str], None] | None = None
     attempt: int = 1
-    attempt_limit: int = REGULAR_ATTEMPTS
     request: httpx.Request | None = None
     failure: ProviderFailure | None = None
     exhausted: bool = False
@@ -161,13 +161,16 @@ class ReadOperation:
 class ProviderReadClient:
     """Dispatch safe Provider reads through HTTPX with a single retry owner."""
 
-    def __init__(self, provider, *, api_key=None, transport=None, timeout=30, interval=0,
+    def __init__(self, provider, *, api_key=None, transport=None, timeout=None, interval=0, limits=None,
                  pacing_state=None, cancel_event=None, guard=None, recovery_observer=None,
                  sleep=time.sleep, monotonic=time.monotonic, wall_time=lambda: datetime.now(timezone.utc),
                  jitter=random, cooldowns=None, deadline=None, request_url_guard=None):
         self.provider = provider
         self._pubmed_auth = sha256(api_key.encode()).digest() if provider == 'pubmed' and api_key else None
-        self._timeout, self._interval = timeout, interval
+        limits = limits if limits is not None else ProviderHTTPConfig()
+        self._limits, self._interval = limits, interval
+        self._timeout = (httpx.Timeout(limits.read_seconds, connect=limits.connect_seconds)
+                         if timeout is None else httpx.Timeout(timeout))
         self._pacing = pacing_state if pacing_state is not None else {}
         self._pacing_lock = self._pacing.setdefault('lock', Lock())
         self._cancel = cancel_event if cancel_event is not None else Event()
@@ -180,7 +183,7 @@ class ProviderReadClient:
             _APPLICATION_COOLDOWNS if transport is None else ProviderCooldowns())
         self._trace = local()
         self.request_count = 0
-        self.http = create_http_client(transport=transport, timeout=timeout, deadline_reads=True, event_hooks={
+        self.http = create_http_client(transport=transport, timeout=self._timeout, deadline_reads=True, event_hooks={
             'request': [self._before_request], 'response': [self._observe_response],
         })
 
@@ -197,8 +200,8 @@ class ProviderReadClient:
             raise ProviderBudgetExceeded(f'{self.provider}: parent request deadline expired')
 
     def operation(self, activity=None):
-        deadline = self._deadline if self._deadline is not None else self._now() + RECOVERY_SECONDS
-        return ReadOperation(deadline, activity)
+        deadline = self._deadline if self._deadline is not None else self._now() + self._limits.recovery_seconds
+        return ReadOperation(deadline, self._limits.attempts, activity)
 
     def _scope(self, request):
         auth = request.headers.get('authorization')
@@ -314,7 +317,8 @@ class ProviderReadClient:
                 reported = True
             elif delay > 0:
                 self._wait(operation, delay)
-        request.extensions['timeout'] = httpx.Timeout(min(self._timeout, operation.deadline - now)).as_dict()
+        request.extensions['timeout'] = {phase: min(timeout, operation.deadline - now)
+            for phase, timeout in self._timeout.as_dict().items()}
         deadline, monotonic = operation.deadline, self._now
         request.extensions[DEADLINE_REMAINING] = lambda: deadline - monotonic()
         # Pacing or request setup may have yielded since the previous check.
@@ -342,7 +346,7 @@ class ProviderReadClient:
 
     def read(self, prepare, operation, *, decode, follow_redirects, final=False, stream=False):
         if final:
-            operation.attempt = operation.attempt_limit = REGULAR_ATTEMPTS + 1
+            operation.attempt = operation.attempt_limit = self._limits.attempts + 1
             action = 'completion_recheck'
             self._event('recovery_scheduled', operation, action, failure=operation.failure)
             self._activity(operation, ActivityKind.RETRYING, 'Final check · one request',
@@ -360,7 +364,7 @@ class ProviderReadClient:
             del self._trace.status
 
     def _read(self, prepare, operation, decode, follow_redirects, action, final, stream=False):
-        attempts = range(1, REGULAR_ATTEMPTS + 1) if not final else (operation.attempt,)
+        attempts = (operation.attempt,) if final else range(1, operation.attempt_limit + 1)
         for attempt in attempts:
             operation.attempt = attempt
             self._trace.retry_after = False
@@ -404,14 +408,16 @@ class ProviderReadClient:
                         self._event('recovery_exhausted', operation, action, failure=failure,
                                     stop='limit' if failure.transient else 'failed')
                     raise
+                remaining = self._remaining(operation)
+                exponent = min(attempt - 1, ceil(log2(max(1, remaining))))
                 delay = 0 if self._trace.retry_after else (1 if getattr(failure, 'status', 0) == 429 else 5) * (
-                    2 ** (attempt - 1)) * (1 + 0.25 * self._jitter())
+                    2 ** exponent) * (1 + 0.25 * self._jitter())
                 operation.attempt = attempt + 1
                 self._event('recovery_scheduled', operation, action, failure=failure, delay=delay)
                 self._activity(operation, ActivityKind.RETRYING,
-                    f'Retry {attempt + 1}/{REGULAR_ATTEMPTS} · {delay:.2f} seconds' if delay else
-                    f'Retry {attempt + 1}/{REGULAR_ATTEMPTS} · checking cooldown',
-                    label=f'{failure} · Retry {attempt + 1}/{REGULAR_ATTEMPTS}')
+                    f'Retry {attempt + 1}/{operation.attempt_limit} · {delay:.2f} seconds' if delay else
+                    f'Retry {attempt + 1}/{operation.attempt_limit} · checking cooldown',
+                    label=f'{failure} · Retry {attempt + 1}/{operation.attempt_limit}')
                 try:
                     if delay:
                         self._wait(operation, delay)

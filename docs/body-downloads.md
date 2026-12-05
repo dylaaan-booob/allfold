@@ -62,11 +62,11 @@ qualified, Service-bound GET can recover that saved Service within the original
 attempt, then resume the blocked GET.
 
 Download captures the Paper's unambiguous Service and access inputs when it
-starts. Operations that actually use institutional access qualify the live
-prepared context under that captured authorization. The OCE Reader capability
-check is one such operation. Missing, ambiguous, revoked or unprepared access
-skips that path with a specific source reason. Observed descendants of a
-bound Reader/form/request retain its captured binding, including HTTPS/CDN
+starts. Operations that use institutional access qualify the live context
+under that captured authorization. The OCE Reader check can open a saved Direct
+entry on demand and confirms its actual OCE target. Missing, ambiguous,
+revoked or unavailable access leaves the other eligible sources available.
+Observed descendants of a bound Reader, form or request retain its captured binding, including HTTPS/CDN
 continuations. Independent sources start without it.
 
 Each access operation has its own native task identity under the original
@@ -101,7 +101,7 @@ HTTPS downgrade projection. Reader/response continuations retain their supplied
 context, including an intentional absent Referer.
 
 `PdfDiscovery` owns source order, de-duplication, reader/redirect chains and the
-remaining parent budget. After the prepared EBSCO opportunity below, P1
+remaining parent budget. After the EBSCO opportunity below, P1
 templates lead the existing source order. Among already qualified P2,
 saved P3 Meta and stable saved P4 entries, direct PDF candidates precede Reader
 or form work and optional missing-input API queries. Equal kinds keep their
@@ -142,9 +142,12 @@ For a journal article with a DOI and one assigned EBSCO Service, ordinary
 Download starts with the EBSCO DOI search. A saved Journal ISSN
 assignment remains usable when the publication type is missing. A source-local failure
 or missing eligible body returns to the existing order within the same attempt.
-The native search requires a verified EBSCO target and can reacquire it through
-the assigned CARSI Service. A deferred publisher challenge can give EBSCO a turn
-before opening another publisher page. Independent sources keep their own authority.
+The native search requires a verified EBSCO target and can open it through the
+assigned CARSI or Direct Service. An unclassified Direct entry can be tried at
+the existing institutional fallback. The Browser verifies the EBSCO landing
+and current Document before searching. A deferred publisher challenge can
+give EBSCO a turn before opening another publisher page. Independent sources
+keep their own authority.
 
 A verified profile can be reused by the same Service in its current Session.
 When the retained entry is still needed, follow its actual Community link or
@@ -527,8 +530,8 @@ can request fresh results, then merges/deduplicates them with the remaining stab
 cached URLs. Provider unavailability, failure, not-found and empty refresh results
 cannot erase those URLs or require a successful API request before consumption.
 IEEE, Springer and Elsevier match actual records and fields in their responses.
-The 64 KiB limit applies to the durable discovery snapshot. Excess durable
-fields become partial facts while current valid entries remain eligible.
+Durable discovery retains normalized, deduplicated facts in one snapshot per
+capability. The native Document payload and safe URL rules still apply.
 Discovery tracks compact request and response fingerprints, including access
 context. HTTPX keeps its own redirect limit and checks each actual destination.
 Download and its recovery share the effective deadline fixed at worker claim.
@@ -551,14 +554,15 @@ temporary-profile Electron, controlled HTTP and shell adapters. Public stream,
 public original-item composition and rendered reader evidence are distinct from
 real-site and OS effects. Actual default-app/file-manager effects, real
 publishers/institution sessions/proxies/CDNs and manual challenges require
-separate acceptance and task-specific authorization. Source observations expose only phase/rule, fixed reason, related saved Service ID where applicable, origin, physical candidate-path
-index and whether a later candidate was actually attempted. Reader/redirect continuation
-and same-candidate retries retain the same index. The current registry
-retains 64 recent observations; diagnostics retains 256 in-memory validated
-observations for explicit recent export, without blocking the worker on diagnostic
-file I/O. These extra observations expire on restart/Logs Reset; normal native
-request records and the final SQLite reason/provenance keep their existing
-lifetimes. No signed URL, HTML, request body or Cookie is exported. Latest PR CI and remaining
+separate acceptance and task-specific authorization. Source observations record the
+phase, rule, fixed result or dispatch fact, applicable saved Service ID and physical
+candidate index. A later dispatch establishes that a subsequent candidate was
+actually attempted, even if its result is pending. Reader/redirect continuation
+and same-candidate retries retain the same index. The current attempt's source and
+recovery observations follow its exact token through completion and release, with
+no eviction caused by unrelated Papers. Logs Reset, a newer attempt, Paper deletion
+or Repository rebinding clears the applicable transient observations. SQLite keeps
+the final reason and provenance. No signed URL, HTML, request body or Cookie is exported. Latest PR CI and remaining
 unverified effects are reported in the PR; neither old live samples nor a PDF
 viewer display establish success of the current public path.
 [PR #107](https://github.com/dylaaan-booob/allfold/pull/107) found Optica clues but
@@ -576,7 +580,7 @@ Choose from these effects when a change needs evidence beyond isolated fixtures:
 | --- | --- |
 | Ordinary GET and original form | From a ScienceDirect test Paper, click **Download** once: direct PDF uses Session, while necessary Reader access may precede another GET. Add an accessible R059 Microbiology example for original-action behavior. The shared Paper reports the acquired body and its managed PDF opens. A viewer alone is not success. Record access denial separately from transfer failure. |
 | Retained reusable publisher paths | Use one known IEEE reader example and one Oxford/Silverchair CDN example, because the unified source coordinator and shared Session hooks affect their routing. Both complete through public Download without a second body or new save step. Do not expand this to every publisher. |
-| Service-scoped access and independent sources | With a disposable Paper whose Service is unprepared, download an ordinary accessible candidate. For an actually institution-bound Reader, use its correct prepared context, then invalidate that Service during unfinished access: only that access stops, cleanup ends, and an independent available source can succeed. Record the skipped Service reason even when the final download succeeds. |
+| Service-scoped access and independent sources | With a disposable Paper whose Service is unprepared, download an ordinary accessible candidate. Open the saved entry on demand for an institution-bound Reader. If the Service is invalidated during unfinished access, only that operation stops. An independent source can succeed after cleanup and the skipped Service reason remains visible. |
 | Cloudflare modal and ignored input | On an authorized sample with a visible blocking Cloudflare modal over readable content, confirm the common Page solver remains pending until the modal actually clears. A first ignored checkbox click may be tried again while the same unchecked control remains actionable; optional/hidden widgets do not start access handling. Offline fixtures establish mechanics, not live-site success rates. |
 | Download interaction and cancellation | On one sufficiently slow test download, switch Papers and return, cancel that exact unfinished attempt, wait for actual settlement, then explicitly retry. Progress follows the right Paper and unrelated work continues. Cancellation before transfer completion leaves the association unchanged. A late cancellation after successful publication and commit preserves it. |
 | Local Open and Locate | Use **打开 PDF** and **定位 PDF** on a synthetic test Paper. Check that the default viewer and Finder address the same managed original. |

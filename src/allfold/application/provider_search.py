@@ -84,7 +84,7 @@ class _Acquisition:
         self.client.check_deadline()
         self.relation_count += count
         if self.relations is not None:
-            self.relations(count, tuple(islice(unresolved, 101)), truncated)
+            self.relations(count, tuple(unresolved), truncated)
 
     def exact_lookups(self, namespace, capability, group, matches, *, complete):
         if self.save_lookups is not None:
@@ -336,7 +336,7 @@ def _openalex_queries(expression, issns, start, end, *, scope, keyword_ids=(), t
         if values:
             native = tuple(dict.fromkeys(concept_identifier('openalex', vocabulary, value) for value in values))
             if len(native) > 100:
-                raise _ProviderLimit('OpenAlex: more than 100 identifiers in a term filter')
+                raise _ProviderLimit('OpenAlex: a native OR filter accepts at most 100 identifiers')
             terms.append(f"{attribute}:{'|'.join(native)}")
     conditions = {"corpus": "core", "cursor": "*", "per_page": 100}
     if expression:

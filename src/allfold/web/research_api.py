@@ -6,11 +6,12 @@ from uuid import UUID
 from fastapi import Query, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StrictInt, model_validator
 
 from allfold.application.research import MaterialRequest, PaperTarget, ReadRequest, ResearchTarget, ScreeningRequest
 from allfold.application.workspace_paths import RepositoryIdentityChanged, RetiredWorkspace
 from allfold.config import ConfigurationError
+from allfold.pagination import PageLimit, PageOffset
 from allfold.persistence.paper_models import MaterialId
 from allfold.persistence.paper_repository import (
     PaperNotFoundError, PaperStorageError, PaperDatabaseBusy, WorkspaceNotFoundError,
@@ -20,6 +21,15 @@ from allfold.web.business_state import require_paper_context, trusted_renderer
 from allfold.web.settings_guard import accept_task_configuration
 
 RESEARCH_PATH = '/api/research/workspaces'
+
+
+def _query_integer(value):
+    return int(value) if isinstance(value, str) and value.isascii() and value.isdecimal() else value
+
+
+class _ReadQuery(ReadRequest):
+    offset: Annotated[PageOffset, BeforeValidator(_query_integer)] = 0
+    limit: Annotated[PageLimit, BeforeValidator(_query_integer)] | None = None
 
 
 class _Write(BaseModel):
@@ -80,11 +90,12 @@ def research_response(fn, *, status=200):
     return JSONResponse(jsonable_encoder(data), status_code=status, headers={'Cache-Control': 'no-store'})
 
 
-def admit_research_command(app, operation, *, check, refresh_configuration=True, resolve=None):
+def admit_research_command(app, operation, *, check, refresh_configuration=True, allow_unusable_workspace=False,
+                           resolve=None):
     """Admit a Research mutation through the host's current saved configuration."""
     if refresh_configuration:
         try:
-            accept_task_configuration(app)
+            accept_task_configuration(app, allow_unusable_workspace=allow_unusable_workspace)
         except (RepositoryIdentityChanged, RetiredWorkspace):
             raise
         except (CompareReadError, ConfigurationError, OSError):
@@ -97,7 +108,7 @@ def admit_research_command(app, operation, *, check, refresh_configuration=True,
 
 def install_research_api(app, service, valid_csrf, *, authority):
     @app.get(f'{RESEARCH_PATH}/views/read')
-    def read(query: Annotated[ReadRequest, Query()]):
+    def read(query: Annotated[_ReadQuery, Query()]):
         return research_response(lambda: service.read(query))
 
     def write(request, body, fn, *, status=200, accept_configuration=True):

@@ -182,8 +182,9 @@ class ProviderRecordRef(DomainModel):
     provider: NonEmptyStr
     record_id: NonEmptyStr
     relation: Literal["preprint", "version", "published"] | None = None
-    kind: Literal["hosted_location", "work_link"] | None = None
+    kind: Literal["hosted_location", "work_link", "version_relation"] | None = None
     version_family: NonEmptyStr | None = None
+    peer_doi: NonEmptyStr | None = None
     note: NonEmptyStr | None = None
 
 

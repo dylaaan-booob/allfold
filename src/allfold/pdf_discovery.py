@@ -158,8 +158,9 @@ class PdfDiscovery:
     """One invocation binds one immutable Paper and never renews its authority.
 
     io may expose query_missing(target, inputs, facts), document(target),
-    reader(candidate), ebsco_candidates(target), and openalex(doi).
-    ebsco_candidates returns None without a currently prepared EBSCO Service.
+    reader(candidate), ebsco_candidates(target, probe_direct), and openalex(doi).
+    Known EBSCO routes keep their existing priority. An unidentified Direct
+    entry can be probed during the existing institutional fallback.
     query_missing lazily yields qualified PdfRuleInputs until the first sufficient answer.
     Every IO/consumer dispatch is preceded and followed by the captured guard.
     """
@@ -202,26 +203,34 @@ class PdfDiscovery:
         self._observe = observe
         self._source_attempt, self._attempt_count = 0, 0
         self._current_candidate = None
+        self._dispatch = None
 
     @property
     def source_attempt(self):
         return self._source_attempt
 
-    def _observation(self, stage, rule, reason, candidate=None, service_id=None):
+    def _observation(self, stage, rule, reason, candidate=None, service_id=None, *, attempt=None, fallback=None):
         if self._observe is None:
             return
         if candidate is None and self._current_candidate is not None:
             current = self._current_candidate
             if (current.stage, current.rule_id) == (stage, rule):
                 candidate = current
-        value = dict(stage=stage, rule=rule, reason=reason, attempt=self._source_attempt,
-            fallback=self._fallback, origin=candidate.url if candidate is not None else None,
+        value = dict(stage=stage, rule=rule, reason=reason, attempt=self._source_attempt if attempt is None else attempt,
+            fallback=self._fallback if fallback is None else fallback, origin=candidate.url if candidate is not None else None,
             service_id=service_id or getattr(getattr(candidate, 'access', None), 'service_id', None))
         try:
             self._observe(value)
         except Exception:
             # Telemetry alone cannot change source/transport outcomes.
             pass
+
+    def source_dispatched(self, candidate):
+        """A native consumer accepted this candidate; preserve its index even if cancellation wins."""
+        if self._dispatch is not None:
+            original, attempt = self._dispatch
+            self._observation(original.stage, original.rule_id, 'attempt-started', candidate,
+                              attempt=attempt, fallback=self._failed or attempt > 1)
 
     def _note(self, stage, rule, reason, service_id=None):
         self._diagnostics.append((stage, rule, reason))
@@ -415,7 +424,7 @@ class PdfDiscovery:
             return ()
         candidates = ()
         try:
-            candidates = self._call(self.io.ebsco_candidates, self.target)
+            candidates = self._call(self.io.ebsco_candidates, self.target, not defer_unprepared)
         except PdfSourceReadError as error:
             self._note('P4', 'R073', error.diagnostic, service_id=error.service_id)
             if error.diagnostic == 'condition-unavailable':
@@ -603,11 +612,15 @@ class PdfDiscovery:
                 continue
             edges.add(edge)
             self._seen.add(key)
-            result = self._call(consume, candidate)
-            retries = 0
-            while isinstance(result, CandidateResult) and result.kind == 'retry' and retries < self._retries:
-                retries += 1
+            self._dispatch = original, attempts.get(lineage, self._attempt_count + 1)
+            try:
                 result = self._call(consume, candidate)
+                retries = 0
+                while isinstance(result, CandidateResult) and result.kind == 'retry' and retries < self._retries:
+                    retries += 1
+                    result = self._call(consume, candidate)
+            finally:
+                self._dispatch = None
             if not isinstance(result, CandidateResult):
                 raise TypeError('Consumer must report a CandidateResult')
             if result.kind == 'skipped':

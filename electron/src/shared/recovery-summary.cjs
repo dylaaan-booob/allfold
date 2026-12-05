@@ -17,7 +17,7 @@ function invocationRecovery() {
       if(!actions.includes(action) || !Object.hasOwn(outcomes,event))return;
       const evidence=recoveryEvidence(details);
       const previous=summaries.get(action);
-      const count=Math.min(1000000,(previous?.count || 0)+Number(outcome==='stopped'));
+      const count=Math.min(Number.MAX_SAFE_INTEGER,(previous?.count || 0)+Number(outcome==='stopped'));
       summaries.set(action,{recovery_action:action,count,outcome,first:previous?.first || evidence,last:evidence});
       log(outcome==='exhausted'?'warn':'info',event,details);
     },

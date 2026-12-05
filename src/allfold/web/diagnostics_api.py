@@ -139,10 +139,12 @@ def install_diagnostics_api(app):
                 elif bridge.connected or not offline_native_absent():
                     raise DiagnosticRefused('Native writer changed since preview')
                 python_result = store.reset(saved[1])
-                result = {**(result or {}), 'python': python_result}
-                status = 200 if python_result['success'] else 409
-                message = ('Logs cleared for this configuration.' if status == 200 else
-                           'Logs Reset incomplete; some diagnostic files remain. Reopen Reset to inspect the current target.')
+            if python_result['success'] and change.registry is not None:
+                change.registry.clear_body_evidence()
+            result = {**(result or {}), 'python': python_result}
+            status = 200 if python_result['success'] else 409
+            message = ('Logs cleared for this configuration.' if status == 200 else
+                       'Logs Reset incomplete; some diagnostic files remain. Reopen Reset to inspect the current target.')
         except (OSError, ValueError, RuntimeError, TimeoutError, PaperStorageError) as error:
             message = (('Logs Reset could not complete. Some files may have been deleted; '
                         'the result is unconfirmed. No automatic retry was performed.') if result else str(error))

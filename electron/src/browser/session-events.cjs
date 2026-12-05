@@ -1,7 +1,7 @@
 'use strict';
 const {BrowserCooldown}=require('./browser-recovery.cjs');
 const {randomBytes,createHmac}=require('node:crypto');
-const {checkCanceled,timeoutFailure}=require('./browser-task.cjs');
+const {checkCanceled,timeoutFailure,scheduleDeadline}=require('./browser-task.cjs');
 const {withPartitionCookies}=require('./request-cookies.cjs');
 const {BrowserFailure}=require('./browser-errors.cjs');
 
@@ -190,11 +190,19 @@ class SharedSessionEvents {
     // timeout begins at dispatch and covers the physical response body too.
     const sentAt=Date.now();
     requestDeadline=Math.min(deadline,sentAt+(requestTimeoutMs ?? Infinity));
-    bounded=AbortSignal.timeout(Math.max(1,Math.ceil(requestDeadline-sentAt)));
+    const timer=new AbortController();
+    bounded=timer.signal;
     const requestSignal=signal?AbortSignal.any([signal,bounded]):bounded;
-    check();
-    this.fetches.set(token,controlled);
+    const stopTimer=scheduleDeadline(requestDeadline,
+      ()=>timer.abort(new DOMException('The operation was aborted due to timeout','TimeoutError')),{unref:true});
+    const clearDeadline=()=>{
+      stopTimer();
+      requestSignal.removeEventListener('abort',clearDeadline);
+    };
+    requestSignal.addEventListener('abort',clearDeadline,{once:true});
     try {
+      check();
+      this.fetches.set(token,controlled);
       const response=await this.session.fetch(url,{...options,headers,
         ...(controlled.partitionOrigin && {mode:'no-cors'}),signal:requestSignal}).catch(error=>{
         if(requestTimeoutMs!==undefined)checkDeadline();
@@ -204,7 +212,11 @@ class SharedSessionEvents {
         try{await response.body?.cancel();}catch(_){}
         throw error;
       }
-      return {response,requests,signal:requestSignal,checkDeadline};
+      if(!response.body)clearDeadline();
+      return {response,requests,signal:requestSignal,checkDeadline,clearDeadline};
+    } catch(error) {
+      clearDeadline();
+      throw error;
     } finally {
       this.fetches.delete(token);
       // Request-ID facts live only until Chromium's completed/error event.
@@ -217,8 +229,8 @@ class SharedSessionEvents {
     if(this.downloadSourceUnsafe(options.contents))throw new BrowserFailure('wos_download','download_not_attributable');
     const registration={...options,active:true,item:null};this.downloads.add(registration);
     const retire=()=>{registration.active=false;if(registration.item)this.cancelItem(registration.item);};
-    const timer=setTimeout(retire,Math.max(1,options.deadline-Date.now()));timer.unref?.();
-    registration.stopCancellation=()=>{clearTimeout(timer);options.signal?.removeEventListener('abort',retire);};
+    const clearDeadline=scheduleDeadline(options.deadline,retire,{unref:true});
+    registration.stopCancellation=()=>{clearDeadline();options.signal?.removeEventListener('abort',retire);};
     options.signal?.addEventListener('abort',retire,{once:true});
     if(options.signal?.aborted)retire();
     const dispose=({dispatched=false}={})=>{

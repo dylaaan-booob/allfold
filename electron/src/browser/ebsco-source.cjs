@@ -42,18 +42,20 @@ function matchRecord(value,scope) {
 
 async function readRecordJSON(browser,url,document,{signal,deadline,verify}) {
   const owner=browser.operation;
-  const {response,requests}=await browser.sessionEvents.fetch(url.href,{
+  const {response,requests,clearDeadline}=await browser.sessionEvents.fetch(url.href,{
     method:'GET',credentials:'include',redirect:'error',
     headers:{Accept:'application/json',Referer:document.url},
   },{owner,attemptId:owner.association.request_id,document,signal,deadline,validate:verify});
-  const carrier=requests.at(-1)?.responses.at(-1);
-  if(carrier?.url!==url.href || carrier.statusCode!==response.status || !response.ok || !response.body) {
-    await response.body?.cancel();
-    return null;
-  }
-  const result=await response.json();
-  verify();
-  return result;
+  try {
+    const carrier=requests.at(-1)?.responses.at(-1);
+    if(carrier?.url!==url.href || carrier.statusCode!==response.status || !response.ok || !response.body) {
+      await response.body?.cancel();
+      return null;
+    }
+    const result=await response.json();
+    verify();
+    return result;
+  } finally {clearDeadline?.();}
 }
 
 async function resolveDirectPdf(browser,scope,record,document,options) {
@@ -63,7 +65,7 @@ async function resolveDirectPdf(browser,scope,record,document,options) {
   details.searchParams.set('includeHbrRestrictedLinks','true');
   try {
     // An optional lookup must leave the normal page route a chance to run.
-    const lookup={...options,deadline:Math.min(deadline,Date.now()+PAGE_LOAD_MS)};
+    const lookup={...options,deadline:Math.min(deadline,Date.now()+(browser.workflowTiming?.page_load_ms ?? PAGE_LOAD_MS))};
     const value=await readRecordJSON(browser,details,document,lookup);
     const rows=(Array.isArray(value)?value:[value]).map(row=>row?.result)
       .filter(result=>result && typeof result==='object');
@@ -440,7 +442,7 @@ async function readEbscoSource(browser,data,context,{signal,deadline,onWaiting,v
         const url=httpsURL(landed.url);
         if(url?.origin!==viewer.origin || url.pathname!==viewer.pathname)throw refusal('contentReady');
         // A refused request can be followed by another eligible Viewer response.
-        const candidate=await waitFor(()=>reader.pending,signal,Math.min(deadline,Date.now()+PAGE_LOAD_MS));
+        const candidate=await waitFor(()=>reader.pending,signal,Math.min(deadline,Date.now()+(browser.workflowTiming?.page_load_ms ?? PAGE_LOAD_MS)));
         return retrieved(recordURL,[candidate]);
       }};
     }});

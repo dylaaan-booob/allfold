@@ -57,6 +57,8 @@ coverage.xml
 *.pubmed-secrets.json
 
 *.openalex-secrets.json
+*.mcp-secrets.json
+.*.mcp-secrets.json.*.tmp
 
 # UI delivery files are rebuilt from frontend/ui
 /src/allfold/web/static/

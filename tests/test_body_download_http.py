@@ -155,7 +155,7 @@ def test_public_download_keeps_stable_cache_after_optional_refresh_without_prepa
             assert any(item['pdf_reason'] == 'provider-unavailable' for item in observations)
 
 
-@pytest.mark.parametrize('oce_context', ['permitted', 'denied', 'unbound', 'unprepared', 'removed', 'ambiguous', 'conflicting-id'])
+@pytest.mark.parametrize('oce_context', ['permitted', 'denied', 'unbound', 'missing-url', 'removed', 'ambiguous', 'conflicting-id'])
 def test_public_lww_empty_viewer_uses_only_its_captured_oce_capability(tmp_path, oce_context):
     import httpx
     from allfold.config import AccessService, JournalConfig
@@ -165,12 +165,11 @@ def test_public_lww_empty_viewer_uses_only_its_captured_oce_capability(tmp_path,
     from library_application_helpers import read_paper
     from settings_api_helpers import registry as seed_registry
     from test_document_metadata import envelope, pdf_clues
-    from test_login import opened
 
     article = 'https://journals.lww.com/journal/fulltext/2026/paper.aspx'
     pdf = 'https://assets.ovid.com/Body.PDF?Signature=A%2FB&key=Keep'
     oa = 'https://repository.example.org/Body.PDF'
-    fallback = oce_context in {'unprepared', 'removed', 'ambiguous', 'conflicting-id'}
+    fallback = oce_context in {'missing-url', 'removed', 'ambiguous', 'conflicting-id'}
     fact = PdfDiscoveryFacts(source='document', capability='document-pdf', status='complete',
         observed_at=datetime.now(timezone.utc), target_doi='10.5555/decision', landing_url=article,
         platform='lww', identifiers=(PdfIdentifier(kind='an', value='22222222-222222222-22222', rule_id='R060'),))
@@ -183,7 +182,8 @@ def test_public_lww_empty_viewer_uses_only_its_captured_oce_capability(tmp_path,
                                            source_identity=identity)
     if identity is not None:
         seed_registry(tmp_path)
-    service = AccessService.create('Prepared reader', 'https://ds.carsi.edu.cn/resource/entry', access_method='manual')
+    service = AccessService.create('Direct reader', None if oce_context == 'missing-url'
+        else 'https://ds.carsi.edu.cn/resource/entry', access_method='manual')
     if oce_context != 'unbound':
         saved = load_user_state(config)
         compare_write_user_state(config, replace(saved.state, access_services=(service,), journals=tuple(
@@ -205,12 +205,15 @@ def test_public_lww_empty_viewer_uses_only_its_captured_oce_capability(tmp_path,
             if verify_recovery: verify_recovery()
             self.calls.append((action, data))
             result = Future()
-            if action == 'visit_manual_service':
-                result.set_result(opened(17))
-            elif action == 'extract_paper_pdf_clues':
+            if action == 'extract_paper_pdf_clues':
                 assert 'wantAbstract' not in data
                 if data.get('reader_access_only'):
+                    assert data['access_url'] == service.access_url
                     result.set_result({'outcome': 'retrieved', 'reader_access': {'oce': oce_context != 'denied'}})
+                elif data.get('prepared_source') == 'ebsco':
+                    assert oce_context == 'denied' and data['access_url'] == service.access_url
+                    assert 'reader' not in data
+                    result.set_result({'outcome': 'failed'})
                 else:
                     reader = data['reader']
                     assert reader['platform'] in {'lww', 'oce'}
@@ -249,9 +252,6 @@ def test_public_lww_empty_viewer_uses_only_its_captured_oce_capability(tmp_path,
     app.state.body_downloads.http_options = {'transport': httpx.MockTransport(unavailable_api),
         'resolver': lambda *_: ('93.184.216.34',)}
     with TestClient(app, base_url='http://localhost') as client:
-        if oce_context in {'permitted', 'denied', 'conflicting-id'}:
-            app.state.login.start(config, manual_service_id=service.id)
-            app.state.login.join()
         snapshot = client.get('/api/ui/workspace').json()
         response = client.post(f'/api/papers/{paper.id}/materials/acquire', json=body_download_request(snapshot))
         assert response.status_code == 202, response.text
@@ -282,10 +282,12 @@ def test_public_lww_empty_viewer_uses_only_its_captured_oce_capability(tmp_path,
         readers = [data['reader']['platform'] for _, data in body_calls if 'reader' in data]
         assert readers == (['lww', 'oce'] if oce_context == 'permitted' else ['lww'])
         assert sum(bool(data.get('reader_access_only')) for _, data in body_calls) == (oce_context in {'permitted', 'denied'})
+        assert sum(data.get('prepared_source') == 'ebsco' for _, data in body_calls) == (oce_context == 'denied')
         assert all(data['workflow_id'] == task.workflow_id and data['task_id'] != task.task_id
             and data['parent_task_id'] == task.task_id for _, data in body_calls)
         for _, data in body_calls:
-            bound = data.get('reader_access_only') or data.get('reader', {}).get('platform') == 'oce' or data.get('url') == pdf
+            bound = (data.get('reader_access_only') or data.get('prepared_source') == 'ebsco'
+                or data.get('reader', {}).get('platform') == 'oce' or data.get('url') == pdf)
             if bound:
                 assert data['service_id'] == service.id
             else:
@@ -303,7 +305,7 @@ def test_public_lww_empty_viewer_uses_only_its_captured_oce_capability(tmp_path,
             if fallback:
                 observations = app.state.paper_projection.single(saved.id, saved.repository_id)['paper']['download']['source_observations']
                 reason = {'removed': 'service-invalidated', 'ambiguous': 'service-ambiguous',
-                          'conflicting-id': 'service-unassigned'}.get(oce_context, 'service-unprepared')
+                          'conflicting-id': 'service-unassigned'}.get(oce_context, 'service-unavailable')
                 related = {item.get('service_id') for item in observations if item['pdf_reason'] == reason}
                 if oce_context == 'ambiguous':
                     assert related == {service.id, other.id}

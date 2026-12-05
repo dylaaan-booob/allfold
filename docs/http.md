@@ -97,7 +97,7 @@ Provider discovery primitives, necessary lookups and Download's exact OpenAlex l
 use one request policy.
 Safe reads include PubMed's existing read-only form POST. Connect, read and
 write timeouts, ordinary connect/read/write transport failures, and HTTP
-429/500/502/503/504 are eligible for up to three regular attempts. TLS,
+429/500/502/503/504 are eligible for regular attempts (three by default). TLS,
 permanent DNS, proxy authentication, other protocol/configuration failures,
 and invalid Provider data stop the request. Retry delays are 5 and 10 seconds
 for ordinary transient failures, or 1 and 2 seconds for a 429 without a valid
@@ -116,9 +116,13 @@ already in flight keep their own deadlines. New dispatches recheck the cooldown 
 waiting. Expired entries are discarded, and process exit clears the in-memory
 state.
 
-The 90-second logical request budget begins with the first attempt and covers
-pacing, backoff, cooldown, redirects and any final necessary-request check. A shorter
-caller deadline takes precedence. Provider clients keep synchronous request and
+Provider HTTP uses the parent deadline when a task supplies one. Otherwise the
+logical request has a 90-second default budget covering pacing, backoff,
+cooldown, redirects and any final necessary-request check. The accepted
+`workflow.provider_http` settings supply `connect_seconds` and `read_seconds`
+(default 30 each), `attempts` (default 3), and `recovery_seconds` (default 90 for
+requests without a parent deadline). Every transport phase is bounded by the
+remaining logical request budget. Provider clients keep synchronous request and
 response hooks and opt in to cancellable I/O through HTTPX's async transport.
 Connection setup, waiting for headers and blocked body reads use the remaining
 time from the same absolute deadline. Expiry cancels the active I/O, releases
@@ -380,10 +384,11 @@ original list requires a new preview.
 
 ## Browser resource configuration and native maintenance
 
-Settings projection/autosave uses `managed_page_global_limit` (16, 4–64) and
-`managed_page_service_limit` (4, 3–16), for the shared physical page ledger.
-Configuration acceptance publishes its effective pair through authenticated
-`page_limits`. The Bridge sends the current accepted values on connection and
+Settings projection/autosave uses `managed_page_global_limit` (default 16) and
+`managed_page_service_limit` (default 4) for the shared physical page ledger.
+Set `user_page_limit` (default 16) and advanced workflow budgets in the monitor
+YAML. Desktop saves preserve those fields. Configuration acceptance publishes
+the effective page capacities through authenticated `page_limits`. The Bridge sends the current accepted values on connection and
 skips superseded updates. Invalid drafts and stale revisions
 preserve the existing saved values and draft/conflict behavior.
 
@@ -408,7 +413,9 @@ the Paper response's `completion` or the Research Read scope `completion`.
 
 `GET /api/research/workspaces/views/read` with `scope=paper`, `paper_id` and
 `repository_id` gives the current originals and processing states in
-`paper.materials`. `limit` and `offset` page its items and acquisition tasks.
+`paper.materials`. Omit `limit` to read all current items and acquisition tasks
+from `offset`. A positive `limit` returns one page and a `next_offset` if either
+list has more current records. MCP also accepts null for `limit`.
 
 `POST /api/papers/{paper_uuid}/materials/acquire` takes `repository_id` and a
 `material` request with `kind`, `operation` and optional `mode`. The renderer uses the native chooser

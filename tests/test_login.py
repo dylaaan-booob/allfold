@@ -63,8 +63,7 @@ def test_selected_services_wait_for_first_real_completion_then_dispatch_independ
     path, services = login_fixture(tmp_path, count=9)
     saved = BrowserServiceSnapshot.read(path)
     native, lock = Native(), BrowserTaskLock()
-    manual_changes = []
-    login = LoginCoordinator(native, lock, on_manual_preparation_change=manual_changes.append)
+    login = LoginCoordinator(native, lock)
     selected = services[1:-1]
     login.start(path, service_ids=[service.id for service in reversed(selected)])
     action, data, first = native.operations.get(timeout=2)
@@ -86,7 +85,6 @@ def test_selected_services_wait_for_first_real_completion_then_dispatch_independ
             future.set_result(opened(index))
         login.join()
     assert not lock.owners and login.prepared_page(saved, services[1].id) == 17
-    assert manual_changes == []
     assert login.prepared_authority(saved, services[0].id) is None
     assert login.prepared_authority(saved, services[-1].id) is None
 
@@ -236,21 +234,22 @@ def test_prepare_without_a_selection_does_not_start_saved_services(tmp_path):
     native, lock = Native(), BrowserTaskLock()
     login = LoginCoordinator(native, lock)
     for selection in (None, ()):
-        with pytest.raises(ValueError, match='Choose saved CARSI Services'):
+        with pytest.raises(ValueError, match='Choose saved Services'):
             login.start(path, service_ids=selection)
     assert native.operations.empty() and not lock.owners
 
 
-def test_manual_visit_has_its_own_action_and_page_closure_only_drops_the_handle(tmp_path):
+def test_direct_prepare_uses_the_shared_action_and_page_closure_only_drops_the_handle(tmp_path):
     path, services = login_fixture(tmp_path, count=2)
     native, lock = Native(), BrowserTaskLock()
     changed = Event()
     login = LoginCoordinator(native, lock, on_change=changed.set)
     manual = services[-1]
-    login.start(path, manual_service_id=manual.id)
+    login.start(path, service_ids=(manual.id,))
     action, data, future = native.operations.get(timeout=2)
     try:
-        assert action == 'visit_manual_service' and data['service_entry'] is None
+        assert action == 'prepare_service' and data['service_entry'] is None
+        assert data['first_entry'] is True
         assert data['access_url'] == manual.access_url
     finally:
         future.set_result(opened(29))

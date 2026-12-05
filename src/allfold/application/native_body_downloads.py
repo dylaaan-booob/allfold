@@ -1,5 +1,5 @@
 """One original browser response; source order and durable completion stay with its caller."""
-from concurrent.futures import Future
+from concurrent.futures import FIRST_COMPLETED, Future, wait
 from dataclasses import dataclass
 import threading
 import time
@@ -23,7 +23,18 @@ def native_applicable(candidate):
         and candidate.platform == 'microbiology' and candidate.rule_id == 'R059')
 
 
-def transfer_native(reservation, repository, files, candidate, progress=None):
+def record_native_dispatch(future, candidate, dispatched):
+    if dispatched is None:
+        return
+    acknowledgment = getattr(future, 'dispatch_ack', None)
+    if acknowledgment is not None:
+        observed, _ = wait((acknowledgment, future), return_when=FIRST_COMPLETED)
+        if acknowledgment not in observed:
+            return
+    dispatched(candidate)
+
+
+def transfer_native(reservation, repository, files, candidate, progress=None, *, dispatched=None):
     """Await actual native item/page terminal, returning only proven completed output.
 
     Private inode observations are persisted immediately for scoped cleanup after
@@ -95,7 +106,9 @@ def transfer_native(reservation, repository, files, candidate, progress=None):
         if not isinstance(future, Future):
             raise TypeError('Native body transport requires a real Future')
         reservation.native_future = future
+    record_native_dispatch(future, candidate, dispatched)
     value = future.result()  # Actual item done and runTask source destruction; cancellation unlink can remain queued.
+    registry.record_body_native_recovery(reservation, value)
     if future.cancelled() or not isinstance(value, dict) or value.get('resource_closed') is False:
         error = RuntimeError('Native body resource settlement is unconfirmed')
         registry.fail_reservation(reservation, phase='body-native-cleanup', error=error, unconfirmed=True)

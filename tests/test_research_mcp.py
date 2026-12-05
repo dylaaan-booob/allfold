@@ -4,6 +4,8 @@ import asyncio
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 import socket
+import subprocess
+import sys
 import threading
 import time
 
@@ -34,12 +36,14 @@ def work(number):
 
 
 @contextmanager
-def research_server(tmp_path, handler, *, provider="openalex", followed=True, transport_factory=httpx.MockTransport):
-    config = current_library(tmp_path)[0] if followed else monitor(tmp_path)
+def research_server(tmp_path, handler, *, provider="openalex", followed=True, transport_factory=httpx.MockTransport,
+                    config=None, native=None):
+    if config is None:
+        config = current_library(tmp_path)[0] if followed else monitor(tmp_path)
     with socket.socket() as listener:
         listener.bind(('127.0.0.1', 0))
         authority = f'127.0.0.1:{listener.getsockname()[1]}'
-        app = create_app(config, electron_bridge=ElectronBridge('isolated-bridge', authority),
+        app = create_app(config, electron_bridge=native or ElectronBridge('isolated-bridge', authority),
                          ui_authority=authority, diagnostics_root=tmp_path / 'diagnostics')
 
         def factory(requested, **kwargs):
@@ -49,6 +53,8 @@ def research_server(tmp_path, handler, *, provider="openalex", followed=True, tr
             return provider_client(requested, **(kwargs | {'interval': 0, 'transport': transport_factory(handler)}))
 
         app.state.workspace_tasks.factory.client_factory = factory
+        if native is not None:
+            app.state.body_downloads.http_options = {'transport': transport_factory(handler)}
         server = uvicorn.Server(uvicorn.Config(app, port=0, log_level='warning', access_log=False, proxy_headers=False))
         thread = threading.Thread(target=server.run, kwargs={'sockets': [listener]})
         thread.start()
@@ -480,30 +486,146 @@ def test_reset_clears_only_its_relation_facts_and_preserves_history(tmp_path):
         asyncio.run(exercise())
 
 
-def test_mcp_enable_and_revoke_are_separate_from_renderer_and_origin_authority(tmp_path):
+def test_mcp_authorization_survives_restart_and_respects_renderer_and_peer_authority(tmp_path):
+    from io import BytesIO
+    from zipfile import ZipFile
+
     def fail_if_called(_):
         pytest.fail('MCP access changes cannot contact a Provider')
+
+    def bearer(token):
+        return {'Authorization': 'Bearer ' + token}
+
+    def connects(ui, token):
+        async def exercise():
+            async with mcp_session({'url': str(ui.base_url.join('/mcp')), 'token': token}) as session:
+                assert (await session.list_tools()).tools
+        asyncio.run(exercise())
 
     with research_server(tmp_path, fail_if_called) as (ui, csrf):
         assert ui.post('/mcp').status_code == 404
         assert ui.post('/api/ui/mcp/access', json={'action': 'enable', 'csrf_token': 'wrong'}).status_code == 403
         assert ui.post('/api/ui/mcp/access', headers={'Origin': 'https://foreign.example'},
                        json={'action': 'enable', 'csrf_token': csrf}).status_code == 403
-        old = mcp_action(ui, csrf, 'enable')
-        fake_origin = {'Origin': 'https://foreign.example', 'Authorization': 'Bearer ' + old['token']}
-        assert ui.post('/mcp', headers=fake_origin).status_code == 403
-        assert ui.post('/mcp', headers={'Authorization': 'Bearer ' + csrf}).status_code == 401
-        replacement = mcp_action(ui, csrf, 'rotate')
-        assert old['token'] != replacement['token']
-        assert ui.get('/mcp', headers={'Authorization': 'Bearer ' + old['token']}).status_code == 401
+        old = mcp_action(ui, csrf, 'enable')['token']
+        assert mcp_action(ui, csrf, 'enable')['token'] == old
+        assert old not in (tmp_path / 'monitor.yaml').read_text()
+        assert old not in ui.get('/api/ui/settings').text
+        archive = ui.post('/api/diagnostics/export', json={'csrf_token': csrf})
+        assert archive.status_code == 200
+        with ZipFile(BytesIO(archive.content)) as bundle:
+            assert all(old.encode() not in bundle.read(name) for name in bundle.namelist())
+        assert ui.post('/mcp', headers={**bearer(old), 'Origin': 'https://foreign.example'}).status_code == 403
+        assert ui.post('/mcp', headers={**bearer(old), 'Host': 'foreign.example'}).status_code in {400, 403}
+        assert ui.post('/mcp', headers=bearer(csrf)).status_code == 401
+        connects(ui, old)
 
-        async def connects():
-            async with mcp_session(replacement) as session:
-                assert (await session.list_tools()).tools
+    with research_server(tmp_path, fail_if_called) as (ui, csrf):
+        assert mcp_action(ui, csrf, 'reveal')['token'] == old
+        connects(ui, old)
+        replacement = mcp_action(ui, csrf, 'rotate')['token']
+        assert old != replacement
+        assert ui.get('/mcp', headers=bearer(old)).status_code == 401
+        connects(ui, replacement)
 
-        asyncio.run(connects())
+    with research_server(tmp_path, fail_if_called) as (ui, csrf):
+        assert ui.get('/mcp', headers=bearer(old)).status_code == 401
+        connects(ui, replacement)
         mcp_action(ui, csrf, 'disable')
-        assert ui.get('/mcp', headers={'Authorization': 'Bearer ' + replacement['token']}).status_code == 404
+        assert ui.get('/mcp', headers=bearer(replacement)).status_code == 404
+
+    with research_server(tmp_path, fail_if_called) as (ui, csrf):
+        assert ui.get('/mcp', headers=bearer(replacement)).status_code == 404
+        new_token = mcp_action(ui, csrf, 'enable')['token']
+        assert new_token not in {old, replacement}
+        connects(ui, new_token)
+
+
+@pytest.mark.parametrize('damage', ['mode', 'malformed', 'symlink', 'hardlink', 'missing'])
+def test_mcp_unsafe_authorization_fails_closed_at_admission_and_restart(tmp_path, damage):
+    import os
+
+    def no_requests(_):
+        pytest.fail('Authorization may not contact a Provider')
+
+    with research_server(tmp_path, no_requests) as (ui, csrf):
+        token = mcp_action(ui, csrf, 'enable')['token']
+        path = tmp_path / 'monitor.yaml.mcp-secrets.json'
+        assert path.stat().st_mode & 0o777 == 0o600
+        if damage == 'mode':
+            path.chmod(0o644)
+        elif damage == 'malformed':
+            path.write_text('not a valid authorization')
+        elif damage == 'missing':
+            path.unlink()
+        elif damage == 'symlink':
+            target = path.with_name('isolated-secret-target')
+            path.rename(target)
+            path.symlink_to(target)
+        else:
+            os.link(path, path.with_name('isolated-secret-link'))
+        assert ui.post('/mcp', headers={'Authorization': f'Bearer {token}'}).status_code == 404
+
+    with research_server(tmp_path, no_requests) as (ui, csrf):
+        assert ui.post('/mcp', headers={'Authorization': f'Bearer {token}'}).status_code == 404
+        status = mcp_action(ui, csrf, 'status')
+        assert not status['enabled'] and 'token' not in status
+        if damage != 'missing':
+            assert status['error']
+            response = ui.post('/api/ui/mcp/access', json={'action': 'enable', 'csrf_token': csrf})
+            assert response.status_code == 409
+            assert token not in response.text
+
+
+def test_mcp_authorization_does_not_report_a_failed_save_as_revocation(tmp_path, monkeypatch):
+    import os
+
+    with research_server(tmp_path, lambda _: pytest.fail('Unexpected Provider request')) as (ui, csrf):
+        token = mcp_action(ui, csrf, 'enable')['token']
+        real_replace = os.replace
+
+        def fail_authorization_write(src, dst, **kwargs):
+            if Path(dst).name == 'monitor.yaml.mcp-secrets.json':
+                raise PermissionError('Fixture blocks the atomic authorization write')
+            real_replace(src, dst, **kwargs)
+
+        with monkeypatch.context() as fixture:
+            fixture.setattr(os, 'replace', fail_authorization_write)
+            for action in ('rotate', 'disable'):
+                response = ui.post('/api/ui/mcp/access', json={'action': action, 'csrf_token': csrf})
+                assert response.status_code == 409
+                assert token not in response.text
+                assert mcp_action(ui, csrf, 'reveal')['token'] == token
+
+    with research_server(tmp_path, lambda _: pytest.fail('Unexpected Provider request')) as (ui, csrf):
+        assert mcp_action(ui, csrf, 'reveal')['token'] == token
+
+
+@pytest.mark.skipif(sys.platform != 'darwin', reason='macOS ACLs can grant access alongside mode 0600')
+@pytest.mark.parametrize('action', ['enable', 'rotate', 'read'])
+def test_mcp_authorization_rejects_added_or_inherited_macos_acl(tmp_path, action):
+    with research_server(tmp_path, lambda _: pytest.fail('Unexpected Provider request')) as (ui, csrf):
+        path = tmp_path / 'monitor.yaml.mcp-secrets.json'
+        token = None if action == 'enable' else mcp_action(ui, csrf, 'enable')['token']
+        if action == 'read':
+            subprocess.run(['/bin/chmod', '+a', 'everyone allow read', path], check=True)
+            assert path.stat().st_mode & 0o777 == 0o600
+            assert ui.post('/mcp', headers={'Authorization': f'Bearer {token}'}).status_code == 404
+            assert not mcp_action(ui, csrf, 'status')['enabled']
+        else:
+            subprocess.run(['/bin/chmod', '+a', 'everyone allow read,file_inherit,only_inherit', tmp_path], check=True)
+            response = ui.post('/api/ui/mcp/access', json={'action': action, 'csrf_token': csrf})
+            assert response.status_code == 409
+            assert 'token' not in response.json()
+            if action == 'enable':
+                assert not path.exists()
+            else:
+                assert mcp_action(ui, csrf, 'reveal')['token'] == token
+            assert not list(tmp_path.glob('.monitor.yaml.mcp-secrets.json.*.tmp'))
+    if action == 'read':
+        with research_server(tmp_path, lambda _: pytest.fail('Unexpected Provider request')) as (ui, csrf):
+            assert ui.post('/mcp', headers={'Authorization': f'Bearer {token}'}).status_code == 404
+            assert not mcp_action(ui, csrf, 'status')['enabled']
 
 
 def test_mcp_search_admission_uses_the_latest_persisted_library(tmp_path):
@@ -570,3 +692,132 @@ log.error("project-log-still-active")
                             text=True, capture_output=True, timeout=10)
     assert 'project-log-still-active' in result.stderr
     assert 'synthetic-private-query' not in result.stderr
+
+
+def test_paper_read_follows_body_evidence_through_cancellation_release_and_retry(tmp_path):
+    from concurrent.futures import Future
+    from datetime import datetime, timezone
+    from electron_test_helpers import PendingBridge
+    from library_application_helpers import create_paper
+    from library_helpers import seed_paper
+    from allfold.models import ExternalIds
+    from allfold.pdf_facts import crossref_discovery_facts
+    from allfold.persistence.paper_models import PaperMetadata
+    from allfold.persistence.paper_repository import PaperRepository
+
+    def facts(doi, candidates):
+        return crossref_discovery_facts({'DOI': doi, 'link': [
+            {'URL': f'https://repository.example/{name}.pdf', 'content-type': 'application/pdf'}
+            for name in candidates]}, datetime.now(timezone.utc))
+
+    fallback = facts('10.5555/decision', ('first', 'next'))
+    config, workspace, paper = create_paper(tmp_path, abstract='Saved Abstract', discovery_facts=(fallback,))
+    with PaperRepository.open(workspace) as repository:
+        doi = '10.5555/other'
+        other = seed_paper(repository, direct_ids=ExternalIds(doi=doi), metadata=PaperMetadata(
+            title='Other Paper', publication_type='journal', abstract='Synthetic',
+            discovery_facts=(facts(doi, ('one', 'two', 'three')),)))
+
+    class Native(PendingBridge):
+        def execute(self, action, data, progress=None, **kwargs):
+            if data.get('paper_id') == str(other.id):
+                future = Future()
+                future.set_result(dict(kind='failed', diagnostic_code='not-found'))
+                return future
+            return super().execute(action, data, progress, **kwargs)
+
+    native = Native()
+    recovery = [{'recovery_action': 'pdf_get', 'count': 1, 'outcome': 'exhausted',
+        'first': {'stage': 'download', 'url': 'https://example.org/first?signature=PRIVATE', 'status': 503},
+        'last': {'stage': 'download', 'status': 503, 'error': 'PRIVATE'}}]
+    with research_server(tmp_path, lambda _: httpx.Response(404), config=config, native=native) as (ui, csrf):
+        access = mcp_action(ui, csrf, 'enable')
+        target = dict(repository_id=str(paper.repository_id), paper_id=str(paper.id))
+        acquire = dict(kind='body', operation='download')
+        async def exercise():
+            async with mcp_session(access) as session:
+                async def task(paper_id=target['paper_id']):
+                    payload = await research_read(session, 'paper', **(target | {'paper_id': paper_id}))
+                    return payload['paper']['materials']['tasks'][0]
+
+                async def released(paper_id=target['paper_id']):
+                    deadline = time.monotonic() + 5
+                    while True:
+                        current = await task(paper_id)
+                        if current.get('release_state') == 'released':
+                            return current
+                        assert time.monotonic() < deadline, current
+                        await asyncio.sleep(.01)
+
+                try:
+                    receipt = await call(session, 'acquire_material', target=target, request=acquire)
+                    assert receipt['outcome'] == 'accepted'
+                    assert await asyncio.to_thread(native.dispatched.wait, 3)
+                    first = await task()
+                    assert first['task_id'] == receipt['task_id'] and first['attempt'] == receipt['attempt']
+                    assert first['release_state'] == 'pending'
+                    assert [(item['pdf_attempt'], item['pdf_reason']) for item in first['source_observations']] == [(1, 'attempt-started')]
+                    native.dispatched.clear()
+                    native.future.set_result(dict(kind='failed', diagnostic_code='access-blocked', recovery=recovery))
+                    assert await asyncio.to_thread(native.dispatched.wait, 3)
+                    active = await task()
+                    assert active['terminal_status'] is None and active['terminal_reason'] is None
+                    assert any(item['pdf_reason'] == 'access-blocked' and item['pdf_attempt'] == 1 and item['subsequent_attempted']
+                               for item in active['source_observations'])
+                    summary, = active['recovery']
+                    assert summary['recovery_action'] == 'pdf_get' and summary['outcome'] == 'exhausted'
+                    assert summary['last']['status'] == 503
+                    assert 'PRIVATE' not in str(active) and 'https://' not in str(active)
+                    other_target = target | {'paper_id': str(other.id)}
+                    assert (await call(session, 'acquire_material', target=other_target, request=acquire))['outcome'] == 'accepted'
+                    other_result = await released(str(other.id))
+                    assert other_result['terminal_status'] == 'failed'
+                    assert other_result['terminal_reason'] == 'no-pdf-candidates'
+                    assert other_result['reason'] == 'not-found'
+                    assert any(item['pdf_attempt'] == 3 and item['pdf_reason'] == 'not-found'
+                               for item in other_result['source_observations'])
+                    assert active == await task()
+                    exported = await asyncio.to_thread(ui.post, '/api/diagnostics/export', json={'csrf_token': csrf})
+                    from io import BytesIO
+                    from zipfile import ZipFile
+                    with ZipFile(BytesIO(exported.content)) as archive:
+                        assert receipt['task_id'] in archive.read('events.jsonl').decode()
+                    cancelled = await asyncio.to_thread(ui.post, f"/api/papers/{paper.id}/tasks/cancel", json={
+                        'csrf_token': csrf, 'repository_id': target['repository_id'],
+                        'task_id': receipt['task_id'], 'attempt': receipt['attempt']})
+                    assert cancelled.json() == {'accepted': True}
+                    stopping = await task()
+                    assert stopping['status'] == 'cancelling' and stopping['release_state'] == 'pending'
+                    assert stopping['terminal_status'] is None
+                    native.future.set_result(dict(kind='cancelled', diagnostic_code='access-blocked'))
+                    terminal = await released()
+                    assert terminal['terminal_status'] == 'cancelled' and terminal['terminal_reason'] == 'cancelled'
+                    assert terminal['release_state'] == 'released'
+                    assert any(item['pdf_attempt'] == 1 and item['subsequent_attempted']
+                               for item in terminal['source_observations'])
+                    native.dispatched.clear()
+                    retried = await call(session, 'acquire_material', target=target, request=acquire)
+                    assert retried['attempt'] == receipt['attempt'] + 1 and retried['task_id'] != receipt['task_id']
+                    assert await asyncio.to_thread(native.dispatched.wait, 3)
+                    current = await task()
+                    assert [(item['pdf_attempt'], item['pdf_reason']) for item in current['source_observations']] == [(1, 'attempt-started')]
+                    assert current['recovery'] == []
+                    assert current['terminal_status'] is None and current['release_state'] == 'pending'
+                    native.future.set_result(dict(kind='cancelled'))
+                    assert (await released())['terminal_status'] == 'cancelled'
+                    native.connected = False
+                    plan = await asyncio.to_thread(ui.get, '/api/ui/settings/reset-preview?scope=logs')
+                    reset = await asyncio.to_thread(ui.post, '/settings/logs-reset', data={
+                        'csrf_token': csrf, 'reset_token': plan.json()['reset_token']})
+                    assert reset.status_code == 200 and reset.json()['reset_success']
+                    cleared = await task()
+                    assert cleared['source_observations'] is None and cleared['recovery'] is None
+                    assert cleared['terminal_status'] == 'cancelled' and cleared['release_state'] == 'released'
+                    cleared_other = await task(str(other.id))
+                    assert cleared_other['terminal_reason'] == 'no-pdf-candidates'
+                    assert cleared_other['source_observations'] is None
+                finally:
+                    if native.future is not None and not native.future.done():
+                        native.future.set_result(dict(kind='cancelled'))
+
+        asyncio.run(exercise())

@@ -3,7 +3,7 @@ const {NativeOutput}=require('./native-output.cjs');
 const {target}=require('./body-stream.cjs');
 const {publicClueURL}=require('../browser/pdf-clues.cjs');
 const {BrowserFailure}=require('../browser/browser-errors.cjs');
-const {checkCanceled,waitFor}=require('../browser/browser-task.cjs');
+const {checkCanceled,waitFor,scheduleDeadline}=require('../browser/browser-task.cjs');
 const sameFrame=(a,b)=>!!a&&!!b&&a.processId===b.processId&&a.frameToken===b.frameToken;
 const failure=code=>new BrowserFailure('navigation',code);
 class OriginalNavigation {
@@ -180,7 +180,7 @@ class OriginalNavigation {
 async function executeBodyNative(browser,data,{signal,progress=()=>{}}={}) {
   let output,operation,prepared,primary,verify;
   const deadlineController=new AbortController(),bounded=deadlineController.signal;
-  const timer=setTimeout(()=>deadlineController.abort(),Math.max(1,Math.ceil(data.deadline_ms-Date.now())));
+  const clearDeadline=scheduleDeadline(data.deadline_ms,()=>deadlineController.abort());
   const stop=AbortSignal.any([signal,bounded].filter(Boolean));
   try {
     output=new NativeOutput(data);
@@ -223,7 +223,7 @@ async function executeBodyNative(browser,data,{signal,progress=()=>{}}={}) {
     },error=>operation.fail(error));
     primary=await waitFor(()=>operation.received,stop,data.deadline_ms);
     const terminal=await primary.terminal; // actual done is never raced with timeout/cancellation
-    clearTimeout(timer);
+    clearDeadline();
     // A remote interruption cannot hide an already observed output failure.
     if(operation.outputError)throw operation.outputError;
     if(terminal!=='completed') {
@@ -258,7 +258,7 @@ async function executeBodyNative(browser,data,{signal,progress=()=>{}}={}) {
     // dispatching any later candidate; that is the task's stale boundary.
     return {outcome:'failed',kind:'failed',diagnostic_code:'native-action',diagnostic:error.diagnostic};
   }finally {
-    clearTimeout(timer);
+    clearDeadline();
     // Keep registrations and their physical sources alive until all accepted or
     // refused native items have reached actual done, including late cancellation.
     // done(cancelled) does not acknowledge Chromium's queued pathname unlink.

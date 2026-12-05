@@ -45,7 +45,7 @@ from allfold.application.settings import (
 from allfold.application.workspace_tasks import WorkspaceTaskHost
 from allfold.application.paper_projection import PaperProjection
 from allfold.application.task_clients import new_provider_pacing
-from allfold.config import ConfigurationError, LoadedConfig, load_config
+from allfold.config import ConfigurationError, DEFAULT_WORKFLOW, LoadedConfig, load_config
 from allfold.application.research_scope import (
     MAX_MARKDOWN_BYTES, preview_research_scope, confirm_research_scope, export_research_scope,
 )
@@ -100,8 +100,7 @@ class _PaperAbstractInput(BaseModel):
 class _LoginAction(BaseModel):
     model_config = ConfigDict(extra="forbid")
     csrf_token: str
-    service_id: str | None = None
-    service_ids: tuple[str, ...] | None = None
+    service_ids: tuple[str, ...]
 
 
 class _BrowserSessionReset(BaseModel):
@@ -194,13 +193,16 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
     app.state.csrf_token = csrf_token
     app.state.business_changes = changes
     install_business_state(app, changes, authority=ui_authority, token=csrf_token)
+    from allfold.config import DiagnosticsConfig
     from allfold.diagnostics import DiagnosticStore
     try:
-        diagnostic_level = load_config(resolved_config_path).log_level.value
+        saved = load_config(resolved_config_path)
+        diagnostic_level, diagnostic_limits = saved.log_level.value, saved.diagnostics
     except (ConfigurationError, ValueError, OSError):
-        diagnostic_level = 'info'
+        diagnostic_level, diagnostic_limits = 'info', DiagnosticsConfig()
     app.state.diagnostics = DiagnosticStore(resolved_config_path, root=diagnostics_root, level=diagnostic_level,
-                                            on_change=lambda: changes.publish('history'))
+        max_history_bytes=diagnostic_limits.history_bytes, max_file_bytes=diagnostic_limits.file_bytes,
+        max_files=diagnostic_limits.files, on_change=lambda: changes.publish('history'))
     protected_paths = (*native_state_paths, app.state.diagnostics.root)
     from allfold.application.browser_runtime import BrowserTaskLock
     app.state.settings_write_lock = threading.RLock()
@@ -233,8 +235,7 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
         on_change=lambda: changes.publish('library-cover-search'),
         on_cover_change=lambda journal_key: changes.publish('library-cover-image', journal_key))
     app.state.login = LoginCoordinator(electron_bridge, app.state.browser_task_lock, diagnostics=app.state.diagnostics,
-        on_change=lambda: changes.publish('login'),
-        on_manual_preparation_change=lambda services: changes.publish_resources('paper-availability', services))
+        on_change=lambda: changes.publish('login'))
     app.state.workspace_tasks = WorkspaceTaskHost(resolved_config_path,
         browser_lock=app.state.browser_task_lock, bridge=electron_bridge,
         diagnostics=app.state.diagnostics, login=app.state.login, pacing_state=pacing,
@@ -257,17 +258,17 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
     app.state.workspace_context_changed = workspace_context_changed
     electron_bridge.access_pages_closed = app.state.login.invalidate_pages
     def page_limits():
-        from allfold.config import WorkflowConfig
         accepted = app.state.workspace_tasks.accepted
-        return (accepted.config.workflow if accepted is not None else WorkflowConfig()).page_limits()
+        return (accepted.config.workflow if accepted is not None else DEFAULT_WORKFLOW).page_limits()
     electron_bridge.page_limits = page_limits
+    startup = app.state.workspace_tasks.accepted
+    electron_bridge.workflow_timing = (startup.config.workflow if startup is not None else DEFAULT_WORKFLOW).browser_timing()
     app.state.reset_confirmation = None
     app.state.reset_lock = threading.Lock()
     admission_lock = app.state.settings_write_lock
 
     def login_state():
-        saved = app.state.workspace_tasks.read_browser_services()
-        return JSONResponse(jsonable_encoder(app.state.login.snapshot(saved)))
+        return JSONResponse(jsonable_encoder(app.state.research.access_state()))
 
     @app.get("/api/login/state")
     def read_login():
@@ -281,12 +282,9 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
         if not _csrf_valid(body.csrf_token, csrf_token):
             return JSONResponse({"message": "Invalid or missing CSRF token."}, status_code=403)
         try:
-            if (body.service_id is None) == (body.service_ids is None):
-                raise ValueError('Choose Manual Visit or select CARSI Services')
-            accept_task_configuration(app)
+            accept_task_configuration(app, allow_unusable_workspace=True)
             with app.state.settings_write_lock:
-                result = app.state.login.start(resolved_config_path, manual_service_id=body.service_id,
-                    service_ids=body.service_ids, inputs=app.state.workspace_tasks.capture_inputs(credentials=False))
+                result = app.state.research.prepare_access(body.service_ids)
             return JSONResponse(jsonable_encoder(result))
         except (ValueError, OSError, RuntimeError, PaperStorageError) as error:
             return JSONResponse({"message": str(error)}, status_code=409)
@@ -381,8 +379,8 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
 
     def submitted_settings(form):
         values = settings_form_from_submission(form)
-        draft, issues = settings_draft_from_form(values)
         disk = load_settings(resolved_config_path)
+        draft, issues = settings_draft_from_form(values, workflow_base=disk.draft.workflow)
         dirty = draft is None or draft != disk.draft
         return values, draft, issues, disk, dirty
 
@@ -639,7 +637,9 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
 
     def respond_to_save(request, form, effects):
         values = settings_form_from_submission(form)
-        draft, form_issues = settings_draft_from_form(values)
+        with app.state.settings_write_lock:
+            disk = load_settings(config_path)
+        draft, form_issues = settings_draft_from_form(values, workflow_base=disk.draft.workflow)
         if draft is None:
             return settings_response(request,
                 _settings_result_context(
@@ -650,8 +650,6 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
                 ),
             )
 
-        with app.state.settings_write_lock:
-            disk = load_settings(config_path)
         plan = plan_settings_deletions(disk.draft, draft)
         proof = hmac.new(deletion_key, repr((draft, plan)).encode("utf-8"), hashlib.sha256).hexdigest()
         approved = (

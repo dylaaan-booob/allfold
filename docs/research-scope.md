@@ -39,7 +39,11 @@ Import skips existing Journals and preserves their saved Service. New registry e
 
 CARSI Service names must match the bundled CARSI catalog's `production` exactly. A shared file's `svc_...` identifiers are local to its author and are never treated as portable identities. Import reuses the receiving configuration's matching Service or creates a new local identity. An explicit Journal → CARSI choice, such as INFORMS Journal on Computing → EBSCO, does not require GOKB to prove that access relationship.
 
-Manual Services use a user-supplied public HTTP(S) URL and do not enter automatic CARSI authentication. Missing or invalid URLs require attention; Allfold does not invent an institutional login URL. A Journal may remain Unresolved.
+Direct Services use a user-supplied public HTTP(S) URL. Research Scope
+represents them with `manual`. Prepare uses that saved entry, and dependent
+tasks can reach it as needed. When the entry requires sign-in or verification,
+Allfold waits for the user on the relevant page. Missing or invalid URLs require
+attention. A Journal may remain Unresolved.
 
 For Journals without a supplied valid Service, the Import Preview offers optional GOKB resolution. It follows all Current TIPP pages and retains the associated Journal UUIDs, Platforms, Packages and candidate products. Multiple GOKB identities or CARSI products remain visible for a Journal-level choice. A unique reliable candidate may fill an empty default. Existing Journal associations and explicit choices take precedence. Confirm saves the verified Preview.
 
@@ -86,7 +90,7 @@ For identifiers, assignments or a supplied Service, use a table. Column order is
 | Annals of Applied Statistics | 1932-6157 | Project Euclid | manual | https://projecteuclid.org/ |
 ```
 
-A supplied CARSI production must match the bundled CARSI catalog exactly. An existing CARSI Service for that production is reused with its local ID and settings preserved. A new Service uses the official URL; an imported CARSI URL is never trusted. `manual` requires the supplied public HTTP(S) URL, and a same-name local Manual Service with different settings remains a conflict. A blank Service means Unresolved unless the user opts into GOKB and a unique reliable candidate is found. Choosing Unresolved explicitly in Preview keeps it unresolved. A valid supplied Service skips GOKB even when the query option is enabled. Service choices are configuration-local preferences, not proof of access or entitlement.
+A supplied CARSI production must match the bundled CARSI catalog exactly. An existing CARSI Service for that production is reused with its local ID and settings preserved. A new Service uses the official URL; an imported CARSI URL is never trusted. `manual` requires the supplied public HTTP(S) URL, and a same-name local Direct Service with different settings remains a conflict. A blank Service means Unresolved unless the user opts into GOKB and a unique reliable candidate is found. Choosing Unresolved explicitly in Preview keeps it unresolved. A valid supplied Service skips GOKB even when the query option is enabled. Service choices are configuration-local preferences, not proof of access or entitlement.
 
 To share independent Services, include their definitions by name:
 

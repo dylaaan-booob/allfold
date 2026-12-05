@@ -203,6 +203,16 @@ test('the current Custom range limit governs every batch without a hardcoded 100
   await large.run({first:1,last:1200});
   assert.equal(large.ops.filter(op=>op==='export').length,1);
 });
+test('WoS starts at the saved Direct entry and exports its own results without Prepare',async t=>{
+  const f=fixture(t,{query:true}),entry='https://library.example/start-wos',navigated=[];
+  f.browser.tabs.clear();f.replacePage('about:blank');
+  f.browser.navigateServiceTarget=async(_data,url)=>{navigated.push(url);f.replacePage(url);};
+  f.browser.navigate=(url,options)=>f.browser.navigateServiceTarget({},url,options);
+  const result=await f.runQuery({access_url:entry});
+  assert.deepEqual(navigated,[entry,advanced]);
+  assert.equal(result.total,94);
+  assert.equal((await f.run({page_id:result.page_id,access_url:entry})).page_id,result.page_id);
+});
 test('WoS query and consecutive exports keep the prepared page/document while another tab is visible',async t=>{
   const f=fixture(t,{query:true}),tab=f.browser.tabs.get(71);
   const identity={...preparedIdentity,service_scope:{...preparedIdentity.service_scope,

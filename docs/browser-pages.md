@@ -43,7 +43,7 @@ admission creates no pages or registry-private page pool.
 | --- | --- | --- |
 | Task page | Work pages, helpers, popups, intermediate pages and retained download sources count against both managed limits | The captured task resource owner closes them on success, failure and cancellation |
 | Access context | One retained target per saved Service; these use the same managed limits | Replacement, scoped invalidation, idle eviction, physical close or Session shutdown |
-| User page | Explicit user creation has its own fixed limit of 16; a task cannot relabel its residue as user-owned | Explicit user close or shutdown |
+| User page | Explicit user creation has its own configurable capacity, default 16. User ownership applies only to explicit user actions | Explicit user close or shutdown |
 | Manual wait | Keeps the original task/access resource owner and its existing slots | The original parent deadline/cancellation and cleanup still apply |
 
 The managed global count includes **task and access-context pages together**.
@@ -93,7 +93,7 @@ captured task owner.
 
 ## Retention and authorization
 
-Successful Prepare and Manual Visit may retain the actual Service target. Search,
+Successful Prepare and on-demand access may retain the actual Service target. Search,
 detail and IdP pages close at settlement. Service targets that a business step
 needs can be borrowed or pinned for that step. Regular readers and reusable
 streams use the Session independently of retained tabs.
@@ -120,31 +120,35 @@ source reusable; its owner-free late-item guard leaves only on actual destructio
 The native access context is indexed by configuration scope and Service UUID.
 The actual Page ID is sent to Python when a retained page closes. This releases
 the displayed handle and preserves the Service's last observed Prepare result.
-WoS Query can open a fresh query page after the previously visited Manual target
-is evicted. The workflow still requires an explicit Manual Visit before admission.
+WoS Query can open a fresh query page. For a Direct Service it uses the saved
+entry when there is no current target, then navigates to Advanced Search.
 WoS Export validates its exact workflow results Document and supported overlay.
 Before a native export is issued, a recognized authentication block can restore
 the same results route. The workflow checks the original result count, loans the
 new Document and uses its current Page ID in later batches.
 A scoped Service edit drains affected uses before `invalidate_access` can close
 that Service's target.
+CARSI Portal retains the observed target origins for cooldown checks until
+Browser Session Reset clears them.
 
 ## Configuration and effect timing
 
 | `workflow` field | Default | Legal range | Meaning |
 | --- | ---: | ---: | --- |
-| `managed_page_global_limit` | 16 | 4–64 | All managed task and access-context pages together |
-| `managed_page_service_limit` | 4 | 3–16 | Managed pages in one trusted Service/public bucket |
+| `managed_page_global_limit` | 16 | At least 4 | All managed task and access-context pages together |
+| `managed_page_service_limit` | 4 | At least 3 | Managed pages in one trusted Service/public bucket |
+| `user_page_limit` | 16 | At least 1 | User-owned pages, including the user's popups |
 
-The authenticated Bridge sends the accepted limit pair with `ready`. When
-acceptance changes either limit, the same configuration supplies the
+The managed minimums leave space for the actual preparation reservations.
+The authenticated Bridge sends the accepted limits with `ready`. When
+acceptance changes a limit, the same configuration supplies the
 `page_limits` notification. The Bridge checks the current accepted pair under
 its send lock and drops superseded notifications. External YAML edits first
 pass through the existing acceptance boundary.
 Ordinary drafts, validation failures and Compare-and-Write conflicts retain their
 existing behavior.
 
-Saving the same pair is a no-op. An increase wakes eligible queued admissions.
+Saving the same limits is a no-op. An increase wakes eligible queued admissions.
 A decrease preserves existing physical pages and all already-granted unconsumed
 tickets, including a popup ticket split before or after the update. Those tickets
 remain with their original owners through consumption, cancellation, owner exit
@@ -152,6 +156,15 @@ or Session close. Usage may temporarily exceed a lowered limit; only new ticket
 requests must fit the effective global and Service caps. Queue deadlines, owner
 validation and cancellation still apply, and every created page consumes a real
 grant.
+
+Set Browser timings under `workflow` in the monitor YAML and restart Allfold.
+The startup Bridge message configures `browser_task_seconds` (600),
+`page_load_seconds` (85), `short_query_seconds` (30 for short cover operations),
+`cover_request_seconds` (20 for the Cover HTTP request and read),
+`browser_refresh_attempts` (2), `browser_refresh_delay_seconds` (0.35 initial
+backoff), and `browser_rate_limit_delay_seconds` (1 for a 429 without a valid
+Retry-After). Existing execution and navigation owners keep their task deadline.
+Valid upstream Retry-After values remain effective.
 
 ## Native evidence and limits
 

@@ -26,6 +26,10 @@ const {BrowserRuntime}=require('../src/browser/browser-runtime.cjs');
     new URL(path,ebscoPdf).href);
   const serve=(request,response)=>{requests.push({url:request.url,referer:request.headers.referer,method:request.method});
     const current=new URL(request.url,'http://fixture.invalid');
+    if(current.pathname==='/direct-ebsco-entry') {
+      response.writeHead(302,{location:'https://search.ebscohost.com/Community.aspx'});
+      response.end();return;
+    }
     const ebscoHub='<a href="'+ebscoProfile+'/search">Search the collection</a>';
     const subframePost=ebscoMode==='profile-postback-subframe';
     const multiProfile=ebscoMode==='profile-postback-several';
@@ -159,6 +163,16 @@ const {BrowserRuntime}=require('../src/browser/browser-runtime.cjs');
     }
     if(request.url==='/snapshot-resource'){response.writeHead(200,{'content-type':'text/plain','cache-control':'no-store'});response.end('resource');return;}
     if(request.url==='/snapshot-script'){response.end('');return;}
+    if(request.url==='/access-entry'){
+      response.writeHead(200,{'content-type':'text/html','set-cookie':'completion_access=fixture; Path=/; SameSite=Lax'});
+      response.end('<!doctype html><h1>Direct Service</h1>');return;
+    }
+    if(request.url==='/gated-paper'){
+      response.writeHead(200,{'content-type':'text/html','cache-control':'no-store'});
+      response.end((request.headers.cookie || '').includes('completion_access=fixture')?page:
+        '<!doctype html><h1>Sign in</h1><form><input type="password"><button>Sign in</button></form>');
+      return;
+    }
     if(request.url==='/hydrated-pdf'){delayedPDF=response;return;}
     if(request.url.includes('redirect-reader=1')){response.writeHead(302,{location:request.url.replace('redirect-reader=1','final=1')});response.end();return;}
     if(request.url.includes('internal-redirect=1')){response.writeHead(302,{location:'http://127.0.0.1:'+server.address().port+'/forbidden'});response.end();return;}
@@ -204,6 +218,21 @@ const {BrowserRuntime}=require('../src/browser/browser-runtime.cjs');
       ['P3','R037','http://www.nature.com:'+port+'/actual/Case.PDF?sig=A%2FB&k=2'],['P3','R037','http://www.nature.com:'+port+'/Full.pdf'],['P4','R037','http://www.nature.com:'+port+'/platform.PDF']]);
     assert.equal(composite.pdf_clues.status,'complete');assert.ok(Date.parse(composite.pdf_clues.observed_at));
     assert.deepEqual(requests.map(item=>item.url),['/actual/Article'],'precollection does not request candidates');
+    const serviceOrigin='http://www.nature.com:'+port;
+    const directCompletion=await invoke('extract_paper_metadata',{...scoped,
+      identity:{confirmed_article_url:serviceOrigin+'/gated-paper'},access_url:serviceOrigin+'/access-entry'});
+    assert.equal(directCompletion.outcome,'retrieved',JSON.stringify(directCompletion));
+    assert.equal(directCompletion.metadata.abstract,'A complete result.');
+    assert.deepEqual(requests.map(item=>item.url),['/gated-paper','/access-entry','/gated-paper']);
+    const staleAccess=browser.serviceContext(scoped).tab.id;
+    await browser.partition.cookies.remove(serviceOrigin,'completion_access');
+    const resumedCompletion=await invoke('extract_paper_metadata',{...scoped,
+      identity:{confirmed_article_url:serviceOrigin+'/gated-paper'},access_url:serviceOrigin+'/access-entry'});
+    assert.equal(resumedCompletion.outcome,'retrieved',JSON.stringify(resumedCompletion));
+    assert.equal(resumedCompletion.metadata.abstract,'A complete result.');
+    assert.deepEqual(requests.map(item=>item.url),['/gated-paper','/access-entry','/gated-paper']);
+    assert.equal(browser.tabs.has(staleAccess),false);
+    await browser.closePage(browser.serviceContext(scoped).tab);
     page=article('<base href="../assets/"><meta name="citation_pdf_url" content="Body.PDF">',
       '<script>fetch("/snapshot-script");document.querySelector(".abstract").textContent="Rendered abstract.";</script>'+
       '<iframe src="/snapshot-resource"></iframe><img src="/snapshot-resource">');
@@ -480,9 +509,16 @@ const {BrowserRuntime}=require('../src/browser/browser-runtime.cjs');
         browser.retainAccessPage(retained,scoped);
       });
     };
-    await prepareEbsco();
     let licensed={...scoped,prepared_source:'ebsco',
       identity:{doi:'10.5555/fixture'},target_title:'Licensed fixture'};
+    const directEntry={...licensed,service_entry:null,access_url:'http://www.nature.com:'+port+'/direct-ebsco-entry'};
+    assert.equal(browser.serviceContext(directEntry),null);
+    const unprepared=await invoke('extract_paper_pdf_clues',directEntry);
+    assert.equal(unprepared.pdf_clues?.candidates[0]?.url,ebscoPdf,JSON.stringify(unprepared));
+    assert.ok(requests.some(request=>request.url==='/direct-ebsco-entry'));
+    retained=browser.serviceContext(directEntry)?.tab;
+    assert.equal(retained?.view.webContents.getURL(),'https://search.ebscohost.com/Community.aspx');
+    await prepareEbsco();
     const freshProfile=async()=>{await prepareEbsco();licensed={...licensed,target_page_id:retained.id};};
     const found=await invoke('extract_paper_pdf_clues',licensed);
     assert.equal(found.outcome,'retrieved',JSON.stringify({found,requests}));

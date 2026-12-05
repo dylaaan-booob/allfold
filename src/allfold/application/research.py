@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from collections import OrderedDict
 from contextlib import nullcontext
 from dataclasses import asdict, dataclass, field
 from functools import partial
+import json
+from itertools import islice
 import logging
 from threading import Event, Thread
 import time
@@ -14,8 +15,9 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 from allfold.application.browser_runtime import ElectronDisconnected
+from allfold.application.browser_services import paper_access_scope
 from allfold.application.library_sources import RepositorySources, configured_scope
-from allfold.application.paper_projection import material_page_payload
+from allfold.application.paper_projection import material_page_payload, version_relations_payload
 from allfold.application.research_queries import (
     ConceptSearch, ExactSearch, KeywordSearch, RelationSearch, SearchPlan, SearchQuery,
     is_short_search, prepare_search, provider_query_guide,
@@ -24,6 +26,7 @@ from allfold.application.workspace_tasks import CapturedTaskInputs, WorkspaceTas
 from allfold.application.wos_discovery import WoSBrowserQuery
 from allfold.identifiers import strong_identifiers
 from allfold.integrations.openalex_credentials import OpenAlexCredentialError
+from allfold.pagination import PageLimit, PageOffset, fetch_limit, next_offset
 from allfold.persistence.paper_database import PaperDatabaseBusy, PaperDatabaseMissing
 from allfold.persistence.paper_models import DirectIdentity, MaterialId, ResearchContext, SearchCandidate
 from allfold.persistence.paper_repository import InvalidPaperState, PaperNotFoundError, PaperStorageError, StaleWriteError
@@ -96,7 +99,7 @@ class ReadRequest(BaseModel):
     scope: Literal['workspaces', 'context', 'staging', 'papers', 'exclusions', 'library_papers',
                    'search_history', 'search', 'current_results', 'new_records', 'paper',
                    'completion', 'query_guide',
-                   'relation_facts', 'configured_sources']
+                   'relation_facts', 'configured_sources', 'access']
     repository_id: UUID | None = None
     workspace_id: UUID | None = None
     search_id: UUID | None = None
@@ -104,16 +107,16 @@ class ReadRequest(BaseModel):
     staging_id: UUID | None = None
     source_key: Annotated[str, StringConstraints(min_length=1, max_length=1024)] | None = None
     fields: tuple[Literal['abstract', 'terms', 'dates', 'relations', 'sources'], ...] = ()
-    offset: int = Field(default=0, ge=0, le=2**63 - 102)
-    limit: int = Field(default=40, ge=1, le=100)
+    offset: PageOffset = 0
+    limit: PageLimit | None = None
 
 
 class ScreeningRequest(BaseModel):
     model_config = ConfigDict(extra='forbid', frozen=True)
 
     action: Literal['select', 'exclude', 'undo_exclusion', 'reset_staging']
-    records: tuple[RecordRef, ...] = Field(default=(), max_length=100)
-    exclusion_ids: tuple[UUID, ...] = Field(default=(), max_length=100)
+    records: tuple[RecordRef, ...] = ()
+    exclusion_ids: tuple[UUID, ...] = ()
 
     @model_validator(mode='after')
     def validate_items(self):
@@ -162,8 +165,6 @@ _DETAIL_FIELDS = {
 }
 _WORKSPACE_LISTS = {'staging': 'list_staging', 'exclusions': 'list_exclusions', 'search_history': 'list_search_history'}
 _SEARCH_READS = {'search', 'current_results', 'new_records', 'relation_facts'}
-_TEMP_RELATION_SEARCHES = 32
-_TEMP_RELATION_FACTS = 100
 
 
 def _candidate(record):
@@ -182,25 +183,44 @@ def _record_detail(detail, fields):
     if detail.metadata is not None:
         include = _BIBLIOGRAPHY.union(*(_DETAIL_FIELDS[name] for name in fields))
         data['metadata'] = detail.metadata.model_dump(mode='json', include=include)
+        if 'relations' in fields:
+            data['metadata']['version_relations'] = version_relations_payload(detail.version_relations)
     return data
 
 
 def _page(items, query):
-    return dict(items=items[:query.limit], next_offset=query.offset + query.limit if len(items) > query.limit else None)
+    return dict(items=items[:query.limit], next_offset=next_offset(len(items), query.offset, query.limit))
 
 
 class ResearchService:
     def __init__(self, host: WorkspaceTaskHost, *, login, bridge, browser_lock, publish, completion=None, materials=None):
         self.host, self._publish = host, publish
         self.completion, self._materials = completion, materials
+        self._login = login
         self._wos = WoSBrowserQuery(login, bridge=bridge, browser_lock=browser_lock, workspace_tasks=host)
         # The Host's settings admission lock also orders Search admission, batch
         # commits, cancellation and Workspace screening.
         self._jobs = {}
         self._short_queries: dict[Event, ResearchTarget] = {}
-        self._relation_facts = OrderedDict()
+        self._relation_binding = None
+        self._relation_facts = {}
 
     def read(self, query: ReadRequest) -> dict:
+        if query.scope == 'access':
+            if query.staging_id is not None:
+                raise ValueError('Access requires a saved Paper')
+            if query.paper_id is None:
+                return self.access_state()
+            if query.repository_id is None:
+                raise ValueError('Paper Access requires repository_id')
+            with self.host.research_repository(read_only=True, expected_repository_id=query.repository_id) as repository:
+                paper = repository.get(query.paper_id)
+                saved = self.host.read_browser_services()
+                service_id, assignment, service_ids = paper_access_scope(paper.metadata, saved)
+                state = self._login.snapshot(saved)
+                return state | {'repository_id': repository.repository_id,
+                    'paper': dict(id=paper.id, assignment=assignment, service_id=service_id, service_ids=service_ids),
+                    'services': [row for row in state['services'] if row['id'] in service_ids]}
         if query.scope == 'query_guide':
             configuration = self.host.accepted
             return provider_query_guide(configuration.browser if configuration else None)
@@ -220,9 +240,15 @@ class ResearchService:
                 raise
             return dict(repository_id=None, items=[], next_offset=None)
 
+    def access_state(self):
+        return self._login.snapshot(self.host.read_browser_services())
+
+    def prepare_access(self, service_ids):
+        return self._login.start(self.host.config_path, service_ids=service_ids)
+
     def _read(self, repository, query):
         scope, workspace, search = query.scope, query.workspace_id, query.search_id
-        paging = dict(limit=query.limit + 1, offset=query.offset)
+        paging = dict(limit=fetch_limit(query.limit), offset=query.offset)
         if scope == 'completion':
             if query.paper_id is None:
                 raise ValueError('Completion status requires paper_id')
@@ -245,7 +271,8 @@ class ResearchService:
             registry = self.host.peek() if ref.paper_id is not None else None
             gate = registry.paper_gate() if registry is not None and registry._identity == repository.database_identity else nullcontext()
             with gate:
-                detail = repository.get_literature(workspace, **ref.model_dump())
+                detail = repository.get_literature(workspace, **ref.model_dump(),
+                    include_versions=bool({'dates', 'relations'}.intersection(query.fields)))
                 paper = _record_detail(detail, query.fields)
                 if ref.paper_id is not None:
                     paper['workspaces'] = repository.paper_workspaces(ref.paper_id)
@@ -258,8 +285,10 @@ class ResearchService:
             revision, context = repository.get_context_snapshot(workspace)
             return dict(context=context, revision=revision)
         if scope == 'papers':
-            return _page(repository.list_workspace_papers(workspace, **paging), query)
+            return _page(repository.list_workspace_papers(workspace, include_abstract='abstract' in query.fields, **paging), query)
         if scope in _WORKSPACE_LISTS:
+            if scope == 'staging':
+                paging['include_abstract'] = 'abstract' in query.fields
             items = getattr(repository, _WORKSPACE_LISTS[scope])(workspace, **paging)
             if scope == 'search_history':
                 items = [self._history(item) for item in items]
@@ -271,12 +300,17 @@ class ResearchService:
             if scope == 'search':
                 return {'search': history}
             if scope == 'relation_facts':
-                retained = self._relation_facts.get((repository.database_identity, repository.repository_id, workspace, search))
-                items, truncated = retained if retained is not None else ((), False)
+                self._bind_relation_facts(repository)
+                retained = self._relation_facts.get((workspace, search))
+                items, truncated = retained if retained is not None else ({}, False)
+                limit = paging['limit']
+                start = min(query.offset, len(items))
+                stop = None if limit is None else min(len(items), start + limit)
+                facts = tuple(islice(items.values(), start, stop))
                 return {'search': history, 'available': retained is not None, 'truncated': truncated,
-                        **_page(items[query.offset:query.offset + query.limit + 1], query)}
+                        **_page(facts, query)}
             items = repository.list_search_results(workspace, search,
-                view='new' if scope == 'new_records' else 'current', **paging)
+                view='new' if scope == 'new_records' else 'current', include_abstract='abstract' in query.fields, **paging)
             return {'search': history, **_page(items, query)}
         raise ValueError('Unsupported Read scope')
 
@@ -480,9 +514,10 @@ class ResearchService:
             if empty_scope:
                 outcome = keyword_aggregate(None, query, plan.issns)
             else:
-                with self.host.factory.open(cancel_event=cancel, request_guard=guard, deadline=time.monotonic() + 30,
+                with self.host.factory.open(cancel_event=cancel, request_guard=guard,
+                                            deadline=time.monotonic() + inputs.config.workflow.short_query_seconds,
                                             mailto=inputs.config.crossref_mailto, providers=(query.provider,),
-                                            credential=inputs.credential) as clients:
+                                            credential=inputs.credential, limits=inputs.config.workflow.provider_http) as clients:
                     client = clients.provider(query.provider)
                     outcome = (concept_lookup(client, query) if isinstance(query, ConceptSearch)
                                else keyword_aggregate(client, query, plan.issns,
@@ -563,25 +598,30 @@ class ResearchService:
         target = job.target
         with self.host.research_repository(job.inputs, expected_repository_id=target.repository_id) as repository:
             self._guard(job)
-            key = (repository.database_identity, repository.repository_id, target.workspace_id, job.search_id)
+            self._bind_relation_facts(repository)
+            key = target.workspace_id, job.search_id
             if count:
                 repository.save_search_batch(target.workspace_id, job.search_id, (), retrieved_count=0, relation_count=count)
             elif repository.get_search_history(target.workspace_id, job.search_id).ended_at is not None:
                 raise StaleWriteError('This Search no longer has authority to save relations')
-            previous, previous_truncated = self._relation_facts.get(key, ((), False))
-            remaining = _TEMP_RELATION_FACTS - len(previous)
-            sample = unresolved[:remaining]
-            self._relation_facts[key] = previous + sample, previous_truncated or truncated or len(unresolved) > remaining
-            self._relation_facts.move_to_end(key)
-            while len(self._relation_facts) > _TEMP_RELATION_SEARCHES:
-                self._relation_facts.popitem(last=False)
+            facts, previous_truncated = self._relation_facts.get(key, ({}, False))
+            for fact in unresolved:
+                facts.setdefault(json.dumps(fact, sort_keys=True, separators=(',', ':')), fact)
+            self._relation_facts[key] = facts, previous_truncated or truncated
+
+    def _bind_relation_facts(self, repository):
+        _, epoch = self.host.capture_paper_configuration()
+        binding = repository.database_identity, repository.repository_id, epoch
+        if self._relation_binding != binding:
+            self._relation_facts.clear()
+            self._relation_binding = binding
 
     def clear_relation_facts(self, database_identity, repository_id, workspace_id):
         with self.host.settings_lock:
-            prefix = database_identity, repository_id, workspace_id
-            for key in tuple(self._relation_facts):
-                if key[:3] == prefix:
-                    del self._relation_facts[key]
+            if self._relation_binding is not None and self._relation_binding[:2] == (database_identity, repository_id):
+                for key in tuple(self._relation_facts):
+                    if key[0] == workspace_id:
+                        del self._relation_facts[key]
 
     def _retrieve(self, job, query):
         from allfold.application.provider_search import SearchOutcome, exact_lookup, keyword_search, relation_search
@@ -604,7 +644,7 @@ class ResearchService:
                 raise
             except (ElectronDisconnected, ValueError):
                 return SearchOutcome('access_unavailable',
-                    detail='WoS access is unavailable. Prepare or Visit the saved Web of Science Service.')
+                    detail='WoS access is unavailable for the saved Web of Science Service. Check Settings Access.')
             reasons = {'caller_limit': 'limit_reached', 'export_failed': 'upstream_failure',
                        'query_failed': 'upstream_failure', 'timeout': 'budget_exhausted',
                        'authority_revoked': 'interrupted', 'cleanup_unconfirmed': 'application_error'}
@@ -613,7 +653,8 @@ class ResearchService:
 
         with self.host.factory.open(cancel_event=job.cancel, request_guard=lambda: self._guard(job),
                                     deadline=None, mailto=job.inputs.config.crossref_mailto,
-                                    providers=(query.provider,), credential=job.inputs.credential) as clients:
+                                    providers=(query.provider,), credential=job.inputs.credential,
+                                    limits=job.inputs.config.workflow.provider_http) as clients:
             client = clients.provider(query.provider)
             if isinstance(query, ExactSearch):
                 return exact_lookup(client, namespace=query.namespace, identifiers=job.plan.facts['identifiers'], batch=batch,

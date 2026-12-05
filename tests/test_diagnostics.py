@@ -1,6 +1,7 @@
 """Public store tests use only disposable configuration/log roots."""
 import io
 import json
+from uuid import UUID
 import zipfile
 
 from allfold.diagnostics import DiagnosticStore
@@ -14,7 +15,9 @@ def bundle(store, task_id=None):
 def test_pdf_source_observations_export_without_worker_file_io_or_private_data(tmp_path, monkeypatch):
     store=DiagnosticStore(tmp_path/'config.yaml',root=tmp_path/'logs')
     monkeypatch.setattr(store,'event',lambda *_args,**_kwargs: (_ for _ in ()).throw(AssertionError('No worker diagnostic file I/O')))
-    assert store.record_pdf_source(dict(paper_id='11111111-1111-4111-8111-111111111111',attempt=1,
+    identity = dict(paper_id='11111111-1111-4111-8111-111111111111', attempt=1,
+                    repository_id='22222222-2222-4222-8222-222222222222', task_id='original')
+    assert store.record_pdf_source(dict(identity,
         pdf_stage='P3',pdf_rule='GENERIC',pdf_reason='access-blocked',pdf_attempt=1,
         source_origin='https://publisher.example.org/',url='https://publisher.example.org/body?Signature=PRIVATE',
         cookie='PRIVATE',html='<html>PRIVATE</html>'))
@@ -22,11 +25,17 @@ def test_pdf_source_observations_export_without_worker_file_io_or_private_data(t
     assert 'pdf_source_result' in exported['events.jsonl'] and 'access-blocked' in exported['events.jsonl']
     assert 'PRIVATE' not in ''.join(exported.values())
     service_id='svc_'+'1'*32
-    assert store.record_pdf_source(dict(paper_id='11111111-1111-4111-8111-111111111111',attempt=1,
+    assert store.record_pdf_source(dict(identity,
         pdf_stage='P4',pdf_rule='R060',pdf_reason='service-unprepared',pdf_attempt=1,service_id=service_id,
         cookie='PRIVATE',url='https://publisher.example.org/body?Signature=PRIVATE'))
+    for attempt in range(2, 259):
+        assert store.record_pdf_source(dict(identity, pdf_stage='P5', pdf_rule='OPENALEX',
+            pdf_reason='not-found', pdf_attempt=attempt))
+    for paper in range(1, 66):
+        assert store.record_pdf_source(dict(identity, paper_id=str(UUID(int=paper)), task_id=f'other_{paper}',
+            pdf_stage='P5', pdf_rule='OPENALEX', pdf_reason='not-found', pdf_attempt=1))
     scoped=bundle(store)['events.jsonl']
-    assert 'service-unprepared' in scoped and service_id in scoped and 'PRIVATE' not in scoped
+    assert 'access-blocked' in scoped and 'service-unprepared' in scoped and service_id in scoped and 'PRIVATE' not in scoped
     assert 'pdf_source_result' not in bundle(DiagnosticStore(tmp_path/'config.yaml',root=tmp_path/'logs'))['events.jsonl']
 
 
@@ -196,7 +205,7 @@ def test_logs_confirmation_survives_wait_and_remains_single_use(tmp_path, monkey
 
 def test_bounded_history_rotation_and_native_failure_remain_visible_after_restart(tmp_path):
     store = DiagnosticStore(tmp_path / 'config.yaml', root=tmp_path / 'logs', runtime_id='first',
-                            max_file_bytes=1024, max_files=2, max_history=3)
+                            max_file_bytes=1024, max_files=5, max_history_bytes=2048)
     for index in range(20):
         task = f'run_{index}'
         store.begin('covers', task)
@@ -208,19 +217,20 @@ def test_bounded_history_rotation_and_native_failure_remain_visible_after_restar
     store.native_status({'available': False, 'incomplete': True, 'write_failures': 2,
                          'cookie': 'secret'})
     current = store.history()
-    assert len(current['records']) == 3
+    retained = len(current['records'])
+    assert 0 < retained < 20 and current['records'][0]['task_id'] == 'run_19'
     assert current['integrity']['native']['incomplete']
     assert current['records'][0]['details']['results'][0]['outcome'] == 'confirmed'
     assert 'pdf_outcome' not in current['records'][0]['details']['results'][0]
     restarted = DiagnosticStore(tmp_path / 'config.yaml', root=tmp_path / 'logs', runtime_id='second',
-                                max_file_bytes=1024, max_files=2, max_history=3)
+                                max_file_bytes=1024, max_files=5, max_history_bytes=2048)
     data = bundle(restarted)
     manifest = json.loads(data['manifest.json'])
     assert manifest['integrity']['rotated_files'] > 0
-    assert manifest['integrity']['evicted_history'] == 17
+    assert manifest['integrity']['evicted_history'] == 20 - retained
     assert 'private research title' not in ''.join(data.values())
     files = list((store.root / 'scopes' / store.scope_id / 'python').glob('events*'))
-    assert len(files) == 2
+    assert len(files) == 5
     assert all(path.stat().st_size <= 1024 for path in files)
 
 
@@ -307,7 +317,7 @@ def test_effective_level_filters_optional_details_but_keeps_business_results(tmp
     assert store.history()['records'][0]['outcome'] == 'completed'
 
 
-def test_recent_export_uses_one_seven_day_utc_window_but_task_export_keeps_older_evidence(tmp_path, monkeypatch):
+def test_export_keeps_all_retained_dates_and_explicit_workflow_selection(tmp_path, monkeypatch):
     import allfold.diagnostics as diagnostics
 
     clock = ['2020-01-01T00:00:00.000Z']
@@ -339,22 +349,19 @@ def test_recent_export_uses_one_seven_day_utc_window_but_task_export_keeps_older
     assert len(export_times) == 1
     manifest = json.loads(recent['manifest.json'])
     assert manifest['exported_at'] == '2026-11-03T10:00:00.000Z'
-    assert manifest['collection_range'] == {
-        'from': '2026-10-27T10:00:00.000Z', 'to': '2026-11-03T10:00:00.000Z',
-        'days': 7, 'intentionally_limited': True}
-    assert manifest['integrity']['range_excluded_history'] == 3
-    assert manifest['integrity']['range_excluded_events'] > 0
+    assert manifest['time_range'] == {'from': '2020-01-01T00:00:00.000Z', 'to': '2026-11-03T10:00:00.001Z'}
+    expected = {'old_task', 'before_boundary', 'at_boundary', 'recent_task', 'future_task'}
     records = json.loads(recent['summary.json'])['records']
-    assert {record['task_id'] for record in records} == {'at_boundary', 'recent_task'}
+    assert {record['task_id'] for record in records} == expected
     events = [json.loads(line) for line in recent['events.jsonl'].splitlines()]
-    assert {event['task_id'] for event in events if 'task_id' in event} == {'at_boundary', 'recent_task'}
+    assert {event['task_id'] for event in events if 'task_id' in event} == expected
     assert manifest['retained_runtime_ids'] == ['current_runtime', 'old_runtime']
 
     explicit = bundle(restarted, 'old_task')
     assert {record['task_id'] for record in json.loads(explicit['summary.json'])['records']} == {'old_task'}
     assert any(event['runtime_id'] == 'old_runtime' for event in
                (json.loads(line) for line in explicit['events.jsonl'].splitlines()))
-    assert json.loads(explicit['manifest.json'])['collection_range'] is None
+    assert json.loads(explicit['manifest.json'])['collection'] == 'workflow'
 
 
 def test_diagnostics_reopen_keeps_login_and_drops_retired_monitor_observations(tmp_path):
@@ -376,3 +383,33 @@ def test_diagnostics_reopen_keeps_login_and_drops_retired_monitor_observations(t
     exported = bundle(reopened)
     assert 'retired-search' not in exported['summary.json']
     assert 'PRIVATE_LEGACY_INPUT' not in ''.join(exported.values())
+
+
+def test_history_reopens_more_than_200_records_and_keeps_per_service_results(tmp_path):
+    config, root = tmp_path / 'config.yaml', tmp_path / 'logs'
+    store = DiagnosticStore(config, root=root, runtime_id='current')
+    for index in range(205):
+        assert store.begin('covers', f'cover_{index}')
+    assert store.begin('login', 'login')
+    results = [dict(outcome='opened', service_id=f'svc_{index:032x}') for index in range(105)]
+    assert store.finish('login', 'completed', details={'results': results})
+    reopened = DiagnosticStore(config, root=root, runtime_id='current')
+    records = reopened.history()['records']
+    assert records[0]['details']['results'] == results
+    assert len(records) == 206 and records[-1]['task_id'] == 'cover_0'
+
+
+def test_recent_export_keeps_more_than_the_former_aggregate_byte_limit(tmp_path):
+    size = 2 * 1024 * 1024
+    store = DiagnosticStore(tmp_path / 'config.yaml', root=tmp_path / 'logs', max_file_bytes=size, max_files=5)
+    native = store.root / 'scopes' / store.scope_id / 'electron'
+    native.mkdir(mode=0o700)
+    for file in range(5):
+        record = dict(time='2020-01-01T00:00:00.000Z', source='electron', runtime_id=f'fixture_{file}',
+                      level='info', event='app_started', scope_id=store.scope_id)
+        line = json.dumps(record, separators=(',', ':')) + '\n'
+        count = ((size - len(line)) // len(line)) if file == 0 else (800 * 1024 // len(line))
+        (native / f'events.{file}.jsonl').write_text(line * count)
+    exported = bundle(store)['events.jsonl']
+    assert len(exported.encode()) > 4 * 1024 * 1024
+    assert 'fixture_4' in exported

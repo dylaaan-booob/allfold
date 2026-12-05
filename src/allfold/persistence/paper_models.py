@@ -13,7 +13,7 @@ from pydantic import ConfigDict, Field, StrictInt, StringConstraints, field_vali
 from allfold.source_identity import PreprintPlatform, SerialSource, SourceIdentity, reliable_serial_identifiers
 from allfold.identifiers import normalize_external_id, strong_identifiers
 from allfold.pdf_facts import PdfDiscoveryFacts, discovery_facts_from_records, merge_discovery_facts
-from allfold.paper_dates import date_value, known_preprint_families, preprint_query_refs
+from allfold.paper_dates import date_value
 from allfold.models import (
     Author, CanonicalPaper, CitationCount, DomainModel, EvidenceDate, EvidenceDateKind, ExternalIds, MetadataLookup,
     MetadataSource, NonEmptyStr, ProviderRecordRef, ProviderTopic, ProviderWorkEvidence, merge_metadata_lookups,
@@ -97,8 +97,7 @@ class PaperMetadata(DomainModel):
     first_public_at: str | None = None
 
     @classmethod
-    def from_canonical(cls, paper: CanonicalPaper, *, records: tuple[ProviderWorkEvidence, ...] = (),
-                       first_public_complete=True) -> PaperMetadata:
+    def from_canonical(cls, paper: CanonicalPaper, *, records: tuple[ProviderWorkEvidence, ...] = ()) -> PaperMetadata:
         """Persist bibliography and evidence for the captured direct Paper."""
         fields = paper.model_dump(include={
             "authors", "sources", "journal_issns", "source_identity", "source_name", "volume",
@@ -110,11 +109,6 @@ class PaperMetadata(DomainModel):
                          if item.kind != EvidenceDateKind.PREPRINT and item.publication_type != "preprint"
                          and item.month is not None and item.provider != "repository")
         proof = tuple(item for item in paper.date_evidence if item.kind == EvidenceDateKind.PREPRINT)
-        relations = set(paper.preprint_relations).union(preprint_query_refs(proof))
-        for identity, family in known_preprint_families(records).items():
-            provider, _, record_id = identity.partition(":")
-            relations.add(ProviderRecordRef(provider=provider, record_id=record_id,
-                                           relation="preprint", version_family=family))
         preprints = []
         for item in proof:
             if item.provider not in {"arxiv", "biorxiv", "medrxiv", "europe_pmc", "crossref"} or not item.record_id:
@@ -130,16 +124,11 @@ class PaperMetadata(DomainModel):
                 continue
         facts = discovery_facts_from_records(records, strong_identifiers(paper.external_ids),
                                              preprint_root=paper.metadata.publication_type == "preprint")
-        first_public = paper.metadata.first_public_at
-        if not first_public_complete:
-            qualified_dates = {record.first_public_at for record in records if record.first_public_at}
-            first_public = qualified_dates.pop() if len(qualified_dates) == 1 else None
         return cls.model_validate(paper.metadata.model_dump() | fields | {
             "discovered_at": paper.workflow.discovered_at, "ordinary_dates": ordinary,
             "discovery_facts": facts, "preprint_evidence": proof, "preprints": tuple(preprints),
             "lookups": merge_metadata_lookups((), (lookup for record in records for lookup in record.lookups)),
-            "preprint_relations": tuple(sorted(relations, key=lambda ref: ref.model_dump_json())),
-            "first_public_at": first_public,
+            "preprint_relations": paper.preprint_relations,
         })
 
     @property
@@ -367,7 +356,7 @@ class SearchCandidate:
         try:
             papers = canonicalize_records((record,)).papers
             if papers:
-                return PaperMetadata.from_canonical(papers[0], records=(record,), first_public_complete=False).model_copy(
+                return PaperMetadata.from_canonical(papers[0], records=(record,)).model_copy(
                     update={"discovered_at": None})
         except ValueError:
             pass
@@ -414,11 +403,25 @@ class LiteratureSummary:
 
 
 @dataclass(frozen=True)
+class LiteratureAbstractSummary(LiteratureSummary):
+    abstract: str | None = None
+
+
+@dataclass(frozen=True)
+class VersionRelation:
+    relation: Literal['preprint', 'published']
+    namespace: str
+    identifier: str
+    paper_id: UUID | None
+
+
+@dataclass(frozen=True)
 class LiteratureDetail:
     summary: LiteratureSummary
     metadata: PaperMetadata
     identities: tuple[DirectIdentity, ...]
     material: MaterialRecord | None
+    version_relations: tuple[VersionRelation, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -552,6 +555,7 @@ class PaperRecord:
     revision: int = 0
     download: DownloadRecord | None = None
     completion: CompletionRecord | None = None
+    version_relations: tuple[VersionRelation, ...] = ()
 
     @property
     def body_acquired(self) -> bool:

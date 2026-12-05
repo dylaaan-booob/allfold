@@ -609,7 +609,7 @@
     "attempt_limit": {
       "type": "integer",
       "minimum": 1,
-      "maximum": 4
+      "maximum": 9007199254740991
     },
     "wait_ms": {
       "type": "integer",
@@ -665,6 +665,7 @@
     "pdf_reason": {
       "type": "string",
       "enum": [
+        "attempt-started",
         "response-observed",
         "transferred",
         "pending",
@@ -691,6 +692,7 @@
         "service-ambiguous",
         "service-missing",
         "service-unprepared",
+        "service-unavailable",
         "service-invalidated",
         "redirect-scope",
         "redirect-loop",
@@ -724,7 +726,7 @@
     "pdf_attempt": {
       "type": "integer",
       "minimum": 0,
-      "maximum": 1000000
+      "maximum": 9007199254740991
     },
     "source_origin": {
       "type": "string",
@@ -808,6 +810,10 @@
     "transport_error",
     "dispatch_outcome",
     "recovery_stop",
+    "attempt",
+    "attempt_limit",
+    "wait_ms",
+    "remaining_ms",
     "page_id",
     "source_page_id"
   ],

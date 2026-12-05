@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 import pytest
 
 from allfold.canonicalize import canonicalize_records, completion_metadata
-from allfold.models import ExternalIds, MetadataSource, ProviderWorkEvidence
+from allfold.models import ExternalIds, MetadataSource, ProviderRecordRef, ProviderWorkEvidence
 
 
 def evidence(provider='openalex', record='W1000', **values):
@@ -16,6 +16,7 @@ def test_primary_formal_record_and_dates_are_independent_of_arrival_order():
     preprint = evidence('arxiv', '2201.00001', title='Preprint title', publication_type='preprint',
                         external_ids=ExternalIds(doi='10.5555/preprint', arxiv='2201.00001'),
                         related_dois=('10.5555/formal',),
+                        related_ids=(ProviderRecordRef(provider='doi', record_id='10.5555/formal', relation='published'),),
                         authors=(Author(name='Preprint author'),),
                         dates=(EvidenceDate(kind=Kind.PREPRINT, year=2022, month=1, first_version=True),))
     formal = evidence('crossref', '10.5555/formal', title='Formal title', journal='Journal',
@@ -38,7 +39,7 @@ def test_primary_formal_record_and_dates_are_independent_of_arrival_order():
         assert {d.provider for d in paper.date_evidence} == {'arxiv', 'crossref'}
 
 
-def test_date_inference_uses_public_versions_and_formal_acceptance_only():
+def test_first_public_excludes_later_versions_and_uses_the_earliest_formal_publication():
     from allfold.models import EvidenceDate, EvidenceDateKind as Kind
     records = [evidence('openalex', 'W17', title='Title', journal='Journal', publication_date='2000-01-01',
                         external_ids=ExternalIds(doi='10.5555/date', openalex='W17')),
@@ -49,18 +50,19 @@ def test_date_inference_uses_public_versions_and_formal_acceptance_only():
                         external_ids=ExternalIds(doi='10.5555/preprint'), related_dois=('10.5555/date',),
                         dates=(EvidenceDate(kind=Kind.ACCEPTED, year=2020), EvidenceDate(kind=Kind.PREPRINT, year=2022)))]
     paper = completion_metadata(records)
-    assert paper.metadata.first_public_at is None  # a later preprint version does not establish its first public date
+    assert paper.metadata.first_public_at == '2000-01-01'
     assert any(item.kind==Kind.PUBLISHED_ONLINE and item.year==2021 for item in paper.date_evidence)
     assert any(item.year==2000 and item.kind==Kind.PUBLISHED for item in paper.date_evidence)
 
 
 @pytest.mark.parametrize('year,month,first,expected', [(2020, None, True, '2020'), (2020, 2, True, '2020-02'),
-    (2020, 2, False, None), (2099, 1, True, None)])
+    (2020, 2, False, '2025'), (2099, 1, True, '2025')])
 def test_first_public_requires_established_nonfuture_preprint_date(year, month, first, expected):
     from allfold.models import EvidenceDate, EvidenceDateKind as Kind
     formal = evidence('crossref', 'formal', title='Formal', journal='Journal', publication_type='journal',
         external_ids=ExternalIds(doi='10.5555/formal'), related_dois=('10.5555/preprint',),
-        dates=(EvidenceDate(kind=Kind.ACCEPTED, year=2018), EvidenceDate(kind=Kind.PUBLISHED_ONLINE, year=2019)))
+        related_ids=(ProviderRecordRef(provider='doi', record_id='10.5555/preprint', relation='preprint'),),
+        dates=(EvidenceDate(kind=Kind.ACCEPTED, year=2018), EvidenceDate(kind=Kind.PUBLISHED_ONLINE, year=2025)))
     preprint = evidence('arxiv', '2002.12345', title='Preprint', publication_type='preprint',
         external_ids=ExternalIds(doi='10.5555/preprint', arxiv='2002.12345'),
         dates=(EvidenceDate(kind=Kind.PREPRINT, year=year, month=month, first_version=first),))
@@ -68,10 +70,10 @@ def test_first_public_requires_established_nonfuture_preprint_date(year, month, 
     assert paper.metadata.first_public_at == expected and paper.doi == '10.5555/formal'
 
 
-def test_known_related_preprint_doi_without_date_does_not_supply_first_public():
+def test_publication_date_remains_the_earliest_known_when_related_preprint_has_no_date():
     paper, = canonicalize_records((evidence('crossref', 'formal', title='Formal', journal='Journal',
         external_ids=ExternalIds(doi='10.5555/formal'), related_dois=('10.5555/preprint',), publication_date='2026-01'),)).papers
-    assert paper.metadata.first_public_at is None
+    assert paper.metadata.first_public_at == '2026-01'
 
 
 def test_wos_without_doi_uses_ut_and_create_only_shared_identity(tmp_path):
@@ -131,6 +133,7 @@ def test_formal_published_date_never_falls_back_to_linked_preprint_date():
     preprint = ProviderWorkEvidence(provenance=MetadataSource(provider='arxiv',record_id='2201.12345',
         retrieved_at=datetime(2026,1,1,tzinfo=timezone.utc)),external_ids=ExternalIds(arxiv='2201.12345'),
         related_dois=('10.5555/formal',),title='Preprint',publication_type='preprint',publication_date='2022-01-02',
+        related_ids=(ProviderRecordRef(provider='doi', record_id='10.5555/formal', relation='published'),),
         dates=(EvidenceDate(kind=EvidenceDateKind.PREPRINT,year=2022,month=1,day=2,first_version=True),))
     paper=completion_metadata((formal,preprint))
     assert paper.metadata.publication_date is None

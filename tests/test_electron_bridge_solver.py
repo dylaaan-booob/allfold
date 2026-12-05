@@ -57,6 +57,27 @@ def test_parallel_requests_receive_results_and_cancel_only_their_owner():
         assert progress == [[{'message': '0'}], [{'message': '1'}]]
 
 
+def test_body_dispatch_acknowledges_a_sent_command_before_native_settlement():
+    from allfold.application.browser_runtime import ElectronDisconnected
+
+    bridge = ElectronBridge('isolated-secret', 'testserver')
+    with TestClient(application(bridge)) as client, client.websocket_connect('/ws') as socket:
+        socket.send_json({'token': 'isolated-secret'})
+        assert socket.receive_json()['type'] == 'ready'
+        active = bridge.execute('stream_paper_body', {'task_id': 'first'})
+        request = socket.receive_json()
+        active.dispatch_ack.result(2)
+        assert not active.done()
+        socket.send_json({'type': 'result', 'id': request['id'], 'action': request['action'],
+                          'data': {'outcome': 'cancelled', 'resource_closed': True}})
+        assert active.result(2)['resource_closed']
+        bridge.closing = True
+        refused = bridge.execute('stream_paper_body', {'task_id': 'second'})
+        with pytest.raises(ElectronDisconnected):
+            refused.result(2)
+        assert not refused.dispatch_ack.done()
+
+
 def test_paper_terminal_delivery_does_not_repeat_blocking_native_diagnostics():
     entered, release = threading.Event(), threading.Event()
     class Sink:

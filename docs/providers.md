@@ -23,6 +23,14 @@ the native request needs splitting. Search History retains the range used at
 execution time. Preprint Category is available to the client as a platform
 preference.
 
+OpenAlex accepts at most 100 values in one native OR filter. Allfold applies
+this per request, including the ISSN and exact-identifier request groups.
+Each keyword or Topic filter remains one native predicate. Concept prefix
+lookups use each vocabulary endpoint's own response behavior. MeSH and LCSH
+receive the requested count. An omitted concept count defaults to 10.
+[OpenAlex Filter](https://help.openalex.org/api/filtering/) ·
+[MeSH RDF Lookup Service](https://id.nlm.nih.gov/mesh/lookup)
+
 ## API Completion
 
 | Capability | Facts |
@@ -31,9 +39,9 @@ preference.
 | PubMed DOI confirmation | Exact DOI search and direct DOI-to-PMID verification for a journal Paper still missing an Abstract and a confirmed PMID |
 | PubMed Summary | Returned summary bibliography and identity facts |
 | PubMed EFetch | Bibliography and identity, Abstract, author Keywords, MeSH, explicit dates and ordinary references. Can satisfy Summary coverage. |
-| Europe PMC core and native relationship queries | Biomedical metadata and the preprint relations supplied by that query |
-| Crossref Work and reverse relationship lookup | DOI bibliography, explicit dates, returned references, source clues and independently bound preprint relationships |
-| arXiv and bioRxiv/medRxiv native lookup | Native bibliography, Abstract, Categories where supplied, dates, version and official access facts. Published-DOI reverse lookup qualifies relationships. |
+| Europe PMC exact core and native preprint | Biomedical metadata and explicit version relations in the returned record |
+| Crossref Work | DOI bibliography, explicit dates, returned references, source clues and native preprint relationships |
+| arXiv and bioRxiv/medRxiv native lookup | Native bibliography, Abstract, Categories where supplied, dates, version and official access facts. |
 
 Capability coverage comes from the request and validated response contract.
 A complete match or confirmed exact no-match closes that capability for its
@@ -45,12 +53,13 @@ evidenced native platforms. A newly confirmed PMID can qualify EFetch. When
 DOI confirmation already used full EFetch, that result also covers the article
 lookup. A complete OpenAlex response covers its verified direct Work ID.
 
-A Paper's own reliable direct identities qualify its bibliography. An affiliated
-preprint or formal publication contributes relations and qualified date proof
-under its own identity. First public requires consistent native first-version
-evidence and the applicable relationship proof. Sufficient proof commits before
-independent lookups continue. Ordinary responses can save relationships and
-citation counts. Citation Search and Related Search remain explicit operations.
+Completion uses the Paper's own reliable direct identities. OpenAlex hosted
+locations on an identified formal Work, Crossref `has-preprint` and
+`is-preprint-of`, arXiv's publication DOI, bioRxiv and medRxiv's published DOI,
+and explicit Europe PMC version links each establish a version relationship.
+Saved Papers supply their own qualifying dates to related First Public reads
+locally. Search and Completion save available facts as their qualified
+responses arrive. Citation Search and Related Search remain explicit operations.
 
 ### Web Completion
 
@@ -110,6 +119,6 @@ deterministic other-source fills. Source retrieval time never decides ordinary
 field precedence. Repeated facts deduplicate independent of retrieval timestamps.
 Necessary responses retain Received, Accepted, Published online and Published
 evidence; those labels never independently drive a query. Native print, issued
-and early-access labels remain provenance. Original native date
-labels remain provenance. Future formal dates and available year/month precision
-are preserved; First public retains its independent version and future-date checks.
+and early-access labels remain provenance. Formal dates retain their original
+precision. First Public considers observed publication events and verified v1
+dates through today.

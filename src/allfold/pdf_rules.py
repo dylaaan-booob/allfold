@@ -61,9 +61,9 @@ class PdfTarget:
                     or not all(isinstance(value, str) for value in pair)
                     or len(pair[1]) > 512 or normalize_external_id(*pair) != pair[1]):
                 raise ValueError('Direct Paper identities must be canonical reliable identities')
-        if (not isinstance(self.preprint_links, tuple) or len(self.preprint_links) > 64
+        if (not isinstance(self.preprint_links, tuple)
                 or any(native_preprint_location(url) is None for url in self.preprint_links)):
-            raise ValueError('Native preprint links must be bounded official URLs')
+            raise ValueError('Native preprint links must be official URLs')
 
     @property
     def direct_dois(self) -> frozenset[str]:

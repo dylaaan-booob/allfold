@@ -26,7 +26,7 @@ class AttemptClients:
     """
 
     def __init__(self, factory, *, cancel_event, request_guard, deadline,
-                 mailto, progress_callback, recovery_observer, providers, credential):
+                 mailto, progress_callback, recovery_observer, providers, credential, limits):
         self.cancel_event, self.deadline = cancel_event, deadline
         self.request_cache = {}
         self._factory, self._guard = factory, request_guard
@@ -37,6 +37,7 @@ class AttemptClients:
         if not self._providers <= set(PROVIDERS + RESEARCH_ONLY_PROVIDERS):
             raise ValueError('Unknown declared Provider')
         self._credential = credential
+        self._limits = limits
         request_guard()
 
     def provider(self, name):
@@ -49,7 +50,7 @@ class AttemptClients:
             client = self._factory.client_factory(name,
                 api_key=self._credential(name) if name in CREDENTIAL_PROVIDERS else None, mailto=self._mailto,
                 cancel_event=self.cancel_event, pacing_state=self._factory.pacing_state,
-                deadline=self.deadline, progress_callback=self._progress)
+                deadline=self.deadline, progress_callback=self._progress, **({'limits': self._limits} if self._limits is not None else {}))
             client.request_guard = self._guard
             if self._observer is not None:
                 client.recovery_observer = self._observer
@@ -75,7 +76,7 @@ class IndependentClientFactory:
 
     @contextmanager
     def open(self, *, cancel_event, request_guard, deadline, mailto='',
-             progress_callback=None, recovery_observer=None, providers=None, credential=None):
+             progress_callback=None, recovery_observer=None, providers=None, credential=None, limits=None):
         with self._condition:
             if self._closed:
                 raise RuntimeError('Independent client factory is closed')
@@ -87,7 +88,7 @@ class IndependentClientFactory:
                 credential = keys.get
             clients = AttemptClients(self, cancel_event=cancel_event, request_guard=request_guard,
                 deadline=deadline, mailto=mailto, progress_callback=progress_callback,
-                recovery_observer=recovery_observer, providers=providers, credential=credential)
+                recovery_observer=recovery_observer, providers=providers, credential=credential, limits=limits)
             try:
                 yield clients
             finally:
@@ -104,7 +105,7 @@ class IndependentClientFactory:
             self._condition.wait_for(lambda: self._active == 0)
 
     @contextmanager
-    def open_pdf_discovery(self, *, cancel_event, request_guard, deadline, http_options=None, openalex_key=None):
+    def open_pdf_discovery(self, *, cancel_event, request_guard, deadline, http_options=None, openalex_key=None, limits=None):
         """Own PDF/API readers using the task's captured credentials."""
         from allfold.pdf_http import PdfHttpClient
         from allfold.providers.openalex import OpenAlexClient
@@ -114,7 +115,7 @@ class IndependentClientFactory:
             self._active += 1
         try:
             request_guard()
-            options = dict(http_options or {})
+            options = {'limits': limits} | (http_options or {})
             # These capabilities belong to the PDF reader, not ProviderReadClient.
             pdf_options = {name: options.pop(name) for name in ('resolver', 'credentials')
                            if name in options}

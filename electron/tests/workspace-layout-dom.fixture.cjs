@@ -246,6 +246,9 @@ const server=http.createServer((req,res)=>{
   }
   if(route==='/api/research/workspaces/views/read' || (papersOnly && route==='/api/research/workspaces/actions/reset-staging')){
     const scope=url.searchParams.get('scope');
+    const limit=url.searchParams.get('limit');
+    if (scope==='paper') assert.equal(limit, url.searchParams.has('workspace_id')?'40':'20');
+    else if (scope && scope!=='context') assert.equal(limit,'40');
     const repository_id=workspace.repository_id;
     const send=payload=>{
       res.writeHead(200,{'Content-Type':'application/json','X-Allfold-State-Context':businessSocket.stamp()});
@@ -2380,14 +2383,14 @@ app.whenReady().then(async()=>{
     await js(`(()=>{const status=document.getElementById('paper-download-status').textContent;if(!status.includes('当前来源访问受阻') || !status.includes('已尝试后续来源'))throw Error('Source failure or actual continuation is missing');})()`);
     Object.assign(bodyPaper.download,{reason:'service-unprepared',source_observations:[{pdf_stage:'P4',pdf_rule:'R060',pdf_reason:'service-unprepared',service_id:'svc_'+'1'.repeat(32),subsequent_attempted:true}]});
     await js('window.uiWorkspace.refresh()');
-    await js(`(()=>{const status=document.getElementById('paper-download-status');if(!status.textContent.includes('尚未 Prepare') || !status.title.includes('svc_'))throw Error('Missing scoped access reason');})()`);
+    await js(`(()=>{const status=document.getElementById('paper-download-status');if(!status.textContent.includes('未获得可用的机构入口') || !status.title.includes('svc_'))throw Error('Missing scoped access reason');})()`);
     const acquiredPaper=records[0].papers.find(item=>item.id==='paper-100');
     acquiredPaper.download=downloadState({status:'completed',source_observations:bodyPaper.download.source_observations,
       warning:'下载已结束，但临时文件清理失败。'});
     acquiredPaper.revision++;workspace.revision++;
     await js('window.uiWorkspace.refresh()');
     await js("window.workspaceList.openPaper('paper-100')");
-    await js(`(()=>{const status=document.getElementById('paper-download-status');if(status.hidden || !status.textContent.includes('已跳过') || !status.title.includes('尚未 Prepare') || !status.textContent.includes('临时文件清理失败'))throw Error('Later success lost earlier source evidence or cleanup warning');})()`);
+    await js(`(()=>{const status=document.getElementById('paper-download-status');if(status.hidden || !status.textContent.includes('已跳过') || !status.title.includes('未获得可用的机构入口') || !status.textContent.includes('临时文件清理失败'))throw Error('Later success lost earlier source evidence or cleanup warning');})()`);
     const previousDownload=acquiredPaper.download;
     acquiredPaper.download=downloadState({status:'failed',operation:'import',mode:'replace',reason:'non-pdf'});
     acquiredPaper.revision++;
@@ -2857,9 +2860,9 @@ app.whenReady().then(async()=>{
     await check(async navigate=>{
       const $=id=>document.getElementById(id);await navigate('login');
       if($('s-settings').clientHeight<100)throw Error('Settings lost its parent height');
-      for(const [key,min,max,label] of [['managedPageGlobalLimit','4','64','Managed pages total'],['managedPageServiceLimit','3','16','Pages per Service']]) {
+      for(const [key,min,label] of [['managedPageGlobalLimit','4','Managed pages total'],['managedPageServiceLimit','3','Pages per Service']]) {
         const input=document.querySelector(`[data-monitor="${key}"]`);
-        if(!input || input.min!==min || input.max!==max || !input.closest('label').textContent.includes(label) || input.getBoundingClientRect().height===0)throw Error('Physical Browser page limits are not visible with their actual ranges');
+        if(!input || input.min!==min || input.hasAttribute('max') || !input.closest('label').textContent.includes(label) || input.getBoundingClientRect().height===0)throw Error('Physical Browser page limits are not visible with their actual ranges');
       }
       if(document.querySelector('[data-monitor="pdfConcurrency"]'))throw Error('Inactive PDF controls must stay hidden');
       if($('s-save') || document.querySelector('.header-browse #s-save'))throw Error('ordinary global SAVE remains');

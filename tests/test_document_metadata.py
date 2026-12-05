@@ -14,7 +14,7 @@ from allfold.application.document_metadata import validate_document_metadata
 from allfold.application.paper_projection import PaperProjection
 from allfold.application.research import ReadRequest
 from allfold.models import ExternalIds
-from allfold.persistence.paper_database import DATABASE_NAME
+from allfold.persistence.paper_database import DATABASE_NAME, PaperDatabase
 from allfold.persistence.paper_repository import InvalidPaperState, StaleWriteError
 from allfold.source_identity import SerialSource
 from electron_test_helpers import PendingBridge
@@ -158,9 +158,17 @@ def test_manually_entered_abstract_survives_an_active_and_a_later_completion(tmp
         assert finished(research, paper).metadata.abstract == 'Reader supplied abstract.'
 
 
-def test_retry_recovers_exact_terminal_state_after_a_busy_repository(tmp_path):
+def test_retry_recovers_exact_terminal_state_after_a_busy_repository(tmp_path, monkeypatch):
     with web_completion(tmp_path) as (research, workspace, paper, ticket, bridge):
         database = research.host.accepted.config.output_dir / DATABASE_NAME
+        connect = PaperDatabase._connect
+
+        def connect_with_short_busy_wait(repository, uri, _timeout):
+            connect(repository, uri, timeout=0.05)
+
+        # Hold a real SQLite write lock and observe its failure without relying
+        # on the production busy timeout to fit the fixture's wait.
+        monkeypatch.setattr(PaperDatabase, '_connect', connect_with_short_busy_wait)
         with closing(sqlite3.connect(database)) as writer:
             writer.execute('BEGIN IMMEDIATE')
             bridge.future.set_result({'diagnostic': {'code': 'document_changed'}})
@@ -188,8 +196,9 @@ def test_retry_recovers_exact_terminal_state_after_a_busy_repository(tmp_path):
         assert result.metadata.abstract == ABSTRACT
 
 
-def test_service_revocation_waits_for_actual_native_cleanup_and_rejects_late_result(tmp_path):
-    config, _, journal, service = current_library(tmp_path)
+@pytest.mark.parametrize('method', ['carsi', 'manual'])
+def test_service_revocation_waits_for_actual_native_cleanup_and_rejects_late_result(tmp_path, method):
+    config, _, journal, service = current_library(tmp_path, method=method)
     bridge = PendingBridge()
     with application(tmp_path, no_provider, bridge, config=config) as research:
         workspace = target(research, 'Scoped document')
@@ -200,6 +209,10 @@ def test_service_revocation_waits_for_actual_native_cleanup_and_rejects_late_res
             assert bridge.dispatched.wait(2)
             _, payload = bridge.calls[0]
             assert payload['service_id'] == service.id
+            if method == 'manual':
+                assert payload['access_url'] == service.access_url and payload['service_entry'] is None
+            else:
+                assert 'access_url' not in payload and payload['service_entry']['resource_name'] == service.name
             change = research.host.begin_change(services=(service.id,))
             try:
                 with ThreadPoolExecutor(max_workers=1) as pool:
@@ -284,15 +297,15 @@ def test_partial_api_falls_back_to_web_and_retry_replans_failed_api_work(tmp_pat
                 bridge.future.set_result(envelope())
 
 
-def test_pdf_persistence_capacity_keeps_fields_and_partial_candidates():
+def test_pdf_persistence_keeps_all_normalized_candidates_from_a_safe_native_payload():
     value = envelope(abstract='Observed abstract.')
     value['pdf_clues']['candidates'] = [{'stage': 'P3', 'rule_id': 'GENERIC', 'field': 'citation_pdf_url',
         'url': f'https://cdn.example.org/body-{index}.pdf'} for index in range(400)]
     assert len(json.dumps(value['pdf_clues']).encode()) < 65536
     result = validate_document_metadata(value, target_doi=DOI)
-    assert result.abstract == 'Observed abstract.' and result.dates and result.partial
-    assert result.facts.status == 'partial' and 'overflow' in result.facts.diagnostics
-    assert 0 < len(result.facts.candidates) < 400 and len(result.facts.model_dump_json().encode()) <= 65536
+    assert result.abstract == 'Observed abstract.' and result.dates and not result.partial
+    assert result.facts.status == 'complete' and 'overflow' not in result.facts.diagnostics
+    assert len(result.facts.candidates) == 400 and len(result.facts.model_dump_json().encode()) > 65536
 
 
 def test_snapshot_dates_have_no_old_count_veto_and_keep_native_annotations():

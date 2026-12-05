@@ -7,6 +7,7 @@ from threading import Lock
 import time
 from urllib.parse import quote, urljoin, urlsplit
 
+from allfold.config import DEFAULT_WORKFLOW
 from allfold.url_safety import normalize_public_http_url
 
 
@@ -65,7 +66,9 @@ class _PublicConnection(http.client.HTTPConnection):
 
 
 class PublicMaterialTransfer:
-    def __init__(self, *, resolver=socket.getaddrinfo):
+    def __init__(self, *, resolver=socket.getaddrinfo, workflow=DEFAULT_WORKFLOW):
+        self._request_seconds = workflow.supplement_request_seconds
+        self._redirects = workflow.supplement_redirects
         self._resolver = resolver
         self._gate = Lock()
         self._socket = None
@@ -89,7 +92,7 @@ class PublicMaterialTransfer:
 
     def receive(self, url, stream, *, guard, progress, deadline):
         seen = set()
-        for _ in range(9):
+        for _ in range(self._redirects + 1):
             guard()
             try:
                 current = material_url(url)
@@ -108,7 +111,7 @@ class PublicMaterialTransfer:
             guard()
             if not addresses or any(not _public_ip(item[4][0]) for item in addresses):
                 raise MaterialTransferError('unsafe-target')
-            connection = _PublicConnection(parsed, addresses, self, min(10, max(0.01, deadline - time.monotonic())))
+            connection = _PublicConnection(parsed, addresses, self, min(self._request_seconds, max(0.01, deadline - time.monotonic())))
             target = quote(parsed.path or '/', safe="/%:@!$&'()*+,;=-._~")
             if parsed.query:
                 target += '?' + quote(parsed.query, safe="/?%:@!$&'()*+,;=-._~")

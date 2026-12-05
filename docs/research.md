@@ -13,8 +13,12 @@ needs login or verification in Browser.
 3. Choose **Copy token**. Pass it as `Authorization: Bearer <token>` on each request using your client's secret settings.
 4. Initialize the connection and discover the Allfold research tools. Settings shows the most recent authenticated request it observed.
 
-MCP starts disabled each application launch. Rotate token revokes the previous
-token. Disable stops new MCP requests. An admitted Search with a Search ID
+MCP starts disabled on first use. Enable saves the same local authorization
+across normal restarts. Copy token retrieves it through the trusted desktop
+Settings. Rotate token revokes the previous token and saves a replacement.
+Disable revokes access across restarts. The next Enable creates a fresh token.
+Unsafe or unreadable authorization storage disables MCP access and Settings
+reports the issue. An admitted Search with a Search ID
 belongs to Allfold. A client can reconnect to read it or request cancellation.
 Concept Lookup, Count and Group By return directly to the caller without a
 Search ID or History row. Remove stops both kinds of query in that Workspace.
@@ -44,7 +48,8 @@ See [Codex MCP configuration](https://developers.openai.com/codex/mcp).
 
 | Tool | Use |
 | --- | --- |
-| `research_read` | Read the global `query_guide`, find Workspaces and locally view Context, Papers, history or material facts. |
+| `research_read` | Read the global `query_guide` and Access state, find Workspaces and locally view Context, Papers, history or material facts. |
+| `research_prepare_access` | Prepare explicitly selected saved Services through the shared Browser Session. Read Access for progress and results. |
 | `research_create_workspace` | Create a named Workspace. Supply the current Repository ID or null for an uninitialized Repository. |
 | `research_update_context` | Replace Context using the revision from a `context` Read. Read again and reconcile concurrent edits if the revision has advanced. |
 | `research_search` | Run one native Provider query. Keep the `search_id` for a Workspace-owned execution. Concept Lookup, Count and Group By return bounded results in the call. |
@@ -83,21 +88,55 @@ A native keyword Search payload has this shape.
 
 Follow at `research_read` with `scope: "search"`, the same IDs and the returned
 `search_id`. Read `current_results` to see identifiable hits and `new_records`
-to see the ones added to this Workspace's Staging. Paged Reads return
-`items` and `next_offset`. Pass that offset to continue reading present local
-records. A `paper` Read accepts one `paper_id` or `staging_id`. Request the
+to see the ones added to this Workspace's Staging. Local lists return all
+current rows from `offset` when `limit` is omitted or null. A positive integer
+`limit` returns one page. Pass `next_offset` to continue when more current
+rows are readable. Offsets start at zero. Limits and offsets accept signed
+SQLite integer bounds. The desktop supplies its display page size explicitly.
+Add `fields: ["abstract"]` to Current Results, New Records, Staging or Papers
+to include each row's current saved abstract. A missing abstract returns null.
+When a Staging record matches a shared Paper, the shared Paper supplies the
+abstract. A `paper` Read accepts one `paper_id` or `staging_id`. Request the
 `abstract`, `terms`, `dates`, `relations` or `sources` field groups only as
-needed. A `paper_id` Read includes `paper.materials` with paged original facts,
-processing states and acquisition tasks.
+needed. The `relations` group includes `version_relations` for a saved Paper.
+Each entry gives the peer's role (`preprint` or `published`), identifier
+namespace and value, and its `paper_id` if saved. An unresolved peer has a null
+`paper_id`. The `dates` group reports the earliest reliable known
+`first_public_at`, including qualified dates on saved peers. Both groups read
+local evidence. A `paper_id` Read includes `paper.materials` with paged
+original facts, processing states and acquisition tasks.
 `completion` reads its most recent Metadata Completion status.
 
 Select the relevant records with
 `{"action":"select","records":[{"staging_id":"<Staging UUID>"}]}` in
 `research_screen`'s `request`. The same command accepts a `paper_id` from
 `library_papers`, which adds the existing shared Paper. Excluding a Paper acts
-on the target Workspace. Reset ends active Searches with History and discards
+on the target Workspace. Select, Exclude and Undo Exclusion accept explicit
+batches. Reset ends active Searches with History and discards
 temporary screening records and their History links. It preserves the query,
 execution times, counts, recorded ending and formal Paper provenance.
+
+## Access Services
+
+Call `research_read` with `{"request":{"scope":"access"}}` to list saved Services
+and see Prepare state. Service preparation can run independently while a
+Repository is missing or unavailable. To inspect a saved Paper,
+add its `repository_id` and `paper_id` to the request. The Paper reports its
+current assignment (`assigned`, `ambiguous` or `unassigned`), and the
+Service list shows the matching saved entries.
+
+Pass the selected Service IDs as `service_ids` to `research_prepare_access`.
+Use the returned `workflow_id` with the current Access Read state. It reports
+per-Service task IDs, any manual wait and its live Page ID, the result or reason,
+when execution ended and whether resources settled. Finish manual steps in
+Browser and cancel a preparation from Settings Access when needed. A Workspace
+switch or removal leaves the application-owned preparation running. An
+`Opened` result records an observed target at preparation time. The current
+Browser Document and applicable Service determine access to each resource.
+
+WoS, EBSCO, Web Completion and scoped body acquisition can open their saved
+entry when the task needs it. Public downloads can proceed independently
+through the shared Session.
 
 ## Research in the app
 
@@ -143,6 +182,22 @@ the `expected_material_id` for repair or Body replacement. Also supply the
 observed `original_task_id` as `expected_original_task_id` so the operation
 applies to the original you inspected. The material ID stays the same after
 a successful repair or replacement.
+
+The Paper Read lists current acquisition records in `paper.materials.tasks`,
+matched by `task_id` and `attempt`. For Body Download, `source_observations`
+contains reviewed phases, rules, reasons, candidate indexes and applicable saved
+Service IDs. `recovery` records the observed actions and outcomes. An empty
+array means the matching task has no observations of that type. `null` means
+those observations are unavailable, have been cleared, or do not apply to this
+operation. The task exposes `terminal_status` and `terminal_reason` separately
+from `release_state` (`pending`, `released`, `unconfirmed` or `unknown`). A
+failed terminal write reports `storage-error`. When Body candidate search is
+exhausted, the current attempt reports `no-pdf-candidates` as its terminal
+reason. Source observations retain individual failure reasons, and `reason`
+keeps the saved failure detail used by the desktop. If the attempt is no longer
+in memory, a failed Body Download has its saved status and detail, with a null
+terminal reason. A canceled transfer can still be pending resource release.
+Task evidence contains no URLs or page contents.
 
 For Import, call `research_material_handoff` on the intended Paper. Copy the
 source file into the returned `path` with the client's local file tools. The copy
@@ -211,11 +266,12 @@ bioRxiv and medRxiv need both posted-date endpoints and accept a native
 Citation and Related Search use a reliable native seed identifier from an
 existing Paper, Staging Read or the caller. Read `relation_facts` to page
 through temporarily retained raw or unresolved entries. This read reports
-availability and truncation. Reset Staging discards the target Workspace's
-temporary entries and subsequent reads report `available: false`. Remove
-retains those entries while the cache holds them and Delete discards them.
-Stored History retains the native relation count and execution facts after
-the temporary entries expire. OpenCitations
+availability and truncation. All distinct usable entries remain available for
+the current Repository session, subject to the caller's query limit and the
+Provider response. Reset Staging discards the target Workspace's temporary
+entries and subsequent reads report `available: false`. Remove retains the
+entries in the current session. Delete discards them. Stored History retains
+the native relation count and execution facts after the entries are discarded. OpenCitations
 Index gives the observed relationship identifiers. To acquire Papers for them,
 issue a separate Exact Lookup with a Provider of your choice. PubMed Similar
 Articles keep ELink rank for the returned articles and omit the seed.

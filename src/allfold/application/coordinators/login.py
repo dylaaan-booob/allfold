@@ -49,8 +49,7 @@ class _ServiceAccess:
 
 
 class LoginCoordinator:
-    def __init__(self, bridge, browser_lock, *, diagnostics=None, workspace_tasks=None, on_change=None,
-                 on_manual_preparation_change=None):
+    def __init__(self, bridge, browser_lock, *, diagnostics=None, workspace_tasks=None, on_change=None):
         self.bridge, self.browser_lock, self.diagnostics = bridge, browser_lock, diagnostics
         self.workspace_tasks = workspace_tasks
         self._mutex = threading.RLock()
@@ -60,9 +59,6 @@ class LoginCoordinator:
         self._phase = 'idle'
         self._closed_pages = set()
         self._invalidated_services = set()
-        self._manual_service_ids = frozenset()
-        self._opened = (None, frozenset())
-        self._on_manual_preparation_change = on_manual_preparation_change
 
     @property
     def running(self):
@@ -74,7 +70,11 @@ class LoginCoordinator:
             cancel_requested = bool(task and task.cancel_requested)
             services = []
             for service in saved.services:
-                preparation = self._result(saved, service.id) or ServicePreparation()
+                preparation = self._result(saved, service.id)
+                if preparation is None:
+                    preparation = (ServicePreparation(status='Unavailable', reason='The Service has no access URL')
+                                   if service.access_method == 'manual' and not service.access_url
+                                   else ServicePreparation())
                 if cancel_requested and preparation.workflow_id == task.task_id and preparation.waiting_for_user:
                     preparation = replace(preparation, waiting_for_user=False)
                 services.append({'id': service.id, 'name': service.name, 'access_method': service.access_method,
@@ -97,6 +97,7 @@ class LoginCoordinator:
         return None
 
     def prepared_authority(self, saved, service_id):
+        """Observe the prior Prepare result; native steps still verify their current page."""
         with self._mutex:
             result = self._result(saved, service_id)
             return deepcopy(result) if result is not None and result.status == 'Opened' else None
@@ -104,21 +105,6 @@ class LoginCoordinator:
     def prepared_page(self, saved, service_id):
         binding = self.prepared_authority(saved, service_id)
         return binding.page_id if binding is not None else None
-
-    def _publish_manual_preparation(self):
-        # Invalidate Papers indexed by the Services whose readiness changed.
-        old_scope, old_services = self._opened
-        services = frozenset(service_id for service_id in self._manual_service_ids
-            if (result := self._results.get(service_id)) is not None and result.status == 'Opened'
-            and service_id not in self._invalidated_services)
-        self._opened = self._scope_id, services
-        changed = old_services ^ services if old_scope == self._scope_id else old_services | services
-        if changed and self._on_manual_preparation_change is not None:
-            try:
-                self._on_manual_preparation_change(changed)
-            except Exception:
-                # Notification failure does not change the native outcome.
-                pass
 
     def invalidate_pages(self, page_ids):
         with self._mutex:
@@ -142,7 +128,6 @@ class LoginCoordinator:
                 else:
                     for service_id in affected:
                         del self._results[service_id]
-                self._publish_manual_preparation()
                 self._execution.changed()
 
     def reset(self):
@@ -152,27 +137,21 @@ class LoginCoordinator:
             self._invalidated_services.clear()
             self._phase = 'idle'
             if changed:
-                self._publish_manual_preparation()
                 self._execution.changed()
 
-    def start(self, config_path: Path, *, manual_service_id=None, service_ids=None, inputs=None):
+    def start(self, config_path: Path, *, service_ids, inputs=None):
         if inputs is None and self.workspace_tasks is not None:
             inputs = self.workspace_tasks.capture_inputs(credentials=False)
         saved = inputs.browser if inputs is not None else BrowserServiceSnapshot.read(config_path)
         if not self.bridge.connected:
             raise ValueError('Browser runtime unavailable')
-        if manual_service_id is not None:
-            services = tuple(s for s in saved.services if s.id == manual_service_id and s.access_method == 'manual')
-            if not services or not services[0].access_url:
-                raise ValueError('Choose a saved Manual Service with an access URL')
-            entries = {}
-        else:
-            available = tuple(s for s in saved.services if s.access_method == 'carsi')
-            chosen = set(service_ids or ())
-            services = tuple(s for s in available if s.id in chosen)
-            if not services or chosen != {s.id for s in services}:
-                raise ValueError('Choose saved CARSI Services to prepare')
-            entries = {s.id: service_entry(s, saved.institution) for s in services}
+        chosen = set(service_ids or ())
+        services = tuple(s for s in saved.services if s.id in chosen)
+        if not services or chosen != {s.id for s in services}:
+            raise ValueError('Choose saved Services to prepare')
+        if any(s.access_method == 'manual' and not s.access_url for s in services):
+            raise ValueError('The selected Direct Service has no access URL')
+        entries = {s.id: service_entry(s, saved.institution) for s in services if s.access_method == 'carsi'}
         admission = self.workspace_tasks.settings_lock if self.workspace_tasks else nullcontext()
         with admission, self._mutex:
             if self._execution.closed or self.running:
@@ -212,10 +191,8 @@ class LoginCoordinator:
                     self._results.clear()
                     self._invalidated_services.clear()
                 self._scope_id = saved.scope_id
-                self._manual_service_ids = frozenset(item.id for item in saved.services if item.access_method == 'manual')
                 self._invalidated_services.difference_update(results)
                 self._results.update(results)
-                self._publish_manual_preparation()
                 self._phase = 'preparing'
                 observe(self.diagnostics, 'begin', 'login', workflow_id)
             except BaseException:
@@ -298,7 +275,7 @@ class LoginCoordinator:
                 with inputs.dispatch(**access.scope) if inputs is not None else nullcontext():
                     self._results[service.id] = replace(self._results[service.id], status='Preparing')
                     self._execution.changed()
-                    access.pending = self.bridge.execute('prepare_service' if entry is not None else 'visit_manual_service', {
+                    access.pending = self.bridge.execute('prepare_service', {
                         'service_id': service.id, 'service_scope': saved.scope,
                         'workflow_id': access.workflow_id, 'task_id': access.task_id,
                         'access_url': service.access_url, 'service_entry': entry, 'first_entry': first,
@@ -339,18 +316,18 @@ class LoginCoordinator:
                 reason='cancelled' if stopped and not access.cleanup_failed else (diagnostic or {}).get('code') or data.get('reason'))
             self._execution.changed()
             self._finish_access(access)
-            if access.service_id in self._manual_service_ids:
-                self._publish_manual_preparation()
             return opened and not stopped
 
     def _run(self, batch, saved, services, entries, accesses, inputs, history):
         phase = 'completed'
         try:
-            eligible = iter(s for s in services if s.id in accesses)
-            for first in eligible:
+            eligible = tuple(s for s in services if s.id in accesses)
+            first_entry = True
+            for first in (s for s in eligible if s.id in entries):
                 access = accesses[first.id]
                 if self._dispatch(batch, saved, first, entries.get(first.id), access, inputs, first=True) is not None:
                     if self._settle(batch, access, inputs):
+                        first_entry = False
                         break
                     if not access.revoked or batch.stop.is_set():
                         phase = 'completed' if self._results[first.id].status == 'Needs attention' else 'failed'
@@ -359,8 +336,12 @@ class LoginCoordinator:
             try:
                 for service in eligible:
                     access = accesses[service.id]
-                    future = self._dispatch(batch, saved, service, entries.get(service.id), access, inputs, first=False)
+                    if access.finished.is_set():
+                        continue
+                    future = self._dispatch(batch, saved, service, entries.get(service.id), access, inputs,
+                                            first=first_entry)
                     if future is not None:
+                        first_entry = False
                         pending[future] = access
             finally:
                 # Registration and cancellation both use the coordinator mutex.

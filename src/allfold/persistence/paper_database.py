@@ -217,7 +217,25 @@ MATERIAL_SCHEMA = (
         PRIMARY KEY (paper_id, target_key))""",
 )
 
-SCHEMA = PAPER_SCHEMA + PROJECTION_SCHEMA + COMPLETION_SCHEMA + WORKSPACE_SCHEMA + _RESEARCH_INDEXES + MATERIAL_SCHEMA
+VERSION_PEER_INDEX_SCHEMA = (
+    """CREATE TABLE paper_version_peer_index (
+        namespace TEXT NOT NULL,
+        normalized_value TEXT NOT NULL,
+        paper_id TEXT NOT NULL REFERENCES paper_core(paper_id) ON DELETE CASCADE,
+        PRIMARY KEY (namespace, normalized_value, paper_id))""",
+    "CREATE INDEX version_peer_index_by_paper ON paper_version_peer_index(paper_id)",
+    """CREATE TRIGGER paper_version_peer_insert AFTER INSERT ON paper_metadata
+        WHEN coalesce(json_array_length(NEW.payload, '$.preprint_relations'), 0) > 0
+          OR coalesce(json_array_length(NEW.payload, '$.associations'), 0) > 0
+        BEGIN INSERT OR IGNORE INTO paper_version_peer_index VALUES ('', '', NEW.paper_id); END""",
+    """CREATE TRIGGER paper_version_peer_update AFTER UPDATE OF payload ON paper_metadata
+        WHEN json_extract(OLD.payload, '$.preprint_relations') IS NOT json_extract(NEW.payload, '$.preprint_relations')
+          OR json_extract(OLD.payload, '$.associations') IS NOT json_extract(NEW.payload, '$.associations')
+        BEGIN INSERT OR IGNORE INTO paper_version_peer_index VALUES ('', '', NEW.paper_id); END""",
+)
+_SCHEMA_WITHOUT_VERSION_INDEX = (
+    PAPER_SCHEMA + PROJECTION_SCHEMA + COMPLETION_SCHEMA + WORKSPACE_SCHEMA + _RESEARCH_INDEXES + MATERIAL_SCHEMA)
+SCHEMA = _SCHEMA_WITHOUT_VERSION_INDEX + VERSION_PEER_INDEX_SCHEMA
 
 
 def _schema_definitions(connection):
@@ -416,7 +434,7 @@ class PaperDatabase:
     @staticmethod
     def _verify_schema_definitions(connection):
         definitions = _schema_definitions(connection)
-        if definitions == _expected_schema(SCHEMA):
+        if definitions == _expected_schema(SCHEMA) or definitions == _expected_schema(_SCHEMA_WITHOUT_VERSION_INDEX):
             return
         if _schema_fingerprint(definitions) == _RETIRED_SCHEMA:
             PaperDatabase._verify_integrity(connection)
@@ -467,9 +485,11 @@ class PaperDatabase:
             if self._validate_schema(connection) != self.repository_id:
                 raise PaperDatabaseCorrupt("Repository identity changed after opening")
 
-    def record_paper_change(self, paper_id: UUID) -> None:
-        if self._paper_changes is not None:
-            self._paper_changes.add(paper_id)
+    def record_paper_change(self, paper_id: UUID) -> bool:
+        if self._paper_changes is None or paper_id in self._paper_changes:
+            return False
+        self._paper_changes.add(paper_id)
+        return True
 
     def record_workspace_change(self, workspace_id: UUID) -> None:
         if self._workspace_changes is not None:
@@ -486,7 +506,7 @@ class PaperDatabase:
             self.connection.execute("BEGIN IMMEDIATE" if write else "BEGIN")
             notify = write and self._on_paper_commit is not None
             changes, workspace_changes = set(), set()
-            self._paper_changes = changes if notify else None
+            self._paper_changes = changes if write else None
             self._workspace_changes = workspace_changes if notify else None
             try:
                 # An in-place rebuild can change the Repository UUID on this
@@ -509,7 +529,7 @@ class PaperDatabase:
                 self._paper_changes = self._workspace_changes = None
         except sqlite3.Error as error:
             raise _sqlite_error(error) from error
-        if changes or workspace_changes:
+        if notify and (changes or workspace_changes):
             # Commit owns the result. A failed wake cannot turn it into a
             # failed command or interfere with closing the connection.
             try:
