@@ -1,4 +1,5 @@
 """Version-bound date facts shared by creation and explicit enrichment."""
+from calendar import monthrange
 from datetime import date
 import re
 
@@ -40,6 +41,8 @@ def merge_dates(*collections):
 def preprint_identity(namespace, identifier):
     if namespace == 'pubmed':
         namespace = 'pmid'
+    if namespace in {'biorxiv', 'medrxiv'} and isinstance(identifier, str) and identifier.rpartition(':')[2].isdigit():
+        identifier = identifier.rpartition(':')[0]
     if namespace in {'crossref', 'biorxiv', 'medrxiv'}:
         namespace = 'doi'
     value = normalize_external_id(namespace, identifier)
@@ -144,12 +147,40 @@ def earliest_public_date(*values, today=None):
     return min((value for value in values if value and value <= today), default=None)
 
 
+def _preprint_date_families(item):
+    identity = preprint_identity(item.provider, item.record_id)
+    return {key for key in (item.version_family, identity) if key is not None}
+
+
+def later_version_ends(evidence):
+    ends = {}
+    for item in evidence:
+        if (item.kind == EvidenceDateKind.PREPRINT and not item.first_version
+                and re.fullmatch(r'[vV]?(?:[2-9]|[1-9][0-9]+)', item.version or '')):
+            month = item.month or 12
+            end = date(item.year, month, item.day or monthrange(item.year, month)[1])
+            for key in _preprint_date_families(item):
+                ends[key] = min(end, ends.get(key, end))
+    return ends
+
+
+def inconsistent_first_versions(evidence, *, observed_ends=None):
+    """Find v1 claims a dated later revision in the same family rules out."""
+    later = later_version_ends(evidence)
+    observed = observed_ends or {}
+    return {item for item in evidence if item.kind == EvidenceDateKind.PREPRINT and item.first_version and any(
+        min(later.get(key, date.max), observed.get(key, date.max)) < date(item.year, item.month or 1, item.day or 1)
+        for key in _preprint_date_families(item))}
+
+
 def first_public_date(evidence, *, today=None):
     """Take the earliest known qualified public event at its original precision."""
+    evidence = tuple(evidence)
+    inconsistent = inconsistent_first_versions(evidence)
     return earliest_public_date(*(date_value(item) for item in evidence if (
         item.kind in {EvidenceDateKind.PUBLISHED, EvidenceDateKind.PUBLISHED_ONLINE}
         and item.publication_type != 'preprint'
-        or item.kind == EvidenceDateKind.PREPRINT and item.first_version
+        or item.kind == EvidenceDateKind.PREPRINT and item.first_version and item not in inconsistent
     )), today=today)
 
 
