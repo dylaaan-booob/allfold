@@ -261,6 +261,17 @@ changes do not change task authority. Relevant subscription tests cover
 bootstrap, origin checks, bounded delivery, reconnect and snapshots, plus
 post-commit delivery and out-of-order updates.
 
+In asynchronous tests, wait for an observable completion signal for the
+operation under test. Isolate the resource owner under test from unrelated
+background work. Verify capacity, persistence and resource settlement at the
+layer that owns them. Keep a small test through a public interface or a
+combined fixture where needed. The
+[download descriptor regression](../tests/test_body_downloads.py) isolates
+the Download owner from automatic conversion. The
+[diagnostic store](../tests/test_diagnostics.py) regression covers retention
+volume and the [MCP body evidence](../tests/test_research_mcp.py) regression
+checks task settlement through loopback.
+
 Download's captured target, Provider scope and cleanup are exercised through
 Material Acquisition with controlled transports and native operations.
 Workspace runtime and Download tests use controlled clocks for scheduler queue
@@ -285,6 +296,16 @@ splitting and separate `code-review` are optional for these lightweight tasks.
 Choose this workflow by the impact of the content. An application-independent
 Skill or agent instruction may still change permissions, tool behavior or
 other consequential rules and need targeted engineering and review.
+
+When splitting complex work, identify shared write paths and common interfaces.
+Use actual contract dependencies to assign ownership, define prerequisites and
+order integration. Keep independent slices in parallel.
+
+For complex changes to significant cross-module contracts, object identity,
+access authority, persistence or task lifecycles, prefer to verify the first
+relevant usable slice through a public interface once it is integrated,
+before continuing work that depends on the contract. Choose a key case by
+risk and reuse an existing test entry point where practical.
 
 ### GitHub Actions scope
 
