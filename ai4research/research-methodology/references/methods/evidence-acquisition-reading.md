@@ -6,7 +6,7 @@
 
 核对题名、作者、可靠直接标识和可辨的版本信息。正式论文与其独立预印本各有 Paper、书目、摘要、成员、Body 与 Supplement；同一原生预印本家族的修订共用一个 Paper。题名相似、同组作者或普通引用可以帮助查找，不能合并身份。跨库的直接别名、两个 Paper 的版本关系，以及两个报告是否提供独立证据，要分别判断。
 
-对保存的 Paper 用 `research_read` 的 `scope: paper`、`repository_id`、`paper_id`，按需取 `fields: ["relations", "dates"]`。在 `paper.metadata.version_relations` 核对对端角色 `relation`、标识 `namespace`/`identifier` 和已解析的 `paper_id`。Crossref 明确的 has-preprint/is-preprint-of、原生预印本登记的发表 DOI、Europe PMC 明确的版本关系，或可靠正式 OpenAlex Work 中明确指向原生预印本的 Location，任一项合格的关系即可。`paper_id: null` 表示对端尚未解析：对端可能未保存，也可能是直接身份冲突、角色或平台不匹配。Read 不创建对端。确需该版本时按返回的标识做 Exact Lookup，回读核对直接身份、平台和角色，再决定是否 Select。关系本身不创建成员、材料或保留引用，也不允许用一个版本覆盖另一个。
+对保存的 Paper 用 `research_read` 的 `scope: paper`、`repository_id`、`paper_id`，按需取 `fields: ["relations", "dates"]`。在 `paper.metadata.version_relations` 核对对端角色 `relation`、标识 `namespace`/`identifier` 和已解析的 `paper_id`。Crossref 明确的 has-preprint/is-preprint-of、原生预印本登记的发表 DOI、Europe PMC 明确的版本关系，或可靠正式 OpenAlex Work 中明确指向原生预印本的 Location，任一项合格的关系即可。`paper_id: null` 表示对端尚未解析：对端可能未保存，也可能是直接身份冲突、角色或平台不匹配。Read 不创建对端。确需该版本时，用 Query Guide 的 `exact` 表把返回的标识映射为查询参数。例如关系的 `namespace` 为 `biorxiv` 或 `medrxiv`、`identifier` 为 DOI 时，选相应平台作 `provider`，查询填 `namespace: doi`，把 DOI 放入 `identifiers`。回读核对直接身份、平台和角色，再决定是否 Select。关系本身不创建成员、材料或保留引用，也不允许用一个版本覆盖另一个。
 
 `first_public_at` 是当前可靠证据支持的最早首次公开日期。正式发表证据和预印本自身合格的原生 v1 日期均可作贡献；要采用另一 Paper 的日期，须有合格的明确版本关系。各项日期保留原始精度。arXiv v1 的提交/处理日期可作为注明口径的公开时间代理；若可靠后续修订日期明确早于 v1，则排除该 v1 日期，重看其他合格证据。无合格依据时留未知。另列对判断有用的 Received、Accepted、在线发表、卷期和实质修订；区分作者自报在审/修回与正式录用。投稿、注册 DOI、数据库收录或主页年份不能代替首公开日期，也不能倒推出构思时间。
 
