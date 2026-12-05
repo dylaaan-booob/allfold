@@ -27,9 +27,8 @@ test('Login starts explicitly and directs the waiting user to the Browser group'
     if(route.endsWith('/cancel'))snapshot={...idle,phase:'canceled',workflow_id:'login-a'};
     return snapshot;
   }});
-  const row=ui.get('login-services').children[0],visit=row.children.find(node=>node.textContent==='Visit');
-  await visit.emit('click');
-  assert.equal(ui.calls.find(([path])=>path==='/api/login/start')?.[1].service_id,'manual-a');
+  await ui.get('login-start').emit('click');
+  assert.deepEqual([...ui.calls.find(([path])=>path==='/api/login/start')[1].service_ids],['manual-a']);
   const current=ui.get('login-services').children[0];
   assert.ok(current.children.some(node=>node.textContent==='请在 Browser 的对应分组完成验证'));
   assert.ok(!current.children.some(node=>node.textContent==='查看任务页面'));
@@ -37,15 +36,16 @@ test('Login starts explicitly and directs the waiting user to the Browser group'
   assert.equal(ui.calls.find(([path])=>path==='/api/login/cancel')?.[1].workflow_id,'login-a');
 });
 
-test('Prepare sends the selected CARSI Services only',async()=>{
-  const services=['one','two'].map(id=>({id,name:id,access_method:'carsi',preparation:{status:'Failed'}}));
+test('Prepare sends one selected batch of Direct and CARSI Services',async()=>{
+  const services=['one','two','three'].map((id,index)=>({id,name:id,access_method:index===1?'manual':'carsi',
+    preparation:{status:'Failed'}}));
   const state={active:false,phase:'completed',workflow_id:'previous',services};
   const ui=await taskUI('login.js',{page:'settings',request:async()=>state});
   const checkbox=ui.get('login-services').children[0].children[0].children[0];
   checkbox.checked=false;await checkbox.emit('change');
   await ui.get('login-start').emit('click');
   const calls=ui.calls.filter(([route])=>route==='/api/login/start');
-  assert.deepEqual([...calls[0][1].service_ids],['two']);
+  assert.deepEqual([...calls[0][1].service_ids],['two','three']);
 });
 
 test('Login progress counts the current batch and leaves previously opened Services out',async()=>{
@@ -65,8 +65,10 @@ test('Login progress counts the current batch and leaves previously opened Servi
     if(route.endsWith('/start'))snapshot=running;
     return snapshot;
   }});
-  const checkbox=ui.get('login-services').children[1].children[0].children[0];
-  checkbox.checked=false;await checkbox.emit('change');
+  for(const row of ui.get('login-services').children.slice(1)){
+    const checkbox=row.children[0].children[0];
+    checkbox.checked=false;await checkbox.emit('change');
+  }
   await ui.get('login-start').emit('click');
   assert.equal(ui.get('login-status').textContent,'正在准备 Services · 0 / 1 Services opened');
 });

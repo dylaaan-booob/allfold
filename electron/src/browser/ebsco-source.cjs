@@ -63,7 +63,7 @@ async function resolveDirectPdf(browser,scope,record,document,options) {
   details.searchParams.set('includeHbrRestrictedLinks','true');
   try {
     // An optional lookup must leave the normal page route a chance to run.
-    const lookup={...options,deadline:Math.min(deadline,Date.now()+PAGE_LOAD_MS)};
+    const lookup={...options,deadline:Math.min(deadline,Date.now()+(browser.workflowTiming?.page_load_ms ?? PAGE_LOAD_MS))};
     const value=await readRecordJSON(browser,details,document,lookup);
     const rows=(Array.isArray(value)?value:[value]).map(row=>row?.result)
       .filter(result=>result && typeof result==='object');
@@ -440,7 +440,7 @@ async function readEbscoSource(browser,data,context,{signal,deadline,onWaiting,v
         const url=httpsURL(landed.url);
         if(url?.origin!==viewer.origin || url.pathname!==viewer.pathname)throw refusal('contentReady');
         // A refused request can be followed by another eligible Viewer response.
-        const candidate=await waitFor(()=>reader.pending,signal,Math.min(deadline,Date.now()+PAGE_LOAD_MS));
+        const candidate=await waitFor(()=>reader.pending,signal,Math.min(deadline,Date.now()+(browser.workflowTiming?.page_load_ms ?? PAGE_LOAD_MS)));
         return retrieved(recordURL,[candidate]);
       }};
     }});

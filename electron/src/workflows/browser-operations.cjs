@@ -1,7 +1,7 @@
 'use strict';
 const {randomBytes}=require('node:crypto');
 const {BrowserFailure}=require('../browser/browser-errors.cjs');
-const {checkCanceled,timeoutFailure,pause,waitFor,withTaskDeadline,waitForLoad}=require('../browser/browser-task.cjs');
+const {checkCanceled,timeoutFailure,pause,waitFor,withTaskDeadline,waitForLoad,DEFAULT_BROWSER_TIMING}=require('../browser/browser-task.cjs');
 const {ebscoEntry}=require('../browser/ebsco-source.cjs');
 const {xmuLoginContext}=require('../auth/xmu-auth.cjs');
 const {origin,reusableNavigationURL}=require('../browser/browser-recovery.cjs');
@@ -10,7 +10,7 @@ const {institutionPageAction,resourcePageAction,detailPageAction,imagePageAction
 async function pageAction(browser,tab,fn,args=[],signal,allowNavigation=false,deadline=Infinity,beforeDispatch) {
   checkCanceled(signal);browser.checkTaskResources();
   if(signal)tab.taskSignal=signal;
-  if(Number.isFinite(deadline))await waitForLoad(tab,signal,deadline);
+  if(Number.isFinite(deadline))await waitForLoad(tab,signal,deadline,undefined,browser.workflowTiming?.page_load_ms);
   else while(tab.view.webContents.isLoadingMainFrame())await pause(signal);
   const doc=await waitFor(()=>browser.documentBinding(tab,{signal,deadline}),signal,deadline);
   checkCanceled(signal);
@@ -51,7 +51,7 @@ async function searchCARSIInstitution(browser,tab,name,signal,progress,requestDe
   let filled=false;
   while(Date.now()<deadline) {
     checkCanceled(signal);
-    if(tab.view.webContents.isLoadingMainFrame())await waitForLoad(tab,signal,deadline);
+    if(tab.view.webContents.isLoadingMainFrame())await waitForLoad(tab,signal,deadline,undefined,browser.workflowTiming?.page_load_ms);
     if(!official(tab.view.webContents.getURL(),'/login/index.html'))return;
     const state=await act('state');
     if(['manual','busy','pending'].includes(state.status)) {
@@ -200,7 +200,7 @@ async function searchCARSIResource(browser,tab,name,signal,requestDeadline) {
   };
   try {
     const deadline=requestDeadline;
-    await waitForLoad(tab,signal,deadline,()=>{checkCARSISession([tab],signal);checkNavigation();});
+    await waitForLoad(tab,signal,deadline,()=>{checkCARSISession([tab],signal);checkNavigation();},browser.workflowTiming?.page_load_ms);
     doc=await waitFor(()=>browser.documentBinding(tab,{signal,deadline}),signal,deadline,'preparation',step);
     let state;
     while(Date.now()<deadline) {
@@ -277,8 +277,19 @@ async function prepareServiceWithinBudget(browser,data,budget,{progress,first=fa
   const {signal}=budget;
   assertServiceScope(browser,data);
   const entry=data.service_entry;
-  if(!entry || entry.unavailable_reason)throw new BrowserFailure('preparation','service_unavailable');
+  if(entry?.unavailable_reason || !entry && !origin(data.access_url))
+    throw new BrowserFailure('preparation','service_unavailable');
   await browser.replaceAccess(data);
+  if(!entry) {
+    await browser.reserveTaskPages(3,budget);
+    const deadline=budget.startExecution();
+    const tab=await newTaskPage(browser,signal,{role:'service-target',managed:true,deadline});
+    const document=await navigate(browser,tab,data.access_url,signal,progress,deadline);
+    if(!browser.documentCurrent(document))throw new BrowserFailure('navigation','document_changed');
+    browser.finishPageLoad(tab);
+    progress({waiting_for_user:false});
+    return retainService(browser,tab,data);
+  }
   const open=async (wayfless,firstEntry)=>{
     const attempt=browser.pageAttempt(signal);
     const options={signal:attempt.signal,progress,deadline:budget.deadline};
@@ -334,25 +345,13 @@ async function prepareServiceWithinBudget(browser,data,budget,{progress,first=fa
 
 async function prepareService(browser,data,{signal,progress}) {
   return withTaskDeadline(signal,'preparation',budget=>
-    prepareServiceWithinBudget(browser,data,budget,{progress,first:data.first_entry===true}),data.deadline_ms);
-}
-
-async function visitManualService(browser,data,{signal,progress}) {
-  assertServiceScope(browser,data);
-  return withTaskDeadline(signal,'preparation',async budget=>{
-    await browser.replaceAccess(data);
-    await browser.reserveTaskPages(3,budget);
-    const bounded=budget.signal,deadline=budget.startExecution();
-    const tab=await newTaskPage(browser,bounded,{role:'service-target',managed:true,deadline});
-    const document=await navigate(browser,tab,data.access_url,bounded,progress,deadline);
-    if(!browser.documentCurrent(document))throw new BrowserFailure('navigation','document_changed');
-    return retainService(browser,tab,data);
-  },data.deadline_ms);
+    prepareServiceWithinBudget(browser,data,budget,{progress,first:data.first_entry===true}),data.deadline_ms,browser.workflowTiming?.task_ms);
 }
 
 async function recoverService(browser,data,{signal,deadline,progress},previous) {
   const entry=data.service_entry;
-  if(!entry || entry.unavailable_reason)throw new BrowserFailure('preparation','service_unavailable');
+  if(entry?.unavailable_reason || !entry && !origin(data.access_url))
+    throw new BrowserFailure('preparation','service_unavailable');
   assertServiceScope(browser,data);
   const key=browser.accessKey(data);
   while(true) {
@@ -390,7 +389,7 @@ async function visitCARSIResource(browser,portal,data,{signal,progress,attempt},
   let detail,detailURL,visitDeadline;
   checkCARSISession([portal],signal);
   browser.beginPageLoad(portal,signal,requestDeadline);
-  await waitForLoad(portal,signal,requestDeadline,()=>{checkCARSISession([portal],signal);portal.navigation?.check();});
+  await waitForLoad(portal,signal,requestDeadline,()=>{checkCARSISession([portal],signal);portal.navigation?.check();},browser.workflowTiming?.page_load_ms);
   await waitFor(()=>browser.checkAuthentication(portal),signal,requestDeadline);
   checkCARSISession([portal],signal);
   if(!official(portal.view.webContents.getURL(),'/resource/resource.php')) {
@@ -523,7 +522,6 @@ async function visitCARSIResource(browser,portal,data,{signal,progress,attempt},
     browser.associatePage(landed,{role:'service-target',source:target===detail?portal:detail});
     browser.finishPageLoad(landed);
     progress({waiting_for_user:false});
-    if(browser.carsiVisitOrigins.size>=128)browser.carsiVisitOrigins.delete(browser.carsiVisitOrigins.keys().next().value);
     browser.carsiVisitOrigins.set(detailURL,origin(landed.view.webContents.getURL()));
     return {outcome:'Opened',target_page_id:landed.id};
   } finally {
@@ -540,12 +538,13 @@ async function searchJournalCover(browser,data,{signal,progress}) {
   return withTaskDeadline(signal,'navigation',async budget=>{
     await browser.reserveTaskPages(1,budget);
     return searchJournalCoverWithinDeadline(browser,data,{signal:budget.signal,progress},budget.startExecution());
-  },data.deadline_ms);
+  },data.deadline_ms,browser.workflowTiming?.task_ms);
 }
 async function searchJournalCoverWithinDeadline(browser,data,{signal,progress},requestDeadline) {
   const tab=await newTaskPage(browser,signal,{role:'auxiliary',service:false,deadline:requestDeadline});
   await navigate(browser,tab,'https://www.google.com/search?udm=2&q='+encodeURIComponent(data.name+' journal'),signal,progress,requestDeadline);
-  let deadline=Date.now()+30000;
+  const shortQueryMs=browser.workflowTiming?.short_query_ms ?? DEFAULT_BROWSER_TIMING.short_query_ms;
+  let deadline=Math.min(requestDeadline,Date.now()+shortQueryMs);
   while(true) {
     checkCanceled(signal);
     const observed=await browser.inspectPage(tab,{signal,deadline:requestDeadline,onWaiting:waiting=>progress({waiting_for_user:waiting}),extraWaiting:doc=>new URL(doc.url).pathname.startsWith('/sorry')});
@@ -555,7 +554,7 @@ async function searchJournalCoverWithinDeadline(browser,data,{signal,progress},r
       throw Error('Cover search left Google');
     const waiting=observed.waiting;
     if(waiting) {
-      progress({waiting_for_user:true});deadline=Math.min(requestDeadline,Date.now()+30000);await waitFor(()=>pause(signal),signal,requestDeadline);continue;
+      progress({waiting_for_user:true});deadline=Math.min(requestDeadline,Date.now()+shortQueryMs);await waitFor(()=>pause(signal),signal,requestDeadline);continue;
     }
     progress({waiting_for_user:false});
     if(url.pathname!=='/search' && url.pathname!=='/imgres')throw Error('Unverified image search');
@@ -599,5 +598,5 @@ async function searchJournalCoverWithinDeadline(browser,data,{signal,progress},r
     await pause(signal);
   }
 }
-module.exports={prepareService,recoverService,isFederatedPage,isCarsiSelection,visitManualService,searchJournalCover,newTaskPage,navigate,pageAction,pause,checkCanceled,
+module.exports={prepareService,recoverService,isFederatedPage,isCarsiSelection,searchJournalCover,newTaskPage,navigate,pageAction,pause,checkCanceled,
   waitFor,withTaskDeadline,timeoutFailure};

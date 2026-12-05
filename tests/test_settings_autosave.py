@@ -116,7 +116,7 @@ def test_settings_subscription_reflects_only_saved_and_accepted_configuration(tm
                 request = form(saved) | {'reload_step': 'confirm', 'reload_word': 'RELOAD'}
                 assert client.post('/settings/reload', data=request).json()['saved']
             else:
-                response = client.post('/api/login/start', json={'csrf_token': saved['csrf_token'], 'service_id': service.id})
+                response = client.post('/api/login/start', json={'csrf_token': saved['csrf_token'], 'service_ids': [service.id]})
                 assert response.status_code == 409  # The native bridge is offline.
             observe_configuration_change()
             assert client.get(snapshot).json()['values']['name'] == 'External edit'
@@ -372,7 +372,7 @@ def test_access_save_waits_old_context_cleanup_without_holding_settings_lock(tmp
                 self.invalidation = data
                 self.invalidating.set()
                 return self.pending
-            assert action == 'visit_manual_service'
+            assert action == 'prepare_service'
             done = Future()
             done.set_result({'outcome': 'Opened', 'target_page_id': 17})
             return done
@@ -383,7 +383,7 @@ def test_access_save_waits_old_context_cleanup_without_holding_settings_lock(tmp
     bridge = Native()
     app = create_app(config, electron_bridge=bridge)
     with TestClient(app, base_url='http://localhost') as client:
-        app.state.login.start(config, manual_service_id=manual.id)
+        app.state.login.start(config, service_ids=(manual.id,))
         app.state.login.join()
         old = BrowserServiceSnapshot.read(config)
         opened = client.get('/api/ui/settings').json()
@@ -398,7 +398,7 @@ def test_access_save_waits_old_context_cleanup_without_holding_settings_lock(tmp
                 app.state.settings_write_lock.release()
                 assert bridge.invalidation == {'scope_id': old.scope_id, 'service_ids': [manual.id]}
                 with pytest.raises(ValueError, match='Browser workflow'):
-                    app.state.login.start(config, manual_service_id=manual.id)
+                    app.state.login.start(config, service_ids=(manual.id,))
                 assert app.state.login.prepared_authority(BrowserServiceSnapshot.read(config), manual.id) is None
             finally:
                 bridge.pending.set_result({'closed': 1})
@@ -425,7 +425,7 @@ def test_reload_accepts_external_service_edit_only_after_login_settles(tmp_path)
                 result = Future()
                 result.set_result({'closed': 0})
                 return result
-            assert action == 'visit_manual_service'
+            assert action == 'prepare_service'
             self.visits.append(data['access_url'])
             if len(self.visits) == 1:
                 self.dispatched.set()
@@ -442,7 +442,7 @@ def test_reload_accepts_external_service_edit_only_after_login_settles(tmp_path)
     app = create_app(config, electron_bridge=bridge)
     with TestClient(app, base_url='http://localhost') as client:
         settings = client.get('/api/ui/settings').json()
-        request = {'csrf_token': settings['csrf_token'], 'service_id': service.id}
+        request = {'csrf_token': settings['csrf_token'], 'service_ids': [service.id]}
         assert client.post('/api/login/start', json=request).status_code == 200
         assert bridge.dispatched.wait(2)
         current = read_user_state(config)

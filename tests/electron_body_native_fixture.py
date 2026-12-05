@@ -78,8 +78,8 @@ async def main():
     host = application.state.workspace_tasks
     client = httpx.AsyncClient(transport=httpx.ASGITransport(app=application), base_url='http://localhost')
     institution_ids = {'institution-complete': '11111111-111111111-11111',
-        'institution-revoked': '22222222-222222222-22222', 'institution-unprepared': '33333333-333333333-33333'}
-    async def invalidate_prepared(access, prepared):
+        'institution-revoked': '22222222-222222222-22222', 'institution-on-demand': '33333333-333333333-33333'}
+    async def invalidate_prepared(access):
         cleanup = bridge.execute('invalidate_access', dict(scope_id=access.scope['scope_id'],
             service_ids=[service.id]))
         assert (await asyncio.to_thread(cleanup.result, 5))['closed'] == 1
@@ -87,7 +87,7 @@ async def main():
     try:
         for index, kind in enumerate(('attachment', 'inline', 'url-doi-form', 'microbiology-redirect', 'interrupted', 'iframe', 'iframe-many', 'predeclared-iframe', 'predeclared-target-changed', 'predeclared-popup-guard', 'existing-iframe', 'existing-target-changed', 'iframe-background', 'popup-background', 'iframe-replaced', 'popup-source-replaced', 'popup', 'named-popup', 'current-form', 'get-form', 'get-changed', 'sciencedirect', 'blocked',
                                       'action-blocked', 'action-challenge', 'action-challenge-iframe', 'action-challenge-popup', 'action-html',
-                                      'institution-complete', 'institution-revoked', 'institution-unprepared',
+                                      'institution-complete', 'institution-revoked', 'institution-on-demand',
                                       'sciencedirect-html-no-item', 'sciencedirect-xhtml-no-item',
                                       'sciencedirect-reader-navigation', 'sciencedirect-reader-private-navigation',
                                       'sciencedirect-reader-cookie', 'sciencedirect-reader-scoped-cookie',
@@ -96,11 +96,13 @@ async def main():
             science = kind.startswith('sciencedirect')
             no_item = kind in {'sciencedirect-html-no-item', 'sciencedirect-xhtml-no-item'}
             institutional = kind in institution_ids
+            on_demand = kind == 'institution-on-demand'
             prepared = None
-            if institutional and kind != 'institution-unprepared':
-                application.state.login.start(config, manual_service_id=service.id)
-                await asyncio.to_thread(application.state.login.join)
+            if institutional:
                 access = BrowserServiceSnapshot.read(config)
+            if institutional and not on_demand:
+                application.state.login.start(config, service_ids=(service.id,))
+                await asyncio.to_thread(application.state.login.join)
                 prepared = application.state.login.prepared_authority(access, service.id)
                 assert prepared is not None and prepared.page_id is not None
             access_blocked = kind in {'blocked', 'action-blocked'} or kind.startswith('action-challenge')
@@ -119,7 +121,7 @@ async def main():
                 article = lww+'/fixture/fulltext/2026/paper.aspx'
                 candidate = PdfCandidateFact(stage='P4', rule_id='R060', reader_kind='lww',
                     url=lww+'/fixture/_layouts/15/oaks.journals/downloadpdf.aspx?an='+institution_ids[kind])
-            fallback = kind in {'interrupted', 'institution-revoked', 'institution-unprepared', 'sciencedirect-reader-stalled', 'sciencedirect-reader-cycle'}
+            fallback = kind in {'interrupted', 'institution-revoked', 'sciencedirect-reader-stalled', 'sciencedirect-reader-cycle'}
             fallback_url = (origin.replace('www.microbiologyresearch.org', 'repository.example.org')+'/oa.pdf?case='+kind
                 if institutional else origin+'/fallback.pdf')
             identity = 'W' + str(88000 + index)
@@ -150,11 +152,8 @@ async def main():
                         await asyncio.sleep(.005)
                 operation = task.access_operation
                 assert operation is not None and not task.cancel_event.is_set()
-                if prepared is not None:
-                    assert operation.service_id == service.id
-                    assert operation.authority.native_access().payload()['service_scope']['scope_id'] == access.scope_id
-                else:
-                    assert operation.service_id is None
+                assert operation.service_id == service.id
+                assert operation.authority.native_access().payload()['service_scope']['scope_id'] == access.scope_id
                 if kind == 'institution-revoked':
                     sequence = task.progress['sequence']
                     unrelated = host.begin_change(services=('svc_'+'f'*32,))
@@ -170,7 +169,7 @@ async def main():
                         while task.access_operation is None or task.access_operation.service_id is not None or task.progress['sequence'] <= sequence:
                             assert not task.future.done(), task.future.result() if task.future.done() else None
                             await asyncio.sleep(.005)
-                    await invalidate_prepared(access, prepared)
+                    await invalidate_prepared(access)
                     prepared = None
                     later = host.begin_change(services=(service.id,))
                     assert not later.targets and not task.cancel_event.is_set() and not task.future.done()
@@ -178,7 +177,7 @@ async def main():
                     host.finish_change(later)
                     assert task.access_operation.authority.native_access().payload() == {}
                 print(json.dumps({'type': 'fixture_release_body', 'case': kind,
-                    'path': '/institution.pdf' if kind == 'institution-complete' else '/oa.pdf'}), flush=True)
+                    'path': '/oa.pdf' if kind == 'institution-revoked' else '/institution.pdf'}), flush=True)
             stopping = kind in {'cancel', 'drain'}
             if stopping:
                 # Progress is observable through the public projection while the
@@ -223,7 +222,7 @@ async def main():
                     assert stored.body.fallback_used is (fallback or institutional), kind
                     if fallback:
                         observations=projected['download']['source_observations']
-                        reason = {'institution-revoked': 'service-invalidated', 'institution-unprepared': 'service-unprepared',
+                        reason = {'institution-revoked': 'service-invalidated',
                             'sciencedirect-reader-stalled': 'no-pdf-entry', 'sciencedirect-reader-cycle': 'response-loop'}.get(kind, 'interrupted')
                         assert any(item['pdf_reason'] == reason and (not institutional or item['service_id'] == service.id) for item in observations)
                     assert 'Signature' not in str(projected)
@@ -232,8 +231,10 @@ async def main():
                     assert stored.download.reason == 'access-blocked'
                 elif kind == 'action-html' or stale:
                     assert stored.download.reason == ('non-pdf' if kind=='action-html' else 'native-action')
-            if prepared is not None:
-                await invalidate_prepared(access, prepared)
+            if on_demand:
+                assert application.state.login.snapshot(access)['services'][0]['preparation'].status == 'Not prepared'
+            if prepared is not None or on_demand:
+                await invalidate_prepared(access)
             if institutional:
                 assert task.access_operation is None and not host.browser_lock.owners
             print(json.dumps({'type': 'fixture_public_native', 'case': kind, 'status': result.status, 'paper': str(paper.id),

@@ -40,9 +40,17 @@ Expected storage and task identities qualify each terminal commit.
 
 ## Queueing and execution deadlines
 
-The task host accounts for actual execution and cleanup. Material work uses the
-bounded scheduler and the existing Browser page and saved-Service quotas. A
-caller deadline includes queueing. The execution budget starts when the worker
-takes ownership. A completed transfer moves to guarded local publication.
-Unknown resource settlement retains the owner. An interrupted task may be
-explicitly retried after recovery.
+The task host accounts for actual execution and cleanup. Metadata Completion
+and Material Acquisition share the scheduler. Their default execution budgets
+start when a worker takes ownership. An explicit caller deadline also covers
+the time waiting in the queue. Once a worker starts, its effective deadline
+bounds child operations and recovery. A completed transfer moves to guarded
+local publication. Unknown resource settlement retains the owner.
+
+Set `workflow.scheduler_limit` (default 4) and `scheduler_group_limit`
+(default 2, at most the global limit) in the monitor YAML and restart Allfold.
+Each newly admitted task captures the accepted `metadata_execution_seconds`
+or `body_execution_seconds` (both default 600). Direct Provider queries use
+`short_query_seconds` (default 30). Browser and HTTP budgets are described
+in [Browser pages](browser-pages.md#configuration-and-effect-timing) and
+[HTTP](http.md#provider-http-and-native-preprint-apis).

@@ -8,6 +8,7 @@ from threading import Event, RLock
 from time import monotonic, time
 from uuid import UUID, uuid4
 
+from allfold.application.dynamic_dispatch import absolute_deadline
 from allfold.application.browser_services import browser_workspace_identity, paper_access_scope
 from allfold.application.completion_evidence import (
     completion_candidate, lookup_batch, lookup_targets,
@@ -24,7 +25,6 @@ from allfold.providers.provider_http import Cancelled, DiscoveryError
 
 
 _LOGGER = logging.getLogger(__name__)
-_EXECUTION_SECONDS = 600
 
 
 @dataclass
@@ -33,7 +33,8 @@ class _CompletionJob:
     task_id: UUID
     inputs: object
     scheduler: object
-    deadline: float
+    caller_deadline: float | None
+    deadline: float = field(init=False)
     stopped: Event = field(default_factory=Event)
     settled: Event = field(default_factory=Event)
     native_lock: RLock = field(default_factory=RLock)
@@ -86,8 +87,8 @@ class MetadataCompletionService:
             return replace(task, status=ending.status, reason='storage_error')
         return task
 
-    def start(self, repository_id, paper_id, operation):
-        return self._start(repository_id, paper_id, operation)
+    def start(self, repository_id, paper_id, operation, *, caller_deadline=None):
+        return self._start(repository_id, paper_id, operation, caller_deadline=absolute_deadline(caller_deadline))
 
     def start_selected(self, repository_id, paper_id):
         try:
@@ -128,7 +129,8 @@ class MetadataCompletionService:
             job.stop('body_acquired')
             self._cancel_native(job)
 
-    def _start(self, repository_id, paper_id, operation, *, automatic=False, expected_task_id=None):
+    def _start(self, repository_id, paper_id, operation, *, automatic=False, expected_task_id=None,
+               caller_deadline=None):
         key = UUID(str(repository_id)), UUID(str(paper_id))
         with self.host.settings_lock:
             with self._lock:
@@ -146,14 +148,14 @@ class MetadataCompletionService:
                     automatic=automatic, expected_task_id=expected_task_id)
                 if paper is None:
                     return None
-                job = _CompletionJob(paper.token, task_id, inputs, registry._scheduler, monotonic() + _EXECUTION_SECONDS)
+                job = _CompletionJob(paper.token, task_id, inputs, registry._scheduler, caller_deadline)
                 registration = None
                 try:
                     registration = self._register(job)
                     with self._lock:
                         self._jobs[key] = job
                     job.scheduler.submit('metadata-completion', lambda: self._run(job, paper.completion, registration),
-                        cancel_event=job.stopped, deadline=job.deadline,
+                        cancel_event=job.stopped, deadline=job.caller_deadline,
                         discarded=lambda reason: self._discard(job, registration, reason))
                 except BaseException:
                     self._settle(job, registration, 'failed', 'worker_start_failed')
@@ -250,7 +252,7 @@ class MetadataCompletionService:
             try:
                 with self.host.factory.open(cancel_event=job.stopped, deadline=job.deadline,
                         request_guard=lambda: self._guard(job, **scope), mailto=job.inputs.config.crossref_mailto,
-                        credential=job.inputs.credential, **scope) as clients:
+                        credential=job.inputs.credential, limits=job.inputs.config.workflow.provider_http, **scope) as clients:
                     client = clients.provider(first.provider)
                     settlement = LookupSettlement()
                     if hasattr(client, 'begin_completion'):
@@ -345,6 +347,8 @@ class MetadataCompletionService:
                     registration.release()
 
     def _run(self, job, task, registration):
+        deadline = monotonic() + job.inputs.config.workflow.metadata_execution_seconds
+        job.deadline = min(deadline, job.caller_deadline) if job.caller_deadline is not None else deadline
         status, reason = 'failed', None
         try:
             paper = self._current(job)

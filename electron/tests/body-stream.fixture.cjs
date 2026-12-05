@@ -7,7 +7,6 @@ const {gzipSync}=require('node:zlib');
 const {BrowserRuntime}=require('../src/browser/browser-runtime.cjs');
 const {executeBodyStream}=require('../src/workflows/body-stream.cjs');
 const {executeLocalBody}=require('../src/workflows/local-body.cjs');
-const {visitManualService}=require('../src/workflows/browser-operations.cjs');
 const {verifyLocalBodyAssociation,settleLocalBodyAssociation}=require('../src/workflows/recovery-authority.cjs');
 const {BrowserFailure,diagnosticFor}=require('../src/browser/browser-errors.cjs');
 const {invocationRecovery}=require('../src/shared/recovery-summary.cjs');
@@ -128,6 +127,14 @@ process.once('uncaughtException',failFixture);
     if(req.url==='/background-cloudflare'){res.writeHead(200,{'content-type':'text/html'});res.end('<html><title>View PDF</title><article><h1>View PDF</h1><p>access denied and captcha research</p></article><input type="password"><iframe hidden src="https://newassets.hcaptcha.com/captcha"></iframe><nav><a href="/login">Sign in</a></nav><script src="/cdn-cgi/challenge-platform/scripts/jsd/main.js"></script></html>');return;}
     if(req.url.startsWith('/redirect')){res.writeHead(302,{location:'/body?Signature=A%2FB'});res.end();return;}
     if(req.url==='/html.pdf'){res.writeHead(200,{'content-type':'text/html','content-disposition':'attachment; filename=body.pdf'});res.end('<html><title>Login required</title><form><input type="password"></form></html>');return;}
+    if(req.url==='/access-entry'){
+      res.writeHead(200,{'content-type':'text/html','set-cookie':'direct_entry=fixture; Path=/service-body'});
+      res.end('<h1>Direct Service</h1>');return;
+    }
+    if(req.url==='/service-body'&&!req.headers.cookie?.includes('direct_entry=fixture')){
+      res.writeHead(200,{'content-type':'text/html','cache-control':'no-store'});
+      res.end('<title>Login required</title><form><input type="password"></form>');return;
+    }
     if(['/octet','/missing-mime','/wrong-mime','/split-prefix'].includes(req.url)){res.writeHead(200,req.url==='/missing-mime'?{}:{'content-type':req.url==='/octet'?'application/octet-stream':'text/plain'});if(req.url==='/split-prefix'){for(let i=0;i<5;i++){res.write(payload.subarray(i,i+1));await new Promise(resolve=>setTimeout(resolve,2));}res.end(payload.subarray(5));}else res.end(payload);return;}
     if(req.url==='/fake-pdf'){res.writeHead(200,{'content-type':'application/pdf'});res.end('<html><title>Login required</title><form><input type="password"></form></html>');return;}
     if(req.url==='/unknown'){res.writeHead(200,{'content-type':'application/octet-stream'});res.end('unknown');return;}
@@ -213,7 +220,7 @@ process.once('uncaughtException',failFixture);
   let ebscoCase;
   const context=vm.createContext({browser,send,executeBodyStream:(browser,data,options)=>executeBodyStream(browser,data,{...options,observe:timing=>{
     options.observe(timing);throw Error('synthetic observation failure');
-  }}),executeLocalBody,visitManualService,shell,verifyLocalBodyAssociation,operations:new Map(),exiting:false,disconnectedDrain:null,AbortController,WebSocket,
+  }}),executeLocalBody,shell,verifyLocalBodyAssociation,operations:new Map(),exiting:false,disconnectedDrain:null,AbortController,WebSocket,
     CONTROL_ACTIONS:new Set(['cas_credentials','diagnostics_reset']),RESOURCE_ACTIONS:new Set(['invalidate_access','release_workflow_pages']),
     LOCAL_ACTIONS:new Set(['local_paper_body','choose_material_file']),
     BrowserFailure,diagnosticFor,invocationRecovery,Date,Number,Promise,
@@ -313,7 +320,11 @@ process.once('uncaughtException',failFixture);
   const code=await new Promise(resolve=>python.once('exit',resolve));
   try {
     if(dispatchError)throw dispatchError;
-    assert.equal(code,0,stderr);assert.equal(complete,true,stderr);assert.equal(cases.length,39);assert.equal(slowWitness,true);
+    assert.equal(code,0,stderr);assert.equal(complete,true,stderr);assert.equal(cases.length,40);assert.equal(slowWitness,true);
+    const directRequests=requests.filter(r=>['/service-body','/access-entry'].includes(r.url));
+    assert.deepEqual(directRequests.map(r=>[r.method,r.url,!!r.headers.cookie?.includes('direct_entry=fixture')]),
+      [['GET','/service-body',false],['GET','/access-entry',false],['GET','/service-body',true]]);
+    assert.deepEqual(directRequests.map(r=>r.headers.referer),[origin+'/article',undefined,origin+'/article']);
     assert.equal(solves.length,2);
     assert.equal(browser.tabs.has(solves[0]),false,'challenge page is destroyed before the managed retry settles');
     const protectedRequests=requests.filter(r=>r.url.startsWith('/protected.pdf?Signature='));
@@ -366,13 +377,13 @@ process.once('uncaughtException',failFixture);
     assert.equal(ebscoCase?.status,'completed');
     assert.deepEqual(fs.readFileSync(path.join(profile,'workspace',ebscoCase.original_path)),licensedBytes);
     assert.equal(requests.filter(r=>r.url==='/fixture-publisher-pdf' || r.url==='/fixture-publisher').length,0,
-      'the prepared EBSCO body completes before publisher discovery');
+      'the EBSCO body completes before publisher discovery');
     assert.equal(requests.filter(r=>r.url==='/fixture-preprint').length,0);
     const licensedRequests=requests.filter(r=>r.headers.host==='content.ebscohost.com' && r.url==='/cds/retrieve?Signature=A%2FB');
     assert.deepEqual(licensedRequests.map(r=>r.headers.accept==='application/pdf'),[false,true],
       'one Viewer response supplies the entry for the managed stream');
     assert.ok(licensedRequests.every(r=>r.headers.referer===undefined));
-    const retained=[...browser.tabs.values()];assert.equal(retained.length,1,'only the prepared target is retained');
+    const retained=[...browser.tabs.values()];assert.equal(retained.length,1,'only the current Service target is retained');
     await browser.closePage(retained[0]);
     assert.equal(browser.tabs.size,0,'all temporary pages drain before body completion');
     for(const request of requests){assert.equal(request.headers['x-allfold-request-context'],undefined);
@@ -381,7 +392,8 @@ process.once('uncaughtException',failFixture);
       assert.equal(request.method,'GET');
       if(['doi.org',...ebscoHosts].includes(request.headers.host) || ['/fixture-publisher','/fixture-publisher-pdf'].includes(request.url))continue;
       if(request.url.startsWith('/cookie-progress'))continue; // Exact evolving values checked above.
-      if(protectedRequests.includes(request) || ['/fixture-check','/unrelated-article'].includes(request.url))continue; // Browser challenge sequence checked above.
+      if(protectedRequests.includes(request) || directRequests.includes(request)
+        || ['/fixture-check','/unrelated-article'].includes(request.url))continue; // Browser entries checked above.
       const cookie=request.headers.host.startsWith('academic.')?'publisher_only':request.headers.host.startsWith('watermark02.')?'cdn_only':request.headers.host.startsWith('ieeexplore.')?'reader_only':request.headers.host.startsWith('other.')?'fallback_only':'fixture_session';
       assert.equal(request.headers.cookie,cookie+'=selected-session');
       assert.equal(request.headers.referer,cookie==='fixture_session'&&request.url!=='/cross-referer'?origin+'/article':request.url==='/cross-referer'?origin.replace('pdf.','other.')+'/':origin+'/');}

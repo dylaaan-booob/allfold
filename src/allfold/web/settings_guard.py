@@ -223,8 +223,9 @@ def _publish(app, effects, actual):
                 and scope['services'] <= change.services and scope['providers'] <= change.providers
                 and (not scope['authentication'] or change.authentication)):
             return False
-    if before is None or before.config.workflow != actual.config.workflow:
-        effects['page_limits'] = actual.config.workflow.page_limits()
+    limits = actual.config.workflow.page_limits()
+    if before is None or before.config.workflow.page_limits() != limits:
+        effects['page_limits'] = limits
     changed_workspace = before is None or scope['whole']
     effects['workspace_changed'] = changed_workspace
     host.publish_configuration(actual, defer_workspace=changed_workspace)

@@ -23,6 +23,14 @@ the native request needs splitting. Search History retains the range used at
 execution time. Preprint Category is available to the client as a platform
 preference.
 
+OpenAlex accepts at most 100 values in one native OR filter. Allfold applies
+this per request, including the ISSN and exact-identifier request groups.
+Each keyword or Topic filter remains one native predicate. Concept prefix
+lookups use each vocabulary endpoint's own response behavior. MeSH and LCSH
+receive the requested count. An omitted concept count defaults to 10.
+[OpenAlex Filter](https://help.openalex.org/api/filtering/) ·
+[MeSH RDF Lookup Service](https://id.nlm.nih.gov/mesh/lookup)
+
 ## API Completion
 
 | Capability | Facts |

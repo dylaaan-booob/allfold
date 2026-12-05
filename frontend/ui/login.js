@@ -8,13 +8,9 @@ function unavailable() {
   return busy || recovering || !state || state.active || state.supported===false || state.admission_open===false;
 }
 
-function button(label,action,disabled=false) {
-  const node=document.createElement('button');
-  node.type='button';node.className='s-button';node.textContent=label;node.disabled=disabled;
-  node.addEventListener('click',action);return node;
-}
-function row(name,preparation,{id,manual=false,accessURL=null}={}) {
+function row({id,name,preparation}) {
   const item=document.createElement('section'),title=document.createElement('strong'),status=document.createElement('span');
+  const label=document.createElement('label'),check=document.createElement('input');
   item.className='login-service-row';
   item.dataset.loginKey=id;item.tabIndex=-1;
   if(id)item.dataset.serviceId=id;
@@ -22,23 +18,14 @@ function row(name,preparation,{id,manual=false,accessURL=null}={}) {
   status.textContent=preparation?.waiting_for_user
     ? '请在 Browser 的对应分组完成验证'
     : recoveryLabel(preparation?.recovery_action) || preparation?.status || 'Not prepared';
-  if(manual)item.append(title);
-  else {
-    const label=document.createElement('label'),check=document.createElement('input');
-    label.className='s-check';
-    check.type='checkbox';check.checked=!excludedServices.has(id);
-    check.disabled=unavailable() || preparation?.status==='Unavailable';
-    check.addEventListener('change',()=>{
-      if(check.checked)excludedServices.delete(id);else excludedServices.add(id);
-      $('login-start').disabled=unavailable() || !selection().length;
-    });
-    label.append(check,title);item.append(label);
-  }
-  item.append(status);
-  if(manual && accessURL){
-    const visit=button('Visit',()=>mutate('start',{service_id:id}),unavailable());
-    visit.dataset.loginAction='visit';item.append(visit);
-  }
+  label.className='s-check';
+  check.type='checkbox';check.checked=!excludedServices.has(id);
+  check.disabled=unavailable() || preparation?.status==='Unavailable';
+  check.addEventListener('change',()=>{
+    if(check.checked)excludedServices.delete(id);else excludedServices.add(id);
+    $('login-start').disabled=unavailable() || !selection().length;
+  });
+  label.append(check,title);item.append(label,status);
   const diagnostic=preparation?.diagnostic;
   if(preparation?.reason || diagnostic || preparation?.task_id){
     const details=document.createElement('details'),summary=document.createElement('summary'),text=document.createElement('p');
@@ -50,8 +37,8 @@ function row(name,preparation,{id,manual=false,accessURL=null}={}) {
   return item;
 }
 function selection() {
-  return (state?.services || []).filter(service=>service.access_method==='carsi'
-    && service.preparation?.status!=='Unavailable' && !excludedServices.has(service.id)).map(service=>service.id);
+  return (state?.services || []).filter(service=>service.preparation?.status!=='Unavailable'
+    && !excludedServices.has(service.id)).map(service=>service.id);
 }
 function render() {
   $('login-start').disabled=!selection().length || unavailable();
@@ -66,12 +53,11 @@ function render() {
   const opened=batch.filter(service=>service.preparation.status==='Opened').length;
   $('login-status').textContent=readError || (state.services.length?[phase,batch.length && `${opened} / ${batch.length} Services opened`,availability].filter(Boolean).join(' · '):
     '请先在 Library 的 Service 目录中保存 Service。');
-  const focused=document.activeElement,action=focused?.dataset.loginAction;
+  const focused=document.activeElement;
   const focusedKey=focused?.closest('[data-login-key]')?.dataset.loginKey;
   const expanded=new Set([...$('login-main').querySelectorAll('.login-service-row details[open]')]
     .map(details=>details.closest('[data-login-key]').dataset.loginKey));
-  const rows=state.services.map(service=>row(service.name,service.preparation,
-    {id:service.id,manual:service.access_method==='manual',accessURL:service.access_url}));
+  const rows=state.services.map(row);
   for(const entry of rows)if(entry && expanded.has(entry.dataset.loginKey)){
     const details=entry.querySelector('details');if(details)details.open=true;
   }
@@ -81,7 +67,7 @@ function render() {
     if(match){match.scrollIntoView({block:'nearest'});match.focus({preventScroll:true});selectedService=null;}
   }else if(focusedKey){
     const entry=rows.find(node=>node?.dataset.loginKey===focusedKey);
-    (action?entry?.querySelector(`[data-login-action="${action}"]:not(:disabled)`):entry)?.focus({preventScroll:true});
+    (focused?.type==='checkbox'?entry?.querySelector('input:not(:disabled)') || entry:entry)?.focus({preventScroll:true});
   }
 }
 async function refresh() {

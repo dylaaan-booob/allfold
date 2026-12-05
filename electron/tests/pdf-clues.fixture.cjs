@@ -159,6 +159,16 @@ const {BrowserRuntime}=require('../src/browser/browser-runtime.cjs');
     }
     if(request.url==='/snapshot-resource'){response.writeHead(200,{'content-type':'text/plain','cache-control':'no-store'});response.end('resource');return;}
     if(request.url==='/snapshot-script'){response.end('');return;}
+    if(request.url==='/access-entry'){
+      response.writeHead(200,{'content-type':'text/html','set-cookie':'completion_access=fixture; Path=/; SameSite=Lax'});
+      response.end('<!doctype html><h1>Direct Service</h1>');return;
+    }
+    if(request.url==='/gated-paper'){
+      response.writeHead(200,{'content-type':'text/html','cache-control':'no-store'});
+      response.end((request.headers.cookie || '').includes('completion_access=fixture')?page:
+        '<!doctype html><h1>Sign in</h1><form><input type="password"><button>Sign in</button></form>');
+      return;
+    }
     if(request.url==='/hydrated-pdf'){delayedPDF=response;return;}
     if(request.url.includes('redirect-reader=1')){response.writeHead(302,{location:request.url.replace('redirect-reader=1','final=1')});response.end();return;}
     if(request.url.includes('internal-redirect=1')){response.writeHead(302,{location:'http://127.0.0.1:'+server.address().port+'/forbidden'});response.end();return;}
@@ -204,6 +214,13 @@ const {BrowserRuntime}=require('../src/browser/browser-runtime.cjs');
       ['P3','R037','http://www.nature.com:'+port+'/actual/Case.PDF?sig=A%2FB&k=2'],['P3','R037','http://www.nature.com:'+port+'/Full.pdf'],['P4','R037','http://www.nature.com:'+port+'/platform.PDF']]);
     assert.equal(composite.pdf_clues.status,'complete');assert.ok(Date.parse(composite.pdf_clues.observed_at));
     assert.deepEqual(requests.map(item=>item.url),['/actual/Article'],'precollection does not request candidates');
+    const serviceOrigin='http://www.nature.com:'+port;
+    const directCompletion=await invoke('extract_paper_metadata',{...scoped,
+      identity:{confirmed_article_url:serviceOrigin+'/gated-paper'},access_url:serviceOrigin+'/access-entry'});
+    assert.equal(directCompletion.outcome,'retrieved',JSON.stringify(directCompletion));
+    assert.equal(directCompletion.metadata.abstract,'A complete result.');
+    assert.deepEqual(requests.map(item=>item.url),['/gated-paper','/access-entry','/gated-paper']);
+    await browser.closePage(browser.serviceContext(scoped).tab);
     page=article('<base href="../assets/"><meta name="citation_pdf_url" content="Body.PDF">',
       '<script>fetch("/snapshot-script");document.querySelector(".abstract").textContent="Rendered abstract.";</script>'+
       '<iframe src="/snapshot-resource"></iframe><img src="/snapshot-resource">');

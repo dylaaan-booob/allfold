@@ -5,7 +5,7 @@ const {randomBytes}=require('node:crypto');
 const {pageStep,SELECTORS}=require('./page-actions.cjs');
 const {newTaskPage,isFederatedPage,isCarsiSelection}=require('./browser-operations.cjs');
 const {reusableNavigationURL}=require('../browser/browser-recovery.cjs');
-const {pause,checkCanceled,waitFor,withTaskDeadline,timeoutFailure}=require('../browser/browser-task.cjs');
+const {pause,checkCanceled,waitFor,withTaskDeadline,timeoutFailure,PAGE_LOAD_MS}=require('../browser/browser-task.cjs');
 const {BrowserFailure}=require('../browser/browser-errors.cjs');
 
 const ADVANCED_SEARCH='https://www.webofscience.com/wos/woscc/advanced-search';
@@ -127,7 +127,7 @@ async function configureCustom(run) {
   return run('dialog');
 }
 async function wosQuery(browser,data,{signal,progress}) {
-  return withTaskDeadline(signal,'wos_dom',budget=>wosQueryWithinBudget(browser,data,budget,progress),data.deadline_ms);
+  return withTaskDeadline(signal,'wos_dom',budget=>wosQueryWithinBudget(browser,data,budget,progress),data.deadline_ms,browser.workflowTiming?.task_ms);
 }
 async function wosQueryWithinBudget(browser,data,budget,progress) {
   const {signal}=budget;
@@ -143,6 +143,8 @@ async function wosQueryWithinBudget(browser,data,budget,progress) {
       await browser.waitForServiceTarget(data,{tab:page,signal,deadline,onWaiting});
     } else {
       page=await newTaskPage(browser,signal,{role:'wos-query',managed:true,deadline});
+      if(!data.service_entry && data.access_url)
+        await browser.navigate(data.access_url,{tab:page,signal,deadline,onWaiting});
     }
     if(page.view.webContents.getURL()!==ADVANCED_SEARCH)
       await browser.navigateServiceTarget(data,ADVANCED_SEARCH,{tab:page,signal,deadline,onWaiting});
@@ -150,8 +152,8 @@ async function wosQueryWithinBudget(browser,data,budget,progress) {
     page.wosDocument=null;
     const run=querySteps(browser,data,page,{signal,deadline,progress});
     const checkSearchPage=async()=>{
-      await run('verification',{},85000);
-      return run('ready',{},85000);
+      await run('verification',{},browser.workflowTiming?.page_load_ms ?? PAGE_LOAD_MS);
+      return run('ready',{},browser.workflowTiming?.page_load_ms ?? PAGE_LOAD_MS);
     };
     if((await checkSearchPage()).emptyResult) {
       await browser.navigateServiceTarget(data,ADVANCED_SEARCH,{tab:page,signal,deadline,onWaiting});
@@ -166,7 +168,7 @@ async function wosQueryWithinBudget(browser,data,budget,progress) {
   const run=querySteps(browser,data,tab,{signal,deadline,progress});
   browser.enterBusiness();
   await run('search',{query:data.query});
-  const result=await run('result',{},85000);
+  const result=await run('result',{},browser.workflowTiming?.page_load_ms ?? PAGE_LOAD_MS);
   if(!Number.isSafeInteger(result.total) || result.total<0)throw Error('invalid_result_count');
   let batchLimit=0;
   if(result.total) {
@@ -250,7 +252,7 @@ async function recoverExportResults(browser,data,tab,{signal,deadline,progress},
   });
 }
 async function wosExport(browser,data,{signal,progress}) {
-  return withTaskDeadline(signal,'wos_download',budget=>wosExportWithinBudget(browser,data,budget,progress),data.deadline_ms);
+  return withTaskDeadline(signal,'wos_download',budget=>wosExportWithinBudget(browser,data,budget,progress),data.deadline_ms,browser.workflowTiming?.task_ms);
 }
 async function wosExportWithinBudget(browser,data,budget,progress) {
   const {signal}=budget;

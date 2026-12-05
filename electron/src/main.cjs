@@ -13,7 +13,7 @@ const {BrowserFailure,diagnosticFor}=require('./browser/browser-errors.cjs');
 const {readerDiagnosticFields}=require('./browser/pdf-clues.cjs');
 const {log,errorCode,initializeLogging,withLogContext,associationLogContext,diagnosticsReset,diagnosticsStatus,setLogLevel} = require('./shared/logging.cjs');
 const {operationAssociation}=require('./browser/page-association.cjs');
-const {prepareService,visitManualService,searchJournalCover}=require('./workflows/browser-operations.cjs');
+const {prepareService,searchJournalCover}=require('./workflows/browser-operations.cjs');
 const {executeBodyStream}=require('./workflows/body-stream.cjs');
 const {executeBodyNative}=require('./workflows/body-native.cjs');
 const {executeLocalBody}=require('./workflows/local-body.cjs');
@@ -137,7 +137,7 @@ async function executeControl(message,signal) {
 }
 async function execute(message) {
   if(!CONTROL_ACTIONS.has(message.action) && !RESOURCE_ACTIONS.has(message.action) && !LOCAL_ACTIONS.has(message.action)
-    && !['prepare_service','visit_manual_service','search_journal_cover','wos_query','wos_export','extract_paper_metadata','extract_paper_pdf_clues','stream_paper_body','native_paper_body'].includes(message.action)){
+    && !['prepare_service','search_journal_cover','wos_query','wos_export','extract_paper_metadata','extract_paper_pdf_clues','stream_paper_body','native_paper_body'].includes(message.action)){
     send({type:'result',id:message.id,action:message.action,data:{diagnostic:{stage:'navigation',code:'unsupported_operation'}}});return;
   }
   const control=CONTROL_ACTIONS.has(message.action);
@@ -259,10 +259,9 @@ async function executeOperation(message,current) {
           return await executeBodyNative(browser,message.data,{signal:controller.signal,progress});
         } else if(message.action === 'stream_paper_body') {
           return await executeBodyStream(browser,message.data,{signal:controller.signal,progress,observe:value=>{streamTiming=value;}});
-        } else if(message.action === 'prepare_service' || message.action === 'visit_manual_service') {
+        } else if(message.action === 'prepare_service') {
           stage='preparation';
-          const prepare=message.action==='visit_manual_service'?visitManualService:prepareService;
-          return await prepare(browser,message.data,{signal:controller.signal,progress});
+          return await prepareService(browser,message.data,{signal:controller.signal,progress});
         } else if(['extract_paper_metadata','extract_paper_pdf_clues'].includes(message.action)) {
           if(!Number.isSafeInteger(message.data?.deadline_ms))throw new BrowserFailure('navigation','document_operation_failed');
           return await browser[message.action==='extract_paper_metadata'?'extractPaperMetadata':'extractPaperPdfClues'](message.data,{signal:controller.signal,deadline:message.data.deadline_ms,
@@ -346,7 +345,12 @@ async function connect() {
     socket.addEventListener('message',event=>{
       try {
         const message=JSON.parse(event.data);
-        if(message.type === 'ready') {setLogLevel(message.log_level);if(message.page_limits)browser.updatePageLimits(message.page_limits);bridgeReady=true;resolve();}
+        if(message.type === 'ready') {
+          setLogLevel(message.log_level);
+          if(message.page_limits)browser.updatePageLimits(message.page_limits);
+          if(message.workflow_timing)browser.configureTiming(message.workflow_timing);
+          bridgeReady=true;resolve();
+        }
         else if(message.type === 'page_limits')browser.updatePageLimits(message.page_limits);
         else if(message.type === 'cancel') {
           pendingOperation(message)?.controller.abort();

@@ -9,7 +9,7 @@ const {Readable,Transform}=require('node:stream');
 const {pipeline}=require('node:stream/promises');
 const {publicClueURL}=require('../browser/pdf-clues.cjs');
 const {readPartitionCookies}=require('../browser/request-cookies.cjs');
-const {checkCanceled,timeoutFailure,waitFor}=require('../browser/browser-task.cjs');
+const {checkCanceled,timeoutFailure,waitFor,scheduleDeadline}=require('../browser/browser-task.cjs');
 const {BrowserFailure}=require('../browser/browser-errors.cjs');
 const {bodyOutputNames,publishedDirectories}=require('./native-output.cjs');
 const same=(info,pair)=>Array.isArray(pair)&&pair.length===2&&info.dev===pair[0]&&info.ino===pair[1];
@@ -249,7 +249,7 @@ async function executeBodyStream(browser,data,{signal,progress=()=>{},observe=()
   const started=performance.now();
   const controller=new AbortController();
   const deadlineController=new AbortController(),bounded=deadlineController.signal;
-  const timer=setTimeout(()=>deadlineController.abort(),Math.max(1,Math.ceil(data.deadline_ms-Date.now())));
+  const clearDeadline=scheduleDeadline(data.deadline_ms,()=>deadlineController.abort());
   const stop=AbortSignal.any([signal,controller.signal,bounded].filter(Boolean));
   let fd,writer,response,body,localError,requests=[],size=0,lastProgress=0,closeError,redirect,completed=false,partitionCookies=null,navigationCookie;
   try {
@@ -264,7 +264,7 @@ async function executeBodyStream(browser,data,{signal,progress=()=>{},observe=()
     const validate=()=>{if(completed)return;checkCanceled(stop);verify();if(Date.now()>=data.deadline_ms)throw Error('expired');};
     if(referer && !publicClueURL(referer))throw Error('unsafe-referer');
     if(data.recover_service===true) {
-      if(!data.service_entry || data.pdf_credential || !reusableNavigationURL(url))
+      if(!(data.service_entry || data.access_url) || data.pdf_credential || !reusableNavigationURL(url))
         throw new BrowserFailure('authentication','service_authentication_required');
       await recoverService(browser,data,{signal:stop,deadline:data.deadline_ms,progress},browser.serviceContext(data));
     }
@@ -334,7 +334,7 @@ async function executeBodyStream(browser,data,{signal,progress=()=>{},observe=()
         }catch(error){controller.abort(error);callback(error);}
       }});
       await pipeline(Readable.fromWeb(body),meter,writer,{signal:stop});
-      completed=true;clearTimeout(timer);
+      completed=true;clearDeadline();
       // Relative monotonic marks, published only after the real writer closes.
       // They neither carry response data nor participate in save settlement.
       try{observe({...partitionCookies && {stream_partition_cookie_count:partitionCookies.cookies.length},
@@ -373,7 +373,7 @@ async function executeBodyStream(browser,data,{signal,progress=()=>{},observe=()
       ['credential-scope','redirect-scope','unsafe-referer','missing-native-response'].includes(error.message)
         ?error.message:'transport-failed'),...(diagnostic && {diagnostic})};
   }finally {
-    clearTimeout(timer);
+    clearDeadline();
     // pipeline is awaited, then writer/fd close before the native result exists.
     // Cancellation of a response is also awaited; an expired timer never races cleanup.
     try {

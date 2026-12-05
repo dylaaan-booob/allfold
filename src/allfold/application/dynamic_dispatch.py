@@ -2,8 +2,11 @@
 from collections import Counter, deque
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
+import math
 import threading
 import time
+
+from allfold.config import DEFAULT_WORKFLOW
 
 
 class SettledFuture(Future):
@@ -23,6 +26,15 @@ class _Queued:
     discarded: object
 
 
+def absolute_deadline(deadline):
+    if deadline is None:
+        return None
+    value = float(deadline)
+    if not math.isfinite(value):
+        raise ValueError('Caller deadline must be a finite absolute time')
+    return value
+
+
 class DynamicScheduler:
     """Count executing jobs, including their finally/cleanup, by Service.
 
@@ -31,9 +43,9 @@ class DynamicScheduler:
     Discard callbacks must perform only bounded local settlement without network.
     """
 
-    def __init__(self, *, limit=4, group_limit=2):
-        if type(limit) is not int or type(group_limit) is not int or not 1 <= group_limit <= limit <= 64:
-            raise ValueError('Task limits require 1 <= group_limit <= limit <= 64')
+    def __init__(self, *, limit=DEFAULT_WORKFLOW.scheduler_limit, group_limit=DEFAULT_WORKFLOW.scheduler_group_limit):
+        if type(limit) is not int or type(group_limit) is not int or not 1 <= group_limit <= limit:
+            raise ValueError('Task limits require 1 <= group_limit <= limit')
         self._limit, self._group_limit = limit, group_limit
         self._condition = threading.Condition()
         self._queues, self._groups, self._running = {}, deque(), Counter()

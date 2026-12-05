@@ -48,7 +48,8 @@ See [Codex MCP configuration](https://developers.openai.com/codex/mcp).
 
 | Tool | Use |
 | --- | --- |
-| `research_read` | Read the global `query_guide`, find Workspaces and locally view Context, Papers, history or material facts. |
+| `research_read` | Read the global `query_guide` and Access state, find Workspaces and locally view Context, Papers, history or material facts. |
+| `research_prepare_access` | Prepare explicitly selected saved Services through the shared Browser Session. Read Access for progress and results. |
 | `research_create_workspace` | Create a named Workspace. Supply the current Repository ID or null for an uninitialized Repository. |
 | `research_update_context` | Replace Context using the revision from a `context` Read. Read again and reconcile concurrent edits if the revision has advanced. |
 | `research_search` | Run one native Provider query. Keep the `search_id` for a Workspace-owned execution. Concept Lookup, Count and Group By return bounded results in the call. |
@@ -114,6 +115,27 @@ on the target Workspace. Select, Exclude and Undo Exclusion accept explicit
 batches. Reset ends active Searches with History and discards
 temporary screening records and their History links. It preserves the query,
 execution times, counts, recorded ending and formal Paper provenance.
+
+## Access Services
+
+Call `research_read` with `{"request":{"scope":"access"}}` to list saved Services
+and see Prepare state before creating a Repository. To inspect a saved Paper,
+add its `repository_id` and `paper_id` to the request. The Paper reports its
+current assignment (`assigned`, `ambiguous` or `unassigned`), and the
+Service list shows the matching saved entries.
+
+Pass the selected Service IDs as `service_ids` to `research_prepare_access`.
+Use the returned `workflow_id` with the current Access Read state. It reports
+per-Service task IDs, any manual wait and its live Page ID, the result or reason,
+when execution ended and whether resources settled. Finish manual steps in
+Browser and cancel a preparation from Settings Access when needed. A Workspace
+switch or removal leaves the application-owned preparation running. An
+`Opened` result records an observed target at preparation time. The current
+Browser Document and applicable Service determine access to each resource.
+
+WoS, EBSCO, Web Completion and scoped body acquisition can open their saved
+entry when the task needs it. Public downloads can proceed independently
+through the shared Session.
 
 ## Research in the app
 

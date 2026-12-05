@@ -329,7 +329,8 @@ def _resume_body_access(reservation, repository, files, candidate, progress, *, 
     try:
         authority = candidate.access or reservation.registry._authority(reservation.body_request.service_id, (),
             inputs=reservation.inputs)
-        if not authority.native_access().service_entry:
+        access = authority.native_access()
+        if not (access.service_entry or access.access_url):
             return fallback
         return _consume_access(reservation, repository, files, replace(candidate, access=authority), progress,
             recover_service=True)
@@ -504,7 +505,8 @@ class _BodyDiscoveryIO:
         if self.io.http is None:
             http, _openalex = self.resources.enter_context(self.reservation.registry.factory.open_pdf_discovery(
                 cancel_event=self.reservation.cancel_event, request_guard=self.reservation.guard,
-                deadline=self.reservation.deadline, http_options=self.reservation.body_request.http_options))
+                deadline=self.reservation.deadline, http_options=self.reservation.body_request.http_options,
+                limits=self.reservation.inputs.config.workflow.provider_http if self.reservation.inputs else None))
             self.io.http = http
         return self.io
 
@@ -886,7 +888,7 @@ def body_download_availability(paper, *, occupied, connected, available, ended):
 
 class BodyDownloadService:
     """Qualify shared Paper material operations through the Repository host."""
-    def __init__(self, host, *, http_options=None, supplement_transport=PublicMaterialTransfer):
+    def __init__(self, host, *, http_options=None, supplement_transport=None):
         self.host, self.http_options = host, http_options
         self.on_body_acquired = None
         self.supplement_transport = supplement_transport
@@ -980,7 +982,8 @@ class BodyDownloadService:
                         for owner in registry._reservations.values()):
                     raise InvalidPaperState('Import handoff already owns an acquisition')
             else:
-                transfer = self.supplement_transport()
+                transfer = (self.supplement_transport() if self.supplement_transport is not None
+                            else PublicMaterialTransfer(workflow=inputs.config.workflow))
             request = _BodyRequest(paper.primary_identity, None,
                 direct=tuple((item.namespace, item.value) for item in paper.identities),
                 prior_attempt=paper.download.token.attempt if paper.download else 0,

@@ -217,6 +217,7 @@ class WorkspaceTaskHost:
         self._paper_observation = 0
         self._paper_read_identity = None
         self._accepted = None
+        self._scheduler_limits = None
         self.configuration_error = None
         self._paper_configuration = None
         self._foreground = set()
@@ -344,6 +345,9 @@ class WorkspaceTaskHost:
         with self._lock:
             before = self._accepted
             self._accepted = accepted
+            if self._scheduler_limits is None:
+                workflow = accepted.config.workflow
+                self._scheduler_limits = (workflow.scheduler_limit, workflow.scheduler_group_limit)
             self.configuration_error = None
             if not defer_workspace:
                 # A subsequent ordinary save cannot expose a pending switch.
@@ -471,6 +475,7 @@ class WorkspaceTaskHost:
                                 browser_lock=self.browser_lock, bridge=self.bridge, diagnostics=self.diagnostics,
                                 authority_capture=self._capture_authority, inputs_capture=self.capture_inputs,
                                 expected_database=expected,
+                                limit=self._scheduler_limits[0], group_limit=self._scheduler_limits[1],
                                 on_original_associated=self.document_processing.original_associated,
                                 on_resources_changed=lambda source, domain, ids: self._registry_changes(binding, source, domain, ids))
                             # The new gate is still private. Publish this binding

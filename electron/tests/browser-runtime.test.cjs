@@ -526,8 +526,8 @@ test('remote popups remain hidden managed tabs and unsafe URLs are refused',asyn
   browser.setPresentation({sequence:1,visible:false,suspended:false,bounds:null});
   assert.equal(host.children.size,0);assert.equal(browser.tabs.size,2);
 });
-test('explicit Manual Service Visit retains a scoped target without CARSI credential authority',async t=>{
-  const {visitManualService}=require('../src/workflows/browser-operations.cjs');
+test('Direct Service Prepare retains a scoped target without CARSI credential authority',async t=>{
+  const {prepareService}=require('../src/workflows/browser-operations.cjs');
   const {BrowserRuntime}=fixture(t);
   let reads=0;
   const browser=new BrowserRuntime({readCASCredentials:async()=>{reads++;}});
@@ -535,7 +535,7 @@ test('explicit Manual Service Visit retains a scoped target without CARSI creden
   const data={access_url:'https://library.example.org/',service_scope:serviceScope,
     service_id:serviceId,workflow_id:'login_manual',task_id:'visit_manual'};
   const signal=new AbortController().signal;
-  const result=await browser.runTask(signal,data,()=>visitManualService(browser,data,{signal,progress(){}}));
+  const result=await browser.runTask(signal,data,()=>prepareService(browser,data,{signal,progress(){}}));
   assert.equal(result.outcome,'Opened');
   const page=browser.tabs.get(result.target_page_id),association=browser.pageAssociation(page.id);
   assert.equal(page.view.webContents.getURL(),data.access_url);
@@ -995,15 +995,17 @@ test('an unredirected WAYFless initiator cannot settle Prepare',async t=>{
   assert.deepEqual(opened,entries.flatMap(entry=>[entry,portal]));
 });
 
-test('Portal popup releases its authentication opener before Visit needs the third page slot',async t=>{
+test('Portal Visit retains prior Session origins and releases its authentication opener',async t=>{
   const {prepareService}=require('../src/workflows/browser-operations.cjs');
-  const {BrowserRuntime}=fixture(t),browser=new BrowserRuntime({recoveryTiming:{random:()=>0}});
+  const {BrowserRuntime,partition}=fixture(t),browser=new BrowserRuntime({recoveryTiming:{random:()=>0}});
   t.after(()=>browser.close());await browser.ready;
   browser.updatePageLimits({global_limit:8,service_limit:3});
   const login='https://ds.carsi.edu.cn/Shibboleth.sso/Login';
   const portal='https://ds.carsi.edu.cn/resource/resource.php';
   const detail='https://ds.carsi.edu.cn/resource/resourceDetail.php?id=fixture';
   const target='https://publisher.example/fixture';
+  const previous=Array.from({length:128},(_,index)=>[portal+'?provider='+index,'https://publisher.example']);
+  for(const [url,origin] of previous)browser.carsiVisitOrigins.set(url,origin);
   let opener,visits=0;
   browser.events.on('tab-created',(_event,tab)=>{
     const wc=tab.view.webContents,load=wc.loadURL.bind(wc);
@@ -1046,6 +1048,12 @@ test('Portal popup releases its authentication opener before Visit needs the thi
   assert.equal(visits,1);
   assert.equal(browser.tabs.size,1);
   assert.equal(browser.serviceContext(data).tab.view.webContents.getURL(),target);
+  assert.equal(browser.carsiVisitOrigins.size,129);
+  for(const [url,origin] of previous)assert.equal(browser.carsiVisitOrigins.get(url),origin);
+  assert.equal(browser.carsiVisitOrigins.get(detail),'https://publisher.example');
+  partition.closeAllConnections=partition.clearData=partition.clearAuthCache=async()=>{};
+  assert.equal((await browser.resetSession()).ok,true);
+  assert.equal(browser.carsiVisitOrigins.size,0);
 });
 
 test('Service recovery keeps a live follower when the leading Paper is canceled',async t=>{
@@ -1621,13 +1629,13 @@ test('shared Service admission waits for actual destruction and task completion 
   assert.equal(browser.tabs.size,0);
 });
 
-test('Manual Prepare transfers its target to one bounded access context and replaces the previous physical target',async t=>{
+test('Direct Prepare transfers its target to one bounded access context and replaces the previous physical target',async t=>{
   const {BrowserRuntime}=fixture(t),browser=new BrowserRuntime({pageLimits:{global_limit:4,service_limit:3}});
-  const {visitManualService}=require('../src/workflows/browser-operations.cjs');
+  const {prepareService}=require('../src/workflows/browser-operations.cjs');
   t.after(()=>browser.close());await browser.ready;
   const signal=new AbortController().signal,data={request_id:'prepare_one',task_id:'prepare_one',workflow_id:'login',
     service_scope:serviceScope,service_id:serviceId,access_url:'https://manual.example/'};
-  const prepare=()=>browser.runTask(signal,data,()=>visitManualService(browser,data,{signal,progress(){}}));
+  const prepare=()=>browser.runTask(signal,data,()=>prepareService(browser,data,{signal,progress(){}}));
   const first=await prepare(),old=browser.tabs.get(first.target_page_id);
   assert.ok(old);assert.equal(browser.tabs.size,1);
   const second=await prepare(),current=browser.tabs.get(second.target_page_id);
@@ -1636,14 +1644,14 @@ test('Manual Prepare transfers its target to one bounded access context and repl
   assert.equal(browser.tabs.get(current.id),current);assert.equal(current.taskOwner,null);
 });
 
-for(const mode of ['standalone','caller deadline','distant caller deadline','cancellation'])test(`Manual Visit page admission honors ${mode}`,async t=>{
+for(const mode of ['standalone','caller deadline','distant caller deadline','cancellation'])test(`Direct Prepare page admission honors ${mode}`,async t=>{
   const distant=mode==='distant caller deadline';
   if(!distant)t.mock.timers.enable({apis:['Date','setTimeout'],now:1000});
   const {BrowserRuntime}=fixture(t),browser=new BrowserRuntime({pageLimits:{global_limit:4,service_limit:3}});
-  const {visitManualService}=require('../src/workflows/browser-operations.cjs');
+  const {prepareService}=require('../src/workflows/browser-operations.cjs');
   t.after(()=>browser.close());await browser.ready;
   const signal=new AbortController().signal,controller=new AbortController();
-  const data={request_id:'queued-visit',service_scope:serviceScope,service_id:serviceId,access_url:'https://manual.example/'};
+  const data={request_id:'queued-prepare',service_scope:serviceScope,service_id:serviceId,access_url:'https://manual.example/'};
   if(mode==='caller deadline')data.deadline_ms=2000;
   if(distant)data.deadline_ms=Date.now()+30*86400000;
   const {promise:held,resolve:hold}=Promise.withResolvers(),{promise:release,resolve:finish}=Promise.withResolvers();
@@ -1654,7 +1662,7 @@ for(const mode of ['standalone','caller deadline','distant caller deadline','can
   const pages=[];
   browser.events.on('tab-created',(_event,tab)=>pages.push(tab.id));
   let settled=false;
-  const result=browser.runTask(controller.signal,data,()=>visitManualService(browser,data,{signal:controller.signal,progress(){}}))
+  const result=browser.runTask(controller.signal,data,()=>prepareService(browser,data,{signal:controller.signal,progress(){}}))
     .then(value=>({value}),error=>({error})).finally(()=>{settled=true;});
   try {
     await new Promise(setImmediate);assert.equal(settled,false);
@@ -2086,4 +2094,25 @@ test('New page command releases the failed foreground view when mounting throws'
   } finally {failed.destroy();await browser.close();}
   assert.equal(browser.tabs.size,0);
   assert.equal(browser.pageBudget.usage('user',true).total,0);
+});
+
+
+test('configured user page capacity preserves existing user ownership',async t=>{
+  const {BrowserRuntime}=fixture(t);
+  const browser=new BrowserRuntime({pageLimits:{global_limit:16,service_limit:4,user_limit:2}});
+  await browser.ready;
+  try {
+    const first=browser.createTab({user:true,present:false});
+    const second=browser.createTab({user:true,present:false});
+    assert.throws(()=>browser.createTab({user:true,present:false}),error=>error.diagnostic.code==='page_capacity');
+    browser.updatePageLimits({global_limit:16,service_limit:4,user_limit:1});
+    assert.equal(browser.tabs.get(first.id),first);
+    assert.equal(browser.tabs.get(second.id),second);
+    await browser.closePage(first);
+    assert.throws(()=>browser.createTab({user:true,present:false}),error=>error.diagnostic.code==='page_capacity');
+    await browser.closePage(second);
+    assert.ok(browser.createTab({user:true,present:false}));
+  } finally {
+    await Promise.all([...browser.tabs.values()].map(tab=>browser.closePage(tab)));
+  }
 });

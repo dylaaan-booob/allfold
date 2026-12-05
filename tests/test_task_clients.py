@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 import time
 
+import httpx
 import pytest
 
 from allfold.application.task_clients import IndependentClientFactory, new_provider_pacing
@@ -207,3 +208,22 @@ def test_lazy_provider_clients_keep_attempt_credentials_until_the_attempt_is_rev
         assert len(calls) == 2
     finally:
         factory.close()
+
+
+def test_provider_transport_uses_configured_timeouts_and_attempt_budget():
+    from allfold.application.provider_lookup import provider_client
+    from allfold.config import ProviderHTTPConfig
+    from allfold.providers.provider_http import ProviderHTTPError
+
+    seen = []
+
+    def limited(request):
+        seen.append(request.extensions['timeout'])
+        return httpx.Response(503)
+
+    with provider_client('openalex', limits=ProviderHTTPConfig(connect_seconds=2, read_seconds=5, attempts=1),
+                         transport=httpx.MockTransport(limited)) as client:
+        with pytest.raises(ProviderHTTPError):
+            client.request('/works', {})
+
+    assert seen == [{'connect': 2, 'read': 5, 'write': 5, 'pool': 5}]

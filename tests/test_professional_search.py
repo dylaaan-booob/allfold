@@ -209,7 +209,10 @@ def test_mesh_prefix_and_descriptor_details_use_the_nlm_authority():
     def provider(request):
         if request.url.path == '/mesh/lookup/descriptor':
             assert request.url.params['match'] == 'startswith'
-            return httpx.Response(200, json=[{'resource': resource, 'label': 'Ofloxacin'}])
+            assert request.url.params['limit'] == '11'
+            return httpx.Response(200, json=[{'resource': resource, 'label': 'Ofloxacin'}, *(
+                {'resource': f'http://id.nlm.nih.gov/mesh/D{number:06d}', 'label': f'Ofloxacin {number}'}
+                for number in range(1, 11))])
         if request.url.path == '/mesh/D015242.json':
             return httpx.Response(200, json={'@id': resource, 'label': {'@value': 'Ofloxacin'},
                 'broaderDescriptor': 'http://id.nlm.nih.gov/mesh/D024841',
@@ -225,8 +228,8 @@ def test_mesh_prefix_and_descriptor_details_use_the_nlm_authority():
 
     with DiscoveryClient('mesh', transport=httpx.MockTransport(provider), interval=0) as client:
         concept = {'query_type': 'concept', 'provider': 'mesh', 'vocabulary': 'descriptor'}
-        possible = concept_lookup(client, ConceptSearch(**concept, prefix='oflox'))['items']
-        assert [entry['term_id'] for entry in possible] == ['D015242']
+        possible = concept_lookup(client, ConceptSearch(**concept, prefix='oflox', limit=11))['items']
+        assert len(possible) == 11 and possible[0]['term_id'] == 'D015242'
         detail, = concept_lookup(client, ConceptSearch(**concept, identifier=possible[0]['term_id']))['items']
     assert detail['broader'] == ['http://id.nlm.nih.gov/mesh/D024841']
     assert detail['aliases'] == ['Ru-43280']
@@ -240,6 +243,7 @@ def test_lcsh_prefix_and_detail_keep_the_authorized_heading():
     def provider(request):
         if request.url.path == '/authorities/subjects/suggest2/':
             assert request.url.params['searchtype'] == 'leftanchored'
+            assert request.url.params['count'] == '12'
             assert request.url.params['memberOf'].endswith('/collection_LCSHAuthorizedHeadings')
             return httpx.Response(200, json={'hits': [{'uri': resource, 'aLabel': 'Quantum computing',
                                                       'vLabel': 'Quantum computation'}]})
@@ -252,7 +256,7 @@ def test_lcsh_prefix_and_detail_keep_the_authorized_heading():
 
     with DiscoveryClient('lcsh', transport=httpx.MockTransport(provider), interval=0) as client:
         concept = {'query_type': 'concept', 'provider': 'lcsh', 'vocabulary': 'subject'}
-        entry, = concept_lookup(client, ConceptSearch(**concept, prefix='quantum comp'))['items']
+        entry, = concept_lookup(client, ConceptSearch(**concept, prefix='quantum comp', limit=12))['items']
         detail, = concept_lookup(client, ConceptSearch(**concept, identifier=entry['term_id']))['items']
     assert detail['database'] == 'LCSH'
     assert detail['label'] == 'Quantum computing'

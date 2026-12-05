@@ -3,10 +3,12 @@ const {BrowserFailure}=require('./browser-errors.cjs');
 const {checkCanceled,scheduleDeadline,timeoutFailure}=require('./browser-task.cjs');
 const USER_PAGE_LIMIT=16;
 function pageLimits(value={global_limit:16,service_limit:4}) {
-  if(!value || !Number.isInteger(value.global_limit) || value.global_limit<4 || value.global_limit>64
-    || !Number.isInteger(value.service_limit) || value.service_limit<3 || value.service_limit>16)
-    throw Error('Invalid managed page limits');
-  return Object.freeze({global_limit:value.global_limit,service_limit:value.service_limit});
+  const user=value?.user_limit ?? USER_PAGE_LIMIT;
+  if(!Number.isSafeInteger(value?.global_limit) || value.global_limit<4
+    || !Number.isSafeInteger(value?.service_limit) || value.service_limit<3
+    || !Number.isSafeInteger(user) || user<1)
+    throw Error('Invalid Browser page limits');
+  return Object.freeze({global_limit:value.global_limit,service_limit:value.service_limit,user_limit:user});
 }
 // Reservations and physical resources share both dimensions. A reservation never creates a WebContents.
 class PageBudget {
@@ -20,7 +22,7 @@ class PageBudget {
   tryAcquire(owner,bucket,count=1,user=false) {
     if(this.closed)throw new BrowserFailure('navigation','canceled');
     const used=this.usage(bucket,user);
-    if(user?used.total+count>USER_PAGE_LIMIT:
+    if(user?used.total+count>this.limits.user_limit:
       used.total+count>this.limits.global_limit || used.scoped+count>this.limits.service_limit)return null;
     return this.reserve(owner,bucket,count,user);
   }
@@ -76,7 +78,8 @@ class PageBudget {
   }
   update(limits) {
     const next=pageLimits(limits);
-    if(next.global_limit===this.limits.global_limit && next.service_limit===this.limits.service_limit)return this.limits;
+    if(next.global_limit===this.limits.global_limit && next.service_limit===this.limits.service_limit
+      && next.user_limit===this.limits.user_limit)return this.limits;
     // Existing grants belong to their owners through consumption or cleanup.
     // Only admission of new tickets uses the newly saved capacity.
     this.limits=next;this.drain();return this.limits;
