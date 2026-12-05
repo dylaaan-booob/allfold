@@ -131,9 +131,9 @@ URL from SQLite or the Portal search, detail and Visit flow. A Direct Service
 opens its saved URL. Both use the shared page readiness checks. Business tasks
 can open the applicable entry on demand and qualify their own live Documents.
 
-Main applies a short shared delay immediately before new Service entry
-navigation, after page admission and cooldown. Once the first Service is ready,
-successive entries use uniform 0–1 second gaps and may remain active together.
+Main paces Direct and CARSI entry navigation after page admission and cooldown.
+After the first entry, successive entries use uniform 0–1 second gaps and may
+remain active together.
 BrowserRuntime coalesces in-progress recovery by Service and resumes the affected
 business step within its parent deadline. Query and Export retain the actual
 results Document and native download ownership across the WoS workflow.

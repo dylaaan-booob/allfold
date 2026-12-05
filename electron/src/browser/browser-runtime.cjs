@@ -606,7 +606,7 @@ class BrowserRuntime {
   async runTask(signal,data,run) {
     if(this.destroying || this.resetting)throw new BrowserFailure('navigation','canceled');
     const owner={signal,phase:'loading',authenticationRevision:this.authenticationRevision,association:operationAssociation(data),
-      taskTab:null,navigationAbort:null,paperPages:new Map()};
+      taskTab:null,navigationAbort:null,paperPages:new Map(),directEntryRetried:false};
     this.operations.add(owner);
     try {
       const result=await this.runInOperation(owner,run);
@@ -776,9 +776,11 @@ class BrowserRuntime {
   async observeServiceTarget(data,target,options,observe) {
     const {tab,signal,onWaiting}=options,entry=data.service_entry;
     if(!entry) {
-      if(!data.access_url || !reusableNavigationURL(target))return observe(options);
+      if(!data.access_url || !reusableNavigationURL(target) || this.operation.directEntryRetried)return observe(options);
       return observe({...options,onWaiting:(diagnostic,doc)=>{
-        if(!diagnostic && doc?.markers.login && !doc.markers.mfa && !this.serviceContext(data))
+        // A retained target records a prior opening. A current article can still need sign-in.
+        if(!diagnostic && doc?.markers.login && !doc.markers.mfa && this.documentCurrent(doc)
+          && (tab.association?.role==='article' || !this.serviceContext(data)))
           throw new BrowserFailure('authentication','service_authentication_required');
         onWaiting?.(diagnostic,doc);
       }});
@@ -814,6 +816,7 @@ class BrowserRuntime {
       if(!(data.service_entry || data.access_url) || error.diagnostic?.stage!=='authentication'
         || !['service_authentication_required','service_page_required'].includes(error.diagnostic.code))throw error;
       const owner=this.operation,tab=owner.taskTab;
+      if(!data.service_entry)owner.directEntryRetried=true;
       if(tab && this.ownsPage(owner,tab.id) && (tab.resourceOwner===owner || closeBlockedPage && previous
         && tab.resourceOwner===previous && !previous.pins.size && !previous.loan))await this.closePage(tab,'service_recovery');
       previous?.pins.delete(owner);

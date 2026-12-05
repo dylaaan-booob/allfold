@@ -140,7 +140,8 @@ def install_research_mcp(app, service, *, authority, valid_csrf, publish):
         instructions='Read the query_guide before Search. Use research_read for Searches that return a search_id.',
         stateless_http=True, json_response=True, streamable_http_path='/mcp', log_level='WARNING')
 
-    async def call(ctx, operation, *args, command=False, refresh_configuration=True, resolve=None):
+    async def call(ctx, operation, *args, command=False, refresh_configuration=True, allow_unusable_workspace=False,
+                   resolve=None):
         def authorize():
             request = ctx.request_context.request
             if request is None or access.check(request.scope) is not None:
@@ -151,7 +152,8 @@ def install_research_mcp(app, service, *, authority, valid_csrf, publish):
             try:
                 if command:
                     data = admit_research_command(app, lambda: operation(*args), check=authorize,
-                                                  refresh_configuration=refresh_configuration, resolve=resolve)
+                                                  refresh_configuration=refresh_configuration,
+                                                  allow_unusable_workspace=allow_unusable_workspace, resolve=resolve)
                 else:
                     data = operation(*args)
                 return jsonable_encoder(data)
@@ -168,7 +170,7 @@ def install_research_mcp(app, service, *, authority, valid_csrf, publish):
     @sdk.tool(structured_output=True)
     async def research_prepare_access(service_ids: tuple[str, ...], ctx: Context) -> dict[str, Any]:
         """Prepare explicitly selected saved Services. Follow the workflow through a research_read with scope access."""
-        return await call(ctx, service.prepare_access, service_ids, command=True)
+        return await call(ctx, service.prepare_access, service_ids, command=True, allow_unusable_workspace=True)
 
     @sdk.tool(structured_output=True)
     async def research_search(target: ResearchTarget, query: SearchQuery, ctx: Context) -> dict[str, Any]:

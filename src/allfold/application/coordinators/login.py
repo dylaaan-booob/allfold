@@ -322,10 +322,12 @@ class LoginCoordinator:
         phase = 'completed'
         try:
             eligible = tuple(s for s in services if s.id in accesses)
+            first_entry = True
             for first in (s for s in eligible if s.id in entries):
                 access = accesses[first.id]
                 if self._dispatch(batch, saved, first, entries.get(first.id), access, inputs, first=True) is not None:
                     if self._settle(batch, access, inputs):
+                        first_entry = False
                         break
                     if not access.revoked or batch.stop.is_set():
                         phase = 'completed' if self._results[first.id].status == 'Needs attention' else 'failed'
@@ -336,8 +338,10 @@ class LoginCoordinator:
                     access = accesses[service.id]
                     if access.finished.is_set():
                         continue
-                    future = self._dispatch(batch, saved, service, entries.get(service.id), access, inputs, first=False)
+                    future = self._dispatch(batch, saved, service, entries.get(service.id), access, inputs,
+                                            first=first_entry)
                     if future is not None:
+                        first_entry = False
                         pending[future] = access
             finally:
                 # Registration and cancellation both use the coordinator mutex.

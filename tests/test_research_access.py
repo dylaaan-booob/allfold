@@ -5,6 +5,7 @@ from dataclasses import replace
 import json
 from uuid import UUID, uuid4
 
+import pytest
 from websockets.asyncio.client import connect
 
 from allfold.config import AccessService, JournalConfig
@@ -105,6 +106,55 @@ def test_prepare_access_without_repository_and_observe_the_same_workflow_from_ht
                 assert state['services'] == ui.get('/api/login/state').json()['services']
 
         asyncio.run(exercise())
+
+
+@pytest.mark.parametrize('path_changed', [False, True])
+def test_prepare_access_with_an_unusable_repository(tmp_path, path_changed):
+    config, _, _, direct = current_library(tmp_path, method='manual')
+    unavailable = tmp_path / ('other-repository' if path_changed else 'workspace')
+    unavailable.mkdir()
+    unrelated = unavailable / 'independent.txt'
+    unrelated.write_text('Fixture data')
+
+    with research_server(tmp_path, no_provider, config=config) as (ui, csrf):
+        access = mcp_action(ui, csrf, 'enable')
+        if path_changed:
+            config.write_text(config.read_text().replace('output_dir: workspace', 'output_dir: other-repository'))
+
+        async def exercise():
+            async with mcp_session(access) as session, connect(
+                access['url'].replace('http://', 'ws://').removesuffix('/mcp') + '/api/electron/ws',
+                proxy=None,
+            ) as native:
+                await native.send(json.dumps({'token': 'isolated-bridge'}))
+                assert json.loads(await native.recv())['type'] == 'ready'
+                for desktop in (False, True):
+                    if desktop:
+                        response = ui.post('/api/login/start',
+                            json={'csrf_token': csrf, 'service_ids': [direct.id]})
+                        assert response.status_code == 200, response.text
+                        started = response.json()
+                    else:
+                        started = await call(session, 'prepare_access', service_ids=[direct.id])
+                    operation = json.loads(await asyncio.wait_for(native.recv(), 2))
+                    try:
+                        assert operation['action'] == 'prepare_service'
+                        assert operation['data']['workflow_id'] == started['workflow_id']
+                        assert operation['data']['access_url'] == direct.access_url
+                    finally:
+                        await native.send(json.dumps(dict(id=operation['id'], action=operation['action'],
+                            type='result', data={'outcome': 'Opened', 'target_page_id': 31, 'resource_closed': True})))
+                    async with asyncio.timeout(3):
+                        while (state := await research_read(session, 'access'))['active']:
+                            await asyncio.sleep(.02)
+                    assert state['resources_released'] and state['services'][0]['preparation']['status'] == 'Opened'
+                refused = await session.call_tool('research_create_workspace',
+                    {'name': 'No unsafe initialization', 'repository_id': None})
+                assert refused.isError
+
+        asyncio.run(exercise())
+    assert list(unavailable.iterdir()) == [unrelated]
+    assert unrelated.read_text() == 'Fixture data'
 
 
 def test_paper_access_uses_the_current_repository_and_actual_carriers(tmp_path):

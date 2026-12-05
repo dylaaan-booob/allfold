@@ -249,6 +249,7 @@ def test_direct_prepare_uses_the_shared_action_and_page_closure_only_drops_the_h
     action, data, future = native.operations.get(timeout=2)
     try:
         assert action == 'prepare_service' and data['service_entry'] is None
+        assert data['first_entry'] is True
         assert data['access_url'] == manual.access_url
     finally:
         future.set_result(opened(29))

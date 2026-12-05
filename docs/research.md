@@ -119,7 +119,8 @@ execution times, counts, recorded ending and formal Paper provenance.
 ## Access Services
 
 Call `research_read` with `{"request":{"scope":"access"}}` to list saved Services
-and see Prepare state before creating a Repository. To inspect a saved Paper,
+and see Prepare state. Service preparation can run independently while a
+Repository is missing or unavailable. To inspect a saved Paper,
 add its `repository_id` and `paper_id` to the request. The Paper reports its
 current assignment (`assigned`, `ambiguous` or `unassigned`), and the
 Service list shows the matching saved entries.

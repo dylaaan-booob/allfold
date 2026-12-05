@@ -90,11 +90,12 @@ def research_response(fn, *, status=200):
     return JSONResponse(jsonable_encoder(data), status_code=status, headers={'Cache-Control': 'no-store'})
 
 
-def admit_research_command(app, operation, *, check, refresh_configuration=True, resolve=None):
+def admit_research_command(app, operation, *, check, refresh_configuration=True, allow_unusable_workspace=False,
+                           resolve=None):
     """Admit a Research mutation through the host's current saved configuration."""
     if refresh_configuration:
         try:
-            accept_task_configuration(app)
+            accept_task_configuration(app, allow_unusable_workspace=allow_unusable_workspace)
         except (RepositoryIdentityChanged, RetiredWorkspace):
             raise
         except (CompareReadError, ConfigurationError, OSError):

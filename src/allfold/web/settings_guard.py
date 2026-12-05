@@ -285,20 +285,22 @@ def settle_settings_effects(app, effects):
             effects.setdefault('warnings', []).append('Configuration changed while saving. Reload to reconcile the saved state.')
 
 
-def accept_task_configuration(app, *, require_readable_credentials=False):
+def accept_task_configuration(app, *, require_readable_credentials=False, allow_unusable_workspace=False):
     """Accept a coherent external edit at Reload or standalone task admission."""
     host = app.state.workspace_tasks
     effects = {}
+    options = dict(allow_unavailable_credentials=not require_readable_credentials,
+                   allow_unusable_workspace=allow_unusable_workspace)
     try:
         with app.state.settings_write_lock:
-            actual = host.read_configuration(allow_unavailable_credentials=not require_readable_credentials)
+            actual = host.read_configuration(**options)
             before = host.accepted
             if actual == before:
                 return
             if host.changing:
                 raise ConfigurationBusy('Configuration maintenance is in progress')
             scope = before.changes_to_configuration(actual) if before is not None else {}
-            if before is None or scope['whole']:
+            if (before is None or scope['whole']) and actual.workspace_issue is None:
                 effects['workspace_target'] = (
                     actual.config, actual.workspace_location, actual.workspace_database)
             if not any(scope.values()):
@@ -310,7 +312,7 @@ def accept_task_configuration(app, *, require_readable_credentials=False):
             with app.state.settings_write_lock:
                 # A late external write is a new change and must pass its own
                 # admission. Never publish values outside the drained scopes.
-                if host.read_configuration(allow_unavailable_credentials=not require_readable_credentials) != actual:
+                if host.read_configuration(**options) != actual:
                     raise ContentChangedError('Configuration changed while affected tasks settled')
                 verify_settings_target(app, effects)
                 _publish(app, effects, actual)
