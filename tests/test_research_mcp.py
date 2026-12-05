@@ -744,6 +744,7 @@ def test_paper_read_follows_body_evidence_through_cancellation_release_and_retry
                     other_result = await released(str(other.id))
                     assert other_result['terminal_status'] == 'failed'
                     assert other_result['terminal_reason'] == 'no-pdf-candidates'
+                    assert other_result['reason'] == 'not-found'
                     assert any(item['pdf_attempt'] == 132 and item['pdf_reason'] == 'not-found'
                                for item in other_result['source_observations'])
                     assert active == await task()
@@ -783,6 +784,9 @@ def test_paper_read_follows_body_evidence_through_cancellation_release_and_retry
                     cleared = await task()
                     assert cleared['source_observations'] is None and cleared['recovery'] is None
                     assert cleared['terminal_status'] == 'cancelled' and cleared['release_state'] == 'released'
+                    cleared_other = await task(str(other.id))
+                    assert cleared_other['terminal_reason'] == 'no-pdf-candidates'
+                    assert cleared_other['source_observations'] is None
                 finally:
                     if native.future is not None and not native.future.done():
                         native.future.set_result(dict(kind='cancelled'))

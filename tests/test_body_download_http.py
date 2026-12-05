@@ -210,6 +210,10 @@ def test_public_lww_empty_viewer_uses_only_its_captured_oce_capability(tmp_path,
                 if data.get('reader_access_only'):
                     assert data['access_url'] == service.access_url
                     result.set_result({'outcome': 'retrieved', 'reader_access': {'oce': oce_context != 'denied'}})
+                elif data.get('prepared_source') == 'ebsco':
+                    assert oce_context == 'denied' and data['access_url'] == service.access_url
+                    assert 'reader' not in data
+                    result.set_result({'outcome': 'failed'})
                 else:
                     reader = data['reader']
                     assert reader['platform'] in {'lww', 'oce'}
@@ -278,10 +282,12 @@ def test_public_lww_empty_viewer_uses_only_its_captured_oce_capability(tmp_path,
         readers = [data['reader']['platform'] for _, data in body_calls if 'reader' in data]
         assert readers == (['lww', 'oce'] if oce_context == 'permitted' else ['lww'])
         assert sum(bool(data.get('reader_access_only')) for _, data in body_calls) == (oce_context in {'permitted', 'denied'})
+        assert sum(data.get('prepared_source') == 'ebsco' for _, data in body_calls) == (oce_context == 'denied')
         assert all(data['workflow_id'] == task.workflow_id and data['task_id'] != task.task_id
             and data['parent_task_id'] == task.task_id for _, data in body_calls)
         for _, data in body_calls:
-            bound = data.get('reader_access_only') or data.get('reader', {}).get('platform') == 'oce' or data.get('url') == pdf
+            bound = (data.get('reader_access_only') or data.get('prepared_source') == 'ebsco'
+                or data.get('reader', {}).get('platform') == 'oce' or data.get('url') == pdf)
             if bound:
                 assert data['service_id'] == service.id
             else:

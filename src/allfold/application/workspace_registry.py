@@ -46,6 +46,7 @@ class _MaterialAttempt:
     token: DownloadToken
     body_evidence: _BodyEvidence | None
     released: bool = False
+    terminal_reason: str | None = None
 
 
 @dataclass(eq=False)

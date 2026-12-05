@@ -191,9 +191,12 @@ those observations are unavailable, have been cleared, or do not apply to this
 operation. The task exposes `terminal_status` and `terminal_reason` separately
 from `release_state` (`pending`, `released`, `unconfirmed` or `unknown`). A
 failed terminal write reports `storage-error`. When Body candidate search is
-exhausted, the terminal reason is `no-pdf-candidates` and source observations
-retain individual failure reasons. A canceled transfer can still be
-pending resource release. Task evidence contains no URLs or page contents.
+exhausted, the current attempt reports `no-pdf-candidates` as its terminal
+reason. Source observations retain individual failure reasons, and `reason`
+keeps the saved failure detail used by the desktop. If the attempt is no longer
+in memory, a failed Body Download has its saved status and detail, with a null
+terminal reason. A canceled transfer can still be pending resource release.
+Task evidence contains no URLs or page contents.
 
 For Import, call `research_material_handoff` on the intended Paper. Copy the
 source file into the returned `path` with the client's local file tools. The copy

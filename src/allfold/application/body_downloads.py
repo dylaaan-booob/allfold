@@ -200,11 +200,13 @@ def _finish_unpublished(reservation, repository, result):
             registry._fault(reservation, 'body-file-cleanup', error)
             result = BodyResult('local_failure', candidate_result=CandidateResult('local_failure', diagnostic='output-cleanup'))
     cancelled = result.status in {'cancelled', 'stale', 'expired'}
-    reason = result.terminal_reason
-    if reason is None and result.candidate_result and not cancelled:
-        reason = result.candidate_result.diagnostic
-    repository.finish_download(reservation.download_token, status='cancelled' if cancelled else 'failed',
-                               reason=reason or result.status)
+    reason = result.candidate_result.diagnostic if result.candidate_result and not cancelled else None
+    with registry.paper_gate():
+        repository.finish_download(reservation.download_token, status='cancelled' if cancelled else 'failed',
+                                   reason=reason or result.status)
+        _, attempt, _ = registry.material_observations(reservation.download_token)
+        if attempt is not None:
+            attempt.terminal_reason = result.terminal_reason
     return result
 
 
@@ -1045,6 +1047,8 @@ class BodyDownloadService:
                 if ended and record.active:
                     status, reason = 'failed', 'storage-error'
                 terminal_status, terminal_reason = (status, reason) if ended or not record.active else (None, None)
+                if terminal_status == 'failed' and token.kind == 'body' and token.operation == 'download' and not ended:
+                    terminal_reason = (_material_reason(attempt.terminal_reason) or reason) if attempt is not None else None
                 release_state = 'unknown'
                 if attempt is not None and attempt.released:
                     release_state = 'released'
