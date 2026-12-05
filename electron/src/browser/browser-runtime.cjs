@@ -773,7 +773,14 @@ class BrowserRuntime {
   }
   async observeServiceTarget(data,target,options,observe) {
     const {tab,signal,onWaiting}=options,entry=data.service_entry;
-    if(!entry)return observe(options);
+    if(!entry) {
+      if(!data.access_url || !reusableNavigationURL(target))return observe(options);
+      return observe({...options,onWaiting:(diagnostic,doc)=>{
+        if(!diagnostic && doc?.markers.login && !doc.markers.mfa && !this.serviceContext(data))
+          throw new BrowserFailure('authentication','service_authentication_required');
+        onWaiting?.(diagnostic,doc);
+      }});
+    }
     if(entry.unavailable_reason)throw new BrowserFailure('preparation','service_unavailable');
     const context=this.beginAuthentication(tab,signal,entry);
     try {
@@ -802,10 +809,10 @@ class BrowserRuntime {
     const previous=this.serviceContext(data);
     try {return await step();}
     catch(error) {
-      if(!data.service_entry || error.diagnostic?.stage!=='authentication'
+      if(!(data.service_entry || data.access_url) || error.diagnostic?.stage!=='authentication'
         || !['service_authentication_required','service_page_required'].includes(error.diagnostic.code))throw error;
       const owner=this.operation,tab=owner.taskTab;
-      if(tab && this.ownsPage(owner,tab.id) && (tab.resourceOwner===owner || closeBlockedPage
+      if(tab && this.ownsPage(owner,tab.id) && (tab.resourceOwner===owner || closeBlockedPage && previous
         && tab.resourceOwner===previous && !previous.pins.size && !previous.loan))await this.closePage(tab,'service_recovery');
       previous?.pins.delete(owner);
       this.pageBudget.releaseUnused(owner);
@@ -985,7 +992,7 @@ class BrowserRuntime {
     if(typeof data?.wantAbstract!=='boolean')throw new BrowserFailure('navigation','document_operation_failed');
     return this.extractPaperDocument(data,{...options,metadata:true});
   }
-  extractPaperPdfClues(data,options={}) {
+  async extractPaperPdfClues(data,options={}) {
     if(Object.hasOwn(data,'wantAbstract') || Object.hasOwn(data,'reader_access_only') && data.reader_access_only!==true)throw new BrowserFailure('navigation','document_operation_failed');
     if(Object.hasOwn(data,'prepared_source'))return this.extractEbscoSource(data,options);
     if(data.reader_access_only) {
@@ -993,7 +1000,7 @@ class BrowserRuntime {
         || !Number.isSafeInteger(data.deadline_ms))throw new BrowserFailure('navigation','document_operation_failed');
       checkCanceled(options.signal);if(Date.now()>=data.deadline_ms)throw timeoutFailure('navigation','document_operation');
       this.pinPreparedPaperAccess(data)();
-      const context=this.serviceContext(data);
+      const context=await this.directReaderContext(data,{...options,deadline:data.deadline_ms});
       const oce=!!context && new URL(context.tab.view.webContents.getURL()).hostname==='oce.ovid.com';
       return {outcome:'retrieved',reader_access:{oce}};
     }
@@ -1029,13 +1036,16 @@ class BrowserRuntime {
   async readPaperDocument(data,{signal,deadline,onWaiting,metadata,observeReaderNavigation}) {
     if(metadata && (data.reader || Object.hasOwn(data,'reader_access_only') || Object.hasOwn(data,'prepared_source')))throw new BrowserFailure('navigation','document_operation_failed');
     const readerKind=data.reader?qualifyReader(data.reader,data.identity):null;
+    if(readerKind && (!/^[a-f0-9]{64}$/.test(data.workspace_identity) ||
+      !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(data.paper_id)))
+      throw new BrowserFailure('navigation','document_operation_failed');
+    if(readerKind==='oce')await this.directReaderContext(data,{signal,deadline,onWaiting});
     const verifyAccess=this.pinPreparedPaperAccess(data,readerKind==='oce'?'oce.ovid.com':null),owner=this.operation;
     owner.verifyPreparedAccess=verifyAccess;
     let requestGuard,headerGuard,readerFailure,readerRequest,priorCookies,lastReaderGet;
     try {
       let doc;
       if(readerKind) {
-        if(!/^[a-f0-9]{64}$/.test(data.workspace_identity)||!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(data.paper_id))throw new BrowserFailure('navigation','document_operation_failed');
         const tab=await this.newTaskPage({signal,deadline,managed:true});this.bindTaskPage(tab,signal);this.associatePage(tab,{role:'pdf-reader'});
         priorCookies=await waitFor(()=>this.sessionEvents.cookieContext(data.reader.url),signal,deadline);
         requestGuard=this.sessionEvents.subscribe('beforeRequest',details=>{
@@ -1091,6 +1101,12 @@ class BrowserRuntime {
         pdf_clues:readerKind?{...pdf,candidates:pdf.candidates.map(candidate=>({...candidate,stage:data.reader.stage,rule_id:data.reader.rule_id}))}:pdf};
     } catch(error){throw readerFailure || error;}
     finally {requestGuard?.dispose();headerGuard?.dispose();owner.verifyPreparedAccess=null;}
+  }
+  async directReaderContext(data,{signal,deadline,onWaiting}) {
+    const current=this.serviceContext(data);
+    if(current || data.service_entry || !data.access_url)return current;
+    return recoverService(this,data,{signal,deadline,
+      progress:value=>{if(value.waiting_for_user)onWaiting?.();}},null);
   }
   serviceContext(data) {
     if(!data.service_id)return null;

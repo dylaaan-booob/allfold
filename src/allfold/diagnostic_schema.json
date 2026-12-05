@@ -691,6 +691,7 @@
         "service-ambiguous",
         "service-missing",
         "service-unprepared",
+        "service-unavailable",
         "service-invalidated",
         "redirect-scope",
         "redirect-loop",

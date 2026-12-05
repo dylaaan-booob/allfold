@@ -34,8 +34,10 @@ def work(number):
 
 
 @contextmanager
-def research_server(tmp_path, handler, *, provider="openalex", followed=True, transport_factory=httpx.MockTransport):
-    config = current_library(tmp_path)[0] if followed else monitor(tmp_path)
+def research_server(tmp_path, handler, *, provider="openalex", followed=True, transport_factory=httpx.MockTransport,
+                    config=None):
+    if config is None:
+        config = current_library(tmp_path)[0] if followed else monitor(tmp_path)
     with socket.socket() as listener:
         listener.bind(('127.0.0.1', 0))
         authority = f'127.0.0.1:{listener.getsockname()[1]}'

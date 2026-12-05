@@ -100,8 +100,7 @@ class _PaperAbstractInput(BaseModel):
 class _LoginAction(BaseModel):
     model_config = ConfigDict(extra="forbid")
     csrf_token: str
-    service_id: str | None = None
-    service_ids: tuple[str, ...] | None = None
+    service_ids: tuple[str, ...]
 
 
 class _BrowserSessionReset(BaseModel):
@@ -233,8 +232,7 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
         on_change=lambda: changes.publish('library-cover-search'),
         on_cover_change=lambda journal_key: changes.publish('library-cover-image', journal_key))
     app.state.login = LoginCoordinator(electron_bridge, app.state.browser_task_lock, diagnostics=app.state.diagnostics,
-        on_change=lambda: changes.publish('login'),
-        on_manual_preparation_change=lambda services: changes.publish_resources('paper-availability', services))
+        on_change=lambda: changes.publish('login'))
     app.state.workspace_tasks = WorkspaceTaskHost(resolved_config_path,
         browser_lock=app.state.browser_task_lock, bridge=electron_bridge,
         diagnostics=app.state.diagnostics, login=app.state.login, pacing_state=pacing,
@@ -266,8 +264,7 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
     admission_lock = app.state.settings_write_lock
 
     def login_state():
-        saved = app.state.workspace_tasks.read_browser_services()
-        return JSONResponse(jsonable_encoder(app.state.login.snapshot(saved)))
+        return JSONResponse(jsonable_encoder(app.state.research.access_state()))
 
     @app.get("/api/login/state")
     def read_login():
@@ -281,12 +278,9 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
         if not _csrf_valid(body.csrf_token, csrf_token):
             return JSONResponse({"message": "Invalid or missing CSRF token."}, status_code=403)
         try:
-            if (body.service_id is None) == (body.service_ids is None):
-                raise ValueError('Choose Manual Visit or select CARSI Services')
             accept_task_configuration(app)
             with app.state.settings_write_lock:
-                result = app.state.login.start(resolved_config_path, manual_service_id=body.service_id,
-                    service_ids=body.service_ids, inputs=app.state.workspace_tasks.capture_inputs(credentials=False))
+                result = app.state.research.prepare_access(body.service_ids)
             return JSONResponse(jsonable_encoder(result))
         except (ValueError, OSError, RuntimeError, PaperStorageError) as error:
             return JSONResponse({"message": str(error)}, status_code=409)

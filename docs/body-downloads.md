@@ -62,11 +62,11 @@ qualified, Service-bound GET can recover that saved Service within the original
 attempt, then resume the blocked GET.
 
 Download captures the Paper's unambiguous Service and access inputs when it
-starts. Operations that actually use institutional access qualify the live
-prepared context under that captured authorization. The OCE Reader capability
-check is one such operation. Missing, ambiguous, revoked or unprepared access
-skips that path with a specific source reason. Observed descendants of a
-bound Reader/form/request retain its captured binding, including HTTPS/CDN
+starts. Operations that use institutional access qualify the live context
+under that captured authorization. The OCE Reader check can open a saved Direct
+entry on demand and confirms its actual OCE target. Missing, ambiguous,
+revoked or unavailable access leaves the other eligible sources available.
+Observed descendants of a bound Reader, form or request retain its captured binding, including HTTPS/CDN
 continuations. Independent sources start without it.
 
 Each access operation has its own native task identity under the original
@@ -101,7 +101,7 @@ HTTPS downgrade projection. Reader/response continuations retain their supplied
 context, including an intentional absent Referer.
 
 `PdfDiscovery` owns source order, de-duplication, reader/redirect chains and the
-remaining parent budget. After the prepared EBSCO opportunity below, P1
+remaining parent budget. After the EBSCO opportunity below, P1
 templates lead the existing source order. Among already qualified P2,
 saved P3 Meta and stable saved P4 entries, direct PDF candidates precede Reader
 or form work and optional missing-input API queries. Equal kinds keep their
@@ -142,8 +142,8 @@ For a journal article with a DOI and one assigned EBSCO Service, ordinary
 Download starts with the EBSCO DOI search. A saved Journal ISSN
 assignment remains usable when the publication type is missing. A source-local failure
 or missing eligible body returns to the existing order within the same attempt.
-The native search requires a verified EBSCO target and can reacquire it through
-the assigned CARSI Service. A deferred publisher challenge can give EBSCO a turn
+The native search requires a verified EBSCO target and can open it through the
+assigned CARSI or Direct Service. A deferred publisher challenge can give EBSCO a turn
 before opening another publisher page. Independent sources keep their own authority.
 
 A verified profile can be reused by the same Service in its current Session.
@@ -576,7 +576,7 @@ Choose from these effects when a change needs evidence beyond isolated fixtures:
 | --- | --- |
 | Ordinary GET and original form | From a ScienceDirect test Paper, click **Download** once: direct PDF uses Session, while necessary Reader access may precede another GET. Add an accessible R059 Microbiology example for original-action behavior. The shared Paper reports the acquired body and its managed PDF opens. A viewer alone is not success. Record access denial separately from transfer failure. |
 | Retained reusable publisher paths | Use one known IEEE reader example and one Oxford/Silverchair CDN example, because the unified source coordinator and shared Session hooks affect their routing. Both complete through public Download without a second body or new save step. Do not expand this to every publisher. |
-| Service-scoped access and independent sources | With a disposable Paper whose Service is unprepared, download an ordinary accessible candidate. For an actually institution-bound Reader, use its correct prepared context, then invalidate that Service during unfinished access: only that access stops, cleanup ends, and an independent available source can succeed. Record the skipped Service reason even when the final download succeeds. |
+| Service-scoped access and independent sources | With a disposable Paper whose Service is unprepared, download an ordinary accessible candidate. Open the saved entry on demand for an institution-bound Reader. If the Service is invalidated during unfinished access, only that operation stops. An independent source can succeed after cleanup and the skipped Service reason remains visible. |
 | Cloudflare modal and ignored input | On an authorized sample with a visible blocking Cloudflare modal over readable content, confirm the common Page solver remains pending until the modal actually clears. A first ignored checkbox click may be tried again while the same unchecked control remains actionable; optional/hidden widgets do not start access handling. Offline fixtures establish mechanics, not live-site success rates. |
 | Download interaction and cancellation | On one sufficiently slow test download, switch Papers and return, cancel that exact unfinished attempt, wait for actual settlement, then explicitly retry. Progress follows the right Paper and unrelated work continues. Cancellation before transfer completion leaves the association unchanged. A late cancellation after successful publication and commit preserves it. |
 | Local Open and Locate | Use **打开 PDF** and **定位 PDF** on a synthetic test Paper. Check that the default viewer and Finder address the same managed original. |

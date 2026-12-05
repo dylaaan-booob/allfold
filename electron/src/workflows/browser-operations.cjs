@@ -277,8 +277,19 @@ async function prepareServiceWithinBudget(browser,data,budget,{progress,first=fa
   const {signal}=budget;
   assertServiceScope(browser,data);
   const entry=data.service_entry;
-  if(!entry || entry.unavailable_reason)throw new BrowserFailure('preparation','service_unavailable');
+  if(entry?.unavailable_reason || !entry && !origin(data.access_url))
+    throw new BrowserFailure('preparation','service_unavailable');
   await browser.replaceAccess(data);
+  if(!entry) {
+    await browser.reserveTaskPages(3,budget);
+    const deadline=budget.startExecution();
+    const tab=await newTaskPage(browser,signal,{role:'service-target',managed:true,deadline});
+    const document=await navigate(browser,tab,data.access_url,signal,progress,deadline);
+    if(!browser.documentCurrent(document))throw new BrowserFailure('navigation','document_changed');
+    browser.finishPageLoad(tab);
+    progress({waiting_for_user:false});
+    return retainService(browser,tab,data);
+  }
   const open=async (wayfless,firstEntry)=>{
     const attempt=browser.pageAttempt(signal);
     const options={signal:attempt.signal,progress,deadline:budget.deadline};
@@ -337,22 +348,10 @@ async function prepareService(browser,data,{signal,progress}) {
     prepareServiceWithinBudget(browser,data,budget,{progress,first:data.first_entry===true}),data.deadline_ms);
 }
 
-async function visitManualService(browser,data,{signal,progress}) {
-  assertServiceScope(browser,data);
-  return withTaskDeadline(signal,'preparation',async budget=>{
-    await browser.replaceAccess(data);
-    await browser.reserveTaskPages(3,budget);
-    const bounded=budget.signal,deadline=budget.startExecution();
-    const tab=await newTaskPage(browser,bounded,{role:'service-target',managed:true,deadline});
-    const document=await navigate(browser,tab,data.access_url,bounded,progress,deadline);
-    if(!browser.documentCurrent(document))throw new BrowserFailure('navigation','document_changed');
-    return retainService(browser,tab,data);
-  },data.deadline_ms);
-}
-
 async function recoverService(browser,data,{signal,deadline,progress},previous) {
   const entry=data.service_entry;
-  if(!entry || entry.unavailable_reason)throw new BrowserFailure('preparation','service_unavailable');
+  if(entry?.unavailable_reason || !entry && !origin(data.access_url))
+    throw new BrowserFailure('preparation','service_unavailable');
   assertServiceScope(browser,data);
   const key=browser.accessKey(data);
   while(true) {
@@ -523,7 +522,6 @@ async function visitCARSIResource(browser,portal,data,{signal,progress,attempt},
     browser.associatePage(landed,{role:'service-target',source:target===detail?portal:detail});
     browser.finishPageLoad(landed);
     progress({waiting_for_user:false});
-    if(browser.carsiVisitOrigins.size>=128)browser.carsiVisitOrigins.delete(browser.carsiVisitOrigins.keys().next().value);
     browser.carsiVisitOrigins.set(detailURL,origin(landed.view.webContents.getURL()));
     return {outcome:'Opened',target_page_id:landed.id};
   } finally {
@@ -599,5 +597,5 @@ async function searchJournalCoverWithinDeadline(browser,data,{signal,progress},r
     await pause(signal);
   }
 }
-module.exports={prepareService,recoverService,isFederatedPage,isCarsiSelection,visitManualService,searchJournalCover,newTaskPage,navigate,pageAction,pause,checkCanceled,
+module.exports={prepareService,recoverService,isFederatedPage,isCarsiSelection,searchJournalCover,newTaskPage,navigate,pageAction,pause,checkCanceled,
   waitFor,withTaskDeadline,timeoutFailure};

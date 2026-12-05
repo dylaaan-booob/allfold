@@ -166,6 +166,11 @@ def install_research_mcp(app, service, *, authority, valid_csrf, publish):
         return await call(ctx, service.read, request)
 
     @sdk.tool(structured_output=True)
+    async def research_prepare_access(service_ids: tuple[str, ...], ctx: Context) -> dict[str, Any]:
+        """Prepare explicitly selected saved Services. Follow the workflow through a research_read with scope access."""
+        return await call(ctx, service.prepare_access, service_ids, command=True)
+
+    @sdk.tool(structured_output=True)
     async def research_search(target: ResearchTarget, query: SearchQuery, ctx: Context) -> dict[str, Any]:
         """Run a single Provider query. Concepts and aggregates return directly, and other searches return a search_id."""
         return await call(ctx, service.admit_search, target, query, command=True, resolve=service.resolve_admitted)

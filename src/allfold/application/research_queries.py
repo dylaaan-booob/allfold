@@ -37,7 +37,7 @@ _KEYWORD_PROVIDERS = {
     'wos': {
         'expression': 'Web of Science Core Collection Advanced Search field tags and Boolean operators.',
         'publication_date': 'Web of Science DOP (supply both date endpoints)',
-        'access': 'Choose a saved Web of Science Service. Open a Manual Service with Visit or prepare CARSI access. Some searches need login in Browser.',
+        'access': 'Choose a saved Web of Science Service. Allfold uses its saved access route. Some searches need sign-in or verification in Browser.',
         'reference': 'https://webofscience.zendesk.com/hc/en-us/articles/26916347018257-Web-of-Science-Core-Collection-Advanced-Search-Field-Tags',
     },
     'europe_pmc': {

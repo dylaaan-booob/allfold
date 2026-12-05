@@ -6,7 +6,7 @@ const {spawn}=require('node:child_process'),{createInterface}=require('node:read
 const {BrowserRuntime}=require('../src/browser/browser-runtime.cjs');
 const {executeBodyNative}=require('../src/workflows/body-native.cjs');
 const {executeBodyStream}=require('../src/workflows/body-stream.cjs');
-const {visitManualService}=require('../src/workflows/browser-operations.cjs');
+const {prepareService}=require('../src/workflows/browser-operations.cjs');
 const {NativeOutput}=require('../src/workflows/native-output.cjs');
 const {BrowserFailure,diagnosticFor}=require('../src/browser/browser-errors.cjs');
 const {invocationRecovery}=require('../src/shared/recovery-summary.cjs');
@@ -40,7 +40,7 @@ app.whenReady().then(async()=>{
   const requests=[],payload=Buffer.alloc(256*1024,71),cases=[],childBarriers=new Map(),bodyResponses=new Map(),activeBodies=new Set(),scienceCases=new Map();let origin;payload.write('%PDF-');
   const scienceCase=raw=>{const url=new URL(raw,origin);return url.searchParams.get('case') || scienceCases.get(url.pathname.match(/\/pii\/([^/]+)/)?.[1]);};
   const institutionKinds=new Map([['11111111-111111111-11111','institution-complete'],
-    ['22222222-222222222-22222','institution-revoked'],['33333333-333333333-33333','institution-unprepared']]);
+    ['22222222-222222222-22222','institution-revoked'],['33333333-333333333-33333','institution-on-demand']]);
   const server=http.createServer(async(req,res)=>{
     let body='';for await(const chunk of req)body+=chunk;
     requests.push({url:req.url,method:req.method,body});
@@ -230,7 +230,7 @@ app.whenReady().then(async()=>{
     if(message.type==='progress')progresses.get(message.id)?.(message.data);
     if(message.type==='result')messages.get(message.id)?.(message.data);
   };
-  const context=vm.createContext({browser,send,executeBodyNative,executeBodyStream,visitManualService,operations:new Map(),exiting:false,disconnectedDrain:null,AbortController,WebSocket,
+  const context=vm.createContext({browser,send,executeBodyNative,executeBodyStream,prepareService,operations:new Map(),exiting:false,disconnectedDrain:null,AbortController,WebSocket,
     CONTROL_ACTIONS:new Set(['cas_credentials','diagnostics_reset']),RESOURCE_ACTIONS:new Set(['invalidate_access','release_workflow_pages']),
     LOCAL_ACTIONS:new Set(['local_paper_body','choose_material_file']),
     BrowserFailure,diagnosticFor,invocationRecovery,Date,Number,Promise,
@@ -396,9 +396,10 @@ app.whenReady().then(async()=>{
       for(const item of publicCases)if(item.status==='completed')assert.deepEqual(fs.readFileSync(path.join(profile,'workspace',item.original_path)),payload);
       assert.equal(browser.tabs.size,0);assert.equal(browser.sessionEvents.downloads.size,0);assert.equal(browser.sessionEvents.items.size,0);
       assert.equal(browser.accessContexts.size,0);assert.equal(browser.pageBudget.usage().total,0);
-      for(const kind of ['institution-complete','institution-revoked'])assert.equal(requests.filter(request=>request.url.startsWith('/institution.pdf?case='+kind)).length,1);
-      assert.equal(requests.filter(request=>request.url.startsWith('/institution.pdf?case=institution-unprepared')).length,0);
-      assert.equal(requests.filter(request=>request.url.startsWith('/oa.pdf?case=institution-complete')).length,0);
+      for(const kind of ['institution-complete','institution-revoked','institution-on-demand'])
+        assert.equal(requests.filter(request=>request.url.startsWith('/institution.pdf?case='+kind)).length,1);
+      for(const kind of ['institution-complete','institution-on-demand'])
+        assert.equal(requests.filter(request=>request.url.startsWith('/oa.pdf?case='+kind)).length,0);
       for(const kind of ['attachment','inline','url-doi-form','interrupted','iframe','iframe-many','predeclared-iframe','predeclared-popup-guard','existing-iframe','iframe-background','popup-background','iframe-replaced','popup-source-replaced','popup','named-popup','action-blocked','action-challenge','action-challenge-iframe','action-challenge-popup','action-html','cancel','drain'])assert.deepEqual(requests.filter(request=>request.url==='/once?case='+kind),
         [{url:'/once?case='+kind,method:'POST',body:'once=fixture'}]);
       for(const kind of ['iframe-background','popup-background'])assert.equal(requests.filter(request=>request.url==='/unrelated?case='+kind).length,1);

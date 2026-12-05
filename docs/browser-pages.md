@@ -93,7 +93,7 @@ captured task owner.
 
 ## Retention and authorization
 
-Successful Prepare and Manual Visit may retain the actual Service target. Search,
+Successful Prepare and on-demand access may retain the actual Service target. Search,
 detail and IdP pages close at settlement. Service targets that a business step
 needs can be borrowed or pinned for that step. Regular readers and reusable
 streams use the Session independently of retained tabs.
@@ -120,14 +120,16 @@ source reusable; its owner-free late-item guard leaves only on actual destructio
 The native access context is indexed by configuration scope and Service UUID.
 The actual Page ID is sent to Python when a retained page closes. This releases
 the displayed handle and preserves the Service's last observed Prepare result.
-WoS Query can open a fresh query page after the previously visited Manual target
-is evicted. The workflow still requires an explicit Manual Visit before admission.
+WoS Query can open a fresh query page. For a Direct Service it uses the saved
+entry when there is no current target, then navigates to Advanced Search.
 WoS Export validates its exact workflow results Document and supported overlay.
 Before a native export is issued, a recognized authentication block can restore
 the same results route. The workflow checks the original result count, loans the
 new Document and uses its current Page ID in later batches.
 A scoped Service edit drains affected uses before `invalidate_access` can close
 that Service's target.
+CARSI Portal retains the observed target origins for cooldown checks until
+Browser Session Reset clears them.
 
 ## Configuration and effect timing
 

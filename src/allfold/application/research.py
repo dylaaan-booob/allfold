@@ -14,6 +14,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 from allfold.application.browser_runtime import ElectronDisconnected
+from allfold.application.browser_services import paper_access_scope
 from allfold.application.library_sources import RepositorySources, configured_scope
 from allfold.application.paper_projection import material_page_payload, version_relations_payload
 from allfold.application.research_queries import (
@@ -96,7 +97,7 @@ class ReadRequest(BaseModel):
     scope: Literal['workspaces', 'context', 'staging', 'papers', 'exclusions', 'library_papers',
                    'search_history', 'search', 'current_results', 'new_records', 'paper',
                    'completion', 'query_guide',
-                   'relation_facts', 'configured_sources']
+                   'relation_facts', 'configured_sources', 'access']
     repository_id: UUID | None = None
     workspace_id: UUID | None = None
     search_id: UUID | None = None
@@ -193,6 +194,7 @@ class ResearchService:
     def __init__(self, host: WorkspaceTaskHost, *, login, bridge, browser_lock, publish, completion=None, materials=None):
         self.host, self._publish = host, publish
         self.completion, self._materials = completion, materials
+        self._login = login
         self._wos = WoSBrowserQuery(login, bridge=bridge, browser_lock=browser_lock, workspace_tasks=host)
         # The Host's settings admission lock also orders Search admission, batch
         # commits, cancellation and Workspace screening.
@@ -202,6 +204,21 @@ class ResearchService:
         self._relation_facts = {}
 
     def read(self, query: ReadRequest) -> dict:
+        if query.scope == 'access':
+            if query.staging_id is not None:
+                raise ValueError('Access requires a saved Paper')
+            if query.paper_id is None:
+                return self.access_state()
+            if query.repository_id is None:
+                raise ValueError('Paper Access requires repository_id')
+            with self.host.research_repository(read_only=True, expected_repository_id=query.repository_id) as repository:
+                paper = repository.get(query.paper_id)
+                saved = self.host.read_browser_services()
+                service_id, assignment, service_ids = paper_access_scope(paper.metadata, saved)
+                state = self._login.snapshot(saved)
+                return state | {'repository_id': repository.repository_id,
+                    'paper': dict(id=paper.id, assignment=assignment, service_id=service_id, service_ids=service_ids),
+                    'services': [row for row in state['services'] if row['id'] in service_ids]}
         if query.scope == 'query_guide':
             configuration = self.host.accepted
             return provider_query_guide(configuration.browser if configuration else None)
@@ -220,6 +237,12 @@ class ResearchService:
                                                   or self.host.has_observed_database(accepted, epoch))):
                 raise
             return dict(repository_id=None, items=[], next_offset=None)
+
+    def access_state(self):
+        return self._login.snapshot(self.host.read_browser_services())
+
+    def prepare_access(self, service_ids):
+        return self._login.start(self.host.config_path, service_ids=service_ids)
 
     def _read(self, repository, query):
         scope, workspace, search = query.scope, query.workspace_id, query.search_id
@@ -612,7 +635,7 @@ class ResearchService:
                 raise
             except (ElectronDisconnected, ValueError):
                 return SearchOutcome('access_unavailable',
-                    detail='WoS access is unavailable. Prepare or Visit the saved Web of Science Service.')
+                    detail='WoS access is unavailable for the saved Web of Science Service. Check Settings Access.')
             reasons = {'caller_limit': 'limit_reached', 'export_failed': 'upstream_failure',
                        'query_failed': 'upstream_failure', 'timeout': 'budget_exhausted',
                        'authority_revoked': 'interrupted', 'cleanup_unconfirmed': 'application_error'}
