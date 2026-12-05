@@ -19,6 +19,7 @@ AI4Research 面向个人长期科研活动，重点服务于数学统计理论�
 ai4research/
 ├── requirements.md
 ├── research-methodology/
+│   ├── LICENSE
 │   ├── SKILL.md
 │   └── references/
 │       ├── research-preferences.md
@@ -38,12 +39,13 @@ ai4research/
 │           ├── paper-analysis.md
 │           └── idea-development.md
 └── theoretical-reasoning/
+    ├── LICENSE
     ├── SKILL.md
     └── references/
         └── observable-restrictions.md
 ```
 
-两个包分别符合 [Agent Skills 规范](https://agentskills.io/specification)，具有可发现的名称、描述及包内有效的相对引用。宿主需要的额外呈现或发现元数据可按其原生规范组织，不成为通用科研方法依赖。原有领域调研、论文精读和 Idea 研判的有效内容重组至本结构，不提供三个并行入口或兼容调用入口。初版不预置未经研究的其他专项 Skill。
+两个包的自有指令源码随包保留 Allfold 现有的 AGPL-3.0-only 许可，继承的第三方改编保留其版权与适用许可。两个包分别符合 [Agent Skills 规范](https://agentskills.io/specification)，具有可发现的名称、描述及包内有效的相对引用。宿主需要的额外呈现或发现元数据可按其原生规范组织，不成为通用科研方法依赖。原有领域调研、论文精读和 Idea 研判的有效内容重组至本结构，不提供三个并行入口或兼容调用入口。初版不预置未经研究的其他专项 Skill。
 
 ### 1.2 内容权威与调用关系
 
@@ -187,7 +189,7 @@ Read 读取已经保存的本地事实，不触发网络查询、元数据补全
 
 正式发表论文与独立预印本分别具有各自 Paper 身份、书目、摘要、成员关系、Body 和 Supplement；同一原生预印本家族的不同修订共享 Paper。可靠直接标识及已核实别名用于身份归并。明确结构化版本关系可以关联独立 Paper，例如 Crossref 的 has-preprint/is-preprint-of、原生预印本登记的正式 DOI、Europe PMC 的明确版本关系、可靠识别的 OpenAlex 正式 Work 中明确指向原生预印本的 Location。一项明确关系即足够，不要求多个 Provider 重复确认。题名、作者相似和一般引文关系仅为线索，不自动归并或认定可靠版本关系。
 
-按需使用 `research_read` 的 paper scope 与 `fields=["relations"]`，读取 `paper.metadata.version_relations` 的对端角色、标识 namespace/value 及已有 paper_id；尚无对端 Paper 时 paper_id 为 null，实际研究需要时再 Exact Lookup 并判断 Select。Read 不自动查询、创建或纳入对端；版本关联不构成身份别名、材料保留引用或自动材料替换。
+按需使用 `research_read` 的 paper scope 与 `fields=["relations"]`，读取 `paper.metadata.version_relations` 的对端角色 `relation`、标识 `namespace`/`identifier` 及已解析的 `paper_id`。当 `paper_id` 为 null 时，对端尚未解析，可能未保存、身份冲突或角色与平台不符。实际研究需要时再 Exact Lookup，核对直接身份和角色后判断是否 Select。Read 不自动查询、创建或纳入对端；版本关联不构成身份别名、材料保留引用或自动材料替换。
 
 材料实际版本与最新元数据分别记录，未知时保留未知。正式发表原件从出版社或合法公开托管位置取得，仍归对应正式 Paper；不得将独立预印本保存为正式版 Body 或 Supplement。接受稿等其他稿件依据实际版本评价证据，不冒充正式发表原件，受管关联遵守相应身份与材料准入。比较当前贡献、具体理论条件或不同版本时，核查影响研究判断的定义、假设、定理、证明、实验、勘误及撤回，不无目的重复阅读全文。
 

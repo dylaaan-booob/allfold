@@ -1,5 +1,6 @@
 ---
 name: research-methodology
+license: AGPL-3.0-only. See LICENSE. Inherited MIT notices are in references/sources.md.
 description: 围绕科研问题开展领域与前沿调查、论文阅读、概念或公式解释、方法比较、选题、验证设计和知识整合。用于从尚未成形的研究想法开始工作，或在连续讨论中深入局部问题并据证修订。专业文献业务可协同 Allfold。
 ---
 

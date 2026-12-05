@@ -31,7 +31,7 @@ assets keep their individual terms and notices. [Project license](../LICENSE) ·
 
 ## AI4Research
 
-Research Methodology carries the source attributions and MIT notices inherited from the original methods. Keep them with the package when copying it. The standalone Theoretical Reasoning reference identifies its scientific sources and the independent derivations. [Method sources and notices](../ai4research/research-methodology/references/sources.md) · [Theory references](../ai4research/theoretical-reasoning/references/observable-restrictions.md)
+Each portable package includes the repository’s AGPL-3.0-only license for its own Skill instructions. Research Methodology also carries the source attributions and MIT notices inherited from the original methods. Keep them with the package when copying it. The standalone Theoretical Reasoning reference identifies its scientific sources and the independent derivations. [Method sources and notices](../ai4research/research-methodology/references/sources.md) · [Theory references](../ai4research/theoretical-reasoning/references/observable-restrictions.md)
 
 ## Document Processing dependencies
 
