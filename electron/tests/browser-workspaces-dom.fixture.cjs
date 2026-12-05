@@ -50,7 +50,7 @@ const server=http.createServer(async(req,res)=>{
     let body='';for await(const chunk of req)body+=chunk;
     const submitted=body?JSON.parse(body):null;requests.push({route,body:submitted});
     if(route==='/api/login/start'){
-      const workflow_id='login-a', selected=new Set(submitted.service_ids || [submitted.service_id]);
+      const workflow_id='login-a', selected=new Set(submitted.service_ids);
       loginState={...loginState,phase:'completed',workflow_id,
         services:loginState.services.map(service=>selected.has(service.id)
           ? {...service,preparation:{status:'Needs attention',workflow_id,reason:'first_service_incomplete'}}

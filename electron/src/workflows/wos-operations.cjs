@@ -143,6 +143,8 @@ async function wosQueryWithinBudget(browser,data,budget,progress) {
       await browser.waitForServiceTarget(data,{tab:page,signal,deadline,onWaiting});
     } else {
       page=await newTaskPage(browser,signal,{role:'wos-query',managed:true,deadline});
+      if(!data.service_entry && data.access_url)
+        await browser.navigate(data.access_url,{tab:page,signal,deadline,onWaiting});
     }
     if(page.view.webContents.getURL()!==ADVANCED_SEARCH)
       await browser.navigateServiceTarget(data,ADVANCED_SEARCH,{tab:page,signal,deadline,onWaiting});

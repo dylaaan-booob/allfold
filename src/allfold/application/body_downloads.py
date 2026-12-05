@@ -328,7 +328,8 @@ def _resume_body_access(reservation, repository, files, candidate, progress, *, 
     try:
         authority = candidate.access or reservation.registry._authority(reservation.body_request.service_id, (),
             inputs=reservation.inputs)
-        if not authority.native_access().service_entry:
+        access = authority.native_access()
+        if not (access.service_entry or access.access_url):
             return fallback
         return _consume_access(reservation, repository, files, replace(candidate, access=authority), progress,
             recover_service=True)

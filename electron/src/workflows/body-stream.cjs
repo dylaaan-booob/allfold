@@ -264,7 +264,7 @@ async function executeBodyStream(browser,data,{signal,progress=()=>{},observe=()
     const validate=()=>{if(completed)return;checkCanceled(stop);verify();if(Date.now()>=data.deadline_ms)throw Error('expired');};
     if(referer && !publicClueURL(referer))throw Error('unsafe-referer');
     if(data.recover_service===true) {
-      if(!data.service_entry || data.pdf_credential || !reusableNavigationURL(url))
+      if(!(data.service_entry || data.access_url) || data.pdf_credential || !reusableNavigationURL(url))
         throw new BrowserFailure('authentication','service_authentication_required');
       await recoverService(browser,data,{signal:stop,deadline:data.deadline_ms,progress},browser.serviceContext(data));
     }

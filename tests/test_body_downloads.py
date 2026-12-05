@@ -186,7 +186,7 @@ def prepared_application_host(tmp_path, *, metadata=None, service_updates=None, 
     compare_write_user_state(host.config_path, replace(saved.state, access_services=(service,)), saved.revision)
     native, lock = Native(), BrowserTaskLock()
     login = LoginCoordinator(native, lock)
-    login.start(host.config_path, manual_service_id=service.id)
+    login.start(host.config_path, service_ids=(service.id,))
     result = opened(17)
     if pdf_source:
         result['pdf_source'] = pdf_source
@@ -346,12 +346,12 @@ def test_public_download_tries_prepared_ebsco_before_other_sources(
         assert (workspace / result.paper.body.relative_path).read_bytes() == expected
         assert result.paper.id == paper.id
         assert result.paper.body.pdf_source == ('P4' if has_licensed_body or publisher_available else 'P5')
-        if ebsco == 'no-body':
+        if ebsco in {'no-body', 'closed'}:
             assert result.paper.body.fallback_used
-        if ebsco in {'closed', 'busy'}:
+        if ebsco == 'busy':
             assert not result.paper.body.fallback_used
         document_sources = [data.get('prepared_source') for action, data in bridge.calls if action == 'extract_paper_pdf_clues']
-        if ebsco in {'closed', 'busy'}:
+        if ebsco == 'busy':
             assert document_sources == []
         else:
             first_action, first_request = bridge.calls[0]

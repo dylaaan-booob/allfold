@@ -188,8 +188,9 @@ def test_retry_recovers_exact_terminal_state_after_a_busy_repository(tmp_path):
         assert result.metadata.abstract == ABSTRACT
 
 
-def test_service_revocation_waits_for_actual_native_cleanup_and_rejects_late_result(tmp_path):
-    config, _, journal, service = current_library(tmp_path)
+@pytest.mark.parametrize('method', ['carsi', 'manual'])
+def test_service_revocation_waits_for_actual_native_cleanup_and_rejects_late_result(tmp_path, method):
+    config, _, journal, service = current_library(tmp_path, method=method)
     bridge = PendingBridge()
     with application(tmp_path, no_provider, bridge, config=config) as research:
         workspace = target(research, 'Scoped document')
@@ -200,6 +201,10 @@ def test_service_revocation_waits_for_actual_native_cleanup_and_rejects_late_res
             assert bridge.dispatched.wait(2)
             _, payload = bridge.calls[0]
             assert payload['service_id'] == service.id
+            if method == 'manual':
+                assert payload['access_url'] == service.access_url and payload['service_entry'] is None
+            else:
+                assert 'access_url' not in payload and payload['service_entry']['resource_name'] == service.name
             change = research.host.begin_change(services=(service.id,))
             try:
                 with ThreadPoolExecutor(max_workers=1) as pool:

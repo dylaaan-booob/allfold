@@ -230,7 +230,7 @@ def test_settings_ordinary_inputs_preserve_work_and_service_change_drains_only_a
     release, finish_other = threading.Event(), threading.Event()
     with TestClient(app, base_url='http://localhost') as client:
         for service in (first, other):
-            app.state.login.start(config, manual_service_id=service.id)
+            app.state.login.start(config, service_ids=(service.id,))
             app.state.login.join()
         registry = app.state.workspace_tasks.current()
         def affected(context):

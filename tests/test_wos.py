@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from allfold.application.browser_runtime import BrowserTaskLock
-from allfold.application.coordinators.login import ServicePreparation
+from allfold.application.coordinators.login import LoginCoordinator, ServicePreparation
 from allfold.application.research import ReadRequest, ResearchService, ResearchTarget
 from allfold.application.research_queries import KeywordSearch
 from allfold.application.wos_discovery import WoSBrowserQuery
@@ -99,11 +99,11 @@ def test_download_reader_rejects_unissued_and_replaced_paths(tmp_path):
         read_export(str(target), relative)
 
 
-def wos_config(tmp_path):
+def wos_config(tmp_path, *, method='carsi'):
     path, _, _, _ = current_library(tmp_path)
     path.write_text(path.read_text() + '\ninstitution:\n  name: Test University\n')
     state = load_user_state(path)
-    wos = AccessService.create('Web of Science', 'https://www.webofscience.com/')
+    wos = AccessService.create('Web of Science', 'https://www.webofscience.com/', access_method=method)
     compare_write_user_state(path, replace(state.state,
         access_services=(*state.state.access_services, wos)), state.revision)
     return path
@@ -171,6 +171,17 @@ def test_wos_returns_native_evidence_and_preserves_captured_access_until_release
     assert bridge.calls[-1][1] == {'workflow_id': 'wos-query', 'task_id': 'wos-query'}
     assert lock.owner is None
     assert not (tmp_path / 'workspace' / 'papers.sqlite').exists()
+
+def test_wos_sends_the_saved_direct_entry_without_prior_prepare(tmp_path):
+    config = wos_config(tmp_path, method='manual')
+    bridge, lock = ExportBridge([record()]), BrowserTaskLock()
+    host = WorkspaceTaskHost(config, bridge=bridge, browser_lock=lock)
+    query = WoSBrowserQuery(LoginCoordinator(bridge, lock), bridge=bridge, browser_lock=lock, workspace_tasks=host)
+    result = query.execute(**wos_arguments(host))
+    assert result.status == 'complete'
+    assert [action for action, _ in bridge.calls] == ['wos_query', 'wos_export', 'release_workflow_pages']
+    assert bridge.calls[0][1]['access_url'] == 'https://www.webofscience.com/'
+    assert bridge.calls[0][1]['service_entry'] is None
 
 
 def test_wos_applies_limit_to_native_ranges_and_streams_raw_counts(tmp_path):

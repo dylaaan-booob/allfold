@@ -172,7 +172,12 @@ Institution differences include the entry parameters consumed by browser access.
 Access cleanup reserves the affected configuration scope and Service UUIDs
 through native settlement outside configuration write locks. Retained-page
 destruction drops the page handle and preserves the last observed Prepare result.
-Late Login results respect pages already closed. Covers final saves
+Late Login results respect pages already closed. Settings Access uses the desktop
+CSRF token. Local MCP authorizes again at command admission and can prepare only
+explicitly selected saved Services. Preparation holds configuration and Browser
+authority independently of a Workspace. Browser Reset, applicable configuration
+revocation and shutdown still settle the captured owner. Direct routes have the
+normal manual verification flow without CARSI form authority. Covers final saves
 protect the captured Journal and managed asset while allowing unrelated edits.
 Download Service changes revoke and drain only the currently dependent access
 operation. Its captured binding follows dependent continuations and is released
