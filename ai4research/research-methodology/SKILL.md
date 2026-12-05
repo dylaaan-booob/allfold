@@ -27,7 +27,7 @@ description: 围绕科研问题开展领域与前沿调查、论文阅读、概�
 | 当前材料不足以支撑一项具体主张 | 用作品标识、实际版本和所需证据位置做[材料获取与阅读](references/methods/evidence-acquisition-reading.md)，协调访问，读到足以判断的原文、图表、证明或实现。 |
 | 卡在概念、假设或公式 | 按项目符号和用户理解困难做[概念理解](references/methods/conceptual-understanding.md)。用特例解释假设的作用，涉及系统推导时转入独立理论方法。 |
 | 两个结果看似冲突或可以互相替代 | 用两者的对象、信息、条件、目标及确切结果做[比较研究](references/methods/comparative-research.md)，据实判断等价、推广、互补、替代或不可比。 |
-| 一个想法是否值得继续 | 结合实际困难、候选版本、最接近的已知结果和反对证据做[科学问题形成与决策](references/methods/research-question-development.md)。分开评价问题价值、差异和原则可行性。 |
+| 要形成或取舍研究问题，或用户否决、纠正了候选 | 结合实际困难、候选版本、最接近的已知结果和反对证据做[科学问题形成与决策](references/methods/research-question-development.md)。分开评价问题价值、差异和原则可行性。 |
 | 哪种证据能区分解释或检验主张 | 用目标、量词、可用数据与资源做[研究设计与验证](references/methods/research-design-validation.md)。说明什么观测会改变判断，以及设计或执行到了哪一步。 |
 | 新认识改变了原有理论图景 | 基于定义、依赖、证据位置和已有项目记录做[知识整合](references/methods/knowledge-integration.md)，只更新受影响的结论。 |
 
@@ -52,4 +52,4 @@ description: 围绕科研问题开展领域与前沿调查、论文阅读、概�
 | 共享 Paper / Material | 书目、标识、版本、日期、原件、处理结果及任务属于 `repository_id`、`paper_id`。再按操作核对材料、任务、尝试或结果身份。 |
 | 应用配置 | 来源配置、Access Services、Prepare、Provider 与 MCP 授权属于应用。查应用级 Access 无需活动 Workspace。 |
 
-前端选中项不能确定写入对象，切换主题也不改变原任务的归属。材料方法负责具体访问与任务恢复，文献方法负责查询和筛选。若只有指定文本或宿主不能连接 Allfold，先利用实际可读材料回答；把需查库、查全文或验证结果的部分留在明确缺口内。
+前端选中项不能确定写入对象，切换主题也不改变原任务的归属。材料方法负责具体访问与任务恢复，文献方法负责查询和筛选。若只有指定文本，先利用实际可读材料回答。Allfold 或相关来源暂时不可用时，用可读材料推进并记录证据缺口。收到恢复反馈或观察到恢复迹象时，按[中断后的接续](references/methods/literature-research.md#中断后的接续)核对已有记录，继续取得仍需要的证据。
