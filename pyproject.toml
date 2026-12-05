@@ -23,6 +23,7 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    "markdown-it-py==4.3.0",
     "pytest>=8",
 ]
 
