@@ -2,7 +2,7 @@
 
 from allfold.identifiers import native_rxiv_doi, normalize_external_id, strong_identifiers
 from allfold.models import EvidenceDateKind
-from allfold.paper_dates import earliest_public_date, first_public_date
+from allfold.paper_dates import earliest_public_date, first_public_date, preprint_identity
 
 
 def version_peer_identity(ref):
@@ -25,8 +25,11 @@ def version_peer_keys(ref):
         return frozenset()
     namespace, value = identity
     keys = {identity}
-    if ref.peer_doi is not None:
-        keys.update(strong_identifiers({'doi': ref.peer_doi}))
+    doi = ref.peer_doi
+    if doi is None and namespace == 'europe_pmc' and _legacy_europe_pmc_preprint(ref):
+        doi = ref.version_family.removeprefix('doi:') if ref.version_family.startswith('doi:') else None
+    if doi is not None:
+        keys.update(strong_identifiers({'doi': doi}))
     if namespace in {'biorxiv', 'medrxiv'}:
         keys.add(('doi', value))
     if namespace == 'europe_pmc':
@@ -36,6 +39,19 @@ def version_peer_keys(ref):
             if normalized := normalize_external_id(alias, identifier):
                 keys.add((alias, normalized))
     return frozenset(keys)
+
+
+def _legacy_europe_pmc_preprint(ref):
+    # Before the marker, only a native comment/correction carried its own
+    # note. An unannotated family ref can also come from synthetic evidence.
+    if ref.kind is not None or ref.relation != 'preprint' or not ref.note or not ref.version_family:
+        return False
+    namespace, _, value = ref.version_family.partition(':')
+    if ref.provider == 'doi':
+        return namespace == 'doi' and normalize_external_id('doi', ref.record_id) == value
+    target = normalize_external_id('europe_pmc', ref.record_id)
+    return ref.provider == 'europe_pmc' and target is not None and target.startswith('PPR:') and (
+        namespace == 'europe_pmc' and value == target or namespace == 'doi' and normalize_external_id('doi', value) is not None)
 
 
 def explicit_version_ref(ref, identities, *, preprint):
@@ -53,9 +69,36 @@ def explicit_version_ref(ref, identities, *, preprint):
             key == 'openalex' for key, _ in identities)
     if ref.relation != expected:
         return False
-    # Plain publication links predate the explicit marker. Old synthetic
-    # preprint-family refs carry a family, so they are not publication links.
-    return ref.kind == 'version_relation' or ref.kind is None and ref.version_family is None
+    return (ref.kind == 'version_relation' or ref.kind is None and ref.version_family is None
+            or _legacy_europe_pmc_preprint(ref))
+
+
+def preprint_date_keys(identities, refs=()):
+    peers = {key for ref in refs for key in version_peer_keys(ref)}
+    return {identity for key in set(identities) | peers if (identity := preprint_identity(*key)) is not None}
+
+
+def matches_preprint_date(keys, provider, record_id, version_family):
+    if provider in {'biorxiv', 'medrxiv'} and record_id and record_id.rpartition(':')[2].isdigit():
+        record_id = record_id.rpartition(':')[0]
+    identity = preprint_identity(provider, record_id)
+    return identity is not None and (identity in keys or provider == 'europe_pmc'
+                                    and identity.startswith('europe_pmc:PPR:') and version_family in keys)
+
+
+def qualified_first_versions(metadata, keys):
+    return tuple(item for item in (*metadata.date_evidence, *metadata.preprint_evidence)
+        if item.kind == EvidenceDateKind.PREPRINT and item.first_version and
+        matches_preprint_date(keys, item.provider, item.record_id, item.version_family))
+
+
+def attached_first_public(metadata, identities):
+    """Read local v1 evidence for an explicit peer, including an unsaved peer."""
+    if metadata.effective_publication_type == 'preprint':
+        return None
+    refs = (ref for ref in (*metadata.preprint_relations, *metadata.associations)
+            if explicit_version_ref(ref, identities, preprint=False))
+    return first_public_date(qualified_first_versions(metadata, preprint_date_keys((), refs)))
 
 
 def direct_first_public(metadata):

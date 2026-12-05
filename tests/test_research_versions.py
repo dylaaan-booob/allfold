@@ -8,6 +8,7 @@ import pytest
 from allfold.application.research import MaterialRequest, PaperTarget, ReadRequest
 from allfold.application.research_queries import ExactSearch, KeywordSearch
 from allfold.models import Author, EvidenceDate, ExternalIds, ProviderRecordRef
+from allfold.persistence.paper_models import PreprintResult
 from test_metadata_completion import admit, application, saved_paper, search_ended, select, settled, target
 
 
@@ -89,6 +90,30 @@ def _import_body(research, paper, pdf):
         handoff_id=handoff.handoff_id, filename='source.pdf'))
     assert receipt['material_id'] == f'{paper.id}-body'
     return settled(lambda: saved if (saved := saved_paper(research, paper)).body_acquired else None)
+
+
+@pytest.mark.parametrize('kind,note', [('version_relation', None), (None, 'Provider matching note')])
+def test_saved_first_version_requires_an_explicit_europe_pmc_peer(tmp_path, kind, note):
+    with application(tmp_path, lambda _: pytest.fail('A saved date made a request')) as research:
+        workspace = target(research, 'Saved version evidence')
+        explicit = ProviderRecordRef(provider='europe_pmc', record_id='PPR:PPR471', relation='preprint',
+            kind=kind, version_family='europe_pmc:PPR:PPR471', note=note)
+        family_only = ProviderRecordRef(provider='europe_pmc', record_id='PPR:PPR470', relation='preprint',
+            version_family='europe_pmc:PPR:PPR470')
+        proof = EvidenceDate(kind='preprint', provider='europe_pmc', record_id='PPR:PPR469',
+            year=2025, month=9, first_version=True, version='1', publication_type='preprint',
+            source_label='firstPublishDate', version_family=explicit.version_family)
+        unrelated = proof.model_copy(update={'record_id': family_only.record_id, 'year': 2021,
+                                            'version_family': family_only.version_family})
+        formal = admit(research, workspace, ExternalIds(doi=_FORMAL, europe_pmc='MED:123456'),
+            publication_type='journal', publication_date='2026-04',
+            preprint_relations=(explicit, family_only), date_evidence=(proof, unrelated),
+            preprint_evidence=(proof, unrelated))
+        assert saved_paper(research, formal).metadata.first_public_at is None
+        detail = _details(research, workspace, formal.id)['metadata']
+        assert detail['version_relations'] == [
+            {'relation': 'preprint', 'namespace': 'europe_pmc', 'identifier': explicit.record_id, 'paper_id': None}]
+        assert detail['first_public_at'] == '2025-09'
 
 
 @pytest.mark.parametrize('run_exact', [False, True])
@@ -248,8 +273,13 @@ def test_frozen_preprint_can_add_first_version_after_a_nonfirst_version(tmp_path
         workspace = target(research, 'Frozen preprint')
         formal = admit(research, workspace, ExternalIds(doi=_FORMAL), publication_type='journal',
                        publication_date='2026-04')
+        saved_revision = EvidenceDate(kind='preprint', provider='biorxiv', record_id=doi + ':3', version='3',
+                                      year=2025, month=2, publication_type='preprint')
+        saved_facts = (saved_revision, saved_revision.model_copy(update={'version_family': 'doi:' + doi}))
+        saved_result = PreprintResult(provider='biorxiv', identifier=doi, date='2025-02', version='3')
         preprint = admit(research, workspace, ExternalIds(doi=doi), publication_type='preprint',
-                         publication_date='2025-01-12', abstract='Original abstract')
+                         publication_date='2025-01-12', abstract='Original abstract',
+                         preprint_evidence=saved_facts, preprints=(saved_result,))
         with pymupdf.open() as original:
             original.new_page().insert_text((72, 72), 'Preprint original')
             frozen = _import_body(research, preprint, original.tobytes())
@@ -258,7 +288,9 @@ def test_frozen_preprint_can_add_first_version_after_a_nonfirst_version(tmp_path
         search_ended(research, workspace, query)
         detail = _details(research, workspace, preprint.id)['metadata']
         assert detail['first_public_at'] == '2026-04'
-        assert not any(item['first_version'] for item in detail['preprint_evidence'])
+        after_v2 = saved_paper(research, preprint).metadata
+        assert set(after_v2.preprint_evidence) == set(saved_facts)
+        assert after_v2.preprints == (saved_result,)
 
         rows.append(rows[0] | {'version': '1', 'date': '2024-09', 'title': 'Earlier version'})
         search_ended(research, workspace, query)
@@ -266,6 +298,9 @@ def test_frozen_preprint_can_add_first_version_after_a_nonfirst_version(tmp_path
             assert _details(research, workspace, paper.id)['metadata']['first_public_at'] == '2024-09'
         after = saved_paper(research, preprint)
         assert after.metadata.first_public_at == '2024-09'
+        assert {item.version for item in after.metadata.preprint_evidence} == {'1', '3'}
+        assert set(saved_facts).issubset(after.metadata.preprint_evidence)
+        assert {item.version for item in after.metadata.preprints} == {'1', '3'}
         assert after.metadata.publication_date == '2025-01-12' and after.metadata.abstract == 'Original abstract'
         assert after.body == frozen.body
 

@@ -36,16 +36,19 @@ date. One explicit native version relationship can bind a preprint and formal
 Paper. The current Repository resolves the peer through saved direct identities
 in either direction. When the peer is absent, the observed native identifier
 remains available. Version relationships contribute no memberships or
-retention authority.
+retention authority. A commit that changes a saved peer's projected relationship
+or First Public also advances that peer's revision and invalidates its view.
 
 `first_public_at` is the earliest reliable first-public event currently known
 for the Paper and its explicitly related versions. Formal publication and
 native preprint v1 dates qualify at their saved precision. Received, Accepted
-and later preprint revision dates retain their independent meanings.
+and later preprint revision dates retain their independent meanings. Saved v1
+evidence matched to an explicit relation can supply First Public before the
+peer is saved.
 
 The body association, material generation and historical acquisition live on
 the shared Paper. Metadata updates use their original Repository/Paper write
 token and, for abstract updates, the relevant field generation. Historical
 body acquisition freezes ordinary Paper metadata even if the original later
 disappears. Qualified Search, Exact Lookup and Select can still record explicit
-version relationships, independent version dates and an earlier First Public.
+version relationships, independent first-version dates and an earlier First Public.
