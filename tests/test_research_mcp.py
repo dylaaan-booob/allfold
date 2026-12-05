@@ -482,30 +482,119 @@ def test_reset_clears_only_its_relation_facts_and_preserves_history(tmp_path):
         asyncio.run(exercise())
 
 
-def test_mcp_enable_and_revoke_are_separate_from_renderer_and_origin_authority(tmp_path):
+def test_mcp_authorization_survives_restart_and_respects_renderer_and_peer_authority(tmp_path):
+    from io import BytesIO
+    from zipfile import ZipFile
+
     def fail_if_called(_):
         pytest.fail('MCP access changes cannot contact a Provider')
+
+    def bearer(token):
+        return {'Authorization': 'Bearer ' + token}
+
+    def connects(ui, token):
+        async def exercise():
+            async with mcp_session({'url': str(ui.base_url.join('/mcp')), 'token': token}) as session:
+                assert (await session.list_tools()).tools
+        asyncio.run(exercise())
 
     with research_server(tmp_path, fail_if_called) as (ui, csrf):
         assert ui.post('/mcp').status_code == 404
         assert ui.post('/api/ui/mcp/access', json={'action': 'enable', 'csrf_token': 'wrong'}).status_code == 403
         assert ui.post('/api/ui/mcp/access', headers={'Origin': 'https://foreign.example'},
                        json={'action': 'enable', 'csrf_token': csrf}).status_code == 403
-        old = mcp_action(ui, csrf, 'enable')
-        fake_origin = {'Origin': 'https://foreign.example', 'Authorization': 'Bearer ' + old['token']}
-        assert ui.post('/mcp', headers=fake_origin).status_code == 403
-        assert ui.post('/mcp', headers={'Authorization': 'Bearer ' + csrf}).status_code == 401
-        replacement = mcp_action(ui, csrf, 'rotate')
-        assert old['token'] != replacement['token']
-        assert ui.get('/mcp', headers={'Authorization': 'Bearer ' + old['token']}).status_code == 401
+        old = mcp_action(ui, csrf, 'enable')['token']
+        assert mcp_action(ui, csrf, 'enable')['token'] == old
+        assert old not in (tmp_path / 'monitor.yaml').read_text()
+        assert old not in ui.get('/api/ui/settings').text
+        archive = ui.post('/api/diagnostics/export', json={'csrf_token': csrf})
+        assert archive.status_code == 200
+        with ZipFile(BytesIO(archive.content)) as bundle:
+            assert all(old.encode() not in bundle.read(name) for name in bundle.namelist())
+        assert ui.post('/mcp', headers={**bearer(old), 'Origin': 'https://foreign.example'}).status_code == 403
+        assert ui.post('/mcp', headers={**bearer(old), 'Host': 'foreign.example'}).status_code in {400, 403}
+        assert ui.post('/mcp', headers=bearer(csrf)).status_code == 401
+        connects(ui, old)
 
-        async def connects():
-            async with mcp_session(replacement) as session:
-                assert (await session.list_tools()).tools
+    with research_server(tmp_path, fail_if_called) as (ui, csrf):
+        assert mcp_action(ui, csrf, 'reveal')['token'] == old
+        connects(ui, old)
+        replacement = mcp_action(ui, csrf, 'rotate')['token']
+        assert old != replacement
+        assert ui.get('/mcp', headers=bearer(old)).status_code == 401
+        connects(ui, replacement)
 
-        asyncio.run(connects())
+    with research_server(tmp_path, fail_if_called) as (ui, csrf):
+        assert ui.get('/mcp', headers=bearer(old)).status_code == 401
+        connects(ui, replacement)
         mcp_action(ui, csrf, 'disable')
-        assert ui.get('/mcp', headers={'Authorization': 'Bearer ' + replacement['token']}).status_code == 404
+        assert ui.get('/mcp', headers=bearer(replacement)).status_code == 404
+
+    with research_server(tmp_path, fail_if_called) as (ui, csrf):
+        assert ui.get('/mcp', headers=bearer(replacement)).status_code == 404
+        new_token = mcp_action(ui, csrf, 'enable')['token']
+        assert new_token not in {old, replacement}
+        connects(ui, new_token)
+
+
+@pytest.mark.parametrize('damage', ['mode', 'malformed', 'symlink', 'hardlink', 'missing'])
+def test_mcp_unsafe_authorization_fails_closed_at_admission_and_restart(tmp_path, damage):
+    import os
+
+    def no_requests(_):
+        pytest.fail('Authorization may not contact a Provider')
+
+    with research_server(tmp_path, no_requests) as (ui, csrf):
+        token = mcp_action(ui, csrf, 'enable')['token']
+        path = tmp_path / 'monitor.yaml.mcp-secrets.json'
+        assert path.stat().st_mode & 0o777 == 0o600
+        if damage == 'mode':
+            path.chmod(0o644)
+        elif damage == 'malformed':
+            path.write_text('not a valid authorization')
+        elif damage == 'missing':
+            path.unlink()
+        elif damage == 'symlink':
+            target = path.with_name('isolated-secret-target')
+            path.rename(target)
+            path.symlink_to(target)
+        else:
+            os.link(path, path.with_name('isolated-secret-link'))
+        assert ui.post('/mcp', headers={'Authorization': f'Bearer {token}'}).status_code == 404
+
+    with research_server(tmp_path, no_requests) as (ui, csrf):
+        assert ui.post('/mcp', headers={'Authorization': f'Bearer {token}'}).status_code == 404
+        status = mcp_action(ui, csrf, 'status')
+        assert not status['enabled'] and 'token' not in status
+        if damage != 'missing':
+            assert status['error']
+            response = ui.post('/api/ui/mcp/access', json={'action': 'enable', 'csrf_token': csrf})
+            assert response.status_code == 409
+            assert token not in response.text
+
+
+def test_mcp_authorization_does_not_report_a_failed_save_as_revocation(tmp_path, monkeypatch):
+    import os
+
+    with research_server(tmp_path, lambda _: pytest.fail('Unexpected Provider request')) as (ui, csrf):
+        token = mcp_action(ui, csrf, 'enable')['token']
+        real_replace = os.replace
+
+        def fail_authorization_write(src, dst, **kwargs):
+            if Path(dst).name == 'monitor.yaml.mcp-secrets.json':
+                raise PermissionError('Fixture blocks the atomic authorization write')
+            real_replace(src, dst, **kwargs)
+
+        with monkeypatch.context() as fixture:
+            fixture.setattr(os, 'replace', fail_authorization_write)
+            for action in ('rotate', 'disable'):
+                response = ui.post('/api/ui/mcp/access', json={'action': action, 'csrf_token': csrf})
+                assert response.status_code == 409
+                assert token not in response.text
+                assert mcp_action(ui, csrf, 'reveal')['token'] == token
+
+    with research_server(tmp_path, lambda _: pytest.fail('Unexpected Provider request')) as (ui, csrf):
+        assert mcp_action(ui, csrf, 'reveal')['token'] == token
 
 
 def test_mcp_search_admission_uses_the_latest_persisted_library(tmp_path):

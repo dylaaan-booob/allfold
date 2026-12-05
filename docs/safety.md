@@ -42,9 +42,14 @@ can finish the original, physically qualified History row. A recognized retired
 Repository can be rebuilt in place through explicit Settings confirmation.
 
 Research MCP accepts Streamable HTTP on the existing loopback listener.
-Host, optional Origin and the actual peer are checked. Each request needs a
-separate process-local bearer token, enabled through the trusted renderer.
-The research tool surface uses Repository and Workspace identities and
+Host, optional Origin and the actual peer are checked. Each request needs the
+configuration-scoped bearer token enabled through the trusted renderer. The
+token or the explicit disabled state is stored in one owner-only
+`<config filename>.mcp-secrets.json` file beside the configuration. The file is
+excluded from Settings exports and diagnostic packages. MCP checks current
+authority again at tool execution and write admission. Missing, malformed or
+unsafe credentials refuse access. Rotation and revocation survive normal
+restarts. The research tool surface uses Repository and Workspace identities and
 qualified Paper records. It exposes material facts through bounded local reads
 and locates an exact current original after checking its association, managed
 path and saved file identity.

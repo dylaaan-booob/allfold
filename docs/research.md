@@ -13,8 +13,12 @@ needs login or verification in Browser.
 3. Choose **Copy token**. Pass it as `Authorization: Bearer <token>` on each request using your client's secret settings.
 4. Initialize the connection and discover the Allfold research tools. Settings shows the most recent authenticated request it observed.
 
-MCP starts disabled each application launch. Rotate token revokes the previous
-token. Disable stops new MCP requests. An admitted Search with a Search ID
+MCP starts disabled on first use. Enable saves the same local authorization
+across normal restarts. Copy token retrieves it through the trusted desktop
+Settings. Rotate token revokes the previous token and saves a replacement.
+Disable revokes access across restarts. The next Enable creates a fresh token.
+Unsafe or unreadable authorization storage disables MCP access and Settings
+reports the issue. An admitted Search with a Search ID
 belongs to Allfold. A client can reconnect to read it or request cancellation.
 Concept Lookup, Count and Group By return directly to the caller without a
 Search ID or History row. Remove stops both kinds of query in that Workspace.
