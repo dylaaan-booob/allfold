@@ -716,7 +716,7 @@ def test_paper_read_follows_body_evidence_through_cancellation_release_and_retry
         doi = '10.5555/other'
         other = seed_paper(repository, direct_ids=ExternalIds(doi=doi), metadata=PaperMetadata(
             title='Other Paper', publication_type='journal', abstract='Synthetic',
-            discovery_facts=(facts(doi, range(132)),)))
+            discovery_facts=(facts(doi, ('one', 'two', 'three')),)))
 
     class Native(PendingBridge):
         def execute(self, action, data, progress=None, **kwargs):
@@ -774,7 +774,7 @@ def test_paper_read_follows_body_evidence_through_cancellation_release_and_retry
                     assert other_result['terminal_status'] == 'failed'
                     assert other_result['terminal_reason'] == 'no-pdf-candidates'
                     assert other_result['reason'] == 'not-found'
-                    assert any(item['pdf_attempt'] == 132 and item['pdf_reason'] == 'not-found'
+                    assert any(item['pdf_attempt'] == 3 and item['pdf_reason'] == 'not-found'
                                for item in other_result['source_observations'])
                     assert active == await task()
                     exported = await asyncio.to_thread(ui.post, '/api/diagnostics/export', json={'csrf_token': csrf})

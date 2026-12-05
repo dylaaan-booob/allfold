@@ -14,7 +14,7 @@ from allfold.application.document_metadata import validate_document_metadata
 from allfold.application.paper_projection import PaperProjection
 from allfold.application.research import ReadRequest
 from allfold.models import ExternalIds
-from allfold.persistence.paper_database import DATABASE_NAME
+from allfold.persistence.paper_database import DATABASE_NAME, PaperDatabase
 from allfold.persistence.paper_repository import InvalidPaperState, StaleWriteError
 from allfold.source_identity import SerialSource
 from electron_test_helpers import PendingBridge
@@ -158,9 +158,17 @@ def test_manually_entered_abstract_survives_an_active_and_a_later_completion(tmp
         assert finished(research, paper).metadata.abstract == 'Reader supplied abstract.'
 
 
-def test_retry_recovers_exact_terminal_state_after_a_busy_repository(tmp_path):
+def test_retry_recovers_exact_terminal_state_after_a_busy_repository(tmp_path, monkeypatch):
     with web_completion(tmp_path) as (research, workspace, paper, ticket, bridge):
         database = research.host.accepted.config.output_dir / DATABASE_NAME
+        connect = PaperDatabase._connect
+
+        def connect_with_short_busy_wait(repository, uri, _timeout):
+            connect(repository, uri, timeout=0.05)
+
+        # Hold a real SQLite write lock and observe its failure without relying
+        # on the production busy timeout to fit the fixture's wait.
+        monkeypatch.setattr(PaperDatabase, '_connect', connect_with_short_busy_wait)
         with closing(sqlite3.connect(database)) as writer:
             writer.execute('BEGIN IMMEDIATE')
             bridge.future.set_result({'diagnostic': {'code': 'document_changed'}})

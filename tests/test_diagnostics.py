@@ -1,6 +1,7 @@
 """Public store tests use only disposable configuration/log roots."""
 import io
 import json
+from uuid import UUID
 import zipfile
 
 from allfold.diagnostics import DiagnosticStore
@@ -30,6 +31,9 @@ def test_pdf_source_observations_export_without_worker_file_io_or_private_data(t
     for attempt in range(2, 259):
         assert store.record_pdf_source(dict(identity, pdf_stage='P5', pdf_rule='OPENALEX',
             pdf_reason='not-found', pdf_attempt=attempt))
+    for paper in range(1, 66):
+        assert store.record_pdf_source(dict(identity, paper_id=str(UUID(int=paper)), task_id=f'other_{paper}',
+            pdf_stage='P5', pdf_rule='OPENALEX', pdf_reason='not-found', pdf_attempt=1))
     scoped=bundle(store)['events.jsonl']
     assert 'access-blocked' in scoped and 'service-unprepared' in scoped and service_id in scoped and 'PRIVATE' not in scoped
     assert 'pdf_source_result' not in bundle(DiagnosticStore(tmp_path/'config.yaml',root=tmp_path/'logs'))['events.jsonl']
