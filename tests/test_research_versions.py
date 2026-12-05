@@ -292,7 +292,13 @@ def test_frozen_preprint_can_add_first_version_after_a_nonfirst_version(tmp_path
         assert set(after_v2.preprint_evidence) == set(saved_facts)
         assert after_v2.preprints == (saved_result,)
 
-        rows.append(rows[0] | {'version': '1', 'date': '2024-09', 'title': 'Earlier version'})
+        rows.append(rows[0] | {'version': '1', 'date': '2025-02', 'title': 'Conflicting first version'})
+        search_ended(research, workspace, query)
+        for paper in (preprint, formal):
+            assert _details(research, workspace, paper.id)['metadata']['first_public_at'] == '2026-04'
+        assert set(saved_paper(research, preprint).metadata.preprint_evidence) == set(saved_facts)
+
+        rows[-1] = rows[-1] | {'date': '2024-09', 'title': 'Earlier version'}
         search_ended(research, workspace, query)
         for paper in (preprint, formal):
             assert _details(research, workspace, paper.id)['metadata']['first_public_at'] == '2024-09'
@@ -303,6 +309,44 @@ def test_frozen_preprint_can_add_first_version_after_a_nonfirst_version(tmp_path
         assert {item.version for item in after.metadata.preprints} == {'1', '3'}
         assert after.metadata.publication_date == '2025-01-12' and after.metadata.abstract == 'Original abstract'
         assert after.body == frozen.body
+
+
+def test_native_chronology_retracts_a_saved_first_public_and_preserves_other_families(tmp_path, monkeypatch):
+    doi = '10.1101/123456'
+    v1 = {'doi': doi, 'server': 'biorxiv', 'version': '1', 'published': _FORMAL,
+          'date': '2023-05', 'title': 'Native preprint'}
+    rows = [v1, v1 | {'version': '2', 'date': '2023-05-03'}]
+
+    def respond(request):
+        assert request.url.path == f'/details/biorxiv/{doi}/na/json'
+        return httpx.Response(200, json={'messages': [{'status': 'ok'}], 'collection': rows})
+
+    with application(tmp_path, respond) as research:
+        changes = []
+        def publish(domain, ids):
+            if domain == 'paper':
+                changes.append(set(ids))
+        monkeypatch.setattr(research.host, '_publish_paper_changes', publish)
+        workspace = target(research, 'Chronology')
+        formal = admit(research, workspace, ExternalIds(doi=_FORMAL, openalex='W12'), publication_type='journal',
+            publication_date='2026-04', associations=(ProviderRecordRef(provider='arxiv', record_id=_ARXIV,
+                                                                        kind='hosted_location'),))
+        preprint = admit(research, workspace, ExternalIds(doi=doi), publication_type='preprint')
+        admit(research, workspace, ExternalIds(arxiv=_ARXIV), publication_type='preprint', preprint_evidence=(
+            EvidenceDate(kind='preprint', provider='arxiv', record_id=_ARXIV, year=2024, month=9, first_version=True,
+                         version='v1', publication_type='preprint'),))
+        query = ExactSearch(query_type='exact', provider='biorxiv', namespace='doi', identifiers=(doi,))
+        search_ended(research, workspace, query)
+        for paper in (formal, preprint):
+            assert _details(research, workspace, paper.id)['metadata']['first_public_at'] == '2023-05'
+        changes.clear()
+        rows[:] = [v1 | {'version': '2', 'date': '2022-05'}]
+        search_ended(research, workspace, query)
+        assert _details(research, workspace, formal.id)['metadata']['first_public_at'] == '2024-09'
+        assert _details(research, workspace, preprint.id)['metadata']['first_public_at'] == '2026-04'
+        assert {str(formal.id), str(preprint.id)} in changes
+        assert {(item.version, item.year, item.month) for item in saved_paper(research, preprint).metadata.preprint_evidence} == {
+            ('1', 2023, 5), ('2', 2023, 5), ('2', 2022, 5)}
 
 
 def test_delete_does_not_retain_a_related_preprint_and_leaves_the_observed_identifier(tmp_path):

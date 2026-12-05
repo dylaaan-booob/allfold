@@ -97,6 +97,11 @@ associations across Workspaces. Only formal Workspace membership retains a Paper
 Each handler or worker owns one thread-confined connection. Explicit mutations
 use short transactions and publish affected Paper or Research Workspace IDs
 after commit. Full and bounded HTTP snapshots use read-only connections.
+The Repository uses a derived index of target identifiers from saved version
+evidence for reverse lookups. Paper metadata supplies the relationships. This
+version reads an existing Repository before adding the index on the first
+version-affecting write. To return to a build that predates the index, restore
+a Repository snapshot from before the upgrade.
 Research list queries project the requested pages and optional abstracts in
 SQLite. Shared Paper metadata supplies summary abstracts for matched records.
 True Repository path changes drain Repository work and advance the shared

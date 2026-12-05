@@ -2,7 +2,7 @@
 
 from allfold.identifiers import native_rxiv_doi, normalize_external_id, strong_identifiers
 from allfold.models import EvidenceDateKind
-from allfold.paper_dates import earliest_public_date, first_public_date, preprint_identity
+from allfold.paper_dates import date_value, earliest_public_date, first_public_date, inconsistent_first_versions, preprint_identity
 
 
 def version_peer_identity(ref):
@@ -79,26 +79,21 @@ def preprint_date_keys(identities, refs=()):
 
 
 def matches_preprint_date(keys, provider, record_id, version_family):
-    if provider in {'biorxiv', 'medrxiv'} and record_id and record_id.rpartition(':')[2].isdigit():
-        record_id = record_id.rpartition(':')[0]
     identity = preprint_identity(provider, record_id)
     return identity is not None and (identity in keys or provider == 'europe_pmc'
                                     and identity.startswith('europe_pmc:PPR:') and version_family in keys)
 
 
-def qualified_first_versions(metadata, keys):
+def preprint_dates(metadata, keys=None):
     return tuple(item for item in (*metadata.date_evidence, *metadata.preprint_evidence)
-        if item.kind == EvidenceDateKind.PREPRINT and item.first_version and
-        matches_preprint_date(keys, item.provider, item.record_id, item.version_family))
+        if item.kind == EvidenceDateKind.PREPRINT and (keys is None or
+        matches_preprint_date(keys, item.provider, item.record_id, item.version_family)))
 
 
-def attached_first_public(metadata, identities):
-    """Read local v1 evidence for an explicit peer, including an unsaved peer."""
-    if metadata.effective_publication_type == 'preprint':
-        return None
+def _attached_preprint_dates(metadata, identities, saved_peer_keys):
     refs = (ref for ref in (*metadata.preprint_relations, *metadata.associations)
             if explicit_version_ref(ref, identities, preprint=False))
-    return first_public_date(qualified_first_versions(metadata, preprint_date_keys((), refs)))
+    return preprint_dates(metadata, saved_peer_keys | preprint_date_keys((), refs))
 
 
 def direct_first_public(metadata):
@@ -107,6 +102,24 @@ def direct_first_public(metadata):
     date = first_public_date(item for item in (*metadata.date_evidence, *metadata.preprint_evidence)
                              if (item.kind == EvidenceDateKind.PREPRINT) == preprint)
     return earliest_public_date(date, None if preprint else metadata.publication_date)
+
+
+def projected_first_public(metadata, identities, peers=()):
+    """Use local dates and directly linked peers, excluding contradicted v1 claims."""
+    peer_preprints = tuple((part, keys) for part, keys in peers if part.effective_publication_type == 'preprint')
+    peer_publications = tuple(part for part, _ in peers if part.effective_publication_type != 'preprint')
+    if metadata.effective_publication_type == 'preprint':
+        keys = preprint_date_keys(identities)
+        evidence = preprint_dates(metadata) + tuple(item for part in peer_publications for item in preprint_dates(part, keys))
+        publications = peer_publications
+    else:
+        keys = preprint_date_keys(key for _, identities in peer_preprints for key in identities)
+        evidence = _attached_preprint_dates(metadata, identities, keys) + tuple(
+            item for part, _ in peer_preprints for item in preprint_dates(part))
+        publications = (metadata, *peer_publications)
+    contradicted = {date_value(item) for item in inconsistent_first_versions(evidence)}
+    saved = metadata.first_public_at if metadata.first_public_at not in contradicted else None
+    return earliest_public_date(saved, first_public_date(evidence), *(direct_first_public(part) for part in publications))
 
 
 def linked_version_records(records, candidates):

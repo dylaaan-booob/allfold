@@ -44,7 +44,9 @@ for the Paper and its explicitly related versions. Formal publication and
 native preprint v1 dates qualify at their saved precision. Received, Accepted
 and later preprint revision dates retain their independent meanings. Saved v1
 evidence matched to an explicit relation can supply First Public before the
-peer is saved.
+peer is saved. A later native version dated unambiguously before v1 disqualifies
+that v1 date. Other qualified preprints and formal publication dates remain
+eligible.
 
 The body association, material generation and historical acquisition live on
 the shared Paper. Metadata updates use their original Repository/Paper write
@@ -52,3 +54,5 @@ token and, for abstract updates, the relevant field generation. Historical
 body acquisition freezes ordinary Paper metadata even if the original later
 disappears. Qualified Search, Exact Lookup and Select can still record explicit
 version relationships, independent first-version dates and an earlier First Public.
+These operations use observed later revisions to qualify incoming v1 evidence.
+A later revision observed on its own during a frozen lookup remains transient.

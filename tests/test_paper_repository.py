@@ -3,18 +3,20 @@
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from itertools import permutations
+import sqlite3
 from threading import Barrier
 from uuid import uuid4
 
 import pytest
 
 from allfold.models import EvidenceDate, ExternalIds, ProviderRecordRef
+from allfold.persistence.paper_database import DATABASE_NAME
 from allfold.persistence.body_files import ManagedBodyFiles
 from allfold.persistence.paper_repository import (
     BodyReference, IdentityConflict, InvalidPaperState, PaperMetadata,
     PaperNotFoundError, PaperRepository, PreprintResult, StaleWriteError, WorkspaceNotFoundError,
 )
-from allfold.persistence.paper_models import DirectIdentity
+from allfold.persistence.paper_models import DirectIdentity, LiteratureRef, SearchCandidate
 from library_helpers import begin_test_completion, merge_test_completion, research_fixture, seed_body, seed_paper
 
 
@@ -139,6 +141,78 @@ def test_saved_version_peer_is_invalidated_by_alias_or_native_relationship(tmp_p
         _, (published, draft) = library.snapshot_many((formal.id, preprint.id), include_versions=True)
         assert published.version_relations[0].paper_id == preprint.id
         assert draft.version_relations[0].paper_id == formal.id
+
+
+def test_selecting_unrelated_papers_does_not_scan_saved_relationships(library):
+    workspace = library.create_workspace('Versions')
+    library.admit_paper(workspace.id, direct_ids=ExternalIds(doi='10.5555/formal', openalex='W12'),
+        metadata=PaperMetadata(title='Formal', publication_type='journal',
+            associations=(ProviderRecordRef(provider='arxiv', record_id='2509.14522', kind='hosted_location'),)))
+    library.admit_paper(workspace.id, direct_ids=ExternalIds(arxiv='2509.14522'),
+        metadata=PaperMetadata(title='Preprint', publication_type='preprint'))
+    search = library.start_search(workspace.id, {'provider': 'pubmed'})
+    rows = tuple(SearchCandidate(ExternalIds(pmid=str(number)), PaperMetadata(title='Unrelated'))
+                 for number in range(100, 120))
+    library.save_search_batch(workspace.id, search, rows, retrieved_count=len(rows))
+    items = tuple(LiteratureRef(staging_id=item.staging_id) for item in library.list_staging(workspace.id))
+    statements = []
+    library._database.connection.set_trace_callback(statements.append)
+    try:
+        assert [item.status for item in library.select_batch(workspace.id, items)] == ['selected'] * len(rows)
+    finally:
+        library._database.connection.set_trace_callback(None)
+    assert not any('JSON_EACH' in sql.upper() and 'PAPER_METADATA' in sql.upper() for sql in statements)
+
+
+def test_legacy_version_index_upgrade_keeps_papers_and_observes_other_writers(tmp_path):
+    path = tmp_path / DATABASE_NAME
+    arxiv = '2509.14522'
+    new_arxiv = '2509.14523'
+    with PaperRepository.create(tmp_path) as library:
+        workspace = library.create_workspace('Versions')
+        formal = library.admit_paper(workspace.id, direct_ids=ExternalIds(doi='10.5555/formal', openalex='W12'),
+            metadata=PaperMetadata(title='Formal', publication_type='journal',
+                associations=(ProviderRecordRef(provider='arxiv', record_id=arxiv, kind='hosted_location'),))).paper
+    with sqlite3.connect(path) as old_writer:
+        old_writer.execute('DROP TRIGGER paper_version_peer_insert')
+        old_writer.execute('DROP TRIGGER paper_version_peer_update')
+        old_writer.execute('DROP TABLE paper_version_peer_index')
+        old_writer.commit()
+        original = path.read_bytes()
+        with PaperRepository.open(tmp_path, read_only=True) as library:
+            [view] = library.snapshot(paper_id=formal.id, include_versions=True)[1]
+            assert view.version_relations[0].identifier == arxiv and view.version_relations[0].paper_id is None
+        assert path.read_bytes() == original
+
+        commits = []
+        with PaperRepository.open(tmp_path, on_paper_commit=commits.append) as library:
+            preprint = library.admit_paper(workspace.id, direct_ids=ExternalIds(arxiv=arxiv),
+                metadata=PaperMetadata(title='Preprint', publication_type='preprint')).paper
+            assert commits[-1].paper_ids == {formal.id, preprint.id}
+            assert library.get(formal.id).metadata == formal.metadata
+            assert library.repository_id == formal.repository_id
+            library.validate()
+
+        # A connection opened before the upgrade can still add raw relationship evidence.
+        alternate = formal.metadata.associations[0].model_copy(update={'record_id': new_arxiv})
+        updated = formal.metadata.model_copy(update={'associations': (alternate,)})
+        old_writer.execute('UPDATE paper_metadata SET payload = ? WHERE paper_id = ?',
+                           (updated.model_dump_json(), str(formal.id)))
+        old_writer.commit()
+        with PaperRepository.open(tmp_path, read_only=True) as library:
+            [old_peer] = library.snapshot(paper_id=preprint.id, include_versions=True)[1]
+            assert not old_peer.version_relations
+
+    with PaperRepository.open(tmp_path, on_paper_commit=commits.append) as library:
+        new_peer = library.admit_paper(workspace.id, direct_ids=ExternalIds(arxiv=new_arxiv),
+            metadata=PaperMetadata(title='Other preprint', publication_type='preprint')).paper
+        assert commits[-1].paper_ids == {formal.id, new_peer.id}
+        [view] = library.snapshot(paper_id=new_peer.id, include_versions=True)[1]
+        assert view.version_relations[0].paper_id == formal.id
+        library.remove_membership(workspace.id, formal.id)
+        library.delete_unreferenced_paper(formal.id)
+        assert commits[-1].paper_ids == {formal.id, new_peer.id}
+        library.validate()
 
 
 @pytest.mark.parametrize("ids", [

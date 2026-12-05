@@ -217,7 +217,25 @@ MATERIAL_SCHEMA = (
         PRIMARY KEY (paper_id, target_key))""",
 )
 
-SCHEMA = PAPER_SCHEMA + PROJECTION_SCHEMA + COMPLETION_SCHEMA + WORKSPACE_SCHEMA + _RESEARCH_INDEXES + MATERIAL_SCHEMA
+VERSION_PEER_INDEX_SCHEMA = (
+    """CREATE TABLE paper_version_peer_index (
+        namespace TEXT NOT NULL,
+        normalized_value TEXT NOT NULL,
+        paper_id TEXT NOT NULL REFERENCES paper_core(paper_id) ON DELETE CASCADE,
+        PRIMARY KEY (namespace, normalized_value, paper_id))""",
+    "CREATE INDEX version_peer_index_by_paper ON paper_version_peer_index(paper_id)",
+    """CREATE TRIGGER paper_version_peer_insert AFTER INSERT ON paper_metadata
+        WHEN coalesce(json_array_length(NEW.payload, '$.preprint_relations'), 0) > 0
+          OR coalesce(json_array_length(NEW.payload, '$.associations'), 0) > 0
+        BEGIN INSERT OR IGNORE INTO paper_version_peer_index VALUES ('', '', NEW.paper_id); END""",
+    """CREATE TRIGGER paper_version_peer_update AFTER UPDATE OF payload ON paper_metadata
+        WHEN json_extract(OLD.payload, '$.preprint_relations') IS NOT json_extract(NEW.payload, '$.preprint_relations')
+          OR json_extract(OLD.payload, '$.associations') IS NOT json_extract(NEW.payload, '$.associations')
+        BEGIN INSERT OR IGNORE INTO paper_version_peer_index VALUES ('', '', NEW.paper_id); END""",
+)
+_SCHEMA_WITHOUT_VERSION_INDEX = (
+    PAPER_SCHEMA + PROJECTION_SCHEMA + COMPLETION_SCHEMA + WORKSPACE_SCHEMA + _RESEARCH_INDEXES + MATERIAL_SCHEMA)
+SCHEMA = _SCHEMA_WITHOUT_VERSION_INDEX + VERSION_PEER_INDEX_SCHEMA
 
 
 def _schema_definitions(connection):
@@ -416,7 +434,7 @@ class PaperDatabase:
     @staticmethod
     def _verify_schema_definitions(connection):
         definitions = _schema_definitions(connection)
-        if definitions == _expected_schema(SCHEMA):
+        if definitions == _expected_schema(SCHEMA) or definitions == _expected_schema(_SCHEMA_WITHOUT_VERSION_INDEX):
             return
         if _schema_fingerprint(definitions) == _RETIRED_SCHEMA:
             PaperDatabase._verify_integrity(connection)
