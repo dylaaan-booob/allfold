@@ -353,9 +353,9 @@ def test_wos_conflicts_do_not_spread_through_a_doi_bearing_records_reported_pmid
     assert kept.external_ids.model_dump()['pmid'] == '42'
 
 
-def research_search_fixture(tmp_path, rows):
+def research_search_fixture(tmp_path, rows, *, batch_limit=2):
     config = wos_config(tmp_path)
-    bridge, lock = ExportBridge(rows, batch_limit=2), BrowserTaskLock()
+    bridge, lock = ExportBridge(rows, batch_limit=batch_limit), BrowserTaskLock()
     host = WorkspaceTaskHost(config, bridge=bridge, browser_lock=lock)
     service = ResearchService(host, login=PreparedWoS(), bridge=bridge, browser_lock=lock, publish=lambda *_: None)
     created = service.create_workspace('Research', None)
@@ -376,6 +376,49 @@ def run_research_search(host, service, target):
         assert time.monotonic() < deadline, observed['search']
         time.sleep(.01)
     return observed
+
+
+def test_research_search_saves_records_with_optional_wos_accessions_in_one_batch(tmp_path):
+    mixed_ut = 'wos:a1999aa01234567'
+    numeric = record(doi=[], ut='WOS:000000000000042')
+    rows = [
+        numeric,
+        record(doi='10.5555/mixed', ut=mixed_ut),
+        record(doi=[], ut='WOS:A2000BB01234567'),
+        record(doi='10.5555/no-ut', ut=[]),
+        record(doi='10.5555/bad-ut', ut='WOS:INVALID'),
+        record(doi=[], ut=[], PM='101'),
+        record(doi=[], ut='WOS:INVALID', PM='202'),
+        record(doi=[], ut='WOS:INVALID'),
+        record(doi=[], ut=mixed_ut.upper()),
+        numeric,
+        record(doi=[], ut='WOS:000000000000043'),
+    ]
+    host, service, target = research_search_fixture(tmp_path, rows, batch_limit=len(rows))
+    observed = run_research_search(host, service, target)
+
+    search = observed['search']
+    assert search['matched_count'] == search['retrieved_count'] == 11
+    assert search['identified_count'] == search['new_count'] == 8
+    assert search['reason'] == 'partial_evidence'
+    assert 'record_8_unusable' in search['issue']
+    assert 'duplicate_UT_in_query' in search['issue']
+    items = observed['items']
+    assert all(item.state == 'staging' for item in items)
+    assert [(item.identity.namespace, item.identity.value) for item in items] == [
+        ('wos', 'WOS:000000000000042'),
+        ('doi', '10.5555/mixed'),
+        ('wos', 'WOS:A2000BB01234567'),
+        ('doi', '10.5555/no-ut'),
+        ('doi', '10.5555/bad-ut'),
+        ('pmid', '101'),
+        ('pmid', '202'),
+        ('wos', 'WOS:000000000000043'),
+    ]
+    mixed = service.read(ReadRequest(scope='paper', staging_id=items[1].staging_id, **target.model_dump()))['paper']
+    assert {(item.namespace, item.value) for item in mixed['identities']} == {
+        ('doi', '10.5555/mixed'), ('wos', 'WOS:A1999AA01234567'),
+    }
 
 
 def test_research_search_matches_only_direct_wos_identifiers(tmp_path):

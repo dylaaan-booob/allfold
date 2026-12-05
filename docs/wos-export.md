@@ -103,7 +103,12 @@ default follows the matched count of the bound results page. A caller limit
 shortens the final requested range and counts raw rows, including duplicates
 and invalid or out-of-scope records. A structurally malformed export contributes
 only the count of recognizable closed rows and ends retrieval with a failure.
-Duplicate accessions and incomplete bibliography are reported with the result.
+WoS accessions use the `WOS:` prefix followed by digits or a 15-character mix
+of ASCII letters and digits. Normalization uppercases the identifier and
+preserves leading zeros. A valid DOI or PMID can identify a record whose `UT`
+is missing or invalid. A record with no reliable direct identifier contributes
+only to the raw count. Duplicate accessions and incomplete bibliography are
+reported with the result.
 The Repository checks conflicting identities across the streamed batches. The
 query adapter supplies evidence and performs no Repository admission.
 
