@@ -4,6 +4,8 @@ import asyncio
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 import socket
+import subprocess
+import sys
 import threading
 import time
 
@@ -597,6 +599,33 @@ def test_mcp_authorization_does_not_report_a_failed_save_as_revocation(tmp_path,
 
     with research_server(tmp_path, lambda _: pytest.fail('Unexpected Provider request')) as (ui, csrf):
         assert mcp_action(ui, csrf, 'reveal')['token'] == token
+
+
+@pytest.mark.skipif(sys.platform != 'darwin', reason='macOS ACLs can grant access alongside mode 0600')
+@pytest.mark.parametrize('action', ['enable', 'rotate', 'read'])
+def test_mcp_authorization_rejects_added_or_inherited_macos_acl(tmp_path, action):
+    with research_server(tmp_path, lambda _: pytest.fail('Unexpected Provider request')) as (ui, csrf):
+        path = tmp_path / 'monitor.yaml.mcp-secrets.json'
+        token = None if action == 'enable' else mcp_action(ui, csrf, 'enable')['token']
+        if action == 'read':
+            subprocess.run(['/bin/chmod', '+a', 'everyone allow read', path], check=True)
+            assert path.stat().st_mode & 0o777 == 0o600
+            assert ui.post('/mcp', headers={'Authorization': f'Bearer {token}'}).status_code == 404
+            assert not mcp_action(ui, csrf, 'status')['enabled']
+        else:
+            subprocess.run(['/bin/chmod', '+a', 'everyone allow read,file_inherit,only_inherit', tmp_path], check=True)
+            response = ui.post('/api/ui/mcp/access', json={'action': action, 'csrf_token': csrf})
+            assert response.status_code == 409
+            assert 'token' not in response.json()
+            if action == 'enable':
+                assert not path.exists()
+            else:
+                assert mcp_action(ui, csrf, 'reveal')['token'] == token
+            assert not list(tmp_path.glob('.monitor.yaml.mcp-secrets.json.*.tmp'))
+    if action == 'read':
+        with research_server(tmp_path, lambda _: pytest.fail('Unexpected Provider request')) as (ui, csrf):
+            assert ui.post('/mcp', headers={'Authorization': f'Bearer {token}'}).status_code == 404
+            assert not mcp_action(ui, csrf, 'status')['enabled']
 
 
 def test_mcp_search_admission_uses_the_latest_persisted_library(tmp_path):

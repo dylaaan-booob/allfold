@@ -49,9 +49,11 @@ Research MCP accepts Streamable HTTP on the existing loopback listener.
 Host, optional Origin and the actual peer are checked. Each request needs the
 configuration-scoped bearer token enabled through the trusted renderer. The
 token or the explicit disabled state is stored in one owner-only
-`<config filename>.mcp-secrets.json` file beside the configuration. The file is
-excluded from Settings exports and diagnostic packages. MCP checks current
-authority again at tool execution and write admission. Missing, malformed or
+`<config filename>.mcp-secrets.json` file beside the configuration. On macOS,
+Allfold checks the opened file and the staged write for extended ACLs before
+reading or writing the token. The file is excluded from Settings exports and
+diagnostic packages. MCP checks current authority again at tool execution and
+write admission. Missing, malformed or
 unsafe credentials refuse access. Rotation and revocation survive normal
 restarts. The research tool surface uses Repository and Workspace identities and
 qualified Paper records. It exposes material facts through bounded local reads

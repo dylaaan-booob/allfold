@@ -423,7 +423,8 @@ def workspace_text_directory(lock: WorkspaceOperationLock, name: str, *, create:
         os.close(directory)
 
 
-def _create_text_in_directory(directory: int, name: str, contents: str, *, verify: Callable[[], None]) -> None:
+def _create_text_in_directory(directory: int, name: str, contents: str, *, verify: Callable[[], None],
+                              validate_private_stage: Callable[[int], object] | None = None) -> None:
     temporary = f".{name}.{uuid4().hex}.tmp"
     descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
                          0o600, dir_fd=directory)
@@ -431,6 +432,8 @@ def _create_text_in_directory(directory: int, name: str, contents: str, *, verif
     try:
         with os.fdopen(descriptor, "wb") as handle:
             os.fchmod(handle.fileno(), 0o600)
+            if validate_private_stage is not None:
+                validate_private_stage(handle.fileno())
             handle.write(contents.encode("utf-8"))
             handle.flush()
             os.fsync(handle.fileno())
@@ -454,7 +457,8 @@ def _create_text_in_directory(directory: int, name: str, contents: str, *, verif
                 raise
 
 
-def create_private_text_at_identity(path: Path, contents: str, *, expected_directory_identity: tuple[int, int]) -> None:
+def create_private_text_at_identity(path: Path, contents: str, *, expected_directory_identity: tuple[int, int],
+                                    validate_private_stage: Callable[[int], object]) -> None:
     """Create a complete owner-only file in the verified parent without replacing anything."""
     def verify_directory(descriptor):
         parent = os.fstat(descriptor)
@@ -471,7 +475,8 @@ def create_private_text_at_identity(path: Path, contents: str, *, expected_direc
     directory = _open_directory_nofollow(path.parent)
     try:
         verify_directory(directory)
-        _create_text_in_directory(directory, path.name, contents, verify=verify)
+        _create_text_in_directory(directory, path.name, contents, verify=verify,
+                                  validate_private_stage=validate_private_stage)
     finally:
         os.close(directory)
 
@@ -641,14 +646,15 @@ def replace_regular_text_at_identity(
     expected_workspace_identity: tuple[int, int] | None = None,
     operation_lock: WorkspaceOperationLock | None = None,
     validate_before_replace: Callable[[], None] | None = None,
-    file_mode: int | None = None,
+    validate_private_stage: Callable[[int], object] | None = None,
 ) -> None:
     """Compare/write bound to the original directory and regular-file objects.
 
     When a workspace identity is supplied, the Papers directory is opened
     relative to that verified workspace object as an additional causality
     boundary. This retains the compare/replace model, not an OS-level
-    transactional CAS.
+    transactional CAS. A private stage validator checks an owner-only
+    replacement before it receives content.
     """
     workspace: int | None = None
     directory: int | None = None
@@ -748,9 +754,13 @@ def replace_regular_text_at_identity(
         temporary = name
         with os.fdopen(descriptor, "wb") as handle:
             descriptor = None
+            if validate_private_stage is not None:
+                os.fchmod(handle.fileno(), 0o600)
+                validate_private_stage(handle.fileno())
             handle.write(contents.encode("utf-8"))
             handle.flush()
-            os.fchmod(handle.fileno(), stat.S_IMODE(target.st_mode) if file_mode is None else file_mode)
+            if validate_private_stage is None:
+                os.fchmod(handle.fileno(), stat.S_IMODE(target.st_mode))
             os.fsync(handle.fileno())
             replacement_stat = os.fstat(handle.fileno())
             replacement_identity = (replacement_stat.st_dev, replacement_stat.st_ino)
