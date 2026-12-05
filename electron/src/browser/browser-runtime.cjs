@@ -16,7 +16,7 @@ const {institutionAuthPage}=require('../auth/institution-auth.cjs');
 const {xmuLoginContext,secureXmuLoginURL}=require('../auth/xmu-auth.cjs');
 const {ServiceEntryStarts}=require('./service-entry-starts.cjs');
 const {casErrorCode}=require('../auth/cas-credentials.cjs');
-const {waitFor,pause,checkCanceled,timeoutFailure,TASK_DEADLINE_MS}=require('./browser-task.cjs');
+const {waitFor,pause,checkCanceled,timeoutFailure,DEFAULT_BROWSER_TIMING,browserTiming}=require('./browser-task.cjs');
 const {NavigationRecovery,inspectPage,waitForPage}=require('./browser-navigation.cjs');
 const {reportRecovery,recoveryStop,pageRecoveryDetails,origin,loadFailure,reusableNavigationURL}=require('./browser-recovery.cjs');
 const {sharedSessionEvents}=require('./session-events.cjs');
@@ -49,6 +49,7 @@ class BrowserRuntime {
     this.readCASCredentials=readCASCredentials;
     this.isTaskRunning=isTaskRunning;
     this.recoveryTiming=recoveryTiming;
+    this.workflowTiming=DEFAULT_BROWSER_TIMING;
     this.pageBudget=new PageBudget(pageLimits);
     this.pageBudget.onBlocked=()=>{if(this.pageBudget.queue.length)this.reconsiderAdmission();};
     this.partition = configureBrowserSession(sharedBrowserSession());
@@ -702,7 +703,8 @@ class BrowserRuntime {
     const owner=tab.taskOwner;
     const automatic=this.ownsPage(owner,tab.id) && (owner.taskTab===tab || tab.loadOwner===owner || (!!tab.opener && tab.opener===owner.taskTab));
     return {automatic,owner:automatic?owner:null,
-      ...(owner?.association.paper_id && {pageLoadLimit:null}),
+      pageLoadLimit:owner?.association.paper_id?null:this.workflowTiming.page_load_ms,
+      refreshAttempts:this.workflowTiming.refresh_attempts,refreshDelay:this.workflowTiming.refresh_delay_ms,
       signal:automatic?(signal || tab.taskSignal || owner?.signal):undefined,
       deadline:automatic?(deadline ?? tab.navigation?.current?.deadline ?? Infinity):Infinity,
       enabled:automatic && !this.destroying && owner.phase!=='business' && tab.loadAllowed!==false,
@@ -823,7 +825,7 @@ class BrowserRuntime {
     }
   }
 
-  async openPaperPage(data,identity,{role,signal,onWaiting,deadline=Date.now()+TASK_DEADLINE_MS,documentOnly=false}={}) {
+  async openPaperPage(data,identity,{role,signal,onWaiting,deadline=Date.now()+this.workflowTiming.task_ms,documentOnly=false}={}) {
     const options={role,signal,onWaiting,deadline,documentOnly};
     return this.resumeServiceStep(data,options,()=>this.openArticle(data,identity,options));
   }
@@ -1029,7 +1031,7 @@ class BrowserRuntime {
     }
   }
   async extractPaperDocument(data,options={}) {
-    const bounded={...options,deadline:options.deadline ?? Date.now()+TASK_DEADLINE_MS};
+    const bounded={...options,deadline:options.deadline ?? Date.now()+this.workflowTiming.task_ms};
     if(data.reader)return this.resumeServiceStep(data,bounded,()=>this.readPaperDocument(data,bounded));
     return this.readPaperDocument(data,bounded);
   }
@@ -1252,6 +1254,10 @@ class BrowserRuntime {
     }
   }
   updatePageLimits(limits) {return this.pageBudget.update(limits);}
+  configureTiming(timing) {
+    this.workflowTiming=browserTiming(timing);
+    this.cooldown.rateLimitDelay=this.workflowTiming.rate_limit_delay_ms;
+  }
   pageBucket(owner) {
     const association=owner?.association;
     return (association?.service_scope?.scope_id || 'session')+':'+(association?.service_id || 'public');

@@ -345,7 +345,12 @@ async function connect() {
     socket.addEventListener('message',event=>{
       try {
         const message=JSON.parse(event.data);
-        if(message.type === 'ready') {setLogLevel(message.log_level);if(message.page_limits)browser.updatePageLimits(message.page_limits);bridgeReady=true;resolve();}
+        if(message.type === 'ready') {
+          setLogLevel(message.log_level);
+          if(message.page_limits)browser.updatePageLimits(message.page_limits);
+          if(message.workflow_timing)browser.configureTiming(message.workflow_timing);
+          bridgeReady=true;resolve();
+        }
         else if(message.type === 'page_limits')browser.updatePageLimits(message.page_limits);
         else if(message.type === 'cancel') {
           pendingOperation(message)?.controller.abort();

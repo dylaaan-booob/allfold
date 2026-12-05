@@ -1,8 +1,8 @@
 'use strict';
 const {BrowserFailure,checkPage}=require('./browser-errors.cjs');
-const {checkCanceled,timeoutFailure,pause,waitFor,PAGE_LOAD_MS}=require('./browser-task.cjs');
+const {checkCanceled,timeoutFailure,pause,waitFor,PAGE_LOAD_MS,DEFAULT_BROWSER_TIMING}=require('./browser-task.cjs');
 
-const {REFRESH_LIMIT,REFRESH_DELAY_MS,loadFailure,transientLoad,reportRecovery,recoveryStop,
+const {loadFailure,transientLoad,reportRecovery,recoveryStop,
   pageRecoveryDetails,origin,reusableNavigationURL}=require('./browser-recovery.cjs');
 
 function nativeFrame(event,processId,routingId) {
@@ -116,7 +116,7 @@ class NavigationRecovery {
   }
   recoveryEvent(nav,event,error,extra={}) {
     reportRecovery(nav.recoveryReport,event,pageRecoveryDetails(error,'page_refresh',{
-      stage:'navigation',page_id:this.tab.id,attempt:nav.reloads,attempt_limit:REFRESH_LIMIT,
+      stage:'navigation',page_id:this.tab.id,attempt:nav.reloads,attempt_limit:nav.refreshAttempts,
       dispatch_outcome:event==='recovery_succeeded'?'confirmed':'unknown',...extra,
     }));
   }
@@ -154,7 +154,7 @@ class NavigationRecovery {
   }
   exhaustedRefreshes(failure) {
     const nav=this.current;
-    return nav?.automatic && nav.failure===failure && nav.reloads>=REFRESH_LIMIT
+    return nav?.automatic && nav.failure===failure && nav.reloads>=nav.refreshAttempts
       && !!origin(nav.url) && transientLoad(failure);
   }
   handleFailure(nav,failure) {
@@ -162,13 +162,13 @@ class NavigationRecovery {
     this.tab.status=null;this.tab.error={kind:'load',code:failure.diagnostic.net_code ?? failure.diagnostic.code};
     const transient=transientLoad(failure) && !!origin(nav.url);
     if(!transient || !this.allowed(nav))return this.recordFailure(failure);
-    if(nav.reloads>=REFRESH_LIMIT) {
+    if(nav.reloads>=nav.refreshAttempts) {
       failure.rebuildPage=true;
       return this.recordFailure(failure,undefined,'limit');
     }
     const limit=nav.deadline;
     nav.loadDeadline=null;
-    const wait=Math.round(REFRESH_DELAY_MS*2**nav.reloads*(0.75+this.random()*0.5));
+    const wait=Math.round(Math.min(limit-this.now(),nav.refreshDelay*2**nav.reloads*(0.75+this.random()*0.5)));
     nav.chain.reloads++;
     nav.chain.lastFailure=failure;
     this.recoveryEvent(nav,'recovery_scheduled',failure,{wait_ms:wait,dispatch_outcome:'not_dispatched'});
@@ -242,14 +242,15 @@ class NavigationRecovery {
     nav.chain.replayFollowingGets=false;
   }
   begin({automatic=false,owner=null,signal,deadline=Infinity,enabled=true,resume=false,replayable=false,valid=()=>true,
-    beforeRefresh,recoveryReport,initialURL=null,replayFollowingGets=false,httpReferrer,pageLoadLimit=PAGE_LOAD_MS}={}) {
+    beforeRefresh,recoveryReport,initialURL=null,replayFollowingGets=false,httpReferrer,pageLoadLimit=PAGE_LOAD_MS,
+    refreshAttempts=DEFAULT_BROWSER_TIMING.refresh_attempts,refreshDelay=DEFAULT_BROWSER_TIMING.refresh_delay_ms}={}) {
     const previous=this.current;
     const sameOwner=owner && previous?.owner===owner;
     this.finish({preserve:resume});
     const chain=resume && previous?.owner===owner?previous.chain:{reloads:0,lastFailure:null,requestIds:new Set(),replayFollowingGets};
     const nav=this.current={generation:++this.generation,chain,get reloads(){return chain.reloads;},automatic,owner,signal,enabled,
       replayable,valid,beforeRefresh,recoveryReport,deadline:sameOwner?Math.min(deadline,previous.deadline):deadline,
-      pageLoadLimit,loadDeadline:sameOwner && resume?previous.loadDeadline:null,active:true,pendingStart:true,started:false,
+      pageLoadLimit,refreshAttempts,refreshDelay,loadDeadline:sameOwner && resume?previous.loadDeadline:null,active:true,pendingStart:true,started:false,
       loaded:false,failure:null,url:initialURL,httpReferrer};
     this.report('info','page_load_started',{page_id:this.tab.id,generation:nav.generation});
     this.watchSignal(nav);
