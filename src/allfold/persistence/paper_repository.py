@@ -15,13 +15,14 @@ from allfold.abstract_text import normalize_abstract_text
 from allfold.identifiers import normalize_external_id, strong_identifiers
 from allfold.source_identity import PreprintPlatform, SerialSource
 from allfold.models import ExternalIds, ProviderRecordRef, latest_citation_counts, merge_metadata_lookups
+from allfold.pagination import sqlite_page
 from allfold.persistence.paper_database import (
     PaperDatabaseBusy, PaperDatabaseCorrupt, PaperDatabase, PaperStorageError, PaperDatabaseExists,
     PaperDatabaseMissing, UnsafePaperDatabase, UnsupportedPaperSchema,
 )
 from allfold.persistence.paper_models import (
     BodyReference, CompletionRecord,
-    CreationResult, DirectIdentity, DownloadRecord, DownloadToken, LiteratureDetail, LiteratureRef,
+    CreationResult, DirectIdentity, DownloadRecord, DownloadToken, LiteratureAbstractSummary, LiteratureDetail, LiteratureRef,
     LiteratureSummary, MaterialRecord,
     OutputOwnership, PaperMetadata, PaperRecord, PreprintResult, ResearchContext, ResearchWorkspace,
     SavedDocumentProcessing, ScreeningResult, SearchCandidate, SearchHistory, VersionRelation, WorkspaceExclusion, WriteToken,
@@ -86,6 +87,11 @@ def _summary_fields(payload, fallback_title="NULL"):
         json_extract({payload}, '$.publication_date') AS publication_date"""
 
 
+def _abstract_summary(payload, include):
+    return f", json_extract({payload}, '$.abstract') AS abstract" if include else ""
+
+
+_STAGING_BIBLIOGRAPHY = "CASE WHEN p.paper_id IS NOT NULL THEN m.payload ELSE s.metadata END"
 _PAPER_SUMMARY = f"""NULL AS staging_id, p.paper_id, {_summary_fields('m.payload')}, p.primary_namespace,
     p.primary_value, NULL AS exclusion_id, body.available AS body_available"""
 _PAPER_SUMMARY_JOINS = """JOIN paper_metadata AS m USING (paper_id)
@@ -123,12 +129,6 @@ def _match_identities(direct_ids, additional_identities):
     if not identities:
         raise ValueError("At least one reliable direct Paper identity is required")
     return identities
-
-
-def _page(limit, offset):
-    if type(limit) is not int or not 1 <= limit <= 101 or type(offset) is not int or not 0 <= offset < 2**63:
-        raise ValueError("Invalid local page limit or offset")
-    return limit, offset
 
 
 def _now():
@@ -219,12 +219,14 @@ def _merge_frozen_versions(saved, incoming, identities):
     def qualified(refs):
         return tuple(ref for ref in refs if explicit_version_ref(ref, keys, preprint=preprint))
 
+    known = earliest_public_date(saved.first_public_at, direct_first_public(saved))
+    first = earliest_public_date(known, incoming.first_public_at)
     return PaperMetadata.model_validate(saved.model_dump() | {
         'associations': tuple(dict.fromkeys(saved.associations + qualified(incoming.associations))),
         'preprint_relations': tuple(dict.fromkeys(saved.preprint_relations + qualified(incoming.preprint_relations))),
         'preprint_evidence': merge_dates(saved.preprint_evidence, incoming.preprint_evidence),
         'preprints': saved.preprints + incoming.preprints,
-        'first_public_at': earliest_public_date(saved.first_public_at, direct_first_public(saved), incoming.first_public_at),
+        'first_public_at': saved.first_public_at if first == known else first,
     })
 
 
@@ -524,16 +526,12 @@ class PaperRepository:
 
     def list_workspaces(self, *, limit: int | None = None, offset: int = 0,
                         active_only: bool = False) -> tuple[ResearchWorkspace, ...]:
-        if limit is None and not active_only and not offset:
-            return self.research_snapshot()[1]
+        pagination = sqlite_page(limit, offset)
         with self._database.transaction() as connection:
             condition = " WHERE deleted_at IS NULL" if active_only else ""
-            paging = " LIMIT ? OFFSET ?" if limit is not None else ""
-            if limit is None and offset:
-                raise ValueError("Workspace paging requires a limit")
             return tuple(self._workspace(row) for row in connection.execute(
-                "SELECT workspace_id, name, deleted_at FROM research_workspace" + condition + " ORDER BY rowid" + paging,
-                _page(limit, offset) if limit is not None else ()))
+                "SELECT workspace_id, name, deleted_at FROM research_workspace" + condition
+                + " ORDER BY rowid LIMIT ? OFFSET ?", pagination))
 
     def workspace_snapshot(self, workspace_id: UUID) -> tuple[
         int, ResearchWorkspace, tuple[UUID, ...], tuple[WorkspaceExclusion, ...]
@@ -752,8 +750,8 @@ class PaperRepository:
         with self._database.transaction() as connection:
             return self._history(self._read_search(connection, workspace_id, search_id))
 
-    def list_search_history(self, workspace_id: UUID, *, limit: int = 50, offset: int = 0) -> tuple[SearchHistory, ...]:
-        pagination = _page(limit, offset)
+    def list_search_history(self, workspace_id: UUID, *, limit: int | None = 50, offset: int = 0) -> tuple[SearchHistory, ...]:
+        pagination = sqlite_page(limit, offset)
         with self._database.transaction() as connection:
             self._read_workspace(connection, workspace_id)
             return tuple(self._history(row) for row in connection.execute("""SELECT * FROM workspace_search_history
@@ -1132,8 +1130,11 @@ class PaperRepository:
         try:
             identity = DirectIdentity(row["primary_namespace"], row["primary_value"]) if row["primary_namespace"] else None
             available = bool(row["body_available"]) if row["body_available"] is not None else None
-            return LiteratureSummary(key("staging_id"), key("paper_id"), row["title"], row["source_name"],
-                row["publication_date"], identity, row["state"], key("exclusion_id"), available)
+            fields = (key("staging_id"), key("paper_id"), row["title"], row["source_name"],
+                      row["publication_date"], identity, row["state"], key("exclusion_id"), available)
+            if "abstract" in row.keys():
+                return LiteratureAbstractSummary(*fields, abstract=row["abstract"])
+            return LiteratureSummary(*fields)
         except ValueError as error:
             raise PaperDatabaseCorrupt("Invalid saved literature summary") from error
 
@@ -1156,8 +1157,8 @@ class PaperRepository:
             json_extract(payload, '$.journal_issns') AS issns
             FROM paper_metadata ORDER BY rowid""")
 
-    def list_library(self, *, limit: int = 50, offset: int = 0, select_source_papers=None) -> tuple[LiteratureSummary, ...]:
-        pagination = _page(limit, offset)
+    def list_library(self, *, limit: int | None = 50, offset: int = 0, select_source_papers=None) -> tuple[LiteratureSummary, ...]:
+        pagination = sqlite_page(limit, offset)
         with self._database.transaction() as connection:
             where, parameters = '', pagination
             if select_source_papers is not None:
@@ -1170,28 +1171,30 @@ class PaperRepository:
                 'shared' AS state FROM paper_projection AS p {_PAPER_SUMMARY_JOINS}
                 {where} ORDER BY p.rowid DESC LIMIT ? OFFSET ?""", parameters))
 
-    def _staging_page(self, connection, workspace_id, limit, offset):
-        return tuple(self._literature_summary(row) for row in connection.execute(f"""SELECT {_STAGING_SUMMARY}
+    def _staging_page(self, connection, workspace_id, limit, offset, *, include_abstract):
+        abstract = _abstract_summary(_STAGING_BIBLIOGRAPHY, include_abstract)
+        return tuple(self._literature_summary(row) for row in connection.execute(f"""SELECT {_STAGING_SUMMARY}{abstract}
             {_STAGING_SUMMARY_FROM} WHERE s.workspace_id = ? AND s.quarantined = 0
             ORDER BY s.rowid DESC LIMIT ? OFFSET ?""", (str(workspace_id), limit, offset)))
 
-    def list_staging(self, workspace_id: UUID, *, limit: int = 50, offset: int = 0) -> tuple[LiteratureSummary, ...]:
-        pagination = _page(limit, offset)
+    def list_staging(self, workspace_id: UUID, *, limit: int | None = 50, offset: int = 0, include_abstract=False) -> tuple[LiteratureSummary, ...]:
+        pagination = sqlite_page(limit, offset)
         with self._database.transaction() as connection:
             self._read_workspace(connection, workspace_id)
-            return self._staging_page(connection, workspace_id, *pagination)
+            return self._staging_page(connection, workspace_id, *pagination, include_abstract=include_abstract)
 
-    def list_workspace_papers(self, workspace_id: UUID, *, limit: int = 50, offset: int = 0) -> tuple[LiteratureSummary, ...]:
-        pagination = _page(limit, offset)
+    def list_workspace_papers(self, workspace_id: UUID, *, limit: int | None = 50, offset: int = 0, include_abstract=False) -> tuple[LiteratureSummary, ...]:
+        pagination = sqlite_page(limit, offset)
+        abstract = _abstract_summary("m.payload", include_abstract)
         with self._database.transaction() as connection:
             self._read_workspace(connection, workspace_id)
             return tuple(self._literature_summary(row) for row in connection.execute(f"""SELECT {_PAPER_SUMMARY},
-                'formal' AS state FROM workspace_membership AS member JOIN paper_projection AS p USING (paper_id)
+                'formal' AS state{abstract} FROM workspace_membership AS member JOIN paper_projection AS p USING (paper_id)
                 {_PAPER_SUMMARY_JOINS} WHERE member.workspace_id = ? ORDER BY member.rowid DESC LIMIT ? OFFSET ?""",
                 (str(workspace_id), *pagination)))
 
-    def list_exclusions(self, workspace_id: UUID, *, limit: int = 50, offset: int = 0) -> tuple[WorkspaceExclusion, ...]:
-        pagination = _page(limit, offset)
+    def list_exclusions(self, workspace_id: UUID, *, limit: int | None = 50, offset: int = 0) -> tuple[WorkspaceExclusion, ...]:
+        pagination = sqlite_page(limit, offset)
         with self._database.transaction() as connection:
             self._read_workspace(connection, workspace_id)
             grouped = defaultdict(list)
@@ -1205,10 +1208,11 @@ class PaperRepository:
             return tuple(WorkspaceExclusion(UUID(key), title, tuple(identities)) for (key, title), identities in grouped.items())
 
     def list_search_results(self, workspace_id: UUID, search_id: UUID, *, view: Literal["current", "new"] = "current",
-                            limit: int = 50, offset: int = 0) -> tuple[LiteratureSummary, ...]:
+                            limit: int | None = 50, offset: int = 0, include_abstract=False) -> tuple[LiteratureSummary, ...]:
         if view not in {"current", "new"}:
             raise ValueError("Unknown Search History result view")
-        limit, offset = _page(limit, offset)
+        limit, offset = sqlite_page(limit, offset)
+        abstract = _abstract_summary(f"CASE WHEN e.exclusion_id IS NULL THEN {_STAGING_BIBLIOGRAPHY} END", include_abstract)
         # Formal admission preserves the Paper reference. Staging IDs survive
         # in History after Reset, but no longer grant access to removed rows.
         with self._database.transaction() as connection:
@@ -1222,7 +1226,7 @@ class PaperRepository:
                     e.exclusion_id, CASE WHEN e.exclusion_id IS NULL THEN body.available END AS body_available,
                     CASE WHEN e.exclusion_id IS NOT NULL THEN 'excluded' WHEN s.staging_id IS NOT NULL THEN 'staging'
                         WHEN member.paper_id IS NOT NULL THEN 'formal' WHEN p.paper_id IS NOT NULL THEN 'shared'
-                        ELSE 'unavailable' END AS state
+                        ELSE 'unavailable' END AS state{abstract}
                 FROM search_history_result AS r
                 LEFT JOIN workspace_staging AS s ON s.staging_id = r.staging_id AND s.workspace_id = :workspace
                 LEFT JOIN paper_projection AS p ON p.paper_id = CASE WHEN s.staging_id IS NULL
@@ -1856,15 +1860,16 @@ class PaperRepository:
             return self._read(connection, paper.id)
 
     def materials(self, paper_id, *, offset, limit):
-        """Read a bounded catalogue and its latest task records in one snapshot."""
+        """Read a material catalogue and its latest task records in one snapshot."""
+        paging = sqlite_page(limit, offset)
         paper_id = UUID(str(paper_id))
         with self._database.transaction() as connection:
             self._read(connection, paper_id)
             material_rows = connection.execute("""SELECT * FROM paper_material WHERE paper_id = ?
-                ORDER BY CAST(substr(suffix, 12) AS INTEGER) LIMIT ? OFFSET ?""", (str(paper_id), limit, offset))
+                ORDER BY CAST(substr(suffix, 12) AS INTEGER) LIMIT ? OFFSET ?""", (str(paper_id), *paging))
             task_rows = connection.execute("""SELECT * FROM paper_download WHERE paper_id = ?
                 ORDER BY (status IN ('queued', 'running')) DESC, rowid DESC LIMIT ? OFFSET ?""",
-                (str(paper_id), limit, offset))
+                (str(paper_id), *paging))
             return (tuple(self._decode_material(row) for row in material_rows),
                     tuple(self._decode_download(paper_id, row) for row in task_rows))
 

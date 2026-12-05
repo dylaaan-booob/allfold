@@ -12,6 +12,7 @@ from allfold.application.browser_services import browser_workspace_identity
 from allfold.application.material_transfer import MaterialTransferError, PublicMaterialTransfer, material_url
 from allfold.application.paper_task_state import body_source_payload
 from allfold.application.pdf_discovery import saved_pdf_target
+from allfold.pagination import fetch_limit, next_offset, sqlite_page
 from allfold.pdf_discovery import CandidateResult, CurrentResponse, PdfDiscovery, PdfSourceReadError, SUPPORTED_PDF_TARGET_TYPES
 from allfold.pdf_rules import PdfCandidate, PdfTarget, PdfRuleInputs
 from allfold.pdf_responses import access_limited, parse_current_response, reader_context
@@ -1023,15 +1024,14 @@ class BodyDownloadService:
             paper = repository.get(UUID(str(paper_id)))
             return create_handoff(repository.workspace, paper.id, repository.database_identity[0])
 
-    def materials(self, repository, paper_id, *, offset=0, limit=100):
-        if type(offset) is not int or not 0 <= offset < 2**63 or type(limit) is not int or not 1 <= limit <= 100:
-            raise ValueError('Invalid material page bounds')
+    def materials(self, repository, paper_id, *, offset=0, limit=None):
+        sqlite_page(limit, offset)
         registry = self.host.peek()
         if registry is not None and (registry.repository_id != repository.repository_id
                 or registry._identity != repository.database_identity):
             registry = None
         with registry.paper_gate() if registry is not None else nullcontext():
-            materials, saved = repository.materials(paper_id, offset=offset, limit=limit + 1)
+            materials, saved = repository.materials(paper_id, offset=offset, limit=fetch_limit(limit))
             tasks = []
             for record in saved[:limit]:
                 token = record.token
@@ -1063,7 +1063,7 @@ class BodyDownloadService:
             availability = tuple(material_available(repository.workspace, item,
                 expected_workspace=repository.database_identity[0]) for item in materials[:limit])
             return MaterialPage(materials[:limit], availability, tuple(tasks),
-                offset + limit if max(len(materials), len(saved)) > limit else None)
+                next_offset(max(len(materials), len(saved)), offset, limit))
 
     def locate(self, paper_id, repository_id, material_id, *, inputs=None):
         """Check one current managed file and record only independently confirmed absence."""

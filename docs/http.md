@@ -413,7 +413,9 @@ the Paper response's `completion` or the Research Read scope `completion`.
 
 `GET /api/research/workspaces/views/read` with `scope=paper`, `paper_id` and
 `repository_id` gives the current originals and processing states in
-`paper.materials`. `limit` and `offset` page its items and acquisition tasks.
+`paper.materials`. Omit `limit` to read all current items and acquisition tasks
+from `offset`. A positive `limit` returns one page and a `next_offset` if either
+list has more current records. MCP also accepts null for `limit`.
 
 `POST /api/papers/{paper_uuid}/materials/acquire` takes `repository_id` and a
 `material` request with `kind`, `operation` and optional `mode`. The renderer uses the native chooser

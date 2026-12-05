@@ -3,7 +3,7 @@
   const $ = id => document.getElementById(id);
   const navigation = $('research-navigation'), panel = $('research-view'), content = $('research-content');
   const status = $('research-result');
-  const path = '/api/research/workspaces';
+  const path = '/api/research/workspaces', pageSize = 40;
   let target, tab = 'literature', view = 'reader', offset = 0, searchId, results = 'current_results';
   let version = 0, reading, again = false, pending = false, notice = '';
   let workspaceVisible = true;
@@ -85,7 +85,7 @@
     }
     const request = {controller: new AbortController()};
     reading = request;
-    const scope = effectiveView(), positions = {offset};
+    const scope = effectiveView(), positions = scope === 'context' ? {} : {offset, limit: pageSize};
     if (searchId && tab === 'history') positions.search_id = searchId;
     try {
       const data = await read(scope, positions, request.controller.signal);
@@ -108,7 +108,7 @@
   }
   function page(data) {
     return actions(
-      button('Previous', () => {offset = Math.max(0, offset - 40); void refresh();}, offset === 0),
+      button('Previous', () => {offset = Math.max(0, offset - pageSize); void refresh();}, offset === 0),
       button('Next', () => {offset = data.next_offset; void refresh();}, data.next_offset === null),
     );
   }
@@ -137,7 +137,7 @@
       loaded = true;
       const current = version;
       try {
-        const parameters = new URLSearchParams({scope: 'paper', ...target, ...ref(item)});
+        const parameters = new URLSearchParams({scope: 'paper', ...target, ...ref(item), limit: pageSize});
         parameters.append('fields', 'abstract');
         const {paper} = await allfoldUI.request(path + '/views/read?' + parameters);
         if (current !== version || !detail.isConnected) return;

@@ -403,6 +403,11 @@ class LiteratureSummary:
 
 
 @dataclass(frozen=True)
+class LiteratureAbstractSummary(LiteratureSummary):
+    abstract: str | None = None
+
+
+@dataclass(frozen=True)
 class VersionRelation:
     relation: Literal['preprint', 'published']
     namespace: str
