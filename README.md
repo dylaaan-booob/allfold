@@ -101,6 +101,7 @@ Saved preprint proof and provenance remain visible in Paper Info.
 | `journal-assets/` | Journal covers | No |
 | Electron application logs directory | Bounded configuration-scoped task history and structured diagnostics | No |
 | `*.openalex-secrets.json`, `*.pubmed-secrets.json` | Optional API keys beside the configuration | No |
+| `*.mcp-secrets.json` | Private Research MCP authorization across restarts | No |
 
 PubMed and OpenAlex API-key changes have explicit confirmation. Optional Xiamen
 University credentials use Electron safeStorage separately from YAML, through

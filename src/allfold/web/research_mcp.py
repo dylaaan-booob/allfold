@@ -23,6 +23,9 @@ from starlette.routing import Route
 from allfold.application.research import (
     ContextUpdate, MaterialRequest, PaperTarget, ReadRequest, ResearchTarget, ScreeningRequest, WorkspaceName,
 )
+from allfold.integrations.research_mcp_credentials import (
+    MCPStorageError, mcp_credential_path, read_mcp_authorization, write_mcp_authorization,
+)
 from allfold.persistence.paper_models import MaterialId
 from allfold.application.research_queries import SearchQuery
 from allfold.persistence.paper_repository import PaperStorageError
@@ -32,28 +35,52 @@ from allfold.web.research_api import admit_research_command
 
 
 class MCPAccess:
-    def __init__(self, authority, publish):
+    def __init__(self, config_path, authority, publish):
         self._authorities = {authority}
         if authority.startswith('127.0.0.1:'):
             self._authorities.add('localhost:' + authority.rsplit(':', 1)[1])
         self.url = f'http://{authority}/mcp'
+        self._path = mcp_credential_path(config_path)
         self._publish = publish
         self._lock = Lock()
-        self._token = None
+        self._last_revision = None
         self._last_request = None
 
+    def _read(self):
+        authorization = read_mcp_authorization(self._path)
+        if authorization.revision != self._last_revision:
+            self._last_revision = authorization.revision
+            self._last_request = None
+        return authorization
+
     def manage(self, action):
-        with self._lock:
-            if action == 'rotate' or (action == 'enable' and self._token is None):
-                self._token, self._last_request = secrets.token_urlsafe(32), None
-            if action == 'disable':
-                self._token = self._last_request = None
-            result = dict(enabled=self._token is not None, url=self.url, last_request=self._last_request)
-            if action in {'enable', 'rotate', 'reveal'}:
-                result['token'] = self._token
-        if action in {'enable', 'disable', 'rotate'}:
-            self._publish('mcp-status')
-        return result
+        changed = False
+        try:
+            with self._lock:
+                try:
+                    authorization = self._read()
+                except MCPStorageError as error:
+                    if action == 'status':
+                        return dict(enabled=False, url=self.url, last_request=None, error=str(error))
+                    raise
+                token = authorization.token
+                if action == 'rotate' or (action == 'enable' and token is None):
+                    token = secrets.token_urlsafe(32)
+                elif action == 'disable':
+                    token = None
+                if token != authorization.token:
+                    changed = True
+                    write_mcp_authorization(self._path, token, previous=authorization)
+                    saved = self._read()
+                    if saved.token != token:
+                        raise MCPStorageError('Research MCP authorization changed during save.')
+                result = dict(enabled=token is not None, url=self.url, last_request=self._last_request)
+                if action in {'enable', 'rotate', 'reveal'}:
+                    result['token'] = token
+                return result
+        finally:
+            if changed:
+                self._publish('mcp-status')
 
     def check(self, scope, *, seen=False):
         headers = Headers(scope=scope)
@@ -67,10 +94,14 @@ class MCPAccess:
                 or origins not in ([], [f'http://{hosts[0]}'])):
             return 403
         with self._lock:
-            if self._token is None:
+            try:
+                token = self._read().token
+            except MCPStorageError:
+                return 404
+            if token is None:
                 return 404
             supplied = headers.getlist('authorization')
-            expected = f'Bearer {self._token}'
+            expected = f'Bearer {token}'
             if len(supplied) != 1 or not supplied[0].isascii() or not hmac.compare_digest(supplied[0], expected):
                 return 401
             first_request = self._last_request is None
@@ -86,7 +117,7 @@ class _AuthorizedMCP:
         self.app, self.access = app, access
 
     async def __call__(self, scope, receive, send):
-        if status := self.access.check(scope, seen=True):
+        if status := await run_in_threadpool(self.access.check, scope, seen=True):
             headers = {'Cache-Control': 'no-store'}
             if status == 401:
                 headers['WWW-Authenticate'] = 'Bearer realm="Allfold"'
@@ -104,7 +135,7 @@ class _AccessAction(BaseModel):
 
 
 def install_research_mcp(app, service, *, authority, valid_csrf, publish):
-    access = MCPAccess(authority, publish)
+    access = MCPAccess(app.state.config_path, authority, publish)
     sdk = FastMCP('Allfold Research',
         instructions='Read the query_guide before Search. Use research_read for Searches that return a search_id.',
         stateless_http=True, json_response=True, streamable_http_path='/mcp', log_level='WARNING')
@@ -206,6 +237,10 @@ def install_research_mcp(app, service, *, authority, valid_csrf, publish):
     def manage_mcp(request: Request, body: _AccessAction):
         if not trusted_renderer(request, authority) or not valid_csrf(body.csrf_token):
             return JSONResponse({'message': 'Untrusted renderer'}, status_code=403)
-        return JSONResponse(access.manage(body.action), headers={'Cache-Control': 'no-store'})
+        headers = {'Cache-Control': 'no-store'}
+        try:
+            return JSONResponse(access.manage(body.action), headers=headers)
+        except MCPStorageError as error:
+            return JSONResponse({'message': str(error)}, status_code=409, headers=headers)
 
     return sdk.session_manager

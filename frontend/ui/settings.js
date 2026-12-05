@@ -245,8 +245,8 @@ async function mcpAccess(action='status') {
     mcpEndpoint.hidden=mcpCopy.hidden=mcpRotate.hidden=!mcpEnabled;
     mcpEndpoint.querySelector('input').value=state.url;
     mcpStatus.textContent=mcpEnabled?
-      state.last_request?'Last request '+new Date(state.last_request).toLocaleString():'Enabled · Waiting for client':
-      'Disabled';
+      state.last_request?'Last request '+new Date(state.last_request).toLocaleString():'Enabled across restarts · Waiting for client':
+      state.error || 'Disabled';
     if(action==='reveal' && state.token){
       await navigator.clipboard.writeText(state.token);
       mcpStatus.textContent='Token copied';

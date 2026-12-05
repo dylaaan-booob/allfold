@@ -10,6 +10,7 @@ import stat
 from allfold.config import ConfigurationError, DEFAULT_COVER_ASSETS_DIR, PROJECT_ROOT
 from allfold.config import resolve_workspace_path as resolve_workspace_path
 from allfold.integrations.openalex_credentials import CREDENTIAL_PROVIDERS, credential_path
+from allfold.integrations.research_mcp_credentials import mcp_credential_path
 from allfold.persistence.paper_database import DATABASE_NAME, PaperStorageError, UnsupportedPaperSchema
 from allfold.persistence.paper_repository import PaperRepository
 from allfold.persistence.safe_write import _open_directory_nofollow, workspace_lock_key, workspace_lock_root
@@ -89,6 +90,7 @@ def inspect_workspace_location(
             config_path, application_data_dir(config_path), config_path.parent / DEFAULT_COVER_ASSETS_DIR,
             registry, covers, home / 'Library', home / '.config', home / '.local', workspace_lock_root(),
             *(credential_path(config_path, provider=provider) for provider in CREDENTIAL_PROVIDERS),
+            mcp_credential_path(config_path),
             *(PROJECT_ROOT / name for name in _PROJECT_DIRECTORIES),
             *(Path(name) for name in _SYSTEM_TREES),
             *protected_paths,
