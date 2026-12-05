@@ -196,7 +196,7 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
     from allfold.config import DiagnosticsConfig
     from allfold.diagnostics import DiagnosticStore
     try:
-        saved = load_config(resolved_config_path, read_only=True)
+        saved = load_config(resolved_config_path)
         diagnostic_level, diagnostic_limits = saved.log_level.value, saved.diagnostics
     except (ConfigurationError, ValueError, OSError):
         diagnostic_level, diagnostic_limits = 'info', DiagnosticsConfig()

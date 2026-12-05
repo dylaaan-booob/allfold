@@ -62,7 +62,7 @@ def test_formal_wos_ordinary_values_win_deterministically_and_authors_stay_whole
         assert paper.metadata.abstract == 'Fills gap'
         assert [author.name for author in paper.authors] == ['Full, Ada']
         assert paper.metadata.publication_date == '2027'
-        assert paper.metadata.first_public_at is None
+        assert paper.metadata.first_public_at == '2025-06'
         assert not any(item.kind.value == 'accepted' for item in paper.date_evidence)
 
 
