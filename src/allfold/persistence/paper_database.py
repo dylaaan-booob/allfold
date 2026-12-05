@@ -467,9 +467,11 @@ class PaperDatabase:
             if self._validate_schema(connection) != self.repository_id:
                 raise PaperDatabaseCorrupt("Repository identity changed after opening")
 
-    def record_paper_change(self, paper_id: UUID) -> None:
-        if self._paper_changes is not None:
-            self._paper_changes.add(paper_id)
+    def record_paper_change(self, paper_id: UUID) -> bool:
+        if self._paper_changes is None or paper_id in self._paper_changes:
+            return False
+        self._paper_changes.add(paper_id)
+        return True
 
     def record_workspace_change(self, workspace_id: UUID) -> None:
         if self._workspace_changes is not None:
@@ -486,7 +488,7 @@ class PaperDatabase:
             self.connection.execute("BEGIN IMMEDIATE" if write else "BEGIN")
             notify = write and self._on_paper_commit is not None
             changes, workspace_changes = set(), set()
-            self._paper_changes = changes if notify else None
+            self._paper_changes = changes if write else None
             self._workspace_changes = workspace_changes if notify else None
             try:
                 # An in-place rebuild can change the Repository UUID on this
@@ -509,7 +511,7 @@ class PaperDatabase:
                 self._paper_changes = self._workspace_changes = None
         except sqlite3.Error as error:
             raise _sqlite_error(error) from error
-        if changes or workspace_changes:
+        if notify and (changes or workspace_changes):
             # Commit owns the result. A failed wake cannot turn it into a
             # failed command or interfere with closing the connection.
             try:
