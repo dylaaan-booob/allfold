@@ -8,7 +8,7 @@ from allfold.paper_dates import source_date
 from allfold.identifiers import supported_preprint_uri
 from allfold.url_safety import normalize_public_http_url
 from allfold.pdf_facts import (PdfDiscoveryFacts, PdfIdentifier, PdfRefreshLocator,
-    persistent_pdf_candidate, stable_discovery_url, bounded_discovery_facts)
+    persistent_pdf_candidate, stable_discovery_url)
 
 from allfold.persistence.paper_models import normalize_ordinary_dates
 
@@ -172,7 +172,7 @@ def validate_document_pdf_clues(value, *, target_doi=None):
             raise ValueError('Parse failures cannot become complete empty success')
         if status == 'complete' and diagnostics:
             status = 'partial'
-        facts = bounded_discovery_facts(source='document', capability='document-pdf', status=status,
+        facts = PdfDiscoveryFacts(source='document', capability='document-pdf', status=status,
             observed_at=clues['observed_at'], target_doi=target_doi,
             landing_url=stable_discovery_url(landing), platform=clues['platform'], content_type=clues['content_type'],
             identifiers=tuple(PdfIdentifier(**item) for item in clues['identifiers']), candidates=tuple(persisted),

@@ -316,7 +316,7 @@ async function startPython(config,cdpURL,nativeStatePaths) {
     readyToExit=true;
     if(base || exiting)app.quit();
   });
-  const port=await new Promise((resolve,reject)=>{
+  const {port,maxBytes,maxFiles}=await new Promise((resolve,reject)=>{
     let output='';
     const timer=setTimeout(()=>reject(Error('Python startup timed out')),30000);
     python.once('exit',()=>{clearTimeout(timer);reject(Error(portUnavailable
@@ -324,8 +324,12 @@ async function startPython(config,cdpURL,nativeStatePaths) {
       : 'Python exited during startup'));});
     python.stdout.on('data',bytes=>{
       output+=bytes.toString('utf8');
-      const match=output.match(/^ELECTRON_PORT=(\d+)\n/);
-      if(match){clearTimeout(timer);resolve(Number(match[1]));}
+      const match=output.match(/^ELECTRON_PORT=(\d+) DIAGNOSTICS=(\d+),(\d+)\n/);
+      if(match){
+        clearTimeout(timer);
+        resolve({port:Number(match[1]),maxBytes:Number(match[2]),maxFiles:Number(match[3])});
+        output=output.slice(match[0].length);
+      }
       if(output.includes('ELECTRON_SOLVERS_DRAINED\n'))dispatchCloudflare.drained();
       if(output.length>128){clearTimeout(timer);reject(Error('Invalid Python bootstrap'));}
     });
@@ -333,7 +337,7 @@ async function startPython(config,cdpURL,nativeStatePaths) {
   base='http://127.0.0.1:'+port;
   for(let i=0;i<200;i++) {
     if(python.exitCode !== null) throw Error('Python exited during startup');
-    try {if((await fetch(base+'/api/electron/health')).ok)return;} catch (_) {}
+    try {if((await fetch(base+'/api/electron/health')).ok)return {maxBytes,maxFiles};} catch (_) {}
     await new Promise(resolve=>setTimeout(resolve,100));
   }
   throw Error('FastAPI did not become ready');
@@ -383,9 +387,9 @@ async function main() {
   process.env.ALLFOLD_DIAGNOSTICS_ROOT=logRoot;
   process.env.ALLFOLD_RUNTIME_ID=randomBytes(16).toString('hex');
   let canonicalConfig;try {canonicalConfig=fs.realpathSync(config);}catch(_){canonicalConfig=config;}
-  initializeLogging({root:logRoot,runtimeId:process.env.ALLFOLD_RUNTIME_ID,
-    scopeId:createHash('sha256').update(canonicalConfig).digest('hex'),onStatusChange:publishDiagnosticStatus});
-  log('info','app_started');
+  const diagnosticContext={runtimeId:process.env.ALLFOLD_RUNTIME_ID,
+    scopeId:createHash('sha256').update(canonicalConfig).digest('hex'),onStatusChange:publishDiagnosticStatus};
+  initializeLogging(diagnosticContext);
   let cdpURL='';
   const filename=path.join(sessionData,'DevToolsActivePort');
   // Chromium writes this file asynchronously; never reuse a previous run's endpoint.
@@ -401,9 +405,11 @@ async function main() {
     } catch (_) {}
     await new Promise(resolve=>setTimeout(resolve,100));
   }
-  if(!cdpURL)log('warn','cloudflare_solver_unavailable',{code:'cdp_unavailable'});
   // Protect the actual native state paths before the server accepts a Workspace.
-  await startPython(config,cdpURL,[app.getPath('userData'),sessionData,appLogs,logRoot]);
+  const limits=await startPython(config,cdpURL,[app.getPath('userData'),sessionData,appLogs,logRoot]);
+  initializeLogging({...diagnosticContext,root:logRoot,...limits});
+  log('info','app_started');
+  if(!cdpURL)log('warn','cloudflare_solver_unavailable',{code:'cdp_unavailable'});
   window=new BrowserWindow({width:1440,height:920,title:'Allfold',
     webPreferences:{preload:path.join(PRELOAD_DIR,'preload.cjs'),sandbox:true,
       contextIsolation:true,nodeIntegration:false,webSecurity:true}});

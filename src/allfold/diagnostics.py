@@ -2,10 +2,9 @@
 
 from contextlib import contextmanager
 from copy import deepcopy
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 import hashlib
 import io
-from itertools import islice
 import json
 import os
 from pathlib import Path
@@ -18,6 +17,7 @@ from uuid import UUID, uuid4
 import zipfile
 
 from allfold.browser_diagnostics import normalize_browser_diagnostic
+from allfold.config import DiagnosticsConfig
 from allfold.recovery_diagnostics import SCHEMA as _SCHEMA, field_valid, normalize_recovery
 from allfold.persistence.safe_write import _open_directory_nofollow
 from allfold.persistence.user_state import application_data_dir
@@ -44,6 +44,17 @@ REASONS = frozenset({'runtime_interrupted', 'connection_lost', 'cancelled', 'par
 IDENTIFIER = re.compile(r'[A-Za-z0-9_-]{1,128}\Z')
 SCOPE = re.compile(r'[a-f0-9]{64}\Z')
 LEVELS = frozenset({'debug', 'info', 'warn', 'error'})
+_EVENT_FILE = re.compile(r'events\.(0|[1-9][0-9]{0,15})\.jsonl\Z')
+_DEFAULT_LIMITS = DiagnosticsConfig()
+
+
+def _event_index(name, producer):
+    if producer == 'python' and name == 'events.jsonl':
+        return 0
+    match = _EVENT_FILE.fullmatch(name)
+    if match and (producer == 'electron' or match[1] != '0') and int(match[1]) < 2**53 - 1:
+        return int(match[1])
+    return None
 
 
 
@@ -85,7 +96,7 @@ def _details(value):
     items = value.get('results')
     if isinstance(items, list):
         results = []
-        for item in items[:100]:
+        for item in items:
             if not isinstance(item, dict) or not _enum(item.get('outcome'), OUTCOMES):
                 continue
             safe = {'outcome': item['outcome']}
@@ -108,7 +119,7 @@ def _details(value):
         result['results'] = results
         omitted = value.get('omitted_results', 0)
         omitted = omitted if type(omitted) is int and 0 <= omitted <= 1_000_000_000 else 0
-        result['omitted_results'] = min(1_000_000_000, omitted + max(0, len(items) - 100))
+        result['omitted_results'] = omitted
     return result
 
 
@@ -162,31 +173,77 @@ class DiagnosticRefused(RuntimeError):
     """The managed diagnostic target cannot be safely established."""
 
 
+class BodySourceObservations:
+    """One safe source ledger for Paper Read and diagnostics, owned by current attempts."""
+
+    _fields = ('pdf_stage', 'pdf_rule', 'pdf_reason', 'pdf_attempt', 'service_id', 'fallback_used', 'source_origin')
+
+    def __init__(self, scope_id=None, runtime_id='unrecorded'):
+        self._scope_id, self._runtime_id = scope_id, runtime_id
+        self._lock = threading.Lock()
+        self._current = {}
+
+    def record(self, details):
+        value = validate_event(dict(details, time=_now(), source='python',
+            scope_id=self._scope_id, runtime_id=self._runtime_id, event='pdf_source_result', level='info'))
+        if value is None or not {'repository_id', 'task_id'} <= value.keys():
+            return False
+        key = value['repository_id'], value['paper_id']
+        identity = value['task_id'], value['attempt']
+        with self._lock:
+            current, observations = self._current.setdefault(key, (identity, []))
+            if current != identity:
+                return False
+            observations.append(value)
+        return True
+
+    def for_attempt(self, token):
+        key = str(token.repository_id), str(token.paper_id)
+        with self._lock:
+            current, observations = self._current.get(key, (None, ()))
+            if current != (token.task_id, token.attempt):
+                return ()
+            return tuple(tuple((key, event[key]) for key in self._fields if key in event) for event in observations)
+
+    def snapshot(self):
+        with self._lock:
+            return [event for _, observations in self._current.values() for event in observations]
+
+    def discard(self, repository_id, paper_id=None):
+        with self._lock:
+            if paper_id is not None:
+                self._current.pop((repository_id, paper_id), None)
+            else:
+                self._current = {key: item for key, item in self._current.items() if key[0] != repository_id}
+
+    def clear(self):
+        with self._lock:
+            self._current.clear()
+
+
 class DiagnosticStore:
     """One configuration's bounded, privacy-filtered evidence, never retry authority."""
 
-    def __init__(self, config_path, *, root=None, runtime_id=None, max_file_bytes=1024 * 1024,
-                 max_files=4, max_history=200, max_history_bytes=1024 * 1024,
-                 max_export_bytes=4 * 1024 * 1024, level='info', on_change=None):
+    def __init__(self, config_path, *, root=None, runtime_id=None, max_file_bytes=_DEFAULT_LIMITS.file_bytes,
+                 max_files=_DEFAULT_LIMITS.files, max_history_bytes=_DEFAULT_LIMITS.history_bytes,
+                 level='info', on_change=None):
         self.config_path = Path(config_path).resolve()
         self.scope_id = hashlib.sha256(str(self.config_path).encode()).hexdigest()
         supplied_runtime = runtime_id or os.environ.get('ALLFOLD_RUNTIME_ID')
         self.runtime_id = supplied_runtime if _identifier(supplied_runtime) else uuid4().hex
         self.root = Path(root or os.environ.get('ALLFOLD_DIAGNOSTICS_ROOT') or
                          application_data_dir(self.config_path) / 'diagnostics').absolute()
-        self.max_file_bytes = max(1024, min(int(max_file_bytes), 1024 * 1024))
-        self.max_files = max(1, min(int(max_files), 4))
-        self.max_history = max(1, min(int(max_history), 200))
-        self.max_history_bytes = max(2048, min(int(max_history_bytes), 1024 * 1024))
-        self.max_export_bytes = max(1024, min(int(max_export_bytes), 4 * 1024 * 1024))
+        limits = DiagnosticsConfig(file_bytes=max_file_bytes, files=max_files, history_bytes=max_history_bytes)
+        self.max_file_bytes = limits.file_bytes
+        self.max_files = limits.files
+        self.max_history_bytes = limits.history_bytes
         from allfold.logging_setup import effective_log_level
         self.level = effective_log_level(level).lower().replace('warning', 'warn')
         self._lock = threading.RLock()
         self._identities = None
         self._files = {}
         self._records = []
-        self._pdf_observations = []
-        self._pdf_lock = threading.Lock()
+        self.body_sources = BodySourceObservations(self.scope_id, self.runtime_id)
         self._integrity = {'write_failed': False, 'rotated_files': 0, 'omitted_events': 0,
                            'evicted_history': 0, 'invalid_records': 0, 'history_recovered': False,
                            'metadata_missing': False}
@@ -197,6 +254,12 @@ class DiagnosticStore:
         try:
             self._initialize()
             self._recover()
+            with self._directory() as directory:
+                for name, identity in tuple(self._files.items()):
+                    index = _event_index(name, 'python')
+                    if index is not None and (index >= self.max_files or identity[2] > self.max_file_bytes):
+                        self._remove_event_file(directory, name)
+                        self._integrity['rotated_files'] += 1
         except (OSError, ValueError, DiagnosticRefused):
             self._failure()
         self.event('app_started')
@@ -253,12 +316,35 @@ class DiagnosticStore:
             finally:
                 os.close(descriptor)
         with self._directory() as directory:
-            for name in ('history.json', 'integrity.json', 'events.jsonl',
-                         'events.1.jsonl', 'events.2.jsonl', 'events.3.jsonl'):
-                try:
+            for name in os.listdir(directory):
+                if name in ('history.json', 'integrity.json') or _event_index(name, 'python') is not None:
                     self._files[name] = self._file_identity(directory, name)
-                except FileNotFoundError:
-                    pass
+
+    def _remove_event_file(self, directory, name):
+        if self._files.get(name) != self._file_identity(directory, name):
+            raise DiagnosticRefused('Managed event file was replaced')
+        os.unlink(name, dir_fd=directory)
+        del self._files[name]
+
+    def _rotate(self, directory):
+        files = [(index, name) for name in self._files
+                 if (index := _event_index(name, 'python')) is not None]
+        for index, name in sorted(files, reverse=True):
+            if index + 1 >= self.max_files:
+                self._remove_event_file(directory, name)
+                continue
+            if self._files[name] != self._file_identity(directory, name):
+                raise DiagnosticRefused('Managed event file was replaced')
+            target = f'events.{index + 1}.jsonl'
+            try:
+                self._file_identity(directory, target)
+            except FileNotFoundError:
+                pass
+            else:
+                raise DiagnosticRefused('Rotation target was replaced')
+            os.rename(name, target, src_dir_fd=directory, dst_dir_fd=directory)
+            self._files[target] = self._files.pop(name)
+        self._integrity['rotated_files'] += 1
 
     @staticmethod
     def _read(directory, name, limit):
@@ -269,7 +355,7 @@ class DiagnosticStore:
                     or info.st_size > limit):
                 raise DiagnosticRefused('Unsafe or oversized diagnostic file')
             with os.fdopen(descriptor, 'rb', closefd=False) as stream:
-                return stream.read(limit + 1)
+                return stream.read(min(info.st_size + 1, limit + 1))
         finally:
             os.close(descriptor)
 
@@ -364,9 +450,13 @@ class DiagnosticStore:
 
     def _recover(self):
         with self._directory() as directory:
+            previous_budget = _DEFAULT_LIMITS.history_bytes
             try:
                 meta = json.loads(self._read(directory, 'integrity.json', 4096))
                 if isinstance(meta, dict):
+                    previous = meta.get('history_bytes')
+                    if type(previous) is int and 0 < previous <= 2**53 - 1:
+                        previous_budget = previous
                     for key, default in self._integrity.items():
                         item = meta.get(key)
                         if type(item) is type(default) and (type(item) is bool or 0 <= item <= 1_000_000_000):
@@ -375,7 +465,8 @@ class DiagnosticStore:
                 if any(name.startswith('events') for name in self._files):
                     self._integrity['metadata_missing'] = True
             try:
-                value = json.loads(self._read(directory, 'history.json', self.max_history_bytes))
+                raw_history = self._read(directory, 'history.json', max(previous_budget, self.max_history_bytes))
+                value = json.loads(raw_history)
             except FileNotFoundError:
                 return
             if (not isinstance(value, dict) or value.get('scope_id') != self.scope_id
@@ -388,7 +479,7 @@ class DiagnosticStore:
                     item = integrity.get(key)
                     if type(item) is type(default) and (type(item) is bool or 0 <= item <= 1_000_000_000):
                         self._integrity[key] = max(self._integrity[key], item)
-            for raw in value['records'][-self.max_history:]:
+            for raw in value['records']:
                 if isinstance(raw, dict) and raw.get('kind') == 'run':
                     # Retain existing mixed history through normal rotation. The public
                     # sanitizer and task APIs accept no retired Run records.
@@ -404,7 +495,7 @@ class DiagnosticStore:
                     record['details'] = {**record['details'], 'reason': 'runtime_interrupted', 'result_known': False}
                     self._integrity['history_recovered'] = interrupted = True
                 self._records.append(record)
-            if interrupted:
+            if interrupted or len(raw_history) > self.max_history_bytes:
                 self._save()
 
     def _history_payload(self):
@@ -412,7 +503,6 @@ class DiagnosticStore:
 
     def _save(self):
         try:
-            self._records = self._records[-self.max_history:]
             payload = json.dumps(self._history_payload(), separators=(',', ':')).encode()
             while len(payload) > self.max_history_bytes and self._records:
                 self._records.pop(0)
@@ -439,8 +529,6 @@ class DiagnosticStore:
             if _enum(provider, PROVIDERS):
                 record['provider'] = provider
             self._records.append(record)
-            if len(self._records) > self.max_history:
-                self._integrity['evicted_history'] += len(self._records) - self.max_history
             self.event('workflow_started', record)
             saved = self._save()
             self._history_changed()
@@ -461,15 +549,10 @@ class DiagnosticStore:
             return saved
 
     def record_pdf_source(self, details):
-        """Bounded process observations; Download never waits for diagnostic I/O."""
-        value = validate_event(dict(details, time=_now(), source='python',
-            scope_id=self.scope_id, runtime_id=self.runtime_id, event='pdf_source_result', level='info'))
-        if value is None:
-            return False
-        with self._pdf_lock:
-            self._pdf_observations.append(value)
-            del self._pdf_observations[:-256]
-        return True
+        return self.body_sources.record(details)
+
+    def clear_pdf_sources(self, repository_id, paper_id=None):
+        self.body_sources.discard(repository_id, paper_id)
 
     def event(self, event, details=None, *, level='info'):
         with self._lock, self._visible_integrity():
@@ -488,7 +571,7 @@ class DiagnosticStore:
                 with self._directory() as directory:
                     if len(line) > self.max_file_bytes:
                         self._integrity['omitted_events'] += 1
-                        self._atomic(directory, 'integrity.json', json.dumps(self._integrity).encode())
+                        self._atomic(directory, 'integrity.json', json.dumps(self._integrity | {'history_bytes': self.max_history_bytes}).encode())
                         return False
                     try:
                         current = self._file_identity(directory, 'events.jsonl')
@@ -497,34 +580,9 @@ class DiagnosticStore:
                     if self._files.get('events.jsonl') != current:
                         raise DiagnosticRefused('Managed diagnostic file was replaced')
                     if (current[2] if current else 0) + len(line) > self.max_file_bytes:
-                        oldest = f'events.{self.max_files - 1}.jsonl' if self.max_files > 1 else 'events.jsonl'
-                        try:
-                            self._file_identity(directory, oldest)
-                            if self._files.get(oldest) != self._file_identity(directory, oldest):
-                                raise DiagnosticRefused('Rotated file was replaced')
-                            os.unlink(oldest, dir_fd=directory)
-                            self._files.pop(oldest, None)
-                        except FileNotFoundError:
-                            pass
-                        for index in range(self.max_files - 2, -1, -1):
-                            source = f'events.{index}.jsonl' if index else 'events.jsonl'
-                            target = f'events.{index + 1}.jsonl'
-                            try:
-                                if self._files.get(source) != self._file_identity(directory, source):
-                                    raise DiagnosticRefused('Rotated file was replaced')
-                                try:
-                                    target_identity = self._file_identity(directory, target)
-                                except FileNotFoundError:
-                                    target_identity = None
-                                if self._files.get(target) != target_identity:
-                                    raise DiagnosticRefused('Rotation target was replaced')
-                                os.rename(source, target, src_dir_fd=directory, dst_dir_fd=directory)
-                                self._files[target] = self._files.pop(source)
-                            except FileNotFoundError:
-                                pass
-                        self._integrity['rotated_files'] += 1
+                        self._rotate(directory)
                     self._append(directory, line)
-                    self._atomic(directory, 'integrity.json', json.dumps(self._integrity).encode())
+                    self._atomic(directory, 'integrity.json', json.dumps(self._integrity | {'history_bytes': self.max_history_bytes}).encode())
                 return True
             except (OSError, ValueError, DiagnosticRefused):
                 self._failure()
@@ -544,25 +602,13 @@ class DiagnosticStore:
     def export(self, task_id=None):
         with self._lock, self._visible_integrity():
             exported_at = _now()
-            export_time = datetime.fromisoformat(exported_at.replace('Z', '+00:00'))
-            range_start = export_time - timedelta(days=7)
-            def in_recent_range(value):
-                return range_start <= datetime.fromisoformat(value.replace('Z', '+00:00')) <= export_time
             records = self.history()['records']
-            excluded_history = 0
             if task_id is not None:
                 selected = next((r for r in records if r['task_id'] == task_id), None)
                 if selected is None:
                     raise DiagnosticRefused('Task history is no longer retained')
                 records = [r for r in records if r['workflow_id'] == selected['workflow_id']]
-            else:
-                recent = [r for r in records if in_recent_range(max(
-                    (r[key] for key in ('started_at', 'ended_at', 'recovered_at') if key in r),
-                    key=lambda value: datetime.fromisoformat(value.replace('Z', '+00:00'))))]
-                excluded_history = len(records) - len(recent)
-                records = recent
-            with self._pdf_lock:
-                events = list(self._pdf_observations)
+            events = self.body_sources.snapshot()
             roots_valid = True
             try:
                 with self._directory():
@@ -583,11 +629,15 @@ class DiagnosticStore:
                     integrity['write_failed'] = True
                     continue
                 try:
-                    for index in reversed(range(4)):
-                        name = f'events.{index}.jsonl' if producer == 'electron' or index else 'events.jsonl'
+                    files = [(index, name) for name in os.listdir(directory)
+                             if (index := _event_index(name, producer)) is not None and index < self.max_files]
+                    for _, name in sorted(files, reverse=True):
                         try:
-                            raw = self._read(directory, name, 1024 * 1024)
+                            raw = self._read(directory, name, self.max_file_bytes)
                         except FileNotFoundError:
+                            continue
+                        except (OSError, DiagnosticRefused):
+                            integrity['write_failed'] = True
                             continue
                         for line in raw.splitlines():
                             try:
@@ -612,54 +662,29 @@ class DiagnosticStore:
                                if linked(value) and 'request_id' in value}
                 events = [value for value in events if linked(value)
                           or ('workflow_id' not in value and value.get('request_id') in request_ids)]
-            else:
-                recent = [value for value in events if in_recent_range(value['time'])]
-                integrity['range_excluded_history'] = excluded_history
-                integrity['range_excluded_events'] = len(events) - len(recent)
-                events = recent
             events.sort(key=lambda value: datetime.fromisoformat(value['time'].replace('Z', '+00:00')))
-            lines = []
-            included_events = []
-            total = 0
-            for value in reversed(events):
-                line = json.dumps(value, separators=(',', ':')) + '\n'
-                size = len(line.encode())
-                if total + size > self.max_export_bytes:
-                    integrity['omitted_events'] += 1
-                    continue
-                lines.append(line)
-                included_events.append(value)
-                total += size
             manifest = dict(format_version=1, application='Allfold', application_version='0.1.0',
                 exported_at=exported_at, scope_id=self.scope_id, runtime_id=self.runtime_id,
                 collection='workflow' if task_id is not None else 'recent_scope', integrity=integrity,
-                collection_range=None if task_id is not None else {
-                    'from': range_start.isoformat(timespec='milliseconds').replace('+00:00', 'Z'),
-                    'to': exported_at, 'days': 7, 'intentionally_limited': True},
-                time_range={'from': included_events[-1]['time'] if included_events else None,
-                            'to': included_events[0]['time'] if included_events else None},
-                retained_runtime_ids=sorted({e['runtime_id'] for e in included_events}),
-                scope_description=('Retained exact-workflow evidence across application starts; bounded by size and rotation.'
-                    if task_id is not None else 'Current-configuration evidence in the last seven UTC days across application starts; bounded by size and rotation.'),
-                limits=dict(event_bytes=self.max_export_bytes, history_records=self.max_history,
+                time_range={'from': events[0]['time'] if events else None,
+                            'to': events[-1]['time'] if events else None},
+                retained_runtime_ids=sorted({e['runtime_id'] for e in events}),
+                scope_description=('Retained exact-workflow evidence across application starts.'
+                    if task_id is not None else 'Retained current-configuration evidence across application starts.'),
+                limits=dict(history_bytes=self.max_history_bytes,
                     file_bytes=self.max_file_bytes, producer_files=self.max_files),
                 environment={'platform': sys.platform, 'python': f'{sys.version_info.major}.{sys.version_info.minor}'})
-            errors = (e for e in reversed(included_events) if e['level'] == 'error')
-            summary_errors = list(islice(errors, 100))
-            if task_id is None and not any(e['event'] == 'ui_exception' for e in summary_errors):
-                # Reserve the last slot for an included UI fault if the first 100 errors hid it.
-                ui_fault = next((e for e in errors if e['event'] == 'ui_exception'), None)
-                if ui_fault is not None:
-                    summary_errors[-1] = ui_fault
             summary = dict(records=records, known_outcomes=[r['outcome'] for r in records],
                 key_errors=[{k: e[k] for k in ('task_id', 'stage', 'code', 'status') if k in e}
-                            for e in summary_errors],
+                            for e in events if e['level'] == 'error'],
                 uncertain=any(r['outcome'] in {'running', 'uncertain', 'interrupted'} for r in records))
             output = io.BytesIO()
             with zipfile.ZipFile(output, 'w', zipfile.ZIP_DEFLATED) as archive:
                 archive.writestr('manifest.json', json.dumps(manifest, indent=2))
                 archive.writestr('summary.json', json.dumps(summary, indent=2))
-                archive.writestr('events.jsonl', ''.join(reversed(lines)))
+                with archive.open('events.jsonl', 'w', force_zip64=True) as events_file:
+                    for event in events:
+                        events_file.write((json.dumps(event, separators=(',', ':')) + '\n').encode())
                 archive.writestr('README.md', '# Allfold local diagnostics\n\n'
                     'Contains only validated structured events and lightweight task history for the named scope. '
                     'No Workspace, credentials, page bodies, raw exceptions or complete URLs are collected. '
@@ -674,12 +699,9 @@ class DiagnosticStore:
                     'ui_exception is a main UI fault. Its optional packaged script position and UI environment are stored in events.jsonl. '
                     'imperva_edet and imperva_incident_id identify a recognized Imperva response when present. '
                     'History outcome is coordinator-confirmed business state; a native event outcome describes only that operation. '
-                    'recent_scope includes only the last seven UTC days across startups, using one export time. '
-                    'History uses its latest recorded start, finish or recovery time. '
-                    'collection_range is the intentional collection window; time_range is the included event range. '
-                    'range_excluded_history/events count intentionally excluded older or future-dated evidence; '
-                    'rotation, omissions and write failures separately limit completeness. '
-                    'A workflow export keeps all retained exact-workflow evidence regardless of age.\n')
+                    'recent_scope includes all retained evidence for the current configuration across startups. '
+                    'time_range is the included event range. Rotation, omissions and write failures limit completeness. '
+                    'A workflow export keeps all retained exact-workflow evidence.\n')
             return output.getvalue()
 
     def _configuration_identity(self):
@@ -697,11 +719,9 @@ class DiagnosticStore:
             return None
 
     def _managed_snapshot(self, directory):
-        allowed = {'history.json', 'integrity.json', 'events.jsonl'} | {
-            f'events.{i}.jsonl' for i in range(1, 4)}
         files = {}
         for name in os.listdir(directory):
-            if name not in allowed:
+            if name not in ('history.json', 'integrity.json') and _event_index(name, 'python') is None:
                 raise DiagnosticRefused('Unexpected file in managed diagnostic directory')
             files[name] = self._file_identity(directory, name)
         return files
@@ -751,8 +771,7 @@ class DiagnosticStore:
                     self._failure()
                     return dict(success=False, partial=deleted > 0, deleted=deleted, failed=failed)
                 self._records = []
-                with self._pdf_lock:
-                    self._pdf_observations.clear()
+                self.body_sources.clear()
                 self._integrity = {'write_failed': False, 'rotated_files': 0, 'omitted_events': 0,
                     'evicted_history': 0, 'invalid_records': 0, 'history_recovered': False,
                            'metadata_missing': False}

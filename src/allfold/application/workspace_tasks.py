@@ -13,6 +13,7 @@ import threading
 from allfold.application.browser_services import BrowserServiceSnapshot, service_access
 from allfold.application.document_processing import DocumentProcessing
 from allfold.application.journal_lookup import journal_source_ids
+from allfold.application.history import observe
 from allfold.application.workspace_registry import WorkspaceRegistry
 from allfold.application.paper_task_state import PaperAdmission, PaperRead
 from allfold.application.task_authority import TaskAuthority
@@ -764,6 +765,8 @@ class WorkspaceTaskHost:
             if self._change is not change:
                 raise InvalidPaperState('Cannot finish another Workspace maintenance boundary')
             if change.whole and change.drained:
+                if change.registry is not None:
+                    observe(self.diagnostics, 'clear_pdf_sources', str(change.registry.repository_id))
                 self._registry = None
                 self._registry_binding = None
             self._change = None

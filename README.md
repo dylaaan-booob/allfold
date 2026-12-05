@@ -71,10 +71,9 @@ Open **Settings → Appearance** or use `>Appearance` in Quick Open. Choose an A
 Enable **Developer Mode** in Settings to open **Inspector** from the header. It shows live layout measurements, compares Docked with Overlay in any Workbench view, and can replay a settled Library Inspection. Turning Developer Mode off restores Docked and the normal appearance and widths. See [Inspector controls and saving](docs/workspace-layout.md#developer-inspector).
 
 **Task History** in Settings Diagnostics shows recent task results across restarts and offers **导出本次诊断**.
-Diagnostics also offers **导出最近诊断** for startup or connection problems, limited to
-the last seven UTC days across application starts. Task exports keep all retained
-evidence for that workflow. Diagnostic packages are local downloads; sharing them
-is your choice. See [local history and
+Diagnostics also offers **导出最近诊断** for startup or connection problems. It collects
+the current configuration's retained evidence across application starts. Task exports
+keep the retained evidence for that workflow. Diagnostic packages are local downloads. See [local history and
 diagnostics](docs/logging.md) for retention, privacy and evidence limits.
 
 Every Allfold Browser tab can handle supported Cloudflare challenges, including

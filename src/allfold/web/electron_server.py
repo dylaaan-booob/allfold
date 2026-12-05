@@ -75,7 +75,8 @@ def main():
     # solver cleanup before Main releases native pages and signals application drain.
     bridge.solver_drained = lambda: print('ELECTRON_SOLVERS_DRAINED', flush=True)
     # stdout carries only bootstrap and fixed resource-drain acknowledgement.
-    print(f"ELECTRON_PORT={port}", flush=True)
+    diagnostics = application.state.diagnostics
+    print(f"ELECTRON_PORT={port} DIAGNOSTICS={diagnostics.max_file_bytes},{diagnostics.max_files}", flush=True)
     server.run(sockets=[listener])
 
 

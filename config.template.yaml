@@ -16,6 +16,11 @@ provider_aliases: {}
 crossref_mailto: ''
 output_dir: workspace
 log_level: INFO
+# Local diagnostics retention per producer, applied on startup.
+diagnostics:
+  history_bytes: 1048576
+  file_bytes: 1048576
+  files: 4
 institution:
   name: ''
   idp_entity_id: ''

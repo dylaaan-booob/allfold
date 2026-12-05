@@ -2,17 +2,22 @@
 // Synchronous bounded local transport. Every write opens, verifies and closes its file.
 const fs=require('node:fs'),path=require('node:path');
 const {randomBytes}=require('node:crypto');
-const names=['events.0.jsonl','events.1.jsonl','events.2.jsonl','events.3.jsonl'];
-const managed=new Set([...names,'integrity.json']);
+const currentEvents='events.0.jsonl';
+function eventIndex(name){
+  const match=/^events\.(0|[1-9][0-9]{0,15})\.jsonl$/.exec(name);
+  const index=match?Number(match[1]):NaN;
+  return Number.isSafeInteger(index) && index<Number.MAX_SAFE_INTEGER?index:null;
+}
 function identity(stat){return {dev:stat.dev,ino:stat.ino};}
 function same(a,b){return a?.dev===b?.dev && a?.ino===b?.ino;}
 class DiagnosticWriter {
   constructor({root,scopeId,maxBytes=1024*1024,maxFiles=4,onStatusChange}={}) {
     this.onStatusChange=onStatusChange;
-    this.scopeId=scopeId;this.maxBytes=Math.min(1024*1024,Math.max(512,maxBytes));this.maxFiles=Math.min(4,Math.max(1,maxFiles));
+    this.scopeId=scopeId;this.maxBytes=maxBytes;this.maxFiles=maxFiles;
     this.integrity={rotations:0,write_failures:0,omitted:0,incomplete:false};this.tokens=new Map();this.directories=[];this.files=new Map();
     try {
       if(!path.isAbsolute(root) || !/^[a-f0-9]{64}$/.test(scopeId))throw Error('invalid_target');
+      if(!Number.isSafeInteger(maxBytes) || maxBytes<512 || !Number.isSafeInteger(maxFiles) || maxFiles<1)throw Error('invalid_limits');
       this.root=path.resolve(root);this.directory=path.join(this.root,'scopes',scopeId,'electron');
       // Capture every ancestor, including existing parents, so replacement cannot redirect a writer.
       const chain=[];let current=this.directory;
@@ -36,6 +41,12 @@ class DiagnosticWriter {
         // Retained events without their integrity record can follow interrupted or partial reset.
         this.integrity.incomplete=true;this.integrity.write_failures=1;
       }
+      for(const [name,index] of this.eventFiles()) {
+        if(index>=this.maxFiles || this.fileStat(name).size>this.maxBytes) {
+          this.removeEventFile(name);
+          this.integrity.rotations++;this.integrity.incomplete=true;
+        }
+      }
       this.available=true;this.persistIntegrity();
     }catch(_){this.failure();}
   }
@@ -54,9 +65,9 @@ class DiagnosticWriter {
   captureFiles() {
     this.checkDirectories();this.files.clear();
     for(const name of fs.readdirSync(this.directory)) {
-      if(!managed.has(name))throw Error('unexpected_file');
+      if(name!=='integrity.json' && eventIndex(name)===null)throw Error('unexpected_file');
       const stat=this.fileStat(name);
-      if(stat.size>(name==='integrity.json'?4096:this.maxBytes))throw Error('oversized_file');
+      if(name==='integrity.json' && stat.size>4096)throw Error('oversized_file');
       fs.chmodSync(path.join(this.directory,name),0o600);this.files.set(name,identity(stat));
     }
   }
@@ -96,30 +107,39 @@ class DiagnosticWriter {
   status(){return {available:!!this.available,...this.integrity,max_files:this.maxFiles,max_file_bytes:this.maxBytes};}
   omit(){this.integrity.omitted=Math.min(2147483647,this.integrity.omitted+1);this.integrity.incomplete=true;
     try {if(this.available)this.persistIntegrity();}catch(_){this.failure();}this.statusChanged();}
+  eventFiles() {
+    return [...this.files.keys()].map(name=>[name,eventIndex(name)])
+      .filter(([,index])=>index!==null).sort((a,b)=>b[1]-a[1]);
+  }
+  removeEventFile(name) {
+    this.checkFiles();
+    fs.unlinkSync(path.join(this.directory,name));this.files.delete(name);
+  }
+  rotate() {
+    for(const [name,index] of this.eventFiles()) {
+      if(index+1>=this.maxFiles){this.removeEventFile(name);continue;}
+      this.checkFiles();
+      const next=`events.${index+1}.jsonl`;
+      if(this.files.has(next))throw Error('rotation_target_exists');
+      fs.renameSync(path.join(this.directory,name),path.join(this.directory,next));
+      this.files.set(next,this.files.get(name));this.files.delete(name);
+    }
+    this.integrity.rotations++;this.integrity.incomplete=true;this.persistIntegrity();this.statusChanged();
+  }
   append(record) {
     if(!this.available)return false;
     try {
       const line=JSON.stringify(record)+'\n',bytes=Buffer.byteLength(line);
       if(bytes>this.maxBytes){this.omit();return false;}
       this.checkFiles();
-      const stat=this.files.has(names[0])?this.fileStat(names[0]):null;
-      if(stat && stat.size+bytes>this.maxBytes) {
-        for(let i=this.maxFiles-1;i>=0;i--) {
-          const name=names[i];if(!this.files.has(name))continue;
-          this.checkFiles();
-          if(i===this.maxFiles-1)fs.unlinkSync(path.join(this.directory,name));
-          else {fs.renameSync(path.join(this.directory,name),path.join(this.directory,names[i+1]));
-            this.files.set(names[i+1],this.files.get(name));}
-          this.files.delete(name);this.checkFiles();
-        }
-        this.integrity.rotations++;this.integrity.incomplete=true;this.persistIntegrity();this.statusChanged();
-      }
-      this.writeFile(names[0],line,true);return true;
+      const stat=this.files.has(currentEvents)?this.fileStat(currentEvents):null;
+      if(stat && stat.size+bytes>this.maxBytes)this.rotate();
+      this.writeFile(currentEvents,line,true);return true;
     }catch(_){this.failure();return false;}
   }
   readEvents() {
     const events=[];
-    try {for(const name of names.slice(0,this.maxFiles).reverse())if(this.files.has(name))
+    try {for(const [name] of this.eventFiles())
       for(const line of this.read(name).split('\n'))if(line)try {events.push(JSON.parse(line));}
       catch(_){if(!this.integrity.incomplete){this.integrity.incomplete=true;this.statusChanged();}}}
     catch(_){this.failure();}

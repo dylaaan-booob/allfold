@@ -7,7 +7,7 @@ from allfold.application.body_downloads import body_download_availability
 from allfold.application.browser_services import paper_access_scope
 from allfold.application.library_sources import RepositorySources
 from allfold.application.paper_abstract import missing_abstract_revision
-from allfold.application.paper_task_state import PaperTaskState
+from allfold.application.paper_task_state import PaperTaskState, body_source_payload
 from allfold.application.workspace import (
     RepositoryPaper, RepositorySnapshot, repository_snapshot,
 )
@@ -26,6 +26,7 @@ from allfold.url_safety import normalize_public_http_url
 _DOWNLOAD_WARNINGS = {
     'body-file-cleanup': '下载已结束，但临时文件清理失败。',
     'body-native-cleanup': '下载已结束，但辅助页面清理失败。',
+    'body-reader-cleanup': '下载已结束，但辅助页面清理失败。',
     'discovery-client-cleanup': '下载已结束，但客户端关闭时发生错误。',
     'body-owner-cleanup': '下载已结束，但浏览器占用释放通知失败。',
 }
@@ -94,9 +95,7 @@ def download_payload(paper, tasks, *, available, connected):
         connected=connected, available=available)
     saved, current = paper.download, tasks.download
     ended = tasks.ended == 'body'
-    records = [dict(item) for item in tasks.source_observations]
-    for index, item in enumerate(records):
-        item['subsequent_attempted'] = any(later['pdf_attempt'] > item['pdf_attempt'] for later in records[index+1:])
+    records = body_source_payload(tasks.source_observations, include_origin=True)
     return dict(status='failed' if ended else saved.status if saved else 'not_started',
         attempt=saved.token.attempt if saved else 0, reason='storage-error' if ended else saved.reason if saved else None,
         operation=saved.token.operation if saved else None, mode=saved.token.mode if saved else None,

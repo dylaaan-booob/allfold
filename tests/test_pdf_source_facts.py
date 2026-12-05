@@ -101,7 +101,7 @@ def test_openalex_capability_empty_partial_and_best_first_candidates():
 
 
 @pytest.mark.parametrize('preferred_is_new', [False, True])
-def test_sqlite_fact_merge_size_overflow_preserves_preferred_snapshot_and_independent_content(tmp_path, preferred_is_new):
+def test_sqlite_fact_merge_keeps_normalized_candidates_beyond_64_kib(tmp_path, preferred_is_new):
     from datetime import timedelta
     from allfold.pdf_facts import PdfCandidateFact, PdfDiscoveryFacts
     def snapshot(prefix, count, status, observed):
@@ -111,7 +111,8 @@ def test_sqlite_fact_merge_size_overflow_preserves_preferred_snapshot_and_indepe
                 url='https://publisher.example/'+prefix+str(i)+'/'+'A'*3000+'.pdf') for i in range(count)))
     first = snapshot('old', 10, 'partial' if preferred_is_new else 'complete', NOW)
     second = snapshot('new', 12, 'complete' if preferred_is_new else 'partial', NOW + timedelta(seconds=1))
-    preferred = second if preferred_is_new else first
+    preferred, other = (second, first) if preferred_is_new else (first, second)
+    second = second.model_copy(update={'candidates': (*second.candidates, first.candidates[0])})
     assert len(first.model_dump_json().encode()) < 65536 and len(second.model_dump_json().encode()) < 65536
     with PaperRepository.create(tmp_path) as repository:
         paper = admit_test_paper(repository, direct_ids=ExternalIds(doi='10.5555/formal'),
@@ -122,9 +123,9 @@ def test_sqlite_fact_merge_size_overflow_preserves_preferred_snapshot_and_indepe
         reopened = repository.get(saved.id)
         facts, = reopened.metadata.discovery_facts
         assert reopened.metadata.abstract == 'Independent abstract.' and reopened.metadata.ordinary_dates == ('2026-01-02',)
-        assert facts.candidates[:len(preferred.candidates)] == preferred.candidates and facts.status == 'partial'
-        assert len(facts.candidates) > len(preferred.candidates)
-        assert 'overflow' in facts.diagnostics and len(facts.model_dump_json().encode()) <= 65536
+        assert facts.candidates == (*preferred.candidates, *other.candidates)
+        assert facts.status == 'complete' and 'overflow' not in facts.diagnostics
+        assert len(facts.model_dump_json().encode()) > 65536
 
 
 def test_independent_connections_preserve_fields_and_reject_late_facts_after_body_acquisition(tmp_path):

@@ -194,13 +194,16 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
     app.state.csrf_token = csrf_token
     app.state.business_changes = changes
     install_business_state(app, changes, authority=ui_authority, token=csrf_token)
+    from allfold.config import DiagnosticsConfig
     from allfold.diagnostics import DiagnosticStore
     try:
-        diagnostic_level = load_config(resolved_config_path).log_level.value
+        saved = load_config(resolved_config_path, read_only=True)
+        diagnostic_level, diagnostic_limits = saved.log_level.value, saved.diagnostics
     except (ConfigurationError, ValueError, OSError):
-        diagnostic_level = 'info'
+        diagnostic_level, diagnostic_limits = 'info', DiagnosticsConfig()
     app.state.diagnostics = DiagnosticStore(resolved_config_path, root=diagnostics_root, level=diagnostic_level,
-                                            on_change=lambda: changes.publish('history'))
+        max_history_bytes=diagnostic_limits.history_bytes, max_file_bytes=diagnostic_limits.file_bytes,
+        max_files=diagnostic_limits.files, on_change=lambda: changes.publish('history'))
     protected_paths = (*native_state_paths, app.state.diagnostics.root)
     from allfold.application.browser_runtime import BrowserTaskLock
     app.state.settings_write_lock = threading.RLock()

@@ -198,6 +198,15 @@ class InstitutionConfig(BaseModel):
         return value
 
 
+class DiagnosticsConfig(BaseModel):
+    """Startup storage budgets shared by the diagnostic writers."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    history_bytes: int = Field(default=1024 * 1024, strict=True, ge=2048, le=2**53 - 1)
+    file_bytes: int = Field(default=1024 * 1024, strict=True, ge=1024, le=2**53 - 1)
+    files: int = Field(default=4, strict=True, ge=1, le=2**53 - 1)
+
+
 WORKFLOW_CONCURRENCY_FIELDS = (
     "managed_page_service_limit", "managed_page_global_limit",
 )
@@ -230,6 +239,7 @@ class _Settings(BaseModel):
     log_level: LogLevel = LogLevel.INFO
     institution: InstitutionConfig | None = None
     workflow: WorkflowConfig = WorkflowConfig()
+    diagnostics: DiagnosticsConfig = DiagnosticsConfig()
     provider_aliases: dict[str, str] = Field(default_factory=dict)
     provider_order: tuple[str, ...] = DEFAULT_PROVIDER_ORDER
     crossref_mailto: str = ""
@@ -297,6 +307,7 @@ class LoadedConfig:
     journals: tuple[JournalConfig, ...]
     institution: InstitutionConfig | None = None
     workflow: WorkflowConfig = WorkflowConfig()
+    diagnostics: DiagnosticsConfig = DiagnosticsConfig()
     provider_aliases: dict[str, str] = field(default_factory=dict)
     provider_order: tuple[str, ...] = DEFAULT_PROVIDER_ORDER
     crossref_mailto: str = ""
@@ -314,6 +325,7 @@ class ApplicationDefinition:
     log_level: LogLevel
     institution: InstitutionConfig | None = None
     workflow: WorkflowConfig = WorkflowConfig()
+    diagnostics: DiagnosticsConfig = DiagnosticsConfig()
     provider_aliases: dict[str, str] = field(default_factory=dict)
     provider_order: tuple[str, ...] = DEFAULT_PROVIDER_ORDER
     crossref_mailto: str = ""
@@ -459,6 +471,7 @@ def parse_application_definition(path: Path, raw: Any) -> ApplicationDefinition:
         log_level=settings.log_level,
         institution=settings.institution,
         workflow=settings.workflow,
+        diagnostics=settings.diagnostics,
         provider_order=settings.provider_order, provider_aliases=settings.provider_aliases, crossref_mailto=settings.crossref_mailto,
     )
 
@@ -486,6 +499,7 @@ def build_loaded_config(
         journals=normalized_journals,
         institution=definition.institution,
         workflow=definition.workflow,
+        diagnostics=definition.diagnostics,
         provider_order=definition.provider_order, provider_aliases=definition.provider_aliases, crossref_mailto=definition.crossref_mailto,
     )
 
