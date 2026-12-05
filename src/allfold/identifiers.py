@@ -80,7 +80,10 @@ def normalize_external_id(namespace: str, value: Any) -> str | None:
         return (f"{source.upper()}:{identifier}" if separator and re.fullmatch(r"[A-Za-z0-9]+", source)
                 and re.fullmatch(r"[A-Za-z0-9]+", identifier) else None)
     if namespace == "wos":
-        return value.upper() if re.fullmatch(r"WOS:[0-9]+", value, re.I) else None
+        match = re.fullmatch(r"WOS:([0-9]+|[A-Z0-9]{15})", value, re.I | re.ASCII)
+        if match and any(character.isdigit() for character in match[1]):
+            return value.upper()
+        return None
     if namespace == "pmid":
         value = re.sub(r"^https?://(?:pubmed\.ncbi\.nlm\.nih\.gov/|(?:www\.)?ncbi\.nlm\.nih\.gov/pubmed/)", "", value, flags=re.I).rstrip("/")
         return value if re.fullmatch(r"[0-9]+", value) else None

@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 import pytest
 
 from allfold.canonicalize import canonicalize_records, completion_metadata
+from allfold.identifiers import normalize_external_id
 from allfold.models import ExternalIds, MetadataSource, ProviderRecordRef, ProviderWorkEvidence
 
 
@@ -76,14 +77,30 @@ def test_publication_date_remains_the_earliest_known_when_related_preprint_has_n
     assert paper.metadata.first_public_at == '2026-01'
 
 
+@pytest.mark.parametrize(('raw', 'expected'), [
+    (' wOs:00042 ', 'WOS:00042'),
+    (' wos:a1999aa01234567 ', 'WOS:A1999AA01234567'),
+    ('wos:0012ab345678901', 'WOS:0012AB345678901'),
+    ('A1999AA01234567', None),
+    ('WOS:A1999AA0123456', None),
+    ('WOS:A1999AA012345678', None),
+    ('WOS:ABCDEFGHIJKLMNO', None),
+    ('WOS:A1999AA01234-67', None),
+    ('WOS:A1999AK01234567', None),
+])
+def test_wos_normalizes_only_supported_accession_numbers(raw, expected):
+    assert normalize_external_id('wos', raw) == expected
+
+
 def test_wos_without_doi_uses_ut_and_create_only_shared_identity(tmp_path):
     from allfold.persistence.paper_models import PaperMetadata
     from allfold.persistence.paper_repository import PaperRepository
 
     first = evidence('wos', 'WOS:12345', title='No DOI WoS paper',
         external_ids=ExternalIds(wos='WOS:12345'), author_keywords=('author keyword',))
-    second = first.model_copy(update={'external_ids': ExternalIds(wos='WOS:67890'),
-        'provenance': first.provenance.model_copy(update={'record_id': 'WOS:67890'})})
+    mixed_ut = 'WOS:A2000BB01234567'
+    second = first.model_copy(update={'external_ids': ExternalIds(wos=mixed_ut),
+        'provenance': first.provenance.model_copy(update={'record_id': mixed_ut})})
 
     with PaperRepository.create(tmp_path) as repository:
         workspace = repository.create_workspace('Identity study')
@@ -91,12 +108,16 @@ def test_wos_without_doi_uses_ut_and_create_only_shared_identity(tmp_path):
             assert repository.admit_paper(workspace.id, direct_ids=paper.external_ids,
                                          metadata=PaperMetadata.from_canonical(paper)).created
         before = repository.list_papers()
-        assert {paper.primary_identity.value for paper in before} == {'WOS:12345', 'WOS:67890'}
+        by_accession = {paper.primary_identity.value: paper.id for paper in before}
+        assert by_accession.keys() == {'WOS:12345', mixed_ut}
         saved = repository.match(first.external_ids)
         assert saved.metadata.author_keywords == ('author keyword',)
         assert not repository.admit_paper(workspace.id, direct_ids=first.external_ids,
                                          metadata=PaperMetadata(title='New observation')).created
         assert repository.list_papers() == before
+
+    with PaperRepository.open(tmp_path, read_only=True) as repository:
+        assert repository.match_id(ExternalIds(wos=mixed_ut.lower())) == by_accession[mixed_ut]
 
 
 def test_duplicate_snapshot_metadata_is_independent_of_retrieval_time():

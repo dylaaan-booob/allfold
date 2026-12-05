@@ -188,10 +188,10 @@ class WoSBrowserQuery:
             if scope_issns is not None and scope_issns.isdisjoint(evidence.journal_issns):
                 issues.append(f'record_{position}_outside_scope_issns')
                 continue
-            ut = evidence.external_ids.wos
-            if ut in task['seen_uts']:
-                issues.append('duplicate_UT_in_query')
-            if ut:
+            ut = getattr(evidence.external_ids, 'wos', None)
+            if ut is not None:
+                if ut in task['seen_uts']:
+                    issues.append('duplicate_UT_in_query')
                 task['seen_uts'].add(ut)
             for warning in warnings:
                 for reason in warning['reasons']:
