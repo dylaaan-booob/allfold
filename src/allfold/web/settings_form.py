@@ -251,6 +251,7 @@ def _parse_revision(
 
 def settings_draft_from_form(
     values: SettingsFormValues,
+    *, workflow_base: WorkflowConfig = WorkflowConfig(),
 ) -> tuple[SettingsDraft | None, tuple[SettingsIssue, ...]]:
     """Construct application/domain values without reimplementing validation."""
 
@@ -267,9 +268,9 @@ def settings_draft_from_form(
         detail = error.errors()[0]
         issues.append(_form_issue("institution." + str(detail["loc"][0]), detail["msg"]))
     try:
-        workflow = WorkflowConfig(
-            **{name: int(str(getattr(values, name))) for name in WORKFLOW_CONCURRENCY_FIELDS},
-        )
+        workflow = WorkflowConfig.model_validate(workflow_base.model_dump() | {
+            name: int(str(getattr(values, name))) for name in WORKFLOW_CONCURRENCY_FIELDS
+        })
     except (ValueError, TypeError) as error:
         issues.append(_form_issue("workflow", str(error)))
     monitor_revision, issue = _parse_revision(

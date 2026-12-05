@@ -1,8 +1,11 @@
 'use strict';
 const {setTimeout:delay}=require('node:timers/promises');
 const {BrowserFailure}=require('./browser-errors.cjs');
-const TASK_DEADLINE_MS=600000;
-const PAGE_LOAD_MS=85000;
+const DEFAULT_BROWSER_TIMING=Object.freeze({
+  task_ms:600000,page_load_ms:85000,short_query_ms:30000,
+  refresh_attempts:2,refresh_delay_ms:350,rate_limit_delay_ms:1000,
+});
+const {task_ms:TASK_DEADLINE_MS,page_load_ms:PAGE_LOAD_MS}=DEFAULT_BROWSER_TIMING;
 const MAX_TIMER_DELAY_MS=2147483647;
 
 function checkCanceled(signal) {
@@ -21,9 +24,23 @@ function scheduleDeadline(deadline,expire) {
   if(Number.isFinite(deadline))arm();
   return ()=>clearTimeout(timer);
 }
+function browserTiming(value) {
+  for(const key of Object.keys(DEFAULT_BROWSER_TIMING)) {
+    const count=key==='refresh_attempts',setting=value?.[key];
+    if(!Number.isSafeInteger(setting) || setting<(count?0:1) || !count && setting>MAX_TIMER_DELAY_MS)
+      throw Error('Invalid Browser timing configuration');
+  }
+  return Object.freeze({...value});
+}
 async function pause(signal,milliseconds=350) {
   checkCanceled(signal);
-  try {await delay(milliseconds,undefined,{signal});}catch(error){checkCanceled(signal);throw error;}
+  try {
+    while(milliseconds>MAX_TIMER_DELAY_MS) {
+      await delay(MAX_TIMER_DELAY_MS,undefined,{signal});
+      milliseconds-=MAX_TIMER_DELAY_MS;
+    }
+    await delay(milliseconds,undefined,{signal});
+  }catch(error){checkCanceled(signal);throw error;}
 }
 // Bound individual native calls as well as polling; a late result cannot dispatch the next action.
 async function waitFor(run,signal,deadline=Infinity,stage='navigation',step='page_load') {
@@ -42,7 +59,7 @@ async function waitFor(run,signal,deadline=Infinity,stage='navigation',step='pag
     return result;
   } finally {clearDeadline?.();signal?.removeEventListener('abort',abort);}
 }
-async function withTaskDeadline(signal,stage,run,callerDeadline=Infinity) {
+async function withTaskDeadline(signal,stage,run,callerDeadline=Infinity,executionMs=TASK_DEADLINE_MS) {
   if(callerDeadline!==Infinity && !Number.isSafeInteger(callerDeadline))
     throw new BrowserFailure(stage,'document_operation_failed');
   const controller=new AbortController();
@@ -60,7 +77,7 @@ async function withTaskDeadline(signal,stage,run,callerDeadline=Infinity) {
     // Reserve or claim the first page before starting the default budget.
     startExecution(){
       check();
-      if(!started){started=true;deadline=Math.min(deadline,Date.now()+TASK_DEADLINE_MS);arm();}
+      if(!started){started=true;deadline=Math.min(deadline,Date.now()+executionMs);arm();}
       return deadline;
     },
     confirmResult(){
@@ -75,12 +92,12 @@ async function withTaskDeadline(signal,stage,run,callerDeadline=Infinity) {
   }
   finally {clearDeadline?.();controller.abort();}
 }
-async function waitForLoad(tab,signal,deadline=Infinity,checkState) {
-  const limit=Math.min(deadline,Date.now()+PAGE_LOAD_MS);
+async function waitForLoad(tab,signal,deadline=Infinity,checkState,loadMs=PAGE_LOAD_MS) {
+  const limit=Math.min(deadline,Date.now()+loadMs);
   while(tab.view.webContents.isLoadingMainFrame()) {
     checkState?.();
     await waitFor(()=>pause(signal),signal,limit);
   }
   checkState?.();
 }
-module.exports={checkCanceled,timeoutFailure,pause,waitFor,withTaskDeadline,waitForLoad,scheduleDeadline,TASK_DEADLINE_MS,PAGE_LOAD_MS};
+module.exports={checkCanceled,timeoutFailure,pause,waitFor,withTaskDeadline,waitForLoad,scheduleDeadline,TASK_DEADLINE_MS,PAGE_LOAD_MS,DEFAULT_BROWSER_TIMING,browserTiming};

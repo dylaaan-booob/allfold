@@ -45,7 +45,7 @@ from allfold.application.settings import (
 from allfold.application.workspace_tasks import WorkspaceTaskHost
 from allfold.application.paper_projection import PaperProjection
 from allfold.application.task_clients import new_provider_pacing
-from allfold.config import ConfigurationError, LoadedConfig, load_config
+from allfold.config import ConfigurationError, DEFAULT_WORKFLOW, LoadedConfig, load_config
 from allfold.application.research_scope import (
     MAX_MARKDOWN_BYTES, preview_research_scope, confirm_research_scope, export_research_scope,
 )
@@ -257,10 +257,11 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
     app.state.workspace_context_changed = workspace_context_changed
     electron_bridge.access_pages_closed = app.state.login.invalidate_pages
     def page_limits():
-        from allfold.config import WorkflowConfig
         accepted = app.state.workspace_tasks.accepted
-        return (accepted.config.workflow if accepted is not None else WorkflowConfig()).page_limits()
+        return (accepted.config.workflow if accepted is not None else DEFAULT_WORKFLOW).page_limits()
     electron_bridge.page_limits = page_limits
+    startup = app.state.workspace_tasks.accepted
+    electron_bridge.workflow_timing = (startup.config.workflow if startup is not None else DEFAULT_WORKFLOW).browser_timing()
     app.state.reset_confirmation = None
     app.state.reset_lock = threading.Lock()
     admission_lock = app.state.settings_write_lock
@@ -381,8 +382,8 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
 
     def submitted_settings(form):
         values = settings_form_from_submission(form)
-        draft, issues = settings_draft_from_form(values)
         disk = load_settings(resolved_config_path)
+        draft, issues = settings_draft_from_form(values, workflow_base=disk.draft.workflow)
         dirty = draft is None or draft != disk.draft
         return values, draft, issues, disk, dirty
 
@@ -639,7 +640,9 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
 
     def respond_to_save(request, form, effects):
         values = settings_form_from_submission(form)
-        draft, form_issues = settings_draft_from_form(values)
+        with app.state.settings_write_lock:
+            disk = load_settings(config_path)
+        draft, form_issues = settings_draft_from_form(values, workflow_base=disk.draft.workflow)
         if draft is None:
             return settings_response(request,
                 _settings_result_context(
@@ -650,8 +653,6 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
                 ),
             )
 
-        with app.state.settings_write_lock:
-            disk = load_settings(config_path)
         plan = plan_settings_deletions(disk.draft, draft)
         proof = hmac.new(deletion_key, repr((draft, plan)).encode("utf-8"), hashlib.sha256).hexdigest()
         approved = (

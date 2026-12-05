@@ -17,7 +17,6 @@ Identifier = Annotated[str, StringConstraints(strip_whitespace=True, min_length=
 GroupBy = Annotated[str, StringConstraints(pattern=r'^[a-z][a-z0-9_.]{0,99}(?::include_unknown)?$')]
 OpenAlexSort = Annotated[str, StringConstraints(
     max_length=250, pattern=r'^[a-z][a-z0-9_.]*(?::(?:asc|desc))?(?:,[a-z][a-z0-9_.]*(?::(?:asc|desc))?){0,4}$')]
-TermIds = Annotated[tuple[Identifier, ...], Field(max_length=100)]
 _PREPRINT_ONLY = {'arxiv', 'biorxiv', 'medrxiv'}
 
 _KEYWORD_PROVIDERS = {
@@ -79,9 +78,9 @@ class KeywordSearch(BaseModel):
     result: Literal['records', 'count', 'group_by'] = 'records'
     group_by: GroupBy | None = None
     aggregate_limit: int | None = Field(default=None, strict=True, ge=1, le=100)
-    keyword_ids: TermIds = ()
-    topic_ids: TermIds = ()
-    primary_topic_ids: TermIds = ()
+    keyword_ids: tuple[Identifier, ...] = ()
+    topic_ids: tuple[Identifier, ...] = ()
+    primary_topic_ids: tuple[Identifier, ...] = ()
     sort: OpenAlexSort | None = None
     category: Identifier | None = None
     sort_by: Literal['relevance', 'lastUpdatedDate', 'submittedDate'] | None = None
@@ -174,7 +173,7 @@ class ConceptSearch(BaseModel):
     vocabulary: Literal['keyword', 'topic', 'descriptor', 'subject']
     prefix: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)] | None = None
     identifier: Identifier | None = None
-    limit: int = Field(default=10, strict=True, ge=1, le=10)
+    limit: int = Field(default=10, strict=True, ge=1)
 
     @model_validator(mode='after')
     def validate_lookup(self):
@@ -319,7 +318,7 @@ def provider_query_guide(saved) -> dict:
         'keyword': _KEYWORD_PROVIDERS,
         'exact': {provider: sorted(namespaces) for provider, namespaces in EXACT_NAMESPACES.items()},
         'concept': {'providers': CONCEPT_VOCABULARIES, 'lookup': 'Supply a vocabulary and one prefix or identifier.',
-                    'limit': 'A concept prefix returns up to ten terms.'},
+                    'limit': 'The requested prefix result count defaults to 10. Each vocabulary applies its native capabilities.'},
         'citation': {'seed_namespaces': RELATION_NAMESPACES['citation'],
                      'directions': {'openalex': ('references', 'citations', 'raw_references'),
                                     'pubmed': ('references', 'citations'), 'europe_pmc': ('references', 'citations'),

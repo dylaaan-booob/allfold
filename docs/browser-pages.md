@@ -43,7 +43,7 @@ admission creates no pages or registry-private page pool.
 | --- | --- | --- |
 | Task page | Work pages, helpers, popups, intermediate pages and retained download sources count against both managed limits | The captured task resource owner closes them on success, failure and cancellation |
 | Access context | One retained target per saved Service; these use the same managed limits | Replacement, scoped invalidation, idle eviction, physical close or Session shutdown |
-| User page | Explicit user creation has its own fixed limit of 16; a task cannot relabel its residue as user-owned | Explicit user close or shutdown |
+| User page | Explicit user creation has its own configurable capacity, default 16. User ownership applies only to explicit user actions | Explicit user close or shutdown |
 | Manual wait | Keeps the original task/access resource owner and its existing slots | The original parent deadline/cancellation and cleanup still apply |
 
 The managed global count includes **task and access-context pages together**.
@@ -133,18 +133,20 @@ that Service's target.
 
 | `workflow` field | Default | Legal range | Meaning |
 | --- | ---: | ---: | --- |
-| `managed_page_global_limit` | 16 | 4–64 | All managed task and access-context pages together |
-| `managed_page_service_limit` | 4 | 3–16 | Managed pages in one trusted Service/public bucket |
+| `managed_page_global_limit` | 16 | At least 4 | All managed task and access-context pages together |
+| `managed_page_service_limit` | 4 | At least 3 | Managed pages in one trusted Service/public bucket |
+| `user_page_limit` | 16 | At least 1 | User-owned pages, including the user's popups |
 
-The authenticated Bridge sends the accepted limit pair with `ready`. When
-acceptance changes either limit, the same configuration supplies the
+The managed minimums leave space for the actual preparation reservations.
+The authenticated Bridge sends the accepted limits with `ready`. When
+acceptance changes a limit, the same configuration supplies the
 `page_limits` notification. The Bridge checks the current accepted pair under
 its send lock and drops superseded notifications. External YAML edits first
 pass through the existing acceptance boundary.
 Ordinary drafts, validation failures and Compare-and-Write conflicts retain their
 existing behavior.
 
-Saving the same pair is a no-op. An increase wakes eligible queued admissions.
+Saving the same limits is a no-op. An increase wakes eligible queued admissions.
 A decrease preserves existing physical pages and all already-granted unconsumed
 tickets, including a popup ticket split before or after the update. Those tickets
 remain with their original owners through consumption, cancellation, owner exit
@@ -152,6 +154,14 @@ or Session close. Usage may temporarily exceed a lowered limit; only new ticket
 requests must fit the effective global and Service caps. Queue deadlines, owner
 validation and cancellation still apply, and every created page consumes a real
 grant.
+
+Set Browser timings under `workflow` in the monitor YAML and restart Allfold.
+The startup Bridge message configures `browser_task_seconds` (600),
+`page_load_seconds` (85), `short_query_seconds` (30 for short cover operations),
+`browser_refresh_attempts` (2), `browser_refresh_delay_seconds` (0.35 initial
+backoff), and `browser_rate_limit_delay_seconds` (1 for a 429 without a valid
+Retry-After). Existing execution and navigation owners keep their task deadline.
+Valid upstream Retry-After values remain effective.
 
 ## Native evidence and limits
 

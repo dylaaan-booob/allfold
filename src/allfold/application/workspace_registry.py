@@ -10,9 +10,10 @@ import threading
 import time
 from uuid import UUID, uuid4
 
-from allfold.application.dynamic_dispatch import DynamicScheduler, SettledFuture
+from allfold.application.dynamic_dispatch import DynamicScheduler, SettledFuture, absolute_deadline
 from allfold.application.paper_task_state import DownloadExecution, PaperOccupancy, PaperTaskState
 from allfold.application.task_authority import NativeAccessBinding, TaskAuthority
+from allfold.config import DEFAULT_WORKFLOW
 from allfold.persistence.body_files import ManagedBodyFiles
 from allfold.persistence.paper_database import DATABASE_NAME
 from allfold.persistence.paper_models import DownloadToken, material_suffix
@@ -21,7 +22,6 @@ from allfold.persistence.paper_repository import (
 )
 
 
-_EXECUTION_SECONDS = 600
 _WARNING_PHASES = frozenset({'body-file-cleanup', 'body-native-cleanup', 'discovery-client-cleanup', 'body-owner-cleanup'})
 
 
@@ -168,7 +168,8 @@ class PaperAccessOperation:
 class WorkspaceRegistry:
     def __init__(self, workspace, *, factory, browser_lock=None, bridge=None,
                  diagnostics=None, admission_lock=None, authority_capture=None, inputs_capture=None,
-                 limit=4, group_limit=2, on_resources_changed=None, expected_database=None,
+                 limit=DEFAULT_WORKFLOW.scheduler_limit, group_limit=DEFAULT_WORKFLOW.scheduler_group_limit,
+                 on_resources_changed=None, expected_database=None,
                  on_original_associated=None):
         self.workspace = Path(workspace).absolute()
         self.factory, self.browser_lock, self.bridge = factory, browser_lock, bridge
@@ -362,21 +363,13 @@ class WorkspaceRegistry:
             inputs = self._inputs_capture()
         return inputs
 
-    @staticmethod
-    def _caller_deadline(deadline):
-        if deadline is None:
-            return None
-        value = float(deadline)
-        if not 0 < value < float('inf'):
-            raise ValueError('Caller deadline must be a finite absolute time')
-        return value
-
     def _start_execution(self, handle):
         """Arm the budget once under the Paper gate after the worker claims it."""
         if handle.deadline is not None:
             raise InvalidPaperState('Paper task already started')
         started_at = time.monotonic()
-        deadline = started_at + _EXECUTION_SECONDS
+        workflow = handle.inputs.config.workflow if handle.inputs is not None else DEFAULT_WORKFLOW
+        deadline = started_at + workflow.body_execution_seconds
         if handle.caller_deadline is not None:
             if handle.caller_deadline <= started_at:
                 raise TimeoutError('Paper task caller deadline expired')
@@ -496,7 +489,7 @@ class WorkspaceRegistry:
         paper_id = UUID(str(paper_id))
         inputs = self._capture_inputs(inputs)
         authority = self._authority(None, (), inputs=inputs)
-        caller_deadline = self._caller_deadline(caller_deadline)
+        caller_deadline = absolute_deadline(caller_deadline)
         is_body = body_request.kind == 'body'
         browser = is_body and body_request.operation == 'download'
         with self._gate:

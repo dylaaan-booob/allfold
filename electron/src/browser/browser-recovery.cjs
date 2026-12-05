@@ -1,10 +1,7 @@
 'use strict';
 const {BrowserFailure}=require('./browser-errors.cjs');
-const {checkCanceled,pause}=require('./browser-task.cjs');
+const {checkCanceled,pause,DEFAULT_BROWSER_TIMING}=require('./browser-task.cjs');
 
-const REFRESH_LIMIT=2;
-const REFRESH_DELAY_MS=350;
-const RATE_LIMIT_DELAY_MS=1000;
 const TRANSIENT_NETWORK=new Map([
   [-7,'ERR_TIMED_OUT'],
   [-100,'ERR_CONNECTION_CLOSED'],
@@ -65,16 +62,17 @@ function retryAfterTime(value,now) {
 
 // One gate per Browser Session. The key is the actual entry origin in that Session.
 class BrowserCooldown {
-  constructor({now=Date.now,pause:wait=pause}={}) {
+  constructor({now=Date.now,pause:wait=pause,rateLimitDelay=DEFAULT_BROWSER_TIMING.rate_limit_delay_ms}={}) {
     this.now=now;
     this.pause=wait;
+    this.rateLimitDelay=rateLimitDelay;
     this.origins=new Map();
   }
   observe(url,status,retryAfter) {
     const key=origin(url);
     if(!key || ![429,503].includes(status))return;
     const now=this.now();
-    const until=retryAfterTime(retryAfter,now) ?? (status===429?now+RATE_LIMIT_DELAY_MS:now);
+    const until=retryAfterTime(retryAfter,now) ?? (status===429?now+this.rateLimitDelay:now);
     for(const [entry,state] of this.origins)if(state.until<=now)this.origins.delete(entry);
     if(until>(this.origins.get(key)?.until ?? now))this.origins.set(key,{until,status});
   }
@@ -120,5 +118,5 @@ class BrowserCooldown {
     }
   }
 }
-module.exports={reusableNavigationURL,BrowserCooldown,REFRESH_LIMIT,REFRESH_DELAY_MS,loadFailure,transientLoad,
+module.exports={reusableNavigationURL,BrowserCooldown,loadFailure,transientLoad,
   reportRecovery,recoveryStop,pageRecoveryDetails,origin};

@@ -83,6 +83,7 @@ class ElectronBridge:
         self.access_pages_closed = None
         self.connection_changed: Callable[[], None] | None = None
         self.page_limits = None
+        self.workflow_timing = None
 
     @property
     def connected(self) -> bool:
@@ -138,7 +139,8 @@ class ElectronBridge:
             observe(self.diagnostics, "native_status", hello.get("diagnostics_status"))
             limits = self.page_limits() if self.page_limits else None
             await self._send(socket, {"type": "ready", "log_level": getattr(self.diagnostics, "level", "info"),
-                **({'page_limits': limits} if limits is not None else {})})
+                **({'page_limits': limits} if limits is not None else {}),
+                **({'workflow_timing': self.workflow_timing} if self.workflow_timing else {})})
             while True:
                 message = await socket.receive_json()
                 if not isinstance(message, dict):

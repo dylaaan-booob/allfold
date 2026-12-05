@@ -2087,3 +2087,24 @@ test('New page command releases the failed foreground view when mounting throws'
   assert.equal(browser.tabs.size,0);
   assert.equal(browser.pageBudget.usage('user',true).total,0);
 });
+
+
+test('configured user page capacity preserves existing user ownership',async t=>{
+  const {BrowserRuntime}=fixture(t);
+  const browser=new BrowserRuntime({pageLimits:{global_limit:16,service_limit:4,user_limit:2}});
+  await browser.ready;
+  try {
+    const first=browser.createTab({user:true,present:false});
+    const second=browser.createTab({user:true,present:false});
+    assert.throws(()=>browser.createTab({user:true,present:false}),error=>error.diagnostic.code==='page_capacity');
+    browser.updatePageLimits({global_limit:16,service_limit:4,user_limit:1});
+    assert.equal(browser.tabs.get(first.id),first);
+    assert.equal(browser.tabs.get(second.id),second);
+    await browser.closePage(first);
+    assert.throws(()=>browser.createTab({user:true,present:false}),error=>error.diagnostic.code==='page_capacity');
+    await browser.closePage(second);
+    assert.ok(browser.createTab({user:true,present:false}));
+  } finally {
+    await Promise.all([...browser.tabs.values()].map(tab=>browser.closePage(tab)));
+  }
+});

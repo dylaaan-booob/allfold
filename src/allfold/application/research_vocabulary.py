@@ -1,4 +1,4 @@
-"""Bounded public vocabulary reads with authority-specific identity binding."""
+"""Public vocabulary reads with authority-specific identity binding."""
 
 import math
 import re
@@ -30,7 +30,7 @@ def concept_identifier(provider, vocabulary, value):
 
 
 def _text(value):
-    return (value.strip()[:2048] or None) if isinstance(value, str) else None
+    return (value.strip() or None) if isinstance(value, str) else None
 
 
 def _items(value):
@@ -42,7 +42,7 @@ def _values(values, field):
 
 
 def _strings(value):
-    return [entry for item in _items(value) if (entry := _text(item))][:25]
+    return [entry for item in _items(value) if (entry := _text(item))]
 
 
 def _term(provider, vocabulary, uri, label, **details):
@@ -79,7 +79,7 @@ def _openalex_results(client, query, term_id):
 
 def _openalex_aboutness(items, vocabulary):
     rows = []
-    for item in _items(items)[:25]:
+    for item in _items(items):
         if not isinstance(item, dict) or not _text(item.get('display_name')):
             continue
         try:
@@ -119,7 +119,7 @@ def _mesh_results(client, query, term_id):
 
 def _mesh_links(items):
     rows = []
-    for item in _items(items)[:50]:
+    for item in _items(items):
         if (not isinstance(item, dict) or not _text(item.get('label')) or not isinstance(item.get('resource'), str)
                 or not re.fullmatch(r'https?://id\.nlm\.nih\.gov/mesh/[A-Z][0-9]{6,9}', item['resource'])):
             continue
@@ -185,12 +185,12 @@ def _lcsh_results(client, query, term_id):
                for label in _values(nodes.get(variant_id, {}).get(_MADS + 'variantLabel'), '@value')]
     related = (*_values(item.get(_MADS + 'hasRelatedAuthority'), '@id'),
                *_values(item.get(_MADS + 'hasReciprocalAuthority'), '@id'))
-    return [_term('lcsh', 'subject', uri, labels[0], aliases=aliases[:25],
-                  broader=_values(item.get(_MADS + 'hasBroaderAuthority'), '@id')[:25],
-                  narrower=_values(item.get(_MADS + 'hasNarrowerAuthority'), '@id')[:25],
-                  related=list(dict.fromkeys(related))[:25],
-                  definitions=_values(item.get(_SKOS + 'definition'), '@value')[:5],
-                  scope_notes=_values(item.get(_SKOS + 'scopeNote'), '@value')[:5])]
+    return [_term('lcsh', 'subject', uri, labels[0], aliases=aliases,
+                  broader=_values(item.get(_MADS + 'hasBroaderAuthority'), '@id'),
+                  narrower=_values(item.get(_MADS + 'hasNarrowerAuthority'), '@id'),
+                  related=list(dict.fromkeys(related)),
+                  definitions=_values(item.get(_SKOS + 'definition'), '@value'),
+                  scope_notes=_values(item.get(_SKOS + 'scopeNote'), '@value'))]
 
 
 _LOOKUP = {'openalex': _openalex_results, 'mesh': _mesh_results, 'lcsh': _lcsh_results}

@@ -170,7 +170,8 @@ def query_captured_openalex(reservation, doi, http_options):
                 _, openalex = resources.enter_context(registry.factory.open_pdf_discovery(
                     cancel_event=operation.cancel_event, request_guard=operation.guard,
                     deadline=operation.deadline, http_options=http_options,
-                    openalex_key=authority.credential('openalex')))
+                    openalex_key=authority.credential('openalex'),
+                    limits=reservation.inputs.config.workflow.provider_http if reservation.inputs else None))
                 return openalex.get_work_by_doi(doi)
             finally:
                 try:

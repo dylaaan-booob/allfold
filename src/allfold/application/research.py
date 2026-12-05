@@ -480,9 +480,10 @@ class ResearchService:
             if empty_scope:
                 outcome = keyword_aggregate(None, query, plan.issns)
             else:
-                with self.host.factory.open(cancel_event=cancel, request_guard=guard, deadline=time.monotonic() + 30,
+                with self.host.factory.open(cancel_event=cancel, request_guard=guard,
+                                            deadline=time.monotonic() + inputs.config.workflow.short_query_seconds,
                                             mailto=inputs.config.crossref_mailto, providers=(query.provider,),
-                                            credential=inputs.credential) as clients:
+                                            credential=inputs.credential, limits=inputs.config.workflow.provider_http) as clients:
                     client = clients.provider(query.provider)
                     outcome = (concept_lookup(client, query) if isinstance(query, ConceptSearch)
                                else keyword_aggregate(client, query, plan.issns,
@@ -613,7 +614,8 @@ class ResearchService:
 
         with self.host.factory.open(cancel_event=job.cancel, request_guard=lambda: self._guard(job),
                                     deadline=None, mailto=job.inputs.config.crossref_mailto,
-                                    providers=(query.provider,), credential=job.inputs.credential) as clients:
+                                    providers=(query.provider,), credential=job.inputs.credential,
+                                    limits=job.inputs.config.workflow.provider_http) as clients:
             client = clients.provider(query.provider)
             if isinstance(query, ExactSearch):
                 return exact_lookup(client, namespace=query.namespace, identifiers=job.plan.facts['identifiers'], batch=batch,
