@@ -199,7 +199,7 @@ First Public（first_public_at）表示当前可靠证据所支持的最早首�
 
 已纳入 Repository、具备摘要、可靠身份及适用材料资格的 Paper 可以首次获取正文，无须等待全部元数据补全完成。Supplement 要求已建立并符合相应准入的 Paper，不以已有正文或摘要为前提。已有事实和任务应复用，普通 Read 不触发补全。显式补全或重试按 `research_complete_metadata`、`research_retry_completion` 实际契约执行。
 
-Body 成功保存且完成受管关联后，普通书目元数据及补全写入冻结；原件缺失、Repair、Replace、Supplement 或转换失败均不解除历史冻结。符合正常写入资格的 Search、Exact Lookup、Select 仍可补充可靠直接身份别名、明确版本关系、独立首版本日期证据及更早 First Public。后续修订日期用于判断新 v1 证据是否合格，冻结后独立观察的后续修订事实保持临时。不得借此改写普通书目、摘要、正式发表日期、一般关系字段或重启完整补全；主动 Citation/Related Search 的结果属于当前研究主题，不额外回写种子的普通关系字段。
+Body 成功保存且完成受管关联后，普通书目元数据及补全写入冻结；原件缺失、Repair、Replace、Supplement 或转换失败均不解除历史冻结。符合正常写入资格的 Search（含 Exact Lookup）仍可补充可靠直接身份别名；单独 Select 已冻结的 Paper 不写入新别名。Search、Exact Lookup 和 Select 均可补充独立合格的明确版本关系、首版本日期证据及更早 First Public。后续修订日期用于判断新 v1 证据是否合格，冻结后独立观察的后续修订事实保持临时。不得借此改写普通书目、摘要、正式发表日期、一般关系字段或重启完整补全；主动 Citation/Related Search 的结果属于当前研究主题，不额外回写种子的普通关系字段。
 
 ### 4.3 自主获取正文与额外材料
 

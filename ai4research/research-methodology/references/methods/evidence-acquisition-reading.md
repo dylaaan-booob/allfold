@@ -15,12 +15,12 @@
 ## 选择原件与补全
 
 1. 读正式 Paper 的 `paper.materials`，按需翻页，核查原件、处理结果、正在执行或已结束的任务。先复用合适的已有材料；在授权的材料位置定向核查尚未入库的文件，确认身份、版本及科研作用，再决定是否受管保存。文件存在或 URL 可达不说明材料就是所需正文。
-2. 首次 Select 创建共享 Paper 时自动启动适用的 API Completion，随后若仍缺摘要再自动 Web Completion。Staging 的缺摘要候选可按需 Exact Lookup，其他证据充分也可先 Select；保留缺失或截断状态，不用题名、片段或记忆补写。已有摘要而另需网页元数据时，在未冻结条件下显式 `research_complete_metadata`（api / web）。读 `completion` 并核对任务；需要重试已失败或取消任务时按 `research_retry_completion` 传观察到的 task_id。
+2. 共享 Paper 首次成功 Select 时自动启动适用的 API Completion，随后若仍缺摘要再自动 Web Completion。Staging 的缺摘要候选可按需 Exact Lookup，其他证据充分也可先 Select；保留缺失或截断状态，不用题名、片段或记忆补写。已有摘要而另需网页元数据时，在未冻结条件下显式 `research_complete_metadata`（api / web）。读 `completion` 核对任务终态，再按需读 `paper` 的相应字段，确认已保存的信息与剩余缺口。可重试的未完成终态为 `partial`、`failed`、`cancelled`、`interrupted`；若仍有科研需要、符合当前授权及未冻结条件，调用 `research_retry_completion` 时使用刚读到的 task_id。用户已决定取消时尊重该决定。
 3. 正式 Paper 具备可靠直接身份、摘要及相应资格时，可以开始首次 Body 获取，无需等补全全部结束。Supplement 只需已建立并合乎准入的 Paper，不依赖先有摘要或 Body。尚无合适正文时通常用 Body Download，已在进行则跟进同一任务。
 4. 取得失败时用下文[访问协调](#访问协调)判断依据，可查合法公开托管的同版本原件（作者或机构仓储等）。核对文件自身标识、页首版次和实际内容后按 Handoff 导入。若正式原件短期内无从合理获得，可读取可靠关联的独立预印本，单独 Select/保存，正式 Paper 继续保留实际状态，论断限定于可读版本。若目标原本就是预印本，可直接研究该版。
 5. 在正文脚注、附录说明、Code/Data Availability、引用或项目主页按需追查决定性材料。例如命题只在 Supplement 证明，则先拿该补充证明；经验增益若依赖特殊预处理，则定位实际配置、代码及其版本。先确认归属与作用，同一已关联文件不重复导入。合法公开的指定 Supplement URL 可以受管下载；机构权限文件通过正常入口和获准交互取得后导入。公开 Supplement 传输不继承机构认证。缺少合法访问或宿主能力时记录哪一条主张仍无法核实。
 
-首次 Body 成功保存且关联后，普通书目及补全写入冻结；日后文件缺失、Repair、Replace、Supplement 或转换失败均不解冻。正常有写入资格的 Search、Exact Lookup、Select 仍可补充可靠直接别名、明确版本关系、独立首版日期和更早 First Public；后续修订日期用于判断新 v1 资格，冻结后单独观察的修订事实仍属临时。普通书目、摘要、发表日期和一般关系不能借此改写。主动 Citation/Related Search 的结果归当前研究主题，不反写种子普通关系。
+首次 Body 成功保存且关联后，普通书目及补全写入冻结；日后文件缺失、Repair、Replace、Supplement 或转换失败均不解冻。对于已冻结 Paper，只有符合写入资格的 Search（含 Exact Lookup）能补充可靠直接别名。单独 Select 不写入新别名。三者均可补充独立合格的明确版本关系、首版日期和更早 First Public。后续修订日期用于判断新 v1 资格，冻结后单独观察的修订事实仍属临时。普通书目、摘要、发表日期和一般关系不能借此改写。主动 Citation/Related Search 的结果归当前研究主题，不反写种子普通关系。
 
 ## 受管下载、交付与修复
 
