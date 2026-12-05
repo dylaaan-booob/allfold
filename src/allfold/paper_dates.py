@@ -1,9 +1,8 @@
 """Version-bound date facts shared by creation and explicit enrichment."""
 from datetime import date
-from calendar import monthrange
 import re
 
-from allfold.models import EvidenceDate, EvidenceDateKind, ProviderRecordRef
+from allfold.models import EvidenceDate, EvidenceDateKind
 from allfold.identifiers import evidence_identifiers, normalize_external_id, related_identifiers, strong_identifiers
 
 
@@ -47,26 +46,6 @@ def preprint_identity(namespace, identifier):
     if namespace == 'doi' and value and value.startswith('10.48550/arxiv.'):
         namespace, value = 'arxiv', normalize_external_id('arxiv', value.removeprefix('10.48550/arxiv.'))
     return f'{namespace}:{value}' if value else None
-
-
-def preprint_query_refs(evidence):
-    """Recover query targets from saved preprint facts, never Paper ownership."""
-    refs = set()
-    for item in evidence:
-        if item.kind != EvidenceDateKind.PREPRINT or item.publication_type != 'preprint':
-            continue
-        provider, identifier = item.provider, item.record_id
-        if provider not in {'arxiv', 'biorxiv', 'medrxiv', 'europe_pmc', 'crossref'} or not identifier:
-            continue
-        if provider in {'biorxiv', 'medrxiv'} and identifier.rpartition(':')[2].isdigit():
-            identifier = identifier.rpartition(':')[0]
-        namespace = 'doi' if provider == 'crossref' else provider
-        value = normalize_external_id(namespace, identifier)
-        if not value or namespace == 'europe_pmc' and not value.startswith('PPR:'):
-            continue
-        refs.add(ProviderRecordRef(provider=namespace, record_id=value,
-            relation='preprint', version_family=item.version_family))
-    return tuple(sorted(refs, key=lambda ref: (ref.provider, ref.record_id, ref.version_family or '')))
 
 
 def _record_type(record):
@@ -160,63 +139,20 @@ def collect_dates(records):
     return merge_dates(evidence)
 
 
-def _date_bounds(item):
-    return (date(item.year, item.month or 1, item.day or 1),
-        date(item.year, item.month or 12, item.day or monthrange(item.year, item.month or 12)[1]))
+def earliest_public_date(*values, today=None):
+    today = (today or date.today()).isoformat()
+    return min((value for value in values if value and value <= today), default=None)
 
 
-def _resolved_preprints(evidence, records, today=None):
-    families = known_preprint_families(records)
-    facts = {}
-    for item in evidence:
-        if item.kind != EvidenceDateKind.PREPRINT or item.publication_type != 'preprint':
-            continue
-        family = families.get(item.version_family, item.version_family)
-        if family:
-            facts.setdefault(family, []).append(item)
-    resolved = {}
-    for family, dates in facts.items():
-        first = [item for item in dates if item.first_version]
-        if not first or any(_date_bounds(item)[0] > (today or date.today()) for item in first):
-            continue
-        lower, upper = max(_date_bounds(item)[0] for item in first), min(_date_bounds(item)[1] for item in first)
-        if lower > upper or any(_date_bounds(item)[1] < lower for item in dates):
-            continue  # Conflicting first-version or clearly earlier version evidence.
-        resolved[family] = min(date_value(item) for item in first)
-    return families, resolved
-
-
-def first_public_date(evidence, *, records, today=None):
-    families, resolved = _resolved_preprints(evidence, records, today)
-    if not set(families.values()).issubset(resolved):
-        return None
-    return min(resolved.values(), default=None)
-
-
-def preprint_date_coverage(records):
-    families, resolved = _resolved_preprints(collect_dates(records), records)
-    complete = bool(families) and set(families.values()).issubset(resolved)
-    return complete, {key for key, family in families.items() if family in resolved}
+def first_public_date(evidence, *, today=None):
+    """Take the earliest known qualified public event at its original precision."""
+    return earliest_public_date(*(date_value(item) for item in evidence if (
+        item.kind in {EvidenceDateKind.PUBLISHED, EvidenceDateKind.PUBLISHED_ONLINE}
+        and item.publication_type != 'preprint'
+        or item.kind == EvidenceDateKind.PREPRINT and item.first_version
+    )), today=today)
 
 
 def journal_dates(evidence):
     return tuple(item for item in merge_dates(evidence)
         if item.publication_type == "journal" and item.kind != EvidenceDateKind.PREPRINT)
-
-
-def first_public_status(records):
-    evidence = collect_dates(records)
-    families, resolved = _resolved_preprints(evidence, records)
-    if not families:
-        return 'no_association'
-    if set(families.values()).issubset(resolved):
-        return 'recorded'
-    for family in set(families.values()) - resolved.keys():
-        dates = [item for item in evidence if item.version_family == family and item.kind == EvidenceDateKind.PREPRINT]
-        first = [item for item in dates if item.first_version]
-        if first:
-            lower = max(_date_bounds(item)[0] for item in first)
-            upper = min(_date_bounds(item)[1] for item in first)
-            if lower > date.today() or lower > upper or any(_date_bounds(item)[1] < lower for item in dates):
-                return 'conflict'
-    return 'known_unresolved'

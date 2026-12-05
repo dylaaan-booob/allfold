@@ -215,10 +215,10 @@ def test_openalex_locations_supply_preprint_ids_without_guessing_from_accepted_v
     assert [(ref.provider, ref.record_id) for ref in record.associations] == [('arxiv', '2201.12345')]
     assert len(record.locations) == 3 and not record.related_dois
     paper, = canonicalize_records((record,)).papers
-    assert paper.metadata.first_public_at is None and not any(d.kind.value == 'accepted' for d in paper.date_evidence)
+    assert paper.metadata.first_public_at == '2026-02' and not any(d.kind.value == 'accepted' for d in paper.date_evidence)
 
 
-@pytest.mark.parametrize('versions,expected', [([], None), ([{'id': 'PPR1', 'source': 'PPR', 'versionNumber': '1', 'firstPublishDate': '2020-06'}], '2020-06')])
+@pytest.mark.parametrize('versions,expected', [([], '2026-01-01'), ([{'id': 'PPR1', 'source': 'PPR', 'versionNumber': '1', 'firstPublishDate': '2020-06'}], '2020-06')])
 def test_europe_pmc_preserves_explicit_relations_and_per_version_dates(versions, expected):
     from allfold.providers.integrated import DiscoveryClient, SourceScope
     from allfold.canonicalize import canonicalize_records, completion_metadata
@@ -236,7 +236,7 @@ def test_europe_pmc_preserves_explicit_relations_and_per_version_dates(versions,
     paper = completion_metadata((formal, preprint))
     assert paper.doi == '10.5555/formal' and paper.metadata.first_public_at == expected
     assert any(d.record_id == 'PPR:PPR3' and d.version == '3' and d.year == 2025 for d in paper.date_evidence)
-    if expected:
+    if versions:
         assert any(d.record_id == 'PPR:PPR1' and d.first_version and d.day is None for d in paper.date_evidence)
 
 
@@ -247,8 +247,8 @@ def test_disabled_or_removed_provider_cannot_construct_a_network_client(provider
         DiscoveryClient(provider, transport=httpx.MockTransport(lambda _: pytest.fail('Disabled provider made a request')))
 
 
-@pytest.mark.parametrize('second_first,expected', [(True, '2020-06'), (False, None)])
-def test_europe_pmc_relation_aliases_identify_each_target_without_joining_distinct_preprints(second_first, expected):
+@pytest.mark.parametrize('second_first', [True, False])
+def test_europe_pmc_relation_aliases_identify_each_target_without_joining_distinct_preprints(second_first):
     from datetime import datetime, timezone
     from allfold.models import EvidenceDate, EvidenceDateKind, ExternalIds, MetadataSource, ProviderWorkEvidence
     from allfold.providers.integrated import DiscoveryClient, SourceScope
@@ -264,7 +264,7 @@ def test_europe_pmc_relation_aliases_identify_each_target_without_joining_distin
             first_version=number == 1 or second_first),)) for number in (1, 2))
     assert len(canonicalize_records((formal, *preprints)).papers) == 3
     paper = completion_metadata((formal, *preprints))
-    assert paper.metadata.first_public_at == expected
+    assert paper.metadata.first_public_at == '2020-06'
 
 
 @pytest.mark.parametrize('failure', ['http', 'timeout', 'retry_after'])

@@ -71,7 +71,8 @@ facts and original Search counts.
 
 A Paper owns objective bibliography, dates and evidence, indexed terms and
 keywords, scholarly relationships and research materials. Direct IDs alone
-establish reliable identity. See [Paper identity](paper-identity.md).
+establish reliable identity. A formal Paper and its related preprint each
+own their metadata, memberships and originals. See [Paper identity](paper-identity.md).
 
 Each Paper owns one Body and independently numbered Supplements with stable
 suffixes `body`, `supplement-1`, `supplement-2`, and so on. Each material records

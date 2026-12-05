@@ -49,6 +49,10 @@ def _metadata_source_payload(source):
     return payload
 
 
+def version_relations_payload(relations):
+    return [dict(asdict(ref), paper_id=str(ref.paper_id) if ref.paper_id else None) for ref in relations]
+
+
 def completion_payload(completion):
     if completion is None:
         return None
@@ -130,6 +134,7 @@ def paper_payload(paper: RepositoryPaper, tasks: PaperTaskState, *, repository_o
         conference=paper.conference, publication_type=paper.publication_type,
         first_public_at=paper.first_public_at, ordinary_dates=list(paper.ordinary_dates), preprints=preprints,
         preprint_relations=[ref.model_dump(mode='json', exclude_none=True) for ref in paper.preprint_relations],
+        version_relations=version_relations_payload(paper.record.version_relations),
         indexed_terms=[term.model_dump(mode='json', exclude_none=True) for term in paper.indexed_terms],
         author_keywords=list(paper.author_keywords), authors=list(paper.authors),
         external_ids=paper.external_ids.model_dump(exclude_none=True),

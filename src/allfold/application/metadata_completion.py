@@ -10,7 +10,7 @@ from uuid import UUID, uuid4
 
 from allfold.application.browser_services import browser_workspace_identity, paper_access_scope
 from allfold.application.completion_evidence import (
-    completion_candidate, first_public_dependencies, first_public_discovery_targets, lookup_batch, lookup_targets,
+    completion_candidate, lookup_batch, lookup_targets,
     qualify_records, satisfied_targets,
 )
 from allfold.application.document_metadata import DocumentMetadataFailed, _paper_identity, document_metadata_evidence
@@ -235,19 +235,12 @@ class MetadataCompletionService:
                 complete = satisfied_targets(paper.metadata.lookups)
                 pending = targets - attempted - complete
                 cached = repository.empty_lookups(pending)
-                proof_work = set()
-                if paper.metadata.preprint_evidence and not paper.metadata.first_public_at:
-                    required = first_public_dependencies(paper, targets)
-                    discovery = first_public_discovery_targets(paper, pending)
-                    proof_work = required | discovery
-                    if required <= complete and not discovery:
-                        repository.resolve_completion_first_public(job.token, job.task_id, guard=lambda: self._guard(job))
             if cached:
                 self._save(job, (), (), lookups=tuple(target.result('empty') for target in sorted(cached)))
                 continue
             if not pending:
                 break
-            first = min(pending & proof_work or pending)
+            first = min(pending)
             group = tuple(sorted(item for item in pending
                 if (item.provider, item.namespace, item.capability) == (first.provider, first.namespace, first.capability)))
             attempted.update(group)

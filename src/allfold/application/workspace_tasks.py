@@ -608,8 +608,8 @@ class WorkspaceTaskHost:
     def read_papers(self, accepted, epoch, repository, *, paper_id=None, paper_ids=None):
         """Capture saved facts and live observations from one Paper database lifetime."""
         config = accepted.config
-        read = (partial(repository.snapshot, paper_id=paper_id) if paper_ids is None
-                else partial(repository.snapshot_many, paper_ids))
+        read = (partial(repository.snapshot, paper_id=paper_id, include_versions=True) if paper_ids is None
+                else partial(repository.snapshot_many, paper_ids, include_versions=True))
         revision, papers = read()
         registry = self.peek()
         with registry.paper_gate() if registry else self._unbound_paper_gate:

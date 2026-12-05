@@ -84,7 +84,7 @@ class _Acquisition:
         self.client.check_deadline()
         self.relation_count += count
         if self.relations is not None:
-            self.relations(count, tuple(islice(unresolved, 101)), truncated)
+            self.relations(count, tuple(unresolved), truncated)
 
     def exact_lookups(self, namespace, capability, group, matches, *, complete):
         if self.save_lookups is not None:

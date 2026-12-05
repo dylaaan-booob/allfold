@@ -320,7 +320,7 @@ class SupplementalClient(DiscoveryClient):
                         found[target].append(ProviderWorkEvidence(
                             provenance=records[0].provenance.model_copy(update={'record_id': target + ':reverse:' + preprint}),
                             external_ids=ExternalIds(doi=target), publication_type='journal',
-                            related_dois=(preprint,), related_ids=(ProviderRecordRef(provider='doi', record_id=preprint, relation='preprint'),)))
+                            related_dois=(preprint,), related_ids=(ProviderRecordRef(provider='doi', record_id=preprint, relation='preprint', kind='version_relation'),)))
                         found[target].extend(records)
                 results.update((doi, tuple(records)) for doi, records in found.items())
             except (ValueError, OSError, RuntimeError, TypeError, AttributeError) as error:
@@ -400,7 +400,7 @@ class SupplementalClient(DiscoveryClient):
                 pdf_url=links[0] if links else None, version=version),
             external_ids=ExternalIds(arxiv=identifier, doi=own_doi if doi == own_doi else None),
             related_dois=(publication,) if publication else (),
-            related_ids=(ProviderRecordRef(provider="doi", record_id=publication, relation="published"),)
+            related_ids=(ProviderRecordRef(provider="doi", record_id=publication, relation="published", kind="version_relation"),)
                 if publication else (),
             title=" ".join(entry.findtext("a:title", "", ns).split()) or None,
             abstract=entry.findtext("a:summary", "", ns).strip() or None,
@@ -456,7 +456,7 @@ class SupplementalClient(DiscoveryClient):
                 retrieved_at=datetime.now(timezone.utc), role="supplement", version=version,
                 url=details, landing_url=landing, licenses=(row["license"],) if isinstance(row.get("license"), str) and row["license"].strip() else ()),
             external_ids=ExternalIds(doi=doi), related_dois=(published,) if published else (),
-            related_ids=(ProviderRecordRef(provider="doi", record_id=published, relation="published"),)
+            related_ids=(ProviderRecordRef(provider="doi", record_id=published, relation="published", kind="version_relation"),)
                 if published else (),
             title=row.get("title") or None, abstract=row.get("abstract") or None,
             source_identity=PreprintPlatform(platform=self.provider),
@@ -509,7 +509,7 @@ class SupplementalClient(DiscoveryClient):
                     retrieved_at=datetime.now(timezone.utc), role="supplement",
                     url=f"https://api.biorxiv.org/pubs/{self.provider}/{encoded}/na/json"),
                 external_ids=ExternalIds(doi=doi), related_dois=(preprint,),
-                related_ids=(ProviderRecordRef(provider=self.provider, record_id=preprint, relation='preprint'),),
+                related_ids=(ProviderRecordRef(provider=self.provider, record_id=preprint, relation='preprint', kind='version_relation'),),
                 journal=row.get("published_journal") or None, publication_type="journal",
                 publication_date=None,
                 dates=(online,) if online else (),
@@ -581,7 +581,8 @@ class SupplementalClient(DiscoveryClient):
                 role = ('preprint' if kind == 'has-preprint' else
                     'published' if kind == 'is-preprint-of' else
                     'version' if preprint and kind in {'is-version-of','has-version'} else None)
-                refs.add(ProviderRecordRef(provider=namespace, record_id=value, relation=role))
+                refs.add(ProviderRecordRef(provider=namespace, record_id=value, relation=role,
+                    kind='version_relation' if role in {'preprint', 'published'} else None))
         # A DOI prefix does not distinguish bioRxiv from medRxiv. Explicit
         # publisher metadata can direct native lookup without asserting v1.
         platform = str(raw.get('publisher') or '').strip().casefold()

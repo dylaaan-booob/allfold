@@ -67,7 +67,7 @@ def _saved_preprint_links(paper, target):
         for url in (source.pdf_url, source.landing_url):
             if (location := native_preprint_location(url)) and location.identity == identity:
                 links[url] = location.version or ''
-    return tuple(sorted(links, key=lambda url: (len(links[url]), links[url]), reverse=True)[:64])
+    return tuple(sorted(links, key=lambda url: (len(links[url]), links[url]), reverse=True))
 
 
 class PdfDiscoveryContext:

@@ -24,8 +24,11 @@ Business snapshots read without recovery or initialization.
 
 Async writes keep the original Repository, Paper or material, attempt and
 relevant generation. A late result cannot obtain fresh authority by rereading
-tokens. A durable successful body acquisition freezes metadata inside each ordinary write transaction, including
-when the original is later missing. Manual abstract edits before acquisition
+tokens. A durable successful body acquisition freezes ordinary metadata inside
+each write transaction, including when the original is later missing. Authorized
+Search, Exact Lookup and Select can still add independently qualified version
+relations, version dates and an earlier First Public. They use the same
+Repository, identity and cancellation checks. Manual abstract edits before acquisition
 protect that field against stale results. Repository context, Paper revision and
 live observation order the renderer's saved and task projections. Workspace
 browsing and membership changes neither change that context nor revoke shared
@@ -34,8 +37,9 @@ Paper tasks.
 A Search uses the originally captured Repository and Workspace for every
 batch. Reset Staging and Workspace Remove end old Search History in the same
 transaction as the corresponding Workspace mutation. Reset clears only that
-Workspace's temporary relation cache under the same admission lock. Remove
-also signals its direct queries, which stop at the Provider request guard and
+Workspace's temporary relation cache under the same admission lock. A changed
+Repository context expires the previous cache. Delete discards that Workspace's
+temporary entries. Remove also signals its direct queries, which stop at the Provider request guard and
 release foreground ownership after their resources close. Repository switch
 and shutdown revoke batch authority through the task host. Terminal settlement
 can finish the original, physically qualified History row. A recognized retired

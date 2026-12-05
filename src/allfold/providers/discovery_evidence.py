@@ -214,13 +214,12 @@ def _europe_pmc_associations(raw):
             ids['doi'] = None
         target_family = ('doi:' + doi if doi else 'europe_pmc:' + reference if reference else None) if target_preprint else None
         note = str(relation.get('note') or '').strip() or None
-        if reference:
-            refs.add(ProviderRecordRef(provider='europe_pmc', record_id=reference,
-                relation='preprint' if target_preprint else 'published', version_family=target_family, note=note))
         if doi:
             related.add(doi)
-            refs.add(ProviderRecordRef(provider='doi', record_id=doi,
-                relation='preprint' if target_preprint else 'published', version_family=target_family, note=note))
+        if reference or doi:
+            refs.add(ProviderRecordRef(provider='europe_pmc' if reference else 'doi', record_id=reference or doi,
+                relation='preprint' if target_preprint else 'published', kind='version_relation',
+                version_family=target_family, peer_doi=doi if reference else None, note=note))
     version = str(raw.get('versionNumber') or '') or None
     versions = tuple(_records((raw.get('versionList') or {}).get('version')))
     family = ('doi:' + ids['doi'] if ids['doi'] else 'europe_pmc:' + identity) if preprint else None
@@ -240,13 +239,17 @@ def _europe_pmc_associations(raw):
         if not reference:
             continue
         relation = ('version' if preprint else 'preprint') if src == 'PPR' else 'published' if preprint else None
-        refs.add(ProviderRecordRef(provider='europe_pmc', record_id=reference, relation=relation, version_family=family if relation in {'version', 'preprint'} else None))
-        if doi := normalize_external_id('doi', item.get('doi')):
+        doi = normalize_external_id('doi', item.get('doi'))
+        if doi:
             if relation == 'published' and doi == ids['doi']:
                 ids['doi'] = None
             related.add(doi)
-            if relation:
-                refs.add(ProviderRecordRef(provider='doi', record_id=doi, relation=relation, version_family=family if relation != 'published' else None))
+        refs.add(ProviderRecordRef(provider='europe_pmc', record_id=reference, relation=relation,
+            kind='version_relation' if relation in {'preprint', 'published'} else None,
+            version_family=family if relation in {'version', 'preprint'} else None,
+            peer_doi=doi if relation in {'preprint', 'published'} else None))
+        if doi and relation == 'version':
+            refs.add(ProviderRecordRef(provider='doi', record_id=doi, relation=relation, version_family=family))
         number = str(item.get('versionNumber') or '') or None
         event = source_date(item.get('firstPublishDate'), kind=EvidenceDateKind.PREPRINT if src == 'PPR' else EvidenceDateKind.PUBLISHED,
             source_label='firstPublishDate', record_id=reference, version=number, version_family=family if src == 'PPR' else None,

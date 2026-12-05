@@ -87,8 +87,13 @@ to see the ones added to this Workspace's Staging. Paged Reads return
 `items` and `next_offset`. Pass that offset to continue reading present local
 records. A `paper` Read accepts one `paper_id` or `staging_id`. Request the
 `abstract`, `terms`, `dates`, `relations` or `sources` field groups only as
-needed. A `paper_id` Read includes `paper.materials` with paged original facts,
-processing states and acquisition tasks.
+needed. The `relations` group includes `version_relations` for a saved Paper.
+Each entry gives the peer's role (`preprint` or `published`), identifier
+namespace and value, and its `paper_id` if saved. An unresolved peer has a null
+`paper_id`. The `dates` group reports the earliest reliable known
+`first_public_at`, including qualified dates on saved peers. Both groups read
+local evidence. A `paper_id` Read includes `paper.materials` with paged
+original facts, processing states and acquisition tasks.
 `completion` reads its most recent Metadata Completion status.
 
 Select the relevant records with
@@ -211,11 +216,12 @@ bioRxiv and medRxiv need both posted-date endpoints and accept a native
 Citation and Related Search use a reliable native seed identifier from an
 existing Paper, Staging Read or the caller. Read `relation_facts` to page
 through temporarily retained raw or unresolved entries. This read reports
-availability and truncation. Reset Staging discards the target Workspace's
-temporary entries and subsequent reads report `available: false`. Remove
-retains those entries while the cache holds them and Delete discards them.
-Stored History retains the native relation count and execution facts after
-the temporary entries expire. OpenCitations
+availability and truncation. All distinct usable entries remain available for
+the current Repository session, subject to the caller's query limit and the
+Provider response. Reset Staging discards the target Workspace's temporary
+entries and subsequent reads report `available: false`. Remove retains the
+entries in the current session. Delete discards them. Stored History retains
+the native relation count and execution facts after the entries are discarded. OpenCitations
 Index gives the observed relationship identifiers. To acquire Papers for them,
 issue a separate Exact Lookup with a Provider of your choice. PubMed Similar
 Articles keep ELink rank for the returned articles and omit the seed.

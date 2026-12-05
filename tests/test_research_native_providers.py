@@ -70,7 +70,8 @@ def test_europe_pmc_direct_doi_lookup_keeps_independent_preprint_and_publication
     assert {item.publication_type: item.external_ids.doi for item in saved} == {
         'preprint': '10.1101/123456', 'journal': '10.5555/formal',
     }
-    assert any(ref.relation == 'published' and ref.record_id == '10.5555/formal' for ref in saved[0].related_ids)
+    published, = [ref for ref in saved[0].related_ids if ref.relation == 'published']
+    assert (published.record_id, published.peer_doi) == ('MED:43', '10.5555/formal')
 
 
 @pytest.mark.parametrize(('direction', 'native_key'), [('references', 'reference'), ('citations', 'citation')])

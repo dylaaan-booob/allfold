@@ -618,10 +618,15 @@ def _is_preprint(record: ProviderWorkEvidence) -> bool:
         record.publication_type is None and record.provenance.provider in {"arxiv", "biorxiv", "medrxiv"})
 
 
-def _finalize_dates(records: Sequence[ProviderWorkEvidence]):
+def _finalize_dates(records, direct_records):
     from allfold.paper_dates import collect_dates, first_public_date
+    from allfold.paper_versions import linked_version_records
+
     evidence = collect_dates(records)
-    return {"first_public_at": first_public_date(evidence, records=records)}, evidence
+    if len(records) == len(direct_records):
+        return {"first_public_at": first_public_date(evidence)}, evidence
+    linked = linked_version_records(direct_records, (record for record in records if record not in direct_records))
+    return {"first_public_at": first_public_date(collect_dates((*direct_records, *linked)))}, evidence
 
 
 def _source_identity(record: ProviderWorkEvidence):
@@ -700,7 +705,7 @@ def _build_paper(
                      for value in sorted({value for record in direct_records for value in record.related_dois}
                                          - preprint_dois - ({doi} if doi else set()))
                      if ProviderRecordRef(provider="doi", record_id=value) not in associations)
-    dates, date_evidence = _finalize_dates(ordered)
+    dates, date_evidence = _finalize_dates(ordered, direct_records)
     return CanonicalPaper(
         date_evidence=date_evidence,
         metadata=CanonicalMetadata(

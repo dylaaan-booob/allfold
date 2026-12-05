@@ -4,6 +4,7 @@ from time import monotonic, sleep
 
 import httpx
 
+from allfold.application.body_downloads import BodyDownloadService
 from allfold.application.browser_runtime import BrowserTaskLock
 from allfold.application.metadata_completion import MetadataCompletionService
 from allfold.application.provider_lookup import provider_client
@@ -27,7 +28,8 @@ def application(tmp_path, respond, bridge=None, *, config=None):
     browser_lock = BrowserTaskLock(admission_lock=settings_lock)
     host = WorkspaceTaskHost(config, factory=factory, bridge=bridge, browser_lock=browser_lock, settings_lock=settings_lock)
     host.initialize()
-    research = ResearchService(host, bridge=bridge, login=None, browser_lock=browser_lock, publish=lambda *_: None)
+    research = ResearchService(host, bridge=bridge, login=None, browser_lock=browser_lock, publish=lambda *_: None,
+                               materials=BodyDownloadService(host))
     research.completion = MetadataCompletionService(host, bridge=bridge, login=None, browser_lock=browser_lock)
     try:
         yield research
@@ -87,13 +89,11 @@ def test_select_reuses_full_pubmed_fetch_and_never_restarts_on_another_membershi
 
     def respond(request):
         seen.append(request.url.path)
-        if request.url.path.endswith('/efetch.fcgi'):
-            return httpx.Response(200, text='''<PubmedArticleSet><PubmedArticle><MedlineCitation>
+        assert request.url.path.endswith('/efetch.fcgi')
+        return httpx.Response(200, text='''<PubmedArticleSet><PubmedArticle><MedlineCitation>
               <PMID>41</PMID><Article><ArticleTitle>Metadata from native Search</ArticleTitle>
               <Abstract><AbstractText>Verified abstract.</AbstractText></Abstract></Article>
               </MedlineCitation></PubmedArticle></PubmedArticleSet>''')
-        assert 'HAS_PREPRINT:Y' in request.url.params['query']
-        return httpx.Response(200, json={'hitCount': 0, 'resultList': {'result': []}})
 
     with application(tmp_path, respond) as research:
         workspace = target(research, 'First')
@@ -109,5 +109,5 @@ def test_select_reuses_full_pubmed_fetch_and_never_restarts_on_another_membershi
         other = target(research, 'Second', workspace.repository_id)
         assert select(research, other, paper_id=result.paper_id).status == 'selected'
         assert completion().task_id == task.task_id
-        assert len(seen) == 2 and seen[0].endswith('/efetch.fcgi') and seen[1].endswith('/search')
+        assert seen == ['/entrez/eutils/efetch.fcgi']
         assert not research.read(ReadRequest(scope='search_history', **other.model_dump()))['items']

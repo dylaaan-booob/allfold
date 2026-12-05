@@ -193,3 +193,22 @@ def test_formal_body_discards_a_transfer_that_reached_a_preprint(tmp_path):
                       preprint_relations=(related,), discovery_facts=(facts,)), respond)
     assert seen == [original, fallback]
     assert material.reference.fallback_used and material.reference.source_url == 'https://repository.example.org/'
+
+
+def test_native_download_can_reach_a_saved_link_after_the_old_limit(tmp_path):
+    identifier = '2401.12345'
+    links = [f'https://arxiv.org/pdf/{identifier}v{version}.pdf' for version in range(1, 67)]
+    expected = links[0]
+    now = datetime.now(timezone.utc)
+    sources = tuple(MetadataSource(provider='arxiv', record_id=identifier, retrieved_at=now, pdf_url=url)
+                    for url in [*links, links[-1], 'https://arxiv.org/pdf/2401.98765v999.pdf'])
+
+    def respond(url):
+        assert url in links
+        return ('pdf', url) if url == expected else ('html', '<html>Missing</html>')
+
+    body, attempted = download(tmp_path, ExternalIds(arxiv=identifier),
+        PaperMetadata(title='Preprint', publication_type='preprint', abstract='Saved abstract', sources=sources),
+        respond)
+    assert attempted == list(reversed(links))
+    assert body.source_version == 'v1'

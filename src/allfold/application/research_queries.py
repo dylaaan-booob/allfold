@@ -341,8 +341,8 @@ def provider_query_guide(saved) -> dict:
                                 'records than the caller requested. Split queries have no guaranteed global order.'),
         'exact_acquisition': 'Supply identifiers from one supported namespace. Journal scope and keyword limit are inapplicable.',
         'relation_acquisition': ('Supply one native identifier as the seed. Citation and Related queries return a search_id. '
-                                 'Read relation_facts for up to 100 unresolved identities and raw reference lines '
-                                 'per recent Search in this application session. '
+                                 'Read relation_facts for unresolved identities and raw reference lines retained '
+                                 'for that Search in this Repository session. '
                                  'OpenCitations Index responses contain relationship identifiers only.'),
         'wos_services': [{'id': service.id, 'name': service.name, 'access_method': service.access_method}
                          for service in saved.services if service.name == 'Web of Science'] if saved else [],

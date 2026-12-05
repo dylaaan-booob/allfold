@@ -32,10 +32,20 @@ content. Library following uses an independent global ISSN scope.
 Ordinary dates normalize months and days and retain distinct qualified dates.
 A bibliographic year retains year precision. Independent preprint relations,
 native versions and date evidence are separate from bibliographic publication
-date. `first_public_at` requires verified earliest linked first-version proof.
-Unresolved relationships and later versions confer no first-version proof.
+date. One explicit native version relationship can bind a preprint and formal
+Paper. The current Repository resolves the peer through saved direct identities
+in either direction. When the peer is absent, the observed native identifier
+remains available. Version relationships contribute no memberships or
+retention authority.
+
+`first_public_at` is the earliest reliable first-public event currently known
+for the Paper and its explicitly related versions. Formal publication and
+native preprint v1 dates qualify at their saved precision. Received, Accepted
+and later preprint revision dates retain their independent meanings.
 
 The body association, material generation and historical acquisition live on
 the shared Paper. Metadata updates use their original Repository/Paper write
 token and, for abstract updates, the relevant field generation. Historical
-body acquisition freezes Paper metadata even if the original later disappears.
+body acquisition freezes ordinary Paper metadata even if the original later
+disappears. Qualified Search, Exact Lookup and Select can still record explicit
+version relationships, independent version dates and an earlier First Public.

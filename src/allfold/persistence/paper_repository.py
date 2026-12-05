@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from dataclasses import replace
 from pathlib import Path
 from datetime import datetime, timezone
 import json
@@ -12,8 +13,8 @@ from uuid import UUID, uuid4
 
 from allfold.abstract_text import normalize_abstract_text
 from allfold.identifiers import normalize_external_id, strong_identifiers
-from allfold.source_identity import SerialSource
-from allfold.models import ExternalIds, MetadataSource, ProviderWorkEvidence, latest_citation_counts, merge_metadata_lookups
+from allfold.source_identity import PreprintPlatform, SerialSource
+from allfold.models import ExternalIds, ProviderRecordRef, latest_citation_counts, merge_metadata_lookups
 from allfold.persistence.paper_database import (
     PaperDatabaseBusy, PaperDatabaseCorrupt, PaperDatabase, PaperStorageError, PaperDatabaseExists,
     PaperDatabaseMissing, UnsafePaperDatabase, UnsupportedPaperSchema,
@@ -23,10 +24,11 @@ from allfold.persistence.paper_models import (
     CreationResult, DirectIdentity, DownloadRecord, DownloadToken, LiteratureDetail, LiteratureRef,
     LiteratureSummary, MaterialRecord,
     OutputOwnership, PaperMetadata, PaperRecord, PreprintResult, ResearchContext, ResearchWorkspace,
-    SavedDocumentProcessing, ScreeningResult, SearchCandidate, SearchHistory, WorkspaceExclusion, WriteToken,
+    SavedDocumentProcessing, ScreeningResult, SearchCandidate, SearchHistory, VersionRelation, WorkspaceExclusion, WriteToken,
     material_suffix, owns_original_path,
 )
-from allfold.paper_dates import collect_dates, first_public_date, merge_dates
+from allfold.paper_dates import earliest_public_date, merge_dates
+from allfold.paper_versions import direct_first_public, explicit_version_ref, version_peer_identity, version_peer_keys
 from allfold.pdf_facts import discovery_target_matches, merge_discovery_facts
 
 
@@ -197,7 +199,7 @@ def _merge_search_metadata(saved, incoming, *, allow_abstract=True):
         preprints=saved.preprints + incoming.preprints, date_evidence=merge_dates(saved.date_evidence, incoming.date_evidence),
         preprint_evidence=merge_dates(saved.preprint_evidence, incoming.preprint_evidence),
         preprint_relations=tuple(dict.fromkeys(saved.preprint_relations + incoming.preprint_relations)),
-        first_public_at=saved.first_public_at or incoming.first_public_at,
+        first_public_at=earliest_public_date(saved.first_public_at, incoming.first_public_at),
         discovery_facts=merge_discovery_facts(saved.discovery_facts, incoming_snapshots),
     )
     if allow_abstract and not saved.abstract and incoming.abstract:
@@ -208,6 +210,22 @@ def _merge_search_metadata(saved, incoming, *, allow_abstract=True):
             fact.model_dump(exclude={"observed_at"}) for fact in saved.discovery_facts):
         merged = merged.model_copy(update={"discovery_facts": saved.discovery_facts})
     return merged
+
+
+def _merge_frozen_versions(saved, incoming, identities):
+    keys = {(identity.namespace, identity.value) for identity in identities}
+    preprint = saved.effective_publication_type == 'preprint'
+
+    def qualified(refs):
+        return tuple(ref for ref in refs if explicit_version_ref(ref, keys, preprint=preprint))
+
+    return PaperMetadata.model_validate(saved.model_dump() | {
+        'associations': tuple(dict.fromkeys(saved.associations + qualified(incoming.associations))),
+        'preprint_relations': tuple(dict.fromkeys(saved.preprint_relations + qualified(incoming.preprint_relations))),
+        'preprint_evidence': merge_dates(saved.preprint_evidence, incoming.preprint_evidence),
+        'preprints': saved.preprints + incoming.preprints,
+        'first_public_at': earliest_public_date(saved.first_public_at, direct_first_public(saved), incoming.first_public_at),
+    })
 
 
 class PaperRepository:
@@ -362,15 +380,19 @@ class PaperRepository:
         with self._database.transaction() as connection:
             return connection.execute("SELECT revision FROM repository_state WHERE singleton = 1").fetchone()[0]
 
-    def snapshot(self, *, paper_id: UUID | None = None) -> tuple[int, tuple[PaperRecord, ...]]:
+    def snapshot(self, *, paper_id: UUID | None = None, include_versions=False) -> tuple[int, tuple[PaperRecord, ...]]:
         """One coherent UI snapshot; qualification tokens are not revisions."""
         with self._database.transaction() as connection:
             revision = connection.execute("SELECT revision FROM repository_state WHERE singleton = 1").fetchone()[0]
             if paper_id is not None:
-                return revision, (self._read(connection, paper_id),)
-            return revision, self._read_all(connection)
+                papers = (self._read(connection, paper_id),)
+            else:
+                papers = self._read_all(connection)
+            if include_versions:
+                papers = self._project_versions(connection, papers, complete=paper_id is None)
+            return revision, papers
 
-    def snapshot_many(self, paper_ids: tuple[UUID, ...]) -> tuple[int, tuple[PaperRecord, ...]]:
+    def snapshot_many(self, paper_ids: tuple[UUID, ...], *, include_versions=False) -> tuple[int, tuple[PaperRecord, ...]]:
         """Read only requested records with their one SQLite snapshot revision."""
         with self._database.transaction() as connection:
             revision = connection.execute("SELECT revision FROM repository_state WHERE singleton = 1").fetchone()[0]
@@ -380,7 +402,86 @@ class PaperRepository:
                     papers.append(self._read(connection, key))
                 except PaperNotFoundError:
                     continue
-            return revision, tuple(papers)
+            return revision, self._project_versions(connection, papers) if include_versions else tuple(papers)
+
+    def _project_versions(self, connection, papers, *, complete=False):
+        """Resolve only direct peer identities from the same SQLite read snapshot."""
+        papers = tuple(papers)
+        if not papers:
+            return ()
+        selected = {paper.id: paper for paper in papers}
+        cached = selected.copy()
+        outgoing, incoming = defaultdict(dict), defaultdict(dict)
+
+        def identities(paper):
+            return {(identity.namespace, identity.value) for identity in paper.identities}
+
+        def lookup(paper_id):
+            if paper_id not in cached:
+                cached[paper_id] = self._read(connection, paper_id)
+            return cached[paper_id]
+
+        def add_relation(links, source, direction, identity, peer_id):
+            key = peer_id if peer_id is not None else identity
+            links[source.id].setdefault(key, VersionRelation(direction, *identity, peer_id))
+
+        def resolve(source, ref):
+            source_keys = identities(source)
+            preprint = source.metadata.effective_publication_type == 'preprint'
+            if not explicit_version_ref(ref, source_keys, preprint=preprint):
+                return
+            identity = version_peer_identity(ref)
+            keys = tuple(DirectIdentity(*key) for key in version_peer_keys(ref))
+            try:
+                peer_id = self._match(connection, keys)
+            except IdentityConflict:
+                peer_id = None
+            peer = lookup(peer_id) if peer_id is not None else None
+            if peer is not None:
+                peer_platform = peer.metadata.source_identity
+                peer_preprint = peer.metadata.effective_publication_type == 'preprint'
+                if peer_preprint == preprint or (isinstance(peer_platform, PreprintPlatform)
+                        and identity[0] in {'arxiv', 'biorxiv', 'medrxiv'} and peer_platform.platform != identity[0]):
+                    peer = None
+            if source.id in selected:
+                add_relation(outgoing, source, 'published' if preprint else 'preprint', identity, peer.id if peer else None)
+            if peer is not None and peer.id in selected:
+                namespaces = ('arxiv', 'doi') if preprint else ('doi',)
+                by_namespace = {item.namespace: item for item in reversed(source.identities)}
+                reverse = next((by_namespace[ns] for ns in namespaces if ns in by_namespace), source.primary_identity)
+                if reverse is not None:
+                    add_relation(incoming, peer, 'preprint' if preprint else 'published',
+                                 (reverse.namespace, reverse.value), source.id)
+
+        for paper in papers:
+            for ref in (*paper.metadata.preprint_relations, *paper.metadata.associations):
+                resolve(paper, ref)
+        if not complete:
+            wanted = {key for paper in papers for key in identities(paper)}
+            rows = connection.execute("""SELECT paper_id, ref.value FROM paper_metadata,
+                    json_each(payload, '$.preprint_relations') AS ref
+                WHERE json_extract(ref.value, '$.relation') IN ('preprint', 'published')
+                UNION ALL SELECT paper_id, ref.value FROM paper_metadata, json_each(payload, '$.associations') AS ref
+                WHERE json_extract(ref.value, '$.kind') = 'hosted_location'""")
+            for row in rows:
+                source_id = UUID(row[0])
+                if source_id in selected:
+                    continue
+                ref = ProviderRecordRef.model_validate_json(row[1])
+                if version_peer_keys(ref).intersection(wanted):
+                    resolve(lookup(source_id), ref)
+
+        result = []
+        for paper in papers:
+            # Prefer the explicit identifier observed on this Paper when both
+            # Papers describe the same edge.
+            links = incoming[paper.id] | outgoing[paper.id]
+            relations = tuple(sorted(links.values(), key=lambda item: (item.namespace, item.identifier)))
+            first = earliest_public_date(paper.metadata.first_public_at, direct_first_public(paper.metadata), *(
+                direct_first_public(lookup(relation.paper_id).metadata) for relation in relations if relation.paper_id))
+            result.append(replace(paper, version_relations=relations,
+                                  metadata=paper.metadata.model_copy(update={'first_public_at': first})))
+        return tuple(result)
 
     def list_papers(self) -> tuple[PaperRecord, ...]:
         return self.snapshot()[1]
@@ -905,9 +1006,12 @@ class PaperRepository:
                 raise PaperDatabaseCorrupt("Paper metadata is missing")
             if row["acquired"] and not allow_frozen_aliases:
                 added.clear()
-            if not row["acquired"] and metadata is not None:
+            if metadata is not None:
                 saved = self._literature_metadata(row["payload"])
-                merged = _merge_search_metadata(saved, metadata, allow_abstract=row["abstract_generation"] == 1)
+                if row["acquired"]:
+                    merged = _merge_frozen_versions(saved, metadata, (*previous, *added))
+                else:
+                    merged = _merge_search_metadata(saved, metadata, allow_abstract=row["abstract_generation"] == 1)
                 if saved != merged:
                     connection.execute("UPDATE paper_metadata SET payload = ? WHERE paper_id = ?",
                                        (merged.model_dump_json(), str(paper_id)))
@@ -1154,7 +1258,7 @@ class PaperRepository:
                 dict(workspace=str(workspace_id), search=str(search_id), is_new=view == "new", limit=limit, offset=offset)))
 
     def get_literature(self, workspace_id: UUID | None, *, staging_id: UUID | None = None,
-                       paper_id: UUID | None = None) -> LiteratureDetail:
+                       paper_id: UUID | None = None, include_versions=False) -> LiteratureDetail:
         item = LiteratureRef(staging_id=staging_id, paper_id=paper_id)
         with self._database.transaction() as connection:
             if workspace_id is not None:
@@ -1177,16 +1281,11 @@ class PaperRepository:
                     {_PAPER_SUMMARY_JOINS} WHERE p.paper_id = ?""", (state, str(paper_id))).fetchone()
                 if row is None:
                     raise PaperNotFoundError(str(paper_id))
-            metadata = connection.execute("SELECT payload FROM paper_metadata WHERE paper_id = ?", (str(paper_id),)).fetchone()
-            if metadata is None:
-                raise PaperDatabaseCorrupt("Paper metadata is missing")
-            body = connection.execute(_BODY + " AND paper_id = ?", (str(paper_id),)).fetchone()
-            identities = self._paper_identities(connection, paper_id)
-            try:
-                return LiteratureDetail(self._literature_summary(row), self._literature_metadata(metadata[0]), identities,
-                                        self._decode_material(body))
-            except ValueError as error:
-                raise PaperDatabaseCorrupt("Invalid saved material") from error
+            paper = self._read(connection, paper_id)
+            if include_versions:
+                paper, = self._project_versions(connection, (paper,))
+            return LiteratureDetail(self._literature_summary(row), paper.metadata, paper.identities, paper.material,
+                                    paper.version_relations)
 
     def select_batch(self, workspace_id: UUID, items: tuple[LiteratureRef, ...], *,
                      first_selections: list[UUID] | None = None) -> tuple[ScreeningResult, ...]:
@@ -1645,25 +1744,6 @@ class PaperRepository:
             connection.execute("UPDATE paper_completion SET operation = 'web' WHERE paper_id = ?", (str(paper.id),))
             self._changed(connection, paper.id)
             return self._read(connection, paper.id)
-
-    def resolve_completion_first_public(self, token, task_id, *, guard=None):
-        """Derive the first public date from all currently saved qualified proof."""
-        with self._database.transaction(write=True) as connection:
-            if guard is not None:
-                guard()
-            paper = self._completion_write(connection, token, task_id)
-            saved = paper.metadata
-            if saved.first_public_at or not saved.preprint_evidence:
-                return
-            proof = (ProviderWorkEvidence(provenance=MetadataSource(provider="repository", record_id=str(paper.id),
-                retrieved_at=datetime.now(timezone.utc)), publication_type=saved.effective_publication_type,
-                external_ids=ExternalIds(**{item.namespace: item.value for item in paper.identities}),
-                dates=saved.preprint_evidence, related_ids=saved.preprint_relations),)
-            if first := first_public_date(collect_dates(proof), records=proof):
-                merged = saved.model_copy(update={"first_public_at": first})
-                connection.execute("UPDATE paper_metadata SET payload = ? WHERE paper_id = ?",
-                                   (merged.model_dump_json(), str(paper.id)))
-                self._changed(connection, paper.id)
 
     def request_completion_cancel(self, paper_id, task_id, *, reason="cancelled"):
         with self._database.transaction(write=True) as connection:

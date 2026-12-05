@@ -8,7 +8,7 @@ import pytest
 
 from allfold.application.research import ReadRequest
 from allfold.application.research_queries import ExactSearch
-from allfold.models import ExternalIds, ProviderRecordRef
+from allfold.models import EvidenceDate, ExternalIds
 from allfold.persistence.paper_models import DirectIdentity, PaperMetadata
 from allfold.persistence.paper_repository import InvalidPaperState, StaleWriteError
 from allfold.source_identity import PreprintPlatform
@@ -42,8 +42,6 @@ def test_select_can_complete_a_formal_doi_through_exact_pubmed_identity(tmp_path
             return openalex_empty()
         if request.url.host == 'api.crossref.org':
             return crossref([])
-        if 'HAS_PREPRINT:Y' in request.url.params.get('query', ''):
-            return httpx.Response(200, json={'hitCount': 0, 'resultList': {'result': []}})
         operation = request.url.path.rsplit('/', 1)[-1]
         calls.append(operation)
         if operation == 'esearch.fcgi':
@@ -76,36 +74,36 @@ def test_select_can_complete_a_formal_doi_through_exact_pubmed_identity(tmp_path
             ('doi-confirmation', DOI, 'matched'), ('fetch', '41', 'matched')}
 
 
-@pytest.mark.parametrize('broken_reverse', [False, True])
-def test_first_public_survives_independent_provider_failure_but_requires_relation_proof(tmp_path, broken_reverse):
+def test_completion_keeps_one_native_relation_and_reuses_saved_first_public_without_more_queries(tmp_path):
+    seen = []
+
     def respond(request):
-        if request.url.path == '/api/query':
-            assert request.url.params['id_list'] == ARXIV
-            return httpx.Response(200, text=ARXIV_FEED)
+        seen.append(request.url.host)
         if request.url.host == 'api.openalex.org':
             return httpx.Response(403)
-        filters = request.url.params['filter']
-        if filters.startswith('relation.type:'):
-            if broken_reverse and request.url.params['cursor'] == '*':
-                return crossref([{'DOI': '10.48550/arxiv.' + ARXIV, 'type': 'posted-content', 'relation': {
-                    'is-preprint-of': [{'id-type': 'doi', 'id': DOI}]}}], total=2, cursor='partial')
-            return httpx.Response(403) if broken_reverse else crossref([])
-        assert filters == 'doi:' + DOI
+        assert request.url.host == 'api.crossref.org'
+        assert request.url.params['filter'] == 'doi:' + DOI
         return crossref([{'DOI': DOI, 'title': ['Provider title'], 'type': 'journal-article',
             'container-title': ['Verified Journal'], 'author': [{'given': 'A.', 'family': 'Researcher'}],
             'abstract': '<jats:p>Formal abstract.</jats:p>', 'published-print': {'date-parts': [[2024, 4, 7]]},
-            'accepted': {'date-parts': [[2024, 1]]}, 'reference': [{'DOI': '10.5555/reference'}]}])
+            'accepted': {'date-parts': [[2024, 1]]}, 'reference': [{'DOI': '10.5555/reference'}],
+            'relation': {'has-preprint': [{'id-type': 'doi', 'id': '10.48550/arxiv.' + ARXIV}]}}])
 
     with application(tmp_path, respond) as research:
         workspace = target(research, 'Proof')
-        paper = admit(research, workspace, ExternalIds(doi=DOI), publication_type='journal',
-            preprint_relations=(ProviderRecordRef(provider='arxiv', record_id=ARXIV, relation='preprint'),))
+        peer = admit(research, workspace, ExternalIds(arxiv=ARXIV), publication_type='preprint',
+            preprint_evidence=(EvidenceDate(provider='arxiv', record_id=ARXIV, kind='preprint',
+                year=2022, month=1, day=2, first_version=True, version='v1', publication_type='preprint'),))
+        paper = admit(research, workspace, ExternalIds(doi=DOI), publication_type='journal')
         research.completion.start(workspace.repository_id, paper.id, 'api')
         result = finished(research, paper)
+        observed = research.read(ReadRequest(scope='paper', repository_id=paper.repository_id, paper_id=paper.id,
+                                             fields=('dates', 'relations')))['paper']['metadata']
 
         assert result.completion.status == 'partial'
-        assert result.metadata.first_public_at == (None if broken_reverse else '2022-01-02')
-        assert any(item.first_version and item.version_family == 'arxiv:' + ARXIV for item in result.metadata.preprint_evidence)
+        assert observed['first_public_at'] == '2022-01-02'
+        assert observed['version_relations'] == [
+            {'relation': 'preprint', 'namespace': 'arxiv', 'identifier': ARXIV, 'paper_id': str(peer.id)}]
         assert result.metadata.ordinary_dates == ('2024-01', '2024-04-07')
         assert result.metadata.abstract == 'Formal abstract.'
         assert result.metadata.title == 'Saved title'
@@ -115,6 +113,7 @@ def test_first_public_survives_independent_provider_failure_but_requires_relatio
         assert {(item.namespace, item.value) for item in result.identities} == {('doi', DOI)}
         assert not research.read(ReadRequest(scope='search_history', **workspace.model_dump()))['items']
         assert not research.read(ReadRequest(scope='staging', **workspace.model_dump()))['items']
+    assert seen == ['api.crossref.org', 'api.openalex.org']
 
 
 def test_exact_openalex_doi_response_satisfies_its_direct_work_capability(tmp_path):
@@ -227,8 +226,6 @@ def test_partial_article_fetch_keeps_positive_fields_and_retries_the_incomplete_
     batches = []
 
     def respond(request):
-        if 'HAS_PREPRINT:Y' in request.url.params.get('query', ''):
-            return httpx.Response(200, json={'hitCount': 0, 'resultList': {'result': []}})
         assert request.url.path.endswith('/efetch.fcgi')
         batches.append(request.url.params['id'])
         ids = ['41'] if len(batches) == 1 else ['41', '42']
@@ -283,7 +280,7 @@ def test_definitive_empty_search_capability_reuses_only_its_exact_target(tmp_pat
         second = finished(research, paper)
         assert second.completion.status == 'completed'
         assert [request.params.get('filter') for request in requests] == [
-            'doi:' + DOI, 'doi:10.5555/another', 'relation.type:is-preprint-of,relation.object:' + DOI,
+            'doi:' + DOI, 'doi:10.5555/another',
             'doi:https://doi.org/' + DOI,
         ]
 
@@ -292,8 +289,6 @@ def test_exact_cancel_occupies_paper_until_provider_transport_releases(tmp_path)
     received, release = Event(), Event()
 
     def respond(request):
-        if 'HAS_PREPRINT:Y' in request.url.params.get('query', ''):
-            return httpx.Response(200, json={'hitCount': 0, 'resultList': {'result': []}})
         assert request.url.path.endswith('/efetch.fcgi')
         received.set()
         assert release.wait(4)
@@ -345,8 +340,6 @@ def test_provider_summary_search_does_not_suppress_article_fetch(tmp_path):
               </MedlineCitation></PubmedArticle></PubmedArticleSet>''')
         if request.url.host == 'api.openalex.org':
             return openalex_empty()
-        if 'HAS_PREPRINT:Y' in request.url.params.get('query', ''):
-            return httpx.Response(200, json={'hitCount': 0, 'resultList': {'result': []}})
         return crossref([])
 
     with application(tmp_path, respond) as research:
@@ -370,8 +363,6 @@ def test_execution_budget_can_discard_an_owner_that_has_not_dispatched(tmp_path)
     calls = []
 
     def respond(request):
-        if 'HAS_PREPRINT:Y' in request.url.params.get('query', ''):
-            return httpx.Response(200, json={'hitCount': 0, 'resultList': {'result': []}})
         value = request.url.params['id']
         calls.append(value)
         assert value in {'41', '42'}

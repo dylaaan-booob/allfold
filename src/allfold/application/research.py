@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from collections import OrderedDict
 from contextlib import nullcontext
 from dataclasses import asdict, dataclass, field
 from functools import partial
+import json
 import logging
 from threading import Event, Thread
 import time
@@ -15,7 +15,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 from allfold.application.browser_runtime import ElectronDisconnected
 from allfold.application.library_sources import RepositorySources, configured_scope
-from allfold.application.paper_projection import material_page_payload
+from allfold.application.paper_projection import material_page_payload, version_relations_payload
 from allfold.application.research_queries import (
     ConceptSearch, ExactSearch, KeywordSearch, RelationSearch, SearchPlan, SearchQuery,
     is_short_search, prepare_search, provider_query_guide,
@@ -162,8 +162,6 @@ _DETAIL_FIELDS = {
 }
 _WORKSPACE_LISTS = {'staging': 'list_staging', 'exclusions': 'list_exclusions', 'search_history': 'list_search_history'}
 _SEARCH_READS = {'search', 'current_results', 'new_records', 'relation_facts'}
-_TEMP_RELATION_SEARCHES = 32
-_TEMP_RELATION_FACTS = 100
 
 
 def _candidate(record):
@@ -182,6 +180,8 @@ def _record_detail(detail, fields):
     if detail.metadata is not None:
         include = _BIBLIOGRAPHY.union(*(_DETAIL_FIELDS[name] for name in fields))
         data['metadata'] = detail.metadata.model_dump(mode='json', include=include)
+        if 'relations' in fields:
+            data['metadata']['version_relations'] = version_relations_payload(detail.version_relations)
     return data
 
 
@@ -198,7 +198,8 @@ class ResearchService:
         # commits, cancellation and Workspace screening.
         self._jobs = {}
         self._short_queries: dict[Event, ResearchTarget] = {}
-        self._relation_facts = OrderedDict()
+        self._relation_binding = None
+        self._relation_facts = {}
 
     def read(self, query: ReadRequest) -> dict:
         if query.scope == 'query_guide':
@@ -245,7 +246,8 @@ class ResearchService:
             registry = self.host.peek() if ref.paper_id is not None else None
             gate = registry.paper_gate() if registry is not None and registry._identity == repository.database_identity else nullcontext()
             with gate:
-                detail = repository.get_literature(workspace, **ref.model_dump())
+                detail = repository.get_literature(workspace, **ref.model_dump(),
+                    include_versions=bool({'dates', 'relations'}.intersection(query.fields)))
                 paper = _record_detail(detail, query.fields)
                 if ref.paper_id is not None:
                     paper['workspaces'] = repository.paper_workspaces(ref.paper_id)
@@ -271,10 +273,11 @@ class ResearchService:
             if scope == 'search':
                 return {'search': history}
             if scope == 'relation_facts':
-                retained = self._relation_facts.get((repository.database_identity, repository.repository_id, workspace, search))
-                items, truncated = retained if retained is not None else ((), False)
+                self._bind_relation_facts(repository)
+                retained = self._relation_facts.get((workspace, search))
+                items, truncated = retained if retained is not None else ({}, False)
                 return {'search': history, 'available': retained is not None, 'truncated': truncated,
-                        **_page(items[query.offset:query.offset + query.limit + 1], query)}
+                        **_page(tuple(items.values())[query.offset:query.offset + query.limit + 1], query)}
             items = repository.list_search_results(workspace, search,
                 view='new' if scope == 'new_records' else 'current', **paging)
             return {'search': history, **_page(items, query)}
@@ -563,25 +566,30 @@ class ResearchService:
         target = job.target
         with self.host.research_repository(job.inputs, expected_repository_id=target.repository_id) as repository:
             self._guard(job)
-            key = (repository.database_identity, repository.repository_id, target.workspace_id, job.search_id)
+            self._bind_relation_facts(repository)
+            key = target.workspace_id, job.search_id
             if count:
                 repository.save_search_batch(target.workspace_id, job.search_id, (), retrieved_count=0, relation_count=count)
             elif repository.get_search_history(target.workspace_id, job.search_id).ended_at is not None:
                 raise StaleWriteError('This Search no longer has authority to save relations')
-            previous, previous_truncated = self._relation_facts.get(key, ((), False))
-            remaining = _TEMP_RELATION_FACTS - len(previous)
-            sample = unresolved[:remaining]
-            self._relation_facts[key] = previous + sample, previous_truncated or truncated or len(unresolved) > remaining
-            self._relation_facts.move_to_end(key)
-            while len(self._relation_facts) > _TEMP_RELATION_SEARCHES:
-                self._relation_facts.popitem(last=False)
+            facts, previous_truncated = self._relation_facts.get(key, ({}, False))
+            for fact in unresolved:
+                facts.setdefault(json.dumps(fact, sort_keys=True, separators=(',', ':')), fact)
+            self._relation_facts[key] = facts, previous_truncated or truncated
+
+    def _bind_relation_facts(self, repository):
+        _, epoch = self.host.capture_paper_configuration()
+        binding = repository.database_identity, repository.repository_id, epoch
+        if self._relation_binding != binding:
+            self._relation_facts.clear()
+            self._relation_binding = binding
 
     def clear_relation_facts(self, database_identity, repository_id, workspace_id):
         with self.host.settings_lock:
-            prefix = database_identity, repository_id, workspace_id
-            for key in tuple(self._relation_facts):
-                if key[:3] == prefix:
-                    del self._relation_facts[key]
+            if self._relation_binding is not None and self._relation_binding[:2] == (database_identity, repository_id):
+                for key in tuple(self._relation_facts):
+                    if key[0] == workspace_id:
+                        del self._relation_facts[key]
 
     def _retrieve(self, job, query):
         from allfold.application.provider_search import SearchOutcome, exact_lookup, keyword_search, relation_search
