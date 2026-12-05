@@ -1,28 +1,21 @@
 # /// script
 # requires-python = ">=3.12,<3.13"
-# dependencies = ["PyYAML==6.0.3"]
+# dependencies = ["PyYAML==6.0.3", "markdown-it-py==4.3.0"]
 # ///
 """Check Allfold's portable Skills without installing the application."""
-from html import unescape
 from pathlib import Path
 import posixpath
 import re
 import sys
 from urllib.parse import unquote, urlsplit
 
+from markdown_it import MarkdownIt
+from markdown_it.tree import SyntaxTreeNode
 import yaml
 
 from ci_scope import SKILL_PACKAGES, skill_markdown
 
 
-DESTINATION = r'(?:<([^>\n]+)>|((?:\\[()]|[^\s()\\]|\([^()\s]*\))+))'
-LINK = re.compile(r'(?:\]\([ \t]*|^ {0,3}\[[^\]\n]+\]:[ \t]*)' + DESTINATION, re.M)
-FENCE = re.compile(r'^ {0,3}(`{3,}|~{3,})')
-INLINE_CODE = re.compile(r'(`+)[^`]*\1')
-HEADINGS = re.compile(
-    r'^ {0,3}(?:#{1,6}[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*|([^\s#][^\n]*)\n {0,3}(?:=+|-+)[ \t]*)$',
-    re.M,
-)
 NAMED_ANCHORS = re.compile(r'''<[A-Za-z][^>\n]*?[ \t](?:id|name)=["']([^"']+)["']''')
 
 
@@ -51,41 +44,31 @@ def skill_instructions(text, name):
     return body
 
 
-def markdown_prose(text):
-    lines = []
-    opener = ''
-    for line in text.splitlines():
-        fence = FENCE.match(line)
-        if opener:
-            if fence and fence[1].startswith(opener) and not line[fence.end():].strip():
-                opener = ''
-        elif fence:
-            opener = fence[1]
-            # A fenced example separates the surrounding Markdown blocks.
-            lines.append('')
-        else:
-            lines.append(line)
-    return '\n'.join(lines)
-
-
-def section_anchors(text):
-    # The bundles use Markdown heading fragments, including Unicode headings.
+def section_anchors(document):
     slugs = set()
-    for atx, underlined in HEADINGS.findall(text):
-        slug = re.sub(r'[^\w -]', '', unescape(atx or underlined).lower()).replace(' ', '-')
-        anchor = slug
-        suffix = 1
-        while anchor in slugs:
-            anchor = f'{slug}-{suffix}'
-            suffix += 1
-        slugs.add(anchor)
-    return slugs | set(NAMED_ANCHORS.findall(INLINE_CODE.sub('', text)))
+    named = set()
+    for node in document.walk(include_self=False):
+        if node.type == 'heading':
+            title = ''.join(part.content for part in node.walk(include_self=False)
+                            if part.type in {'text', 'code_inline'})
+            slug = re.sub(r'[^\w -]', '', title.lower()).replace(' ', '-')
+            anchor = slug
+            suffix = 1
+            while anchor in slugs:
+                anchor = f'{slug}-{suffix}'
+                suffix += 1
+            slugs.add(anchor)
+        elif node.type in {'html_block', 'html_inline'}:
+            named.update(NAMED_ANCHORS.findall(node.content))
+    return slugs | named
 
 
-def check_links(text, source, files, markdown):
-    prose = INLINE_CODE.sub('', text)
-    for bracketed, bare in LINK.findall(prose):
-        destination = re.sub(r'\\([()])', r'\1', bracketed or bare)
+def check_links(source, files, markdown):
+    attributes = {'link': 'href', 'image': 'src'}
+    for node in markdown[source].walk(include_self=False):
+        if node.type not in attributes:
+            continue
+        destination = node.attrs[attributes[node.type]]
         link = urlsplit(destination)
         if link.scheme == 'file':
             raise ValueError(f'{source}: local reference must be relative to the Skill: {destination!r}')
@@ -117,9 +100,12 @@ def check_package(package, repository_license):
         for source in sorted(files) if skill_markdown(source)
     }
     documents['SKILL.md'] = skill_instructions(documents['SKILL.md'], package.name)
-    markdown = {source: markdown_prose(text) for source, text in documents.items()}
-    for source, text in markdown.items():
-        check_links(text, source, files, markdown)
+    parser = MarkdownIt('commonmark')
+    # Inspect absolute file links too. The check never renders or opens a URL.
+    parser.validateLink = lambda url: True
+    markdown = {source: SyntaxTreeNode(parser.parse(text)) for source, text in documents.items()}
+    for source in markdown:
+        check_links(source, files, markdown)
 
 
 def main():

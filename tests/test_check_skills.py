@@ -68,12 +68,21 @@ def test_deleting_a_reference_fails_check_of_unchanged_entrypoint(skills_tree):
     assert 'references/sources.md' in result.stderr
 
 
-def test_link_to_file_with_parentheses_is_valid(skills_tree):
+@pytest.mark.parametrize('target', ['example(v2).md', 'example((v2)).md'])
+def test_link_to_file_with_parentheses_is_valid(skills_tree, target):
     package = skills_tree / 'ai4research/research-methodology'
     (package / 'references/sources.md').write_text(
-        '[Example](example(v2).md)\n', encoding='utf-8',
+        f'[Example]({target})\n', encoding='utf-8',
     )
-    (package / 'references/example(v2).md').write_text('example notes\n', encoding='utf-8')
+    (package / 'references' / target).write_text('example notes\n', encoding='utf-8')
+    result = check(skills_tree)
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize('heading', ['_Getting started_', '[Getting started](https://example.invalid)'])
+def test_section_link_uses_the_visible_heading_text(skills_tree, heading):
+    reference = skills_tree / 'ai4research/research-methodology/references/sources.md'
+    reference.write_text(f'## {heading}\n\n[Back](#getting-started)\n', encoding='utf-8')
     result = check(skills_tree)
     assert result.returncode == 0, result.stderr
 

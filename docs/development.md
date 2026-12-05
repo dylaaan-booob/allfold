@@ -332,10 +332,12 @@ git -c core.whitespace=-blank-at-eol diff --check "$(git merge-base origin/main 
 uv run --no-project --script tools/check_skills.py
 ```
 
-The portable Skill command uses Python 3.12 and the same PyYAML version pinned
-by Allfold, in a separate script environment. It requires a unique-key YAML
-mapping, a name matching the directory, a nonempty description within the
-format limit, and instructions after the metadata. It resolves local Markdown
+The portable Skill command uses Python 3.12, Allfold's pinned PyYAML version
+and the CommonMark parser `markdown-it-py` in a separate script environment.
+The parser also belongs to the project's development dependencies for the
+offline regression tests. The check requires a unique-key YAML mapping, a
+name matching the directory, a nonempty description within the format limit,
+and instructions after the metadata. It resolves local Markdown
 file links and section fragments used in the bundles. Review changes to scientific
 content or tool use through the affected workflows when warranted.
 [Agent Skills format](https://agentskills.io/specification)
