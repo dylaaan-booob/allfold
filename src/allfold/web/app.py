@@ -282,7 +282,7 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
         if not _csrf_valid(body.csrf_token, csrf_token):
             return JSONResponse({"message": "Invalid or missing CSRF token."}, status_code=403)
         try:
-            accept_task_configuration(app)
+            accept_task_configuration(app, allow_unusable_workspace=True)
             with app.state.settings_write_lock:
                 result = app.state.research.prepare_access(body.service_ids)
             return JSONResponse(jsonable_encoder(result))

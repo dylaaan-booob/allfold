@@ -284,7 +284,8 @@ async function prepareServiceWithinBudget(browser,data,budget,{progress,first=fa
     await browser.reserveTaskPages(3,budget);
     const deadline=budget.startExecution();
     const tab=await newTaskPage(browser,signal,{role:'service-target',managed:true,deadline});
-    const document=await navigate(browser,tab,data.access_url,signal,progress,deadline);
+    const document=await browser.navigate(data.access_url,{tab,signal,deadline,serviceEntry:first?'first':true,
+      onWaiting:()=>progress({waiting_for_user:true})});
     if(!browser.documentCurrent(document))throw new BrowserFailure('navigation','document_changed');
     browser.finishPageLoad(tab);
     progress({waiting_for_user:false});

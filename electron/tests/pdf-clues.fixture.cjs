@@ -224,6 +224,14 @@ const {BrowserRuntime}=require('../src/browser/browser-runtime.cjs');
     assert.equal(directCompletion.outcome,'retrieved',JSON.stringify(directCompletion));
     assert.equal(directCompletion.metadata.abstract,'A complete result.');
     assert.deepEqual(requests.map(item=>item.url),['/gated-paper','/access-entry','/gated-paper']);
+    const staleAccess=browser.serviceContext(scoped).tab.id;
+    await browser.partition.cookies.remove(serviceOrigin,'completion_access');
+    const resumedCompletion=await invoke('extract_paper_metadata',{...scoped,
+      identity:{confirmed_article_url:serviceOrigin+'/gated-paper'},access_url:serviceOrigin+'/access-entry'});
+    assert.equal(resumedCompletion.outcome,'retrieved',JSON.stringify(resumedCompletion));
+    assert.equal(resumedCompletion.metadata.abstract,'A complete result.');
+    assert.deepEqual(requests.map(item=>item.url),['/gated-paper','/access-entry','/gated-paper']);
+    assert.equal(browser.tabs.has(staleAccess),false);
     await browser.closePage(browser.serviceContext(scoped).tab);
     page=article('<base href="../assets/"><meta name="citation_pdf_url" content="Body.PDF">',
       '<script>fetch("/snapshot-script");document.querySelector(".abstract").textContent="Rendered abstract.";</script>'+

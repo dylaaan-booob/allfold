@@ -946,22 +946,58 @@ test('mixed Service entries stagger at native dispatch while previous loads rema
     };
   });
   const controller=new AbortController(),{signal}=controller;
-  const run=(id,url)=> {
+  const run=(id,url,{direct=false,firstEntry=false}={})=> {
     const data={request_id:'entry-'+id,service_scope:serviceScope,service_id:'svc_'+id.repeat(32),
-      service_entry:{wayfless_url:url,landing_hosts:['publisher.example'],resource_name:'Fixture'}};
+      first_entry:firstEntry,...(direct?{access_url:url}:
+        {service_entry:{wayfless_url:url,landing_hosts:['publisher.example'],resource_name:'Fixture'}})};
     return browser.runTask(signal,data,()=>prepareService(browser,data,{signal,progress(){}}));
   };
   const first='https://publisher.example/one',third='https://publisher.example/three';
-  const pending=[run('1',first),run('2',null),run('3',third)];
+  const pending=[run('1',first,{direct:true,firstEntry:true}),run('2',null),run('3',third,{direct:true})];
   try {
     while(loads.length<3)await new Promise(setImmediate);
-    assert.deepEqual(loads,[[first,250],[portalURL,500],[third,750]]);
-    assert.deepEqual(pauses,[250,250,250]);
+    assert.deepEqual(loads,[[first,0],[portalURL,250],[third,500]]);
+    assert.deepEqual(pauses,[250,250]);
     for(const release of finish.values())release();
     const results=await Promise.all(pending);
     assert.deepEqual(results.map(result=>result.outcome),['Opened','Needs attention','Opened']);
     assert.ok([...browser.tabs.values()].every(tab=>tab.association.role==='service-target'));
   } finally {controller.abort();for(const release of finish.values())release();await Promise.allSettled(pending);}
+});
+
+test('a Direct Paper login barrier reopens the stale entry once, then waits on the current article',async t=>{
+  const {BrowserRuntime}=fixture(t),loads=[];
+  const browser=new BrowserRuntime({recoveryTiming:{random:()=>0}});
+  t.after(()=>browser.close());await browser.ready;
+  const signal=new AbortController().signal,data={workspace_identity:'f'.repeat(64),
+    paper_id:'fd8460a2-7cf1-4f02-b346-cbcbd2fe6e45',service_scope:serviceScope,service_id:serviceId,
+    access_url:'https://publisher.example/entry'};
+  const identity={confirmed_article_url:'https://publisher.example/article'};
+  const stale=await browser.runTask(signal,{...data,request_id:'old-entry'},async()=>{
+    const tab=await browser.newTaskPage({signal});
+    await browser.navigate(data.access_url,{tab,signal,deadline:Date.now()+1000});
+    browser.retainAccessPage(tab,data);return tab;
+  });
+  browser.events.on('tab-created',(_event,tab)=>{
+    const wc=tab.view.webContents,load=wc.loadURL.bind(wc);
+    wc.loadURL=async url=>{
+      assert.equal(tab.authContext,undefined);
+      loads.push(url);wc.access={markers:{login:url===identity.confirmed_article_url}};
+      return load(url);
+    };
+  });
+  const observations=[];
+  const article=await browser.runTask(signal,{...data,request_id:'current-article'},()=>
+    browser.openPaperPage(data,identity,{signal,deadline:Date.now()+2200,role:'article',onWaiting:()=>{
+      const page=browser.taskTab;
+      observations.push(page.view.webContents.getURL());
+      page.view.webContents.access={markers:{}};
+    }}));
+  assert.deepEqual(loads,[identity.confirmed_article_url,data.access_url,identity.confirmed_article_url]);
+  assert.deepEqual(observations,[identity.confirmed_article_url]);
+  assert.equal(article.url,identity.confirmed_article_url);
+  assert.equal(stale.view.webContents.isDestroyed(),true);
+  assert.equal(browser.tabs.has(article.pageId),false);
 });
 
 test('an unredirected WAYFless initiator cannot settle Prepare',async t=>{
