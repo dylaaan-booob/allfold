@@ -29,6 +29,10 @@ assets keep their individual terms and notices. [Project license](../LICENSE) ·
 - Pydoll 3.0.0: the Python adapter uses public APIs; retain its MIT notice from
   Electron NOTICE. No additional Chromium is supplied by that integration.
 
+## AI4Research
+
+Research Methodology carries the source attributions and MIT notices inherited from the original methods. Keep them with the package when copying it. The standalone Theoretical Reasoning reference identifies its scientific sources and the independent derivations. [Method sources and notices](../ai4research/research-methodology/references/sources.md) · [Theory references](../ai4research/theoretical-reasoning/references/observable-restrictions.md)
+
 ## Document Processing dependencies
 
 - Python 3.12 installs the official PyMuPDF 2.2 wheel from the lock. Its

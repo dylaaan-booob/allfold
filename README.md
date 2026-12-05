@@ -85,6 +85,10 @@ Original-response saving shares the existing
 [native cancellation limit](docs/body-downloads.md#native-output-and-accepted-cancellation-risk).
 Saved preprint proof and provenance remain visible in Paper Info.
 
+## AI4Research
+
+Use [Research Methodology](ai4research/research-methodology/SKILL.md) for literature research, paper analysis and research design. Use [Theoretical Reasoning](ai4research/theoretical-reasoning/SKILL.md) independently for proofs, identification and counterexamples. Each directory is a portable Skill package for a host that supports Agent Skills. The [specification](ai4research/requirements.md) describes their scope and maintenance.
+
 ## Local data and privacy
 
 | Location | Content | Included in source |
