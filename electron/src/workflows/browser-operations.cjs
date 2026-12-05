@@ -569,7 +569,8 @@ async function searchJournalCoverWithinDeadline(browser,data,{signal,progress},r
       // Reuse Chromium and its identity; public cover downloads omit credentials as before.
       const {response,signal:requestSignal,checkDeadline}=await browser.sessionEvents.fetch(source.href,{redirect:'follow',credentials:'omit'},
         {owner:browser.operation,attemptId:randomBytes(16).toString('hex'),document:doc,signal,
-          deadline:requestDeadline,requestTimeoutMs:20000,validate:()=>{
+          deadline:requestDeadline,
+          requestTimeoutMs:browser.workflowTiming?.cover_request_ms ?? DEFAULT_BROWSER_TIMING.cover_request_ms,validate:()=>{
             if(!browser.documentCurrent(doc))throw new BrowserFailure('navigation','document_changed');
           }});
       let size=0;const chunks=[];

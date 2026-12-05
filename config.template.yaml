@@ -36,6 +36,7 @@ workflow:
   short_query_seconds: 30
   browser_task_seconds: 600
   page_load_seconds: 85
+  cover_request_seconds: 20
   browser_refresh_attempts: 2
   browser_refresh_delay_seconds: 0.35
   browser_rate_limit_delay_seconds: 1

@@ -160,6 +160,7 @@ grant.
 Set Browser timings under `workflow` in the monitor YAML and restart Allfold.
 The startup Bridge message configures `browser_task_seconds` (600),
 `page_load_seconds` (85), `short_query_seconds` (30 for short cover operations),
+`cover_request_seconds` (20 for the Cover HTTP request and read),
 `browser_refresh_attempts` (2), `browser_refresh_delay_seconds` (0.35 initial
 backoff), and `browser_rate_limit_delay_seconds` (1 for a 429 without a valid
 Retry-After). Existing execution and navigation owners keep their task deadline.

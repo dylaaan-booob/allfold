@@ -54,8 +54,8 @@ No URL, selected tab, Service label or request ordering supplies ownership.
 
 Cover's origin cooldown uses the parent deadline and cancellation signal. After
 cooldown, Main rechecks both before sending the request. The request and its
-response read have up to 20 seconds from dispatch, capped by the remaining parent
-deadline. Retries and recovery continue under the original parent deadline.
+response read use `workflow.cover_request_seconds` from dispatch, defaulting to
+20 seconds and capped by the remaining parent deadline. Retries and recovery continue under the original parent deadline.
 See [task budgets](paper-tasks.md#queueing-and-execution-deadlines).
 
 Ordinary body streams can use a qualified native Page in the same Session as
@@ -88,7 +88,8 @@ Closing a page waits for its solver cleanup as well as native downloads/destruct
 
 One `BrowserCooldown` belongs to this Session lifetime. Main-frame responses and
 explicitly associated requests observe actual response origins: 429 uses valid
-Retry-After or the existing one-second default; 503 requires valid Retry-After.
+Retry-After or the configured `browser_rate_limit_delay_seconds` fallback
+(default 1). A 503 requires valid Retry-After.
 Unowned subresources retain the existing exclusion. Active waits can only extend
 and use the parent's remaining deadline, without a separate 30-second ceiling.
 Expiry ends the operation rather than dispatching before Retry-After permits it.

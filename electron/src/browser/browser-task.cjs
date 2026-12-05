@@ -2,7 +2,7 @@
 const {setTimeout:delay}=require('node:timers/promises');
 const {BrowserFailure}=require('./browser-errors.cjs');
 const DEFAULT_BROWSER_TIMING=Object.freeze({
-  task_ms:600000,page_load_ms:85000,short_query_ms:30000,
+  task_ms:600000,page_load_ms:85000,short_query_ms:30000,cover_request_ms:20000,
   refresh_attempts:2,refresh_delay_ms:350,rate_limit_delay_ms:1000,
 });
 const {task_ms:TASK_DEADLINE_MS,page_load_ms:PAGE_LOAD_MS}=DEFAULT_BROWSER_TIMING;

@@ -243,6 +243,7 @@ class WorkflowConfig(BaseModel):
     short_query_seconds: _BrowserSeconds = 30
     browser_task_seconds: _BrowserSeconds = 600
     page_load_seconds: _BrowserSeconds = 85
+    cover_request_seconds: _BrowserSeconds = 20
     browser_refresh_attempts: int = Field(default=2, strict=True, ge=0, le=_JS_SAFE_INTEGER)
     browser_refresh_delay_seconds: _BrowserSeconds = 0.350
     browser_rate_limit_delay_seconds: _BrowserSeconds = 1
@@ -265,6 +266,7 @@ class WorkflowConfig(BaseModel):
             "task_ms": round(self.browser_task_seconds * 1000),
             "page_load_ms": round(self.page_load_seconds * 1000),
             "short_query_ms": round(self.short_query_seconds * 1000),
+            "cover_request_ms": round(self.cover_request_seconds * 1000),
             "refresh_attempts": self.browser_refresh_attempts,
             "refresh_delay_ms": round(self.browser_refresh_delay_seconds * 1000),
             "rate_limit_delay_ms": round(self.browser_rate_limit_delay_seconds * 1000),
