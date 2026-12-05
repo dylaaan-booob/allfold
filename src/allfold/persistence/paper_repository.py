@@ -219,12 +219,14 @@ def _merge_frozen_versions(saved, incoming, identities):
     def qualified(refs):
         return tuple(ref for ref in refs if explicit_version_ref(ref, keys, preprint=preprint))
 
+    known = earliest_public_date(saved.first_public_at, direct_first_public(saved))
+    first = earliest_public_date(known, incoming.first_public_at)
     return PaperMetadata.model_validate(saved.model_dump() | {
         'associations': tuple(dict.fromkeys(saved.associations + qualified(incoming.associations))),
         'preprint_relations': tuple(dict.fromkeys(saved.preprint_relations + qualified(incoming.preprint_relations))),
         'preprint_evidence': merge_dates(saved.preprint_evidence, incoming.preprint_evidence),
         'preprints': saved.preprints + incoming.preprints,
-        'first_public_at': earliest_public_date(saved.first_public_at, direct_first_public(saved), incoming.first_public_at),
+        'first_public_at': saved.first_public_at if first == known else first,
     })
 
 
