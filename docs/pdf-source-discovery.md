@@ -565,7 +565,7 @@ Atypon 共享有条件的路径选择；Silverchair 共享 PDF DOM 读取并保�
 
 ## 附录 A：72 条规则的采用目录
 
-编号、分类、表达式、输入条件、访问条件和来源编号与研究工作簿对应；“本规格采用”记录 Allfold 的规则处置。本文的来源优先级和排除条件与参考源码的原始调用顺序分别表述。
+当前表达式、Host、输入、访问条件和采用状态见 [规则目录类型及记录](../src/allfold/pdf_catalog.py)。以下保留各记录的研究证据、原项目行为与未覆盖范围。
 
 | 原材料分类 | 记录数 | 本规格解释 |
 |---|---:|---|
@@ -577,840 +577,395 @@ Atypon 共享有条件的路径选择；Silverchair 共享 PDF DOM 读取并保�
 
 附录中的“源码验证”沿用原研究结论，指规则或相关调用确实存在；不表示本次测试执行或跨机构下载验证。材料中的历史 URL、扩展接口与模板占位符均为资料，不应作为可直接批量调用的清单。
 
-
 ### A.1 DOI 构造
-
 
 <a id="r001"></a>
 
 #### R001 · Springer Link
 
-**本规格采用：** 纳入 P1；按本条 Host、内容类型及输入条件执行。
-
-**Host：** `link.springer.com`  
-**表达式或提取位置：** `https://link.springer.com/content/pdf/{encodeURIComponent(doi)}.pdf`
-
-**所需输入与解析：** DOI；已有 DOI；源码从文章/章节/图书 URL 提取；HTML条件：构造URL不需要文章HTML；可能仍需处理响应中的中间页。
-
-**已列变体：** `/content/pdf/… .pdf`
-
 **中间页或响应：** 构造函数无中间页解析。
-
-**访问条件：** PDF 请求依目标站点授权；所读构造函数未规定额外请求头。
 
 **源实现范围：** PDF URL 构造仅依赖 DOI，但完整 translator 仍从已有 Document 开始并获取引用；不能称其完整流程 DOI-only。DOI 在代码中整体 URI 编码。
 
 **研究证据及模块：** 源码验证；固定 commit 3fb4e794446763ac2053250112890631c428159f；未运行实站下载；函数/模块：scrape。**来源：** [S001](#s001)。
 
-
 <a id="r002"></a>
 
 #### R002 · Wiley Online Library
 
-**本规格采用：** 纳入 P1；按本条 Host、内容类型及输入条件执行。
-
-**Host：** `onlinelibrary.wiley.com`  
-**表达式或提取位置：** `https://onlinelibrary.wiley.com/doi/pdfdirect/{doi}?download=true`
-
-**所需输入与解析：** 完整 DOI + 已确认 Platform；直接模板；已读取meta时也可按Wiley规则将/pdf/改/pdfdirect/；HTML条件：构造URL不需要文章HTML；可能仍需处理响应中的中间页。
-
-**已列变体：** `/doi/pdf/{doi}；/doi/epdf/{doi} 属不同响应类型`
-
 **中间页或响应：** 直达响应可能仍为访问控制或阅读器HTML。
-
-**访问条件：** OA或现有机构Session；不需要Wiley TDM token来构造网页地址。
 
 **源实现范围：** drpwchen ROUTES已有tpl调度。Zotero仅在已取得meta URL上替换，不添加download=true。
 
 **研究证据及模块：** 源码验证；本轮未做授权下载；函数/模块：ROUTES; _proxy_pdf; scrapeEM。**来源：** [S002](#s002)、[S003](#s003)。
 
-
 <a id="r003"></a>
 
 #### R003 · Taylor & Francis Journals / Routledge journals
 
-**本规格采用：** 纳入 P1；按本条 Host、内容类型及输入条件执行。
-
-**Host：** `www.tandfonline.com`  
-**表达式或提取位置：** `https://www.tandfonline.com/doi/pdf/{doi}`
-
-**所需输入与解析：** DOI + 已知 Host；从 /doi/.../10... 文章 URL 取 DOI；HTML条件：构造URL不需要文章HTML；可能仍需处理响应中的中间页。
-
-**已列变体：** `/doi/pdf/；EPUB 入口另输出 /doi/epub/?download=true`
-
 **中间页或响应：** 源码不解析中间页。
-
-**访问条件：** PDF 请求依目标站点授权；所读构造函数未规定额外请求头。
 
 **源实现范围：** PDF 表达式只需 DOI + Host；完整 translator 仍先用 Document/引用导出。此处 PDF 没有追加 download=true，不能误引为源码原式。
 
 **研究证据及模块：** 源码验证；固定 commit 3fb4e794446763ac2053250112890631c428159f；未运行实站下载；函数/模块：scrape。**来源：** [S004](#s004)。
 
-
 <a id="r004"></a>
 
 #### R004 · NEJM
 
-**本规格采用：** 纳入 P1；按本条 Host、内容类型及输入条件执行。
-
-**Host：** `www.nejm.org`  
-**表达式或提取位置：** `https://www.nejm.org/doi/pdf/{doi}`
-
-**所需输入与解析：** DOI + 已知 Host；与 T&F 共享 translator，Host 来自当前文章 URL；HTML条件：构造URL不需要文章HTML；可能仍需处理响应中的中间页。
-
-**已列变体：** `/doi/pdf/{doi}`
-
 **中间页或响应：** 源码不解析中间页。
-
-**访问条件：** PDF 请求依目标站点授权；所读构造函数未规定额外请求头。
 
 **源实现范围：** 同一函数的 Host 参数使 PDF 模板可共用；不证明两平台会话或授权相同。
 
 **研究证据及模块：** 源码验证；固定 commit 3fb4e794446763ac2053250112890631c428159f；未运行实站下载；函数/模块：scrape。**来源：** [S004](#s004)。
 
-
 <a id="r005"></a>
 
 #### R005 · SAGE Journals
 
-**本规格采用：** 纳入 P1；按本条 Host、内容类型及输入条件执行。
-
-**Host：** `journals.sagepub.com`  
-**表达式或提取位置：** `https://journals.sagepub.com/doi/pdf/{doi}`
-
-**所需输入与解析：** DOI；meta dc.Identifier 或文章 URL；HTML条件：构造URL不需要文章HTML；可能仍需处理响应中的中间页。
-
-**已列变体：** `/doi/pdf/{doi}`
-
 **中间页或响应：** 未定义。
-
-**访问条件：** PDF 请求依目标站点授权；所读构造函数未规定额外请求头。
 
 **源实现范围：** 139–143 将 pdfurl 附件接入；完整 translator 使用已有 Document 并 POST citation。源码注释说明 SAGE 虽用 Atypon，但 translator 与通用 Atypon 差异较大。
 
 **研究证据及模块：** 源码验证；固定 commit 3fb4e794446763ac2053250112890631c428159f；未运行实站下载；函数/模块：scrape。**来源：** [S005](#s005)。
 
-
 <a id="r006"></a>
 
 #### R006 · Annual Reviews
 
-**本规格采用：** 纳入 P1；按本条 Host、内容类型及输入条件执行。
-
-**Host：** `www.annualreviews.org`  
-**表达式或提取位置：** `https://www.annualreviews.org/doi/pdf/{doi}`
-
-**所需输入与解析：** DOI；从 /content/journals/{doi} 或列表入口提取；HTML条件：构造URL不需要文章HTML；可能仍需处理响应中的中间页。
-
-**已列变体：** `引用端点 /content/journals/{doi}/cite/bibtex`
-
 **中间页或响应：** 未定义。
-
-**访问条件：** PDF 请求依目标站点授权；所读构造函数未规定额外请求头。
 
 **源实现范围：** 新内容入口已是 /content/journals/，但源码 PDF 候选仍用 /doi/pdf/。这体现入口形态与 PDF URL 可以不同。
 
 **研究证据及模块：** 源码验证；固定 commit 3fb4e794446763ac2053250112890631c428159f；未运行实站下载；函数/模块：addByBibTex。**来源：** [S006](#s006)。
 
-
 <a id="r007"></a>
 
 #### R007 · Frontiers
 
-**本规格采用：** 纳入 P1；按本条 Host、内容类型及输入条件执行。
-
-**Host：** `www.frontiersin.org`  
-**表达式或提取位置：** `https://www.frontiersin.org/articles/{doi}/pdf`
-
-**所需输入与解析：** DOI；已知 DOI；numeric articleID 可通过 /articles/{id} 重定向获取 DOI；HTML条件：构造URL不需要文章HTML；可能仍需处理响应中的中间页。
-
-**已列变体：** `/articles/{doi}/full; /articles/{doi}/bibTex; /articles/{doi}/pdf`
-
 **中间页或响应：** 普通 redirect 可能出现。
-
-**访问条件：** PDF 请求依目标站点授权；所读构造函数未规定额外请求头。
 
 **源实现范围：** ARTICLE_BASEURL 在 44；doWeb 129–130 允许 DOI 列表项传 null Document，走 BibTeX。只有需要补充文件时才可能为了 articleID 请求 HTML。
 
 **研究证据及模块：** 源码验证；固定 commit 3fb4e794446763ac2053250112890631c428159f；未运行实站下载；函数/模块：doWeb; scrape; translateBibTeX; finalizeItem。**来源：** [S007](#s007)。
 
-
 <a id="r008"></a>
 
 #### R008 · ACM Digital Library
 
-**本规格采用：** 纳入 P1；按本条 Host、内容类型及输入条件执行。
-
-**Host：** `dl.acm.org`  
-**表达式或提取位置：** `https://dl.acm.org/doi/pdf/{doi}?download=true`
-
-**所需输入与解析：** DOI；文章 pathname 中 DOI；HTML条件：构造URL不需要文章HTML；可能仍需处理响应中的中间页。
-
-**已列变体：** `/doi/pdf/{doi}；download=true`
-
 **中间页或响应：** 未定义。
-
-**访问条件：** PDF 请求依目标站点授权；所读构造函数未规定额外请求头。
 
 **源实现范围：** 源码仅在 pathname 包含 pdf 或页面有 #downloadPdfUrl 时添加候选；构造式 DOI-only，原流程有 Document 门控。
 
 **研究证据及模块：** 源码验证；固定 commit 3fb4e794446763ac2053250112890631c428159f；未运行实站下载；函数/模块：scrape。**来源：** [S008](#s008)。
 
-
 <a id="r009"></a>
 
 #### R009 · Project Euclid
 
-**本规格采用：** 条件性纳入 P1：已确认 Project Euclid 及期刊文章时生成候选；保留官方实例/日志解析器证据等级。
-
-**Host：** `projecteuclid.org`  
-**表达式或提取位置：** `https://projecteuclid.org/journalArticle/Download?urlId={URL-encoded DOI}`
-
-**所需输入与解析：** 完整DOI；部分旧内容urlId是平台handle；已知平台时直接以DOI作为查询参数urlId；整个DOI query编码。无DOI旧内容需保留handle。；HTML条件：构造URL不需要文章HTML；可能仍需处理响应中的中间页。
-
-**已列变体：** `urlid / urlId；/accountAjax/Download?downloadType=journal%20article&urlid={...}&isResultClick=True；旧pdf_1/handle路径为历史`
-
 **中间页或响应：** 端点应指向PDF，但本轮web open观察到Incapsula安全检查HTML iframe；不能将任意iframe视作PDF。
-
-**访问条件：** OA或机构Session；可能正常浏览器安全检查；本轮未做授权下载。
 
 **源实现范围：** 2025年AAP、AOAS、BA以及Acta的官方PDF链接使用DOI查询式。ezPAARSE为访问日志解析器，支持端点和参数结构的判断。旧Zotero规则提供HTML meta回退。
 
 **研究证据及模块：** 官方当前PDF搜索索引 + ezPAARSE解析器/fixtures源码；本轮请求遇安全检查；函数/模块：analyseEC (PDF endpoint recognition)。**来源：** [S009](#s009)、[S010](#s010)、[S011](#s011)、[S012](#s012)、[S013](#s013)、[S014](#s014)、[S015](#s015)。
 
-
 <a id="r010"></a>
 
 #### R010 · AIAA ARC
 
-**本规格采用：** 纳入 P1；按本条 Host、内容类型及输入条件执行。
-
-**Host：** `arc.aiaa.org`  
-**表达式或提取位置：** `https://arc.aiaa.org/doi/pdf/{doi}`
-
-**所需输入与解析：** DOI；已知 DOI；源码从文章/列表引用机制取得；HTML条件：构造URL不需要文章HTML；可能仍需处理响应中的中间页。
-
-**已列变体：** `/doi/abs/{doi}`
-
 **中间页或响应：** 未指定。
-
-**访问条件：** PDF 请求依目标站点授权；所读构造函数未规定额外请求头。
 
 **源实现范围：** finalizeItem 无须 doc 也能构造附件，Host 来自站点；源码亦含无 doc 批量项分支。
 
 **研究证据及模块：** 源码验证；固定 commit 3fb4e794446763ac2053250112890631c428159f；未运行实站下载；函数/模块：finalizeItem; scrape。**来源：** [S016](#s016)。
 
-
 <a id="r011"></a>
 
 #### R011 · AJR
 
-**本规格采用：** 纳入 P1；按本条 Host、内容类型及输入条件执行。
-
-**Host：** `www.ajronline.org`  
-**表达式或提取位置：** `https://www.ajronline.org/doi/pdf/{doi}?download=true`
-
-**所需输入与解析：** 完整 DOI；直接模板；另有parseland epdf→pdf独立佐证；HTML条件：构造URL不需要文章HTML；可能仍需处理响应中的中间页。
-
-**已列变体：** `/doi/epdf/{doi}`
-
 **中间页或响应：** 依响应。
-
-**访问条件：** 机构Session或OA。
 
 **源实现范围：** drpwchen提供已接入调度的DOI模板；parseland另在已发现的HTML候选上执行epdf→pdf。两种源码流程分别保留，不将后者写为DOI-first调度。
 
 **研究证据及模块：** 源码验证；本轮未做授权下载；函数/模块：ROUTES。**来源：** [S002](#s002)、[S017](#s017)、[S018](#s018)。
 
-
 <a id="r012"></a>
 
 #### R012 · SPIE Digital Library（期刊）
 
-**本规格采用：** 条件性纳入 P1：确认 SPIE 期刊文章类型后使用；内容类型未知时不与会议入口一起盲试。
-
-**Host：** `www.spiedigitallibrary.org`  
-**表达式或提取位置：** `https://www.spiedigitallibrary.org/journalArticle/Download?urlId={URL-encoded DOI}`
-
-**所需输入与解析：** 完整DOI + 内容类型为journal article；DOI query编码直接构造；当前作者公布的2026论文PDF链接使用urlId；HTML条件：构造URL不需要文章HTML；可能仍需处理响应中的中间页。
-
-**已列变体：** `旧参数 fullDOI；journalIssue/Download有既有链接但不优先概括成统一入口；文章完整路径.full→.pdf是另一路`
-
 **中间页或响应：** citation_pdf_url有返回HTML interstitial的社区源码记录；直接Download接口候选仍须下载器验证。
-
-**访问条件：** OA或机构授权Session；不能把proceedings适配器注释中的Referer要求自动推广到全部期刊。
 
 **源实现范围：** 与proceedings端点分开。该DOI规则有新实例，强于2020 pubpatterns的journalIssue候选，但本轮未获即时PDF成功响应；保留DOM/meta回退。
 
 **研究证据及模块：** 2026论文作者元数据链接 + ezPAARSE旧fullDOI端点源码/fixtures；本轮官方端点open超时；函数/模块：analyseEC / author publication url_pdf。**来源：** [S019](#s019)、[S020](#s020)、[S021](#s021)、[S022](#s022)。
 
-
 <a id="r013"></a>
 
 #### R013 · SPIE Digital Library（会议论文）
 
-**本规格采用：** 条件性纳入 P1：确认 SPIE 会议论文类型后使用；不用于期刊文章。
-
-**Host：** `www.spiedigitallibrary.org`  
-**表达式或提取位置：** `https://www.spiedigitallibrary.org/Proceedings/Download?urlId={URL-encoded DOI}`
-
-**所需输入与解析：** 完整DOI + 内容类型为proceedings article；以query component编码完整DOI；HTML条件：构造URL不需要文章HTML；可能仍需处理响应中的中间页。
-
-**已列变体：** `旧日志有小写/proceedings/Download配合fullDOI；大小写与参数组合按具体证据保留`
-
 **中间页或响应：** 实际下载器称citation_pdf_url可能是HTML interstitial，改用Download端点。
-
-**访问条件：** 机构Session；Referer为此项目2026-06-29 CDP观察及适配器注释，未独立复测；视频only内容没有PDF。
 
 **源实现范围：** IvanZhuyf3实现仍先开HTML取citation_doi，且把所有SPIE都发Proceedings；Allfold素材应保留journal/proceedings分类，不照搬这一范围过宽选择。许可证未核，不建议直接复制。
 
 **研究证据及模块：** 真实下载器源码与注册主路径 + ezPAARSE日志解析fixtures；函数/模块：SPIEAdapter.find_download_url。**来源：** [S023](#s023)、[S024](#s024)、[S021](#s021)、[S022](#s022)。
 
-
 <a id="r014"></a>
 
 #### R014 · Science / AAAS
 
-**本规格采用：** 纳入 P1；按本条 Host、内容类型及输入条件执行。
-
-**Host：** `www.science.org`  
-**表达式或提取位置：** `https://www.science.org/doi/pdf/{doi}`
-
-**所需输入与解析：** 完整 DOI + 已确认 Host；直接模板；HTML条件：构造URL不需要文章HTML；可能仍需处理响应中的中间页。
-
-**已列变体：** `Atypon页面可能给epdf等入口`
-
 **中间页或响应：** 依响应处理PDF/普通redirect/HTML。
-
-**访问条件：** OA或机构Session。
 
 **源实现范围：** Agents365为机构模式的后段候选；此代码顺序不作为Allfold DOI-first调度证据。
 
 **研究证据及模块：** 源码验证；本轮未做授权下载；函数/模块：_PUBLISHER_DIRECT_TEMPLATES; _try_publisher_direct。**来源：** [S025](#s025)、[S026](#s026)。
 
-
 <a id="r015"></a>
 
 #### R015 · PNAS
 
-**本规格采用：** 纳入 P1；按本条 Host、内容类型及输入条件执行。
-
-**Host：** `www.pnas.org`  
-**表达式或提取位置：** `https://www.pnas.org/doi/pdf/{doi}`
-
-**所需输入与解析：** 完整 DOI + 已确认 Host；直接模板；HTML条件：构造URL不需要文章HTML；可能仍需处理响应中的中间页。
-
-**已列变体：** `历史HighWire /content/...full.pdf需按旧文章URL处理`
-
 **中间页或响应：** 依响应。
-
-**访问条件：** OA或机构Session。
 
 **源实现范围：** 旧HighWire规则与当前doi路径分开，不按DOI前缀猜历史页面。
 
 **研究证据及模块：** 源码验证；本轮未做授权下载；函数/模块：_PUBLISHER_DIRECT_TEMPLATES。**来源：** [S025](#s025)、[S026](#s026)。
 
-
 <a id="r016"></a>
 
 #### R016 · RSNA / Radiology
 
-**本规格采用：** 纳入 P1；按本条 Host、内容类型及输入条件执行。
-
-**Host：** `pubs.rsna.org`  
-**表达式或提取位置：** `https://pubs.rsna.org/doi/pdf/{doi}?download=true`
-
-**所需输入与解析：** 完整 DOI；直接模板；HTML条件：构造URL不需要文章HTML；可能仍需处理响应中的中间页。
-
-**已列变体：** `/doi/epdf/入口可在该Host按已验证转换处理`
-
 **中间页或响应：** 依响应。
-
-**访问条件：** 机构Session或OA。
 
 **源实现范围：** drpwchen已接入tpl调度；不向所有Atypon站点扩展同一query。
 
 **研究证据及模块：** 源码验证；本轮未做授权下载；函数/模块：ROUTES; _proxy_pdf。**来源：** [S002](#s002)。
 
-
 <a id="r017"></a>
 
 #### R017 · World Scientific
 
-**本规格采用：** 纳入 P1；按本条 Host、内容类型及输入条件执行。
-
-**Host：** `www.worldscientific.com`  
-**表达式或提取位置：** `https://www.worldscientific.com/doi/pdf/{doi}?download=true`
-
-**所需输入与解析：** 完整 DOI；直接模板；HTML条件：构造URL不需要文章HTML；可能仍需处理响应中的中间页。
-
-**已列变体：** `Atypon DOM可提供具体变体`
-
 **中间页或响应：** 依响应。
-
-**访问条件：** 机构Session或OA。
 
 **源实现范围：** 与实际平台Host绑定；无需从DOI再查publisher名称。
 
 **研究证据及模块：** 源码验证；本轮未做授权下载；函数/模块：ROUTES。**来源：** [S002](#s002)、[S026](#s026)。
 
-
 <a id="r018"></a>
 
 #### R018 · PLOS ONE（官方直接入口）
 
-**本规格采用：** 纳入 P1；按本条 Host、内容类型及输入条件执行。
-
-**Host：** `journals.plos.org`  
-**表达式或提取位置：** `https://journals.plos.org/plosone/article/file?id={doi}&type=printable`
-
-**所需输入与解析：** 完整 DOI；期刊slug=plosone；官方PDF示例；其他PLOS期刊保留实际journal slug；HTML条件：构造URL不需要文章HTML；可能仍需处理响应中的中间页。
-
-**已列变体：** `type=manuscript返回XML，非PDF`
-
 **中间页或响应：** 普通HTTP响应/重定向。
-
-**访问条件：** OA；无需独立API key。
 
 **源实现范围：** 此官方示例支持PLOS ONE。其他期刊可按已验证slug映射扩展；不把type=print当作这里的官方值。
 
 **研究证据及模块：** 官方文档；未进行实际下载；函数/模块：官方Article PDF。**来源：** [S027](#s027)。
 
-
 <a id="r019"></a>
 
 #### R019 · Springer / BMC（在版候选变体）
 
-**本规格采用：** 条件性变体：只限材料支持的 Springer 在版场景，在常规候选失败后使用；不默认覆盖整个平台。
-
-**Host：** `link.springer.com`  
-**表达式或提取位置：** `https://link.springer.com/content/pdf/{doi}_reference.pdf`
-
-**所需输入与解析：** 完整 DOI + 已确认Springer平台；普通/content/pdf/{doi}.pdf失败后，该项目尝试alt_paths；HTML条件：构造URL不需要文章HTML；可能仍需处理响应中的中间页。
-
-**已列变体：** `/content/pdf/{doi}.pdf；官方Metadata示例另有/openurl/pdf?id=doi:{doi}`
-
 **中间页或响应：** 响应可能为正常PDF或访问挑战HTML。
-
-**访问条件：** OA或机构Session。
 
 **源实现范围：** 仅作为drpwchen记录的in-press场景变体；不能对所有/articles/*.pdf全局替换_reference，也不增加PDF版本比较。
 
 **研究证据及模块：** 源码验证；本轮未做授权下载；函数/模块：ROUTES.alt_paths; _proxy_pdf。**来源：** [S002](#s002)。
 
-
 ### A.2 额外标识符
-
 
 <a id="r020"></a>
 
 #### R020 · Oxford Academic
 
-**本规格采用：** 纳入 P2：只使用有依据的 resourceId 和文章资源类型；引用结果无 eprint 时转文章页面回退。
-
-**Host：** `academic.oup.com`  
-**表达式或提取位置：** `https://academic.oup.com/Citation/Download?resourceId={resourceId}&resourceType=3&citationFormat=2 → BibTeX eprint`
-
-**所需输入与解析：** 规范文章URL的末段resourceId；应核对实际资源ID；PaperMemory直接取文章URL最后一段作为resourceId，未验证末段格式；Citation返回BibTeX后读取eprint；HTML条件：已有所需ID时可构造或查询；ID来源见解析规则。
-
-**已列变体：** `DOM a.article-pdfLink href；citation_pdf_url`
-
 **中间页或响应：** Citation导出文本；最终PDF正常HTTP重定向。
-
-**访问条件：** 沿用机构Session；源码未证明Referer header通用必需。
 
 **源实现范围：** PaperMemory 的 eprint 缺失时回退到文章URL；该回退不是已获得PDF。需要先有数字ID且仅resourceType=3文章。并非DOI-only。 Silverchair 页面中的 a.article-pdfLink 保留为HTML回退。
 
 **研究证据及模块：** 源码验证（未进行本轮实站下载）；函数/模块：OupSource.parse / Silverchair.scrape。**来源：** [S028](#s028)、[S029](#s029)。
 
-
 <a id="r021"></a>
 
 #### R021 · Taylor & Francis eBooks / 章节
 
-**本规格采用：** 扩展参考：图书/章节及其 token 接口不纳入本版期刊论文默认链。
-
-**Host：** `www.taylorfrancis.com；api.taylorfrancis.com`  
-**表达式或提取位置：** `https://api.taylorfrancis.com/v4/content/{apiId}?apiVersion=4.0.1&filenamePrefix={ISBN}&render=false → JSON location`
-
-**所需输入与解析：** product._id；页面 #product-detail-page-state JSON；HTML条件：已有所需ID时可构造或查询；ID来源见解析规则。
-
-**已列变体：** `响应 type=webpdf 或 chapterpdf`
-
 **中间页或响应：** 页面客户端初始化 + JSON 内容接口。
-
-**访问条件：** 需要已有 _token cookie；API 请求 Authorization: idtoken {token}。
 
 **源实现范围：** 范围为图书/章节，与 tandfonline journals 分开。无 token 时完成元数据但不附 PDF；不能仅 DOI 直达。
 
 **研究证据及模块：** 源码验证；固定 commit 3fb4e794446763ac2053250112890631c428159f；未运行实站下载；函数/模块：scrape。**来源：** [S030](#s030)。
 
-
 <a id="r022"></a>
 
 #### R022 · JSTOR
 
-**本规格采用：** 纳入 P2；已有所需 ID 优先，缺失时只执行有依据的解析路径。
-
-**Host：** `www.jstor.org`  
-**表达式或提取位置：** `https://www.jstor.org/stable/pdfplus/{stable_id}.pdf`
-
-**所需输入与解析：** JSTOR stable_id；Parseland从/stable/{stable_id} URL转换；未新增DOI到stable ID resolver；HTML条件：已有所需ID时可构造或查询；ID来源见解析规则。
-
 **中间页或响应：** 依实际响应可能确认页；Parseland未实现专门确认交互。
-
-**访问条件：** 机构Session或OA；不能由URL构造推断授权。
 
 **源实现范围：** JabRef JstorFetcher在getFullTextFetchers中被注释，不能作为当前主路径佐证。
 
 **研究证据及模块：** 源码验证（未进行本轮实站下载）；函数/模块：transform_pdf_url。**来源：** [S017](#s017)、[S031](#s031)。
 
-
 <a id="r023"></a>
 
 #### R023 · Cell Press
 
-**本规格采用：** 纳入 P2；已有所需 ID 优先，缺失时只执行有依据的解析路径。
-
-**Host：** `www.cell.com`  
-**表达式或提取位置：** `https://www.cell.com/action/showPdf?pii={pii}`
-
-**所需输入与解析：** 有标点的PII或文章URL最后一段；PaperMemory.findCellPii从fulltext、pdfExtended、showPdf URL取PII；HTML条件：已有所需ID时可构造或查询；ID来源见解析规则。
-
-**已列变体：** `/{journal}/pdfExtended/{pii}；/action/showPdf?pii={pii}`
-
 **中间页或响应：** showPdf端点实际返回类型由平台决定。
-
-**访问条件：** 机构Session或OA。
 
 **源实现范围：** PaperMemory parse仍访问HTML取citation_doi；规则本身可在已有PII时构造，不证明通用DOI-only。
 
 **研究证据及模块：** 源码验证（未进行本轮实站下载）；函数/模块：findCellPii / CellSource.parse。**来源：** [S032](#s032)。
 
-
 <a id="r024"></a>
 
 #### R024 · ScienceDirect
-
-**本规格采用：** 纳入 P2；已有所需 ID 优先，缺失时只执行有依据的解析路径。
-
-**Host：** `www.sciencedirect.com`  
-**表达式或提取位置：** `https://www.sciencedirect.com/science/article/pii/{PII}/pdfft?download=true`
-
-**所需输入与解析：** PII；Crossref alternative-id经PII格式校验；或DOI登记/redirect目标的/pii/；已有API响应也可直接给scidir-pdf；HTML条件：已有所需ID时可构造或查询；ID来源见解析规则。
 
 **已列变体：** 普通 `/pdfft` 回退入口，页面 JSON `article.pdfDownload.urlMetadata`。
 
 **中间页或响应：** meta refresh；#redirect-message a；.PdfEmbed>object；明确JSON字段。
 
-**访问条件：** 相应ScienceDirect授权Session；官方API是独立权限渠道。
-
 **源实现范围：** 无需把HTML中间页放成每篇必经阶段。PII通常应使用规范化串；B类/旧PII及非标准值需校验；不能取alternative-id任意第一项。
 
 **研究证据及模块：** 原研究验证源码 `getPDFLink`、`parseIntermediatePDFPage`、`_crossref_pii`。实际入口顺序依据 PR #141 PDF 配对验收的 F27 诊断。[S002](#s002)、[S033](#s033)、[S025](#s025)、[F27 现场证据](https://github.com/dylaaan-booob/allfold/blob/cd848a467a73bc4f6cd1dffc34a658121fbbcee6/docs/pdf-pairing-acceptance.md#live-sciencedirect-reader-order)
-
 
 <a id="r025"></a>
 
 #### R025 · IEEE Xplore
 
-**本规格采用：** 纳入 P2；已有所需 ID 优先，缺失时只执行有依据的解析路径。
-
-**Host：** `ieeexplore.ieee.org`  
-**表达式或提取位置：** `https://ieeexplore.ieee.org/stampPDF/getPDF.jsp?tp=&arnumber={article_number}&ref=`
-
-**所需输入与解析：** article_number / arnumber；官方DOI metadata API返回article_number或pdf_url；已知/document/{id}、DOI登记目标或文章URL也可提供；HTML条件：已有所需ID时可构造或查询；ID来源见解析规则。
-
-**已列变体：** `/stamp/stamp.jsp?tp=&arnumber={id} 为阅读器入口`
-
 **中间页或响应：** 阅读器内iframe/frame或meta refresh。
-
-**访问条件：** 网页PDF使用机构Session/OA；metadata API另需API key。
 
 **源实现范围：** Zotero实际先解析stamp.jsp，未找到URL才使用getPDF.jsp。先尝试该已知ID端点是可复用选择；无通用DOI尾部=arnumber保证。
 
 **研究证据及模块：** 源码验证；本轮未做授权下载；函数/模块：scrape。**来源：** [S034](#s034)、[S035](#s035)、[S036](#s036)。
 
-
 <a id="r026"></a>
 
 #### R026 · ClinicalKey
 
-**本规格采用：** 条件性专用规则：具备 ClinicalKey 自身的标识符、访问权限与就绪会话时使用；本文不设计初始化流程。
-
-**Host：** `www.clinicalkey.com`  
-**表达式或提取位置：** `https://www.clinicalkey.com/service/content/pdf/watermarked/1-s2.0-{PII}.pdf?locale=zh_CN&searchIndex=`
-
-**所需输入与解析：** PII + ClinicalKey Session；Crossref alternative-id或DOI跳转PII；正常访问 /content/playBy/doi/?v={doi} 建立平台状态；HTML条件：已有所需ID时可构造或查询；ID来源见解析规则。
-
-**已列变体：** `locale等参数按站点页面实际值保留`
-
 **中间页或响应：** SPA初始化及机构选择；不只是普通HTTP重定向。
-
-**访问条件：** ClinicalKey自己的会话和该平台内容权限。
 
 **源实现范围：** 源码路径来自特定机构代理环境，locale=zh_CN、代理Host及登录实现不可泛化。拥有ScienceDirect权限不能推定ClinicalKey权限。
 
 **研究证据及模块：** 源码验证；本轮未做授权下载；函数/模块：_crossref_pii; _ck_pdf。**来源：** [S002](#s002)。
 
-
 <a id="r027"></a>
 
 #### R027 · MDPI CDN（有条件候选）
 
-**本规格采用：** 扩展待核：CDN 推导不默认启用；具备可靠元数据、slug 和明确文件命名边界后，才可形成限定子规则。固定两位卷号算法不采用。
-
-**Host：** `pub.mdpi-res.com; mdpi-res.com`  
-**表达式或提取位置：** `https://pub.mdpi-res.com/{slug}/{slug}-{volume}-{article5}/article_deploy/{slug}-{volume}-{article5}.pdf`
-
-**所需输入与解析：** journal slug + volume + article number；由已知出版元数据结合DOI后缀；drpwchen查询Crossref volume/container-title；Agents365使用固定2位卷号和short→slug映射；HTML条件：已有所需ID时可构造或查询；ID来源见解析规则。
-
-**已列变体：** `https://mdpi-res.com/d_attachment/{slug}/{slug}-{volume}-{article5}/article_deploy/{slug}-{volume}-{article5}.pdf`
-
 **中间页或响应：** CDN候选直接请求；失败回到meta。
-
-**访问条件：** OA；是否被接入层拦截取决实际响应。
 
 **源实现范围：** 固定2位volume算法对10.3390/admsci3030032（实际卷3、期3、页32–52）会误读卷30。两项目均是有限候选推导，不能当MDPI全平台规则。
 
 **研究证据及模块：** 源码验证；本轮未做授权下载；函数/模块：_mdpi_pdf_candidates; _mdpi_cdn_urls。**来源：** [S025](#s025)、[S037](#s037)、[S038](#s038)。
 
-
 ### A.3 已有文章 URL 转换
-
 
 <a id="r028"></a>
 
 #### R028 · Nature / Palgrave 历史期刊站
 
-**本规格采用：** 纳入 P2 的已有 URL 转换：仅匹配材料支持的旧路径，不提升为 Nature/Palgrave 全站 DOI 模板。
-
-**Host：** `www.nature.com; historical Palgrave hosts`  
-**表达式或提取位置：** `文章 URL 的 /full/ 或 /abs/ 换成 /pdf/，扩展名换 .pdf`
-
-**所需输入与解析：** 完整旧文章 URL；保留原 journal/volume/issue/文章路径；HTML条件：已有完整文章URL时不需要重新读取HTML。
-
-**已列变体：** `旧 /journal/.../full/{id}.html → /journal/.../pdf/{id}.pdf`
-
 **中间页或响应：** 无需另解析（旧 URL 结构匹配时）。
-
-**访问条件：** PDF 请求依目标站点授权；所读构造函数未规定额外请求头。
 
 **源实现范围：** 只对匹配旧结构的 URL；不能移植成全部 10.1038 或 10.1057 DOI 的直接模板。
 
 **研究证据及模块：** 源码验证；固定 commit 3fb4e794446763ac2053250112890631c428159f；未运行实站下载；函数/模块：getPdfUrl。**来源：** [S039](#s039)。
 
-
 <a id="r029"></a>
 
 #### R029 · IOPscience
 
-**本规格采用：** 纳入 P2：使用已知文章 URL 或已确认的现代 DOI-based 结构；保留完整多级 DOI 路径。
-
-**Host：** `iopscience.iop.org`  
-**表达式或提取位置：** `https://iopscience.iop.org/article/{doi}/pdf（DOI-based article 路径）；一般规则为文章 URL 去 /meta 和 query/hash 后 + /pdf`
-
-**所需输入与解析：** 文章 URL；现代路径可由完整 DOI 构造；已有文章 URL 或 DOI-based canonical form；HTML条件：已有完整文章URL时不需要重新读取HTML。
-
-**已列变体：** `旧 ISSN/volume/issue/article 路径同样可加 /pdf`
-
 **中间页或响应：** 未定义。
-
-**访问条件：** PDF 请求依目标站点授权；所读构造函数未规定额外请求头。
 
 **源实现范围：** 源码使用 url.replace 后 +/pdf；DOI模板是对已确认 /article/{doi} 结构的代入。DOI suffix 可能包含多级斜杠，不可只取最后段。
 
 **研究证据及模块：** 源码验证；固定 commit 3fb4e794446763ac2053250112890631c428159f；未运行实站下载；函数/模块：scrape。**来源：** [S040](#s040)。
 
-
 <a id="r030"></a>
 
 #### R030 · APS Journals / Physical Review
 
-**本规格采用：** 纳入 P2：需要已有文章 URL 或可靠 journal slug；不从任意 DOI 猜 slug。
-
-**Host：** `journals.aps.org`  
-**表达式或提取位置：** `https://journals.aps.org/{journal_slug}/pdf/{doi}`
-
-**所需输入与解析：** 完整文章 URL 或 journal_slug + DOI；/abstract/{doi} 路径替换为 /pdf/{doi}；HTML条件：已有完整文章URL时不需要重新读取HTML。
-
-**已列变体：** `/{journal_slug}/abstract/{doi} → /{journal_slug}/pdf/{doi}`
-
 **中间页或响应：** 未定义。
-
-**访问条件：** PDF 请求依目标站点授权；所读构造函数未规定额外请求头。
 
 **源实现范围：** Zotero 这里没有 DOI→journal_slug 表；不能仅由这一源码声称 DOI-only。其他项目/官方 link.aps.org/pdf/{doi} 可另行核查。 /export/{doi}?type=ris&download=true属于引文导出，不是PDF变体。
 
 **研究证据及模块：** 源码验证；固定 commit 3fb4e794446763ac2053250112890631c428159f；未运行实站下载；函数/模块：scrape。**来源：** [S041](#s041)。
 
-
 <a id="r031"></a>
 
 #### R031 · ASCO / JCO
 
-**本规格采用：** 纳入 P2 的 Host 限定 URL 转换，不据此新建所有 DOI 的无条件模板。
-
-**Host：** `ascopubs.org`  
-**表达式或提取位置：** `https://ascopubs.org/doi/pdfdirect/{doi}`
-
-**所需输入与解析：** DOI + 已确认的内容Host；从既有PDF/文章链接/doi/full/{doi}变换为/doi/pdfdirect/{doi}；HTML条件：已有完整文章URL时不需要重新读取HTML。
-
 **中间页或响应：** 目标可能PDF或访问控制HTML，依下载验证。
-
-**访问条件：** OA或机构Session。
 
 **源实现范围：** parseland实际只在HTML发现候选之后执行变换；抽出为DOI模板是基于源码的可迁移推断，不是源项目DOI-first执行证明。
 
 **研究证据及模块：** 源码验证（未进行本轮实站下载）；函数/模块：transform_pdf_url / parse_oa。**来源：** [S017](#s017)、[S018](#s018)。
-
 
 <a id="r032"></a>
 
 #### R032 · AHA Journals
 
-**本规格采用：** 纳入 P2 的 Host 限定 URL 转换，不以 DOI 前缀强行指定 AHA 或 LWW 平台。
-
-**Host：** `ahajournals.org`  
-**表达式或提取位置：** `https://ahajournals.org/doi/pdf/{doi}`
-
-**所需输入与解析：** DOI + 已确认的内容Host；从既有PDF/文章链接/doi/reader/{doi}变换为/doi/pdf/{doi}；HTML条件：已有完整文章URL时不需要重新读取HTML。
-
 **中间页或响应：** 目标可能PDF或访问控制HTML，依下载验证。
-
-**访问条件：** OA或机构Session。
 
 **源实现范围：** parseland实际只在HTML发现候选之后执行变换；抽出为DOI模板是基于源码的可迁移推断，不是源项目DOI-first执行证明。
 
 **研究证据及模块：** 源码验证（未进行本轮实站下载）；函数/模块：transform_pdf_url / parse_oa。**来源：** [S017](#s017)、[S018](#s018)。
-
 
 <a id="r033"></a>
 
 #### R033 · Healio
 
-**本规格采用：** 纳入 P2 的 Host 限定 URL 转换，不全局替换 epdf。
-
-**Host：** `journals.healio.com`  
-**表达式或提取位置：** `https://journals.healio.com/doi/pdf/{doi}`
-
-**所需输入与解析：** DOI + 已确认的内容Host；从既有PDF/文章链接/doi/epdf/{doi}变换为/doi/pdf/{doi}；HTML条件：已有完整文章URL时不需要重新读取HTML。
-
 **中间页或响应：** 目标可能PDF或访问控制HTML，依下载验证。
-
-**访问条件：** OA或机构Session。
 
 **源实现范围：** parseland实际只在HTML发现候选之后执行变换；抽出为DOI模板是基于源码的可迁移推断，不是源项目DOI-first执行证明。
 
 **研究证据及模块：** 源码验证（未进行本轮实站下载）；函数/模块：transform_pdf_url / parse_oa。**来源：** [S017](#s017)、[S018](#s018)。
-
 
 <a id="r034"></a>
 
 #### R034 · Chicago Journals
 
-**本规格采用：** 纳入 P2 的 Host 限定 URL 转换，不提升为共享 CMS 的通用 DOI 模板。
-
-**Host：** `journals.uchicago.edu`  
-**表达式或提取位置：** `https://journals.uchicago.edu/doi/pdf/{doi}`
-
-**所需输入与解析：** DOI + 已确认的内容Host；从既有PDF/文章链接/doi/full/{doi}变换为/doi/pdf/{doi}；HTML条件：已有完整文章URL时不需要重新读取HTML。
-
 **中间页或响应：** 目标可能PDF或访问控制HTML，依下载验证。
-
-**访问条件：** OA或机构Session。
 
 **源实现范围：** parseland实际只在HTML发现候选之后执行变换；抽出为DOI模板是基于源码的可迁移推断，不是源项目DOI-first执行证明。
 
 **研究证据及模块：** 源码验证（未进行本轮实站下载）；函数/模块：transform_pdf_url / parse_oa。**来源：** [S017](#s017)、[S018](#s018)。
 
-
 <a id="r035"></a>
 
 #### R035 · JMLR
 
-**本规格采用：** 已有 URL 时纳入 P2；不增加 JMLR 论文检索或 DOI 补查任务。
-
-**Host：** `jmlr.org`  
-**表达式或提取位置：** `https://jmlr.org/papers/volume{volume}/{jid}/{jid}.pdf`
-
-**所需输入与解析：** 文章路径volume与jid；将/papers/v{volume}/{jid}.html转为/papers/volume{volume}/{jid}/{jid}.pdf；HTML条件：已有完整文章URL时不需要重新读取HTML。
-
 **中间页或响应：** 无专门HTML中间页机制。
-
-**访问条件：** OA。
 
 **源实现范围：** PaperMemory同步用{articleStem}.bib获取元数据，PDF路径可由已知URL产生。DOI不普遍存在，独立的URL规则。
 
 **研究证据及模块：** 源码验证（未进行本轮实站下载）；函数/模块：JmlrSource.parse。**来源：** [S042](#s042)。
 
-
 <a id="r036"></a>
 
 #### R036 · PMLR
 
-**本规格采用：** 已有 URL 时纳入 P2；不增加 PMLR 论文检索或 DOI 补查任务。
-
-**Host：** `proceedings.mlr.press`  
-**表达式或提取位置：** `https://proceedings.mlr.press/v{volume}/{key}/{key}.pdf`
-
-**所需输入与解析：** v{volume}和文章key；由/v{volume}/{key}.html去.html后拼/{key}.pdf；HTML条件：已有完整文章URL时不需要重新读取HTML。
-
 **中间页或响应：** 不需要额外页面来计算URL；源项目仍读取HTML补元数据。
-
-**访问条件：** OA。
 
 **源实现范围：** URL结构规则，不是DOI-only；与统计/ML论文相关。
 
 **研究证据及模块：** 源码验证（未进行本轮实站下载）；函数/模块：PMLRSource.parse。**来源：** [S043](#s043)。
 
-
 ### A.4 HTML Meta / DOM
-
 
 <a id="r037"></a>
 
 #### R037 · Nature Portfolio（现代文章）
 
-**本规格采用：** 纳入 P3/P4；排除全站 DOI suffix 拼接与统一删点算法。
-
-**Host：** `www.nature.com`  
-**表达式或提取位置：** `citation_pdf_url；否则 a[data-track-action='download pdf']`
-
-**所需输入与解析：** 文章 URL 或 Document；先 Embedded Metadata；缺 PDF 才 getPdfUrl；HTML条件：需要文章HTML、DOM或页面状态。
-
-**已列变体：** `/articles/{article_id}.pdf；article_id 不总等于 DOI suffix`
-
 **中间页或响应：** 由页面给出链接。
-
-**访问条件：** PDF 请求依目标站点授权；所读构造函数未规定额外请求头。
 
 **源实现范围：** 直接 DOI suffix 模板并非该源码实现。反例 DOI onc.2011.282→onc2011282、sdata.2016.18→sdata201618；nsmb.1371/nprot.2006.52 又保留点号，不能全局删点。scrape 接入在 687–705。
 
 **研究证据及模块：** 源码验证；固定 commit 3fb4e794446763ac2053250112890631c428159f；未运行实站下载；函数/模块：getPdfUrl; scrape。**来源：** [S039](#s039)。
 
-
 <a id="r038"></a>
 
 #### R038 · BioMed Central
 
-**本规格采用：** 纳入 P3/P4；只读取目标论文页面及本条明确字段。
-
-**Host：** `*.biomedcentral.com`  
-**表达式或提取位置：** `citation_pdf_url`
-
-**所需输入与解析：** Document；HTML meta；HTML条件：需要文章HTML、DOM或页面状态。
-
-**已列变体：** `随 meta 指定`
-
 **中间页或响应：** 源码不解析中间页。
-
-**访问条件：** PDF 请求依目标站点授权；所读构造函数未规定额外请求头。
 
 **源实现范围：** 源码未提供独立 DOI 模板；出版商族同属 Springer Nature 不等于使用相同 Host/模板。
 
 **研究证据及模块：** 源码验证；固定 commit 3fb4e794446763ac2053250112890631c428159f；未运行实站下载；函数/模块：scrape。**来源：** [S044](#s044)。
-
 
 <a id="r039"></a>
 
@@ -1423,478 +978,221 @@ Atypon 共享有条件的路径选择；Silverchair 共享 PDF DOM 读取并保�
 
 **所需输入与解析：** P1 需要已确认 Host、期刊文章类型和 DOI；书籍、章节、会议及未知 Host 不获得这个共享模板。P3/P4 仍只读取目标论文页面。专用模板的 URL、查询参数和 DOI 请求拼写保持原规则。
 
-**已列变体：** `/doi/pdf/{doi}; /doi/epdf/{doi}; /doi/pdfplus/{doi}`
-
 **中间页或响应：** 仅 EMBO host 特判 pdfdirect。
-
-**访问条件：** PDF 请求依目标站点授权；所读构造函数未规定额外请求头。
 
 **源实现范围：** 源 `buildPdfUrl` 根据 DOM 选择路径。本机版本及现场出版版 PDF 入口对照用于扩展共用直达资格；不轮询三个变体，不复制 Translator 实现。共用优先级还适用于其他平台已有的直达候选与 Reader；不会为了排序提前打开新页面。
 
 **研究证据及模块：** 历史源码固定 commit `3fb4e794446763ac2053250112890631c428159f`，本机 Atypon Journals 更新日期 `2022-10-25 02:51:38`；具体实站覆盖及未验证 Host 见 [配对验收报告](https://github.com/dylaaan-booob/allfold/blob/cd848a467a73bc4f6cd1dffc34a658121fbbcee6/docs/pdf-pairing-acceptance.md)。**来源：** [S026](#s026)。
 
-
 <a id="r040"></a>
 
 #### R040 · RSC Publishing
 
-**本规格采用：** 过渡限制：使用当前文章实际给出的明确 Meta/下载入口；不将尚未确认的迁移后结构或旧路径推导为新规则。
-
-**Host：** `pubs.rsc.org`  
-**表达式或提取位置：** `citation_pdf_url（Embedded Metadata）`
-
-**所需输入与解析：** Document；HTML meta；HTML条件：需要文章HTML、DOM或页面状态。
-
-**已列变体：** `主文 PDF 与 .list__item-link 中 Supplementary information 分开`
-
 **中间页或响应：** 未定义。
-
-**访问条件：** PDF 请求依目标站点授权；所读构造函数未规定额外请求头。
 
 **源实现范围：** Zotero 本文件未直接构造 articlepdf/{year}/{journal}/{code}；不要把 supplementary PDF 误当主文规则。 官方公告列出2026-06-30迁移计划；本轮未独立确认完成后的PDF字段。
 
 **研究证据及模块：** 源码验证；固定 commit 3fb4e794446763ac2053250112890631c428159f；未运行实站下载；函数/模块：scrape。**来源：** [S045](#s045)。
 
-
 <a id="r041"></a>
 
 #### R041 · PLOS Journals
 
-**本规格采用：** 纳入 P3/P4；只读取目标论文页面及本条明确字段。
-
-**Host：** `journals.plos.org`  
-**表达式或提取位置：** `citation_pdf_url（Embedded Metadata）`
-
-**所需输入与解析：** Document；HTML meta；HTML条件：需要文章HTML、DOM或页面状态。
-
-**已列变体：** `PLOS journal slug 由当前页面给出`
-
 **中间页或响应：** 未定义。
-
-**访问条件：** PDF 请求依目标站点授权；所读构造函数未规定额外请求头。
 
 **源实现范围：** 源码没有 DOI suffix→journal slug 的直接映射；如果其他项目提供 article/file?id={doi}&type=print，需引用那一项目而非此文件。
 
 **研究证据及模块：** 源码验证；固定 commit 3fb4e794446763ac2053250112890631c428159f；未运行实站下载；函数/模块：scrape。**来源：** [S046](#s046)。
 
-
 <a id="r042"></a>
 
 #### R042 · MDPI
 
-**本规格采用：** 纳入 P3/P4；只读取目标论文页面及本条明确字段。
-
-**Host：** `www.mdpi.com`  
-**表达式或提取位置：** `citation_pdf_url（Embedded Metadata）`
-
-**所需输入与解析：** Document；HTML meta；HTML条件：需要文章HTML、DOM或页面状态。
-
-**已列变体：** `由页面指定主站或 CDN URL`
-
 **中间页或响应：** 未定义。
-
-**访问条件：** PDF 请求依目标站点授权；所读构造函数未规定额外请求头。
 
 **源实现范围：** Zotero 没有 DOI 后缀拆 volume/issue/article 的规则，也不硬编码 pub.mdpi-res.com；更适合把其他项目 CDN 推导标为有条件启发式。 测试反例：10.3390/admsci3030032 对应卷3期3、/2076-3387/3/3/32，固定两位卷数解析会误判；见L122–150。
 
 **研究证据及模块：** 源码验证；固定 commit 3fb4e794446763ac2053250112890631c428159f；未运行实站下载；函数/模块：scrape。**来源：** [S038](#s038)。
 
-
 <a id="r043"></a>
 
 #### R043 · Copernicus
 
-**本规格采用：** 纳入 P3/P4；只读取目标论文页面及本条明确字段。
-
-**Host：** `{journal}.copernicus.org`  
-**表达式或提取位置：** `citation_pdf_url（Embedded Metadata）`
-
-**所需输入与解析：** Document；HTML meta；HTML条件：需要文章HTML、DOM或页面状态。
-
-**已列变体：** `源码能把现成 .pdf URL 改 .html 读取 metadata`
-
 **中间页或响应：** 未定义。
-
-**访问条件：** PDF 请求依目标站点授权；所读构造函数未规定额外请求头。
 
 **源实现范围：** 测试展示 10.5194/{journal}-{vol}-{page}-{year} 对应 articles/{vol}/{page}/{year} 路径，但 translator 未将 DOI 拆成 PDF 模板；新 discussion/preprint DOI 不能沿用旧格式而不确认。
 
 **研究证据及模块：** 源码验证；固定 commit 3fb4e794446763ac2053250112890631c428159f；未运行实站下载；函数/模块：doWeb; scrape。**来源：** [S047](#s047)。
 
-
 <a id="r044"></a>
 
 #### R044 · ACS 当前 Silverchair 页面
 
-**本规格采用：** 纳入 P3/P4 的当前 ACS 规则；旧 DOI 模板另列 R072，不默认回试。
-
-**Host：** `pubs.acs.org`  
-**表达式或提取位置：** `a.article-pdfLink[href]`
-
-**所需输入与解析：** Document；resourceId/resourceType；特殊从 a[href*='/Citation/Download'] query 获取引文 ID；HTML条件：需要文章HTML、DOM或页面状态。
-
-**已列变体：** `新 /{journal}/article/...；旧 /doi/... 入口测试仍存在`
-
 **中间页或响应：** 本 translator 未指定。
-
-**访问条件：** PDF 请求依目标站点授权；所读构造函数未规定额外请求头。
 
 **源实现范围：** lastUpdated 2026-08-10；测试 937+ 含旧 /doi 入口，1146/1192 为新 jacsat/article 路径。旧 /doi/pdf/{doi} 是否保留服务器兼容由其他证据核查。
 
 **研究证据及模块：** 源码验证；固定 commit 3fb4e794446763ac2053250112890631c428159f；未运行实站下载；函数/模块：citationLinkParam; scrape。**来源：** [S029](#s029)。
 
-
 <a id="r045"></a>
 
 #### R045 · AIP 当前平台
 
-**本规格采用：** 纳入 P3/P4；只读取目标论文页面及本条明确字段。
-
-**Host：** `pubs.aip.org`  
-**表达式或提取位置：** `a.article-pdfLink[href]`
-
-**所需输入与解析：** Document；Silverchair DOM；HTML条件：需要文章HTML、DOM或页面状态。
-
-**已列变体：** `新 /{publisher}/{journal}/article/...`
-
 **中间页或响应：** 本 translator 未指定。
-
-**访问条件：** PDF 请求依目标站点授权；所读构造函数未规定额外请求头。
 
 **源实现范围：** 源码测试含 pubs.aip.org/avs/aqs/article/...；scitation.aip.org 的 AIP.js 属另一旧站规则。
 
 **研究证据及模块：** 源码验证；固定 commit 3fb4e794446763ac2053250112890631c428159f；未运行实站下载；函数/模块：scrape。**来源：** [S029](#s029)。
 
-
 <a id="r046"></a>
 
 #### R046 · JAMA Network
 
-**本规格采用：** 纳入 P3/P4；只读取目标论文页面及本条明确字段。
-
-**Host：** `jamanetwork.com`  
-**表达式或提取位置：** `a#pdf-link[data-article-url]；先尝试 a.article-pdfLink[href]`
-
-**所需输入与解析：** Document；article numeric ID；Silverchair DOM/属性；HTML条件：需要文章HTML、DOM或页面状态。
-
-**已列变体：** `/journals/{journal}/fullarticle/{article_id} 入口`
-
 **中间页或响应：** 本 translator 未指定。
-
-**访问条件：** PDF 请求依目标站点授权；所读构造函数未规定额外请求头。
 
 **源实现范围：** 针对所有 JAMA 的特殊属性分支为源码注释明确；仅 DOI 不能在这段实现中计算 article ID/最终 PDF。 Zotero Silverchair显式注释 all JAMA journals；不是DOI后缀推导。
 
 **研究证据及模块：** 源码验证；固定 commit 3fb4e794446763ac2053250112890631c428159f；未运行实站下载；函数/模块：scrape。**来源：** [S029](#s029)。
 
-
 <a id="r047"></a>
 
 #### R047 · Rockefeller University Press
 
-**本规格采用：** 纳入 P3/P4；只读取目标论文页面及本条明确字段。
-
-**Host：** `rupress.org`  
-**表达式或提取位置：** `a.article-pdfLink[href]`
-
-**所需输入与解析：** Document；Silverchair DOM；HTML条件：需要文章HTML、DOM或页面状态。
-
-**已列变体：** `article/article-abstract 入口`
-
 **中间页或响应：** 未指定。
-
-**访问条件：** PDF 请求依目标站点授权；所读构造函数未规定额外请求头。
 
 **源实现范围：** 固定 SHA 测试包含 JCB 页面；共享机制保留 Host，不能当统一 DOI 模板。
 
 **研究证据及模块：** 源码验证；固定 commit 3fb4e794446763ac2053250112890631c428159f；未运行实站下载；函数/模块：scrape。**来源：** [S029](#s029)。
 
-
 <a id="r048"></a>
 
 #### R048 · ASH / Blood
 
-**本规格采用：** 纳入 P3/P4；只读取目标论文页面及本条明确字段。
-
-**Host：** `ashpublications.org`  
-**表达式或提取位置：** `a.article-pdfLink[href]`
-
-**所需输入与解析：** Document；Silverchair DOM；HTML条件：需要文章HTML、DOM或页面状态。
-
-**已列变体：** `article/article-abstract 入口`
-
 **中间页或响应：** 未指定。
-
-**访问条件：** PDF 请求依目标站点授权；所读构造函数未规定额外请求头。
 
 **源实现范围：** 固定 SHA 测试包含 Blood 页面。
 
 **研究证据及模块：** 源码验证；固定 commit 3fb4e794446763ac2053250112890631c428159f；未运行实站下载；函数/模块：scrape。**来源：** [S029](#s029)。
 
-
 <a id="r049"></a>
 
 #### R049 · ARVO Journals
 
-**本规格采用：** 保留共享选择器能力，仅在当前页面确有合格正文入口时返回候选；材料测试没有 PDF 期望，不计作已确认下载覆盖。
-
-**Host：** `*.arvojournals.org`  
-**表达式或提取位置：** `a.article-pdfLink[href]`
-
-**所需输入与解析：** Document；Silverchair DOM；HTML条件：需要文章HTML、DOM或页面状态。
-
-**已列变体：** `article.aspx?articleid=...`
-
 **中间页或响应：** 未指定。
-
-**访问条件：** PDF 请求依目标站点授权；所读构造函数未规定额外请求头。
 
 **源实现范围：** 测试样本仅期望 Snapshot，无 PDF；说明检测/元数据支持不等同该测试 PDF 获取成功。
 
 **研究证据及模块：** 源码验证；固定 commit 3fb4e794446763ac2053250112890631c428159f；未运行实站下载；函数/模块：scrape。**来源：** [S029](#s029)。
 
-
 <a id="r050"></a>
 
 #### R050 · GeoScienceWorld
 
-**本规格采用：** 保留共享选择器能力及内容类型限制；章节案例不扩展默认论文范围，不计作已确认 PDF 下载覆盖。
-
-**Host：** `pubs.geoscienceworld.org`  
-**表达式或提取位置：** `a.article-pdfLink[href]`
-
-**所需输入与解析：** Document；Silverchair DOM；HTML条件：需要文章HTML、DOM或页面状态。
-
-**已列变体：** `article / chapter / chapter-abstract`
-
 **中间页或响应：** 未指定。
-
-**访问条件：** PDF 请求依目标站点授权；所读构造函数未规定额外请求头。
 
 **源实现范围：** 测试有书籍章节，非 DOI-only；该测试不期望 PDF，不能据此声称可下载覆盖。
 
 **研究证据及模块：** 源码验证；固定 commit 3fb4e794446763ac2053250112890631c428159f；未运行实站下载；函数/模块：scrape。**来源：** [S029](#s029)。
 
-
 <a id="r051"></a>
 
 #### R051 · Cambridge Core
 
-**本规格采用：** 期刊纳入 P3/P4；书籍/章节分支仅作扩展参考，历史 DOI shortcut 不默认采用。
-
-**Host：** `www.cambridge.org`  
-**表达式或提取位置：** `期刊：citation_pdf_url；图书/章节：meta name contains citation_pdf_url 或 .actions a[target='_blank'][href*='.pdf']`
-
-**所需输入与解析：** Document；图书引用另需 productID；meta/DOM；productID 来自 URL 最后段；HTML条件：需要文章HTML、DOM或页面状态。
-
-**已列变体：** `core/services/aop-easybib/export 用于 RIS，不是 PDF`
-
 **中间页或响应：** 本 translator 未指定。
-
-**访问条件：** PDF 请求依目标站点授权；所读构造函数未规定额外请求头。
 
 **源实现范围：** 图书引用 ID 与 PDF URL 各自独立。期刊主路径委托 Embedded Metadata；未发现通用 DOI→PDF 模板。 历史pubpatterns仅用DOI尾缀插入content/view的写法未获当前实现交叉确认，单列历史，不升级。
 
 **研究证据及模块：** 源码验证；固定 commit 3fb4e794446763ac2053250112890631c428159f；未运行实站下载；函数/模块：scrape。**来源：** [S048](#s048)。
 
-
 <a id="r052"></a>
 
 #### R052 · HighWire 2.0 / BMJ 系
 
-**本规格采用：** 纳入 P3/P4；只读取目标论文页面及本条明确字段。
-
-**Host：** `各 journal Host，如 bmj.com 及其子域`  
-**表达式或提取位置：** `citation_pdf_url（Embedded Metadata）`
-
-**所需输入与解析：** Document；HTML meta；HTML条件：需要文章HTML、DOM或页面状态。
-
-**已列变体：** `/content/...；.full.pdf+html 阅读器`
-
 **中间页或响应：** 若用户已在 .full.pdf+html，回到文章页面读取元数据。
-
-**访问条件：** PDF 请求依目标站点授权；所读构造函数未规定额外请求头。
 
 **源实现范围：** 这不是用 DOI 推导 volume/issue/page；共享点是 metadata/页面标志。阅读器分支 435–437。 不把某一期刊的/content/journal/*.full.pdf路径推广到所有HighWire站点。
 
 **研究证据及模块：** 源码验证；固定 commit 3fb4e794446763ac2053250112890631c428159f；未运行实站下载；函数/模块：addEmbMeta; doWeb。**来源：** [S049](#s049)。
 
-
 <a id="r053"></a>
 
 #### R053 · Optica / OSA
 
-**本规格采用：** 纳入 P3/P4；只读取目标论文页面及本条明确字段。
-
-**Host：** `opg.optica.org；旧 osapublishing.org`  
-**表达式或提取位置：** `citation_pdf_url 或 #link-pdf → 中间页 frame src / gotourl → PDF`
-
-**所需输入与解析：** Document；中间页 URL；frame:not(:first-of-type)[src] 或中间页 query gotourl；HTML条件：需要文章HTML、DOM或页面状态。
-
-**已列变体：** `直接 PDF 时保留原 pdfPageURL`
-
 **中间页或响应：** frame 型中间页，区别于普通 iframe/embed。
-
-**访问条件：** PDF 请求依目标站点授权；所读构造函数未规定额外请求头。
 
 **源实现范围：** 源码先 requestDocument 判断是否 HTML。解析不到时仍保留 pdfPageURL 以报告附件失败；这不是验证码解决方案。
 
 **研究证据及模块：** 源码验证；固定 commit 3fb4e794446763ac2053250112890631c428159f；未运行实站下载；函数/模块：scrape。**来源：** [S050](#s050)。
 
-
 <a id="r054"></a>
 
 #### R054 · De Gruyter Brill
 
-**本规格采用：** 纳入 P3/P4；只读取目标论文页面及本条明确字段。
-
-**Host：** `www.degruyterbrill.com`  
-**表达式或提取位置：** `a.downloadPdf[href]`
-
-**所需输入与解析：** Document；DOM；HTML条件：需要文章HTML、DOM或页面状态。
-
-**已列变体：** `按平台给出的 document/download 路径`
-
 **中间页或响应：** 未指定。
-
-**访问条件：** PDF 请求依目标站点授权；所读构造函数未规定额外请求头。
 
 **源实现范围：** 源码清空 EM 附件后以该 DOM 链接重新设置；旧 degruyter.com DOI模板不能无条件覆盖新 Host。
 
 **研究证据及模块：** 源码验证；固定 commit 3fb4e794446763ac2053250112890631c428159f；未运行实站下载；函数/模块：scrape。**来源：** [S051](#s051)。
 
-
 <a id="r055"></a>
 
 #### R055 · Emerald Insight
 
-**本规格采用：** 纳入 P3/P4；只读取目标论文页面及本条明确字段。
-
-**Host：** `www.emerald.com`  
-**表达式或提取位置：** `a.intent_pdf_link[href]；已在 full/pdf? 页面时沿用当前 URL`
-
-**所需输入与解析：** Document；DOM；HTML条件：需要文章HTML、DOM或页面状态。
-
-**已列变体：** `full/pdf?`
-
 **中间页或响应：** 未指定。
-
-**访问条件：** PDF 请求依目标站点授权；所读构造函数未规定额外请求头。
 
 **源实现范围：** XSRF cookie/token 在本源码用于 RIS citation 请求，不能误写为 PDF 请求必须具备该 header。 历史/doi/pdfplus/{doi}不可当作当前唯一规则；源码当前明确使用页面入口。
 
 **研究证据及模块：** 源码验证；固定 commit 3fb4e794446763ac2053250112890631c428159f；未运行实站下载；函数/模块：scrape。**来源：** [S052](#s052)。
 
-
 <a id="r056"></a>
 
 #### R056 · Brill
 
-**本规格采用：** 纳入 P3/P4；只读取目标论文页面及本条明确字段。
-
-**Host：** `brill.com；referenceworks.brill.com`  
-**表达式或提取位置：** `citation_pdf_url（Embedded Metadata）`
-
-**所需输入与解析：** Document；HTML meta；HTML条件：需要文章HTML、DOM或页面状态。
-
-**已列变体：** `按页面实际路径`
-
 **中间页或响应：** 未指定。
-
-**访问条件：** PDF 请求依目标站点授权；所读构造函数未规定额外请求头。
 
 **源实现范围：** 不是 De Gruyter Brill 同一规则。特定 bibliography 分支另处理引用。
 
 **研究证据及模块：** 源码验证；固定 commit 3fb4e794446763ac2053250112890631c428159f；未运行实站下载；函数/模块：scrape。**来源：** [S053](#s053)。
 
-
 <a id="r057"></a>
 
 #### R057 · eLife
 
-**本规格采用：** 纳入 P3/P4；只读取目标论文页面及本条明确字段。
-
-**Host：** `elifesciences.org`  
-**表达式或提取位置：** `.article-download-list a[href]`
-
-**所需输入与解析：** Document；DOM；引用用当前 URL 去 vN 后 + .ris；HTML条件：需要文章HTML、DOM或页面状态。
-
-**已列变体：** `版本可能体现在服务器返回 URL`
-
 **中间页或响应：** 未指定。
-
-**访问条件：** PDF 请求依目标站点授权；所读构造函数未规定额外请求头。
 
 **源实现范围：** 源码不直接用 DOI suffix 拼 elife-{id}-vN.pdf；版本和文件名由页面链接提供。
 
 **研究证据及模块：** 源码验证；固定 commit 3fb4e794446763ac2053250112890631c428159f；未运行实站下载；函数/模块：scrape。**来源：** [S054](#s054)。
 
-
 <a id="r058"></a>
 
 #### R058 · Thieme Connect
 
-**本规格采用：** 纳入 P3/P4；只读取目标论文页面及本条明确字段。
-
-**Host：** `www.thieme-connect.com`  
-**表达式或提取位置：** `citation_pdf_url（Embedded Metadata）`
-
-**所需输入与解析：** Document；HTML meta；HTML条件：需要文章HTML、DOM或页面状态。
-
-**已列变体：** `/products/... 页面`
-
 **中间页或响应：** 未指定。
-
-**访问条件：** PDF 请求依目标站点授权；所读构造函数未规定额外请求头。
 
 **源实现范围：** 通过 Embedded Metadata 主路径读 citation_pdf_url；源码未提供独立 DOI 模板。
 
 **研究证据及模块：** 源码验证；固定 commit 3fb4e794446763ac2053250112890631c428159f；未运行实站下载；函数/模块：scrape。**来源：** [S055](#s055)。
 
-
 <a id="r059"></a>
 
 #### R059 · Microbiology Society Journals
 
-**本规格采用：** 纳入 P4，读取明确 PDF 表单 action；不自行增加源码未提供依据的 POST 提交行为。
-
-**Host：** `*.microbiologyresearch.org`  
-**表达式或提取位置：** `.download-pdf form.ft-download-content__form--pdf[action]`
-
-**所需输入与解析：** Document；读取下载表单 action；HTML条件：需要文章HTML、DOM或页面状态。
-
-**已列变体：** `HTML 表单 action，非普通 anchor`
-
 **中间页或响应：** 源码直接将 action 当 PDF 候选。
-
-**访问条件：** PDF 请求依目标站点授权；所读构造函数未规定额外请求头。
 
 **源实现范围：** 新增可复用 DOM 形态：form[action]。源码没有复制表单提交方法/参数，不应无据推广为需要 POST。
 
 **研究证据及模块：** 源码验证；固定 commit 3fb4e794446763ac2053250112890631c428159f；未运行实站下载；函数/模块：scrape。**来源：** [S056](#s056)。
 
-
 <a id="r060"></a>
 
 #### R060 · LWW / Ovid Journals
 
-**本规格采用：** 条件性专用规则：已有合法 LWW/Ovid 页面和上下文时解析；OCE 回退须单独满足该平台条件。
-
-**Host：** `journals.lww.com; pdfs.journals.lww.com`  
-**表达式或提取位置：** `/{journal}/_layouts/15/oaks.journals/downloadpdf.aspx?trckng_src_pg=ArticleViewer&an={AN} → pdfDownloadDetails.pdfUrl`
-
-**所需输入与解析：** AN + journal slug + 动态签名URL；文章页PDFDownloadInit/页面文本提取AN；viewer中读取pdfUrl；HTML条件：需要文章HTML、DOM或页面状态。
-
-**已列变体：** `Ovid OCE作为另一内容平台的条件性回退`
-
 **中间页或响应：** 下载viewer HTML→动态签名PDF；需要保留请求上下文。
-
-**访问条件：** 在该项目代理环境中，最终请求Referer为downloadpdf.aspx。
 
 **源实现范围：** AN形如8位-9位-5位；签名地址不能从DOI自行计算，也不宜作为永久模板。Referer必需是该项目记录的条件，未证明所有LWW访问环境一致。
 
 **研究证据及模块：** 源码验证；本轮未做授权下载；函数/模块：_lww_ovid_pdf; _ovid_oce_pdf。**来源：** [S002](#s002)。
-
 
 <a id="r061"></a>
 
@@ -1902,7 +1200,6 @@ Atypon 共享有条件的路径选择；Silverchair 共享 PDF DOM 读取并保�
 
 **本规格采用：** 本条保留 P3/P4 DOM 线索；直达入口使用共用 [R039](#r039)，不增加 SIAM 专用性能分支。所有候选适用共用直达优先级，失败后仍可进入 Reader 与 P5。
 
-**Host：** `epubs.siam.org`  
 **表达式或提取位置：** 已确认 DOM 中的 `/doi/pdf/{doi}`、`/doi/epdf/{doi}`、`/doi/pdfplus/{doi}`。
 
 **所需输入与解析：** 本条读取文章 DOI URL + 目标论文 DOM；已识别 Host 的期刊 DOI 直达资格由 R039 共用规则处理。
@@ -1911,240 +1208,115 @@ Atypon 共享有条件的路径选择；Silverchair 共享 PDF DOM 读取并保�
 
 **中间页或响应：** 依响应。
 
-**访问条件：** 机构Session或OA。
-
 **源实现范围：** 本机 Atypon Journals `2022-10-25 02:51:38` 的 `buildPdfUrl` 按 DOM 线索选择路径。真实 Connector 已从当前 SIAM `/doi/pdf/` 保存出版版；Allfold 将该证据用于共用入口选择，保留原 Session、Service 与保存终点，未复制 Translator 源码。
 
 **研究证据及模块：** PR #141 的具体样本、修复前后版本及现场结果见 [配对验收报告](https://github.com/dylaaan-booob/allfold/blob/cd848a467a73bc4f6cd1dffc34a658121fbbcee6/docs/pdf-pairing-acceptance.md)。历史源码依据仍为 `buildPdfUrl`。**来源：** [S026](#s026)。
 
-
 ### A.5 历史候选：默认不启用
-
 
 <a id="r062"></a>
 
 #### R062 · Hindawi 旧平台
 
-**本规格采用：** 历史材料；不进入默认发现链，也不作为默认失败后的追加候选池。
-
-**Host：** `www.hindawi.com`  
-**表达式或提取位置：** `citation_pdf_url（Embedded Metadata）`
-
-**所需输入与解析：** Document；HTML meta；HTML条件：取决于历史规则；未确认为当前通用途径。
-
-**已列变体：** `旧 journals/{slug}/{year}/{id} 页面`
-
 **中间页或响应：** 未定义。
-
-**访问条件：** PDF 请求依目标站点授权；所读构造函数未规定额外请求头。
 
 **源实现范围：** 该文件 lastUpdated 2021，旧 Hindawi host 的元数据方法；未提供通用 DOI→PDF 模板。迁移后 Wiley 路径应另由实际平台规则处理。
 
 **研究证据及模块：** 源码验证；固定 commit 3fb4e794446763ac2053250112890631c428159f；未运行实站下载；函数/模块：scrape。**来源：** [S057](#s057)。
 
-
 <a id="r063"></a>
 
 #### R063 · EMBO Press 旧 Atypon 路径
 
-**本规格采用：** 历史材料；不进入默认发现链，也不作为默认失败后的追加候选池。
-
-**Host：** `www.embopress.org`  
-**表达式或提取位置：** `匹配 /pdf/ 或 /epdf/ 改 /pdfdirect/，追加 download=true`
-
-**所需输入与解析：** 文章 DOI URL + DOM；Atypon buildPdfUrl 中 host 精确特判；HTML条件：取决于历史规则；未确认为当前通用途径。
-
-**已列变体：** `/doi/pdfdirect/{doi}?download=true`
-
 **中间页或响应：** 避免嵌入式阅读器。
-
-**访问条件：** PDF 请求依目标站点授权；所读构造函数未规定额外请求头。
 
 **源实现范围：** 该特判只匹配 www.embopress.org。不要推广到所有 epdf，也不要假定出版社迁移后仍使用旧 Host。
 
 **研究证据及模块：** 源码验证；固定 commit 3fb4e794446763ac2053250112890631c428159f；未运行实站下载；函数/模块：buildPdfUrl。**来源：** [S026](#s026)。
 
-
 <a id="r064"></a>
 
 #### R064 · Cell Press 旧期刊下载桥接
 
-**本规格采用：** 历史材料；不进入默认发现链，也不作为默认失败后的追加候选池。
-
-**Host：** `*.cell.com`  
-**表达式或提取位置：** `Embedded Metadata PDF → HTML 中 redirectToScienceURL 的 input value，或追加 intermediate=true`
-
-**所需输入与解析：** Document；EM PDF URL；按两种 onload 标志区分中间页；HTML条件：取决于历史规则；未确认为当前通用途径。
-
-**已列变体：** `ScienceDirect 转接；trackPDFDownload 页面`
-
 **中间页或响应：** HTML/JavaScript 模板识别。
-
-**访问条件：** PDF 请求依目标站点授权；所读构造函数未规定额外请求头。
 
 **源实现范围：** 源码机制确实接入附件路径；文件历史较旧，特征存在性须按当前页面验证。不可把任意 JS 赋值都当可执行跳转。
 
 **研究证据及模块：** 源码验证；固定 commit 3fb4e794446763ac2053250112890631c428159f；未运行实站下载；函数/模块：scrape。**来源：** [S058](#s058)。
 
-
 <a id="r065"></a>
 
 #### R065 · BioOne 旧 Atypon 页面
 
-**本规格采用：** 历史材料；不进入默认发现链，也不作为默认失败后的追加候选池。
-
-**Host：** `www.bioone.org`  
-**表达式或提取位置：** `/action/showCitFormats?doi={doi} → /doi/pdf/{doi}`
-
-**所需输入与解析：** 引用导出页面 URL；URL 路径转换；HTML条件：取决于历史规则；未确认为当前通用途径。
-
-**已列变体：** `旧 DOI 路径`
-
 **中间页或响应：** 未指定。
-
-**访问条件：** PDF 请求依目标站点授权；所读构造函数未规定额外请求头。
 
 **源实现范围：** 老 translator 目标仅 www.bioone.org/s；不能据此保证当前 BioOne Complete 新站路径可直接使用。
 
 **研究证据及模块：** 源码验证；固定 commit 3fb4e794446763ac2053250112890631c428159f；未运行实站下载；函数/模块：scrape。**来源：** [S059](#s059)。
 
-
 <a id="r066"></a>
 
 #### R066 · SPIE Digital Library（历史规则）
 
-**本规格采用：** 历史材料；不进入默认发现链，也不作为默认失败后的追加候选池。
-
-**Host：** `www.spiedigitallibrary.org`  
-**表达式或提取位置：** `https://www.spiedigitallibrary.org/journalIssue/Download?fullDOI={doi}`
-
-**所需输入与解析：** 完整DOI；pubpatterns src/spie.json；HTML条件：取决于历史规则；未确认为当前通用途径。
-
 **中间页或响应：** 未知；历史规则标记cookies=true。
-
-**访问条件：** 历史数据标记cookies=true；是否必需及当前条件未独立验证。
 
 **源实现范围：** 2020规则，fulltext ftd_doi示例包括SPIE会议论文与期刊；本轮没有2026端点有效性证据。
 
 **研究证据及模块：** 源码验证（未进行本轮实站下载）；函数/模块：pub_spie = pub_factory1。**来源：** [S060](#s060)。
 
-
 <a id="r067"></a>
 
 #### R067 · Pensoft（历史规则）
 
-**本规格采用：** 历史材料；不进入默认发现链，也不作为默认失败后的追加候选池。
-
-**Host：** `{journal}.pensoft.net`  
-**表达式或提取位置：** `https://{journal}.pensoft.net/article/{trailing_integer}/download/pdf/`
-
-**所需输入与解析：** DOI末尾数字 + 期刊Host；pubpatterns journals按ISSN匹配Host，DOI regex [0-9]+$；HTML条件：取决于历史规则；未确认为当前通用途径。
-
 **中间页或响应：** 无专用。
-
-**访问条件：** OA。
 
 **源实现范围：** 历史库的RIO条目pdf字段错误指向/download/xml/，应排除；不能将所有Pensoft Host由DOI前缀直接推导。
 
 **研究证据及模块：** 源码验证（未进行本轮实站下载）；函数/模块：pub_pensoft。**来源：** [S061](#s061)、[S062](#s062)。
 
-
 <a id="r068"></a>
 
 #### R068 · PeerJ（历史规则）
-
-**本规格采用：** 历史材料；不进入默认发现链，也不作为默认失败后的追加候选池。
-
-**Host：** `peerj.com`  
-**表达式或提取位置：** `https://peerj.com/articles/{id}.pdf；CS: https://peerj.com/articles/cs-{id}.pdf`
-
-**所需输入与解析：** DOI尾部数字 + journal类型；pubpatterns按ISSN区分PeerJ/Computer Science/Preprints；HTML条件：取决于历史规则；未确认为当前通用途径。
-
-**已列变体：** `/preprints/{id}.pdf`
-
-**访问条件：** OA。
 
 **源实现范围：** 2020规则；不合并普通PeerJ、CS及旧preprints。
 
 **研究证据及模块：** 源码验证（未进行本轮实站下载）；函数/模块：pub_peerj = pub_factory2。**来源：** [S063](#s063)。
 
-
 <a id="r069"></a>
 
 #### R069 · Thieme
 
-**本规格采用：** 历史材料；不进入默认发现链，也不作为默认失败后的追加候选池。
-
-**Host：** `www.thieme-connect.com`  
-**表达式或提取位置：** `https://www.thieme-connect.com/products/ejournals/pdf/{doi}.pdf`
-
-**所需输入与解析：** 完整DOI；pubpatterns 2020按期刊ISSN列出的模板；Zotero当前Thieme仍走Embedded Metadata；HTML条件：取决于历史规则；未确认为当前通用途径。
-
 **中间页或响应：** 未知；缺少该直达模板2026实站佐证。
-
-**访问条件：** OA或机构Session。
 
 **源实现范围：** 将直达模板标历史候选；当前稳妥证据为citation_pdf_url回退。
 
 **研究证据及模块：** 源码验证（未进行本轮实站下载）；函数/模块：Thieme.scrape / pubpatterns。**来源：** [S064](#s064)、[S055](#s055)。
 
-
 <a id="r070"></a>
 
 #### R070 · Trans Tech / Scientific.Net（历史规则）
 
-**本规格采用：** 历史材料；不进入默认发现链，也不作为默认失败后的追加候选池。
-
-**Host：** `www.scientific.net`  
-**表达式或提取位置：** `http://{DOI中从www.scientific.net开始的后缀}.pdf`
-
-**所需输入与解析：** 形如10.4028/www.scientific.net/MSF.702-703.774的DOI；pubpatterns regex www.scientific.net.+；HTML条件：取决于历史规则；未确认为当前通用途径。
-
 **中间页或响应：** 未知。
-
-**访问条件：** 不能依历史JSON open_access=true断言全部免费。
 
 **源实现范围：** 仅匹配包含域名的历史DOI结构；不得对任意10.4028 DOI套用。
 
 **研究证据及模块：** 源码验证（未进行本轮实站下载）；函数/模块：pub_transtech = pub_factory1。**来源：** [S065](#s065)。
 
-
 <a id="r071"></a>
 
 #### R071 · Cambridge Core（旧直达候选）
 
-**本规格采用：** 历史材料；不进入默认发现链，也不作为默认失败后的追加候选池。
-
-**Host：** `www.cambridge.org`  
-**表达式或提取位置：** `https://www.cambridge.org/core/services/aop-cambridge-core/content/view/{DOI最后一段}`
-
-**所需输入与解析：** DOI末尾[A-Za-z0-9\-.]+；pubpatterns src/cambridge.json；HTML条件：取决于历史规则；未确认为当前通用途径。
-
 **中间页或响应：** 未知；该路径本身不保证PDF。
-
-**访问条件：** 历史cookies=true。
 
 **源实现范围：** Zotero当前Core实现未采用此模板；不得升级为2026通用DOI直达规则。
 
 **研究证据及模块：** 源码验证（未进行本轮实站下载）；函数/模块：pubpatterns。**来源：** [S066](#s066)、[S048](#s048)。
 
-
 <a id="r072"></a>
 
 #### R072 · ACS（旧 DOI 模板候选）
 
-**本规格采用：** 历史材料；不进入默认发现链，也不作为默认失败后的追加候选池。
-
-**Host：** `pubs.acs.org`  
-**表达式或提取位置：** `https://pubs.acs.org/doi/pdf/{doi}`
-
-**所需输入与解析：** 完整 DOI；Agents365 / JabRef中的已有模板；当前ACS另有Silverchair路径；HTML条件：取决于历史规则；未确认为当前通用途径。
-
-**已列变体：** `当前 a.article-pdfLink；新文章路径/{journal}/article/...`
-
 **中间页或响应：** 可能兼容redirect，当前兼容范围未确认。
-
-**访问条件：** 机构Session或OA。
 
 **源实现范围：** ACS官方确认2026-07-24迁移到Silverchair。旧模板的代码存在不证明迁移后普遍有效。
 
@@ -2166,297 +1338,143 @@ Atypon 共享有条件的路径选择；Silverchair 共享 PDF DOM 读取并保�
 
 ## 附录 B：17 条接口或服务记录
 
-本节保留研究材料中的端点、返回格式、凭证要求和证据等级；“采用处置”表示其在本规格中的角色。服务名称含 fulltext、Open Access 或 TDM，不代表返回 PDF。
-
+端点、输入、授权与采用状态见 [API 目录记录](../src/allfold/pdf_catalog.py)。以下保留证据与适用限制。仅凭接口名称不能确认输出为 PDF。
 
 <a id="api01"></a>
 
 ### API01 · DOI Proxy
 
-**采用处置：** 默认可用的条件性查询能力；不要求每篇调用。
-
-**端点或字段：** `https://doi.org/api/handles/{doi}?type=URL`
-
-**输入 / HTML 条件：** DOI；不需要文章HTML。
-
-**授权与输出：** 无API key参数；JSON中的 values[type=URL].data.value。
-
 **限制与原研究核查范围：** 官方文档确认。只给注册目标URL，可能仍需HTTP跳转；适合条件性ID解析。 Wiley官方SDK使用Handle API核查DOI；将登记URL解释为PII等平台ID仍需独立的识别规则。；未测试实际授权下载。
 
 **证据：** 官方文档已读。**来源：** [S068](#s068)、[S069](#s069)、[S070](#s070)、[S071](#s071)、[S072](#s072)、[S073](#s073)。
-
 
 <a id="api02"></a>
 
 ### API02 · Crossref REST
 
-**采用处置：** 默认可用的条件性查询能力；优先复用已有目标记录。
-
-**端点或字段：** `https://api.crossref.org/works/{doi} → alternative-id、link[]、普通资源URL`
-
-**输入 / HTML 条件：** DOI；不需要。
-
-**授权与输出：** 元数据服务；全文链接权限由承载站控制。
-
 **限制与原研究核查范围：** link按 content-type/intended-application区分，不把TDM XML当PDF。；未测试实际授权下载。
 
 **证据：** 官方文档已读。**来源：** [S074](#s074)、[S075](#s075)、[S076](#s076)。
-
 
 <a id="api03"></a>
 
 ### API03 · IEEE Xplore Metadata
 
-**采用处置：** 已有凭证时可选；缺凭证跳过。
-
-**端点或字段：** `https://ieeexploreapi.ieee.org/api/v1/search/articles?doi={doi}&apikey={key}`
-
-**输入 / HTML 条件：** DOI；不需要。
-
-**授权与输出：** API key；JSON/XML；article_number、pdf_url（仅有值的字段返回）。
-
 **限制与原研究核查范围：** 官方参数/输出表。；未测试实际授权下载。
 
 **证据：** 官方文档已读。**来源：** [S035](#s035)、[S036](#s036)、[S077](#s077)、[S078](#s078)。
-
 
 <a id="api04"></a>
 
 ### API04 · IEEE DOI Metadata
 
-**采用处置：** 已有凭证时可选；本规格不要求新增批量请求调度。
-
-**端点或字段：** `/api/v1/articles/doi/{DOI_Values}`
-
-**输入 / HTML 条件：** DOI列表，最多25；不需要。
-
-**授权与输出：** API key；JSON/XML。
-
 **限制与原研究核查范围：** 官方交互API文档明确列出；未实际发key请求。；未测试实际授权下载。
 
 **证据：** 官方文档已读。**来源：** [S077](#s077)。
-
 
 <a id="api05"></a>
 
 ### API05 · IEEE Open Access fulltext
 
-**采用处置：** 仅作格式边界参考；不把 fulltext 接口直接当原始 PDF。
-
-**端点或字段：** `/api/v1/search/document/{article_number}/fulltext`
-
-**输入 / HTML 条件：** article_number；不需要。
-
-**授权与输出：** API key；文档列JSON/XML。
-
 **限制与原研究核查范围：** 不能因为叫fulltext就当成原始PDF下载端点；PDF来源采用 metadata pdf_url 或已核查网页路由。；未测试实际授权下载。
 
 **证据：** 官方文档已读。**来源：** [S036](#s036)、[S077](#s077)、[S078](#s078)。
-
 
 <a id="api06"></a>
 
 ### API06 · Elsevier Article Retrieval
 
-**采用处置：** 已有合格凭证和内容权限时可选；不替代网页 Session 的权限定义。
-
-**端点或字段：** `https://api.elsevier.com/content/article/doi/{doi} 或 .../pii/{pii}，Accept PDF`
-
-**输入 / HTML 条件：** DOI或PII；亦支持 EID/Scopus ID/PubMed ID；不需要。
-
-**授权与输出：** X-ELS-APIKey；可选Insttoken/Authtoken/OAuth；内容及格式权限；PDF/XML/JSON/plain等。
-
 **限制与原研究核查范围：** 当前WADL明确PDF并说明303/307重定向；API key单独不足。；未测试实际授权下载。
 
 **证据：** 官方文档已读。**来源：** [S079](#s079)、[S080](#s080)、[S081](#s081)。
-
 
 <a id="api07"></a>
 
 ### API07 · Wiley TDM
 
-**采用处置：** 已有独立 token 和权限时可选；普通 Wiley 网页候选不依赖此 token。
-
-**端点或字段：** `https://api.wiley.com/onlinelibrary/tdm/v1/articles/{encoded_doi}`
-
-**输入 / HTML 条件：** DOI；不需要。
-
-**授权与输出：** Wiley-TDM-Client-Token；须另取得token与相关订阅权限；提供PDF。
-
 **限制与原研究核查范围：** 初始响应重定向到二进制服务器，跟随redirect； SDK中的5秒间隔与官方页面60次/10分钟限制不同；404分类也不同，接口语义以官方文档为依据。；未测试实际授权下载。
 
 **证据：** 官方文档与源码。**来源：** [S082](#s082)、[S070](#s070)、[S071](#s071)、[S072](#s072)、[S073](#s073)。
-
 
 <a id="api08"></a>
 
 ### API08 · APS Harvest
 
-**采用处置：** P2 可选来源；按官方 OA 无认证路径或既有授权条件使用 PDF 响应类型。
-
-**端点或字段：** `https://harvest.aps.org/v2/journals/articles/{doi} + Accept: application/pdf`
-
-**输入 / HTML 条件：** DOI；不需要。
-
-**授权与输出：** OA可无认证；其他访问依API key/IP/CHORUS entitlement；支持PDF/XML/JSON/ZIP。
-
 **限制与原研究核查范围：** 官方有OA PDF curl示例。另 /accepted_fulltext 要 X-API-Key，无须纳入默认规则。；未测试实际授权下载。
 
 **证据：** 官方文档已读。**来源：** [S083](#s083)。
-
 
 <a id="api09"></a>
 
 ### API09 · Springer Nature Metadata
 
-**采用处置：** 可选候选来源，保留官方正文未完整读取的证据限制；不作为必需接口。
-
-**端点或字段：** `/meta/v2/json?q=doi:{doi}&api_key=... 返回url数组`
-
-**输入 / HTML 条件：** DOI；不需要。
-
-**授权与输出：** API key；元数据JSON。
-
 **限制与原研究核查范围：** 官方示例含 http://link.springer.com/openurl/pdf?id=doi:{doi}。这是公开网页候选URL，不是API直接交付PDF。；官方文档仅在搜索索引中可读，open仅返回页面壳；没有进行端点实测。
 
 **证据：** 官方搜索索引摘录，正文页面未读全。**来源：** [S084](#s084)。
-
 
 <a id="api10"></a>
 
 ### API10 · Springer Nature Open Access
 
-**采用处置：** 不纳入直接 PDF 来源；JSON/JATS 的格式与 PDF 分开。
-
-**端点或字段：** `/openaccess/json、/openaccess/jats`
-
-**输入 / HTML 条件：** DOI等query；不需要。
-
-**授权与输出：** API key；JSON元数据、JATS全文（如有）。
-
 **限制与原研究核查范围：** 不应把JATS接口当PDF二进制。；官方文档仅在搜索索引中可读，open仅返回页面壳；没有进行端点实测。
 
 **证据：** 官方搜索索引摘录，正文页面未读全。**来源：** [S085](#s085)。
-
 
 <a id="api11"></a>
 
 ### API11 · Springer Nature Full Text TDM
 
-**采用处置：** 不纳入本版 PDF 默认来源；保留协议和 XML/JATS 输出边界。
-
-**端点或字段：** `https://api.springernature.com/xmldata/jats?q=...`
-
-**输入 / HTML 条件：** query含DOI等；不需要。
-
-**授权与输出：** special agreement；API key/metric；XML/JATS。
-
 **限制与原研究核查范围：** 2026-08-07前要求从spdi.public.springernature.app迁到api.springernature.com。不是普遍PDF捷径。；官方文档仅在搜索索引中可读，open仅返回页面壳；没有进行端点实测。
 
 **证据：** 官方搜索索引摘录，正文页面未读全。**来源：** [S086](#s086)。
-
 
 <a id="api12"></a>
 
 ### API12 · PLOS individual PDF
 
-**采用处置：** 纳入 P1 的 PLOS ONE 规则；其他期刊需要明确 slug。
-
-**端点或字段：** `https://journals.plos.org/plosone/article/file?id={doi}&type=printable（PLOS ONE官方例）`
-
-**输入 / HTML 条件：** DOI + 期刊slug；不需要。
-
-**授权与输出：** 网页PDF；无需独立API key。
-
 **限制与原研究核查范围：** 官方明确 printable 是PDF，manuscript 是XML。其他期刊slug映射须由源码或页面核实。；未测试实际授权下载。
 
 **证据：** 官方文档已读。**来源：** [S027](#s027)。
-
 
 <a id="api13"></a>
 
 ### API13 · Cambridge Core
 
-**采用处置：** 平台指南参考；不据此新增未经确认的内容 API。
-
-**端点或字段：** `未公布公共内容API`
-
-**输入 / HTML 条件：** DOI/文章URL；普通网页路线。
-
-**授权与输出：** 官方建议从站点获取；大规模TDM联系出版方。
-
 **限制与原研究核查范围：** 不以缺API推断不存在任意历史DOI shortcut；旧shortcut保留为历史证据待核。；未测试实际授权下载。
 
 **证据：** 官方文档已读。**来源：** [S087](#s087)。
-
 
 <a id="api14"></a>
 
 ### API14 · JSTOR text analysis
 
-**采用处置：** 不纳入 PDF 来源；OCR/UUID 与网页 PDF/stable ID 分开。
-
-**端点或字段：** `下载元数据 → item_id列表申请 → OCR全文JSON`
-
-**输入 / HTML 条件：** UUID item_id；非单篇PDF路线。
-
-**授权与输出：** JSTOR账户/条款/数据集申请。
-
 **限制与原研究核查范围：** 非PDF API；stable URL与item_id分开。；未测试实际授权下载。
 
 **证据：** 官方文档已读。**来源：** [S088](#s088)、[S089](#s089)、[S090](#s090)。
-
 
 <a id="api15"></a>
 
 ### API15 · IOP TDM
 
-**采用处置：** 服务指南参考；不新增 SFTP/协议交付流程。
-
-**端点或字段：** `当前官方指向联系后SFTP或双方约定交付`
-
-**输入 / HTML 条件：** DOI列表/期刊日期范围；非普通网页路线。
-
-**授权与输出：** 审批/协议；XML或PDF。
-
 **限制与原研究核查范围：** 不形成可直接调用的DOI PDF API。；未测试实际授权下载。
 
 **证据：** 官方搜索结果。**来源：** [S091](#s091)。
-
 
 <a id="api16"></a>
 
 ### API16 · RSC TDM
 
-**采用处置：** 服务指南参考；不添加未确认的通用 API。
-
-**端点或字段：** `当前官方页指向联系/许可`
-
-**输入 / HTML 条件：** 项目范围；未找到公开通用API。
-
-**授权与输出：** 依项目与许可。
-
 **限制与原研究核查范围：** 不添加未经证实的API端点。；未测试实际授权下载。
 
 **证据：** 官方搜索结果。**来源：** [S092](#s092)。
-
 
 <a id="api17"></a>
 
 ### API17 · OUP
 
-**采用处置：** 保留 OUP API 边界；实际采用 resourceId 引用导出或 Meta/DOM。
-
-**端点或字段：** `未找到公开通用 DOI→PDF API`
-
-**输入 / HTML 条件：** DOI/文章URL；已知resourceId时可用OUP引用导出取eprint；否则使用页面Meta/DOM。
-
-**授权与输出：** 内容访问Session；TDM另联系。
-
 **限制与原研究核查范围：** 只能说未确认；官方真实 article-pdf URL含卷期页码和文件数字ID，不能只保留DOI suffix生成。；只确认具体article-pdf实例；未找到通用公开DOI到PDF API不等于证明其不存在。
 
 **证据：** 官方URL实例；通用接口未确认。**来源：** [S093](#s093)。
-
 
 ---
 
