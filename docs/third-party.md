@@ -60,17 +60,15 @@ Each portable package includes the repository’s AGPL-3.0-only license for its 
 
 ## Retained sources
 
-Zotero Local API, attachment communication, active Enrich and the full Translator
-Runtime are retired. Setup/CI no longer obtain or assemble translation-only
-sources. Existing ignored vendor checkouts remain untouched.
 [upstream.lock](../electron/upstream.lock) preserves historical attribution for
 pinned sources from which retained adaptations were derived; it is not an active
 build/download dependency.
 
 BrowserRuntime, isolated Document preload/page inspection, Prepare/WoS/Login/Covers,
-Cloudflare and browser identity remain production mechanisms. Their host-owned
-code and embedded notices remain included. No upstream source is patched or
-silently relabeled when a former product caller is retired.
+Cloudflare and browser identity use retained adaptations. Preserve their provenance
+and embedded notices. Prefer adapting in Allfold-owned code; when modifying
+third-party sources, maintain accurate source, revision, modification and
+license records.
 
 Redistribution must retain all applicable licenses and supply corresponding
 source where required, including retained host adaptations and necessary build

@@ -1,6 +1,11 @@
 # Architecture
 
-Allfold is one desktop product: an Electron host, a Python application and a Web UI. Electron owns startup and shutdown; Python is not an independently supported Web service.
+Allfold is one desktop product: an Electron host, a Python application and a
+Web UI. Electron owns startup and shutdown; the supported deployment runs
+Python under Electron. This guide describes the current
+implementation and ownership boundaries; evolve them with the product and
+update the affected documentation. Preserve the applicable product contracts
+and [data and execution safety](safety.md) invariants.
 
 ## Runtime data flow
 
@@ -164,11 +169,6 @@ identity, Covers, WoS and body transfer. Request association, shared cooldown an
 actual item settlement belong there; physical page admission/retention belongs to
 [Browser pages](browser-pages.md). Rules do not install independent native listeners.
 
-Keep/Import/Enrich have no product HTTP/IPC or native dispatch path. Zotero Local
-API, attachment writes and full Translator assembly are retired. Setup no longer
-fetches translation-only sources; ignored vendor checkouts stay untouched and
-retained adaptations keep their [third-party notices](third-party.md).
-
 ## Task History and diagnostics
 
 Python coordinators publish bounded business task history. Electron and Python
@@ -273,8 +273,9 @@ task progress in Settings Access while Browser presents the native page.
 
 The UI build copies sources into Python's ignored static delivery tree. Served UI URLs and API endpoints do not depend on the editable source directory.
 
-Electron package metadata and scripts remain at the package root. `src/shared/paths.cjs` resolves project, native UI, Preload and native UI locations. Existing official vendor checkouts stay pristine in ignored directories. They are
-not setup/build inputs after translation-only Runtime retirement. See
+Electron package metadata and scripts remain at the package root.
+`src/shared/paths.cjs` resolves project, preload and native UI locations.
+Build inputs and third-party adaptations are documented in
 [third-party sources](third-party.md).
 
 ## Data ownership

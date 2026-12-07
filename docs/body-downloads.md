@@ -519,9 +519,6 @@ same transport; this is not a claim of universal publisher compatibility.
 
 The [16 November 2026 response-capture study](https://github.com/dylaaan-booob/allfold/blob/5ef93750b03d0e35e2c2a5b73d2693bfc1845d91/docs/pdf-response-capture.md)
 records why Response-stage Fetch could not expose the original transfer terminal.
-The [PR #141 paired acceptance](https://github.com/dylaaan-booob/allfold/blob/cd848a467a73bc4f6cd1dffc34a658121fbbcee6/docs/pdf-pairing-acceptance.md)
-records the later publisher, institutional and Zotero results for the tested
-versions and access conditions.
 
 Source failures do not stop independent candidates. P1–P5 remains lazy and stops
 at the first actual PDF completion. OpenAlex preserves best-first deterministic
@@ -553,8 +550,8 @@ Tests use isolated real host/SQLite/files, authenticated production bridge/Main,
 temporary-profile Electron, controlled HTTP and shell adapters. Public stream,
 public original-item composition and rendered reader evidence are distinct from
 real-site and OS effects. Actual default-app/file-manager effects, real
-publishers/institution sessions/proxies/CDNs and manual challenges require
-separate acceptance and task-specific authorization. Source observations record the
+publishers/institution sessions/proxies/CDNs and manual challenges need relevant
+live evidence. Source observations record the
 phase, rule, fixed result or dispatch fact, applicable saved Service ID and physical
 candidate index. A later dispatch establishes that a subsequent candidate was
 actually attempted, even if its result is pending. Reader/redirect continuation
@@ -562,17 +559,15 @@ and same-candidate retries retain the same index. The current attempt's source a
 recovery observations follow its exact token through completion and release, with
 no eviction caused by unrelated Papers. Logs Reset, a newer attempt, Paper deletion
 or Repository rebinding clears the applicable transient observations. SQLite keeps
-the final reason and provenance. No signed URL, HTML, request body or Cookie is exported. Latest PR CI and remaining
-unverified effects are reported in the PR; neither old live samples nor a PDF
-viewer display establish success of the current public path.
-[PR #107](https://github.com/dylaaan-booob/allfold/pull/107) found Optica clues but
-received Radware HTML for its candidates, without successful PDF-transfer evidence.
-That historical access result does not establish the current site's behavior.
+the final reason and provenance. No signed URL, HTML, request body or Cookie
+is exported. Report relevant verification and unverified effects. A PDF viewer
+display does not establish successful publication and association of a managed
+original.
 
 ## Scoped manual acceptance
 
 Use a disposable configuration and Workspace containing only test Papers. Start
-from the reviewed PR version and an identified Paper with an Abstract; reuse an available access
+from the revision under test and an identified Paper with an Abstract; reuse an available access
 session where needed rather than retesting institution Login or Prepare itself.
 Choose from these effects when a change needs evidence beyond isolated fixtures:
 
@@ -591,7 +586,7 @@ automated tests. Do not manually replace active temporary files to reproduce the
 accepted deletion race. No blanket Login/CARSI, WoS, Zotero, Settings, Journal,
 Cover, installer or all-workspace navigation acceptance is implied by a body change.
 
-For separately authorized Allfold/Zotero paired acceptance, use the same DOI,
+For relevant Allfold/Zotero paired acceptance, use the same DOI,
 platform and access/authentication state, fresh disposable libraries and the exact
 reviewed software versions. Record each application's observed source order,
 actual PDF receipt, file placement/association, elapsed time, manual intervention
@@ -599,7 +594,7 @@ and failure point. Select ordinary OA, institutional full text, misleading MIME,
 HTML Reader, repeated navigation, challenge and failed-source/later-success cases
 where available. Run each application's ordinary UI once, then its local open/
 locate/Trash equivalents; record a visible viewer without saved association as
-incomplete. Use explicit retry only after actual cancellation cleanup. Live
-publisher/CARSI/institution, user Zotero and default PDF applications require
-separate task-specific consent. A blank paired result is pending acceptance;
-isolated servers and upstream implementation statements are not paired live data.
+incomplete. Use explicit retry only after actual cancellation cleanup. Preserve
+personal libraries, credentials and sessions during live checks. Record observed
+paired results and pending checks separately; isolated servers and upstream
+implementation statements are not paired live data.

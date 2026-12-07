@@ -134,7 +134,7 @@ Import validates known overrides against the current definitions and checks link
 - **ARRAY geometry, height and positions** use the same parameter update path. The renderer observes the actual Library Content container and applies Canvas dimensions at its device pixel ratio. Position-only changes update the relevant Browse or Inspection controls. Slot limits wait for a finished edit and a settled transition. [ARRAY handles](../frontend/ui/array-debug.js) · [ARRAY renderer](../frontend/ui/library-array.js)
 - **Inspection animation** accepts Lift end and Total duration at a stable transition boundary. Replay finishes pending edits, captures the accepted values and feeds a temporary playhead to the drawing phase. Stop, completion and loss of the selected Journal clear the playhead and restore interaction. [ARRAY renderer](../frontend/ui/library-array.js)
 
-#### Principles for UI01–UI08
+#### Appearance and Inspector ownership
 
 - Expose parameters with a concrete manual tuning use. Keep their stable IDs and formal defaults with the owning definitions. The appearance module owns the product preferences and design tokens used by Settings Appearance. The Inspector references those definitions and layers Working Overrides over normal resolution. Theme values, Tokens and user presets have one owner each.
 - Normal settings write user preferences. Inspector edits and direct developer gestures write Working Overrides. For a shared control, define both write paths and the value that resolves when Developer Mode is off. The appearance module resolves ordinary preferences beneath Inspector overrides.
@@ -170,7 +170,7 @@ and Settings, including the accepted Repository Path and existing Library
 and access configuration. Remove an isolated Workspace and open Delete to check
 the target, Paper count, estimated size and default Move to Trash choice.
 
-### UI00 manual acceptance
+### Developer Inspector checks
 
 Use an isolated app profile, a configured source with cover artwork and a disposable Workspace with sample Papers. Open Info in Workspace or Source File in Library.
 
@@ -184,11 +184,13 @@ The fixtures establish synthetic layout and interaction evidence. Confirm pointe
 
 ### Other workspace checks
 
-Select additional real-UI checks for affected behavior the fixtures cannot cover. Browser control, external accounts, real user-data edits and system PDF operations require separate task-specific authorization.
+Select additional real-UI checks for affected behavior the fixtures cannot cover.
+Use isolated test data and profiles. Preserve personal data and existing sessions;
+changes to real user data or credentials require user authorization.
 
 1. Activate both Sidebars with the pointer and keyboard. Check outside dismissal and Escape in Overlay and edit both widths. Switch between Workspace, Library, Browser and Settings and observe focus and retained state.
 2. Configure a source and Service on isolated data. Check that ARRAY and GRID open the same Source File, View Papers opens the matching Papers, and Crop, upload and cover search work.
-3. Native Browser pages and Session across Allfold return, tasks and dialog suspension; Login handoff, task-page association, subscription updates, Cancel and completion. Real publisher PDFs and OS default-app/file-manager effects remain separate acceptance; select only the affected [body workflow checks](body-downloads.md#scoped-manual-acceptance) for WF10.
+3. Native Browser pages and Session across Allfold return, tasks and dialog suspension; Login handoff, task-page association, subscription updates, Cancel and completion. For real publisher PDFs and OS default-app/file-manager effects, select relevant [body workflow checks](body-downloads.md#scoped-manual-acceptance).
 
 ## Task Browser synthetic acceptance
 
@@ -224,19 +226,16 @@ The fixtures use real Chromium input for checkbox, keyboard, scroll and submit
 interactions and retain the Page ID, Session, cookie, load token and task identity
 across presentation changes. Host reload clears presentation at navigation start
 and when the replacement document commits. Real institution login, hCaptcha/MFA,
-Publisher permissions and OS PDF effects require separate acceptance; Zotero
-attachment import is retired.
+Publisher permissions and OS PDF effects require relevant live evidence.
 
 ## Source categories and Paper dates
 
 Library manages configured sources. Reader shows the bibliographic source,
 authors, ordinary date set and independent verified Preprint date. Info holds the
 bibliographic publication date, reliable identities, source provenance and Preprint
-version-family proof. No Received/Accepted/Published columns or Enrich question buttons remain.
-The standalone Info Preprint query is retired, including its cancel and status
-controls. Opening, switching or closing Reader and refreshing Workspace start no
-query. Saved Preprint dates, version evidence and sources remain visible for
-Papers with or without a DOI.
+version-family proof. Opening, switching or closing Reader and refreshing
+Workspace read saved facts without starting a query. Saved Preprint dates,
+version evidence and sources remain visible for Papers with or without a DOI.
 
 The layout DOM wrapper also exports one fresh Date/Abstract envelope from actual
 isolated Main→Browser→DocumentRuntime→preload execution, after normal work-page

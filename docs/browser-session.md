@@ -180,9 +180,9 @@ Production retains all managed sources until real item terminal; iframe/popup,
 authentication redirects and real WoS early-close behavior are not inferred from
 that sample. Inline override is opt-in to an exact registered source/frame and
 the response's declared MIME type; unrelated pages' responses are unchanged.
-These fixtures establish mechanisms, not PDF validation or a permanent-file/UI
-product. Real CARSI/WoS/accounts and CAPTCHA remain separately authorized live
-acceptance. The stream and public local-body services have
+These fixtures establish native mechanisms. Actual CARSI/WoS access,
+account-dependent behavior and CAPTCHA need relevant live evidence. The
+stream and public local-body services have
 separate file/database/UI evidence. Native original-response saving is not
 accepted merely because these Session cases complete.
 

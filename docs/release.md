@@ -16,13 +16,11 @@ The repository supplies source and a reproducible preparation entry. There is no
 
 Define and validate the installer build, bundled Python/UI content, platform support and signed/notarized artifact. Deliver applicable corresponding source and dependency notices, including the locked PDF conversion components and their native libraries and model assets. Verify the installed artifact with isolated local state and exercise Layout conversion. Signing credentials belong in an approved secret channel, not repository files. [Document Processing dependencies](third-party.md#document-processing-dependencies).
 
-Repository creation, commits, tags, publishing and credentials require explicit authorization covering those actions. This document does not configure or authorize a release.
+A clean source setup installs locked dependencies and builds UI. Keep local
+vendor/Runtime and user data outside distribution candidates; retain notices
+and corresponding source for distributed adaptations.
 
-A clean source setup installs locked dependencies and builds UI without fetching
-translation-only vendor repositories. Existing vendor/Runtime/user data stay
-excluded from public candidates and are not deleted by setup. Preserve notices
-for retained Browser/Document/Prepare and Cloudflare adaptations.
-
-Public Download and local body operations are connected; their controlled
-fixtures and historical live samples do not establish packaged-app or universal
-publisher/institution acceptance. See [body download limits](body-downloads.md#projection-restart-and-evidence).
+For Download and local body operations, select the relevant
+[body download checks](body-downloads.md#scoped-manual-acceptance) on the
+distribution under test. Controlled source fixtures do not establish
+packaged-app or universal publisher/institution acceptance.

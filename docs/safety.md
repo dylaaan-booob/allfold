@@ -1,8 +1,8 @@
 # Data and execution safety
 
-This guide owns cross-runtime data and authority boundaries. Module guides describe
-current interfaces and known limitations; historical implementation checks are not
-requirements to preserve when those modules change.
+This guide owns cross-runtime data and authority invariants. Module guides
+describe current interfaces, implementation choices and known limitations.
+Preserve the applicable safety contracts as implementations evolve.
 
 ## Paper storage and Library data
 
@@ -165,7 +165,7 @@ and PDF facts cross IPC. Request ID, sender/process/frame and original task
 ownership remain enforced; page URL, node replacement and later destruction do not
 invalidate a captured result. Binding/access probes retain their live Document
 association for Login, CARSI, WoS and access handling. Raw pages and credentials
-stay out of diagnostics and public projections. Translator Runtime remains retired.
+stay out of diagnostics and public projections.
 
 Cloudflare messages are page-owned capabilities on the existing authenticated
 Bridge, separate from business requests. Main supplies only a fresh challenge ID,
