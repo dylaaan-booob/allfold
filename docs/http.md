@@ -309,7 +309,14 @@ with `target` containing `repository_id` and `workspace_id`. Cancel also
 requires `search_id`. Include the renderer CSRF token and current
 `X-Allfold-State-Context`. Read returns progress and committed rows. Workspace
 and Search invalidations use the business WebSocket. Research MCP starts
-Search and handles screening and Context updates.
+Search and handles screening.
+
+For Notes, use the same Read endpoint with `workspace_note` or `paper_notes`.
+Repeat `paper_ids` for a batch or send one `paper_id`. Use
+`POST /api/research/workspaces/actions/save-note` with the renderer token,
+state context, `target` and `update`. The operation returns a save or merge
+outcome and the current Note snapshot as described in [Research Notes](research.md#research-notes).
+Successful changes invalidate the owning Workspace or Paper after commit.
 
 `/mcp` serves the same Research Service under the [local MCP access contract](research.md).
 

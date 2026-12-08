@@ -18,7 +18,10 @@ Define and validate the installer build, bundled Python/UI content, platform sup
 
 A clean source setup installs locked dependencies and builds UI. Keep local
 vendor/Runtime and user data outside distribution candidates; retain notices
-and corresponding source for distributed adaptations.
+and corresponding source for distributed adaptations. Verify that the package
+includes the local Research Notes bundle, KaTeX fonts and generated license
+notices. Keep the locked merge3 wheel's notices and make its corresponding
+source available. [Research Notes dependencies](third-party.md#research-notes-dependencies).
 
 For Download and local body operations, select the relevant
 [body download checks](body-downloads.md#scoped-manual-acceptance) on the

@@ -2,7 +2,7 @@
 (() => {
   const $ = id => document.getElementById(id);
   const navigation = $('research-navigation'), panel = $('research-view'), content = $('research-content');
-  const status = $('research-result');
+  const status = $('research-result'), noteRoot = $('workspace-note');
   const path = '/api/research/workspaces', pageSize = 40;
   let target, tab = 'literature', view = 'reader', offset = 0, searchId, results = 'current_results';
   let version = 0, reading, again = false, pending = false, notice = '';
@@ -28,7 +28,7 @@
   }
   function effectiveView() {
     if (tab === 'literature') return view;
-    if (tab === 'context') return 'context';
+    if (tab === 'workspace_note') return tab;
     return searchId ? results : 'search_history';
   }
   function active() {
@@ -52,6 +52,8 @@
     navigation.hidden = !workspaceVisible || !target;
     panel.hidden = navigation.hidden || effectiveView() === 'reader';
     $('list-content').toggleAttribute('data-research-panel', !panel.hidden);
+    noteRoot.hidden = panel.hidden || tab !== 'workspace_note';
+    content.hidden = status.hidden = !noteRoot.hidden;
   }
   function repaint() {
     version++;
@@ -79,20 +81,24 @@
   }
   async function refresh() {
     if (!active() || pending) return;
+    if (tab === 'workspace_note') {
+      window.workspaceNote.setTarget(target);
+      void window.workspaceNote.refresh();
+      return;
+    }
     if (reading) {
       again = true;
       return;
     }
     const request = {controller: new AbortController()};
     reading = request;
-    const scope = effectiveView(), positions = scope === 'context' ? {} : {offset, limit: pageSize};
+    const scope = effectiveView(), positions = {offset, limit: pageSize};
     if (searchId && tab === 'history') positions.search_id = searchId;
     try {
       const data = await read(scope, positions, request.controller.signal);
       if (reading !== request) return;
       status.textContent = notice;
-      if (scope === 'context') renderContext(data);
-      else if (scope === 'search_history') renderHistory(data);
+      if (scope === 'search_history') renderHistory(data);
       else renderLiterature(scope, data);
     } catch (error) {
       if (reading === request) report(error);
@@ -241,30 +247,6 @@
     if (!data.items.length) content.append(node('p', 'No searches yet.'));
     if (offset || data.next_offset !== null) content.append(page(data));
   }
-  function renderContext({context}) {
-    const article = node('article', undefined, 'research-context');
-    function section(label) {
-      const element = node('section');
-      element.append(node('h2', label));
-      article.append(element);
-      return element;
-    }
-    section('Research Topic').append(node('p', context.topic || 'No saved topic.'));
-    const questions = section('Research Questions');
-    if (context.questions.length) {
-      const list = node('ol');
-      list.append(...context.questions.map(question => node('li', question)));
-      questions.append(list);
-    } else questions.append(node('p', 'No saved questions.'));
-    const concepts = section('Concepts & Vocabulary');
-    const vocabulary = node('dl', undefined, 'research-facts');
-    for (const concept of context.concepts) {
-      const ids = concept.database_identifiers.map(({database, term_id}) => `${database}: ${term_id}`);
-      vocabulary.append(node('dt', concept.name), node('dd', [...concept.terms, ...ids].join(' · ') || '—'));
-    }
-    concepts.append(context.concepts.length ? vocabulary : node('p', 'No saved concepts.'));
-    content.replaceChildren(article);
-  }
   async function mutate(action, payload) {
     if (pending || !target) return;
     const current = version;
@@ -309,7 +291,7 @@
   window.addEventListener('workspace-navigation-state', () => {void refresh();});
   for (const domain of ['research-workspace', 'research-search', 'paper']) {
     window.businessState.onChange(domain, ({resources, resync}) => {
-      if (resync || domain === 'paper' || resources.includes(target?.workspace_id)) void refresh();
+      if (resync || domain === 'paper' && tab !== 'workspace_note' || resources.includes(target?.workspace_id)) void refresh();
     });
   }
 })();

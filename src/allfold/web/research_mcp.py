@@ -21,7 +21,7 @@ from starlette.datastructures import Headers
 from starlette.routing import Route
 
 from allfold.application.research import (
-    ContextUpdate, MaterialRequest, PaperTarget, ReadRequest, ResearchTarget, ScreeningRequest, WorkspaceName,
+    MaterialRequest, NoteUpdate, PaperTarget, ReadRequest, ResearchTarget, ScreeningRequest, WorkspaceName,
 )
 from allfold.integrations.research_mcp_credentials import (
     MCPStorageError, mcp_credential_path, read_mcp_authorization, write_mcp_authorization,
@@ -164,7 +164,7 @@ def install_research_mcp(app, service, *, authority, valid_csrf, publish):
 
     @sdk.tool(structured_output=True)
     async def research_read(request: ReadRequest, ctx: Context) -> dict[str, Any]:
-        """Read local research facts, bounded result pages, or the Provider Query Guide."""
+        """Read local Research facts and pages. Use workspace_note or paper_notes for complete Markdown and revision proofs."""
         return await call(ctx, service.read, request)
 
     @sdk.tool(structured_output=True)
@@ -188,9 +188,9 @@ def install_research_mcp(app, service, *, authority, valid_csrf, publish):
         return await call(ctx, service.screen, target, request, command=True)
 
     @sdk.tool(structured_output=True)
-    async def research_update_context(target: ResearchTarget, update: ContextUpdate, ctx: Context) -> dict[str, Any]:
-        """Replace a Research Context using the revision from a context Read."""
-        return await call(ctx, service.update_context, target, update, command=True)
+    async def research_save_note(target: ResearchTarget | PaperTarget, update: NoteUpdate, ctx: Context) -> dict[str, Any]:
+        """Save Markdown at the current revision. A stale exact Base can return a candidate for explicit review and save."""
+        return await call(ctx, service.save_note, target, update, command=True)
 
     @sdk.tool(structured_output=True)
     async def research_create_workspace(name: WorkspaceName, repository_id: UUID | None, ctx: Context) -> dict[str, Any]:
@@ -215,7 +215,10 @@ def install_research_mcp(app, service, *, authority, valid_csrf, publish):
 
     @sdk.tool(structured_output=True)
     async def research_acquire_material(target: PaperTarget, request: MaterialRequest, ctx: Context) -> dict[str, Any]:
-        """Download a body or selected public Supplement, or import from an approved handoff. Refer to the current material ID for repair or replacement."""
+        """Download a Body or selected public Supplement, or import from an approved handoff.
+
+        Repair and replacement require the observed material and original task IDs.
+        """
         return await call(ctx, service.acquire_material, target, request, command=True)
 
     @sdk.tool(structured_output=True)

@@ -74,7 +74,9 @@ assert config.output_dir.is_relative_to(Path(sys.argv[1]).parent)
 with PaperRepository.open(config.output_dir) as repository:
     def admit(workspace_id, doi, title):
         return repository.admit_paper(UUID(workspace_id), direct_ids=ExternalIds(doi=doi),
-                                      metadata=PaperMetadata(title=title)).paper.id
+                                      metadata=PaperMetadata(title=title, abstract="\\n\\n".join(
+                                          f"Paragraph {i}. Scientific evidence requires a clear distinction between identification and estimation."
+                                          for i in range(36)))).paper.id
     shared = admit(sys.argv[2], "10.5555/smoke-shared", "Shared Paper fixture")
     assert admit(sys.argv[3], "10.5555/smoke-shared", "Shared Paper fixture") == shared
     only_a = admit(sys.argv[2], "10.5555/smoke-a", "Paper from Fixture A")
@@ -127,7 +129,7 @@ with PaperRepository.open(config.output_dir) as repository:
   await evaluate('document.querySelector("#paper-deletion-close").click()');
   await evaluate('window.workspaceNavigation.go("workspace",{instant:true})');
   await select(b);
-  return b;
+  return {workspace:b,sharedPaper:ids[0],deletedPaper:ids[1]};
 }
 async function checkLibrarySources(evaluate, capture) {
   await evaluate('window.workspaceNavigation.go("library",{section:"sources",instant:true})');
@@ -146,12 +148,19 @@ async function checkLibrarySources(evaluate, capture) {
   assert.ok(await evaluate('document.querySelector("#s-source-categories").checkVisibility()'));
   await capture('sources-grid');
 }
-async function checkResearchLiterature(evaluate, workspace, capture) {
+async function checkResearchLiterature(evaluate, {workspace,sharedPaper,deletedPaper}, capture, externalURL) {
   const click=selector=>evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
   const text=selector=>evaluate(`document.querySelector(${JSON.stringify(selector)}).textContent`);
-  const initialContext={topic:'MCP fixture topic',questions:['First line\ncontinued question','Second question'],
-    concepts:[{name:'Concept',terms:['multiline\r\nterm','single term'],
-      database_identifiers:[{database:'Fixture: vocabulary',term_id:'T:1'}]}]};
+  const initialNote = [
+    '# Identification strategy', '',
+    'Compare identification assumptions before choosing an estimator.', '',
+    '## Treatment assignment', '',
+    'The propensity score is $e(x) = P(A=1 \\mid X=x)$.', '',
+    '$$', '\\tau = \\mathbb{E}[Y(1)-Y(0)]', '$$', '',
+    '- Assess overlap in the target population.',
+    '- Record how each Paper defines the estimand.', '',
+    `[Shared Paper](paper:${sharedPaper}) · [Removed Paper](paper:${deletedPaper}) · [Local reference](${externalURL})`
+  ].join('\n');
   await evaluate('window.workspaceNavigation.go("settings",{section:"application",instant:true})');
   await until(()=>evaluate('!document.querySelector("#research-mcp-toggle").disabled'),Boolean);
   assert.equal(await text('#research-mcp-status'),'Disabled');
@@ -159,11 +168,8 @@ async function checkResearchLiterature(evaluate, workspace, capture) {
   await until(()=>text('#research-mcp-status'),value=>value.includes('Enabled'));
   const token=await evaluate('window.allfoldUI.request("/api/ui/mcp/access",{action:"reveal"}).then(state=>state.token)');
   assert.ok(token);
-  await evaluate('window.workspaceNavigation.go("workspace",{instant:true})');
-  await click('[data-research-tab="context"]');
-  await until(()=>evaluate('Boolean(document.querySelector(".research-context"))'),Boolean);
-
-  execFileSync(path.join(root,'.venv','bin','python'),['-c',`
+  const repository_id=await evaluate('allfoldUI.repositoryId');
+  const mcpSave=(target,markdown,seed=false)=>execFileSync(path.join(root,'.venv','bin','python'),['-c',`
 import asyncio, json, os, sys
 from pathlib import Path
 from uuid import UUID
@@ -175,32 +181,107 @@ from allfold.models import ExternalIds
 from allfold.persistence.paper_models import PaperMetadata, SearchCandidate
 from allfold.persistence.paper_repository import PaperRepository
 
-workspace = UUID(sys.argv[2])
-config = load_config(Path(sys.argv[1]), read_only=True)
-with PaperRepository.open(config.output_dir) as repository:
-    target = dict(repository_id=str(repository.repository_id), workspace_id=str(workspace))
-    search = repository.start_search(workspace, dict(query_type="keyword", provider="openalex",
-        expression="Fixture query", issns=["0006-341X"], corpus="core", limit=None))
-    row = SearchCandidate(ExternalIds(doi="10.5555/smoke-stage"), PaperMetadata(title="Staging fixture"))
-    repository.save_search_batch(workspace, search, (row,), retrieved_count=1, matched_count=1)
-    repository.finish_search(workspace, search, reason="exhausted")
+target = json.loads(sys.argv[2])
+if sys.argv[4] == "seed":
+    workspace = UUID(target["workspace_id"])
+    config = load_config(Path(sys.argv[1]), read_only=True)
+    with PaperRepository.open(config.output_dir) as repository:
+        search = repository.start_search(workspace, dict(query_type="keyword", provider="openalex",
+            expression="Fixture query", issns=["0006-341X"], corpus="core", limit=None))
+        row = SearchCandidate(ExternalIds(doi="10.5555/smoke-stage"), PaperMetadata(title="Staging fixture"))
+        repository.save_search_batch(workspace, search, (row,), retrieved_count=1, matched_count=1)
+        repository.finish_search(workspace, search, reason="exhausted")
 
-async def context():
+async def save_note():
     headers = {"Authorization": "Bearer " + os.environ["ALLFOLD_SMOKE_MCP_TOKEN"]}
     async with httpx.AsyncClient(headers=headers, trust_env=False) as http:
         async with streamable_http_client("http://127.0.0.1:18767/mcp", http_client=http) as (rx, tx, _):
             async with ClientSession(rx, tx) as session:
                 await session.initialize()
-                saved = await session.call_tool("research_read", {"request": {"scope": "context", **target}})
-                assert not saved.isError
-                changed = await session.call_tool("research_update_context", {"target": target,
-                    "update": {"revision": saved.structuredContent["revision"], "context": json.loads(sys.argv[3])}})
-                assert not changed.isError
-asyncio.run(context())
-`,config,workspace,JSON.stringify(initialContext)],{cwd:root,stdio:'pipe',env:{...process.env,ALLFOLD_SMOKE_MCP_TOKEN:token}});
-  await until(()=>text('.research-context'),value=>value.includes(initialContext.topic) && value.includes('T:1'));
-  assert.equal(await evaluate('document.querySelectorAll(".research-context :is(input,textarea,[contenteditable])").length'),0);
-  await capture('research-context');
+                scope = "workspace_note" if "workspace_id" in target else "paper_notes"
+                saved = await session.call_tool("research_read", {"request": {"scope": scope, **target}})
+                assert not saved.isError, saved.content
+                data = saved.structuredContent
+                note = data["note"] if scope == "workspace_note" else data["items"][0]["note"]
+                changed = await session.call_tool("research_save_note", {"target": target,
+                    "update": {"revision": note["revision"], "markdown": sys.argv[3]}})
+                assert not changed.isError and changed.structuredContent["outcome"] == "saved", changed.content
+asyncio.run(save_note())
+`,config,JSON.stringify({repository_id,...target}),markdown,seed?'seed':'edit'],
+  {cwd:root,stdio:'pipe',env:{...process.env,ALLFOLD_SMOKE_MCP_TOKEN:token}});
+
+  const tab='[data-research-tab="workspace_note"]', note='#workspace-note', article=note+' .note-reading';
+  await click('#message-close');
+  const editor=note+' textarea', message=note+' .note-status';
+  await evaluate('window.workspaceNavigation.go("workspace",{instant:true})');
+  await click(tab);
+  await until(()=>text(article),value=>value==='No note yet.');
+  mcpSave({workspace_id:workspace},initialNote,true);
+  await until(()=>evaluate(`document.querySelectorAll('${article} .katex').length`),n=>n===2);
+  assert.ok(await evaluate(`Boolean(document.querySelector('${article} .katex-display'))`));
+  await evaluate('document.fonts.ready.then(()=>true)');
+  assert.ok(await evaluate('Array.from(document.fonts).some(font=>font.family.startsWith("KaTeX") && font.status==="loaded")'));
+  await capture('workspace-note');
+
+  await click(article+' [data-paper-reference="'+deletedPaper+'"]');
+  assert.equal(await text(message),'This Paper reference is unavailable.');
+  assert.equal(await evaluate('document.querySelector("#research-workspace-select").value'),workspace);
+  await click(note+' [data-note-edit]');
+  const draft=initialNote+'\n\n## Next step\n\nCompare weighted estimators.';
+  await evaluate(`(()=>{const field=document.querySelector(${JSON.stringify(editor)});
+    field.value=${JSON.stringify(draft)};field.setSelectionRange(8,15);
+    field.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+  const parallelNote=initialNote.replace('Identification strategy','Identification assumptions');
+  mcpSave({workspace_id:workspace},parallelNote);
+  await until(()=>text(message),value=>value.includes('changed in another editor'));
+  assert.deepEqual(await evaluate(`(()=>{const field=document.querySelector(${JSON.stringify(editor)});
+    return [field.value,field.selectionStart,field.selectionEnd];})()`),[draft,8,15]);
+  await click(note+' [data-note-save]');
+  await until(()=>text(message),value=>value.includes('Review the merged Markdown'));
+  assert.equal(await evaluate(`document.querySelector(${JSON.stringify(editor)}).value`),
+    draft.replace('Identification strategy','Identification assumptions'));
+  assert.ok(await evaluate(`(()=>{const button=document.querySelector('${note} [data-note-save]');
+    const style=getComputedStyle(button);
+    return button.checkVisibility() && button.textContent==='Save' && style.color!==style.backgroundColor;
+  })()`));
+  await capture('workspace-note-merge');
+  await click(note+' [data-note-save]');
+  await until(()=>text(article),value=>value.includes('Identification assumptions')&&value.includes('Compare weighted estimators.'));
+
+  await click(article+' [data-paper-reference="'+sharedPaper+'"]');
+  await until(()=>text('#view-paper-title'),value=>value==='Shared Paper fixture');
+  const readerTop=await evaluate(`(()=>{const reader=document.querySelector('#paper-detail');reader.scrollTop=260;return reader.scrollTop;})()`);
+  assert.ok(readerTop>0);
+  assert.ok(await evaluate(`(()=>{const box=document.querySelector('#paper-note-open').getBoundingClientRect();
+    return document.elementFromPoint(box.x+box.width/2,box.y+box.height/2)?.id==='paper-note-open';
+  })()`));
+  const paperDialog='#paper-note-dialog', paperArticle=paperDialog+' .note-reading';
+  await click('#paper-note-open');
+  await until(()=>text(paperArticle),value=>value==='No note yet.');
+  const paperNote='# Evidence from the shared Paper\n\nThe preprint records $n=120$ units.\n\n- Compare exclusion criteria.';
+  mcpSave({paper_id:sharedPaper},paperNote);
+  await until(()=>text(paperArticle),value=>value.includes('Evidence from the shared Paper'));
+  await capture('paper-note');
+  await click(paperDialog+' [data-note-edit]');
+  await evaluate(`(()=>{const field=document.querySelector('${paperDialog} textarea');
+    field.value += '\\n\\nCheck the formal version.';field.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+  await click(paperDialog+' [data-note-save]');
+  await until(()=>text(paperArticle),value=>value.includes('Check the formal version.'));
+  await click(paperDialog+' [data-note-close]');
+  assert.equal(await evaluate('document.querySelector("#paper-detail").scrollTop'),readerTop);
+  assert.equal(await text('#view-paper-title'),'Shared Paper fixture');
+
+  await click(tab);
+  const blocked=['<img src="' + externalURL + '/raw">','![Remote image](' + externalURL + '/implicit)',
+    '[Unsafe](javascript:void%280%29)'].join('\n\n');
+  mcpSave({workspace_id:workspace},initialNote+'\n\n'+blocked);
+  await until(()=>text(article),value=>value.includes('Remote image'));
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('${article} img, ${article} a[href^="javascript:"]')].length`),0);
+  await click(article+' a[target="_blank"]');
+  await until(()=>Promise.resolve(webContents.getAllWebContents().some(contents=>contents.getURL()===externalURL)),Boolean);
+  const browser=await evaluate('window.allfoldDesktop.browserState()');
+  await evaluate(`window.allfoldDesktop.browserCommand(${JSON.stringify({action:'close',id:browser.selected})})`);
+  await evaluate('window.workspaceNavigation.go("workspace",{instant:true})');
   await click('[data-research-tab="literature"]');
   await click('[data-research-view="staging"]');
   await until(()=>text('#research-content'),value=>value.includes('Staging fixture'));
@@ -264,10 +345,11 @@ app.on('browser-window-created',(_event,window)=>{
     await evaluate('window.allfoldAppearance.setPreference("motion","reduce")');
     await evaluate('window.workspaceNavigation.go("workspace",{instant:true})');
     const capture=async name=>{
-      fs.writeFileSync(path.join(profile,name+'.png'),(await window.webContents.capturePage()).toPNG());
+      const directory=name.includes('note') && process.env.ALLFOLD_NOTE_SCREENSHOTS || profile;
+      fs.writeFileSync(path.join(directory,name+'.png'),(await window.webContents.capturePage()).toPNG());
     };
-    const workspaceId=await checkResearchWorkspaces(evaluate,capture);
-    await checkResearchLiterature(evaluate,workspaceId,capture);
+    const research=await checkResearchWorkspaces(evaluate,capture);
+    await checkResearchLiterature(evaluate,research,capture,url+'-note');
     await checkLibrarySources(evaluate,capture);
     assert.ok((await evaluate('window.allfoldDesktop.browserState()')).tabs.some(tab=>tab.id===id));
     assert.equal(page.getURL(),url);
@@ -290,6 +372,6 @@ app.on('will-quit',event=>{
     return;
   }
   assert.ok(!server.listening);
-  console.log('SOURCE STARTUP PASS: Main → Python health → shared Papers, Research views and local MCP Context → BrowserRuntime → normal quit');
+  console.log('SOURCE STARTUP PASS: Main → Python health → shared Papers, Research views and Notes → BrowserRuntime → normal quit');
 });
 require('../src/main.cjs');

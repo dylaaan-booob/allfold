@@ -321,21 +321,6 @@ class ResearchWorkspace:
     removed_at: datetime | None
 
 
-class VocabularyIdentifier(DomainModel):
-    database: NonEmptyStr
-    term_id: NonEmptyStr
-
-
-class ResearchConcept(DomainModel):
-    name: NonEmptyStr
-    terms: tuple[NonEmptyStr, ...] = ()
-    database_identifiers: tuple[VocabularyIdentifier, ...] = ()
-
-
-class ResearchContext(DomainModel):
-    topic: NonEmptyStr | None = None
-    questions: tuple[NonEmptyStr, ...] = ()
-    concepts: tuple[ResearchConcept, ...] = ()
 
 
 @dataclass(frozen=True)

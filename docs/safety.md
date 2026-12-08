@@ -32,6 +32,15 @@ live observation order the renderer's saved and task projections. Workspace
 browsing and membership changes neither change that context nor revoke shared
 Paper tasks.
 
+Note saves use an independent revision for the exact Workspace or Paper.
+The Repository keeps an internal key that authenticates Base Markdown by
+Note kind, owner ID and revision. Both desktop and MCP save through a short
+compare-and-write transaction. A stale write captures Current and can return
+a candidate after verifying Base. The editor reviews the candidate and
+submits it against the returned revision. Every save rechecks that revision.
+Post-commit invalidations carry affected owner IDs. Note Markdown and Base
+proofs are available through the explicit Note reads.
+
 A Search uses the originally captured Repository and Workspace for every
 batch. Reset Staging and Workspace Remove end old Search History in the same
 transaction as the corresponding Workspace mutation. Reset clears only that

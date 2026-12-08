@@ -82,9 +82,12 @@ electron/node_modules/.bin/electron electron/tests/source-startup.fixture.cjs \
 The opt-in fixture requires the normal Main entry without replacing its Python
 bootstrap, HTTP origin, bridge or shutdown. It checks an uninitialized empty
 Repository, built UI, authenticated bridge, shared Paper browsing across two synthetic Workspaces,
-Workspace removal, restoration and confirmed deletion, Staging, Search History, Context edits
-from an authenticated MCP client, native Browser navigation against its own
-loopback server, and normal quit. Profile, Session, logs and screenshots
+Workspace removal, restoration and confirmed deletion, Staging and Search
+History, and Workspace and Paper Notes via the desktop editor and authenticated
+MCP. The Notes checks exercise local KaTeX fonts, links to current and deleted
+Papers, the existing Browser route for explicit HTTP links, draft preservation,
+merge review and Reader position. The fixture ends with normal quit after
+its local Browser server closes. Profile, Session, logs and screenshots
 belong to this disposable copy. It adds no product configuration
 or port policy. If a personal instance occupies 18767, leave it running and
 defer this smoke. The Web Completion, stream and original-item compositions run

@@ -17,7 +17,7 @@ unrelated files. Unknown, unsafe and corrupt storage are refused.
 ## Research Workspaces
 
 Active and Removed Workspaces share one Repository. Remove retains memberships,
-Exclusions, Staging, Context and Search History and stops the Workspace's
+Exclusions, Staging, Workspace Notes and Search History and stops the Workspace's
 active Searches and direct queries. Removed Workspaces reject new research writes. Restore reconciles
 saved memberships with existing exclusions. Membership in either state
 retains the shared Paper. The current selection is a renderer preference.
@@ -32,8 +32,7 @@ the exclusion leaves admission to a subsequent explicit operation. When a new
 alias identifies an already excluded Paper, that Workspace's exclusion applies
 in the identity transaction. For a Removed Workspace it applies on Restore.
 
-Research Topic, Concepts & Vocabulary, Staging and Search History are
-Workspace-owned. Staging has a separate record ID and can refer to an existing
+Workspace Notes, Staging and Search History belong to each Workspace. Staging has a separate record ID and can refer to an existing
 Paper temporarily. That association is outside formal membership and retention
 accounting. A Work-only OpenAlex result remains eligible for Exact Lookup.
 Select rechecks specific publication identities and exclusions before
@@ -41,6 +40,14 @@ admitting the Paper and clearing matching Staging records. Alias expansion can r
 Reset clears temporary records, their temporary History links and cached
 relation facts while keeping the execution's saved counts.
 [Research Search](research.md) describes the actual Search counts and reads.
+
+## Notes
+
+A Workspace Note lives with its Workspace. A Paper Note lives with its Paper and
+is shared across all of its memberships. Each has a Markdown body and its own
+revision. Clearing Markdown keeps the revision boundary. Permanent deletion of
+the owner removes its Note in the same database transaction. Paper retention
+continues to follow formal memberships. [Research Notes](research.md#research-notes).
 
 ## Paper deletion
 

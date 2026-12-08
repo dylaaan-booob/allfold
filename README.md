@@ -21,7 +21,7 @@ Setup installs locked dependencies and builds the UI. It creates a missing local
 
 ## Basic workflow
 
-1. Open **Workspace** to create or select a research topic. **Literature** shows its Papers, Staging and Exclusions. **Context** shows the saved topic, research questions and vocabulary. **Search History** shows executed queries and their recorded results.
+1. Open **Workspace** to create or select a research topic. **Literature** shows its Papers, Staging and Exclusions. **Workspace Note** holds the topic’s shared Markdown. **Search History** shows executed queries and their recorded results.
 2. Open **Library → Papers** to browse all shared Papers. Workspace and Library use the same Reader and **Info**, with bibliography, identifiers, provenance and materials. Download or import a missing body, open or locate an available body, or import a local Supplement.
 3. Open **Library → Sources** to browse configured sources, sources of shared Papers and built-in preprint platforms in ARRAY or GRID. **Source File** configures the source, its eligible Service, cover and platform Categories. **View Papers** opens the source's Papers in Library. Import a Research Scope through Preview / Confirm.
 4. In **Settings → Access**, select saved Services and use **Prepare** when you want to open their access routes in advance. Allfold can also open the applicable route during research. Complete any requested sign-in or verification in the corresponding Browser group.
@@ -34,7 +34,7 @@ current availability while retaining past acquisition and the metadata freeze.
 See [Paper storage](docs/paper-library.md) and the [body service](docs/body-downloads.md).
 
 Connect a local AI client through [Research MCP](docs/research.md) for Search,
-screening, Context updates and professional material operations. Opening a Paper
+screening, Workspace and Paper Notes, and material operations. Open **Paper Note** in the shared Reader to review or edit its Markdown. Opening a Paper
 or a saved search result reads saved facts. Reset Staging and cancel a running
 Search from Workspace.
 

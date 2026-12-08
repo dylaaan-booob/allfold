@@ -25,10 +25,11 @@ from allfold.persistence.paper_models import (
     BodyReference, CompletionRecord, ConfirmedPreprint,
     CreationResult, DirectIdentity, DownloadRecord, DownloadToken, LiteratureAbstractSummary, LiteratureDetail, LiteratureRef,
     LiteratureSummary, MaterialRecord,
-    OutputOwnership, PaperMetadata, PaperRecord, PreprintResult, ResearchContext, ResearchWorkspace,
+    OutputOwnership, PaperMetadata, PaperRecord, PreprintResult, ResearchWorkspace,
     SavedDocumentProcessing, ScreeningResult, SearchCandidate, SearchHistory, VersionRelation, WorkspaceExclusion, WriteToken,
     material_suffix, owns_original_path,
 )
+from allfold.persistence.research_notes import note_snapshot, verifies_base
 from allfold.paper_dates import aggregate_publication_date, date_value, earliest_public_date, merge_dates, native_publication_date
 from allfold.paper_versions import (direct_first_public, explicit_version_ref, preprint_dates,
     native_version_links, projected_first_public, qualified_version_link, version_peer_identity, version_peer_keys)
@@ -820,38 +821,59 @@ class PaperRepository:
                 connection.execute(f'DELETE FROM {table} WHERE paper_id = ?', key)
             self._changed(connection, paper_id)
 
-    def get_research_context(self, workspace_id: UUID) -> ResearchContext:
-        return self.get_context_snapshot(workspace_id)[1]
-
-    def get_context_snapshot(self, workspace_id: UUID) -> tuple[int, ResearchContext]:
+    def read_workspace_note(self, workspace_id):
         with self._database.transaction() as connection:
             self._read_workspace(connection, workspace_id)
-            return self._read_context(connection, workspace_id)
+            key = self._note_key(connection)
+            row = connection.execute("SELECT markdown, revision FROM workspace_note WHERE workspace_id = ?",
+                                     (str(workspace_id),)).fetchone()
+            return note_snapshot(key, 'workspace', workspace_id, *(row if row is not None else ('', 0)))
 
-    def _read_context(self, connection, workspace_id):
-        row = connection.execute("SELECT context_revision, context FROM research_workspace WHERE workspace_id = ?",
-                                 (str(workspace_id),)).fetchone()
-        try:
-            return row[0], ResearchContext.model_validate_json(row[1])
-        except ValueError as error:
-            raise PaperDatabaseCorrupt("Invalid Research Context") from error
+    def read_paper_notes(self, paper_ids):
+        with self._database.transaction() as connection:
+            key = self._note_key(connection)
+            rows = connection.execute("""SELECT p.paper_id, coalesce(n.markdown, ''), coalesce(n.revision, 0)
+                FROM paper_core AS p LEFT JOIN paper_note AS n USING (paper_id)
+                WHERE p.paper_id IN (SELECT value FROM json_each(?))""",
+                (json.dumps([str(paper_id) for paper_id in paper_ids]),))
+            notes = {UUID(paper_id): note_snapshot(key, 'paper', paper_id, markdown, revision)
+                     for paper_id, markdown, revision in rows}
+            return tuple(dict(paper_id=paper_id, note=notes.get(paper_id)) for paper_id in paper_ids)
 
-    def set_research_context(self, workspace_id: UUID, context: ResearchContext, *,
-                             expected_revision: int | None = None) -> int:
-        context = ResearchContext.model_validate(context)
-        if expected_revision is not None and (type(expected_revision) is not int or expected_revision < 0):
-            raise ValueError("Context revision must be a nonnegative integer")
+    @staticmethod
+    def _note_key(connection):
+        row = connection.execute("SELECT signing_key FROM repository_note_key WHERE singleton = 1").fetchone()
+        if row is None or not isinstance(row[0], bytes) or len(row[0]) != 32:
+            raise PaperDatabaseCorrupt("Invalid Repository Note signing key")
+        return row[0]
+
+    def save_note(self, owner: Literal['workspace', 'paper'], object_id: UUID, update):
         with self._database.transaction(write=True) as connection:
-            self._read_workspace(connection, workspace_id, require_active=True)
-            revision, current = self._read_context(connection, workspace_id)
-            if expected_revision is not None and revision != expected_revision:
-                raise StaleWriteError("Research Context changed after it was read")
-            if current != context:
-                revision += 1
-                connection.execute("""UPDATE research_workspace SET context = ?, context_revision = ?
-                    WHERE workspace_id = ?""", (context.model_dump_json(), revision, str(workspace_id)))
-                self._workspace_changed(connection, workspace_id)
-            return revision
+            if owner == 'workspace':
+                self._read_workspace(connection, object_id, require_active=True)
+            elif connection.execute("SELECT 1 FROM paper_core WHERE paper_id = ?", (str(object_id),)).fetchone() is None:
+                raise PaperNotFoundError(str(object_id))
+            key = self._note_key(connection)
+            row = connection.execute(f"SELECT markdown, revision FROM {owner}_note WHERE {owner}_id = ?",
+                                     (str(object_id),)).fetchone()
+            current = note_snapshot(key, owner, object_id, *(row if row is not None else ('', 0)))
+            if current.revision != update.revision:
+                outcome = 'merge_required' if verifies_base(key, owner, object_id, update, current) else 'reload_required'
+                return outcome, current
+            if current.markdown == update.markdown:
+                return 'saved', current
+            note = note_snapshot(key, owner, object_id, update.markdown, current.revision + 1)
+            values = (str(object_id), note.markdown, note.revision)
+            if owner == 'workspace':
+                connection.execute("""INSERT INTO workspace_note (workspace_id, markdown, revision) VALUES (?, ?, ?)
+                    ON CONFLICT (workspace_id) DO UPDATE SET markdown = excluded.markdown, revision = excluded.revision""", values)
+                self._workspace_changed(connection, object_id)
+            else:
+                connection.execute("""INSERT INTO paper_note (paper_id, markdown, revision, has_content) VALUES (?, ?, ?, ?)
+                    ON CONFLICT (paper_id) DO UPDATE SET markdown = excluded.markdown, revision = excluded.revision,
+                    has_content = excluded.has_content""", (*values, bool(note.markdown.strip())))
+                self._changed(connection, object_id)
+            return 'saved', note
 
     @staticmethod
     def _read_search(connection, workspace_id, search_id):
@@ -2282,8 +2304,8 @@ class PaperRepository:
                 raise StaleWriteError("Original material kind changed")
             if mode == 'repair' and original.available:
                 raise InvalidPaperState("Repair requires a confirmed missing original")
-            if mode == 'replace' and (kind != 'body' or not original.available):
-                raise InvalidPaperState("Replacement requires a current body")
+            if mode == 'replace' and not original.available:
+                raise InvalidPaperState("Replacement requires an available original")
 
     @staticmethod
     def _next_supplement_suffix(connection, paper_id):
@@ -2299,8 +2321,7 @@ class PaperRepository:
     def begin_download(self, token, *, lifecycle_id, kind='body', operation='download', mode='initial',
                        expected_material_id=None, display_name=None, require_abstract=False):
         if (kind not in {'body', 'supplement'} or operation not in {'download', 'import'}
-                or mode not in {'initial', 'repair', 'replace'} or (expected_material_id is None) != (mode == 'initial')
-                or kind == 'supplement' and mode == 'replace'):
+                or mode not in {'initial', 'repair', 'replace'} or (expected_material_id is None) != (mode == 'initial')):
             raise ValueError('Invalid material target')
         with self._database.transaction(write=True) as connection:
             if token.repository_id != self.repository_id:

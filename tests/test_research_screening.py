@@ -6,7 +6,7 @@ import pytest
 
 from allfold.models import ExternalIds, MetadataSource, ProviderRecordRef
 from allfold.persistence.paper_database import DATABASE_NAME
-from allfold.persistence.paper_models import LiteratureRef, ResearchContext, SearchCandidate
+from allfold.persistence.paper_models import LiteratureRef, SearchCandidate
 from allfold.persistence.paper_repository import PaperMetadata, PaperRepository, PaperStorageError, StaleWriteError
 
 
@@ -172,21 +172,6 @@ def test_search_adds_dated_evidence_and_aliases_with_an_acquired_body(tmp_path):
         assert current.material == missing.material
         assert repository.match(ExternalIds(pmid="701")).id == paper.id
         assert changes[-1].paper_ids == {paper.id} and changes[-1].workspace_ids == {workspace.id}
-
-
-def test_context_revision_is_independent_and_guards_even_an_identical_stale_write(tmp_path):
-    with PaperRepository.create(tmp_path) as repository:
-        first = repository.create_workspace("First")
-        second = repository.create_workspace("Second")
-        initial, _ = repository.get_context_snapshot(first.id)
-        context = ResearchContext(topic="New question")
-        with PaperRepository.open(tmp_path) as editor:
-            editor.set_research_context(first.id, context, expected_revision=initial)
-        repository.rename_workspace(first.id, "Renamed")
-        with pytest.raises(StaleWriteError):
-            repository.set_research_context(first.id, context, expected_revision=initial)
-        assert repository.get_context_snapshot(first.id) == (initial + 1, context)
-        assert repository.get_context_snapshot(second.id) == (0, ResearchContext())
 
 
 @pytest.mark.parametrize("deleted", [False, True])

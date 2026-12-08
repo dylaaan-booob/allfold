@@ -28,7 +28,8 @@ from allfold.identifiers import strong_identifiers
 from allfold.integrations.openalex_credentials import OpenAlexCredentialError
 from allfold.pagination import PageLimit, PageOffset, fetch_limit, next_offset
 from allfold.persistence.paper_database import PaperDatabaseBusy, PaperDatabaseMissing
-from allfold.persistence.paper_models import DirectIdentity, MaterialId, ResearchContext, SearchCandidate
+from allfold.persistence.research_notes import NoteUpdate, merge_note
+from allfold.persistence.paper_models import DirectIdentity, MaterialId, SearchCandidate
 from allfold.persistence.paper_repository import InvalidPaperState, PaperNotFoundError, PaperStorageError, StaleWriteError
 from allfold.persistence.safe_write import ContentChangedError
 from allfold.progress import ActivityKind
@@ -68,8 +69,6 @@ class MaterialRequest(BaseModel):
         if any((value is None) != (self.mode == 'initial')
                for value in (self.expected_material_id, self.expected_original_task_id)):
             raise ValueError('Repair or replacement requires the observed material and original task IDs')
-        if self.mode == 'replace' and self.kind != 'body':
-            raise ValueError('Replacement requires a current body')
         if self.operation == 'import':
             if self.url is not None:
                 raise ValueError('Import requires a local file')
@@ -96,7 +95,7 @@ class RecordRef(BaseModel):
 class ReadRequest(BaseModel):
     model_config = ConfigDict(extra='forbid', frozen=True)
 
-    scope: Literal['workspaces', 'context', 'staging', 'papers', 'exclusions', 'library_papers',
+    scope: Literal['workspaces', 'workspace_note', 'paper_notes', 'staging', 'papers', 'exclusions', 'library_papers',
                    'search_history', 'search', 'current_results', 'new_records', 'paper',
                    'completion', 'query_guide',
                    'relation_facts', 'configured_sources', 'access']
@@ -104,11 +103,25 @@ class ReadRequest(BaseModel):
     workspace_id: UUID | None = None
     search_id: UUID | None = None
     paper_id: UUID | None = None
+    paper_ids: tuple[UUID, ...] | None = None
     staging_id: UUID | None = None
     source_key: Annotated[str, StringConstraints(min_length=1, max_length=1024)] | None = None
     fields: tuple[Literal['abstract', 'terms', 'dates', 'relations', 'sources'], ...] = ()
     offset: PageOffset = 0
     limit: PageLimit | None = None
+
+    @model_validator(mode='after')
+    def note_selectors(self):
+        if self.scope == 'paper_notes':
+            if (self.paper_id is None) == (self.paper_ids is None) or self.paper_ids == ():
+                raise ValueError('Supply one paper_id or a nonempty paper_ids list')
+            if self.workspace_id is not None or self.staging_id is not None:
+                raise ValueError('Paper Notes require Repository Paper IDs')
+        elif self.paper_ids is not None:
+            raise ValueError('paper_ids is available for the paper_notes scope')
+        if self.scope == 'workspace_note' and (self.paper_id is not None or self.staging_id is not None):
+            raise ValueError('Workspace Note requires a Workspace ID')
+        return self
 
 
 class ScreeningRequest(BaseModel):
@@ -125,13 +138,6 @@ class ScreeningRequest(BaseModel):
         if bool(self.exclusion_ids) != (self.action == 'undo_exclusion'):
             raise ValueError('Supply exclusion_ids for Undo Exclusion')
         return self
-
-
-class ContextUpdate(BaseModel):
-    model_config = ConfigDict(extra='forbid', frozen=True)
-
-    revision: int = Field(ge=0, strict=True)
-    context: ResearchContext
 
 
 WorkspaceName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
@@ -265,6 +271,8 @@ class ResearchService:
                     return RepositorySources.read(configuration.browser, facts).papers.get(query.source_key, ())
                 return _page(repository.list_library(select_source_papers=select_source, **paging), query)
             return _page(repository.list_library(**paging), query)
+        if scope == 'paper_notes':
+            return dict(items=repository.read_paper_notes(query.paper_ids or (query.paper_id,)))
         if scope == 'paper':
             ref = RecordRef(staging_id=query.staging_id, paper_id=query.paper_id)
             if ref.staging_id is not None and workspace is None:
@@ -282,9 +290,8 @@ class ResearchService:
             return {'paper': paper}
         if workspace is None:
             raise ValueError('This Read scope requires workspace_id')
-        if scope == 'context':
-            revision, context = repository.get_context_snapshot(workspace)
-            return dict(context=context, revision=revision)
+        if scope == 'workspace_note':
+            return dict(workspace_id=workspace, note=repository.read_workspace_note(workspace))
         if scope == 'papers':
             return _page(repository.list_workspace_papers(workspace, include_abstract='abstract' in query.fields, **paging), query)
         if scope in _WORKSPACE_LISTS:
@@ -412,11 +419,14 @@ class ResearchService:
                 self._cancel_native(job)
         return dict(repository_id=target.repository_id, workspace=workspace)
 
-    def update_context(self, target: ResearchTarget, update: ContextUpdate):
+    def save_note(self, target: ResearchTarget | PaperTarget, update: NoteUpdate):
+        owner, object_id = ('paper', target.paper_id) if isinstance(target, PaperTarget) else ('workspace', target.workspace_id)
         with self.host.research_repository(expected_repository_id=target.repository_id) as repository:
-            revision = repository.set_research_context(target.workspace_id, update.context,
-                                                       expected_revision=update.revision)
-            return dict(repository_id=target.repository_id, revision=revision, context=update.context)
+            outcome, note = repository.save_note(owner, object_id, update)
+        reply = target.model_dump() | dict(outcome=outcome, note=note)
+        if outcome == 'merge_required':
+            reply['merge'] = merge_note(update.base.markdown, update.markdown, note.markdown)
+        return reply
 
     def screen(self, target: ResearchTarget, request: ScreeningRequest):
         from allfold.persistence.paper_models import LiteratureRef

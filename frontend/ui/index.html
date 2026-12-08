@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="workspace-list.css">
   <link rel="stylesheet" href="research.css">
+  <link rel="stylesheet" href="research-notes-app.css">
   <link rel="stylesheet" href="library-array.css">
   <link rel="stylesheet" href="notifications.css">
   <link rel="stylesheet" href="assets/vendor/cropperjs-1.7.0/cropper.min.css">
@@ -44,6 +45,7 @@
   <script defer src="paper-dates.js"></script>
   <script defer src="paper-deletion.js"></script>
   <script defer src="research-workspaces.js"></script>
+  <script defer src="research-notes-app.js"></script>
   <script defer src="research.js"></script>
   <script defer src="workspace.js"></script>
   <script defer src="workbench.js"></script>
@@ -143,7 +145,7 @@
       <div id="research-navigation" hidden>
         <nav aria-label="Research Workspace" class="research-tabs">
           <button type="button" class="s-button" data-research-tab="literature" aria-pressed="true">Literature</button>
-          <button type="button" class="s-button" data-research-tab="context" aria-pressed="false">Context</button>
+          <button type="button" class="s-button" data-research-tab="workspace_note" aria-pressed="false">Workspace Note</button>
           <button type="button" class="s-button" data-research-tab="history" aria-pressed="false">Search History</button>
         </nav>
         <nav id="research-literature-tabs" aria-label="Literature" class="research-tabs">
@@ -155,6 +157,7 @@
       <section id="research-view" hidden aria-label="Research Workspace content">
         <p id="research-result" role="status" aria-live="polite"></p>
         <div id="research-content"></div>
+        <div id="workspace-note" class="research-note" hidden></div>
       </section>
       <p id="load-status" role="status">正在载入 Workspace…</p>
       <div id="list-empty-state" hidden>
@@ -163,6 +166,9 @@
         <button id="list-clear-source" class="s-button" type="button" hidden>Clear filter</button>
       </div>
       <div id="list-reader" hidden>
+        <div class="paper-reader-actions">
+          <button id="paper-note-open" class="s-button" type="button" aria-haspopup="dialog">Paper Note</button>
+        </div>
         <article id="paper-detail" aria-labelledby="view-paper-title" tabindex="-1">
           <div id="paper-reading-content">
             <h1 id="view-paper-title" tabindex="-1"></h1>
@@ -416,6 +422,25 @@
         <button id="paper-dialog-save" class="s-button s-primary" type="submit">Save</button>
       </div>
     </form>
+  </dialog>
+  <template id="research-note-template">
+    <div class="note-actions">
+      <button class="s-button" type="button" data-note-edit hidden>Edit</button>
+      <button class="s-button" type="button" data-note-save hidden>Save</button>
+      <button class="s-button" type="button" data-note-discard hidden>Discard draft</button>
+      <button class="s-button" type="button" data-note-review hidden>Use displayed revision</button>
+    </div>
+    <p class="note-status" role="status" hidden></p>
+    <article class="note-reading" hidden></article>
+    <textarea class="note-source" aria-label="Markdown source" spellcheck="false" hidden></textarea>
+    <details class="note-current" hidden><summary>Current Markdown</summary><pre></pre></details>
+  </template>
+  <dialog id="paper-note-dialog" aria-labelledby="paper-note-title">
+    <header>
+      <h2 id="paper-note-title">Paper Note</h2>
+      <button class="s-button" type="button" data-note-close>Close</button>
+    </header>
+    <div class="research-note"></div>
   </dialog>
 </body>
 </html>
