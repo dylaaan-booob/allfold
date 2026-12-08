@@ -142,6 +142,8 @@ def complete_attempt(reservation, repository, files, output, *, source_url=None,
         if registry._identity != registry._path_identity():
             raise StaleWriteError('Workspace path or database was replaced')
         is_pdf = files.verify_published(output, size_bytes)
+        if reservation.body_request.formal_only and not is_pdf:
+            raise MaterialTransferError('non-pdf')
         replaced = repository.material(reservation.paper_id, token.expected_material_id) if token.expected_material_id else None
         paper = repository.complete_download(token, size_bytes=size_bytes, is_pdf=is_pdf, source_url=source_url,
             pdf_source=pdf_source, fallback_used=fallback_used, source_version=source_version,
@@ -747,6 +749,8 @@ def _run(reservation, request, progress):
                         result = BodyResult('failed', candidate_result=CandidateResult.failed(reason or 'no-pdf-candidates'))
                     if discovery.status == 'exhausted':
                         result = replace(result, terminal_reason='no-pdf-candidates')
+            except MaterialTransferError as error:
+                result = BodyResult('failed', candidate_result=CandidateResult.failed(str(error)))
             except (TimeoutError, ProviderBudgetExceeded):
                 result = BodyResult('expired')
             except Cancelled:

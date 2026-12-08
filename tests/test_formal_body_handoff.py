@@ -186,8 +186,10 @@ def test_existing_original_uses_its_own_version_and_availability_to_choose_reuse
         asyncio.run(exercise())
 
 
-@pytest.mark.parametrize('terminal', ['failed', 'cancelled'])
-def test_failed_or_cancelled_replacement_survives_reads_discovery_and_restart_until_explicit_retry(tmp_path, terminal):
+@pytest.mark.parametrize(('terminal', 'failure'), [
+    ('failed', 'unverified-publication-version'), ('failed', 'non-pdf'), ('cancelled', None)])
+def test_failed_or_cancelled_replacement_survives_reads_discovery_and_restart_until_explicit_retry(
+        tmp_path, terminal, failure):
     class Bridge(PendingBridge):
         def execute(self, action, data, progress=None, **kwargs):
             if action == 'extract_paper_pdf_clues':
@@ -206,7 +208,8 @@ def test_failed_or_cancelled_replacement_survives_reads_discovery_and_restart_un
         if request.url.host == 'api.crossref.org':
             if updated:
                 return crossref(formal_record(pdf=PUBLISHED + '?updated=1'))
-            return crossref(formal_record(version='acceptedVersion' if terminal == 'failed' else 'vor'))
+            version = 'acceptedVersion' if failure == 'unverified-publication-version' else 'vor'
+            return crossref(formal_record(version=version))
         return provider(request, revealed=revealed)
 
     with research_server(tmp_path, respond, config=config, provider=('arxiv', 'crossref', 'openalex'),
@@ -228,8 +231,11 @@ def test_failed_or_cancelled_replacement_survives_reads_discovery_and_restart_un
                 await call(session, 'complete_metadata', target=target, operation='api', refresh=True)
                 data = await stream_call(bridge)
                 _, attempt = await body_observation(session, target, lambda body, task: task and task['mode'] == 'replace')
-                if terminal == 'failed':
+                if failure == 'unverified-publication-version':
                     transfer(bridge, data, pdf_with_text('An accepted manuscript is insufficient version evidence.'))
+                elif failure == 'non-pdf':
+                    # A writer reported PDF, but its managed inode no longer contains PDF.
+                    transfer(bridge, data, b'Unexpected contents at file publication.')
                 else:
                     assert (await call(session, 'cancel_paper_task', target=target,
                                        task_id=attempt['task_id'], attempt=attempt['attempt']))['accepted']
@@ -237,8 +243,9 @@ def test_failed_or_cancelled_replacement_survives_reads_discovery_and_restart_un
                 body, ended = await body_observation(session, target, lambda body, task:
                     task and task['task_id'] == attempt['task_id'] and task['release_state'] == 'released')
                 assert ended['status'] == terminal
-                if terminal == 'failed':
-                    assert any(row['pdf_reason'] == 'unverified-publication-version' for row in ended['source_observations'])
+                if failure is not None:
+                    assert ended['reason'] == failure
+                    assert not Path(data['workspace_root'], data['output']['target']).exists()
                 assert await locate(session, target, body) == old_file
                 assert await locate(session, target, body, processed=True) == old_result
                 assert (await completion(session, target))['status'] == 'completed'
