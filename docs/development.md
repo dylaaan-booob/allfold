@@ -99,6 +99,41 @@ and watchdog failure after Python has started. Both must return status 1 only
 after normal Main shutdown; verify the reported Python PID has exited and 18767
 is free. They never change production configuration or bypass Main drain.
 
+### Research Provider acceptance
+
+Preflight the same command against an isolated Repository with controlled
+Provider and Session responses.
+
+```sh
+uv run --locked pytest tests/test_research_provider_acceptance.py
+```
+
+When a change needs real Provider evidence, record the revision and launch the
+disposable app from a source checkout with setup complete and port 18767 free.
+
+```sh
+git rev-parse HEAD
+env -i PATH="$PATH" LANG=en_US.UTF-8 \
+  electron/node_modules/.bin/electron tools/research-provider-app.cjs
+```
+
+The launcher creates a configuration and profile under the checkout's ignored
+`.work/` and a separate temporary Workspace. Set `acceptance_workspace` to the
+printed Workspace path. Enable Research MCP in that app and use its loopback
+URL. For Hirose, configure the AISTATS conference Source `S4306419146` and
+supply any required OpenAlex credential to the disposable app. Run one case
+per fresh launch. The command prompts for the MCP token or reads it from stdin.
+
+```sh
+uv run --locked python tools/research_provider_acceptance.py \
+  --case hirose --mcp-url http://127.0.0.1:18767/mcp --workspace "$acceptance_workspace"
+```
+
+The `emcee` case starts from a native arXiv-to-DOI relation. Both cases report
+the formal identity, download and release, transport origin, located original
+and PDF hash. Keep the recorded revision with the JSON result and quit the app
+normally after the run. The automated preflight uses fixture responses.
+
 ## Build resources
 
 Editable UI files are in [frontend/ui](../frontend/ui/). Build the complete delivery tree with:
@@ -215,6 +250,15 @@ with mattpocock-skills.
 For cross-runtime contracts, verify integrated behavior through the relevant
 public interface or existing combined fixtures before proceeding with dependent
 changes.
+
+When tickets share a write path, record its owning ticket and the owner of the
+combined regression on the connecting dependency in the parent issue. Run the
+regression through the public interface on the first integration commit
+containing both slices, before handing it to dependent tickets. For Paper
+identity and formal Body changes, cover successful handoff and a case where
+the evidence must preserve separate publications or an existing owner.
+[Version and source regressions](../tests/test_research_conference_mcp.py) ·
+[Formal Body handoff regressions](../tests/test_formal_body_handoff.py)
 
 Select existing test files and names, for example:
 

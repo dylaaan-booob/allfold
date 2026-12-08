@@ -2,6 +2,7 @@
 // The shipped, built index + controllers, isolated API responses and production native Browser.
 const {app,BrowserWindow,ipcMain}=require('electron'),http=require('node:http'),fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const {BrowserRuntime}=require('../src/browser/browser-runtime.cjs'),{installBrowserIPC}=require('../src/browser/browser-ipc.cjs');
+const {once}=require('node:events');
 const {fixtureDiagnostics}=require('./browser-dom-diagnostics.cjs');
 const {attachBusinessSocket}=require('./business-socket.fixture.cjs');
 const temp=fs.mkdtempSync(path.join(os.tmpdir(),'allfold-browser-workspaces-'));
@@ -42,6 +43,10 @@ const challenge=`<!doctype html><html><head><meta charset="utf-8"><style>*{box-s
 const mimes={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.woff2':'font/woff2','.ttf':'font/ttf','.otf':'font/otf','.png':'image/png','.mp4':'video/mp4'};
 const server=http.createServer(async(req,res)=>{
   const url=new URL(req.url,'http://fixture'),route=url.pathname;
+  if(route==='/fixture-pending'){
+    res.writeHead(200,{'Content-Type':'text/plain'});res.write('Fixture response still in flight');
+    return;
+  }
   if(route==='/api/business/bootstrap'){businessSocket.bootstrap(res);return;}
   if(route==='/challenge'){res.writeHead(200,{'Content-Type':'text/html'});res.end(challenge);return;}
   if(route==='/background-layout'){res.writeHead(200,{'Content-Type':'text/html'});res.end('<iframe style="width:100%;border:0" src="/checkbox-frame"></iframe>');return;}
@@ -77,7 +82,17 @@ const server=http.createServer(async(req,res)=>{
   res.writeHead(200,{'Content-Type':mimes[path.extname(file)]||'application/octet-stream'});fs.createReadStream(file).pipe(res);
 });
 const businessSocket=attachBusinessSocket(server);
-let win,browser,disposeIPC,origin,tab,failed=false;const measurements=[],nativeUpdates=[];
+let win,browser,disposeIPC,origin,tab,pendingResponse,failed=false;const measurements=[],nativeUpdates=[];
+function holdFixtureResponse() {
+  return new Promise((resolve,reject)=>{
+    const request=http.get(origin+'/fixture-pending',{agent:false},response=>{
+      const closed=new Promise(settle=>response.once('close',settle));
+      response.on('error',()=>{});response.resume();
+      resolve({response,closed});
+    });
+    request.once('error',reject);
+  });
+}
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms)),assert=(ok,message)=>{if(!ok)throw Error(message);};
 async function evaluate(contents,code){const result=await contents.executeJavaScript(`(async()=>{try{return {ok:true,value:await (${code})}}catch(error){return {ok:false,error:String(error.stack||error)}}})()`);if(!result.ok)throw Error(result.error);return result.value;}
 const host=code=>evaluate(win.webContents,code),page=code=>evaluate(tab.view.webContents,code);
@@ -339,7 +354,33 @@ app.whenReady().then(async()=>{
         assert((await session.cookies.get({url:origin})).some(cookie=>cookie.name==='synthetic_session'),'Browser handoff lost Cookie');
     });
     assert(!requests.some(request=>request.route.startsWith('/api/ui/run')),'Renderer contacted retired Monitor routes');
-    if(process.env.ALLFOLD_BROWSER_WORKSPACES_SCREENSHOTS)fs.writeFileSync(path.join(process.env.ALLFOLD_BROWSER_WORKSPACES_SCREENSHOTS,'measurements.json'),JSON.stringify(measurements,null,2)+'\n');console.log(JSON.stringify(measurements));console.log('BROWSER WORKSPACES DOM PASS');
+    if(process.env.ALLFOLD_BROWSER_WORKSPACES_SCREENSHOTS)fs.writeFileSync(path.join(process.env.ALLFOLD_BROWSER_WORKSPACES_SCREENSHOTS,'measurements.json'),JSON.stringify(measurements,null,2)+'\n');
+    console.log(JSON.stringify(measurements));
+    // Keep a fixture-owned response open across teardown even after the renderer exits.
+    pendingResponse=await holdFixtureResponse();
+    assert(!pendingResponse.response.complete,'Cleanup regression requires an unfinished HTTP response');
   }catch(error){failed=true;console.error(error.stack);console.error('RECENT NATIVE UPDATES',JSON.stringify(nativeUpdates.slice(-12)));console.error('FIXTURE DIAGNOSTICS',JSON.stringify(await diagnostics()));await capture('shipped-failure');}
-  finally{ipcMain.removeHandler('cas:status');disposeIPC?.();await browser?.close();win?.destroy();businessSocket.disconnect();await new Promise(resolve=>server.close(resolve));fs.rmSync(temp,{recursive:true,force:true});app.exit(failed?1:0);}
+  finally{
+    try {
+      ipcMain.removeHandler('cas:status');disposeIPC?.();
+      console.log('BROWSER WORKSPACES CLOSING RUNTIME');
+      await browser?.close();
+      win?.destroy();
+      console.log('BROWSER WORKSPACES CLOSING SOCKETS');
+      businessSocket.disconnect();
+      const closed=once(server,'close');
+      server.close();
+      // BrowserRuntime and the renderer have released their resources.
+      // The fixture still owns the HTTP response deliberately held open above.
+      server.closeAllConnections();
+      await closed;
+      await pendingResponse?.closed;
+      console.log('BROWSER WORKSPACES SOCKETS CLOSED');
+      fs.rmSync(temp,{recursive:true,force:true});
+      if(!failed)console.log('BROWSER WORKSPACES DOM PASS');
+    } catch(error) {
+      failed=true;console.error(error.stack);
+    }
+    app.exit(failed?1:0);
+  }
 });
