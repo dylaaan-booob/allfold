@@ -10,7 +10,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
 from allfold.config import configured_journal_issns
-from allfold.identifiers import normalize_external_id, normalize_journal_issn
+from allfold.identifiers import normalize_external_id, normalize_journal_issn, normalize_openalex_source_id
 
 NativeExpression = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=16_384)]
 Identifier = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1_024)]
@@ -74,7 +74,7 @@ class KeywordSearch(BaseModel):
     query_type: Literal['keyword']
     provider: Literal['openalex', 'pubmed', 'wos', 'europe_pmc', 'arxiv', 'biorxiv', 'medrxiv']
     expression: NativeExpression | None = None
-    scope: Literal['journal', 'preprint'] | None = None
+    scope: Literal['journal', 'preprint', 'conference'] | None = None
     result: Literal['records', 'count', 'group_by'] = 'records'
     group_by: GroupBy | None = None
     aggregate_limit: int | None = Field(default=None, strict=True, ge=1, le=100)
@@ -86,6 +86,7 @@ class KeywordSearch(BaseModel):
     sort_by: Literal['relevance', 'lastUpdatedDate', 'submittedDate'] | None = None
     sort_order: Literal['ascending', 'descending'] | None = None
     issns: tuple[Identifier, ...] | None = None
+    source_ids: tuple[Identifier, ...] = ()
     from_date: date | None = None
     to_date: date | None = None
     limit: int | None = Field(default=None, strict=True, gt=0)
@@ -110,6 +111,14 @@ class KeywordSearch(BaseModel):
             return None
         return tuple(sorted({normalize_journal_issn(value) for value in values}))
 
+    @field_validator('source_ids')
+    @classmethod
+    def normalize_conference_sources(cls, values):
+        ids = tuple(normalize_openalex_source_id(value.removeprefix('openalex:')) for value in values)
+        if None in ids:
+            raise ValueError('Supply OpenAlex Source IDs')
+        return tuple(sorted(set(ids)))
+
     @model_validator(mode='after')
     def validate_range(self):
         if self.from_date and self.to_date and self.from_date > self.to_date:
@@ -120,8 +129,13 @@ class KeywordSearch(BaseModel):
             raise ValueError('The selected Provider requires journal scope')
         if self.effective_scope == 'journal' and self.provider in _PREPRINT_ONLY:
             raise ValueError('The selected Provider requires preprint scope')
-        if self.effective_scope == 'preprint' and self.issns is not None:
+        if self.effective_scope != 'journal' and self.issns is not None:
             raise ValueError('ISSNs apply only to journal scope')
+        if self.effective_scope == 'conference':
+            if self.provider != 'openalex' or not self.source_ids:
+                raise ValueError('Conference scope requires OpenAlex and explicit conference Source IDs')
+        elif self.source_ids:
+            raise ValueError('Source IDs apply only to conference scope')
         terms = self.keyword_ids or self.topic_ids or self.primary_topic_ids
         if self.provider != 'openalex' and (terms or self.sort or self.result != 'records'):
             raise ValueError('OpenAlex term filters, sort and aggregation require OpenAlex')
@@ -141,7 +155,7 @@ class KeywordSearch(BaseModel):
             if not self.from_date or not self.to_date or self.expression is not None:
                 raise ValueError('bioRxiv and medRxiv require both date endpoints and accept no expression')
         elif not self.expression:
-            openalex_scope = self.provider == 'openalex' and (self.effective_scope == 'preprint' or self.issns is not None)
+            openalex_scope = self.provider == 'openalex' and (self.effective_scope != 'journal' or self.issns is not None)
             if (self.provider in {'pubmed', 'wos'}
                     or not (terms or self.from_date or self.to_date or self.category or openalex_scope)):
                 raise ValueError('Supply a native expression or supported term, date or Category filter')
@@ -152,7 +166,7 @@ class ExactSearch(BaseModel):
     model_config = ConfigDict(extra='forbid', frozen=True)
 
     query_type: Literal['exact']
-    provider: Literal['openalex', 'pubmed', 'crossref', 'europe_pmc', 'arxiv', 'biorxiv', 'medrxiv']
+    provider: Literal['openalex', 'pubmed', 'crossref', 'europe_pmc', 'arxiv', 'biorxiv', 'medrxiv', 'pmlr']
     namespace: Identifier
     identifiers: tuple[Identifier, ...] = Field(min_length=1)
 
@@ -248,11 +262,14 @@ def prepare_search(query: SearchQuery, saved) -> SearchPlan:
     facts['provider'] = query.provider
     facts['query_type'] = query.query_type
     if isinstance(query, ExactSearch):
+        from allfold.application.conference_evidence import OPENALEX_PUBLICATION_PROVIDERS
         from allfold.application.provider_search import validate_exact_identifier
 
         facts['identifiers'] = list(dict.fromkeys(
             validate_exact_identifier(query.provider, query.namespace, value) for value in query.identifiers))
-        return SearchPlan(facts, {'providers': (query.provider,)})
+        providers = (OPENALEX_PUBLICATION_PROVIDERS if (query.provider, query.namespace) == ('openalex', 'openalex')
+                     else (query.provider,))
+        return SearchPlan(facts, {'providers': providers})
 
     if isinstance(query, RelationSearch):
         facts['identifier'] = query.seed
@@ -274,6 +291,11 @@ def prepare_search(query: SearchQuery, saved) -> SearchPlan:
     if query.provider == 'openalex':
         facts['corpus'] = _KEYWORD_PROVIDERS['openalex']['corpus']
     if query.effective_scope == 'preprint':
+        return SearchPlan(facts, {'providers': (query.provider,)})
+    if query.effective_scope == 'conference':
+        configured = {source.identity.source_id for source in saved.sources if source.source_type == 'conference'}
+        if not configured.issuperset(query.source_ids):
+            raise ValueError('Choose conference Sources configured in Library')
         return SearchPlan(facts, {'providers': (query.provider,)})
 
     issns = (tuple(sorted(configured_journal_issns(saved.journals)))
@@ -327,9 +349,11 @@ def provider_query_guide(saved) -> dict:
         'keyword_scope': ('Journal scope defaults to the configured Library ISSNs when issns is omitted. '
                           'Supply issns to use a temporary range, including identifiers outside Library. '
                           'An empty list makes no Provider request. OpenAlex and Europe PMC also have preprint '
-                          'scope. arXiv, bioRxiv and medRxiv default to preprint scope and accept category.'),
+                          'scope. arXiv, bioRxiv and medRxiv default to preprint scope and accept category. '
+                          'For OpenAlex conference scope, supply source_ids from configured_sources.'),
         'openalex_keyword': {
-            'filters': {'keyword_ids': 'keywords.id', 'topic_ids': 'topics.id', 'primary_topic_ids': 'primary_topic.id'},
+            'filters': {'keyword_ids': 'keywords.id', 'topic_ids': 'topics.id', 'primary_topic_ids': 'primary_topic.id',
+                        'source_ids': 'locations.source.id (conference scope)'},
             'filter_logic': 'IDs in one list are ORed. Different filters and any expression are ANDed.',
             'results': ('records', 'count', 'group_by'), 'corpus': 'core',
             'group_by': 'Supply one native field and an optional aggregate_limit from 1 to 100, default 25.',

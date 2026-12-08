@@ -16,7 +16,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit, urlunsplit
 
 import httpx
 
-from allfold.identifiers import native_preprint_location, native_rxiv_doi, normalize_external_id, valid_doi
+from allfold.identifiers import native_preprint_location, native_rxiv_doi, normalize_external_id, pmlr_body_url, valid_doi
 from allfold.pdf_catalog import API_CATALOG, RULE_CATALOG
 from allfold.pdf_facts import hosted_preprint_url
 from allfold.url_safety import normalize_public_http_url
@@ -151,7 +151,12 @@ class PdfCandidate:
     publisher_verified: bool = dataclass_field(default=False, repr=False, compare=False)
 
     def accepts_url(self, url: str) -> bool:
-        return body_url_eligible(self.target, url) and (not self.excluded_urls or body_resource_key(url) not in self.excluded_urls)
+        if not body_url_eligible(self.target, url) or self.excluded_urls and body_resource_key(url) in self.excluded_urls:
+            return False
+        if self.rule_id == 'R036' and self.source_version == 'publishedVersion':
+            return any(namespace == 'pmlr' and pmlr_body_url(identifier, body_resource_key(url))
+                       for namespace, identifier in self.target.direct_identities)
+        return True
 
     def accepts_transfer(self, url: str) -> bool:
         if not self.accepts_url(url):
@@ -621,7 +626,7 @@ def _article_transform(target: PdfTarget, platform: str | None, inputs: PdfRuleI
             if matched := re.fullmatch(r'/papers/v([0-9]+)/([A-Za-z0-9_-]+)\.html', path):
                 volume, key = matched.groups()
                 rule, converted = 'R035', f'/papers/volume{volume}/{key}/{key}.pdf'
-        elif platform == 'pmlr':
+        elif platform == 'pmlr' and not any(namespace == 'pmlr' for namespace, _ in target.direct_identities):
             if matched := re.fullmatch(r'/v([0-9]+)/([A-Za-z0-9_-]+)\.html', path):
                 volume, key = matched.groups()
                 rule, converted = 'R036', f'/v{volume}/{key}/{key}.pdf'

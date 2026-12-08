@@ -294,8 +294,8 @@ return directly. Paper and relationship queries return a Search ID.
 | Query | Provider and input |
 | --- | --- |
 | Concept Lookup | OpenAlex `keyword` or `topic`, NLM MeSH `descriptor`, or LCSH `subject`. Supply one `prefix` or native `identifier` and an optional bounded limit. Record selected terms in the Workspace Note. |
-| Keyword Search | OpenAlex, PubMed, WoS or Europe PMC in `journal` scope. OpenAlex, Europe PMC, arXiv, bioRxiv and medRxiv also support `preprint` scope. |
-| Exact Lookup | Use one supported `namespace` and a list of `identifiers`. Europe PMC accepts native identities such as `MED:33817056` and `PPR:PPR123`, and explicit DOIs. |
+| Keyword Search | OpenAlex, PubMed, WoS or Europe PMC in `journal` scope. OpenAlex also supports `conference` scope. OpenAlex, Europe PMC, arXiv, bioRxiv and medRxiv support `preprint` scope. |
+| Exact Lookup | Use one supported `namespace` and a list of `identifiers`. PMLR accepts a DOI-free publication key or its article URL in the `pmlr` namespace. Europe PMC accepts native identities such as `MED:33817056` and `PPR:PPR123`, and explicit DOIs. |
 | Citation Search | OpenAlex, PubMed, Europe PMC and OpenCitations Index accept a single seed and `direction`. OpenAlex also accepts `raw_references`. |
 | Related Search | OpenAlex Related Works and PubMed Similar Articles accept a single seed. |
 
@@ -306,6 +306,19 @@ scope without contacting a Provider. Explicit ranges leave Library
 configuration unchanged. Preprint, exact lookup and relation queries use their
 native scopes. A preprint Search caller chooses its Category for that operation
 and can read saved Categories through `configured_sources`.
+
+For a conference query, use `provider: "openalex"`, `scope: "conference"`
+and explicit `source_ids` from configured Library conferences. For example,
+`source_ids: ["S4306419146"]` selects the AISTATS series once configured.
+Search matches OpenAlex Locations associated with those Sources. The
+conference Scope can be combined with OpenAlex text, term and date filters.
+
+For a Work-only PMLR result, use Exact Lookup with `provider: "openalex"`,
+`namespace: "openalex"` and the observed Work ID. This checks the publisher's
+record and any identified arXiv counterpart. A known publisher record can
+also be searched directly using `provider: "pmlr"`, `namespace: "pmlr"`
+and its key, such as `pmlr-v300-hirose26a`. After Select, Body acquisition can
+use the PDF declared by the verified publisher page.
 
 OpenAlex works with native text and Boolean expressions, `keyword_ids`,
 `topic_ids` and `primary_topic_ids`. A native filter can be used without text.

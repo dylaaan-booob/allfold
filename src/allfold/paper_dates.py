@@ -174,7 +174,9 @@ def inconsistent_first_versions(evidence, *, observed_ends=None):
 
 
 def native_publication_date(item):
-    return (item.provider == 'crossref' and item.publication_type != 'preprint'
+    return (item.provider == 'pmlr' and item.publication_type == 'conference'
+            and item.kind == EvidenceDateKind.PUBLISHED and item.source_label == 'citation_publication_date'
+            or item.provider == 'crossref' and item.publication_type != 'preprint'
             and item.kind in {EvidenceDateKind.PUBLISHED, EvidenceDateKind.PUBLISHED_ONLINE}
             and item.source_label in {'published', 'published-print', 'published-online'})
 

@@ -140,6 +140,7 @@ class PdfDiscoveryFacts(_Fact):
     observed_at: datetime
     target_doi: str | None = None
     target_openalex: str | None = None
+    target_pmlr: str | None = None
     landing_url: str | None = None
     platform: Token | None = None
     content_type: Literal['journal-article', 'conference-paper', 'preprint', 'unknown'] = 'unknown'
@@ -155,12 +156,12 @@ class PdfDiscoveryFacts(_Fact):
     def deduplicate(cls, values):
         return tuple(dict.fromkeys(values))
 
-    @field_validator('target_doi', 'target_openalex')
+    @field_validator('target_doi', 'target_openalex', 'target_pmlr')
     @classmethod
     def validate_identity(cls, value, info):
         if value is None:
             return None
-        result = normalize_external_id('doi' if info.field_name == 'target_doi' else 'openalex', value)
+        result = normalize_external_id(info.field_name.removeprefix('target_'), value)
         if result is None:
             raise ValueError('Invalid discovery target identity')
         return result
@@ -182,6 +183,11 @@ class PdfDiscoveryFacts(_Fact):
         if self.status == 'failed' and (self.candidates or self.links or self.identifiers):
             raise ValueError('Positive failed-read facts require partial status')
         return self
+
+    @property
+    def target_keys(self):
+        return {(namespace, value) for namespace, value in (
+            ('doi', self.target_doi), ('openalex', self.target_openalex), ('pmlr', self.target_pmlr)) if value}
 
 
 def _ordered(*groups):
@@ -206,7 +212,8 @@ def merge_discovery_facts(existing, incoming):
             output[key] = new
             continue
         if any(left and right and left != right for left, right in (
-                (old.target_doi, new.target_doi), (old.target_openalex, new.target_openalex))):
+                (old.target_doi, new.target_doi), (old.target_openalex, new.target_openalex),
+                (old.target_pmlr, new.target_pmlr))):
             raise ValueError('Conflicting discovery snapshot target identities')
         # A stale/partial response cannot demote complete response capability.
         # Successful facts survive empty responses and partial re-reads.
@@ -230,6 +237,7 @@ def merge_discovery_facts(existing, incoming):
             'landing_url': preferred.landing_url or other.landing_url,
             'target_doi': preferred.target_doi or other.target_doi,
             'target_openalex': preferred.target_openalex or other.target_openalex,
+            'target_pmlr': preferred.target_pmlr or other.target_pmlr,
             'platform': preferred.platform or other.platform}))
     if len(output) > 3:
         raise ValueError('Too many PDF discovery capability snapshots')
@@ -238,8 +246,7 @@ def merge_discovery_facts(existing, incoming):
 
 def discovery_target_matches(facts, root_ids):
     """Validate a snapshot against caller-verified direct Paper identities only."""
-    targets = {(namespace, value) for namespace, value in (
-        ('doi', facts.target_doi), ('openalex', facts.target_openalex)) if value}
+    targets = facts.target_keys
     if not targets:
         return facts.source == 'document'
     keys = set(root_ids)
@@ -272,9 +279,7 @@ def discovery_facts_from_records(records, root_ids, *, preprint_root=False):
             keys.update(ids)
             known_dois.update(value for namespace, value in ids if namespace == 'doi')
             for facts in item.discovery_facts:
-                targets = {(namespace, value) for namespace, value in (
-                    ('doi', facts.target_doi), ('openalex', facts.target_openalex)) if value}
-                if targets <= ids:
+                if facts.target_keys <= ids:
                     accepted.append(facts)
     return merge_discovery_facts((), accepted)
 
