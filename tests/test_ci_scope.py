@@ -10,6 +10,12 @@ import pytest
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'tools' / 'ci_scope.py'
 SKILL_REFERENCE = 'ai4research/research-methodology/references/methods/literature-research.md'
+DOMAIN_GUIDANCE = {
+    'GLOSSARY.md': 'terms',
+    'docs/adr/0001-keep-one-paper-across-publication-stages.md': 'publication decision',
+    'docs/agents/domain.md': 'domain entry point',
+    'docs/agents/issue-tracker.md': 'integration guidance',
+}
 
 
 def git(repo, *args):
@@ -81,7 +87,7 @@ def test_pr_uses_entire_diff_even_when_last_commit_is_only_documentation(repo):
 
 def test_document_pr_excludes_changes_only_on_base_branch(repo):
     git(repo, 'checkout', '-qb', 'feature')
-    head = commit(repo, {'docs/development.md': 'feature documentation'})
+    head = commit(repo, DOMAIN_GUIDANCE)
     git(repo, 'checkout', '-q', 'main')
     base = commit(repo, {'src/example.py': 'independent main change'})
     assert select(repo, 'pull_request', {
@@ -99,6 +105,8 @@ def test_skill_reference_pr_uses_lightweight_validation(repo):
 
 @pytest.mark.parametrize(('changes', 'checks'), [
     ({'docs/development.md': 'updated', 'AGENTS.md': 'agent guide'}, {'docs'}),
+    (DOMAIN_GUIDANCE, {'docs'}),
+    ({'docs/adr/0002-new-decision.md': 'unreviewed decision'}, {'full'}),
     ({'docs/research.md': 'guide', 'docs/paper-tasks.md': 'guide',
       'docs/document-processing.md': 'guide', 'ai4research/requirements.md': 'spec'}, {'docs'}),
     ({'docs/development.md': None}, {'docs'}),

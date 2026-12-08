@@ -20,4 +20,5 @@ app.setAppLogsPath(path.join(profile,'logs'));
 process.env.ALLFOLD_DIAGNOSTICS_ROOT=path.join(profile,'diagnostics');
 process.argv.push('--config',config);
 console.log(JSON.stringify({config,workspace}));
+module.exports={workspace};
 require('../electron/src/main.cjs');
