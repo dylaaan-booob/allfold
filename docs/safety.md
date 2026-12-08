@@ -24,12 +24,10 @@ Business snapshots read without recovery or initialization.
 
 Async writes keep the original Repository, Paper or material, attempt and
 relevant generation. A late result cannot obtain fresh authority by rereading
-tokens. A durable successful body acquisition freezes ordinary metadata inside
-each write transaction, including when the original is later missing. Authorized
-Search, Exact Lookup and Select can still add independently qualified version
-relations, version dates and an earlier First Public. They use the same
-Repository, identity and cancellation checks. Manual abstract edits before acquisition
-protect that field against stale results. Repository context, Paper revision and
+tokens. Search, Select and Metadata Completion check Repository and
+publication identity for ordinary and version-bound evidence. Body acquisition
+records the actual material and source. Abstract field authority protects
+manual edits against stale results. Repository context, Paper revision and
 live observation order the renderer's saved and task projections. Workspace
 browsing and membership changes neither change that context nor revoke shared
 Paper tasks.

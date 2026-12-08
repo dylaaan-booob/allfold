@@ -242,7 +242,8 @@ class PdfDiscoveryIO:
                 if url:
                     route = replace(target, article_url=url)
                     platform = content_platform(route)
-                yield P2Resolution(inputs, url, diagnostic='partial-response' if getattr(raw, 'partial', False) else None)
+                yield P2Resolution(inputs, url, diagnostic='partial-response' if getattr(raw, 'partial', False) else None,
+                                   publisher_url=url)
                 if not needs_p2_query(route, replace(inputs, target=route)):
                     return
             except (ProviderFailure, UnsafePdfTarget) as error:
@@ -255,6 +256,7 @@ class PdfDiscoveryIO:
             try:
                 raw = self.http.json('https://api.crossref.org/works/' + quote(doi, safe=''))
                 row = raw.get('message')
+                publisher_url = None
                 if isinstance(row, dict) and valid_doi(row.get('DOI')) == doi:
                     alternatives = row.get('alternative-id', ())
                     if isinstance(alternatives, list):
@@ -269,9 +271,11 @@ class PdfDiscoveryIO:
                     primary = row.get('resource', {}).get('primary', {}) if isinstance(row.get('resource'), dict) else {}
                     url = primary.get('URL') if isinstance(primary, dict) else None
                     if url and _public_url(url):
+                        publisher_url = url
                         route = replace(target, article_url=url)
                         platform = content_platform(route)
-                yield P2Resolution(inputs, route.article_url, diagnostic='partial-response' if getattr(raw, 'partial', False) else None)
+                yield P2Resolution(inputs, route.article_url, diagnostic='partial-response' if getattr(raw, 'partial', False) else None,
+                                   publisher_url=publisher_url)
                 if not needs_p2_query(route, replace(inputs, target=route)):
                     return
             except (ProviderFailure, UnsafePdfTarget) as error:

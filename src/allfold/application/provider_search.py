@@ -9,7 +9,7 @@ import re
 import unicodedata
 from urllib.parse import quote, urlencode
 
-from allfold.identifiers import normalize_external_id, normalize_journal_issn
+from allfold.identifiers import normalize_external_id, normalize_journal_issn, normalize_openalex_source_id
 from allfold.models import MetadataLookup, ProviderWorkEvidence, with_metadata_lookup
 from allfold.providers.discovery_evidence import normalize_openalex
 from allfold.providers.integrated import DiscoveryClient, ResultCountMismatch, request_groups, request_groups_by_unit
@@ -19,7 +19,7 @@ from allfold.providers.provider_http import (
 from allfold.providers.pubmed import (
     fetch_articles, fetch_record, has_entrez_error, has_keyword_warning,
 )
-from allfold.source_identity import SerialSource
+from allfold.source_identity import OpenAlexSource, SerialSource
 
 
 EXACT_NAMESPACES = {
@@ -28,6 +28,7 @@ EXACT_NAMESPACES = {
     "crossref": ("doi",),
     "europe_pmc": ("europe_pmc", "doi"),
     "arxiv": ("arxiv",),
+    "pmlr": ("pmlr",),
     "biorxiv": ("doi",),
     "medrxiv": ("doi",),
 }
@@ -149,7 +150,7 @@ def validate_pubmed_expression(expression: str) -> str:
 
 
 def keyword_search(client: DiscoveryClient, *, expression: str | None, issns: tuple[str, ...], start: date | None,
-                   end: date | None, limit: int | None, batch: Batch, scope='journal',
+                   end: date | None, limit: int | None, batch: Batch, scope='journal', source_ids=(),
                    keyword_ids=(), topic_ids=(), primary_topic_ids=(), sort=None,
                    category=None, sort_by=None, sort_order=None) -> SearchOutcome:
     """Stream native records from the effective scope within the raw quota."""
@@ -169,7 +170,8 @@ def keyword_search(client: DiscoveryClient, *, expression: str | None, issns: tu
         return acquisition.outcome(lambda: _pubmed_keyword(acquisition, expression, issns, start, end))
     if client.provider == 'openalex':
         return acquisition.outcome(lambda: _openalex_keyword(acquisition, expression, issns, start, end,
-            scope=scope, keyword_ids=keyword_ids, topic_ids=topic_ids, primary_topic_ids=primary_topic_ids, sort=sort))
+            scope=scope, source_ids=source_ids, keyword_ids=keyword_ids, topic_ids=topic_ids,
+            primary_topic_ids=primary_topic_ids, sort=sort))
     from allfold.application.provider_search_extensions import keyword_search as acquire
     return acquisition.outcome(lambda: acquire(acquisition, expression=expression, issns=issns,
         start=start, end=end, scope=scope, category=category, sort_by=sort_by, sort_order=sort_order))
@@ -320,7 +322,8 @@ def _pubmed_articles(run, params, expected, requested, *, journals=None, ordered
     return records
 
 
-def _openalex_queries(expression, issns, start, end, *, scope, keyword_ids=(), topic_ids=(), primary_topic_ids=(),
+def _openalex_queries(expression, issns, start, end, *, scope, source_ids=(),
+                      keyword_ids=(), topic_ids=(), primary_topic_ids=(),
                       sort=None, journal_issn_groups=()):
     from allfold.application.research_vocabulary import concept_identifier
 
@@ -346,13 +349,18 @@ def _openalex_queries(expression, issns, start, end, *, scope, keyword_ids=(), t
         conditions["sort"] = sort
 
     def params(group):
-        filters = (["type:preprint"] if scope == 'preprint' else [
-            f"primary_location.source.issn:{'|'.join(group)}", "primary_location.source.type:journal",
-            "type:!preprint|paratext", "primary_location.version:!submittedVersion",
-        ])
+        if scope == 'preprint':
+            filters = ["type:preprint"]
+        elif scope == 'conference':
+            filters = [f"locations.source.id:{'|'.join(source_ids)}", "type:!preprint|paratext"]
+        else:
+            filters = [f"primary_location.source.issn:{'|'.join(group)}", "primary_location.source.type:journal",
+                       "type:!preprint|paratext", "primary_location.version:!submittedVersion"]
         return dict(conditions, filter=','.join([*filters, *dates, *terms]))
 
-    if scope == 'preprint':
+    if scope != 'journal':
+        if len(source_ids) > 100:
+            raise _ProviderLimit('OpenAlex: a native OR filter accepts at most 100 identifiers')
         planned = params(())
         if len(urlencode(planned)) > 6000:
             raise _ProviderLimit('OpenAlex: effective query exceeds the URL budget')
@@ -362,12 +370,13 @@ def _openalex_queries(expression, issns, start, end, *, scope, keyword_ids=(), t
     return tuple((params(group), set(group)) for group in groups)
 
 
-def _openalex_keyword(run, expression, issns, start, end, *, scope, **options):
-    queries = _openalex_queries(expression, issns, start, end, scope=scope, **options)
+def _openalex_keyword(run, expression, issns, start, end, *, scope, source_ids=(), **options):
+    queries = _openalex_queries(expression, issns, start, end, scope=scope, source_ids=source_ids, **options)
+    conferences = frozenset(source_ids) if scope == 'conference' else None
     for params, journals in queries:
         if run.remaining == 0:
             return True
-        if _openalex_walk(run, params, report_total=len(queries) == 1, journals=journals,
+        if _openalex_walk(run, params, report_total=len(queries) == 1, journals=journals, conferences=conferences,
                           preprint=scope == 'preprint'):
             return True
     return False
@@ -383,6 +392,7 @@ def keyword_aggregate(client, query, issns, *, journal_issn_groups=()):
     group_limit = (query.aggregate_limit or 25) if query.result == 'group_by' else None
     try:
         plans = _openalex_queries(query.expression, issns, query.from_date, query.to_date, scope=query.effective_scope,
+                                  source_ids=query.source_ids,
                                   keyword_ids=query.keyword_ids, topic_ids=query.topic_ids,
                                   primary_topic_ids=query.primary_topic_ids, journal_issn_groups=journal_issn_groups)
         results = [_openalex_aggregate_shard(client, params, group_limit) for params in
@@ -475,7 +485,8 @@ def _merge_openalex_groups(results):
     return sorted(combined.values(), key=lambda item: (-item['count'], str(item['key'])))
 
 
-def _openalex_walk(run, params, *, report_total, journals=None, namespace=None, identifiers=None, preprint=False,
+def _openalex_walk(run, params, *, report_total, journals=None, conferences=None,
+                   namespace=None, identifiers=None, preprint=False,
                    after_page=None, ordered_ids=(), cites=None):
     cursor, previous, observed, fetched, advertised = "*", set(), set(), 0, None
     while True:
@@ -502,7 +513,7 @@ def _openalex_walk(run, params, *, report_total, journals=None, namespace=None, 
         for raw in rows:
             run.client.check_cancel()
             try:
-                work = _openalex_evidence(raw, journals)
+                work = _openalex_evidence(raw, journals, conferences)
             except (ValueError, TypeError, KeyError, AttributeError):
                 run.problem = "OpenAlex: invalid Work in response"
                 continue
@@ -546,12 +557,30 @@ def _openalex_walk(run, params, *, report_total, journals=None, namespace=None, 
         cursor = following
 
 
-def _openalex_evidence(raw, journals):
+def _openalex_conference_location(raw, conferences):
+    def matches(location):
+        source = location.get('source') or {}
+        return (source.get('type') == 'conference' and normalize_openalex_source_id(source.get('id')) in conferences
+                and location.get('version') != 'submittedVersion')
+
+    primary = raw.get('primary_location') or {}
+    if matches(primary):
+        return primary
+    return next((location for location in raw.get('locations') or () if isinstance(location, dict)
+                 and matches(location)), None)
+
+
+def _openalex_evidence(raw, journals, conferences=None):
     if not isinstance(raw, dict):
         raise _InvalidResponse("OpenAlex: invalid Work object")
     location = raw.get("primary_location") or {}
     if raw.get("is_xpac") is True or raw.get("type") == "paratext" or raw.get("is_paratext") is True:
         return None
+    if conferences is not None:
+        selected = _openalex_conference_location(raw, conferences)
+        if selected is None or raw.get('type') in {'preprint', 'posted-content'}:
+            return None
+        raw = dict(raw, primary_location=selected)
     if journals is not None:
         source = location.get("source") or {}
         if (source.get("type") != "journal" or raw.get("type") in {"preprint", "posted-content"}
@@ -566,6 +595,10 @@ def _openalex_evidence(raw, journals):
     if work is not None and journals is not None:
         source = work.source_identity
         if not isinstance(source, SerialSource) or not journals.intersection(source.identifiers):
+            return None
+    if work is not None and conferences is not None:
+        source = work.source_identity
+        if not isinstance(source, OpenAlexSource) or source.source_id not in conferences:
             return None
     if work is not None:
         complete = not shortened_authors and (raw.get('locations_count') or 0) <= len(raw.get('locations') or ())
@@ -719,6 +752,20 @@ def _exact(run, namespace, values):
     elif client.provider == "europe_pmc":
         from allfold.application.provider_search_extensions import europe_pmc_exact
         europe_pmc_exact(run, namespace, values)
+    elif client.provider == 'pmlr':
+        from allfold.providers.pmlr import lookup_publication
+
+        for identifier in values:
+            try:
+                record = lookup_publication(client, identifier)
+            except (Cancelled, ProviderBudgetExceeded):
+                raise
+            except DiscoveryError:
+                run.problem = 'PMLR: exact publication could not be confirmed'
+                continue
+            if record is not None:
+                run.emit((record,), 1)
+            run.exact_lookups('pmlr', 'native', (identifier,), {identifier} if record else set(), complete=True)
     else:
         _exact_supplemental(run, values)
     return False

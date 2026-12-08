@@ -37,7 +37,7 @@ def work(number):
 
 @contextmanager
 def research_server(tmp_path, handler, *, provider="openalex", followed=True, transport_factory=httpx.MockTransport,
-                    config=None, native=None):
+                    config=None, native=None, supplement_transport=None):
     if config is None:
         config = current_library(tmp_path)[0] if followed else monitor(tmp_path)
     with socket.socket() as listener:
@@ -47,14 +47,17 @@ def research_server(tmp_path, handler, *, provider="openalex", followed=True, tr
                          ui_authority=authority, diagnostics_root=tmp_path / 'diagnostics')
 
         def factory(requested, **kwargs):
-            assert requested == provider
+            assert requested in ((provider,) if isinstance(provider, str) else provider)
             if requested == 'openalex':
                 kwargs['api_key'] = 'isolated-openalex'
             return provider_client(requested, **(kwargs | {'interval': 0, 'transport': transport_factory(handler)}))
 
         app.state.workspace_tasks.factory.client_factory = factory
         if native is not None:
-            app.state.body_downloads.http_options = {'transport': transport_factory(handler)}
+            app.state.body_downloads.http_options = {
+                'transport': transport_factory(handler), 'resolver': lambda *_: ('93.184.216.34',)}
+        if supplement_transport is not None:
+            app.state.body_downloads.supplement_transport = supplement_transport
         server = uvicorn.Server(uvicorn.Config(app, port=0, log_level='warning', access_log=False, proxy_headers=False))
         thread = threading.Thread(target=server.run, kwargs={'sockets': [listener]})
         thread.start()
@@ -114,7 +117,6 @@ async def settled_search(session, target, search_id):
 
 def test_mcp_search_select_import_process_and_reuse_shared_material(tmp_path):
     record = work(44)
-    record.pop('doi')
     requests = []
 
     def openalex(request):

@@ -131,19 +131,19 @@ _METADATA_CAPABILITIES = {
     'crossref': {'doi': {'exact', 'reverse'}},
     'europe_pmc': {'europe_pmc': {'core', 'native'}, 'doi': {'core', 'native'}, 'pmid': {'preprints'}},
     'arxiv': {'arxiv': {'native'}},
+    'pmlr': {'pmlr': {'native'}},
     'biorxiv': {'doi': {'native'}},
     'medrxiv': {'doi': {'native'}},
 }
 
 
-class MetadataLookup(DomainModel):
-    """One observed response for an exact, normalized Provider target."""
+class MetadataLookupTarget(DomainModel):
+    """One exact, normalized Provider purpose."""
 
-    provider: Literal["pubmed", "openalex", "crossref", "europe_pmc", "arxiv", "biorxiv", "medrxiv"]
-    namespace: Literal["pmid", "doi", "openalex", "europe_pmc", "arxiv"]
+    provider: Literal["pubmed", "openalex", "crossref", "europe_pmc", "arxiv", "biorxiv", "medrxiv", "pmlr"]
+    namespace: Literal["pmid", "doi", "openalex", "europe_pmc", "arxiv", "pmlr"]
     identifier: NonEmptyStr
     capability: Literal["summary", "fetch", "doi-confirmation", "work", "exact", "reverse", "core", "preprints", "native"]
-    status: Literal["matched", "empty", "partial", "failed", "cancelled"]
 
     @model_validator(mode="after")
     def validate_target(self):
@@ -157,6 +157,12 @@ class MetadataLookup(DomainModel):
     @property
     def target(self):
         return self.provider, self.namespace, self.identifier, self.capability
+
+
+class MetadataLookup(MetadataLookupTarget):
+    """One observed response for a Provider purpose."""
+
+    status: Literal["matched", "empty", "partial", "failed", "cancelled"]
 
     @property
     def complete(self):
@@ -182,7 +188,7 @@ class ProviderRecordRef(DomainModel):
     provider: NonEmptyStr
     record_id: NonEmptyStr
     relation: Literal["preprint", "version", "published"] | None = None
-    kind: Literal["hosted_location", "work_link", "version_relation"] | None = None
+    kind: Literal["hosted_location", "work_link", "version_relation", "conference_cross_check"] | None = None
     version_family: NonEmptyStr | None = None
     peer_doi: NonEmptyStr | None = None
     note: NonEmptyStr | None = None

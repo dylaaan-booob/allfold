@@ -28,6 +28,7 @@ from allfold.url_safety import normalize_public_http_url
 
 
 SUPPORTED_PDF_TARGET_TYPES = ARTICLE_TYPES | {'preprint', 'unknown'}
+_BODY_CITATION_FIELDS = frozenset({'citation_pdf_url', 'fulltext_pdf_url'})
 
 
 def _request_key(candidate):
@@ -103,6 +104,7 @@ class P2Resolution:
     inputs: PdfRuleInputs
     article_url: str | None = field(default=None, repr=False)
     diagnostic: str | None = None
+    publisher_url: str | None = field(default=None, repr=False)
 
 
 class PdfSourceReadError(RuntimeError):
@@ -259,7 +261,12 @@ class PdfDiscovery:
         inputs = replace(self.inputs, target=self._route)
         generator = iter_p1_candidates if stage == 'P1' else iter_p2_candidates
         for candidate in generator(self._route, inputs):
-            yield replace(candidate, target=self.target)
+            # Generated publisher routes are scoped to the captured DOI or
+            # publisher article. In-press and guessed PMLR file paths
+            # supply no version evidence.
+            publisher = (candidate.field is None and candidate.rule_id not in {'R019', 'R036'}
+                         and (stage == 'P1' or self._route.on_registered_publisher(self._route.article_url)))
+            yield replace(candidate, target=self.target, publisher_verified=publisher)
 
     def _facts_inputs(self, initial, snapshots=None):
         identifiers, alternatives, known = list(initial.identifiers), list(initial.alternative_ids), list(initial.known_pdf_urls)
@@ -317,7 +324,9 @@ class PdfDiscovery:
         for snapshot, item in values:
             if item.url and not item.action:
                 yield PdfCandidate(self.target, stage, item.rule_id, snapshot.platform or self._platform,
-                    item.url, item.reader_kind, item.referer, item.field)
+                    item.url, item.reader_kind, item.referer, item.field, source_version=item.source_version,
+                    publisher_verified=(item.field in _BODY_CITATION_FIELDS
+                                        and self._route.on_registered_publisher(snapshot.landing_url)))
         if stage == 'P4':
             for snapshot in self.facts:
                 if snapshot.source == 'document':
@@ -376,13 +385,15 @@ class PdfDiscovery:
             return ()
         self.inputs = self._facts_inputs(self.inputs, (result.facts,))
         if landing:
-            self._route = replace(self.target, article_url=landing)
+            self._route = replace(self._route, article_url=landing)
         # Native's current candidates preserve signed values. Only the adapter
         # validates the live Document; this core never holds a Page or persists it.
         values = getattr(result, 'current_candidates', ())
         platform = getattr(getattr(result, 'facts', None), 'platform', None) or self._platform
+        publisher = self._route.on_registered_publisher(landing)
         return (*tuple(PdfCandidate(self.target, c.stage, c.rule_id, platform, c.url,
-            c.reader_kind, c.referer, c.field, action=c.action) for c in values),
+            c.reader_kind, c.referer, c.field, action=c.action, publisher_verified=publisher and c.field in _BODY_CITATION_FIELDS)
+            for c in values),
             *self._lww_viewer(result.facts))
 
     @staticmethod
@@ -483,7 +494,8 @@ class PdfDiscovery:
                 if isinstance(resolved, P2Resolution):
                     updated = resolved.inputs
                     if resolved.article_url:
-                        self._route = replace(self.target, article_url=resolved.article_url)
+                        self._route = replace(self._route, article_url=resolved.article_url,
+                            publisher_url=resolved.publisher_url or self._route.publisher_url)
                     if resolved.diagnostic:
                         self._note('P2', 'QUERY', resolved.diagnostic)
                 else:
@@ -745,8 +757,10 @@ class PdfDiscovery:
             else:
                 if candidate.source_version is not None:
                     source_key = body_resource_key(candidate.url)
+                    published_redirect = (candidate.verified_publication_version() is not None and result.response is not None
+                                          and result.response.redirect_url is not None)
                     following = tuple(replace(item, source_version=candidate.source_version
-                        if body_resource_key(item.url) == source_key else None) for item in following)
+                        if published_redirect or body_resource_key(item.url) == source_key else None) for item in following)
                 eligible = tuple(item for item in following
                     if _request_key(item) != key or fresh_reader
                     or result.response is not None and result.response.context_changed)

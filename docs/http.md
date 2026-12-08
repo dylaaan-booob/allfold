@@ -408,14 +408,13 @@ finish. [Browser pages](browser-pages.md)
 
 ## Shared Paper operations
 
-Paper actions use the captured Repository identity and the target Paper. Metadata
-writes obey the durable body-acquisition freeze. See [Paper tasks](paper-tasks.md)
-for ownership and settlement.
+Paper actions use the captured Repository identity and the target Paper.
+[Paper tasks](paper-tasks.md) describes operation ownership and settlement.
 
 Paper projections carry `abstract_revision` while the abstract is missing and
 editable. `POST /api/papers/{paper_uuid}/abstract/input` accepts the captured
-`revision` and `abstract`. This write checks current Repository identity, the
-metadata freeze and concurrent updates. Read the latest completion state from
+`revision` and `abstract`. This write checks the current Repository identity,
+the captured publication version and the editable Abstract revision. Read the latest completion state from
 the Paper response's `completion` or the Research Read scope `completion`.
 
 `GET /api/research/workspaces/views/read` with `scope=paper`, `paper_id` and

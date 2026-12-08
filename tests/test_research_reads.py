@@ -20,7 +20,7 @@ from test_research_mcp import READ, call, mcp_action, mcp_session, research_read
 def _stage(repository, workspace_id, count):
     search = repository.start_search(workspace_id, {'provider': 'openalex'})
     repository.save_search_batch(workspace_id, search, tuple(
-        SearchCandidate(ExternalIds(openalex=f'W{1000 + index}'),
+        SearchCandidate(ExternalIds(doi=f'10.5555/read-{1000 + index}'),
                         PaperMetadata(title=f'Record {index}', abstract=f'Provider abstract {index}'))
         for index in range(count)), retrieved_count=count)
     repository.finish_search(workspace_id, search, matched_count=count)
@@ -41,7 +41,7 @@ def test_research_read_reads_all_or_an_explicit_page_with_optional_abstracts(tmp
                 other = await call(session, 'create_workspace', name='Shared metadata', repository_id=target['repository_id'])
                 with PaperRepository.open(tmp_path / 'workspace') as repository:
                     search_id = _stage(repository, UUID(target['workspace_id']), 107)
-                    shared = repository.admit_paper(UUID(other['workspace']['id']), direct_ids=ExternalIds(openalex='W1000'),
+                    shared = repository.admit_paper(UUID(other['workspace']['id']), direct_ids=ExternalIds(doi='10.5555/read-1000'),
                         metadata=PaperMetadata(title='Shared correct title')).paper
                 params = dict(target, search_id=search_id)
                 for scope in ('current_results', 'new_records'):

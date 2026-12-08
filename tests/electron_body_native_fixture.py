@@ -73,6 +73,10 @@ async def main():
         'access_method': 'manual', 'access_url': 'https://oce.ovid.com/fixture/prepared'}),)), saved.revision)
     socket, bridge = Socket(), ElectronBridge('fixture-only', 'fixture')
     application = create_app(config, electron_bridge=bridge, diagnostics_root=root / 'logs')
+    application.state.body_downloads.http_options = {
+        'transport': httpx.MockTransport(lambda _: httpx.Response(404)),
+        'resolver': lambda *_: ('93.184.216.34',),
+    }
     receiver = asyncio.create_task(bridge.connect(socket))
     await socket.ready.wait()
     host = application.state.workspace_tasks
@@ -124,18 +128,23 @@ async def main():
             fallback = kind in {'interrupted', 'institution-revoked', 'sciencedirect-reader-stalled', 'sciencedirect-reader-cycle'}
             fallback_url = (origin.replace('www.microbiologyresearch.org', 'repository.example.org')+'/oa.pdf?case='+kind
                 if institutional else origin+'/fallback.pdf')
-            identity = 'W' + str(88000 + index)
+            # Only the cached exact-DOI fallback cases need DOI-driven discovery.
+            doi = f'10.5555/native-{kind}' if fallback else None
+            if doi:
+                print(json.dumps({'type': 'fixture_doi', 'doi': doi, 'case': kind, 'article': article}), flush=True)
+            identity = ExternalIds(doi=doi) if doi else ExternalIds(pmid=str(88000 + index))
             facts = (PdfDiscoveryFacts(source='document', capability='document-pdf', status='complete', observed_at=datetime.now(timezone.utc),
-                target_openalex=identity, landing_url=article, platform='lww' if institutional else 'sciencedirect' if science else 'microbiology',
+                target_doi=doi, landing_url=article, platform='lww' if institutional else 'sciencedirect' if science else 'microbiology',
                 candidates=(candidate,)),)
             if fallback:
                 facts += (PdfDiscoveryFacts(source='openalex', capability='openalex-locations', status='complete',
-                    observed_at=datetime.now(timezone.utc), target_openalex=identity,
+                    observed_at=datetime.now(timezone.utc), target_doi=doi,
                     candidates=(PdfCandidateFact(stage='P5', rule_id='OPENALEX', url=fallback_url),)),)
+            journal_issns = ('0006-341X',) if not doi or institutional else ()
             with PaperRepository.open(workspace) as repo:
-                paper = seed_paper(repo, direct_ids=ExternalIds(openalex=identity),
+                paper = seed_paper(repo, direct_ids=identity,
                     metadata=PaperMetadata(title='Public original body', abstract='Fixture abstract', publication_type='journal', journal='Biometrics',
-                        journal_issns=('0006-341X',), discovery_facts=facts))
+                        journal_issns=journal_issns, discovery_facts=facts))
             state = (await client.get('/api/ui/workspace')).json()
             projected = paper_projection(state, paper.id)
             assert projected['download']['available'], kind
@@ -224,7 +233,8 @@ async def main():
                         observations=projected['download']['source_observations']
                         reason = {'institution-revoked': 'service-invalidated',
                             'sciencedirect-reader-stalled': 'no-pdf-entry', 'sciencedirect-reader-cycle': 'response-loop'}.get(kind, 'interrupted')
-                        assert any(item['pdf_reason'] == reason and (not institutional or item['service_id'] == service.id) for item in observations)
+                        assert any(item['pdf_reason'] == reason and (not institutional or item['service_id'] == service.id)
+                                   for item in observations), (kind, observations)
                     assert 'Signature' not in str(projected)
                     assert stored.body.size_bytes == 256 * 1024
                 elif access_blocked:

@@ -102,6 +102,7 @@ def transfer_native(reservation, repository, files, candidate, progress=None, *,
 
     with registry.paper_gate():
         registry._require_live(reservation)
+        registry._require_reservation(reservation, repository)
         future = registry.bridge.execute('native_paper_body', payload, native_progress)
         if not isinstance(future, Future):
             raise TypeError('Native body transport requires a real Future')

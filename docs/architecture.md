@@ -78,6 +78,12 @@ Lookup and aggregations return directly. MCP's ASGI transport runs in the
 FastAPI lifespan. The renderer tracks Search History and Workspace resources
 through business invalidations. See [Research Search](research.md).
 
+Conference Keyword Search scopes OpenAlex Works by configured conference
+Sources. Targeted Exact Lookup and Metadata Completion can verify a
+PMLR Location against the issuer's article and proceedings evidence before
+Repository admission or version matching. The saved publisher record carries
+the exact Body candidate into the existing discovery and transfer workflow.
+
 ## Business state subscriptions
 
 The Python process owns a bounded invalidation publisher shared by its workers,

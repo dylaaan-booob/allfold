@@ -160,7 +160,8 @@ def test_confirmed_missing_retains_acquisition_and_original_material_identity(tm
         assert missing.status_code == 200, missing.text
         assert missing.json()['outcome'] == 'missing'
         current = missing.json()['paper']
-        assert current['body_generation'] is None and current['abstract_revision'] is None
+        assert current['body_generation'] is None
+        assert current['abstract_revision']
         assert client.post(f'{endpoint}/body/{action}', json=request).status_code == 409
         request.pop('body_generation')
         initial = client.post(f'{endpoint}/materials/acquire',

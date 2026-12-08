@@ -55,7 +55,7 @@ See [Codex MCP configuration](https://developers.openai.com/codex/mcp).
 | `research_search` | Run one native Provider query. Keep the `search_id` for a Workspace-owned execution. Concept Lookup, Count and Group By return bounded results in the call. |
 | `research_cancel` | Request cancellation by the same target and Search ID. Read History for the outcome. |
 | `research_screen` | Select and Exclude by Staging or Paper ID, undo Exclusion and reset Staging. |
-| `research_complete_metadata`, `research_retry_completion` | Start API or Web Completion, or retry a settled task. |
+| `research_complete_metadata`, `research_retry_completion` | Start API or Web Completion, recheck API targets, or retry a settled task. |
 | `research_acquire_material`, `research_material_handoff` | Acquire, repair or replace a Body or Supplement by Download or local handoff. |
 | `research_locate_material` | Locate an original or current processed result for use with local file tools. |
 | `research_process_material` | Retry or reprocess the current PDF using its observed processing task ID. |
@@ -100,17 +100,28 @@ abstract. A `paper` Read accepts one `paper_id` or `staging_id`. Request the
 `abstract`, `terms`, `dates`, `relations` or `sources` field groups only as
 needed. The `relations` group includes `version_relations` for a saved Paper.
 Each entry gives the peer's role (`preprint` or `published`), identifier
-namespace and value, and its `paper_id` if saved. An unresolved peer has a null
-`paper_id`. The `dates` group reports the earliest reliable known
-`first_public_at`, including qualified dates on saved peers. Both groups read
+namespace and value, and its `paper_id` if saved. A confirmed preprint
+represented by the same Paper reports its shared UUID. An unresolved peer
+has a null `paper_id`. The `dates` group reports `first_public_at` from
+qualified public release evidence. The bibliography's publication date
+describes the current version. Both groups read
 local evidence. A `paper_id` Read includes `paper.materials` with paged
 original facts, processing states and acquisition tasks.
-`completion` reads its most recent Metadata Completion status.
+`completion` reads the Paper's most recent Metadata Completion status and
+`lookup_targets`, the current plan derived from saved Paper evidence. Each
+target contains `provider`, `namespace`, `identifier` and `capability`.
+For an API recheck, pass a nonempty subset as `refresh_targets`, or pass
+`refresh: true` to recheck the entire plan. The selected purposes bypass
+their saved matches and empty results. New purposes derived during a
+selective recheck use ordinary capability coverage.
 
 Select the relevant records with
 `{"action":"select","records":[{"staging_id":"<Staging UUID>"}]}` in
 `research_screen`'s `request`. The same command accepts a `paper_id` from
-`library_papers`, which adds the existing shared Paper. Excluding a Paper acts
+`library_papers`, which adds the existing shared Paper. A Staging result with
+only an OpenAlex Work ID requires a qualifying publication or native preprint
+identifier. Use OpenAlex Exact Lookup by the observed Work ID to seek more
+evidence. Excluding a Paper acts
 on the target Workspace. Select, Exclude and Undo Exclusion accept explicit
 batches. Reset ends active Searches with History and discards
 temporary screening records and their History links. It preserves the query,
@@ -223,9 +234,9 @@ Use Download or Import to acquire a body or recover a missing original.
 An available body offers Open and Locate. Materials lets you import a local
 Supplement or copy the path to an existing original or current Markdown
 result. Metadata Completion and automatic processing may show progress or an
-issue in Paper Info. A reader can supply a missing Abstract before the first
-body acquisition. An existing or frozen Abstract is preserved, including
-after a previously acquired body goes missing.
+issue in Paper Info. A reader can supply a missing Abstract. Same-version
+enrichment preserves an existing Abstract, and Promotion adopts the formal
+bibliography.
 
 Use `repository_id` and `paper_id` as the target for a shared operation. Select
 can start automatic completion. Explicit API and Web Completion and material
@@ -289,8 +300,8 @@ return directly. Paper and relationship queries return a Search ID.
 | Query | Provider and input |
 | --- | --- |
 | Concept Lookup | OpenAlex `keyword` or `topic`, NLM MeSH `descriptor`, or LCSH `subject`. Supply one `prefix` or native `identifier` and an optional bounded limit. Record selected terms in the Workspace Note. |
-| Keyword Search | OpenAlex, PubMed, WoS or Europe PMC in `journal` scope. OpenAlex, Europe PMC, arXiv, bioRxiv and medRxiv also support `preprint` scope. |
-| Exact Lookup | Use one supported `namespace` and a list of `identifiers`. Europe PMC accepts native identities such as `MED:33817056` and `PPR:PPR123`, and explicit DOIs. |
+| Keyword Search | OpenAlex, PubMed, WoS or Europe PMC in `journal` scope. OpenAlex also supports `conference` scope. OpenAlex, Europe PMC, arXiv, bioRxiv and medRxiv support `preprint` scope. |
+| Exact Lookup | Use one supported `namespace` and a list of `identifiers`. PMLR accepts a DOI-free publication key or its article URL in the `pmlr` namespace. Europe PMC accepts native identities such as `MED:33817056` and `PPR:PPR123`, and explicit DOIs. |
 | Citation Search | OpenAlex, PubMed, Europe PMC and OpenCitations Index accept a single seed and `direction`. OpenAlex also accepts `raw_references`. |
 | Related Search | OpenAlex Related Works and PubMed Similar Articles accept a single seed. |
 
@@ -301,6 +312,19 @@ scope without contacting a Provider. Explicit ranges leave Library
 configuration unchanged. Preprint, exact lookup and relation queries use their
 native scopes. A preprint Search caller chooses its Category for that operation
 and can read saved Categories through `configured_sources`.
+
+For a conference query, use `provider: "openalex"`, `scope: "conference"`
+and explicit `source_ids` from configured Library conferences. For example,
+`source_ids: ["S4306419146"]` selects the AISTATS series once configured.
+Search matches OpenAlex Locations associated with those Sources. The
+conference Scope can be combined with OpenAlex text, term and date filters.
+
+For a Work-only PMLR result, use Exact Lookup with `provider: "openalex"`,
+`namespace: "openalex"` and the observed Work ID. This checks the publisher's
+record and any identified arXiv counterpart. A known publisher record can
+also be searched directly using `provider: "pmlr"`, `namespace: "pmlr"`
+and its key, such as `pmlr-v300-hirose26a`. After Select, Body acquisition can
+use the PDF declared by the verified publisher page.
 
 OpenAlex works with native text and Boolean expressions, `keyword_ids`,
 `topic_ids` and `primary_topic_ids`. A native filter can be used without text.

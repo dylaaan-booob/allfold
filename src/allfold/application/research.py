@@ -16,6 +16,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 from allfold.application.browser_runtime import ElectronDisconnected
 from allfold.application.browser_services import paper_access_scope
+from allfold.application.completion_evidence import lookup_targets
 from allfold.application.library_sources import RepositorySources, configured_scope
 from allfold.application.paper_projection import material_page_payload, version_relations_payload
 from allfold.application.research_queries import (
@@ -153,6 +154,7 @@ class _SearchJob:
     settled: Event = field(default_factory=Event)
     stop_reason: str | None = None
     state: str = 'running'
+    completion_changes: dict = field(default_factory=dict)
 
     def stop(self, reason):
         if self.stop_reason is None:
@@ -258,9 +260,10 @@ class ResearchService:
         if scope == 'completion':
             if query.paper_id is None:
                 raise ValueError('Completion status requires paper_id')
-            task = repository.read_completion(query.paper_id)
+            paper = repository.get(query.paper_id)
             return {'completion': self.completion.observed_state(
-                repository.database_identity, repository.repository_id, query.paper_id, task)}
+                repository.database_identity, repository.repository_id, query.paper_id, paper.completion),
+                'lookup_targets': [target._asdict() for target in sorted(lookup_targets(paper))]}
         if scope == 'workspaces':
             return _page(repository.list_workspaces(active_only=True, **paging), query)
         if scope == 'library_papers':
@@ -321,8 +324,9 @@ class ResearchService:
             return {'search': history, **_page(items, query)}
         raise ValueError('Unsupported Read scope')
 
-    def complete_metadata(self, target: PaperTarget, operation: Literal['api', 'web']):
-        return self.completion.start(target.repository_id, target.paper_id, operation)
+    def complete_metadata(self, target: PaperTarget, operation: Literal['api', 'web'], refresh=False, refresh_targets=None):
+        return self.completion.start(target.repository_id, target.paper_id, operation,
+                                     refresh=refresh, refresh_targets=refresh_targets)
 
     def retry_completion(self, target: PaperTarget, task_id: UUID):
         return self.completion.retry(target.repository_id, target.paper_id, task_id)
@@ -452,6 +456,9 @@ class ResearchService:
         if completion := getattr(self, 'completion', None):
             for paper_id in first_selections:
                 completion.start_selected(target.repository_id, paper_id)
+        if request.action == 'select' and self._materials is not None:
+            for paper_id in {item.paper_id for item in result['items'] if item.status in {'selected', 'unchanged'}}:
+                self._materials.start_formal(target.repository_id, paper_id)
         return {'repository_id': target.repository_id, **result}
 
     @staticmethod
@@ -602,7 +609,8 @@ class ResearchService:
         with self.host.research_repository(job.inputs, expected_repository_id=target.repository_id) as repository:
             self._guard(job)
             repository.save_search_batch(target.workspace_id, job.search_id, candidates,
-                                         retrieved_count=retrieved, matched_count=matched_total)
+                                         retrieved_count=retrieved, matched_count=matched_total,
+                                         completion_changes=job.completion_changes if self.completion else None)
 
     def _save_relations(self, job, count, unresolved, truncated):
         target = job.target
@@ -634,6 +642,7 @@ class ResearchService:
                         del self._relation_facts[key]
 
     def _retrieve(self, job, query):
+        from allfold.application.conference_evidence import conference_publication
         from allfold.application.provider_search import SearchOutcome, exact_lookup, keyword_search, relation_search
 
         def batch(records, retrieved, matched_total):
@@ -661,13 +670,19 @@ class ResearchService:
             reason = reasons.get(outcome.reason, outcome.reason)
             return SearchOutcome(reason, outcome.total, '; '.join(outcome.limitations)[:800] or None)
 
+        publisher_check = isinstance(query, ExactSearch) and query.provider == 'openalex' and query.namespace == 'openalex'
         with self.host.factory.open(cancel_event=job.cancel, request_guard=lambda: self._guard(job),
                                     deadline=None, mailto=job.inputs.config.crossref_mailto,
-                                    providers=(query.provider,), credential=job.inputs.credential,
+                                    providers=job.plan.scope['providers'], credential=job.inputs.credential,
                                     limits=job.inputs.config.workflow.provider_http) as clients:
             client = clients.provider(query.provider)
             if isinstance(query, ExactSearch):
-                return exact_lookup(client, namespace=query.namespace, identifiers=job.plan.facts['identifiers'], batch=batch,
+                def exact_batch(records, retrieved, matched_total):
+                    if publisher_check:
+                        records = tuple(conference_publication(clients, record) for record in records)
+                    batch(records, retrieved, matched_total)
+
+                return exact_lookup(client, namespace=query.namespace, identifiers=job.plan.facts['identifiers'], batch=exact_batch,
                                     save_lookups=save_lookups)
             if isinstance(query, RelationSearch):
                 return relation_search(client, query_type=query.query_type, direction=query.direction,
@@ -675,7 +690,8 @@ class ResearchService:
                     batch=batch, note=lambda count, rows, truncated: self._save_relations(job, count, rows, truncated))
             return keyword_search(client, expression=query.expression, issns=job.plan.issns,
                                   start=query.from_date, end=query.to_date, limit=query.limit, batch=batch,
-                                  scope=query.effective_scope, keyword_ids=query.keyword_ids, topic_ids=query.topic_ids,
+                                  scope=query.effective_scope, source_ids=query.source_ids,
+                                  keyword_ids=query.keyword_ids, topic_ids=query.topic_ids,
                                   primary_topic_ids=query.primary_topic_ids, sort=query.sort, category=query.category,
                                   sort_by=query.sort_by, sort_order=query.sort_order)
 
@@ -712,3 +728,8 @@ class ResearchService:
                     self._jobs.pop(job.search_id, None)
                     registration.release()
                     job.settled.set()
+            for before, after in job.completion_changes.values():
+                if self._materials is not None:
+                    self._materials.metadata_updated(before, after)
+                if self.completion is not None and not job.cancel.is_set():
+                    self.completion.start_enriched(job.target.repository_id, before, after)
