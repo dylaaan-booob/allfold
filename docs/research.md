@@ -1,7 +1,7 @@
 # Research Search and local MCP
 
-External AI uses Research MCP for Search, Select, Exclude, Undo Exclusion and
-Context updates. **Workspace** shows Papers, Staging, Exclusions, Context and
+External AI uses Research MCP for Search, screening, Research Notes and
+materials. **Workspace** shows Papers, Staging, Exclusions, Workspace Note and
 Search History. Readers can reset Staging, cancel an active Search from its
 History, and open or locate available originals. History also shows when WoS
 needs login or verification in Browser.
@@ -48,10 +48,10 @@ See [Codex MCP configuration](https://developers.openai.com/codex/mcp).
 
 | Tool | Use |
 | --- | --- |
-| `research_read` | Read the global `query_guide` and Access state, find Workspaces and locally view Context, Papers, history or material facts. |
+| `research_read` | Read the global `query_guide` and Access state, find Workspaces and read saved Papers, Notes, History and materials. |
 | `research_prepare_access` | Prepare explicitly selected saved Services through the shared Browser Session. Read Access for progress and results. |
 | `research_create_workspace` | Create a named Workspace. Supply the current Repository ID or null for an uninitialized Repository. |
-| `research_update_context` | Replace Context using the revision from a `context` Read. Read again and reconcile concurrent edits if the revision has advanced. |
+| `research_save_note` | Save Workspace or Paper Markdown at its observed revision. A verified stale Base yields a merge candidate for review. |
 | `research_search` | Run one native Provider query. Keep the `search_id` for a Workspace-owned execution. Concept Lookup, Count and Group By return bounded results in the call. |
 | `research_cancel` | Request cancellation by the same target and Search ID. Read History for the outcome. |
 | `research_screen` | Select and Exclude by Staging or Paper ID, undo Exclusion and reset Staging. |
@@ -138,14 +138,70 @@ WoS, EBSCO, Web Completion and scoped body acquisition can open their saved
 entry when the task needs it. Public downloads can proceed independently
 through the shared Session.
 
+## Research Notes
+
+Each Workspace has its own Markdown. A Paper Note follows its Paper UUID and
+appears wherever readers open that Paper. The reader and source editor share
+the same save rules with Research MCP. Choose **Edit**, revise the Markdown and
+choose **Save**. Subscription refreshes update the saved view while preserving
+the source and its Base during an edit. If another editor has saved, review the
+merge candidate, resolve any conflict markers and explicitly save it.
+
+Use `$...$` for inline math and a block delimited by `$$` for display math.
+Allfold packages KaTeX and its fonts locally, disables raw HTML and renders
+image descriptions as text. A reference such as `[Method](paper:<Paper UUID>)`
+opens the corresponding Paper in the current Repository. An unavailable
+reference reports its status in the Note. HTTP and HTTPS links open in
+Allfold’s Browser using its current Session.
+
+Call `research_read` with one of these explicit Note requests.
+
+```json
+{"request":{"scope":"workspace_note","repository_id":"<Repository UUID>","workspace_id":"<Workspace UUID>"}}
+```
+
+```json
+{"request":{"scope":"paper_notes","repository_id":"<Repository UUID>","paper_ids":["<Paper UUID>","<Paper UUID>"]}}
+```
+
+Supply `paper_id` in place of `paper_ids` for a single Paper. Workspace reads
+return `workspace_id` and `note`. Paper reads return `items` in request order,
+each with `paper_id` and `note`. Every response carries `repository_id`.
+A Note snapshot contains its exact `markdown`, integer `revision` and
+`base_token`. Revision zero with empty Markdown denotes a Note that has never
+been saved. A saved Note that was cleared keeps its positive revision and empty
+Markdown. A missing Paper returns `note: null`. A missing Workspace returns
+an ordinary not-found error. Ordinary list and Paper-detail reads omit Note
+Markdown.
+
+Call `research_save_note` with `target` containing `repository_id` and one of
+`workspace_id` or `paper_id`. Supply `update` with the observed `revision`,
+the proposed `markdown` and preferably the exact original `note` snapshot as
+`base`. Preserve its original newlines and spacing. On success, `outcome` is
+`saved` and `note` is the saved snapshot. Identical text at the current
+revision returns the same snapshot.
+
+A stale write with a verified Base returns `merge_required`, the captured
+current `note`, and `merge` with `markdown` and `conflicted`. Inspect the
+whole candidate and resolve any conflicting lines before submitting it with
+the returned current revision. Keep that current snapshot as the Base for the
+next save. Another intervening writer can advance the revision again. A stale
+write with a missing or unverifiable Base returns `reload_required` with the
+current `note`. Use the current text to reconcile your proposed edit before
+saving it.
+
+Use a newly initialized Repository for this Note schema. Removing a Workspace
+keeps its Note readable and locks edits until Restore. Permanent deletion
+removes the owning Note. A Paper's membership supplies its retention authority.
+
 ## Research in the app
 
 Choose the active topic in Workspace. Literature opens with its formal Papers
 and also shows Staging and Exclusions. Staging exposes saved bibliography and
 abstracts, and Reset Staging clears temporary records for that Workspace.
-Context shows the saved topic, questions, concepts and database identifiers.
-Use Research MCP to update Context, Select or Exclude records, or undo an
-exclusion.
+Use **Workspace Note** for a topic's questions and synthesis. Open **Paper
+Note** in the shared Reader to review the Paper’s own Markdown. Use Research
+MCP to Select or Exclude records or undo an exclusion.
 
 Search History displays saved execution details and counts. Open an execution
 to browse Current Results or New Records, or cancel a Search that is still
@@ -229,7 +285,7 @@ return directly. Paper and relationship queries return a Search ID.
 
 | Query | Provider and input |
 | --- | --- |
-| Concept Lookup | OpenAlex `keyword` or `topic`, NLM MeSH `descriptor`, or LCSH `subject`. Supply one `prefix` or native `identifier` and an optional bounded limit. Save selected terms through Context. |
+| Concept Lookup | OpenAlex `keyword` or `topic`, NLM MeSH `descriptor`, or LCSH `subject`. Supply one `prefix` or native `identifier` and an optional bounded limit. Record selected terms in the Workspace Note. |
 | Keyword Search | OpenAlex, PubMed, WoS or Europe PMC in `journal` scope. OpenAlex, Europe PMC, arXiv, bioRxiv and medRxiv also support `preprint` scope. |
 | Exact Lookup | Use one supported `namespace` and a list of `identifiers`. Europe PMC accepts native identities such as `MED:33817056` and `PPR:PPR123`, and explicit DOIs. |
 | Citation Search | OpenAlex, PubMed, Europe PMC and OpenCitations Index accept a single seed and `direction`. OpenAlex also accepts `raw_references`. |

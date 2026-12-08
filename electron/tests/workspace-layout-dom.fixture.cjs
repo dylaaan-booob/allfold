@@ -248,7 +248,7 @@ const server=http.createServer((req,res)=>{
     const scope=url.searchParams.get('scope');
     const limit=url.searchParams.get('limit');
     if (scope==='paper') assert.equal(limit, url.searchParams.has('workspace_id')?'40':'20');
-    else if (scope && scope!=='context') assert.equal(limit,'40');
+    else if (scope && scope!=='workspace_note') assert.equal(limit,'40');
     const repository_id=workspace.repository_id;
     const send=payload=>{
       res.writeHead(200,{'Content-Type':'application/json','X-Allfold-State-Context':businessSocket.stamp()});
@@ -257,8 +257,8 @@ const server=http.createServer((req,res)=>{
     if(route.endsWith('reset-staging')){
       stagedFixture=false;
       send({removed:1});
-    }else if(scope==='context')send({revision:1,context:{topic:'Causal inference',questions:['How does interference affect estimates?'],
-      concepts:[{name:'Interference',terms:['Spillover'],database_identifiers:[{database:'MeSH',term_id:'D055808'}]}]}});
+    }else if(scope==='workspace_note')send({workspace_id:url.searchParams.get('workspace_id'),note:{revision:1,base_token:'fixture',
+      markdown:'# Causal inference\n\nHow does interference affect estimates?\n\n- MeSH: D055808'}});
     else if(scope==='paper'){
       const paperId=url.searchParams.get('paper_id');
       const related=[...researchWorkspaces.values()].filter(item=>item.paper_ids.includes(paperId));
@@ -1707,9 +1707,9 @@ async function verifySharedPaperPresentation() {
   await ready("document.getElementById('research-content').textContent.includes('No records in this view')");
   await click('[data-research-view=exclusions]');
   await ready("document.getElementById('research-content').textContent.includes('pmid: 42')");
-  await click('[data-research-tab=context]');
-  await ready("document.getElementById('research-content').textContent.includes('MeSH: D055808')");
-  assert.equal(await js("document.querySelector('#research-content :is(form,input,textarea,button)')===null"),true);
+  await click('[data-research-tab=workspace_note]');
+  await ready("document.querySelector('#workspace-note .note-reading').textContent.includes('MeSH: D055808')");
+  assert.equal(await js("document.querySelector('#workspace-note textarea').hidden"),true);
   await click('[data-research-tab=history]');
   await ready("document.querySelector('#research-content button')?.textContent==='pubmed · exhausted'");
   await click('#research-content button');
@@ -1734,7 +1734,7 @@ async function verifySharedPaperPresentation() {
   assert.equal(await js("document.getElementById('list-reader').hidden"),true);
   await navigate('workspace');
   assert.equal(await readerScroll(),workspaceScroll,'An empty Library Reader lost the Workspace reading position');
-  await click('[data-research-tab=context]');
+  await click('[data-research-tab=workspace_note]');
   await js("workspaceNavigation.go('library',{section:'papers'})");
   assert.ok((await rows()).includes('paper-2'));
   await click('[data-index-id=paper-1]');
@@ -1743,7 +1743,7 @@ async function verifySharedPaperPresentation() {
   await click('#library-sources-tab');
   await navigate('workspace');
   await click('[data-research-tab=literature]');
-  assert.equal(await readerScroll(),workspaceScroll,'Returning through Context lost the Workspace reading position');
+  assert.equal(await readerScroll(),workspaceScroll,'Returning through Workspace Note lost the Workspace reading position');
   await js("workspaceNavigation.go('library',{section:'papers'})");
   assert.equal(await readerScroll(),libraryScroll,'Library reading position must survive visiting Sources and Workspace');
   await js("window.dispatchEvent(new CustomEvent('allfold:source-papers',{detail:{sourceKey:paperStore.get('paper-1').source_key,sourceName:'Synthetic Journal 0'}}))");

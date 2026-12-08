@@ -9,6 +9,8 @@ function fixture(t) {
   fs.writeFileSync(path.join(source,'ui-diagnostics.ts'),'window.allfoldUIDiagnostics = {};');
   fs.writeFileSync(path.join(source,'workspace-list.js'),"import './workspace-list.css'; export const ready=true;");
   fs.writeFileSync(path.join(source,'workspace-list.css'),'body { color: orange; }');
+  fs.writeFileSync(path.join(source,'research-notes.js'),"import './notes.css'; window.workspaceNote = {};");
+  fs.writeFileSync(path.join(source,'notes.css'),'.note-reading { color: purple; }');
   fs.writeFileSync(path.join(source,'workspace-search.js'),'window.workspaceSearch={};');
   fs.mkdirSync(path.join(source,'startup-intro'));
   fs.writeFileSync(path.join(source,'startup-intro/scene.js'),"import css from './scene.css'; export function createIntroScene(){return css;}");
@@ -26,6 +28,9 @@ test('UI delivery copies unchanged assets and rebuilds JS/CSS without changing s
   assert.equal(fs.readFileSync(path.join(f.output,'font.woff2'),'utf8'),'fixture-font-bytes');
   assert.deepEqual(fs.readFileSync(path.join(f.source,'workspace-list.js')),original);
   assert.ok(!fs.existsSync(path.join(f.output,'workspace-list.js')));
+  assert.match(fs.readFileSync(path.join(f.output,'research-notes-app.js'),'utf8'),/workspaceNote/);
+  assert.match(fs.readFileSync(path.join(f.output,'research-notes-app.css'),'utf8'),/purple/);
+  assert.ok(!fs.existsSync(path.join(f.output,'research-notes.js')));
   assert.match(fs.readFileSync(path.join(f.output,'startup-intro-app.js'),'utf8'),/createIntroScene/);
   assert.ok(!fs.existsSync(path.join(f.output,'startup-intro')));
   assert.ok(!fs.existsSync(path.join(f.output,'startup-intro-app.css')));

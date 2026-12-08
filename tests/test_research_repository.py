@@ -255,26 +255,6 @@ def test_europe_pmc_preprint_has_its_attested_source(platform):
     assert PaperMetadata.from_canonical(paper).source_identity == PreprintPlatform(platform=platform)
 
 
-def test_context_is_scoped_and_survives_workspace_soft_deletion(tmp_path):
-    from allfold.persistence.paper_models import ResearchConcept, ResearchContext, VocabularyIdentifier
-
-    context = ResearchContext(topic="Study", questions=("Research question?",), concepts=(
-        ResearchConcept(name="Population", terms=("Cohort",),
-                        database_identifiers=(VocabularyIdentifier(database="MeSH", term_id="D123"),)),))
-    with PaperRepository.create(tmp_path) as repository:
-        first = repository.create_workspace("First")
-        second = repository.create_workspace("Second")
-        repository.set_research_context(first.id, context)
-        repository.remove_workspace(first.id)
-        with pytest.raises(InvalidPaperState):
-            repository.set_research_context(first.id, ResearchContext(topic="Unexpected"))
-    with PaperRepository.open(tmp_path) as repository:
-        assert repository.get_research_context(second.id) == ResearchContext()
-        assert repository.get_research_context(first.id) == context
-        repository.restore_workspace(first.id)
-        assert repository.get_research_context(first.id) == context
-
-
 @pytest.mark.parametrize('source_id, expected', [('S101', ('0006-341X', '1541-0420')), ('S102', ('0006-341X',))])
 def test_search_merges_serial_numbers_only_for_compatible_source_ids(tmp_path, source_id, expected):
     from allfold.persistence.paper_models import SearchCandidate

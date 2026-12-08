@@ -5,10 +5,9 @@ from uuid import UUID
 from fastapi.testclient import TestClient
 import pytest
 
-from allfold.application.research import ContextUpdate, ResearchTarget
 from allfold.models import ExternalIds
-from allfold.persistence.paper_models import LiteratureRef, PaperMetadata, ResearchContext, SearchCandidate
-from allfold.persistence.paper_repository import InvalidPaperState, PaperRepository
+from allfold.persistence.paper_models import LiteratureRef, PaperMetadata, SearchCandidate
+from allfold.persistence.paper_repository import PaperRepository
 from allfold.web.app import create_app
 from allfold.web.business_state import CONTEXT_HEADER
 from electron_test_helpers import OfflineBridge, PendingBridge
@@ -112,7 +111,20 @@ def test_removed_workspace_deletes_only_its_final_memberships_and_complete_direc
         request = bind(client, app)
         assert client.post(f'{DELETION}/preview',
                            json=request | dict(workspace_id=str(workspace.id))).status_code == 409
+        read_notes = f'{WORKSPACES}/views/read'
+        repo = dict(repository_id=request['repository_id'])
+        workspace_target = repo | dict(workspace_id=str(workspace.id))
+        saved_notes = {}
+        for owner, text in ((workspace_target, 'Workspace note'),
+                            (repo | dict(paper_id=str(exclusive.id)), 'Exclusive note'),
+                            (repo | dict(paper_id=str(shared.id)), 'Retained note')):
+            saved = client.post(f'{WORKSPACES}/actions/save-note', json={
+                'csrf_token': request['csrf_token'], 'target': owner, 'update': {'revision': 0, 'markdown': text},
+            })
+            assert saved.status_code == 200
+            saved_notes[text] = saved.json()['note']
         assert client.post(f'{WORKSPACES}/{workspace.id}/remove', json=request).status_code == 200
+        assert client.get(read_notes, params={'scope': 'workspace_note', **workspace_target}).json()['note'] == saved_notes['Workspace note']
         plan = review(client, request, workspace_id=str(workspace.id))
         assert plan['workspace']['name'] == 'Methods'
         assert plan['paper_count'] == 1
@@ -132,6 +144,11 @@ def test_removed_workspace_deletes_only_its_final_memberships_and_complete_direc
             'paper_id': [str(paper.id) for paper in (exclusive, shared, active, orphan)],
         }).json()
         assert batch['missing'] == [str(exclusive.id)]
+        assert client.get(read_notes, params={'scope': 'workspace_note', **workspace_target}).status_code == 404
+        notes = client.get(read_notes, params={'scope': 'paper_notes', **repo,
+                          'paper_ids': [str(exclusive.id), str(shared.id)]}).json()['items']
+        assert notes == [{'paper_id': str(exclusive.id), 'note': None},
+                         {'paper_id': str(shared.id), 'note': saved_notes['Retained note']}]
         assert not exclusive_path.exists()
         assert shared_path.is_dir() and active_path.is_dir() and orphan_path.is_dir()
         assert (outside / 'keep').read_bytes() == b'external'
@@ -169,9 +186,12 @@ def test_trash_failure_fences_writers_and_preserves_paper_for_later_cleanup(tmp_
             assert bridge.calls[-1][0] == 'trash_paper_directory'
             assert bridge.calls[-1][1]['paper_id'] == str(paper.id)
             assert client.post(f'{WORKSPACES}/{active.id}/rename', json=request | dict(name='Blocked')).status_code == 409
-            target = ResearchTarget(repository_id=UUID(request['repository_id']), workspace_id=active.id)
-            with pytest.raises(InvalidPaperState):
-                app.state.research.update_context(target, ContextUpdate(revision=0, context=ResearchContext()))
+            note_write = client.post(f'{WORKSPACES}/actions/save-note', json={
+                'csrf_token': request['csrf_token'],
+                'target': {'repository_id': request['repository_id'], 'workspace_id': str(active.id)},
+                'update': {'revision': 0, 'markdown': 'Blocked note'},
+            })
+            assert note_write.status_code == 409
             # The user-facing maintenance gate is closed, while file I/O owns no SQLite transaction.
             with PaperRepository.open(path, timeout=0) as probe:
                 probe.validate()

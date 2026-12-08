@@ -208,7 +208,7 @@ def test_mcp_search_select_import_process_and_reuse_shared_material(tmp_path):
         asyncio.run(exercise())
 
 
-def test_loopback_mcp_runs_search_read_select_and_revisioned_context(tmp_path):
+def test_loopback_mcp_runs_search_read_select_and_discovers_note_tool(tmp_path):
     requests = []
 
     def openalex(request):
@@ -225,7 +225,7 @@ def test_loopback_mcp_runs_search_read_select_and_revisioned_context(tmp_path):
         async def exercise():
             async with mcp_session(access) as session:
                 tools = {tool.name for tool in (await session.list_tools()).tools}
-                assert {'research_read', 'research_search', 'research_screen', 'research_update_context',
+                assert {'research_read', 'research_search', 'research_screen', 'research_save_note',
                         'research_cancel', 'research_create_workspace'} <= tools
                 guide = await research_read(session, 'query_guide')
                 assert 'doi' in guide['exact']['crossref']
@@ -235,15 +235,7 @@ def test_loopback_mcp_runs_search_read_select_and_revisioned_context(tmp_path):
                 workspaces = await research_read(session, 'workspaces', repository_id=target['repository_id'])
                 assert workspaces['items'][0]['id'] == target['workspace_id']
 
-                saved = await research_read(session, 'context', **target)
-                edit = {'revision': saved['revision'], 'context': {'topic': 'Causal inference',
-                    'questions': ['Which estimators allow interference?'],
-                    'concepts': [{'name': 'Interference', 'terms': ['spillover'],
-                                  'database_identifiers': [{'database': 'Fixture', 'term_id': 'T1'}]}]}}
-                changed = await call(session, 'update_context', target=target, update=edit)
-                assert changed['revision'] > edit['revision']
-                stale = await session.call_tool('research_update_context', {'target': target, 'update': edit})
-                assert stale.isError
+                assert 'research_update_context' not in tools
                 query = {'query_type': 'keyword', 'provider': 'openalex', 'expression': 'causal AND inference'}
                 rejected_scope = await call(session, 'search', target=target, query={**query, 'issns': []})
                 assert rejected_scope['search']['reason'] == 'empty_scope'
@@ -279,8 +271,6 @@ def test_loopback_mcp_runs_search_read_select_and_revisioned_context(tmp_path):
 
         target, paper_id = asyncio.run(exercise())
         assert len(requests) == 2
-        current = ui.get(READ, params={'scope': 'context', **target}).json()
-        assert current['context']['concepts'][0]['terms'] == ['spillover']
         papers = ui.get(READ, params={'scope': 'papers', **target}).json()
         assert papers['items'][0]['paper_id'] == paper_id
         async def exclude():

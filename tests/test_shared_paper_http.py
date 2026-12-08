@@ -13,7 +13,7 @@ from electron_test_helpers import PendingBridge
 from library_application_helpers import create_paper
 
 
-def test_desktop_can_reset_staging_without_screening_or_editing_context(tmp_path):
+def test_desktop_reset_staging_preserves_note_and_keeps_screening_on_mcp(tmp_path):
     from allfold.models import ExternalIds
     from allfold.persistence.paper_models import PaperMetadata, SearchCandidate
     from electron_test_helpers import OfflineBridge
@@ -40,6 +40,10 @@ def test_desktop_can_reset_staging_without_screening_or_editing_context(tmp_path
             assert response.is_success, response.text
             return response.json()
 
+        response = client.post(path + '/actions/save-note', json=body | {
+            'update': {'revision': 0, 'markdown': '# Working synthesis'}})
+        assert response.is_success, response.text
+        note = response.json()['note']
         assert read('staging')['items'][0]['title'] == 'Staged Paper'
         reset = client.post(path + '/actions/reset-staging', json=body)
         assert reset.status_code == 200, reset.text
@@ -48,10 +52,7 @@ def test_desktop_can_reset_staging_without_screening_or_editing_context(tmp_path
         assert read('papers')['items'][0]['paper_id'] == str(paper.id)
         screening = {'action': 'exclude', 'records': [{'paper_id': str(paper.id)}]}
         assert not client.post(path + '/actions/screen', json=body | {'screening': screening}).is_success
-        context = read('context')
-        update = {'revision': context['revision'], 'context': {'topic': 'Obsolete desktop edit'}}
-        assert not client.post(path + '/actions/context', json=body | {'update': update}).is_success
-        assert read('context') == context
+        assert read('workspace_note')['note'] == note
         detail = read('paper', paper_id=str(paper.id))['paper']
         assert [item['name'] for item in detail['workspaces']] == [topic.name]
 

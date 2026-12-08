@@ -8,7 +8,7 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StrictInt, model_validator
 
-from allfold.application.research import MaterialRequest, PaperTarget, ReadRequest, ResearchTarget, ScreeningRequest
+from allfold.application.research import MaterialRequest, NoteUpdate, PaperTarget, ReadRequest, ResearchTarget, ScreeningRequest
 from allfold.application.workspace_paths import RepositoryIdentityChanged, RetiredWorkspace
 from allfold.config import ConfigurationError
 from allfold.pagination import PageLimit, PageOffset
@@ -37,6 +37,11 @@ class _Write(BaseModel):
 
     csrf_token: str | None = None
     target: ResearchTarget
+
+
+class _SaveNote(_Write):
+    target: ResearchTarget | PaperTarget
+    update: NoteUpdate
 
 
 class _Cancel(_Write):
@@ -117,6 +122,10 @@ def install_research_api(app, service, valid_csrf, *, authority):
 
         return research_response(lambda: admit_research_command(app, fn,
             check=lambda: require_paper_context(request), refresh_configuration=accept_configuration), status=status)
+
+    @app.post(f'{RESEARCH_PATH}/actions/save-note')
+    def save_note(request: Request, body: _SaveNote):
+        return write(request, body, lambda: service.save_note(body.target, body.update))
 
     @app.post(f'{RESEARCH_PATH}/actions/cancel')
     def cancel(request: Request, body: _Cancel):

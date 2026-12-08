@@ -115,6 +115,13 @@ The [Paper HTTP contract](http.md#workspace-paper-reads) defines version checks,
 command receipts and repeated invalidations. The [safety guide](safety.md)
 describes authority and resource boundaries.
 
+Research Note reads and saves use the Research Service for both MCP and HTTP.
+The Repository owns Markdown, revision checks and the per-Repository key for
+authenticating exact prior reads. Merge candidates are computed from the
+captured texts after the SQLite transaction. Notes use the owning Workspace or
+Paper invalidation. The desktop editor keeps a draft and its exact Base while
+delivering newer snapshots through the read view. [Research Notes](research.md#research-notes).
+
 ## Browser Service associations
 
 Python snapshots saved Journals and Access Services for each invocation. The bridge
