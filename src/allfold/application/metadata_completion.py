@@ -10,6 +10,7 @@ from uuid import UUID, uuid4
 
 from allfold.application.dynamic_dispatch import absolute_deadline
 from allfold.application.browser_services import browser_workspace_identity, paper_access_scope
+from allfold.application.conference_evidence import OPENALEX_PUBLICATION_PROVIDERS, conference_publication
 from allfold.application.completion_evidence import (
     completion_candidate, lookup_batch, lookup_targets,
     qualify_records, satisfied_targets,
@@ -282,7 +283,8 @@ class MetadataCompletionService:
             attempted.update(group)
             with self._lock:
                 job.added_targets.difference_update(group)
-            scope = dict(providers=(first.provider,))
+            verify_publisher = (first.provider, first.namespace) == ('openalex', 'openalex')
+            scope = dict(providers=OPENALEX_PUBLICATION_PROVIDERS if verify_publisher else (first.provider,))
             self._guard(job, **scope)
             registration = self._register(job, **scope)
             try:
@@ -293,7 +295,8 @@ class MetadataCompletionService:
                     settlement = LookupSettlement()
                     if hasattr(client, 'begin_completion'):
                         client.begin_completion()
-                    values = settlement.capture(client, lambda: self._lookup_values(client, group, job.stopped),
+                    values = settlement.capture(client, lambda: self._lookup_values(client, group, job.stopped,
+                        publisher_clients=clients if verify_publisher else None),
                                                 lambda results: values.update(results))
                     statuses = {target: self._absorb(job, target, values[target.identifier], **scope) for target in group}
                     if settlement.settle(job.stopped):
@@ -317,9 +320,14 @@ class MetadataCompletionService:
         return status, 'version_identity_conflict' if identity_conflict else 'provider_incomplete'
 
     @staticmethod
-    def _lookup_values(client, group, stopped):
+    def _lookup_values(client, group, stopped, *, publisher_clients=None):
         try:
-            return lookup_batch(client, group, stopped)
+            values = lookup_batch(client, group, stopped)
+            if publisher_clients is not None:
+                return {identifier: value if isinstance(value, Exception) else
+                        tuple(conference_publication(publisher_clients, record) for record in value)
+                        for identifier, value in values.items()}
+            return values
         except (DiscoveryError, OSError, TypeError, ValueError, AttributeError) as error:
             return {target.identifier: error for target in group}
 

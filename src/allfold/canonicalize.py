@@ -580,8 +580,9 @@ def _deduplicate_sources(
     records: Iterable[ProviderWorkEvidence],
 ) -> tuple[MetadataSource, ...]:
     sources: dict[tuple[str, str], MetadataSource] = {}
-    for record in records:
-        source = record.provenance
+    observed = (source for record in records for source in
+                ((record.provenance, *record.locations) if record.provenance.provider == 'pmlr' else (record.provenance,)))
+    for source in observed:
         key = (source.provider, source.record_id)
         existing = sources.get(key)
         if existing is None:

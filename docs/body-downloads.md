@@ -105,6 +105,11 @@ context remain unchanged. Session transport keeps its existing origin and
 HTTPS downgrade projection. Reader/response continuations retain their supplied
 context, including an intentional absent Referer.
 
+For a verified DOI-free PMLR publication, the publisher's own article page
+supplies the target key and Body URL. P2 accepts the corresponding article PDF
+on PMLR or its official volume repository. The saved source records the
+published version after successful transfer.
+
 `PdfDiscovery` owns source order, de-duplication, reader/redirect chains and the
 remaining parent budget. After the EBSCO opportunity below, P1
 templates lead the existing source order. Among already qualified P2,

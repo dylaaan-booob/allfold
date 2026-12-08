@@ -96,7 +96,8 @@ applicable derived files available.
 
 The Library has its own configuration scope. Its Source directory combines
 configured and actual Paper sources with built-in platforms. Configured Journal
-ISSNs supply the default Keyword Search range. arXiv, bioRxiv and medRxiv store
+ISSNs supply the default Keyword Search range. OpenAlex conference Keyword
+Search accepts explicitly selected configured conference Source IDs. arXiv, bioRxiv and medRxiv store
 Categories under their platform identities. Source browsing uses the shared Paper
 associations across Workspaces. Only formal Workspace membership retains a Paper.
 

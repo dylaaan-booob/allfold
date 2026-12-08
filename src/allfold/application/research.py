@@ -636,6 +636,7 @@ class ResearchService:
                         del self._relation_facts[key]
 
     def _retrieve(self, job, query):
+        from allfold.application.conference_evidence import conference_publication
         from allfold.application.provider_search import SearchOutcome, exact_lookup, keyword_search, relation_search
 
         def batch(records, retrieved, matched_total):
@@ -663,13 +664,19 @@ class ResearchService:
             reason = reasons.get(outcome.reason, outcome.reason)
             return SearchOutcome(reason, outcome.total, '; '.join(outcome.limitations)[:800] or None)
 
+        publisher_check = isinstance(query, ExactSearch) and query.provider == 'openalex' and query.namespace == 'openalex'
         with self.host.factory.open(cancel_event=job.cancel, request_guard=lambda: self._guard(job),
                                     deadline=None, mailto=job.inputs.config.crossref_mailto,
-                                    providers=(query.provider,), credential=job.inputs.credential,
+                                    providers=job.plan.scope['providers'], credential=job.inputs.credential,
                                     limits=job.inputs.config.workflow.provider_http) as clients:
             client = clients.provider(query.provider)
             if isinstance(query, ExactSearch):
-                return exact_lookup(client, namespace=query.namespace, identifiers=job.plan.facts['identifiers'], batch=batch,
+                def exact_batch(records, retrieved, matched_total):
+                    if publisher_check:
+                        records = tuple(conference_publication(clients, record) for record in records)
+                    batch(records, retrieved, matched_total)
+
+                return exact_lookup(client, namespace=query.namespace, identifiers=job.plan.facts['identifiers'], batch=exact_batch,
                                     save_lookups=save_lookups)
             if isinstance(query, RelationSearch):
                 return relation_search(client, query_type=query.query_type, direction=query.direction,
@@ -677,7 +684,8 @@ class ResearchService:
                     batch=batch, note=lambda count, rows, truncated: self._save_relations(job, count, rows, truncated))
             return keyword_search(client, expression=query.expression, issns=job.plan.issns,
                                   start=query.from_date, end=query.to_date, limit=query.limit, batch=batch,
-                                  scope=query.effective_scope, keyword_ids=query.keyword_ids, topic_ids=query.topic_ids,
+                                  scope=query.effective_scope, source_ids=query.source_ids,
+                                  keyword_ids=query.keyword_ids, topic_ids=query.topic_ids,
                                   primary_topic_ids=query.primary_topic_ids, sort=query.sort, category=query.category,
                                   sort_by=query.sort_by, sort_order=query.sort_order)
 

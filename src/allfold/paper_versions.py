@@ -68,6 +68,9 @@ def explicit_version_ref(ref, identities, *, preprint):
     if ref.kind == 'hosted_location':
         return not preprint and ref.provider in {'arxiv', 'biorxiv', 'medrxiv'} and any(
             key == 'openalex' for key, _ in identities)
+    if ref.kind == 'conference_cross_check':
+        return (not preprint and ref.relation == 'preprint' and namespace == 'arxiv'
+                and any(key == 'pmlr' for key, _ in identities))
     if ref.relation != expected:
         return False
     return (ref.kind == 'version_relation' or ref.kind is None and ref.version_family is None
@@ -76,8 +79,20 @@ def explicit_version_ref(ref, identities, *, preprint):
 
 def native_version_links(metadata, identities):
     preprint = metadata.effective_publication_type == 'preprint'
-    return tuple(version_peer_keys(ref) for ref in (*metadata.preprint_relations, *metadata.associations)
-                 if ref.kind != 'hosted_location' and explicit_version_ref(ref, identities, preprint=preprint))
+    native = tuple(version_peer_keys(ref) for ref in (*metadata.preprint_relations, *metadata.associations)
+                   if ref.kind not in {'hosted_location', 'conference_cross_check'}
+                   and explicit_version_ref(ref, identities, preprint=preprint))
+    checked = conference_preprint_keys(metadata, identities)
+    return (*native, checked) if checked else native
+
+
+def conference_preprint_keys(metadata, identities):
+    """Retain a single independently verified arXiv family for a native conference record."""
+    checks = tuple(ref for ref in metadata.preprint_relations if ref.kind == 'conference_cross_check'
+                   and explicit_version_ref(ref, identities, preprint=False))
+    if len({version_peer_identity(ref) for ref in checks}) == 1:
+        return frozenset().union(*(version_peer_keys(ref) for ref in checks))
+    return frozenset()
 
 
 def qualified_version_link(preprint, preprint_keys, formal, formal_keys):
