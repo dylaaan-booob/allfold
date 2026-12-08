@@ -7,7 +7,8 @@ from urllib.parse import quote, urlencode, urlsplit
 from xml.etree import ElementTree
 
 from allfold.identifiers import normalize_external_id, valid_doi, supported_preprint_uri
-from allfold.models import Author, CitationCount, EvidenceDate, EvidenceDateKind, ExternalIds, MetadataSource, ProviderRecordRef, ProviderTopic, ProviderWorkEvidence
+from allfold.models import (Author, CitationCount, EvidenceDate, EvidenceDateKind, ExternalIds, MetadataSource,
+    ProviderRecordRef, ProviderTopic, ProviderWorkEvidence, with_metadata_lookup)
 from allfold.providers.crossref import normalize_crossref_discovered_work
 from allfold.pdf_facts import stable_discovery_url
 from allfold.paper_dates import date_value as _date_string, source_date as _iso_date
@@ -214,7 +215,11 @@ class SupplementalClient(DiscoveryClient):
                         if identity in seen:
                             raise DiscoveryError('Incomplete: Europe PMC returned a duplicate result identity')
                         seen.add(identity)
-                        found[key].append(normalize_europe_pmc(raw, None))
+                        record = normalize_europe_pmc(raw, None)
+                        if namespace == 'pmid':
+                            record = with_metadata_lookup(record, 'europe_pmc', record.external_ids.europe_pmc,
+                                                          'core', complete=True)
+                        found[key].append(record)
                 results.update((key, tuple(records)) for key, records in found.items())
             except (ValueError, OSError, RuntimeError, TypeError, AttributeError) as error:
                 results.update((key, PartialLookup(str(error), records) if records else error) for key, records in found.items())
@@ -308,9 +313,11 @@ class SupplementalClient(DiscoveryClient):
                     targets = {valid_doi(item.get('id')) for item in relation.get('is-preprint-of', ())
                         if isinstance(item, dict) and item.get('id-type') == 'doi'}
                     targets &= set(group)
-                    if not targets:
+                    if not targets or preprint in targets:
                         raise IdentityMismatch('Crossref reverse result lacks the requested explicit target relation')
                     records = self.crossref_record(raw)
+                    if records[0].publication_type in {'journal', 'conference'}:
+                        raise IdentityMismatch('Crossref reverse result describes a formal publication')
                     for target in sorted(targets):
                         if (target, preprint) in seen:
                             continue
@@ -319,7 +326,7 @@ class SupplementalClient(DiscoveryClient):
                         # preprint details; it cannot replace formal identity.
                         found[target].append(ProviderWorkEvidence(
                             provenance=records[0].provenance.model_copy(update={'record_id': target + ':reverse:' + preprint}),
-                            external_ids=ExternalIds(doi=target), publication_type='journal',
+                            external_ids=ExternalIds(doi=target),
                             related_dois=(preprint,), related_ids=(ProviderRecordRef(provider='doi', record_id=preprint, relation='preprint', kind='version_relation'),)))
                         found[target].extend(records)
                 results.update((doi, tuple(records)) for doi, records in found.items())

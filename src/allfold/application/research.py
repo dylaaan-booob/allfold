@@ -16,6 +16,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 from allfold.application.browser_runtime import ElectronDisconnected
 from allfold.application.browser_services import paper_access_scope
+from allfold.application.completion_evidence import lookup_targets
 from allfold.application.library_sources import RepositorySources, configured_scope
 from allfold.application.paper_projection import material_page_payload, version_relations_payload
 from allfold.application.research_queries import (
@@ -259,9 +260,10 @@ class ResearchService:
         if scope == 'completion':
             if query.paper_id is None:
                 raise ValueError('Completion status requires paper_id')
-            task = repository.read_completion(query.paper_id)
+            paper = repository.get(query.paper_id)
             return {'completion': self.completion.observed_state(
-                repository.database_identity, repository.repository_id, query.paper_id, task)}
+                repository.database_identity, repository.repository_id, query.paper_id, paper.completion),
+                'lookup_targets': [target._asdict() for target in sorted(lookup_targets(paper))]}
         if scope == 'workspaces':
             return _page(repository.list_workspaces(active_only=True, **paging), query)
         if scope == 'library_papers':
@@ -322,8 +324,9 @@ class ResearchService:
             return {'search': history, **_page(items, query)}
         raise ValueError('Unsupported Read scope')
 
-    def complete_metadata(self, target: PaperTarget, operation: Literal['api', 'web'], refresh=False):
-        return self.completion.start(target.repository_id, target.paper_id, operation, refresh=refresh)
+    def complete_metadata(self, target: PaperTarget, operation: Literal['api', 'web'], refresh=False, refresh_targets=None):
+        return self.completion.start(target.repository_id, target.paper_id, operation,
+                                     refresh=refresh, refresh_targets=refresh_targets)
 
     def retry_completion(self, target: PaperTarget, task_id: UUID):
         return self.completion.retry(target.repository_id, target.paper_id, task_id)

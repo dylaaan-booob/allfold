@@ -1,6 +1,6 @@
 """Shared, exact Paper metadata tasks. Storage authority and cleanup are independent."""
 
-from concurrent.futures import Future
+from concurrent.futures import Future, wait
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 import logging
@@ -11,7 +11,7 @@ from uuid import UUID, uuid4
 from allfold.application.dynamic_dispatch import absolute_deadline
 from allfold.application.browser_services import browser_workspace_identity, paper_access_scope
 from allfold.application.completion_evidence import (
-    completion_candidate, lookup_batch, lookup_targets,
+    LookupTarget, completion_candidate, lookup_batch, lookup_targets,
     qualify_records, satisfied_targets,
 )
 from allfold.application.document_metadata import DocumentMetadataFailed, _paper_identity, document_metadata_evidence
@@ -22,7 +22,7 @@ from allfold.integrations.openalex_credentials import OpenAlexCredentialError
 from allfold.persistence.paper_models import SearchCandidate
 from allfold.persistence.paper_repository import IdentityConflict, InvalidPaperState, PaperRepository, PaperStorageError, StaleWriteError
 from allfold.persistence.safe_write import ContentChangedError
-from allfold.providers.provider_http import Cancelled, DiscoveryError
+from allfold.providers.provider_http import Cancelled, DiscoveryError, WAIT_FOR_AUTHORITY_INTERVAL
 
 
 _LOGGER = logging.getLogger(__name__)
@@ -36,6 +36,8 @@ class _CompletionJob:
     scheduler: object
     caller_deadline: float | None
     refresh: bool = False
+    refresh_targets: frozenset = frozenset()
+    derived_targets: set = field(default_factory=set)
     skip_targets: frozenset = frozenset()
     added_targets: set = field(default_factory=set)
     deadline: float = field(init=False)
@@ -66,6 +68,14 @@ class _CompletionEnding:
     reason: str | None
 
 
+@dataclass(eq=False)
+class _LookupBatch:
+    subscribers: dict
+    initial: Future = field(default_factory=Future)
+    rechecked: Future = field(default_factory=Future)
+    stopped: Event = field(default_factory=Event)
+
+
 class MetadataCompletionService:
     """One owner for API or Web Completion per Paper, through actual resource release."""
 
@@ -73,6 +83,7 @@ class MetadataCompletionService:
         self.host, self.bridge, self.login, self.browser_lock = host, bridge, login, browser_lock
         self._jobs = {}
         self._ended = {}
+        self._lookups = {}
         self._lock = RLock()
 
     def read(self, repository_id, paper_id):
@@ -91,11 +102,14 @@ class MetadataCompletionService:
             return replace(task, status=ending.status, reason='storage_error')
         return task
 
-    def start(self, repository_id, paper_id, operation, *, caller_deadline=None, refresh=False):
-        if refresh and operation != 'api':
+    def start(self, repository_id, paper_id, operation, *, caller_deadline=None, refresh=False, refresh_targets=None):
+        if refresh_targets is not None and (refresh or not refresh_targets):
+            raise ValueError('Specify a nonempty refresh_targets list or refresh=true')
+        if (refresh or refresh_targets) and operation != 'api':
             raise ValueError('Refreshing lookup targets requires API Completion')
+        selected = frozenset(LookupTarget(*item.target) for item in refresh_targets or ())
         return self._start(repository_id, paper_id, operation, caller_deadline=absolute_deadline(caller_deadline),
-                           refresh=refresh)
+                           refresh=refresh, refresh_targets=selected)
 
     def start_selected(self, repository_id, paper_id):
         try:
@@ -142,7 +156,7 @@ class MetadataCompletionService:
         return task
 
     def _start(self, repository_id, paper_id, operation, *, automatic=False, expected_task_id=None,
-               caller_deadline=None, refresh=False, requested=None):
+               caller_deadline=None, refresh=False, refresh_targets=frozenset(), requested=None):
         key = UUID(str(repository_id)), UUID(str(paper_id))
         with self.host.settings_lock:
             with self._lock:
@@ -158,9 +172,12 @@ class MetadataCompletionService:
                 if not automatic or expected_task_id is not None:
                     self._recover_ending(repository, key[1], expected_task_id=expected_task_id)
                 skip = frozenset()
-                if requested is not None:
+                if requested is not None or refresh_targets:
                     current = repository.get(key[1])
                     targets = lookup_targets(current)
+                    if refresh_targets - targets:
+                        raise ValueError('Refresh targets must belong to the current Paper lookup plan')
+                if requested is not None:
                     if not (targets & requested) - satisfied_targets(current.metadata.lookups):
                         return None
                     skip = frozenset(targets - requested)
@@ -170,7 +187,7 @@ class MetadataCompletionService:
                 if paper is None:
                     return None
                 job = _CompletionJob(paper.token, task_id, inputs, registry._scheduler, caller_deadline,
-                                     refresh=refresh, skip_targets=skip)
+                                     refresh=refresh, refresh_targets=refresh_targets, skip_targets=skip)
                 registration = None
                 try:
                     registration = self._register(job)
@@ -224,12 +241,15 @@ class MetadataCompletionService:
     def _save(self, job, direct, linked, *, lookups=(), source_paper=None, **scope):
         with self._repository(job, **scope) as repository:
             paper = repository.require_completion(job.token, job.task_id)
-            metadata, identities = completion_candidate(paper, direct, linked, lookups=lookups)
+            source = source_paper or paper
+            metadata, identities = completion_candidate(source, direct, linked, lookups=lookups)
             versions = tuple(SearchCandidate(record.external_ids, candidate, SearchCandidate.native_version_identities(record))
                              for record in linked if (candidate := SearchCandidate.normalize_evidence(record)) is not None)
-            expected_target = source_paper.primary_identity if source_paper is not None else paper.primary_identity
-            return repository.commit_completion(job.token, job.task_id, metadata, identities=identities,
-                versions=versions, expected_target=expected_target, guard=lambda: self._guard(job, **scope))
+            saved = repository.commit_completion(job.token, job.task_id, metadata, identities=identities,
+                versions=versions, expected_target=source.primary_identity, guard=lambda: self._guard(job, **scope))
+        if job.refresh_targets:
+            job.derived_targets.update(lookup_targets(saved) - lookup_targets(paper))
+        return saved
 
     def _absorb(self, job, target, value, **scope):
         if isinstance(value, Cancelled):
@@ -247,9 +267,9 @@ class MetadataCompletionService:
             useful = tuple(lookup for lookup in adapter_lookups if lookup.target != target)
             if incomplete:
                 useful = tuple(lookup.model_copy(update={'status': 'partial'}) for lookup in useful)
-            self._save(job, direct, linked, lookups=(*useful, target.result(status)), **scope)
+            self._save(job, direct, linked, lookups=(*useful, target.result(status)), source_paper=paper, **scope)
         except IdentityConflict:
-            self._save(job, (), (), lookups=(target.result('failed'),), **scope)
+            self._save(job, (), (), lookups=(target.result('failed'),), source_paper=paper, **scope)
             status = 'failed'
         return status
 
@@ -260,12 +280,15 @@ class MetadataCompletionService:
             with self._repository(job) as repository:
                 paper = repository.require_completion(job.token, job.task_id)
                 targets = lookup_targets(paper)
-                complete = set() if job.refresh else satisfied_targets(paper.metadata.lookups)
+                if job.refresh_targets:
+                    targets.intersection_update(job.refresh_targets | job.derived_targets)
+                bypass = targets if job.refresh else job.refresh_targets
+                complete = satisfied_targets(paper.metadata.lookups) - bypass
                 with self._lock:
                     job.added_targets.difference_update(attempted | complete)
                     pending = targets - attempted - complete - (job.skip_targets - job.added_targets)
                 conflicts = repository.foreign_lookup_targets(paper.id, pending)
-                cached = set() if job.refresh else repository.empty_lookups(pending - conflicts)
+                cached = repository.empty_lookups(pending - conflicts - bypass)
             if conflicts:
                 attempted.update(conflicts)
                 outcomes.extend('failed' for _ in conflicts)
@@ -286,23 +309,7 @@ class MetadataCompletionService:
             self._guard(job, **scope)
             registration = self._register(job, **scope)
             try:
-                with self.host.factory.open(cancel_event=job.stopped, deadline=job.deadline,
-                        request_guard=lambda: self._guard(job, **scope), mailto=job.inputs.config.crossref_mailto,
-                        credential=job.inputs.credential, limits=job.inputs.config.workflow.provider_http, **scope) as clients:
-                    client = clients.provider(first.provider)
-                    settlement = LookupSettlement()
-                    if hasattr(client, 'begin_completion'):
-                        client.begin_completion()
-                    values = settlement.capture(client, lambda: self._lookup_values(client, group, job.stopped),
-                                                lambda results: values.update(results))
-                    statuses = {target: self._absorb(job, target, values[target.identifier], **scope) for target in group}
-                    if settlement.settle(job.stopped):
-                        for target in group:
-                            if statuses[target] in {'partial', 'failed'}:
-                                status = self._absorb(job, target, values[target.identifier], **scope)
-                                if status != 'failed' or statuses[target] != 'partial':
-                                    statuses[target] = status
-                    outcomes.extend(statuses.values())
+                outcomes.extend(self._lookup_group(job, group, **scope))
             except (ContentChangedError, DiscoveryError, OpenAlexCredentialError, OSError) as error:
                 self._guard(job, **scope)
                 if isinstance(error, Cancelled):
@@ -315,6 +322,107 @@ class MetadataCompletionService:
             return 'completed', None
         status = 'partial' if any(item in {'matched', 'empty', 'partial'} for item in outcomes) else 'failed'
         return status, 'version_identity_conflict' if identity_conflict else 'provider_incomplete'
+
+    def _lookup_group(self, job, group, **scope):
+        config = job.inputs.config
+        context = (job.key[0], job.inputs.provider_context(scope['providers']), config.crossref_mailto,
+                   config.workflow.provider_http, config.workflow.metadata_execution_seconds, job.caller_deadline)
+        owned, joined = [], {}
+        with self._lock:
+            for target in group:
+                batch = self._lookups.get((context, target))
+                if batch is None or batch.stopped.is_set():
+                    owned.append(target)
+                else:
+                    batch.subscribers[job.task_id] = job
+                    joined.setdefault(batch, []).append(target)
+            if owned:
+                owner = _LookupBatch({job.task_id: job})
+                self._lookups.update(((context, target), owner) for target in owned)
+        outcomes = []
+        try:
+            if owned:
+                try:
+                    outcomes.extend(self._dispatch_lookup(job, tuple(owned), owner, **scope))
+                finally:
+                    with self._lock:
+                        for target in owned:
+                            if self._lookups.get((context, target)) is owner:
+                                del self._lookups[context, target]
+            for batch, targets in joined.items():
+                values = self._wait_lookup(job, batch.initial, **scope)
+                statuses = {target: self._absorb(job, target, values[target.identifier], **scope) for target in targets}
+                rechecked = self._wait_lookup(job, batch.rechecked, **scope)
+                outcomes.extend(self._apply_recheck(job, statuses, rechecked, **scope))
+        finally:
+            with self._lock:
+                for batch in joined:
+                    del batch.subscribers[job.task_id]
+        return outcomes
+
+    def _guard_lookup(self, batch, **scope):
+        # Cancellation of a subscriber leaves the dispatched transport with its
+        # worker until cleanup. Only another live subscriber can keep it running.
+        with self._lock:
+            for subscriber in batch.subscribers.values():
+                if subscriber.stopped.is_set() or monotonic() >= subscriber.deadline:
+                    continue
+                try:
+                    subscriber.inputs.verify(**scope)
+                except InvalidPaperState:
+                    continue
+                return
+            batch.stopped.set()
+        raise Cancelled('Metadata lookup no longer has an authorized subscriber')
+
+    def _dispatch_lookup(self, job, group, batch, **scope):
+        def guard():
+            self._guard_lookup(batch, **scope)
+
+        try:
+            with self.host.factory.open(cancel_event=batch.stopped, deadline=job.deadline, request_guard=guard,
+                    mailto=job.inputs.config.crossref_mailto, credential=job.inputs.credential,
+                    limits=job.inputs.config.workflow.provider_http, **scope) as clients:
+                client = clients.provider(group[0].provider)
+                settlement = LookupSettlement()
+                if hasattr(client, 'begin_completion'):
+                    client.begin_completion()
+                values = settlement.capture(client, lambda: self._lookup_values(client, group, batch.stopped),
+                                            lambda results: values.update(results))
+                batch.initial.set_result(values.copy())
+                try:
+                    statuses = {target: self._absorb(job, target, values[target.identifier], **scope) for target in group}
+                finally:
+                    try:
+                        guard()
+                        rechecked = values if settlement.settle(batch.stopped) else None
+                    except BaseException as error:
+                        batch.rechecked.set_exception(error)
+                        raise
+                    else:
+                        batch.rechecked.set_result(rechecked)
+        except BaseException as error:
+            for response in (batch.initial, batch.rechecked):
+                if not response.done():
+                    response.set_exception(error)
+            raise
+        return self._apply_recheck(job, statuses, rechecked, **scope)
+
+    def _wait_lookup(self, job, response, **scope):
+        while not response.done():
+            self._guard(job, **scope)
+            wait((response,), timeout=min(WAIT_FOR_AUTHORITY_INTERVAL, max(0, job.deadline - monotonic())))
+        self._guard(job, **scope)
+        return response.result()
+
+    def _apply_recheck(self, job, statuses, values, **scope):
+        if values is not None:
+            for target, previous in statuses.items():
+                if previous in {'partial', 'failed'}:
+                    status = self._absorb(job, target, values[target.identifier], **scope)
+                    if status != 'failed' or previous != 'partial':
+                        statuses[target] = status
+        return statuses.values()
 
     @staticmethod
     def _lookup_values(client, group, stopped):

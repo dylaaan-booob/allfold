@@ -40,7 +40,9 @@ receive the requested count. An omitted concept count defaults to 10.
 | PubMed Summary | Returned summary bibliography and identity facts |
 | PubMed EFetch | Bibliography and identity, Abstract, author Keywords, MeSH, explicit dates and ordinary references. Can satisfy Summary coverage. |
 | Europe PMC exact core and native preprint | Biomedical metadata and explicit version relations in the returned record |
+| Europe PMC preprint relationships | Native preprint links on the record for a confirmed formal PMID |
 | Crossref Work | DOI bibliography, explicit dates, returned references, source clues and native preprint relationships |
+| Crossref reverse relationship | Preprint records carrying an explicit `is-preprint-of` edge to a confirmed formal DOI |
 | arXiv and bioRxiv/medRxiv native lookup | Native bibliography, Abstract, Categories where supplied, dates, version and official access facts. |
 
 Capability coverage comes from the request and validated response contract.
@@ -52,6 +54,9 @@ successful request. Discovery follows applicable reliable Paper identities and
 evidenced native platforms. A newly confirmed PMID can qualify EFetch. When
 DOI confirmation already used full EFetch, that result also covers the article
 lookup. A complete OpenAlex response covers its verified direct Work ID.
+If a formal Paper lacks an attached preprint, its own DOI or PMID can qualify
+a relationship query. Earlier observations of those same purposes remain
+available for explicit rechecks.
 
 Completion uses the Paper's own reliable direct identities. OpenAlex hosted
 locations on an identified formal Work, Crossref `has-preprint` and

@@ -74,6 +74,11 @@ def finished(research, paper):
     return settled(read)
 
 
+def empty_europe_pmc_preprints(request):
+    assert request.url.path.endswith('/search') and 'HAS_PREPRINT:Y' in request.url.params['query']
+    return httpx.Response(200, json={'hitCount': 0, 'resultList': {'result': []}})
+
+
 def search_ended(research, workspace, query):
     search = research.admit_search(workspace, query)
 
@@ -88,6 +93,8 @@ def test_select_reuses_full_pubmed_fetch_and_never_restarts_on_another_membershi
     seen = []
 
     def respond(request):
+        if request.url.host == 'www.ebi.ac.uk':
+            return empty_europe_pmc_preprints(request)
         seen.append(request.url.path)
         assert request.url.path.endswith('/efetch.fcgi')
         return httpx.Response(200, text='''<PubmedArticleSet><PubmedArticle><MedlineCitation>

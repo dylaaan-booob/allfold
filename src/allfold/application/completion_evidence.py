@@ -32,8 +32,16 @@ def lookup_targets(paper):
     preprint = metadata.effective_publication_type == 'preprint'
     direct = {(item.namespace, item.value) for item in paper.target_identities}
     has_pmid = any(namespace == 'pmid' for namespace, _ in direct)
+    observed = {item.target for item in metadata.lookups}
     requests = set()
     for namespace, value in direct:
+        if not preprint:
+            relationship = {'doi': ('crossref', 'reverse'), 'pmid': ('europe_pmc', 'preprints')}.get(namespace)
+            if relationship:
+                provider, capability = relationship
+                reverse = LookupTarget(provider, namespace, value, capability)
+                if not metadata.preprint_identities or reverse in observed:
+                    requests.add(reverse)
         if namespace == 'doi':
             requests.add(LookupTarget('crossref', 'doi', value, 'exact'))
             if not preprint:
