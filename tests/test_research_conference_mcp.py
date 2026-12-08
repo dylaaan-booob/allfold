@@ -122,6 +122,52 @@ def test_keyword_search_uses_an_explicit_configured_conference_source(tmp_path):
         asyncio.run(exercise())
 
 
+def test_openalex_journal_doi_and_secondary_conference_require_separate_publication_evidence(tmp_path):
+    mixed = openalex_conference()
+    doi = '10.5555/extended-journal'
+    journal = {**work(7152366616)['primary_location'], 'version': 'publishedVersion',
+               'landing_page_url': f'https://doi.org/{doi}'}
+    mixed.update(doi=f'https://doi.org/{doi}', primary_location=journal,
+                 locations=[journal, mixed['primary_location']])
+
+    def respond(request):
+        if request.url.host == 'proceedings.mlr.press':
+            return official_article()
+        assert request.url.host == 'api.openalex.org'
+        return works(mixed)
+
+    with research_server(tmp_path, respond, config=configured_conference(tmp_path),
+                         provider=('openalex', 'pmlr')) as (ui, csrf):
+        access = mcp_action(ui, csrf, 'enable')
+
+        async def exercise():
+            async with mcp_session(access) as session:
+                ws = await workspace(session, 'Distinct journal and conference publications')
+                conference = await search_result(session, ws, query_type='keyword', provider='openalex',
+                    scope='conference', source_ids=[SOURCE], expression='mixture proportion')
+                assert conference['source_name'] == AISTATS
+                assert conference['identity'] == {'namespace': 'openalex', 'value': 'W7152366616'}
+                assert (await screen(session, ws, 'select', conference))['status'] == 'conflict'
+
+                extension = await search_result(session, ws, query_type='exact', provider='openalex',
+                                                 namespace='doi', identifiers=[doi])
+                assert extension['identity'] == {'namespace': 'doi', 'value': doi}
+                assert extension['source_name'] == 'Fixture Journal'
+                journal_paper = await screen(session, ws, 'select', extension)
+                assert journal_paper['status'] == 'selected'
+                [pending] = (await research_read(session, 'staging', **ws))['items']
+                assert pending['staging_id'] == conference['staging_id'] and pending['paper_id'] is None
+
+                native = await search_result(session, ws, query_type='exact', provider='pmlr',
+                                             namespace='pmlr', identifiers=[PAPER])
+                assert native['identity'] == {'namespace': 'pmlr', 'value': PUBLICATION}
+                conference_paper = await screen(session, ws, 'select', native)
+                assert conference_paper['status'] == 'selected'
+                assert conference_paper['paper_id'] != journal_paper['paper_id']
+
+        asyncio.run(exercise())
+
+
 @pytest.mark.parametrize('preprint_selected', [False, True])
 def test_conference_cross_evidence_links_preprint_and_formal_under_one_paper(tmp_path, preprint_selected):
     bridge = PendingBridge()
@@ -327,3 +373,54 @@ def test_completion_rechecks_a_new_native_conference_relation(tmp_path):
                     {'relation': 'preprint', 'namespace': 'arxiv', 'identifier': ARXIV, 'paper_id': selected['paper_id']}]
 
         asyncio.run(exercise())
+
+
+def test_first_select_rechecks_an_unavailable_conference_relation_after_native_identity_is_verified(tmp_path):
+    bridge = PendingBridge()
+    available = False
+    preprint_requests = []
+
+    def respond(request):
+        if request.url.host == 'proceedings.mlr.press':
+            return official_volume() if request.url.path == '/v300/' else official_article()
+        if request.url.host == 'export.arxiv.org':
+            preprint_requests.append(available)
+            return native_arxiv() if available else httpx.Response(503)
+        if request.url.host == 'api.crossref.org':
+            return httpx.Response(200, json={'message': {'total-results': 0, 'items': []}})
+        assert request.url.host == 'api.openalex.org'
+        return works(openalex_conference())
+
+    config = configured_conference(tmp_path)
+    config.write_text(config.read_text() + '\nworkflow:\n  provider_http:\n    attempts: 1\n')
+    with research_server(tmp_path, respond, config=config, provider=('openalex', 'pmlr', 'arxiv', 'crossref'),
+                         native=bridge) as (ui, csrf):
+        access = mcp_action(ui, csrf, 'enable')
+
+        async def exercise():
+            nonlocal available
+            async with mcp_session(access) as session:
+                ws = await workspace(session, 'Conference relationship initially unavailable')
+                publication = await search_result(session, ws, query_type='exact', provider='openalex',
+                                                   namespace='openalex', identifiers=['W7152366616'])
+                assert publication['identity'] == {'namespace': 'pmlr', 'value': PUBLICATION}
+                assert preprint_requests == [False]
+                available = True
+                selected = await screen(session, ws, 'select', publication)
+                assert selected['status'] == 'selected'
+                target = {'repository_id': ws['repository_id'], 'paper_id': selected['paper_id']}
+                assert (await completion(session, target))['status'] == 'completed'
+                detail = (await research_read(session, 'paper', **target, fields=['relations']))['paper']
+                assert detail['metadata']['version_relations'] == [
+                    {'relation': 'preprint', 'namespace': 'arxiv', 'identifier': ARXIV, 'paper_id': selected['paper_id']}]
+                entry = await stream_call(bridge)
+                assert entry['url'] == PDF
+                transfer(bridge, entry, pdf_with_text('Confirmed conference publication.'))
+                body, _ = await processed_body(session, target)
+                assert body['source_version'] == 'publishedVersion'
+
+        try:
+            asyncio.run(exercise())
+        finally:
+            if bridge.future is not None and not bridge.future.done():
+                bridge.future.set_result({'kind': 'cancelled'})

@@ -174,8 +174,9 @@ Each Workspace has its own Markdown. A Paper Note follows its Paper UUID and
 appears wherever readers open that Paper. The reader and source editor share
 the same save rules with Research MCP. Choose **Edit**, revise the Markdown and
 choose **Save**. Subscription refreshes update the saved view while preserving
-the source and its Base during an edit. If another editor has saved, review the
-merge candidate, resolve any conflict markers and explicitly save it.
+the source and its Base during an edit. Desktop edits preserve the existing line
+endings outside the edited text. If another editor has saved, review the merge
+candidate, resolve any conflict markers and explicitly save it.
 
 Use `$...$` for inline math and a block delimited by `$$` for display math.
 Allfold packages KaTeX and its fonts locally, disables raw HTML and renders
@@ -346,15 +347,17 @@ and can read saved Categories through `configured_sources`.
 For a conference query, use `provider: "openalex"`, `scope: "conference"`
 and explicit `source_ids` from configured Library conferences. For example,
 `source_ids: ["S4306419146"]` selects the AISTATS series once configured.
-Search matches OpenAlex Locations associated with those Sources. The
-conference Scope can be combined with OpenAlex text, term and date filters.
+Search matches OpenAlex Locations associated with those Sources. A secondary
+conference Location needs its own publication identity. The conference Scope
+can be combined with OpenAlex text, term and date filters.
 
 For a Work-only PMLR result, use Exact Lookup with `provider: "openalex"`,
 `namespace: "openalex"` and the observed Work ID. This checks the publisher's
-record and any identified arXiv counterpart. A known publisher record can
-also be searched directly using `provider: "pmlr"`, `namespace: "pmlr"`
-and its key, such as `pmlr-v300-hirose26a`. After Select, Body acquisition can
-use the PDF declared by the verified publisher page.
+record and any identified arXiv counterpart when the Work resolves to PMLR.
+If the Work resolves to a separate publication, search the conference record
+directly using `provider: "pmlr"`, `namespace: "pmlr"` and its key, such as
+`pmlr-v300-hirose26a`. After Select, Body acquisition can use the PDF declared
+by the verified publisher page.
 
 OpenAlex works with native text and Boolean expressions, `keyword_ids`,
 `topic_ids` and `primary_topic_ids`. A native filter can be used without text.

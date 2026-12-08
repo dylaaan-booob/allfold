@@ -17,7 +17,8 @@ from urllib.parse import parse_qs, urldefrag, urlsplit
 
 from allfold.identifiers import native_preprint_location, normalize_external_id
 from allfold.pdf_facts import (PdfDiscoveryFacts, crossref_pdf_refresh_required, discovery_target_matches,
-                               hosted_preprint_url, openalex_location_matches, openalex_preprint_links, reported_pdf_version)
+                               hosted_preprint_url, openalex_location_dois, openalex_location_matches,
+                               openalex_pdf_version, openalex_preprint_links, reported_pdf_version)
 from allfold.pdf_catalog import API_CATALOG, RULE_CATALOG
 from allfold.pdf_rules import (ARTICLE_TYPES, ATYPON_HOSTS, PdfCandidate, PdfRuleInputs, PdfTarget, KnownPdfUrl,
     body_resource_key, content_platform, iter_p1_candidates, iter_p2_candidates, iter_preprint_candidates,
@@ -126,7 +127,7 @@ def _eligible(candidate):
         or not candidate.accepts_url(candidate.url))
 
 
-def openalex_pdf_locations(raw, doi, *, formal=False, preprint=False):
+def openalex_pdf_locations(raw, doi, *, content_type='unknown'):
     """Exact-DOI, best-first, deduplicated candidates on current data.
 
     Do not pass current signed URLs through the durable-fact projection: that
@@ -135,6 +136,7 @@ def openalex_pdf_locations(raw, doi, *, formal=False, preprint=False):
     doi = normalize_external_id('doi', doi)
     if not isinstance(raw, dict) or not doi or normalize_external_id('doi', raw.get('doi')) != doi:
         return ()
+    formal, preprint = content_type in ARTICLE_TYPES, content_type == 'preprint'
     preprint_work = raw.get('type') in {'preprint', 'posted-content'}
     if (formal and preprint_work) or (preprint and not preprint_work):
         return ()
@@ -142,7 +144,7 @@ def openalex_pdf_locations(raw, doi, *, formal=False, preprint=False):
     found = {}
     for row in rows:
         value = row.get('pdf_url') if isinstance(row, dict) else None
-        if not isinstance(value, str) or not openalex_location_matches(row, doi, preprint=not formal):
+        if not isinstance(value, str) or not openalex_location_matches(row, doi, preprint=not formal, content_type=content_type):
             continue
         try:
             url = normalize_public_http_url(value)
@@ -150,7 +152,9 @@ def openalex_pdf_locations(raw, doi, *, formal=False, preprint=False):
             if not url or host == 'openalex.org' or host.endswith('.openalex.org'):
                 continue
             url = urldefrag(url)[0]
-            found.setdefault(url, reported_pdf_version(row.get('version')))
+            version = reported_pdf_version(row.get('version'))
+            location_doi = doi if doi in openalex_location_dois(row) else None
+            found.setdefault(url, openalex_pdf_version(version, location_doi, doi))
         except ValueError:
             continue
     return tuple(found.items())
@@ -553,8 +557,9 @@ class PdfDiscovery:
                     refreshed = True
                     yield self._ordered_entries(self._openalex_candidates())
                 if item.url:
+                    version = openalex_pdf_version(item.source_version, item.location_doi, self.target.identity_doi)
                     stable.append(PdfCandidate(self.target, 'P5', 'OPENALEX', 'openalex', item.url,
-                                               field=item.field, source_version=item.source_version))
+                                               field=item.field, source_version=version))
             yield self._ordered_entries(stable)
             if refreshed or cached.status == 'complete':
                 return
@@ -577,9 +582,7 @@ class PdfDiscovery:
             self._note('P5', 'OPENALEX', error.kind.value)
             return
         preprint = self.target.content_type == 'preprint'
-        for url, version in openalex_pdf_locations(
-                raw, self.target.identity_doi, formal=self.target.content_type in ARTICLE_TYPES,
-                preprint=preprint):
+        for url, version in openalex_pdf_locations(raw, self.target.identity_doi, content_type=self.target.content_type):
             if preprint and not ((location := native_preprint_location(url)) and location.is_pdf):
                 continue
             yield PdfCandidate(self.target, 'P5', 'OPENALEX', 'openalex', url, source_version=None if preprint else version)
@@ -755,12 +758,20 @@ class PdfDiscovery:
                 self._note(original.stage, original.rule_id, result.diagnostic or 'no-pdf-entry')
                 self._failed = True
             else:
+                redirect = (result.response is not None and result.response.redirect_url is not None
+                            and result.response.status in {301, 302, 303, 307, 308})
                 if candidate.source_version is not None:
                     source_key = body_resource_key(candidate.url)
-                    published_redirect = (candidate.verified_publication_version() is not None and result.response is not None
-                                          and result.response.redirect_url is not None)
+                    published_redirect = redirect and candidate.verified_publication_version() is not None
                     following = tuple(replace(item, source_version=candidate.source_version
                         if published_redirect or body_resource_key(item.url) == source_key else None) for item in following)
+                if result.response is not None and not redirect and candidate.verified_publication_version() is not None:
+                    # A direct redirect can mirror the PDF. A new link from an
+                    # intermediary on a different site needs its own publication proof.
+                    entry, actual = urlsplit(original.url), urlsplit(result.response.url)
+                    if (not self._route.on_registered_publisher(result.response.url)
+                            and (entry.scheme, entry.netloc) != (actual.scheme, actual.netloc)):
+                        following = tuple(replace(item, publisher_verified=False, source_version=None) for item in following)
                 eligible = tuple(item for item in following
                     if _request_key(item) != key or fresh_reader
                     or result.response is not None and result.response.context_changed)

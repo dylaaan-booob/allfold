@@ -18,7 +18,7 @@ import httpx
 
 from allfold.identifiers import native_preprint_location, native_rxiv_doi, normalize_external_id, pmlr_body_url, valid_doi
 from allfold.pdf_catalog import API_CATALOG, RULE_CATALOG
-from allfold.pdf_facts import hosted_preprint_url
+from allfold.pdf_facts import hosted_preprint_url, is_published_pdf_version
 from allfold.url_safety import normalize_public_http_url
 
 
@@ -170,8 +170,7 @@ class PdfCandidate:
 
     def verified_publication_version(self) -> str | None:
         if self.source_version is not None:
-            return self.source_version if re.sub(r'[^a-z0-9]', '', self.source_version.casefold()) in {
-                'vor', 'publishedversion', 'versionofrecord'} else None
+            return self.source_version if is_published_pdf_version(self.source_version) else None
         return 'publishedVersion' if self.publisher_verified else None
 
     def __post_init__(self) -> None:

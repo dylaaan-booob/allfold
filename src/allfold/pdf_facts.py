@@ -9,11 +9,11 @@ from __future__ import annotations
 from datetime import datetime
 import re
 from typing import Annotated, Literal
-from urllib.parse import parse_qsl, urldefrag, urlsplit
+from urllib.parse import parse_qsl, unquote, urldefrag, urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
-from allfold.identifiers import normalize_external_id, strong_identifiers
+from allfold.identifiers import normalize_external_id, pmlr_article_identity, strong_identifiers
 from allfold.url_safety import normalize_public_http_url
 
 
@@ -86,8 +86,18 @@ class PdfCandidateFact(_Fact):
     refresh: PdfRefreshLocator | None = None
     source_version: Annotated[str, StringConstraints(min_length=1, max_length=64,
         pattern=r'^[A-Za-z0-9][A-Za-z0-9 ._-]*$')] | None = None
+    location_doi: str | None = None
 
     _urls = field_validator('url', 'referer')(_stable_url)
+
+    @field_validator('location_doi')
+    @classmethod
+    def validate_location_doi(cls, value):
+        if value is None:
+            return None
+        if doi := normalize_external_id('doi', value):
+            return doi
+        raise ValueError('Invalid DOI of PDF location')
 
     @model_validator(mode='after')
     def require_locator(self):
@@ -102,6 +112,17 @@ def reported_pdf_version(value):
         return None
     value = value.strip()
     if value.casefold() == 'unknown' or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}', value):
+        return None
+    return value
+
+
+def is_published_pdf_version(value):
+    return value is not None and re.sub(r'[^a-z0-9]', '', value.casefold()) in {
+        'vor', 'publishedversion', 'versionofrecord'}
+
+
+def openalex_pdf_version(value, location_doi, target_doi):
+    if is_published_pdf_version(value) and (not location_doi or location_doi != target_doi):
         return None
     return value
 
@@ -303,11 +324,34 @@ def hosted_preprint_url(*values):
     return False
 
 
-def openalex_location_matches(location, doi, *, preprint):
-    """Ignore a location with explicit evidence that it describes another Work."""
-    declared = normalize_external_id('doi', location.get('doi'))
-    return (not (declared and doi and declared != doi)
-        and (preprint or not hosted_preprint_url(location.get('landing_page_url'), location.get('pdf_url'))))
+def openalex_location_dois(location):
+    """DOIs named by this location's own fields or exact DOI resolver URLs."""
+    values = set()
+    if doi := normalize_external_id('doi', location.get('doi')):
+        values.add(doi)
+    for field in ('landing_page_url', 'pdf_url'):
+        if url := stable_discovery_url(location.get(field)):
+            parsed = urlsplit(url)
+            if (parsed.hostname in {'doi.org', 'dx.doi.org'} and not parsed.query and not parsed.fragment
+                    and parsed.port in {None, 80 if parsed.scheme == 'http' else 443}
+                    and (doi := normalize_external_id('doi', unquote(parsed.path).lstrip('/')))):
+                values.add(doi)
+    return values
+
+
+def openalex_location_matches(location, doi, *, preprint, content_type='unknown'):
+    """Ignore a location with evidence that it describes another publication."""
+    declared = openalex_location_dois(location)
+    if declared and doi and declared != {doi}:
+        return False
+    if preprint:
+        return True
+    landing = location.get('landing_page_url')
+    source = location.get('source')
+    venue = source.get('type') if isinstance(source, dict) else None
+    different_venue = (content_type, venue) in {('journal-article', 'conference'), ('conference-paper', 'journal')}
+    return (not different_venue and not hosted_preprint_url(landing, location.get('pdf_url'))
+            and not (doi and not declared and pmlr_article_identity(landing)))
 
 
 def openalex_preprint_links(fact):
@@ -324,6 +368,10 @@ def openalex_discovery_facts(raw, observed_at):
     best = raw.get('best_oa_location')
     doi = normalize_external_id('doi', raw.get('doi'))
     preprint = raw.get('type') in {'preprint', 'posted-content'}
+    primary = raw.get('primary_location')
+    source = primary.get('source') if isinstance(primary, dict) else None
+    conference = isinstance(source, dict) and source.get('type') == 'conference'
+    content_type = 'preprint' if preprint else 'conference-paper' if conference else 'journal-article'
     complete = ('best_oa_location' in raw and (best is None or isinstance(best, dict))
         and isinstance(locations, list) and isinstance(raw.get('locations_count', len(locations)), int)
         and raw.get('locations_count', len(locations)) <= len(locations))
@@ -337,7 +385,7 @@ def openalex_discovery_facts(raw, observed_at):
             complete = False
             continue
         landing = stable_discovery_url(location.get('landing_page_url'))
-        if not openalex_location_matches(location, doi, preprint=preprint):
+        if not openalex_location_matches(location, doi, preprint=preprint, content_type=content_type):
             continue
         if landing:
             link = PdfLinkFact(kind='landing', url=landing, field=field + '.landing_page_url')
@@ -360,6 +408,7 @@ def openalex_discovery_facts(raw, observed_at):
             seen.add(value)
             candidates.append(persistent_pdf_candidate(stage='P5', rule_id='OPENALEX', url=value,
                     field=field + '.pdf_url', refresh_kind='openalex-work', landing_url=landing,
+                    location_doi=doi if doi in openalex_location_dois(location) else None,
                     source_version=reported_pdf_version(location.get('version'))))
         except ValueError:
             diagnostics.append('invalid-url')
@@ -369,7 +418,7 @@ def openalex_discovery_facts(raw, observed_at):
         status='complete' if complete else 'partial', observed_at=observed_at,
         target_doi=doi,
         target_openalex=normalize_external_id('openalex', raw.get('id')),
-        content_type='preprint' if preprint else 'journal-article',
+        content_type=content_type,
         candidates=tuple(candidates), links=tuple(links), diagnostics=_ordered(diagnostics))
 
 

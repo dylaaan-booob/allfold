@@ -437,6 +437,7 @@ class ResearchService:
 
         first_selections = []
         with self.host.research_repository(expected_repository_id=target.repository_id) as repository:
+            origin = self.host.capture_inputs(credentials=False)
             workspace = target.workspace_id
             if request.action == 'reset_staging':
                 result = dict(removed=repository.reset_staging(workspace))
@@ -456,10 +457,10 @@ class ResearchService:
                 self._cancel_native(job)
         if completion := getattr(self, 'completion', None):
             for paper_id in first_selections:
-                completion.start_selected(target.repository_id, paper_id)
+                completion.start_selected(target.repository_id, paper_id, origin=origin)
         if request.action == 'select' and self._materials is not None:
             for paper_id in {item.paper_id for item in result['items'] if item.status in {'selected', 'unchanged'}}:
-                self._materials.start_formal(target.repository_id, paper_id)
+                self._materials.start_formal(target.repository_id, paper_id, origin=origin)
         return {'repository_id': target.repository_id, **result}
 
     @staticmethod
@@ -731,6 +732,6 @@ class ResearchService:
                     job.settled.set()
             for before, after in job.completion_changes.values():
                 if self._materials is not None:
-                    self._materials.metadata_updated(before, after)
+                    self._materials.metadata_updated(before, after, origin=job.inputs)
                 if self.completion is not None and not job.cancel.is_set():
-                    self.completion.start_enriched(job.target.repository_id, before, after)
+                    self.completion.start_enriched(job.target.repository_id, before, after, origin=job.inputs)

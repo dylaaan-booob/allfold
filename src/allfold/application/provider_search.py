@@ -574,13 +574,13 @@ def _openalex_evidence(raw, journals, conferences=None):
     if not isinstance(raw, dict):
         raise _InvalidResponse("OpenAlex: invalid Work object")
     location = raw.get("primary_location") or {}
+    selected = None
     if raw.get("is_xpac") is True or raw.get("type") == "paratext" or raw.get("is_paratext") is True:
         return None
     if conferences is not None:
         selected = _openalex_conference_location(raw, conferences)
         if selected is None or raw.get('type') in {'preprint', 'posted-content'}:
             return None
-        raw = dict(raw, primary_location=selected)
     if journals is not None:
         source = location.get("source") or {}
         if (source.get("type") != "journal" or raw.get("type") in {"preprint", "posted-content"}
@@ -591,7 +591,7 @@ def _openalex_evidence(raw, journals, conferences=None):
     if shortened_authors:
         # A partial list must not replace a previously verified byline.
         raw = dict(raw, authorships=[])
-    work = normalize_openalex(raw, None)
+    work = normalize_openalex(raw, None, selected_location=selected)
     if work is not None and journals is not None:
         source = work.source_identity
         if not isinstance(source, SerialSource) or not journals.intersection(source.identifiers):

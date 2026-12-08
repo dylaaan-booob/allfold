@@ -1952,3 +1952,64 @@ def test_openalex_formal_target_keeps_the_publisher_pdf_when_arxiv_hosts_a_copy(
     assert seen == [published]
     if cached:
         assert [item.url for item in facts[0].candidates] == [published]
+
+
+@pytest.mark.parametrize('cached', [False, True])
+def test_openalex_requires_each_location_to_identify_the_journal_version(cached):
+    from allfold.pdf_facts import openalex_discovery_facts
+
+    paper = target('unrecognised.example.org')
+    doi = 'https://doi.org/' + paper.identity_doi
+    proceedings = {'version': 'publishedVersion', 'source': {'type': 'conference'},
+        'landing_page_url': 'https://proceedings.mlr.press/v300/hirose26a.html',
+        'pdf_url': 'https://raw.githubusercontent.com/mlresearch/v300/main/assets/hirose26a/hirose26a.pdf'}
+    mirror = {'version': 'publishedVersion', 'pdf_url': 'https://repository.example.org/Mirror.pdf'}
+    journal = {'version': 'publishedVersion', 'source': {'type': 'journal'},
+        'landing_page_url': doi, 'pdf_url': 'https://publisher.example.org/VoR.pdf'}
+    raw = {'doi': doi, 'primary_location': journal, 'best_oa_location': proceedings,
+           'locations': [proceedings, mirror, journal]}
+
+    class IO:
+        def openalex(self, _):
+            return raw
+
+    def resolve(candidate):
+        seen.append(candidate.url)
+        version = candidate.verified_publication_version()
+        if not version:
+            assert candidate.transferred_version(candidate.url) is None
+            return CandidateResult.failed('unverified-publication-version')
+        return CandidateResult.pdf(transfer_complete=True)
+
+    seen = []
+    facts = (openalex_discovery_facts(raw, datetime.now(timezone.utc)),) if cached else ()
+    result = PdfDiscovery(paper, io=IO(), facts=facts).run(resolve)
+    assert seen == [mirror['pdf_url'], journal['pdf_url']]
+    assert result.status == 'transferred'
+    assert result.candidate.verified_publication_version() == 'publishedVersion'
+
+
+@pytest.mark.parametrize('response_kind', ['direct_pdf', 'foreign_html', 'publisher_html'])
+def test_formal_pdf_link_cannot_transfer_its_version_proof_to_foreign_html(response_kind):
+    paper = target('link.springer.com')
+    entry = 'https://link.springer.com/content/pdf/10.1234%2FAbC.pdf'
+    host = 'link.springer.com' if response_kind == 'publisher_html' else 'repository.example.org'
+    intermediate = f'https://{host}/article'
+    attachment = f'https://{host}/attachment.pdf'
+    seen = []
+
+    def consume(candidate):
+        seen.append(candidate.url)
+        if candidate.url == entry:
+            return CandidateResult.current(CurrentResponse(entry, '', status=302, redirect_url=intermediate))
+        if candidate.url == intermediate and response_kind != 'direct_pdf':
+            body = (f'<head><meta name="citation_doi" content="{paper.doi}">'
+                    f'<meta name="citation_pdf_url" content="{attachment}"></head>').encode()
+            return CandidateResult.current(CurrentResponse(intermediate, 'text/html', body))
+        return CandidateResult.pdf(transfer_complete=True)
+
+    result = PdfDiscovery(paper).run(consume)
+    assert seen == [entry, intermediate] + ([] if response_kind == 'direct_pdf' else [attachment])
+    assert result.status == 'transferred'  # Manual acquisition can still use the same path.
+    assert result.candidate.verified_publication_version() == (
+        None if response_kind == 'foreign_html' else 'publishedVersion')

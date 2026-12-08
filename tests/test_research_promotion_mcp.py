@@ -8,6 +8,8 @@ import httpx
 import pymupdf
 import pytest
 
+from allfold.http_deadline import DEADLINE_REMAINING
+from safety_config_helpers import current_library
 from test_research_mcp import call, mcp_action, mcp_session, research_read, research_server, settled_search, work
 
 
@@ -357,11 +359,13 @@ def test_explicit_refresh_checks_cached_purposes_after_a_body_has_been_acquired(
         asyncio.run(exercise())
 
 
-@pytest.mark.parametrize('cancel_owner', [True, False])
-def test_shared_inflight_work_rechecks_settle_each_paper_and_its_cancellation_independently(tmp_path, cancel_owner):
+@pytest.mark.parametrize('stop', ['cancel_owner', 'cancel_follower', 'expire_owner'])
+def test_shared_inflight_work_rechecks_observe_each_papers_authority_and_deadline(tmp_path, stop):
     first_doi, second_doi = '10.5555/shared-first', '10.5555/shared-second'
     shared, additional = 'W801', 'W802'
     entered, follower_started, release = Event(), Event(), Event()
+    owner_closed = Event()
+    owner_remaining = None
     work_requests = []
     preparing_additional = False
     refreshing = False
@@ -373,6 +377,7 @@ def test_shared_inflight_work_rechecks_settle_each_paper_and_its_cancellation_in
         return record
 
     def respond(request):
+        nonlocal owner_remaining
         if request.url.host == 'api.crossref.org':
             return crossref()
         assert request.url.host == 'api.openalex.org'
@@ -383,9 +388,14 @@ def test_shared_inflight_work_rechecks_settle_each_paper_and_its_cancellation_in
             if additional in filter_value:
                 follower_started.set()
             if shared in filter_value:
-                entered.set()
-                assert release.wait(6)
-                records = [openalex_result(shared, second_doi if cancel_owner else first_doi, author='Shared result')]
+                if not entered.is_set():
+                    owner_remaining = request.extensions[DEADLINE_REMAINING]
+                    entered.set()
+                    assert release.wait(6)
+                else:
+                    assert stop == 'expire_owner' and owner_closed.is_set()
+                doi = first_doi if stop == 'cancel_follower' else second_doi
+                records = [openalex_result(shared, doi, author='Shared result')]
         else:
             doi = filter_value.removeprefix('doi:https://doi.org/')
             assert doi in {first_doi, second_doi}, filter_value
@@ -395,7 +405,23 @@ def test_shared_inflight_work_rechecks_settle_each_paper_and_its_cancellation_in
     def purpose(identifier):
         return dict(provider='openalex', namespace='openalex', identifier=identifier, capability='work')
 
-    with research_server(tmp_path, respond, provider=('crossref', 'openalex')) as (ui, csrf):
+    class TrackingTransport(httpx.MockTransport):
+        owns_first_shared = False
+
+        def handle_request(self, request):
+            self.owns_first_shared |= refreshing and shared in request.url.params.get('filter', '') and not entered.is_set()
+            return super().handle_request(request)
+
+        def close(self):
+            if self.owns_first_shared:
+                owner_closed.set()
+            super().close()
+
+    config, *_ = current_library(tmp_path)
+    if stop == 'expire_owner':
+        config.write_text(config.read_text() + '\nworkflow:\n  metadata_execution_seconds: 3.0\n')
+    with research_server(tmp_path, respond, config=config, provider=('crossref', 'openalex'),
+                         transport_factory=TrackingTransport) as (ui, csrf):
         access = mcp_action(ui, csrf, 'enable')
 
         async def exercise():
@@ -425,23 +451,32 @@ def test_shared_inflight_work_rechecks_settle_each_paper_and_its_cancellation_in
                         tasks.append(await call(session, 'complete_metadata', target=target, operation='api',
                                                 refresh_targets=selections))
                         assert await asyncio.to_thread((follower_started if index else entered).wait, 3)
+                        if index == 0 and stop == 'expire_owner':
+                            await asyncio.sleep(max(0, owner_remaining() - 1.2))
 
-                    cancelled, continued = (0, 1) if cancel_owner else (1, 0)
-                    stopped = await call(session, 'cancel_paper_task', target=targets[cancelled],
-                                         task_id=tasks[cancelled]['task_id'])
-                    assert stopped['completion']['cancel_requested']
-                    if not cancel_owner:
-                        async with asyncio.timeout(1):
-                            assert (await completion(session, targets[cancelled]))['status'] == 'cancelled'
+                    stopped_index, continued = (1, 0) if stop == 'cancel_follower' else (0, 1)
+                    if stop == 'expire_owner':
+                        await asyncio.sleep(max(0, owner_remaining()) + .02)
+                    else:
+                        stopped = await call(session, 'cancel_paper_task', target=targets[stopped_index],
+                                             task_id=tasks[stopped_index]['task_id'])
+                        assert stopped['completion']['cancel_requested']
+                        if stop == 'cancel_follower':
+                            async with asyncio.timeout(1):
+                                assert (await completion(session, targets[stopped_index]))['status'] == 'cancelled'
                 finally:
                     release.set()
-                assert (await completion(session, targets[cancelled]))['status'] == 'cancelled'
+                stopped = await completion(session, targets[stopped_index])
+                if stop == 'expire_owner':
+                    assert (stopped['status'], stopped['reason']) == ('failed', 'budget_exhausted')
+                else:
+                    assert stopped['status'] == 'cancelled'
                 assert (await completion(session, targets[continued]))['status'] == 'completed'
                 for index, target in enumerate(targets):
                     paper = (await research_read(session, 'paper', **target))['paper']
                     expected = ['Shared result'] if index == continued else []
                     assert [author['name'] for author in paper['metadata']['authors']] == expected
-                assert sum(shared in query for query in work_requests) == 1
+                assert sum(shared in query for query in work_requests) == (2 if stop == 'expire_owner' else 1)
 
         asyncio.run(exercise())
 

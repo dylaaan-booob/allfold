@@ -43,7 +43,11 @@ def conference_publication(clients, work):
     except (Cancelled, ProviderBudgetExceeded):
         raise
     except DiscoveryError:
-        return formal
+        # The official article remains usable while verification of its
+        # preprint relationship is still an incomplete Work lookup.
+        return formal.model_copy(update={'lookups': tuple(
+            lookup.model_copy(update={'status': 'partial'}) if lookup.provider == 'openalex' else lookup
+            for lookup in formal.lookups)})
 
 
 def _byline(record):

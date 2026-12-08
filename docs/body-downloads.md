@@ -43,10 +43,11 @@ Completion continues during Body acquisition under its own evidence and task che
 
 Promotion and a first Select that already confirms both versions consider the
 formal publication for automatic Download. Committed Search or Completion
-evidence can supply a missing Abstract or entry. The Repository records the
-automatic attempt for the concrete formal identity in the same transaction as
-task admission. Reads, repeated discovery and startup leave the attempt's result
-available. Use the explicit Body action after failure or cancellation.
+evidence can supply a missing Abstract or entry within its originating Repository
+lifetime. The Repository records the automatic attempt for the concrete formal
+identity in the same transaction as task admission. Reads, repeated discovery and
+startup leave the attempt's result available. Use the explicit Body action after
+failure or cancellation.
 
 Admission checks the actual original. A Paper without an original starts an
 initial Download. A confirmed missing original requires Repair. A readable
@@ -63,8 +64,10 @@ enrichment when its captured version and candidate identities still qualify.
 An automatic formal Download can associate a PDF from a verified publication
 entry or an exact-record PDF link with evidence for the published version.
 Publisher-registered article pages can qualify their declared main PDF, including
-the same publisher's canonical URL after a redirect. Automatic association of a
-mirror requires evidence that its PDF is the published version.
+the same publisher's canonical URL after a redirect. A verified PDF entry can
+redirect directly to a mirror. A new link from an off-publisher intermediary
+needs its own version evidence. An OpenAlex PDF qualifies as published when the
+same Location identifies the target DOI and reports the published version.
 Details retain the acquired original's version evidence. Only a successful
 association changes the current original and retires its previous processed
 result. The new PDF starts [Document Processing](document-processing.md).

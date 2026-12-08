@@ -1039,7 +1039,7 @@ class PaperRepository:
             for identities, metadata, titleless in prepared:
                 kind = metadata.publication_type if metadata is not None else (
                     titleless.publication_type if titleless is not None else None)
-                staging, known = self._related_staging(connection, workspace_key, identities)
+                staging, known = self._related_staging(connection, workspace_key, identities, kind)
                 try:
                     owner = self._match(connection, known)
                     try:
@@ -1102,7 +1102,7 @@ class PaperRepository:
                     saved = completion_changes.get(owner)
                     completion_changes[owner] = (saved[0] if saved else before, after)
                 if updated:
-                    refreshed, _ = self._related_staging(connection, workspace_key, identities)
+                    refreshed, _ = self._related_staging(connection, workspace_key, identities, kind)
                     blocked_staging = blocked_staging or any(row["quarantined"] for row in refreshed)
                     staging = tuple(row for row in refreshed if not row["quarantined"])
                 if exclusion is not None and self._extend_exclusion(connection, workspace_key, exclusion, known):
@@ -1141,7 +1141,7 @@ class PaperRepository:
             FROM workspace_staging_identity WHERE workspace_id = ? AND staging_id = ? ORDER BY namespace, normalized_value""",
             (workspace_key, staging_id)))
 
-    def _related_staging(self, connection, workspace_key, identities):
+    def _related_staging(self, connection, workspace_key, identities, publication_type):
         known = set(identities)
         stages = {}
         inspected = set()
@@ -1154,7 +1154,9 @@ class PaperRepository:
                     JOIN workspace_staging AS s USING (workspace_id, staging_id)
                     WHERE i.workspace_id = ? AND i.namespace = ? AND i.normalized_value = ?""",
                     (workspace_key, identity.namespace, identity.value)).fetchone()
-                if row is not None and row["staging_id"] not in stages:
+                if (row is not None and row["staging_id"] not in stages
+                        and not (identity.namespace == 'openalex'
+                                 and {publication_type, row["publication_type"]} == {'conference', 'journal'})):
                     stages[row["staging_id"]] = row
                     if not row["quarantined"]:
                         known.update(self._staging_identities(connection, workspace_key, row["staging_id"]))

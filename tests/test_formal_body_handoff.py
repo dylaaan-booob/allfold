@@ -460,3 +460,71 @@ def test_the_registered_publisher_document_identifies_its_formal_pdf_without_a_v
                     bridge.future.set_result({'kind': 'cancelled'})
 
         asyncio.run(exercise())
+
+
+def test_search_body_handoff_never_crosses_to_a_physical_copy_of_the_repository(tmp_path, monkeypatch):
+    from contextlib import closing
+    from sqlite3 import connect
+
+    from allfold.application.body_downloads import BodyDownloadService
+
+    bridge = PendingBridge()
+    switched = Event()
+    config, *_ = current_library(tmp_path)
+    copy = tmp_path / 'replacement'
+    copy.mkdir()
+    entrance = False
+    metadata_updated = BodyDownloadService.metadata_updated
+
+    def respond(request):
+        if request.url.host == 'api.crossref.org' and not entrance:
+            return crossref(crossref_paper())
+        return provider(request)
+
+    def switch_after_search(service, before, after, **kwargs):
+        if entrance and not switched.is_set() and before.metadata.discovery_facts != after.metadata.discovery_facts:
+            host = service.host
+            workspace = host.accepted.config.output_dir
+            with closing(connect(workspace / 'papers.sqlite')) as original, closing(connect(copy / 'papers.sqlite')) as replica:
+                original.backup(replica)
+            config.write_text(config.read_text().replace('output_dir: workspace', 'output_dir: replacement'))
+            change = host.begin_change(whole=True)
+            try:
+                host.drain_change(change)
+                accepted = host.read_configuration()
+                assert accepted.config.output_dir == copy
+                host.publish_configuration(accepted)
+            finally:
+                host.finish_change(change)
+            try:
+                metadata_updated(service, before, after, **kwargs)
+            finally:
+                switched.set()
+            return
+        metadata_updated(service, before, after, **kwargs)
+
+    monkeypatch.setattr(BodyDownloadService, 'metadata_updated', switch_after_search)
+    with research_server(tmp_path, respond, config=config, provider=('arxiv', 'crossref', 'openalex'),
+                         native=bridge) as (ui, csrf):
+        access = mcp_action(ui, csrf, 'enable')
+
+        async def exercise():
+            nonlocal entrance
+            async with mcp_session(access) as session:
+                ws = await workspace(session, 'Original repository')
+                await formal_search(session, ws)
+                selected = await screen(session, ws, 'select', await arxiv_search(session, ws))
+                target = {'repository_id': ws['repository_id'], 'paper_id': selected['paper_id']}
+                assert (await completion(session, target))['status'] == 'completed'
+                assert (await read_paper(session, target))['materials']['tasks'] == []
+                entrance = True
+                await call(session, 'search', target=ws, query={'query_type': 'exact', 'provider': 'crossref',
+                    'namespace': 'doi', 'identifiers': [FORMAL]})
+                assert await asyncio.to_thread(switched.wait, 4)
+                assert (await read_paper(session, target))['materials']['tasks'] == []
+
+        try:
+            asyncio.run(exercise())
+        finally:
+            if bridge.future is not None and not bridge.future.done():
+                bridge.future.set_result({'kind': 'cancelled'})

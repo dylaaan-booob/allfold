@@ -23,7 +23,7 @@ from allfold.integrations.openalex_credentials import OpenAlexCredentialError
 from allfold.persistence.paper_models import SearchCandidate
 from allfold.persistence.paper_repository import IdentityConflict, InvalidPaperState, PaperRepository, PaperStorageError, StaleWriteError
 from allfold.persistence.safe_write import ContentChangedError
-from allfold.providers.provider_http import Cancelled, DiscoveryError, WAIT_FOR_AUTHORITY_INTERVAL
+from allfold.providers.provider_http import Cancelled, DiscoveryError, ProviderBudgetExceeded, WAIT_FOR_AUTHORITY_INTERVAL
 
 
 _LOGGER = logging.getLogger(__name__)
@@ -72,8 +72,10 @@ class _CompletionEnding:
 @dataclass(eq=False)
 class _LookupBatch:
     subscribers: dict
+    deadline: float
     initial: Future = field(default_factory=Future)
     rechecked: Future = field(default_factory=Future)
+    settled: Future = field(default_factory=Future)
     stopped: Event = field(default_factory=Event)
 
 
@@ -113,24 +115,24 @@ class MetadataCompletionService:
         return self._start(repository_id, paper_id, operation, caller_deadline=absolute_deadline(caller_deadline),
                            refresh=refresh, refresh_targets=selected)
 
-    def start_selected(self, repository_id, paper_id):
+    def start_selected(self, repository_id, paper_id, *, origin):
         try:
-            return self._start(repository_id, paper_id, 'api', automatic=True)
+            return self._start(repository_id, paper_id, 'api', automatic=True, origin=origin)
         except (PaperStorageError, ContentChangedError, OSError, RuntimeError) as error:
             # A completed Select must remain successful even if a later task
             # cannot start, for example during Repository maintenance.
             _LOGGER.debug('Automatic Metadata Completion could not start: %s', type(error).__name__)
             return None
 
-    def start_enriched(self, repository_id, before, after):
+    def start_enriched(self, repository_id, before, after, *, origin):
         requested = lookup_targets(after) - lookup_targets(before)
-        return self._continue_enrichment(repository_id, after.id, requested)
+        return self._continue_enrichment(repository_id, after.id, requested, origin=origin)
 
-    def _continue_enrichment(self, repository_id, paper_id, requested):
+    def _continue_enrichment(self, repository_id, paper_id, requested, *, origin):
         if not requested:
             return None
         try:
-            return self._start(repository_id, paper_id, 'api', automatic=True, requested=requested)
+            return self._start(repository_id, paper_id, 'api', automatic=True, requested=requested, origin=origin)
         except (PaperStorageError, ContentChangedError, OSError, RuntimeError) as error:
             _LOGGER.debug('New Metadata Completion targets could not start: %s', type(error).__name__)
             return None
@@ -158,9 +160,14 @@ class MetadataCompletionService:
         return task
 
     def _start(self, repository_id, paper_id, operation, *, automatic=False, expected_task_id=None,
-               caller_deadline=None, refresh=False, refresh_targets=frozenset(), requested=None):
+               caller_deadline=None, refresh=False, refresh_targets=frozenset(), requested=None, origin=None):
         key = UUID(str(repository_id)), UUID(str(paper_id))
         with self.host.settings_lock:
+            if origin is not None:
+                origin.verify()
+            inputs = self.host.capture_inputs()
+            if origin is not None and inputs.workspace_database != origin.workspace_database:
+                return None
             with self._lock:
                 if existing := self._jobs.get(key):
                     if automatic and expected_task_id is None:
@@ -168,7 +175,6 @@ class MetadataCompletionService:
                             existing.added_targets.update(requested)
                         return None
                     raise InvalidPaperState('Metadata Completion already owns this Paper')
-            inputs = self.host.capture_inputs()
             registry = self.host.current(inputs=inputs)
             with self.host.research_repository(inputs, expected_repository_id=key[0]) as repository:
                 if not automatic or expected_task_id is not None:
@@ -252,7 +258,7 @@ class MetadataCompletionService:
         if job.refresh_targets:
             job.derived_targets.update(lookup_targets(saved) - lookup_targets(paper))
         if self.on_metadata_changed is not None:
-            self.on_metadata_changed(paper, saved)
+            self.on_metadata_changed(paper, saved, origin=job.inputs)
         return saved
 
     def _absorb(self, job, target, value, **scope):
@@ -263,7 +269,8 @@ class MetadataCompletionService:
         paper = self._current(job)
         direct, linked, conflicts = qualify_records(paper, target, records)
         adapter_lookups = tuple(lookup for record in direct for lookup in record.lookups
-            if lookup.provider == record.provenance.provider == target.provider
+            if lookup.provider == target.provider
+            and (lookup.provider == record.provenance.provider or lookup.target == target)
             and (lookup.namespace, lookup.identifier) in strong_identifiers(record.external_ids))
         incomplete |= conflicts or any(lookup.target == target and not lookup.complete for lookup in adapter_lookups)
         status = ('partial' if direct or linked else 'failed') if incomplete else ('matched' if records else 'empty')
@@ -336,15 +343,15 @@ class MetadataCompletionService:
         with self._lock:
             for target in group:
                 batch = self._lookups.get((context, target))
-                if batch is None or batch.stopped.is_set():
+                if batch is None:
                     owned.append(target)
                 else:
                     batch.subscribers[job.task_id] = job
                     joined.setdefault(batch, []).append(target)
             if owned:
-                owner = _LookupBatch({job.task_id: job})
+                owner = _LookupBatch({job.task_id: job}, job.deadline)
                 self._lookups.update(((context, target), owner) for target in owned)
-        outcomes = []
+        outcomes, retry = [], []
         try:
             if owned:
                 try:
@@ -354,15 +361,45 @@ class MetadataCompletionService:
                         for target in owned:
                             if self._lookups.get((context, target)) is owner:
                                 del self._lookups[context, target]
+                        owner.settled.set_result(None)
             for batch, targets in joined.items():
-                values = self._wait_lookup(job, batch.initial, **scope)
-                statuses = {target: self._absorb(job, target, values[target.identifier], **scope) for target in targets}
-                rechecked = self._wait_lookup(job, batch.rechecked, **scope)
+                values, statuses, rechecked, expired = {}, {}, None, False
+                try:
+                    values, expired = self._wait_lookup(job, batch.initial, **scope)
+                    for target in targets:
+                        value = values[target.identifier]
+                        if not isinstance(value, Exception) or getattr(value, 'records', ()):
+                            statuses[target] = self._absorb(job, target, value, **scope)
+                    rechecked, recheck_expired = self._wait_lookup(job, batch.rechecked, **scope)
+                    if rechecked is not None:
+                        expired = recheck_expired
+                except (Cancelled, ProviderBudgetExceeded) as error:
+                    self._guard(job, **scope)
+                    rechecked = {target.identifier: error for target in targets}
+                    values = values or rechecked
+                retry_after_settlement = []
+                for target in targets:
+                    value = values[target.identifier]
+                    result = (rechecked or values)[target.identifier]
+                    # Adapters may collapse a parent timeout into an incomplete response.
+                    owner_budget = job.deadline > batch.deadline and (
+                        expired or isinstance(result, ProviderBudgetExceeded))
+                    if (isinstance(value, Exception) and isinstance(result, Exception)
+                            and (batch.stopped.is_set() or owner_budget)):
+                        statuses.pop(target, None)
+                        retry_after_settlement.append(target)
+                    elif target not in statuses:
+                        statuses[target] = self._absorb(job, target, value, **scope)
                 outcomes.extend(self._apply_recheck(job, statuses, rechecked, **scope))
+                if retry_after_settlement:
+                    self._wait_lookup(job, batch.settled, **scope)
+                    retry.extend(retry_after_settlement)
         finally:
             with self._lock:
                 for batch in joined:
                     del batch.subscribers[job.task_id]
+        if retry:
+            outcomes.extend(self._lookup_group(job, tuple(retry), **scope))
         return outcomes
 
     def _guard_lookup(self, batch, **scope):
@@ -385,7 +422,7 @@ class MetadataCompletionService:
             self._guard_lookup(batch, **scope)
 
         try:
-            with self.host.factory.open(cancel_event=batch.stopped, deadline=job.deadline, request_guard=guard,
+            with self.host.factory.open(cancel_event=batch.stopped, deadline=batch.deadline, request_guard=guard,
                     mailto=job.inputs.config.crossref_mailto, credential=job.inputs.credential,
                     limits=job.inputs.config.workflow.provider_http, **scope) as clients:
                 client = clients.provider(group[0].provider)
@@ -395,7 +432,7 @@ class MetadataCompletionService:
                 publisher_clients = clients if scope['providers'] == OPENALEX_PUBLICATION_PROVIDERS else None
                 values = settlement.capture(client, lambda: self._lookup_values(client, group, batch.stopped,
                     publisher_clients=publisher_clients), lambda results: values.update(results))
-                batch.initial.set_result(values.copy())
+                batch.initial.set_result((values.copy(), monotonic() >= batch.deadline))
                 try:
                     statuses = {target: self._absorb(job, target, values[target.identifier], **scope) for target in group}
                 finally:
@@ -406,7 +443,7 @@ class MetadataCompletionService:
                         batch.rechecked.set_exception(error)
                         raise
                     else:
-                        batch.rechecked.set_result(rechecked)
+                        batch.rechecked.set_result((rechecked, monotonic() >= batch.deadline))
         except BaseException as error:
             for response in (batch.initial, batch.rechecked):
                 if not response.done():
@@ -590,7 +627,7 @@ class MetadataCompletionService:
                     registration.release()
                 job.settled.set()
             if status not in {'cancelled', 'interrupted'} and not storage_failed:
-                self._continue_enrichment(*job.key, job.added_targets)
+                self._continue_enrichment(*job.key, job.added_targets, origin=job.inputs)
             if storage_failed and (registry := self.host.peek()) is not None:
                 if (registry._identity, registry.repository_id) == (job.inputs.workspace_database, job.key[0]):
                     registry.paper_changed(job.key[1])

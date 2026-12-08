@@ -4,7 +4,7 @@ Window Chrome and Status reserve space outside Workbench Content. A mounted host
 
 | Workspace | Left rail and Sidebar | Content | Right Sidebar and rail |
 | --- | --- | --- | --- |
-| Workspace | Workspace selector and Paper Index | Literature, read-only Context and Search History | Paper Info and Action Bar |
+| Workspace | Workspace selector and Paper Index | Literature, Workspace Note and Search History | Paper Info and Action Bar |
 | Library | Service directory and layout controls in Sources, Paper Index in Papers | ARRAY and GRID, or the shared Paper Reader | Source File or Paper Info |
 | Browser | New page and grouped Tabs | Address toolbar and native webpage | — |
 | Settings | Application, Access, Appearance, Data and Developer | Settings fields and controls | System and Diagnostics |

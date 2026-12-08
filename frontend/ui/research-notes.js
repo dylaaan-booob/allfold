@@ -27,13 +27,51 @@ const drafts = new Map();
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const markers = /^<<<<<<< Proposed\r?$|^>>>>>>> Current\r?$/m;
 
+function editMarkdown(markdown, edited, range) {
+  // The textarea exposes every newline as LF. Apply its edit to the exact
+  // Markdown so untouched CRLF and CR still match the signed Base.
+  if (!markdown.includes('\r')) return edited;
+  const visible = markdown.replace(/\r\n?/g, '\n');
+  if (visible === edited) return markdown;
+  let start = range?.start ?? 0;
+  let end = range?.end ?? 0;
+  if (start === end && edited.length < visible.length) {
+    const removed = visible.length - edited.length;
+    if (range?.type?.endsWith('Backward')) start = Math.max(0, start - removed);
+    if (range?.type?.endsWith('Forward')) end = Math.min(visible.length, end + removed);
+  }
+  let editedEnd = edited.length - (visible.length - end);
+  if (editedEnd < start || visible.slice(0, start) !== edited.slice(0, start) ||
+      visible.slice(end) !== edited.slice(editedEnd)) {
+    start = 0;
+    while (start < visible.length && start < edited.length && visible[start] === edited[start]) start++;
+    end = visible.length;
+    editedEnd = edited.length;
+    while (end > start && editedEnd > start && visible[end - 1] === edited[editedEnd - 1]) {
+      end--;
+      editedEnd--;
+    }
+  }
+  let exactStart = start, exactEnd = end;
+  for (const match of markdown.matchAll(/\r\n/g)) {
+    const index = match.index - (exactEnd - end);
+    if (index >= end) break;
+    if (index < start) exactStart++;
+    exactEnd++;
+  }
+  const prefix = markdown.slice(0, exactStart);
+  const rest = edited.slice(start, editedEnd) + markdown.slice(exactEnd);
+  // Adjacent CR and LF need two separators if the edit joined their lines.
+  return prefix + (prefix.endsWith('\r') && rest.startsWith('\n') ? '\r' : '') + rest;
+}
+
 function mountNote(root, scope, close) {
   root.append(template.content.cloneNode(true));
   const reading = root.querySelector('.note-reading'), source = root.querySelector('.note-source');
   const status = root.querySelector('.note-status'), current = root.querySelector('.note-current');
   const edit = root.querySelector('[data-note-edit]'), save = root.querySelector('[data-note-save]');
   const discard = root.querySelector('[data-note-discard]'), review = root.querySelector('[data-note-review]');
-  let state, renderedReview;
+  let state, renderedReview, editRange;
 
   function paint() {
     const draft = state && drafts.get(state.key);
@@ -60,9 +98,10 @@ function mountNote(root, scope, close) {
     status.hidden = !status.textContent;
   }
 
-  async function refresh() {
+  async function refresh(change) {
     const captured = state;
     if (!captured || root.hidden) return;
+    if (change && !change.resync && !change.resources.includes(captured.target.paper_id)) return;
     if (captured.reading) {
       captured.refreshAgain = true;
       return;
@@ -98,6 +137,7 @@ function mountNote(root, scope, close) {
     const key = target && JSON.stringify(target);
     if (key === state?.key) return;
     state = key ? {key, target, message: 'Loading…'} : undefined;
+    editRange = undefined;
     source.value = drafts.get(key)?.markdown ?? '';
     reading.replaceChildren();
     paint();
@@ -117,10 +157,13 @@ function mountNote(root, scope, close) {
     paint();
     edit.focus();
   });
+  source.addEventListener('beforeinput', event => {
+    editRange = {start: source.selectionStart, end: source.selectionEnd, type: event.inputType};
+  });
   source.addEventListener('input', () => {
     const draft = drafts.get(state?.key);
-    if (!draft) return;
-    draft.markdown = source.value;
+    if (draft) draft.markdown = editMarkdown(draft.markdown, source.value, editRange);
+    editRange = undefined;
     paint();
   });
   review.addEventListener('click', () => {
@@ -210,8 +253,6 @@ window.addEventListener('business-workspace-context', () => {
   paper.setTarget(undefined);
   if (dialog.open) dialog.close();
 });
-window.businessState.onChange('paper', ({resources, resync}) => {
-  if (dialog.open && (resync || resources.includes(document.getElementById('paper-detail').dataset.paperId))) {
-    void paper.refresh();
-  }
+window.businessState.onChange('paper', change => {
+  if (dialog.open) void paper.refresh(change);
 });

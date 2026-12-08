@@ -943,14 +943,17 @@ class BodyDownloadService:
         self.host, self.http_options = host, http_options
         self.supplement_transport = supplement_transport
 
-    def start_formal(self, repository_id, paper_id, *, original_registry=None):
+    def start_formal(self, repository_id, paper_id, *, origin, original_registry=None):
         """Consider a formal Body after a committed Select or version change."""
         stop = None
         try:
             with self.host.settings_lock:
+                origin.verify()
                 if original_registry is not None and self.host.peek() is not original_registry:
                     return
                 inputs = self.host.capture_inputs()
+                if inputs.workspace_database != origin.workspace_database:
+                    return
                 registry = self.host.current(inputs=inputs)
                 if registry.repository_id != repository_id:
                     return
@@ -961,7 +964,7 @@ class BodyDownloadService:
                     if repository.formal_body_attempted(paper.id, paper.primary_identity):
                         return
                     waiting, stop = registry.defer_formal_body(paper,
-                        lambda: self.start_formal(repository_id, paper_id, original_registry=registry))
+                        lambda: self.start_formal(repository_id, paper_id, origin=inputs, original_registry=registry))
                     if not waiting and registry.bridge is not None and registry.bridge.connected:
                         self._admit_formal(repository, paper, inputs)
         except (ContentChangedError, PaperStorageError, OSError, RuntimeError, ValueError) as error:
@@ -991,14 +994,14 @@ class BodyDownloadService:
         expected = material.material_id if material is not None else None
         self._download(paper, inputs, target, facts, mode=mode, expected_material_id=expected, formal_only=True)
 
-    def metadata_updated(self, before, after):
+    def metadata_updated(self, before, after, *, origin):
         if after.metadata.preprint_versions and (
                 before.primary_identity != after.primary_identity
                 or before.target_identities != after.target_identities
                 or before.metadata.preprint_versions != after.metadata.preprint_versions
                 or not before.metadata.abstract and after.metadata.abstract
                 or before.metadata.discovery_facts != after.metadata.discovery_facts):
-            self.start_formal(after.repository_id, after.id)
+            self.start_formal(after.repository_id, after.id, origin=origin)
 
     def _download(self, paper, inputs, target, facts, *, mode, expected_material_id=None, filename=None,
                   formal_only=False):
