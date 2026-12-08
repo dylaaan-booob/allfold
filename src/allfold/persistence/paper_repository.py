@@ -14,7 +14,7 @@ from uuid import UUID, uuid4
 
 from allfold.abstract_text import normalize_abstract_text
 from allfold.identifiers import normalize_external_id, strong_identifiers
-from allfold.source_identity import PreprintPlatform, SerialSource
+from allfold.source_identity import OpenAlexSource, PreprintPlatform, SerialSource
 from allfold.models import ExternalIds, ProviderRecordRef, latest_citation_counts, merge_metadata_lookups
 from allfold.pagination import sqlite_page
 from allfold.persistence.paper_database import (
@@ -1037,9 +1037,10 @@ class PaperRepository:
             new_count = identified_count = 0
             batch_issue = _join_issues(history["issue"], issue)
             for identities, metadata, titleless in prepared:
-                kind = metadata.publication_type if metadata is not None else (
-                    titleless.publication_type if titleless is not None else None)
-                staging, known = self._related_staging(connection, workspace_key, identities, kind)
+                evidence = metadata or titleless
+                kind = evidence.publication_type if evidence is not None else None
+                source = evidence.source_identity if evidence is not None else None
+                staging, known = self._related_staging(connection, workspace_key, identities, kind, source)
                 try:
                     owner = self._match(connection, known)
                     try:
@@ -1102,7 +1103,7 @@ class PaperRepository:
                     saved = completion_changes.get(owner)
                     completion_changes[owner] = (saved[0] if saved else before, after)
                 if updated:
-                    refreshed, _ = self._related_staging(connection, workspace_key, identities, kind)
+                    refreshed, _ = self._related_staging(connection, workspace_key, identities, kind, source)
                     blocked_staging = blocked_staging or any(row["quarantined"] for row in refreshed)
                     staging = tuple(row for row in refreshed if not row["quarantined"])
                 if exclusion is not None and self._extend_exclusion(connection, workspace_key, exclusion, known):
@@ -1141,8 +1142,12 @@ class PaperRepository:
             FROM workspace_staging_identity WHERE workspace_id = ? AND staging_id = ? ORDER BY namespace, normalized_value""",
             (workspace_key, staging_id)))
 
-    def _related_staging(self, connection, workspace_key, identities, publication_type):
+    def _related_staging(self, connection, workspace_key, identities, publication_type, source):
         known = set(identities)
+        formal = {"journal", "conference"}
+        anchored = publication_type in formal and bool(_publication_identities(identities))
+        source_id = (source.source_id if isinstance(source, OpenAlexSource)
+                     else source.openalex_source_id if isinstance(source, SerialSource) else None)
         stages = {}
         inspected = set()
         owners = set()
@@ -1150,13 +1155,18 @@ class PaperRepository:
             for identity in known - inspected:
                 inspected.add(identity)
                 row = connection.execute("""SELECT s.staging_id, s.rowid, s.quarantined,
-                    json_extract(s.metadata, '$.publication_type') AS publication_type FROM workspace_staging_identity AS i
+                    json_extract(s.metadata, '$.publication_type') AS publication_type,
+                    coalesce(json_extract(s.metadata, '$.source_identity.source_id'),
+                        json_extract(s.metadata, '$.source_identity.openalex_source_id')) AS source_id
+                    FROM workspace_staging_identity AS i
                     JOIN workspace_staging AS s USING (workspace_id, staging_id)
                     WHERE i.workspace_id = ? AND i.namespace = ? AND i.normalized_value = ?""",
                     (workspace_key, identity.namespace, identity.value)).fetchone()
-                if (row is not None and row["staging_id"] not in stages
-                        and not (identity.namespace == 'openalex'
-                                 and {publication_type, row["publication_type"]} == {'conference', 'journal'})):
+                # A shared Work ID cannot resolve a candidate from another venue.
+                distinct = (row is not None and anchored and identity.namespace == "openalex"
+                    and row["publication_type"] in formal and (publication_type != row["publication_type"]
+                    or source_id is not None and row["source_id"] is not None and source_id != row["source_id"]))
+                if row is not None and row["staging_id"] not in stages and not distinct:
                     stages[row["staging_id"]] = row
                     if not row["quarantined"]:
                         known.update(self._staging_identities(connection, workspace_key, row["staging_id"]))

@@ -122,27 +122,30 @@ def test_keyword_search_uses_an_explicit_configured_conference_source(tmp_path):
         asyncio.run(exercise())
 
 
-def test_openalex_journal_doi_and_secondary_conference_require_separate_publication_evidence(tmp_path):
+@pytest.mark.parametrize('primary_type', ['journal', 'conference'])
+def test_openalex_primary_doi_and_secondary_conference_require_separate_publication_evidence(tmp_path, primary_type):
     mixed = openalex_conference()
-    doi = '10.5555/extended-journal'
-    journal = {**work(7152366616)['primary_location'], 'version': 'publishedVersion',
-               'landing_page_url': f'https://doi.org/{doi}'}
-    mixed.update(doi=f'https://doi.org/{doi}', primary_location=journal,
-                 locations=[journal, mixed['primary_location']])
+    doi = '10.5555/separate-publication'
+    source = work(7152366616)['primary_location']['source'] | {'type': primary_type, 'display_name': 'Separate venue'}
+    primary = {'source': source, 'version': 'publishedVersion', 'landing_page_url': f'https://doi.org/{doi}'}
+    mixed.update(doi=f'https://doi.org/{doi}', primary_location=primary,
+                 locations=[primary, mixed['primary_location']])
 
     def respond(request):
         if request.url.host == 'proceedings.mlr.press':
             return official_article()
+        if request.url.host == 'api.crossref.org':
+            return httpx.Response(200, json={'message': {'total-results': 0, 'items': []}})
         assert request.url.host == 'api.openalex.org'
         return works(mixed)
 
     with research_server(tmp_path, respond, config=configured_conference(tmp_path),
-                         provider=('openalex', 'pmlr')) as (ui, csrf):
+                         provider=('openalex', 'pmlr', 'crossref')) as (ui, csrf):
         access = mcp_action(ui, csrf, 'enable')
 
         async def exercise():
             async with mcp_session(access) as session:
-                ws = await workspace(session, 'Distinct journal and conference publications')
+                ws = await workspace(session, 'Distinct formal publications')
                 conference = await search_result(session, ws, query_type='keyword', provider='openalex',
                     scope='conference', source_ids=[SOURCE], expression='mixture proportion')
                 assert conference['source_name'] == AISTATS
@@ -152,9 +155,9 @@ def test_openalex_journal_doi_and_secondary_conference_require_separate_publicat
                 extension = await search_result(session, ws, query_type='exact', provider='openalex',
                                                  namespace='doi', identifiers=[doi])
                 assert extension['identity'] == {'namespace': 'doi', 'value': doi}
-                assert extension['source_name'] == 'Fixture Journal'
-                journal_paper = await screen(session, ws, 'select', extension)
-                assert journal_paper['status'] == 'selected'
+                assert extension['source_name'] == 'Separate venue'
+                primary_paper = await screen(session, ws, 'select', extension)
+                assert primary_paper['status'] == 'selected'
                 [pending] = (await research_read(session, 'staging', **ws))['items']
                 assert pending['staging_id'] == conference['staging_id'] and pending['paper_id'] is None
 
@@ -163,7 +166,7 @@ def test_openalex_journal_doi_and_secondary_conference_require_separate_publicat
                 assert native['identity'] == {'namespace': 'pmlr', 'value': PUBLICATION}
                 conference_paper = await screen(session, ws, 'select', native)
                 assert conference_paper['status'] == 'selected'
-                assert conference_paper['paper_id'] != journal_paper['paper_id']
+                assert conference_paper['paper_id'] != primary_paper['paper_id']
 
         asyncio.run(exercise())
 

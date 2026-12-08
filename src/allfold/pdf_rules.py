@@ -148,7 +148,7 @@ class PdfCandidate:
     # Canonical resource keys learned on this article/Reader chain. Requests use url unchanged.
     excluded_urls: frozenset[str] = dataclass_field(default=frozenset(), repr=False, compare=False)
     source_version: str | None = None
-    publisher_verified: bool = dataclass_field(default=False, repr=False, compare=False)
+    publisher_entry: str | None = dataclass_field(default=None, repr=False, compare=False)
 
     def accepts_url(self, url: str) -> bool:
         if not body_url_eligible(self.target, url) or self.excluded_urls and body_resource_key(url) in self.excluded_urls:
@@ -171,7 +171,7 @@ class PdfCandidate:
     def verified_publication_version(self) -> str | None:
         if self.source_version is not None:
             return self.source_version if is_published_pdf_version(self.source_version) else None
-        return 'publishedVersion' if self.publisher_verified else None
+        return 'publishedVersion' if self.publisher_entry is not None else None
 
     def __post_init__(self) -> None:
         if not isinstance(self.target, PdfTarget) or self.stage not in {'P1', 'P2', 'P3', 'P4', 'P5'}:
@@ -182,6 +182,8 @@ class PdfCandidate:
             raise ValueError('invalid candidate URL')
         if self.referer is not None:
             normalize_public_http_url(self.referer)
+        if self.publisher_entry is not None:
+            normalize_public_http_url(self.publisher_entry)
         _bounded(self.source_version, 64, 'PDF source version')
 
 

@@ -270,7 +270,7 @@ class PdfDiscovery:
             # supply no version evidence.
             publisher = (candidate.field is None and candidate.rule_id not in {'R019', 'R036'}
                          and (stage == 'P1' or self._route.on_registered_publisher(self._route.article_url)))
-            yield replace(candidate, target=self.target, publisher_verified=publisher)
+            yield replace(candidate, target=self.target, publisher_entry=candidate.url if publisher else None)
 
     def _facts_inputs(self, initial, snapshots=None):
         identifiers, alternatives, known = list(initial.identifiers), list(initial.alternative_ids), list(initial.known_pdf_urls)
@@ -329,8 +329,8 @@ class PdfDiscovery:
             if item.url and not item.action:
                 yield PdfCandidate(self.target, stage, item.rule_id, snapshot.platform or self._platform,
                     item.url, item.reader_kind, item.referer, item.field, source_version=item.source_version,
-                    publisher_verified=(item.field in _BODY_CITATION_FIELDS
-                                        and self._route.on_registered_publisher(snapshot.landing_url)))
+                    publisher_entry=snapshot.landing_url if (item.field in _BODY_CITATION_FIELDS
+                                        and self._route.on_registered_publisher(snapshot.landing_url)) else None)
         if stage == 'P4':
             for snapshot in self.facts:
                 if snapshot.source == 'document':
@@ -394,9 +394,10 @@ class PdfDiscovery:
         # validates the live Document; this core never holds a Page or persists it.
         values = getattr(result, 'current_candidates', ())
         platform = getattr(getattr(result, 'facts', None), 'platform', None) or self._platform
-        publisher = self._route.on_registered_publisher(landing)
+        publisher = landing if self._route.on_registered_publisher(landing) else None
         return (*tuple(PdfCandidate(self.target, c.stage, c.rule_id, platform, c.url,
-            c.reader_kind, c.referer, c.field, action=c.action, publisher_verified=publisher and c.field in _BODY_CITATION_FIELDS)
+            c.reader_kind, c.referer, c.field, action=c.action,
+            publisher_entry=publisher if c.field in _BODY_CITATION_FIELDS else None)
             for c in values),
             *self._lww_viewer(result.facts))
 
@@ -768,10 +769,10 @@ class PdfDiscovery:
                 if result.response is not None and not redirect and candidate.verified_publication_version() is not None:
                     # A direct redirect can mirror the PDF. A new link from an
                     # intermediary on a different site needs its own publication proof.
-                    entry, actual = urlsplit(original.url), urlsplit(result.response.url)
+                    entry, actual = urlsplit(original.publisher_entry or original.url), urlsplit(result.response.url)
                     if (not self._route.on_registered_publisher(result.response.url)
                             and (entry.scheme, entry.netloc) != (actual.scheme, actual.netloc)):
-                        following = tuple(replace(item, publisher_verified=False, source_version=None) for item in following)
+                        following = tuple(replace(item, publisher_entry=None, source_version=None) for item in following)
                 eligible = tuple(item for item in following
                     if _request_key(item) != key or fresh_reader
                     or result.response is not None and result.response.context_changed)

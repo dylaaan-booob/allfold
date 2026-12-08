@@ -2013,3 +2013,33 @@ def test_formal_pdf_link_cannot_transfer_its_version_proof_to_foreign_html(respo
     assert result.status == 'transferred'  # Manual acquisition can still use the same path.
     assert result.candidate.verified_publication_version() == (
         None if response_kind == 'foreign_html' else 'publishedVersion')
+
+
+@pytest.mark.parametrize('cached', [False, True])
+@pytest.mark.parametrize('intermediary', [False, True])
+def test_the_publisher_pdf_link_to_a_mirror_only_qualifies_the_declared_file(cached, intermediary):
+    from allfold.application.document_metadata import CurrentPdfClue, DocumentPdfResult
+
+    article = 'https://publisher.example.org/article'
+    paper = target('publisher.example.org', article_url=article, publisher_url=article)
+    entry = 'https://repository.example.org/declared.pdf'
+    manuscript = 'https://repository.example.org/manuscript.pdf'
+    facts = document(paper, (PdfCandidateFact(stage='P3', rule_id='GENERIC', url=entry, field='citation_pdf_url'),))
+    seen = []
+
+    class IO:
+        def document(self, _):
+            return DocumentPdfResult(facts, (CurrentPdfClue('P3', 'GENERIC', entry, field='citation_pdf_url'),))
+
+    def consume(candidate):
+        seen.append(candidate.url)
+        if candidate.url == entry and intermediary:
+            html = (f'<head><meta name="citation_doi" content="{paper.doi}">'
+                    f'<meta name="citation_pdf_url" content="{manuscript}"></head>').encode()
+            return CandidateResult.current(CurrentResponse(entry, 'text/html', html))
+        return CandidateResult.pdf(transfer_complete=True)
+
+    result = PdfDiscovery(paper, facts=(facts,) if cached else (), io=IO()).run(consume)
+    assert seen == [entry] + ([manuscript] if intermediary else [])
+    assert result.status == 'transferred'
+    assert result.candidate.verified_publication_version() == (None if intermediary else 'publishedVersion')
