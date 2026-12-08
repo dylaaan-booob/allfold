@@ -10,6 +10,7 @@ from uuid import UUID, uuid4
 
 from allfold.application.dynamic_dispatch import absolute_deadline
 from allfold.application.browser_services import browser_workspace_identity, paper_access_scope
+from allfold.application.conference_evidence import OPENALEX_PUBLICATION_PROVIDERS, conference_publication
 from allfold.application.completion_evidence import (
     LookupTarget, completion_candidate, lookup_batch, lookup_targets,
     qualify_records, satisfied_targets,
@@ -79,8 +80,9 @@ class _LookupBatch:
 class MetadataCompletionService:
     """One owner for API or Web Completion per Paper, through actual resource release."""
 
-    def __init__(self, host, *, bridge, login, browser_lock):
+    def __init__(self, host, *, bridge, login, browser_lock, on_metadata_changed=None):
         self.host, self.bridge, self.login, self.browser_lock = host, bridge, login, browser_lock
+        self.on_metadata_changed = on_metadata_changed
         self._jobs = {}
         self._ended = {}
         self._lookups = {}
@@ -249,6 +251,8 @@ class MetadataCompletionService:
                 versions=versions, expected_target=source.primary_identity, guard=lambda: self._guard(job, **scope))
         if job.refresh_targets:
             job.derived_targets.update(lookup_targets(saved) - lookup_targets(paper))
+        if self.on_metadata_changed is not None:
+            self.on_metadata_changed(paper, saved)
         return saved
 
     def _absorb(self, job, target, value, **scope):
@@ -305,7 +309,8 @@ class MetadataCompletionService:
             attempted.update(group)
             with self._lock:
                 job.added_targets.difference_update(group)
-            scope = dict(providers=(first.provider,))
+            verify_publisher = (first.provider, first.namespace) == ('openalex', 'openalex')
+            scope = dict(providers=OPENALEX_PUBLICATION_PROVIDERS if verify_publisher else (first.provider,))
             self._guard(job, **scope)
             registration = self._register(job, **scope)
             try:
@@ -387,8 +392,9 @@ class MetadataCompletionService:
                 settlement = LookupSettlement()
                 if hasattr(client, 'begin_completion'):
                     client.begin_completion()
-                values = settlement.capture(client, lambda: self._lookup_values(client, group, batch.stopped),
-                                            lambda results: values.update(results))
+                publisher_clients = clients if scope['providers'] == OPENALEX_PUBLICATION_PROVIDERS else None
+                values = settlement.capture(client, lambda: self._lookup_values(client, group, batch.stopped,
+                    publisher_clients=publisher_clients), lambda results: values.update(results))
                 batch.initial.set_result(values.copy())
                 try:
                     statuses = {target: self._absorb(job, target, values[target.identifier], **scope) for target in group}
@@ -425,9 +431,14 @@ class MetadataCompletionService:
         return statuses.values()
 
     @staticmethod
-    def _lookup_values(client, group, stopped):
+    def _lookup_values(client, group, stopped, *, publisher_clients=None):
         try:
-            return lookup_batch(client, group, stopped)
+            values = lookup_batch(client, group, stopped)
+            if publisher_clients is not None:
+                return {identifier: value if isinstance(value, Exception) else
+                        tuple(conference_publication(publisher_clients, record) for record in value)
+                        for identifier, value in values.items()}
+            return values
         except (DiscoveryError, OSError, TypeError, ValueError, AttributeError) as error:
             return {target.identifier: error for target in group}
 

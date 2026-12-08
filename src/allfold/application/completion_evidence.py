@@ -65,6 +65,8 @@ def _version_lookup(namespace, value):
         return LookupTarget('crossref', namespace, value, 'exact')
     if namespace == 'pmid':
         return LookupTarget('pubmed', namespace, value, 'fetch')
+    if namespace == 'pmlr':
+        return LookupTarget('pmlr', namespace, value, 'native')
     if namespace == 'europe_pmc':
         return LookupTarget('europe_pmc', namespace, value, 'native' if value.startswith('PPR:') else 'core')
     if namespace in {'arxiv', 'biorxiv', 'medrxiv'}:
@@ -85,6 +87,10 @@ def satisfied_targets(lookups):
 def lookup_batch(client, targets, cancel_event):
     target = targets[0]
     ids = tuple(item.identifier for item in targets)
+    if target.provider == 'pmlr':
+        from allfold.providers.pmlr import lookup_publication
+
+        return {value: (record,) if (record := lookup_publication(client, value)) else () for value in ids}
     if target.provider in {'biorxiv', 'medrxiv'}:
         return {value: client.lookup(target.namespace, value) for value in ids}
     if target.provider == 'europe_pmc' and target.capability == 'core':
@@ -120,11 +126,12 @@ def qualify_records(paper, target, values):
     direct, linked = [], []
     conflict = bool(unrelated)
     previous_by_namespace = {namespace: {value for key, value in keys if key == namespace}
-                             for namespace in ('doi', 'pmid', 'arxiv', 'biorxiv', 'medrxiv')}
+                             for namespace in ('doi', 'pmid', 'arxiv', 'biorxiv', 'medrxiv', 'pmlr')}
     for record in accepted:
         identifiers = {key for key in strong_identifiers(record.external_ids) if key[0] != 'openalex'}
         if not identifiers & keys:
-            if target.namespace == 'openalex':
+            if target.namespace == 'openalex' and (record.provenance.provider != 'pmlr'
+                    or not linked_version_records((_saved_evidence(paper, paper.metadata),), (record,))):
                 conflict = True
                 continue
             # A related publication cannot supply ordinary fields or direct aliases.
@@ -170,7 +177,8 @@ def completion_candidate(paper, direct, linked, *, lookups=()):
         'preprint_relations': tuple(dict.fromkeys(ref for record in direct for ref in record.related_ids if ref.relation)),
         'associations': tuple(ref for ref in canonical.associations if ref not in anchor.associations
                               or any(ref in record.associations for record in direct)),
-        'sources': tuple(dict.fromkeys((*(record.provenance for record in direct), *(record.provenance for record in linked)))),
+        'sources': tuple(dict.fromkeys((*(source for source in canonical.sources if source.provider != 'repository'),
+                                        *(record.provenance for record in linked)))),
     })
     aliases = {DirectIdentity(*key) for record in direct for key in strong_identifiers(record.external_ids)}
     for record in direct:

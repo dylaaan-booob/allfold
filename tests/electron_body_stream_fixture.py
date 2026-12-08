@@ -13,7 +13,7 @@ from allfold.web.app import create_app
 from allfold.application.body_downloads import submit_body_download, BodyResult
 from allfold.models import ExternalIds
 from allfold.pdf_rules import PdfTarget, PdfCandidate
-from allfold.persistence.paper_repository import PaperRepository, PaperMetadata
+from allfold.persistence.paper_repository import PaperRepository, PaperMetadata, StaleWriteError
 from allfold.persistence.user_state import load_user_state, compare_write_user_state
 from library_helpers import begin_test_completion, merge_test_completion, seed_body, seed_paper
 from safety_config_helpers import A, current_library
@@ -60,14 +60,13 @@ async def main():
         # while an original metadata writer still holds its captured task.
         from datetime import datetime, timezone
         from allfold.pdf_facts import PdfDiscoveryFacts, PdfCandidateFact
-        from allfold.persistence.paper_repository import StaleWriteError
 
         facts=PdfDiscoveryFacts(source='document',capability='document-pdf',status='complete',
-            observed_at=datetime.now(timezone.utc),target_openalex='W777',landing_url=origin+'/article',
+            observed_at=datetime.now(timezone.utc), landing_url=origin+'/article',
             candidates=(PdfCandidateFact(stage='P3',rule_id='GENERIC',url=origin.replace('pdf.','other.')+'/challenge',
                 referer=origin+'/article',field='citation_pdf_url'),
                 PdfCandidateFact(stage='P4',rule_id='GENERIC',url=origin+'/public',referer=origin+'/article')))
-        public_ids = ExternalIds(openalex='W777')
+        public_ids = ExternalIds(pmid='777')
         with PaperRepository.open(workspace) as repo:
             a = repo.create_workspace('First topic')
             b = repo.create_workspace('Second topic')
@@ -106,12 +105,9 @@ async def main():
         shell_failed = await client.post(f'/api/papers/{public.id}/body/open', json=local_request)
         assert shell_failed.status_code == 409 and shell_failed.json()['paper']['body_present'], shell_failed.text
         with PaperRepository.open(workspace) as repo:
-            try:
-                merge_test_completion(repo, captured, ordinary_dates=('2026-02-01',))
-            except StaleWriteError:
-                pass
-            else:
-                raise AssertionError('Body association did not freeze late Completion facts')
+            enriched = merge_test_completion(repo, captured, ordinary_dates=('2026-02-01',))
+            assert enriched.metadata.ordinary_dates == ('2026-01-02', '2026-02-01')
+            assert enriched.body == repo.get(public.id).body
             repo.finish_completion(public.id, captured.completion.task_id, status='cancelled')
             repo.remove_workspace(b.id)
             assert repo.workspace_snapshot(b.id)[2] == (public.id,)
@@ -138,7 +134,7 @@ async def main():
             except StaleWriteError:
                 pass
             else:
-                raise AssertionError('Missing body allowed a frozen metadata write')
+                raise AssertionError('Fill-missing replaced an existing Abstract')
 
         retried = await client.post(f'/api/papers/{public.id}/materials/acquire', json=dict(
             csrf_token=state['csrf_token'], repository_id=str(public.repository_id), material=dict(
@@ -159,7 +155,7 @@ async def main():
         retained.parent.mkdir()
         retained.write_bytes(b'local body fixture')
         with PaperRepository.open(workspace) as repo:
-            local_paper = seed_paper(repo, direct_ids=ExternalIds(openalex='W778'),
+            local_paper = seed_paper(repo, direct_ids=ExternalIds(pmid='778'),
                 metadata=PaperMetadata(title='Local material fixture'))
             local_paper = seed_body(repo, local_paper.token, 'Documents/retained/nested.pdf')
             retained = workspace / local_paper.body.relative_path

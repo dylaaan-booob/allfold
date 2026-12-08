@@ -226,6 +226,11 @@ MATERIAL_SCHEMA = (
         reason TEXT CHECK (reason IS NULL OR length(reason) <= 240),
         output TEXT CHECK (output IS NULL OR json_valid(output)),
         PRIMARY KEY (paper_id, target_key))""",
+    """CREATE TABLE paper_formal_body_attempt (
+        paper_id TEXT NOT NULL REFERENCES paper_core(paper_id) ON DELETE CASCADE,
+        primary_namespace TEXT NOT NULL,
+        primary_value TEXT NOT NULL,
+        PRIMARY KEY (paper_id, primary_namespace, primary_value))""",
 )
 
 VERSION_PEER_INDEX_SCHEMA = (

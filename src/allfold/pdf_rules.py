@@ -16,7 +16,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit, urlunsplit
 
 import httpx
 
-from allfold.identifiers import native_preprint_location, native_rxiv_doi, normalize_external_id, valid_doi
+from allfold.identifiers import native_preprint_location, native_rxiv_doi, normalize_external_id, pmlr_body_url, valid_doi
 from allfold.pdf_catalog import API_CATALOG, RULE_CATALOG
 from allfold.pdf_facts import hosted_preprint_url
 from allfold.url_safety import normalize_public_http_url
@@ -44,6 +44,7 @@ class PdfTarget:
     content_type: str = 'unknown'
     direct_identities: tuple[tuple[str, str], ...] = ()
     preprint_links: tuple[str, ...] = dataclass_field(default=(), repr=False)
+    publisher_url: str | None = dataclass_field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         if not self.paper_id:
@@ -54,6 +55,8 @@ class PdfTarget:
             _bounded(value, limit, name)
         if self.article_url is not None:
             normalize_public_http_url(self.article_url)
+        if self.publisher_url is not None:
+            normalize_public_http_url(self.publisher_url)
         if not isinstance(self.direct_identities, tuple) or len(self.direct_identities) > 64:
             raise ValueError('Direct Paper identities require a bounded immutable closure')
         for pair in self.direct_identities:
@@ -75,6 +78,14 @@ class PdfTarget:
     @property
     def identity_doi(self) -> str | None:
         return valid_doi(self.doi)
+
+    def on_registered_publisher(self, url: str | None) -> bool:
+        if self.content_type not in ARTICLE_TYPES or not self.publisher_url or not url:
+            return False
+        registered, observed = urlsplit(self.publisher_url), urlsplit(url)
+        return (registered.hostname is not None and observed.hostname is not None
+                and registered.hostname.removeprefix('www.') == observed.hostname.removeprefix('www.')
+                and not (registered.scheme == 'https' and observed.scheme != 'https'))
 
     @property
     def preprint_identity(self) -> tuple[str, str] | None:
@@ -137,9 +148,15 @@ class PdfCandidate:
     # Canonical resource keys learned on this article/Reader chain. Requests use url unchanged.
     excluded_urls: frozenset[str] = dataclass_field(default=frozenset(), repr=False, compare=False)
     source_version: str | None = None
+    publisher_verified: bool = dataclass_field(default=False, repr=False, compare=False)
 
     def accepts_url(self, url: str) -> bool:
-        return body_url_eligible(self.target, url) and (not self.excluded_urls or body_resource_key(url) not in self.excluded_urls)
+        if not body_url_eligible(self.target, url) or self.excluded_urls and body_resource_key(url) in self.excluded_urls:
+            return False
+        if self.rule_id == 'R036' and self.source_version == 'publishedVersion':
+            return any(namespace == 'pmlr' and pmlr_body_url(identifier, body_resource_key(url))
+                       for namespace, identifier in self.target.direct_identities)
+        return True
 
     def accepts_transfer(self, url: str) -> bool:
         if not self.accepts_url(url):
@@ -150,6 +167,12 @@ class PdfCandidate:
         if self.target.content_type == 'preprint':
             return native_preprint_location(url).version
         return self.source_version
+
+    def verified_publication_version(self) -> str | None:
+        if self.source_version is not None:
+            return self.source_version if re.sub(r'[^a-z0-9]', '', self.source_version.casefold()) in {
+                'vor', 'publishedversion', 'versionofrecord'} else None
+        return 'publishedVersion' if self.publisher_verified else None
 
     def __post_init__(self) -> None:
         if not isinstance(self.target, PdfTarget) or self.stage not in {'P1', 'P2', 'P3', 'P4', 'P5'}:
@@ -603,7 +626,7 @@ def _article_transform(target: PdfTarget, platform: str | None, inputs: PdfRuleI
             if matched := re.fullmatch(r'/papers/v([0-9]+)/([A-Za-z0-9_-]+)\.html', path):
                 volume, key = matched.groups()
                 rule, converted = 'R035', f'/papers/volume{volume}/{key}/{key}.pdf'
-        elif platform == 'pmlr':
+        elif platform == 'pmlr' and not any(namespace == 'pmlr' for namespace, _ in target.direct_identities):
             if matched := re.fullmatch(r'/v([0-9]+)/([A-Za-z0-9_-]+)\.html', path):
                 volume, key = matched.groups()
                 rule, converted = 'R036', f'/v{volume}/{key}/{key}.pdf'

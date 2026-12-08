@@ -164,8 +164,9 @@ class ProviderReadClient:
     def __init__(self, provider, *, api_key=None, transport=None, timeout=None, interval=0, limits=None,
                  pacing_state=None, cancel_event=None, guard=None, recovery_observer=None,
                  sleep=time.sleep, monotonic=time.monotonic, wall_time=lambda: datetime.now(timezone.utc),
-                 jitter=random, cooldowns=None, deadline=None, request_url_guard=None):
+                 jitter=random, cooldowns=None, deadline=None, request_url_guard=None, allow_html=False):
         self.provider = provider
+        self._allow_html = allow_html
         self._pubmed_auth = sha256(api_key.encode()).digest() if provider == 'pubmed' and api_key else None
         limits = limits if limits is not None else ProviderHTTPConfig()
         self._limits, self._interval = limits, interval
@@ -452,7 +453,7 @@ class ProviderReadClient:
                 kind='access', code='http_error', outcome='responded')
         if status != 200:
             raise ProviderHTTPError(self.provider, status)
-        if html:
+        if html and not self._allow_html:
             raise ProviderFailure(f'{self.provider}: unexpected HTML response instead of API metadata',
                 kind='protocol', code='http_error', outcome='responded')
         return decode(response)

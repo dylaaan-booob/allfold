@@ -698,6 +698,7 @@ class WorkspaceTaskHost:
                         del registry._local_operations[paper.id]
                     registry.paper_changed(paper.id)
                 registry._settled_condition.notify_all()
+            registry.resume_formal_body(paper.id)
 
     def begin_change(self, *, whole=False, services=(), providers=(), all_access=False, browser=False,
                      authentication=False, require_idle=False):

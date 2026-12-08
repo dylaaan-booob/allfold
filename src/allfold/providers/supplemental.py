@@ -8,7 +8,7 @@ from xml.etree import ElementTree
 
 from allfold.identifiers import normalize_external_id, valid_doi, supported_preprint_uri
 from allfold.models import (Author, CitationCount, EvidenceDate, EvidenceDateKind, ExternalIds, MetadataSource,
-    ProviderRecordRef, ProviderTopic, ProviderWorkEvidence, with_metadata_lookup)
+    ProviderRecordRef, ProviderTopic, ProviderWorkEvidence, SourceFieldEvidence, with_metadata_lookup)
 from allfold.providers.crossref import normalize_crossref_discovered_work
 from allfold.pdf_facts import stable_discovery_url
 from allfold.paper_dates import date_value as _date_string, source_date as _iso_date
@@ -409,6 +409,8 @@ class SupplementalClient(DiscoveryClient):
             related_dois=(publication,) if publication else (),
             related_ids=(ProviderRecordRef(provider="doi", record_id=publication, relation="published", kind="version_relation"),)
                 if publication else (),
+            source_fields=tuple(SourceFieldEvidence(tag=name, status='valid', values=(value,))
+                for name in ('comment', 'journal_ref') if (value := entry.findtext(f'arxiv:{name}', '', ns).strip())),
             title=" ".join(entry.findtext("a:title", "", ns).split()) or None,
             abstract=entry.findtext("a:summary", "", ns).strip() or None,
             authors=tuple(Author(name=name) for item in entry.findall("a:author", ns)

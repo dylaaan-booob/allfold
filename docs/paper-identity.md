@@ -3,7 +3,7 @@
 A stable Repository-generated UUID identifies a Paper. Research Workspaces
 refer to it through formal membership. Select requires a title and a reliable
 identity for a concrete publication record or native preprint family. DOI,
-PubMed, WoS and supported native preprint identifiers can qualify. OpenAlex
+PubMed, WoS, native PMLR publication keys and supported preprint identifiers can qualify. OpenAlex
 Work IDs locate candidates and target Exact Lookup. A Work-only candidate
 can remain in Staging until a lookup supplies a qualifying identity.
 
@@ -13,6 +13,15 @@ evidence to qualify the association. An OpenAlex hosted location, a scholarly
 reference, or a resemblance in title or authors can guide discovery. The
 native relationship must identify the concrete versions. Competing formal
 targets and conflicting saved UUIDs retain separate ownership.
+
+For a DOI-free PMLR publication, Allfold verifies the full volume and
+article key through the publisher's citation. An arXiv preprint can share the
+Paper after its native entry identifies the conference and year and the
+official proceedings contain exactly one article matching its normalized
+title and complete ordered byline. Conflicting publication claims leave
+the records independent. A DataCite DOI belonging to the arXiv preprint
+follows that version. The OpenAlex conference Source identifies the series,
+and the publisher record identifies the specific publication and Body.
 
 Promotion rechecks both identities in one Repository transaction and adopts
 the formal bibliography and its primary identity. The same UUID retains

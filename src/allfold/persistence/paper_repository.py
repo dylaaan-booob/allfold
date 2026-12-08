@@ -31,7 +31,7 @@ from allfold.persistence.paper_models import (
 )
 from allfold.persistence.research_notes import note_snapshot, verifies_base
 from allfold.paper_dates import aggregate_publication_date, date_value, earliest_public_date, merge_dates, native_publication_date
-from allfold.paper_versions import (direct_first_public, explicit_version_ref, preprint_dates,
+from allfold.paper_versions import (conference_preprint_keys, direct_first_public, explicit_version_ref, preprint_dates,
     native_version_links, projected_first_public, qualified_version_link, version_peer_identity, version_peer_keys)
 from allfold.pdf_facts import discovery_target_matches, merge_discovery_facts
 
@@ -204,7 +204,8 @@ def _merge_search_metadata(saved, incoming, *, allow_abstract=True):
     for fact in incoming.discovery_facts:
         old = snapshots.get((fact.source, fact.capability))
         if old is None or (not any(left and right and left != right for left, right in (
-                (old.target_doi, fact.target_doi), (old.target_openalex, fact.target_openalex)))
+                (old.target_doi, fact.target_doi), (old.target_openalex, fact.target_openalex),
+                (old.target_pmlr, fact.target_pmlr)))
                 and old.model_dump(exclude={"observed_at"}) != fact.model_dump(exclude={"observed_at"})):
             incoming_snapshots.append(fact)
 
@@ -229,9 +230,13 @@ def _merge_search_metadata(saved, incoming, *, allow_abstract=True):
     return merged
 
 
-def _merge_publication_versions(formal, preprint, primary, preprint_ids):
+def _merge_publication_versions(formal, preprint, primary, preprint_ids, formal_ids):
     """Retain the formal bibliography and the dated, version-bound preprint evidence."""
     aliases = set(preprint_ids)
+    checked = {DirectIdentity(*key) for key in conference_preprint_keys(formal, _identity_keys(formal_ids))}
+    if aliases & checked:
+        aliases.update(checked)
+        primary = next(item for item in checked if item.namespace == 'arxiv')
     versions = []
     for version in formal.preprint_versions:
         if aliases.intersection(version.identities):
@@ -1242,8 +1247,9 @@ class PaperRepository:
         owner = self._match(connection, identities)
         if owner is not None and owner != paper.id:
             raise IdentityConflict("Conflicting version evidence names two saved Papers")
-        merged = _merge_publication_versions(formal, preprint, preprint_primary, preprint_ids)
-        added = set(identities).difference(paper.identities)
+        formal_ids = paper.target_identities if incoming_preprint else identities
+        merged = _merge_publication_versions(formal, preprint, preprint_primary, preprint_ids, formal_ids)
+        added = set((*identities, *merged.preprint_identities)).difference(paper.identities)
         if not added and merged == paper.metadata:
             return paper
         self._require_discovery_targets(formal.discovery_facts,
@@ -1680,10 +1686,10 @@ class PaperRepository:
         for peer_ids, peer in matches:
             if role == "preprint":
                 preprint_primary = self._primary(ExternalIds(), identities)
-                metadata = _merge_publication_versions(peer, metadata, preprint_primary, identities)
+                metadata = _merge_publication_versions(peer, metadata, preprint_primary, identities, peer_ids)
             else:
                 preprint_primary = self._primary(ExternalIds(), peer_ids)
-                metadata = _merge_publication_versions(metadata, peer, preprint_primary, peer_ids)
+                metadata = _merge_publication_versions(metadata, peer, preprint_primary, peer_ids, identities)
             identities = tuple(sorted(set(identities).union(peer_ids)))
         return identities, metadata
 
@@ -1704,7 +1710,12 @@ class PaperRepository:
 
         if owner is None:
             selected, metadata = self._select_staged_versions(connection, workspace_id, _publication_identities(known), metadata)
-            known = set(selected)
+            checked = tuple(sorted(DirectIdentity(*key) for key in conference_preprint_keys(metadata, _identity_keys(selected))))
+            if checked and not set(checked).issubset(metadata.preprint_identities):
+                primary = next(item for item in checked if item.namespace == 'arxiv')
+                metadata = metadata.model_copy(update={'preprint_versions': (*metadata.preprint_versions,
+                    ConfirmedPreprint(primary, checked))})
+            known = set((*selected, *metadata.preprint_identities))
         if self._exclusion_ids(connection, workspace_id, known):
             return ScreeningResult(item, "conflict", owner, issue="This literature is excluded from the Workspace")
         if owner is None:
@@ -1938,7 +1949,7 @@ class PaperRepository:
         doi = normalize_external_id("doi", direct_ids.model_dump(exclude_none=True).get("doi"))
         if doi:
             return DirectIdentity("doi", doi)
-        priority = ("doi", "pmid", "pmcid", "wos", "europe_pmc", "arxiv", "biorxiv", "medrxiv", "openalex")
+        priority = ("doi", "pmlr", "pmid", "pmcid", "wos", "europe_pmc", "arxiv", "biorxiv", "medrxiv", "openalex")
         return min(identities, key=lambda item: (priority.index(item.namespace), item.value))
 
     @staticmethod
@@ -2294,6 +2305,12 @@ class PaperRepository:
         with self._database.transaction() as connection:
             return self._download_record(connection, paper_id, material_suffix(paper_id, material_id))
 
+    def formal_body_attempted(self, paper_id, primary):
+        with self._database.transaction() as connection:
+            return connection.execute("""SELECT 1 FROM paper_formal_body_attempt
+                WHERE paper_id = ? AND primary_namespace = ? AND primary_value = ?""",
+                (str(paper_id), primary.namespace, primary.value)).fetchone() is not None
+
     def _require_material_target(self, connection, paper, kind, mode, expected_material_id):
         if kind == 'body' and mode == 'initial':
             if paper.body_acquired:
@@ -2320,7 +2337,8 @@ class PaperRepository:
         return f"supplement-{(highest or 0) + 1}"
 
     def begin_download(self, token, *, lifecycle_id, kind='body', operation='download', mode='initial',
-                       expected_material_id=None, display_name=None, require_abstract=False):
+                       expected_material_id=None, display_name=None, require_abstract=False, expected_primary=None,
+                       automatic_formal=False):
         if (kind not in {'body', 'supplement'} or operation not in {'download', 'import'}
                 or mode not in {'initial', 'repair', 'replace'} or (expected_material_id is None) != (mode == 'initial')):
             raise ValueError('Invalid material target')
@@ -2348,6 +2366,16 @@ class PaperRepository:
             primary = paper.primary_identity
             if primary is None:
                 raise InvalidPaperState("Material acquisition requires a primary identity")
+            if kind == 'body' and expected_primary is not None and primary != expected_primary:
+                raise StaleWriteError("Captured Body version changed")
+            if automatic_formal:
+                if (kind != 'body' or operation != 'download' or not paper.metadata.preprint_versions
+                        or paper.metadata.effective_publication_type not in {'journal', 'conference'}):
+                    raise InvalidPaperState("Automatic formal Body requires a confirmed published target")
+                inserted = connection.execute("INSERT OR IGNORE INTO paper_formal_body_attempt VALUES (?, ?, ?)",
+                    (str(paper.id), primary.namespace, primary.value))
+                if not inserted.rowcount:
+                    raise InvalidPaperState("This formal Body already had an automatic acquisition")
             connection.execute("""INSERT INTO paper_download VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                 'queued', NULL, NULL) ON CONFLICT(paper_id, target_key) DO UPDATE SET
                 metadata_generation=excluded.metadata_generation, operation_generation=excluded.operation_generation,
@@ -2369,8 +2397,8 @@ class PaperRepository:
         if saved is None or saved.token != token:
             raise StaleWriteError("Different material acquisition")
         if not settlement:
-            if (not saved.active or paper.primary_identity != token.primary
-                    or token.kind == 'body' and paper.token.body_identity != token.write.body_identity):
+            if not saved.active or (token.kind == 'body' and (paper.primary_identity != token.primary
+                    or paper.token.body_identity != token.write.body_identity)):
                 raise StaleWriteError("Captured material authority changed")
             self._require_material_target(connection, paper, token.kind, token.mode, token.expected_material_id)
         return paper, saved
@@ -2452,8 +2480,8 @@ class PaperRepository:
                     raise StaleWriteError("The completed acquisition is no longer the available original")
                 return paper
             self._require_download(connection, token)
-            if direct_identities is not None and not set(direct_identities) <= {
-                    (item.namespace, item.value) for item in paper.identities}:
+            if token.kind == 'body' and direct_identities is not None and not set(direct_identities) <= {
+                    (item.namespace, item.value) for item in paper.target_identities}:
                 raise StaleWriteError('Original Paper candidate identities changed')
             if saved.output is None or saved.output.target != token.relative_path or saved.output.file is None:
                 raise InvalidPaperState('No proven material output')
