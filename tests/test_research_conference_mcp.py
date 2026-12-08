@@ -12,6 +12,7 @@ from allfold.config import ConfiguredSource, LibraryState
 from allfold.persistence.user_state import compare_write_user_state, read_user_state
 from allfold.source_identity import OpenAlexSource
 from electron_test_helpers import PendingBridge
+from test_formal_body_handoff import locate, pdf_with_text, processed_body, stream_call, transfer
 from test_research_mcp import call, mcp_action, mcp_session, monitor, research_read, research_server, settled_search, work
 from test_research_promotion_mcp import completion, screen, search_result, workspace
 
@@ -123,6 +124,9 @@ def test_keyword_search_uses_an_explicit_configured_conference_source(tmp_path):
 
 @pytest.mark.parametrize('preprint_selected', [False, True])
 def test_conference_cross_evidence_links_preprint_and_formal_under_one_paper(tmp_path, preprint_selected):
+    bridge = PendingBridge()
+    content = pdf_with_text('This is the PMLR publication linked to the selected preprint.')
+
     def respond(request):
         if request.url.host == 'proceedings.mlr.press':
             return official_volume() if request.url.path == '/v300/' else official_article()
@@ -134,7 +138,8 @@ def test_conference_cross_evidence_links_preprint_and_formal_under_one_paper(tmp
         return works(openalex_conference())
 
     config = configured_conference(tmp_path)
-    with research_server(tmp_path, respond, config=config, provider=('openalex', 'pmlr', 'arxiv', 'crossref')) as (ui, csrf):
+    with research_server(tmp_path, respond, config=config, provider=('openalex', 'pmlr', 'arxiv', 'crossref'),
+                         native=bridge) as (ui, csrf):
         access = mcp_action(ui, csrf, 'enable')
 
         async def exercise():
@@ -167,6 +172,13 @@ def test_conference_cross_evidence_links_preprint_and_formal_under_one_paper(tmp
                 sources = detail['metadata']['sources']
                 assert any(source['provider'] == 'openalex' and source['url'] == PAPER for source in sources)
                 assert any(source['provider'] == 'pmlr' and source['record_id'] == 'v300' for source in sources)
+                entry = await stream_call(bridge)
+                assert entry['url'] == PDF and entry['referer'] == PAPER
+                transfer(bridge, entry, content)
+                body, task = await processed_body(session, target)
+                assert task['mode'] == 'initial'
+                assert body['source_version'] == 'publishedVersion' and body['pdf_source'] == 'P2'
+                assert (await locate(session, target, body)).read_bytes() == content
 
         asyncio.run(exercise())
 
