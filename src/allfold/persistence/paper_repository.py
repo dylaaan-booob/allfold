@@ -15,7 +15,7 @@ from uuid import UUID, uuid4
 from allfold.abstract_text import normalize_abstract_text
 from allfold.identifiers import normalize_external_id, strong_identifiers
 from allfold.source_identity import OpenAlexSource, PreprintPlatform, SerialSource
-from allfold.models import ExternalIds, ProviderRecordRef, latest_citation_counts, merge_metadata_lookups
+from allfold.models import EvidenceDateKind, ExternalIds, ProviderRecordRef, latest_citation_counts, merge_metadata_lookups
 from allfold.pagination import sqlite_page
 from allfold.persistence.paper_database import (
     PaperDatabaseBusy, PaperDatabaseCorrupt, PaperDatabase, PaperStorageError, PaperDatabaseExists,
@@ -184,7 +184,12 @@ def _merge_search_metadata(saved, incoming, *, allow_abstract=True):
     """Reuse saved bibliography and merge independently qualified Provider facts."""
     keys = ("authors", "publication_type", "publication_date")
     changes = {key: getattr(saved, key) or getattr(incoming, key) for key in keys}
-    saved_date_sources = tuple(item for item in saved.date_evidence if date_value(item) == saved.publication_date)
+    saved_date_sources = tuple(
+        item for item in saved.date_evidence
+        if item.publication_type != "preprint"
+        and item.kind in {EvidenceDateKind.SOURCE, EvidenceDateKind.PUBLISHED, EvidenceDateKind.PUBLISHED_ONLINE}
+        and date_value(item) == saved.publication_date
+    )
     if (saved_date_sources and all(aggregate_publication_date(item) for item in saved_date_sources)
             and any(native_publication_date(item) and date_value(item) == incoming.publication_date
                     for item in incoming.date_evidence)):
@@ -1680,10 +1685,10 @@ class PaperRepository:
                                UUID(row[1]) if exclude and row[1] else None)
 
     def _select_staged_versions(self, connection, workspace_id, identities, metadata):
-        """Use already discovered, qualified counterpart evidence on first Select."""
+        """Use qualified staged evidence, including a counterpart already saved elsewhere."""
         role = metadata.effective_publication_type
         if role is None:
-            return identities, metadata
+            return identities, metadata, None
         workspace_key = str(workspace_id)
         keys = _identity_keys(identities)
         outgoing = set().union(*native_version_links(metadata, keys))
@@ -1708,18 +1713,37 @@ class PaperRepository:
             if not self._different_publication_families(role, peer.effective_publication_type):
                 continue
             peer_ids = _publication_identities(self._staging_identities(connection, workspace_key, stage))
-            if not peer_ids or self._match(connection, peer_ids) is not None:
+            if not peer_ids:
                 continue
             peer_keys = _identity_keys(peer_ids)
             if role == "preprint":
                 pair = metadata, keys, peer, peer_keys
             else:
                 pair = peer, peer_keys, metadata, keys
-            if qualified_version_link(*pair):
-                matches.append((peer_ids, peer))
+            if not qualified_version_link(*pair):
+                continue
+            peer_owner = self._match(connection, peer_ids)
+            saved_peer = self._read_version_paper(connection, peer_owner) if peer_owner is not None else None
+            if saved_peer is not None:
+                saved_ids = saved_peer.target_identities
+                # A preprint alias of a different formal publication supplies no ownership of this version.
+                if not saved_ids.intersection(peer_ids) or self._different_publication_families(
+                        saved_peer.metadata.effective_publication_type, peer.effective_publication_type):
+                    continue
+                if self._conflicting_claims(saved_ids, peer_ids, saved_ids,
+                        preprint_versions=peer.effective_publication_type == "preprint"):
+                    raise IdentityConflict("A saved Paper contradicts the staged counterpart identities")
+            matches.append((peer_ids, peer, saved_peer))
         if len(matches) > 1 and role == "preprint":
             raise IdentityConflict("Staged preprint matches competing formal publications")
-        for peer_ids, peer in matches:
+        owned = [match for match in matches if match[2] is not None]
+        if len({match[2].id for match in owned}) > 1:
+            raise IdentityConflict("Staged version evidence names two saved Papers")
+        counterpart = owned[0] if owned else None
+        selected = identities
+        for peer_ids, peer, saved_peer in matches:
+            if saved_peer is not None:
+                continue
             if role == "preprint":
                 preprint_primary = self._primary(ExternalIds(), identities)
                 metadata = _merge_publication_versions(peer, metadata, preprint_primary, identities, peer_ids)
@@ -1727,7 +1751,8 @@ class PaperRepository:
                 preprint_primary = self._primary(ExternalIds(), peer_ids)
                 metadata = _merge_publication_versions(metadata, peer, preprint_primary, peer_ids, identities)
             identities = tuple(sorted(set(identities).union(peer_ids)))
-        return identities, metadata
+        # Pairing with a saved counterpart requires the selected version's own direct identities.
+        return (selected if counterpart is not None else identities), metadata, counterpart
 
     def _apply_screening(self, connection, workspace_id, item, owner, identities, metadata, *, exclude):
         known = set(identities)
@@ -1744,18 +1769,35 @@ class PaperRepository:
             exclusion, changed = self._write_exclusion(connection, workspace_id, known, title, owner)
             return ScreeningResult(item, "excluded" if changed else "unchanged", owner, exclusion.id)
 
+        counterpart = None
         if owner is None:
-            selected, metadata = self._select_staged_versions(connection, workspace_id, _publication_identities(known), metadata)
-            checked = tuple(sorted(DirectIdentity(*key) for key in conference_preprint_keys(metadata, _identity_keys(selected))))
-            if checked and not set(checked).issubset(metadata.preprint_identities):
-                primary = next(item for item in checked if item.namespace == 'arxiv')
-                metadata = metadata.model_copy(update={'preprint_versions': (*metadata.preprint_versions,
-                    ConfirmedPreprint(primary, checked))})
-            known = set((*selected, *metadata.preprint_identities))
+            selected, metadata, counterpart = self._select_staged_versions(
+                connection, workspace_id, _publication_identities(known), metadata)
+            if counterpart is None:
+                checked = tuple(sorted(DirectIdentity(*key) for key in conference_preprint_keys(metadata, _identity_keys(selected))))
+                if checked and not set(checked).issubset(metadata.preprint_identities):
+                    primary = next(item for item in checked if item.namespace == 'arxiv')
+                    metadata = metadata.model_copy(update={'preprint_versions': (*metadata.preprint_versions,
+                        ConfirmedPreprint(primary, checked))})
+                known = set((*selected, *metadata.preprint_identities))
+            else:
+                peer_ids, peer, saved_peer = counterpart
+                owner = saved_peer.id
+                previous = saved_peer.identities
+                formal, formal_ids = (peer, peer_ids) if metadata.effective_publication_type == "preprint" else (metadata, selected)
+                checked = (DirectIdentity(*key) for key in conference_preprint_keys(formal, _identity_keys(formal_ids)))
+                known = set((*selected, *previous, *peer_ids, *metadata.preprint_identities, *checked))
         if self._exclusion_ids(connection, workspace_id, known):
             return ScreeningResult(item, "conflict", owner, issue="This literature is excluded from the Workspace")
         if owner is None:
             owner = self._create_paper(connection, ExternalIds(), sorted(known), metadata).id
+        elif counterpart is not None:
+            # Restore the staged version evidence before pairing with the specifically selected version.
+            peer_known = set(previous).union(peer_ids)
+            self._require_discovery_targets(peer.discovery_facts, peer_known)
+            self._update_search_paper(connection, owner, previous, peer_known, peer)
+            saved_peer = self._read_version_paper(connection, owner)
+            self._write_paired_version(connection, saved_peer, selected, metadata)
         elif metadata is not None:
             self._require_discovery_targets(metadata.discovery_facts, known)
             self._update_search_paper(connection, owner, previous, known, metadata)

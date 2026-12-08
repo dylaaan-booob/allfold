@@ -182,8 +182,10 @@ def native_publication_date(item):
 
 
 def aggregate_publication_date(item):
+    # The fallback OpenAlex date for a conference is stored as an unlabelled SOURCE fact.
     return (item.provider == 'openalex' and item.publication_type != 'preprint'
-            and item.source_label == 'publication_date')
+            and (item.source_label == 'publication_date' or (
+                item.source_label is None and item.publication_type == 'conference' and item.kind == EvidenceDateKind.SOURCE)))
 
 
 def first_public_date(evidence, *, today=None):

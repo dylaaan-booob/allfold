@@ -586,6 +586,7 @@ def _openalex_evidence(raw, journals, conferences=None):
         if (source.get("type") != "journal" or raw.get("type") in {"preprint", "posted-content"}
                 or location.get("version") == "submittedVersion"):
             return None
+        selected = location
     authors = raw.get("authorships") or ()
     shortened_authors = raw.get("is_authors_truncated") is True or (raw.get("authors_count") or 0) > len(authors)
     if shortened_authors:

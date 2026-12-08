@@ -72,11 +72,11 @@ ARXIV = '2401.06543'
 FORMAL = '10.5555/confirmed-formal'
 
 
-def arxiv(version_doi=None):
+def arxiv(version_doi=None, *, identifier=ARXIV):
     relation = f'<arxiv:doi>{version_doi}</arxiv:doi>' if version_doi else ''
     return httpx.Response(200, text=f'''
       <feed xmlns="http://www.w3.org/2005/Atom" xmlns:arxiv="http://arxiv.org/schemas/atom">
-        <entry><id>https://arxiv.org/abs/{ARXIV}v1</id>
+        <entry><id>https://arxiv.org/abs/{identifier}v1</id>
           <title>Original preprint title</title><author><name>Preprint Author</name></author>
           <summary>Original preprint abstract.</summary><published>2024-01-03T00:00:00Z</published>
           {relation}</entry>
@@ -503,6 +503,51 @@ def test_first_select_adopts_a_formal_version_already_confirmed_in_staging(tmp_p
                 assert saved['paper_id'] == selected['paper_id']
                 assert saved['identity'] == {'namespace': 'doi', 'value': FORMAL}
                 assert (await research_read(session, 'staging', **ws))['items'] == []
+
+        asyncio.run(exercise())
+
+
+def test_selecting_formal_version_reuses_the_saved_preprint_with_a_staged_relation(tmp_path):
+    other = '2401.06544'
+    linked = True
+
+    def respond(request):
+        if request.url.host.endswith('arxiv.org'):
+            requested = request.url.params.get('id_list', '')
+            return arxiv(FORMAL if linked else None, identifier=other if other in requested else ARXIV)
+        if request.url.host == 'api.openalex.org':
+            return httpx.Response(200, json={'meta': {'count': 0}, 'results': []})
+        assert request.url.host == 'api.crossref.org'
+        return crossref(crossref_paper()) if request.url.params.get('filter') == f'doi:{FORMAL}' else crossref()
+
+    with research_server(tmp_path, respond, provider=('arxiv', 'crossref', 'openalex')) as (ui, csrf):
+        access = mcp_action(ui, csrf, 'enable')
+
+        async def exercise():
+            nonlocal linked
+            async with mcp_session(access) as session:
+                discovery = await workspace(session, 'Version discovery')
+                reading = await workspace(session, 'Preprint reading', discovery['repository_id'])
+                await arxiv_search(session, discovery)
+                await search_result(session, discovery, query_type='exact', provider='arxiv',
+                                    namespace='arxiv', identifiers=[other])
+                formal = await formal_search(session, discovery)
+
+                linked = False
+                selected = await screen(session, reading, 'select', await arxiv_search(session, reading))
+                assert selected['status'] == 'selected'
+                paper = {'repository_id': reading['repository_id'], 'paper_id': selected['paper_id']}
+                assert (await completion(session, paper))['status'] == 'completed'
+                [preprint] = (await research_read(session, 'papers', **reading))['items']
+                assert preprint['identity'] == {'namespace': 'arxiv', 'value': ARXIV}
+
+                promoted = await screen(session, discovery, 'select', formal)
+                assert promoted['status'] == 'selected'
+                [saved] = (await research_read(session, 'library_papers', repository_id=paper['repository_id']))['items']
+                assert saved['paper_id'] == promoted['paper_id'] == selected['paper_id']
+                assert saved['identity'] == {'namespace': 'doi', 'value': FORMAL}
+                details = (await research_read(session, 'paper', **paper, fields=['relations']))['paper']
+                assert {relation['identifier'] for relation in details['metadata']['version_relations']} == {ARXIV, other}
 
         asyncio.run(exercise())
 

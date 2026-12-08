@@ -14,7 +14,7 @@ from allfold.source_identity import OpenAlexSource
 from electron_test_helpers import PendingBridge
 from test_formal_body_handoff import locate, pdf_with_text, processed_body, stream_call, transfer
 from test_research_mcp import call, mcp_action, mcp_session, monitor, research_read, research_server, settled_search, work
-from test_research_promotion_mcp import completion, screen, search_result, workspace
+from test_research_promotion_mcp import completion, crossref, crossref_paper, screen, search_result, workspace
 
 
 AISTATS = 'International Conference on Artificial Intelligence and Statistics'
@@ -118,6 +118,28 @@ def test_keyword_search_uses_an_explicit_configured_conference_source(tmp_path):
                     query_type='keyword', provider='openalex', expression='mixture proportion'))
                 history = await settled_search(session, target, journal['search_id'])
                 assert history['reason'] == 'empty_scope'
+
+        asyncio.run(exercise())
+
+
+def test_journal_keyword_search_preserves_primary_location_with_a_secondary_pmlr_location(tmp_path):
+    record = work(7152366616)
+    record.update(doi=None, locations=[record['primary_location'], openalex_conference()['primary_location']])
+
+    def respond(request):
+        assert request.url.host == 'api.openalex.org'
+        return works(record)
+
+    with research_server(tmp_path, respond) as (ui, csrf):
+        access = mcp_action(ui, csrf, 'enable')
+
+        async def exercise():
+            async with mcp_session(access) as session:
+                ws = await workspace(session, 'Journal discovery')
+                row = await search_result(session, ws, query_type='keyword', provider='openalex',
+                                          scope='journal', expression='controlled paper')
+                assert row['source_name'] == 'Fixture Journal'
+                assert row['identity'] == {'namespace': 'openalex', 'value': 'W7152366616'}
 
         asyncio.run(exercise())
 
@@ -228,6 +250,115 @@ def test_conference_cross_evidence_links_preprint_and_formal_under_one_paper(tmp
                 assert task['mode'] == 'initial'
                 assert body['source_version'] == 'publishedVersion' and body['pdf_source'] == 'P2'
                 assert (await locate(session, target, body)).read_bytes() == content
+
+        asyncio.run(exercise())
+
+
+def test_staged_conference_relation_reuses_the_paper_selected_in_another_workspace(tmp_path):
+    def respond(request):
+        if request.url.host == 'proceedings.mlr.press':
+            return official_volume() if request.url.path == '/v300/' else official_article()
+        if request.url.host == 'export.arxiv.org':
+            return native_arxiv()
+        if request.url.host == 'api.crossref.org':
+            return httpx.Response(200, json={'message': {'total-results': 0, 'items': []}})
+        assert request.url.host == 'api.openalex.org'
+        return works(openalex_conference())
+
+    with research_server(tmp_path, respond, config=configured_conference(tmp_path),
+                         provider=('openalex', 'pmlr', 'arxiv', 'crossref')) as (ui, csrf):
+        access = mcp_action(ui, csrf, 'enable')
+
+        async def exercise():
+            async with mcp_session(access) as session:
+                first = await workspace(session, 'Version discovery')
+                second = await workspace(session, 'Proceedings reading', first['repository_id'])
+                preprint = await search_result(session, first, query_type='exact', provider='arxiv',
+                                               namespace='arxiv', identifiers=[ARXIV])
+                linked = await search_result(session, first, query_type='exact', provider='openalex',
+                                             namespace='openalex', identifiers=['W7152366616'])
+                assert linked['identity'] == {'namespace': 'pmlr', 'value': PUBLICATION}
+                assert preprint['staging_id'] != linked['staging_id']
+
+                publisher = await search_result(session, second, query_type='exact', provider='pmlr',
+                                                namespace='pmlr', identifiers=[PAPER])
+                formal = await screen(session, second, 'select', publisher)
+                assert formal['status'] == 'selected'
+                paper = {'repository_id': second['repository_id'], 'paper_id': formal['paper_id']}
+                details = (await research_read(session, 'paper', **paper, fields=['relations']))['paper']
+                assert details['metadata']['version_relations'] == []
+                note = await call(session, 'save_note', target=paper,
+                                  update={'revision': 0, 'markdown': 'Read the proceedings version.'})
+
+                admitted = await screen(session, first, 'select', preprint)
+                assert admitted['status'] == 'selected'
+                library = (await research_read(session, 'library_papers', repository_id=first['repository_id']))['items']
+                assert (admitted['paper_id'], [entry['paper_id'] for entry in library]) == (
+                    formal['paper_id'], [formal['paper_id']])
+                details = (await research_read(session, 'paper', **paper, fields=['relations']))['paper']
+                assert details['summary']['identity'] == {'namespace': 'pmlr', 'value': PUBLICATION}
+                assert details['metadata']['version_relations'] == [
+                    {'relation': 'preprint', 'namespace': 'arxiv', 'identifier': ARXIV, 'paper_id': formal['paper_id']}]
+                [item] = (await research_read(session, 'paper_notes', **paper))['items']
+                assert item['note'] == note['note']
+
+        asyncio.run(exercise())
+
+
+@pytest.mark.parametrize('preprint_linked', [False, True])
+def test_crossref_conference_publication_replaces_an_earlier_openalex_date(tmp_path, preprint_linked):
+    doi = '10.5555/conference-date'
+    discovered = openalex_conference()
+    location = {**discovered['primary_location'], 'landing_page_url': f'https://doi.org/{doi}'}
+    discovered.update(doi=f'https://doi.org/{doi}', primary_location=location, locations=[location])
+    publisher = crossref_paper(doi)
+    publisher.update(type='proceedings-article', event={'name': AISTATS},
+                     published={'date-parts': [[2026, 8, 30]]})
+    published = False
+
+    def respond(request):
+        if request.url.host == 'api.openalex.org':
+            return works(discovered)
+        if request.url.host == 'export.arxiv.org':
+            return native_arxiv(formal_doi=doi)
+        assert request.url.host == 'api.crossref.org'
+        if published and request.url.params['filter'] == f'doi:{doi}':
+            return crossref(publisher)
+        return crossref()
+
+    with research_server(tmp_path, respond, config=configured_conference(tmp_path),
+                         provider=('openalex', 'crossref', 'arxiv')) as (ui, csrf):
+        access = mcp_action(ui, csrf, 'enable')
+
+        async def exercise():
+            nonlocal published
+            async with mcp_session(access) as session:
+                ws = await workspace(session, 'Conference publication date')
+                candidate = await search_result(session, ws, query_type='keyword', provider='openalex',
+                    scope='conference', source_ids=[SOURCE], expression='conference publication')
+                if preprint_linked:
+                    await search_result(session, ws, query_type='exact', provider='arxiv',
+                                        namespace='arxiv', identifiers=[ARXIV])
+                selected = await screen(session, ws, 'select', candidate)
+                paper = {'repository_id': ws['repository_id'], 'paper_id': selected['paper_id']}
+                assert (await completion(session, paper))['status'] == 'completed'
+                initial = (await research_read(session, 'paper', **paper, fields=['dates']))['paper']['metadata']
+                assert initial['publication_date'] == '2026-04-08'
+                [source_date] = [fact for fact in initial['date_evidence'] if fact['provider'] == 'openalex']
+                assert source_date['kind'] == 'source-date'
+
+                published = True
+                match = await search_result(session, ws, query_type='exact', provider='crossref',
+                                            namespace='doi', identifiers=[doi])
+                assert match['paper_id'] == selected['paper_id']
+                metadata = (await research_read(session, 'paper', **paper, fields=['dates']))['paper']['metadata']
+                expected_dates = {('openalex', 2026, 4, 8), ('crossref', 2026, 8, 30)}
+                if preprint_linked:
+                    expected_dates.add(('arxiv', 2026, 4, 8))
+                assert metadata['publication_date'] == '2026-08-30'
+                assert metadata['first_public_at'] == ('2026-04-08' if preprint_linked else '2026-08-30')
+                assert {(fact['provider'], fact['year'], fact['month'], fact['day'])
+                        for fact in metadata['date_evidence']} == expected_dates
 
         asyncio.run(exercise())
 
