@@ -2,14 +2,14 @@
 
 - **状态：** 正式需求定稿
 - **正式源码：** Allfold 仓库的 `ai4research/`。§9.1 的路径相对于独立的 AI4Research 开发参考工作区。
-- **Allfold 技术基线：** `dylaaan-booob/allfold` @ [81e5b4d2430c6bc3bb5c3f0232ff2a0c16bc499d](https://github.com/dylaaan-booob/allfold/tree/81e5b4d2430c6bc3bb5c3f0232ff2a0c16bc499d)（PR #232 合并后的 main）。
+- **Allfold 初版技术基线：** `dylaaan-booob/allfold` @ [81e5b4d2430c6bc3bb5c3f0232ff2a0c16bc499d](https://github.com/dylaaan-booob/allfold/tree/81e5b4d2430c6bc3bb5c3f0232ff2a0c16bc499d)（PR #232 合并后的 main）。当前接口和文档见 §9.4。
 - **交付范围：** 科研方法 Skill 的正式初版及其相称验证；正式源码及其改进沿用 Allfold 的 Git、Issue、Review 和 PR 流程。
 
 ## 1. 建设目标与交付结构
 
 AI4Research 面向个人长期科研活动，重点服务于数学统计理论研究，同时支持其他学科的研究。用户可以直接提出尚未成熟的研究想法、局部疑问、论文问题、数学公式、理论矛盾或明确科研任务。AI 应能够从当前认识困难出发选择科研活动与专业分析方法，推进理解、调查、推导、比较、论证、验证设计及认识修订，并支持在主线和不同深度的子问题之间连续工作。
 
-统一科研入口负责共同规范、问题理解、方法选择、活动组织和连续研究。独立深度理论论证 Skill 提供需要系统数学推理时的专业方法。后续可以从真实科研活动中自主积累其他独立专项方法。Allfold 提供专业文献查询、候选管理、共享文献与材料获取、访问协调和文档处理能力；科学判断和科研推进由外部 AI 承担。
+统一科研入口负责共同规范、问题理解、方法选择、活动组织和连续研究。独立深度理论论证 Skill 提供需要系统数学推理时的专业方法。后续可以从真实科研活动中自主积累其他独立专项方法。Allfold 提供专业文献查询、候选管理、研究笔记、共享文献与材料获取、访问协调和文档处理能力。科学判断和科研推进由外部 AI 承担。
 
 ### 1.1 正式初版文件结构
 
@@ -115,7 +115,7 @@ ai4research/
 
 来源身份及范围根据实际发表/录用信息、可靠 ISSN、Source ID、会议系列与届次等核实；不能以平台、出版社、访问 URL 或题名相似代替来源身份。会议的主会、投稿、录用、workshop/track 按实际限定判断。接受自然语言、现有名单或用户指定材料；先自行消歧，必要时确认会改变纳入范围的缺项。不建立独立名单管理及 profile 系统。用户明确指定的论文按其请求分析；来源限制主要约束额外发现和背景检索。用户已明确限制来源但名单缺失、不可访问或尚未消歧时，使用已有明确范围与材料开展可完成的分析，保留缺项，不静默解除限制。优先使用可靠身份和实际支持的服务端来源过滤，必要时以轻量书目信息复核；strict 中范围外材料不进入摘要或正文分析，除非属于明确例外。范围或名单发生变化时复用仍有效的材料，重新判断纳入与受影响的覆盖结论。
 
-strict 中只有明确符合来源的研究及获准例外进入相应范围。同一研究的预印本可在已核实版本关联且科研需要时作为可读证据使用，仍分别标注其 Paper 身份及实际内容；不能把独立预印本或新修订内容直接归给名单内正式发表稿。未明确允许的独立预印本不因前沿调查自动纳入严格范围。focus 的来源优先级不是质量评分。范围受限时查新及前沿判断限于实际覆盖。
+strict 中只有明确符合来源的研究及获准例外进入相应范围。名单内研究的预印本在版本关系已核实且科研需要时可作为可读证据，标注实际版本、内容与位置。归给正式版的结论须由该版本支持。范围外的预印本须有明确例外才纳入。focus 表示来源优先级。范围受限时，查新及前沿判断限于实际覆盖。
 
 检索设计保留以下专业方法：
 
@@ -132,13 +132,13 @@ Pilot Search 贯穿问题形成、摘要筛选、正文阅读后的证据驱动�
 
 专业文献业务优先使用 Allfold Research MCP（共同接入规则见 §4.6）。每次 `research_search` 选择一个 Provider，按 `research_read` 的 `query_guide` scope 及实际 schema 使用原生语义；按需读取 `configured_sources` 确认已配置范围。不得假定所有 Provider 都支持相同的布尔、标题、日期、全文、排序或关系字段；不另建通用布尔翻译器、专用 API 客户端或重复文献缓存。可用宿主合法调查能力补足特定科研材料的发现与取得，不另建常规专业数据库访问机制。
 
-正式期刊 Keyword Search 中，省略 `issns` 使用当前 Configured Journals，未配置时不自动改成无限定查询；显式非空列表限定本次查询且可超出配置，不改变应用配置；显式空列表为空范围且不联系 Provider。Exact Lookup、Citation Search、Related Search 不受默认 ISSN 范围限制，预印本采用原生条件，已保存 Category 不强制用于每次查询，OpenAlex 相应 Works 接口默认 Core Corpus。科研范围和查询默认配置分别判断；unrestricted 不保证某个省略参数就是全库。来源展示归并不扩大查询或机构访问资格。必要时核对查询返回的实际来源。
+正式期刊 Keyword Search 中，省略 `issns` 使用当前 Configured Journals。显式非空列表限定本次查询且可超出配置。默认期刊未配置或列表明确为空时，期刊范围为空。会议 Keyword Search 按 Query Guide 用明确的 OpenAlex Source ID 限定会议系列，论文出版入口仍以具体记录为准。Exact Lookup、Citation Search、Related Search 不受默认 ISSN 范围限制。预印本采用原生条件，已保存 Category 可供参考。OpenAlex 相应 Works 接口默认 Core Corpus。科研范围和查询默认配置分别判断。来源展示归并不扩大查询或机构访问资格。必要时核对查询返回的实际来源。
 
 普通记录或关系查询返回 `search_id`，由 Allfold 分批保存可用结果；取消或部分失败保留已提交批次，按实际状态读取或使用 `research_cancel`。Concept Lookup、Count 和 Group By 为直接查询，不创建普通 Search ID 或 Search History 行。普通记录 Search 的正整数 `limit` 限定获取范围，省略表示请求全部可访问匹配记录；Exact Lookup 由明确标识列表决定范围。主动选择相称的获取量，不为补足固定新增量反复请求。执行预算、分页、限流及必要恢复由 Allfold 处理；使用实际查询范围和结束事实判断，不管理底层调度参数。
 
 ### 3.3 Workspace、渐进读取与筛选
 
-科研上下文使用目标 Workspace 的 Context 与 Search History。恢复时读取已有主题、研究问题、概念词汇、历史查询及必要论文；需要新主题时使用 `research_create_workspace`。研究问题或概念实质变化时增量使用 `research_update_context`，按当前 revision 写入，发生竞争时重新读取并协调。Context 保留可复用概念、规范词与重要研究问题，不永久写入全部试探词和原始响应；实际查询条件留在 Search History，具体理论模型、推导、完整研究记录与进度留在科研项目。
+接续已有主题时按需读取目标 Workspace Note、Search History 和必要论文。需要新主题时使用 `research_create_workspace`。Workspace Note 可以保存研究问题、可复用术语和主题内的综合认识，实际查询条件留在 Search History。笔记的读取与修订见 §5.5。
 
 Read 读取已经保存的本地事实，不触发网络查询、元数据补全、下载或转换。同条件再次 Search 仍执行新的 Provider 查询；有用的已有记录应复用。普通结果视图为：
 
@@ -149,18 +149,18 @@ Read 读取已经保存的本地事实，不触发网络查询、元数据补全
 | `staging` | 临时候选集合，可在连续探索中暂时累积；不构成长久保留引用，不自动触发 Metadata Completion |
 | `papers` / `library_papers` | 正式成员或当前 Repository 已有共享 Paper |
 | `search_history` / `search` | 查询条件、执行状态、实际范围、计数与结束原因 |
-| `paper` | 单篇论文必要的书目、摘要、词汇、日期、版本关系、来源及材料状态 |
+| `paper` | 单篇论文必要的书目、摘要、词汇、日期、版本关系、来源及材料详情 |
 
-列表默认轻量；批量摘要筛选使用 `fields=["abstract"]` 读取同一页已保存摘要，缺失为 null，Staging 命中共享 Paper 时复用共享摘要，无需逐篇 Read 或触发补全。按实际研究需求及上下文容量指定本地 Read 的 `limit` 与 `offset`；省略 limit 或 null 表示从 offset 起全部可读记录，正整数限定一页，next_offset 表明有无后续。Search 获取量和 Read 读取量不同，筛选改变列表成员后重新判断分页位置。
+列表按需读取书目及 `fields=["abstract"]` 摘要。缺失摘要为 null，命中共享 Paper 的 Staging 复用共享摘要。Workspace Papers、Library Papers、已匹配的 Staging 及 Search Results 报告三项保存的可用性。Body PDF 由已关联原件及其已确认的缺失状态决定。processed 取当前 Body 适用的结果，原件缺失或重转任务运行仍可有可用结果。Paper Note 可用性表示笔记有内容。列表使用保存的快照，实际文件由详情或 Locate 核查，Note Markdown 经 §5.5 的独立 scope 读取。按需求指定本地 `limit` 与 `offset`，按 `next_offset` 继续。Search 获取量和 Read 读取量各自设定，筛选改变列表成员后重新判断分页位置。
 
 区分真实匹配数、实际取得记录、可识别记录和 Workspace 新增；区分零命中、无可用记录、无新增、部分结果、取消、访问/凭据/解析失败和资源限制。WoS 以实际返回及可识别结果判断覆盖；合格混合字母数字 accession 和缺失/无效 UT 时的合格 DOI、PMID 均按当前身份契约处理，原始记录计数不等于已保存论文数。引文及相关论文查询可用已有或排除记录的可靠标识作为种子，不自动纳入种子或递归扩展；OpenCitations 等未解析标识按需 Exact Lookup，不强行生成 Paper。需要时读取 `relation_facts` 中当前 Repository 会话的关系条目及 available、truncated、分页事实；它不是完整持久档案，受实际查询及 Reset、Delete、Repository rebind、应用重启的生命周期影响。
 
 外部 AI 在授权研究范围内自主完成文献筛选，依据文献能提供的定义、理论基础、关键结果、证明工具、反例、替代条件、方法或跨领域联系判断价值。摘要不足时保留待查，实际正文需要时自主 Select 并取得必要材料。Select 依实际可靠身份及排除状态执行；身份或成员状态变化导致操作不成立时，回读真实状态再决定，不强行绕过。
 
-- **Select：** 将有当前或后续科研价值的候选纳入当前 Workspace 的 Papers，创建或匹配共享 Paper；首次 Select 触发适用元数据补全，重复纳入复用事实和材料。纳入、立即下载与通篇阅读分别判断。
+- **Select** 将有科研价值的合格候选纳入当前 Workspace。只有 OpenAlex Work ID 的候选保留在 Staging，按需 Exact Lookup 寻找可核实的具体正式记录或原生预印本标识。首次 Select 触发适用元数据补全。可用 Library Papers 的 `paper_id` 纳入已有共享 Paper，复用其材料和 Paper Note。
 - **Exclude：** 持续意义明确的排除判断，影响当前 Workspace 的排除及成员关系，不直接删除共享材料。不将暂时未读、试探噪声或无需继续探索的全部候选 Exclude。
 - **Undo Exclusion：** 科研范围或新证据改变排除判断时按需解除；解除后仍判断是否 Select，不自动恢复成员。
-- **Reset Staging：** 当前分支结束、策略明显偏离、问题实质改变或证据充分且剩余候选无用时主动清理。确认目标 Workspace，保留真正有价值的候选并核对 Select 回执，必要时保存有用线索。Reset 作用于整个目标 Staging，停止仍在写入的普通 Search，清除临时候选、历史临时结果关系及相关缓存；保留 Context、历史执行条件及统计、正式成员、已纳入来源事实和 Exclusions。仍有价值的查询先完成，需要放弃的查询按现有取消及 Reset 契约处理。清理后历史统计仍有效，临时内容不保证可读。不逐篇强制分类，也不设固定清理数量或时间阈值。
+- **Reset Staging** 在当前分支结束、策略明显偏离、问题实质改变或证据充分且剩余候选无用时清理。确认目标 Workspace，保留有价值的候选并核对 Select 回执，必要时保存有用线索。Reset 作用于整个目标 Staging，停止仍在写入的普通 Search，清除临时候选、历史临时结果关系及相关缓存。Workspace Note、历史执行条件及统计、正式成员、已纳入来源事实和 Exclusions 仍可读。仍有价值的查询先完成。相关取消、清理和结果读取按实际契约处理。
 
 上述筛选使用 `research_screen` 的实际契约，按科研需要选择批次。Workspace 的 Remove/Restore、不可逆 Delete 与共享 Paper 保留引用分别遵守应用现有规则和用户授权；Staging 清理不能以删除共享 Paper 实现。
 
@@ -187,21 +187,21 @@ Read 读取已经保存的本地事实，不触发网络查询、元数据补全
 
 ### 4.1 Paper 身份、版本和科研日期
 
-正式发表论文与独立预印本分别具有各自 Paper 身份、书目、摘要、成员关系、Body 和 Supplement；同一原生预印本家族的不同修订共享 Paper。可靠直接标识及已核实别名用于身份归并。明确结构化版本关系可以关联独立 Paper，例如 Crossref 的 has-preprint/is-preprint-of、原生预印本登记的正式 DOI、Europe PMC 的明确版本关系、可靠识别的 OpenAlex 正式 Work 中明确指向原生预印本的 Location。一项明确关系即足够，不要求多个 Provider 重复确认。题名、作者相似和一般引文关系仅为线索，不自动归并或认定可靠版本关系。
+同一原生预印本家族的修订共用 Paper UUID。预印本与具体正式出版记录存在可靠关联时，共用该 Paper，并采用正式书目。搜索结果仅有 OpenAlex Work ID 时用于发现和定向查证。会议论文与独立扩展期刊论文各自保存。若关联双方已各自占用 UUID，保留两份记录并报告冲突。
 
-按需使用 `research_read` 的 paper scope 与 `fields=["relations"]`，读取 `paper.metadata.version_relations` 的对端角色 `relation`、标识 `namespace`/`identifier` 及已解析的 `paper_id`。当 `paper_id` 为 null 时，对端尚未解析，可能未保存、身份冲突或角色与平台不符。实际研究需要时再 Exact Lookup，核对直接身份和角色后判断是否 Select。Read 不自动查询、创建或纳入对端；版本关联不构成身份别名、材料保留引用或自动材料替换。
+Search、Select 和 Completion 依同一标准确认版本。首选可信的原生关系证据。会议无互指 ID 时，原生预印本须明确给出会议和年份，规范化题名及完整有序作者须与官方论文集唯一精确匹配，正式记录须有可核验的出版标识且证据一致。无 DOI 的 PMLR 论文使用完整卷内标识。OpenAlex Location 可用于定位出版证据。按需用 `research_read` 的 `paper` scope 与 `fields=["relations", "dates"]` 读取本地证据，确需查证时再用 Exact Lookup 或 Completion。
 
-材料实际版本与最新元数据分别记录，未知时保留未知。正式发表原件从出版社或合法公开托管位置取得，仍归对应正式 Paper；不得将独立预印本保存为正式版 Body 或 Supplement。接受稿等其他稿件依据实际版本评价证据，不冒充正式发表原件，受管关联遵守相应身份与材料准入。比较当前贡献、具体理论条件或不同版本时，核查影响研究判断的定义、假设、定理、证明、实验、勘误及撤回，不无目的重复阅读全文。
+实际取得的 Body 与 processed 始终对应原件版本。Promotion 后主要书目可能已采用正式版，而原件仍是预印本。材料版本未核实时保留未知。比较不同版本时，核查影响当前科研判断的定义、假设、定理、证明、实验、勘误及撤回，按实际阅读位置说明结论。
 
 First Public（first_public_at）表示当前可靠证据所支持的最早首次公开日期。正式发表事件、可靠原生预印本 v1 日期证据（包括明确关联版本提供的合格日期）可以贡献该值；保留原始日期精度。arXiv v1 的提交/处理日期可作为注明口径的首次公开时间代理，不等同于精确公告时刻。发现后续修订日期明确早于 v1 时，该 v1 证据失去资格，其他有效证据仍可采用。没有合格日期保持未知。Received、Accepted、正式在线及卷期发表、首版公开、后续实质修订具有不同含义；投稿、DOI 注册、数据库收录及主页年份不能替代首次公开日期。区分作者自报在审或修回与正式录用，构思时间未知时不倒推。按需读取 dates 字段组，记录实际阅读版本和有关日期口径；First Public 不保证穷尽全部公开渠道，也不确定当前原件版本。
 
-### 4.2 元数据补全、冻结与正文准入
+### 4.2 元数据补全与正文准入
 
-首次 Select 自动触发 API Completion，仍缺摘要时自动 Web Completion；已有摘要的其他网页补全仅在需要且未冻结时显式请求。Staging 缺摘要时，可按筛选需求 Exact Lookup；也可根据充分的其他依据直接 Select，等待实际需要的补全。未取得或截断摘要不得从题名、snippet 或记忆补造；关键论文不因暂缺摘要自动排除。
+首次 Select 自动启动适用的 API Completion，按合格标识与关系派生并逐步完成查询目的。已选 Paper 的新线索可增加相应目的。仍缺摘要且有适用网页入口时可继续 Web Completion。对 Staging 的缺项用定向 Exact Lookup。摘要缺失或截断时保留该事实。
 
-已纳入 Repository、具备摘要、可靠身份及适用材料资格的 Paper 可以首次获取正文，无须等待全部元数据补全完成。Supplement 要求已建立并符合相应准入的 Paper，不以已有正文或摘要为前提。已有事实和任务应复用，普通 Read 不触发补全。显式补全或重试按 `research_complete_metadata`、`research_retry_completion` 实际契约执行。
+按 `completion` scope 跟进任务，读取 Paper 核实实际补全。需要明确重查 API 目的时用 `research_complete_metadata` 的 `operation: api` 和 `refresh: true`。对支持重试的已结束任务，可按实际契约用 `research_retry_completion`。具备摘要、可靠身份及相应资格的 Paper 可首次获取正文。Supplement 按自身准入取得。
 
-Body 成功保存且完成受管关联后，普通书目元数据及补全写入冻结；原件缺失、Repair、Replace、Supplement 或转换失败均不解除历史冻结。符合正常写入资格的 Search（含 Exact Lookup）仍可补充可靠直接身份别名；单独 Select 已冻结的 Paper 不写入新别名。Search、Exact Lookup 和 Select 均可补充独立合格的明确版本关系、首版本日期证据及更早 First Public。后续修订日期用于判断新 v1 证据是否合格，冻结后独立观察的后续修订事实保持临时。不得借此改写普通书目、摘要、正式发表日期、一般关系字段或重启完整补全；主动 Citation/Related Search 的结果属于当前研究主题，不额外回写种子的普通关系字段。
+已取得 Body 的 Paper 可继续吸收合格的书目、身份和日期证据。同版补全保护已保存的摘要，Promotion 采用有证据支持的正式书目，保留预印本证据和独立日期。
 
 ### 4.3 自主获取正文与额外材料
 
@@ -210,32 +210,31 @@ AI 根据当前研究问题自主选择需进一步阅读的论文，不等待�
 正文获取应按照真实情况选择：
 
 1. 读取实际 Paper、材料与任务，优先复用可用原件和适用的 processed 结果。在用户授权范围内，按实际需要检查已有但尚未纳入 Allfold 的合法材料；确认身份、实际版本、科研作用及后续复用价值，需要共享管理时使用正常 Handoff/Import。
-2. 未取得所需正文时通常使用 Allfold Body Download。机构访问按 §4.7 协调；已存在适用任务时跟进原任务而不重复提交。
+2. 未取得所需正文时通常使用 Allfold Body Download。预印本 Promotion 或首次 Select 即确认两版并采用正式书目时，缺少可用正式原件触发一次自动正式 Body 获取。跟进原 Paper 的任务，机构访问按 §4.7 协调。
 3. 失败时根据实际任务诊断、访问条件及恢复依据选择重试或改变路线；可同时调查合法公开的同版本正式发表原件，如作者或机构仓储的公开托管文件。取得后核实研究身份、版本和内容用途，通过受管交付关联至对应正式 Paper；获取渠道变化不产生新 Paper。
-4. 正式版短期无法合理取得且无合适公开同版本原件时，可取得可靠关联的独立预印本继续研究，单独 Select/保存并明确证据适用范围；正式 Paper 保留其实际获取状态。研究目标本来就是预印本时直接取得该版本。后续取得正式版时关联至对应 Paper，并按需要核查实质版本差异。
+4. 正式获取失败或取消时，可复用原有预印本及适用的 processed。若需转读同一 Paper 的可靠关联预印本，使用合法来源并标注实际证据版本。成功关联正式原件后，用原材料 ID 核对新文件及其处理结果。
 
 额外材料依研究目的决定：从正文、Supplement 说明、Code/Data Availability、项目主页、引用和其他实际线索发现决定性的补充证明、实验配置、代码、数据或技术资料；核对归属及科学作用，选择合法访问路径。优先复用已有材料；已关联且内容相同的材料不重复 Import。确需共享或长期复用时通过 Allfold 保存。明确选择的公开 Supplement URL 可交由 Allfold 受管下载；机构权限材料通过正常访问入口及宿主合法交互取得文件后 Import。公开 Supplement 下载不继承机构认证。宿主不具备必要能力时说明具体缺失证据。无需为每篇论文取得全部附录或材料，不建设全盘文件搜索、自动 Supplement 发现或重复下载器。
 
 ### 4.4 Material Acquisition 与 Handoff
 
-根据真实原件状态调用 `research_acquire_material` 的适用操作，遵守实际 schema：
+根据真实原件状态及实际 schema 选择 `research_acquire_material` 的操作。
 
 | 操作 | 使用条件 |
 |---|---|
 | Body Download / Import（initial） | 尚无成功正文关联。Download 以保存的 Paper 身份解析合格来源，不接受任意调用方 Body URL；Import 提交实际取得的合格原件 |
-| Body Repair | 有历史成功且当前原件确认缺失；显式重新取得，核对材料及观测到的原件任务身份 |
-| Body Replace | 当前可用正文确需替换，显式核对当前原件身份 |
+| Body 或 Supplement Repair | 已有关联且当前原件确认缺失，修复原材料 |
+| Body 或 Supplement Replace | 当前可用原件确需替换，保留选定材料的 ID。Supplement 使用已选定的公开 URL 或本地 Handoff |
 | Supplement Download | 已确定的合法公开 URL，由 Allfold 受管传输 |
 | Supplement Import | 实际取得的本地 PDF 或其他合格文件 |
-| Supplement Repair | 已有 Supplement 原件确认缺失时显式修复，保留材料身份 |
 
-首次下载失败且尚无成功关联时仍为 initial。权限、路径不安全、失败状态与确认缺失分别判断；不将 Repair/Replace 用于普通重复获取。读取材料及当前任务、版本和状态后确认后续动作。
+首次下载失败且尚无成功关联时仍用 `initial`。`repair` 和 `replace` 传实际观察的 `expected_material_id` 与 `expected_original_task_id`。原件状态通过材料详情或 Locate 核实。版本未知的现有 Body 留待核查及显式 Replace。
 
 Handoff/Import 使用 `research_material_handoff` 为指定 Paper 获取临时本地交付路径；宿主实际具备本地文件能力时，在该路径交付独立、仅所有者可读写的普通文件副本，再以 handoff ID 提交受管获取操作。临时文件本身不是永久材料关联，按成功回执及实际状态确认。不得直接写入 Repository 受管目录、登记任意内部路径或调用内部 ElectronBridge。遵守访问资格、凭据、文件及路径安全边界；不向无授权第三方重新上传受限全文。
 
 ### 4.5 文档处理、证据读取与科学核查
 
-成功关联 Body 或 PDF Supplement 后由 Allfold 自动转换；非 PDF Supplement 保留原件。转换失败不撤销正文取得成功或冻结。普通 Read、重复发现、主题切换不触发重复转换。通过 paper scope 的 `paper.materials` 读取材料、原件、获取任务及处理状态；使用 `research_locate_material` 定位经过核查的当前原件或指定当前 processed 结果。MCP 提供本地定位而不直接传输全文；宿主须实际具备文件访问能力。
+成功关联 Body 或 PDF Supplement 后由 Allfold 自动处理，非 PDF Supplement 保留原件。处理失败仍可读已成功关联的 PDF。通过 `paper` scope 的 `paper.materials` 读取材料、实际版本、获取任务及处理状态。用 `research_locate_material` 定位实际可读的原件或指定 processed 结果。全文阅读需要宿主具备实际文件访问能力。
 
 每份 PDF 的当前 processed 结果包含 `document.md`、`assets/` 中的公式/图表/插图局部 PNG 以及 `pages.json`。按照 Markdown 中的实际相对引用读取相关裁图；pages.json 使用 page、start_line、end_line 将 Markdown 映射回原 PDF，页码和行号从 1 开始且范围含端点。根据科研任务选择必要正文、公式、图像及原始页；实际证据不足时优先回读原始 PDF。转换 succeeded 仍可能伴随无可读文字等警告，原件可能具有可用文字或视觉证据。不能以下载或转换成功代替实际阅读，也不把提取损坏的符号或遗漏归给作者。
 
@@ -254,13 +253,13 @@ Handoff/Import 使用 `research_material_handoff` 为指定 Paper 获取临时�
 
 ### 4.6 Allfold 接入与操作作用域
 
-以下共同规则由核心入口维护，文献与材料方法复用，不重复维护。Allfold 提供本机 Streamable HTTP Research MCP；当前共 14 个工具，包括 Access Read/Prepare。使用宿主已有连接及用户授权，必要时检查实际服务启用、授权和客户端配置。持久授权可跨正常应用重启复用；Rotate/Disable 使相应旧授权失效，重新 Enable 后使用实际新授权。不读取、回显、转移秘密存储或认证凭据，不扩大本机服务网络边界。遵守用户明确设置的 Provider 使用范围和资源、费用约束，不擅自启用禁用服务、购买额度或扩大付费权限。MCP 连接、本地文件访问及 Browser 交互是独立能力；当前宿主不具备某项能力时如实说明，并利用其他现有材料推进能够完成的研究。常规专业文献业务使用 Research MCP，额外材料调查、阅读文件及计算使用获授权的宿主能力。
+共同接入规则由核心入口维护。使用宿主已有的本机 Streamable HTTP Research MCP 连接，按其实际 schema 和现有授权操作。持久授权可跨正常重启。Rotate/Disable 使相应旧授权失效，重新 Enable 后使用实际新授权。不读取、回显或转移认证凭据。遵守用户设定的 Provider、资源及费用范围。MCP 连接、本地文件访问及 Browser 交互各自依赖宿主的实际能力。额外材料调查、文件阅读及计算使用获授权的宿主能力。
 
 | 作用域 | 归属 |
 |---|---|
 | Repository | 当前绑定的共享 Paper、材料及相关任务；不同数据目录不默认共享 |
-| Workspace | 主题、Context、Search History、Staging、成员及 Exclusions |
-| Shared Paper / Material | 客观元数据、身份、版本、日期、材料、处理结果及任务 |
+| Workspace | 主题、Workspace Note、Search History、Staging、成员及 Exclusions |
+| Shared Paper / Material | 客观元数据、身份、版本、日期、Paper Note、材料、处理结果及任务 |
 | 应用配置 | 来源、Access Services、Prepare、Provider、MCP 授权 |
 
 Workspace 操作明确 repository_id、workspace_id；共享 Paper 操作明确 repository_id、paper_id，材料及任务按实际契约补充身份。不得以当前前端选中项推断操作目标。主题切换不改变原任务归属，不停止共享 Paper 或应用级 Access 任务。现有 Repository 使用正常业务接口，Read 不因未建立版本关系索引而主动创建索引或重建数据库。仅操作获授权数据；科学研究过程不直接管理应用存储、认证配置或底层运行预算。
@@ -333,7 +332,9 @@ Prepare 不作为全部研究的前置条件。多篇论文获取时可以先核
 
 `knowledge-integration.md` 将新认识纳入实际科研知识体系。围绕研究问题组织定义、模型、假设、定理、公式、证明工具及其依赖；先核实数学角色和条件，再统一符号和表示。通过比较和必要深度理论论证，判断新结果如何补充、扩展、收窄、纠正或否定已有认识，定向更新受影响的理论内容并保留必要条件和实际证据位置。
 
-沿用项目已有知识、研究记录及用户组织方式。结合 §2.3 保持已否定命题、候选变化、未决问题及重开依据的实际连续性。知识整合贯穿科研，不作为强制收尾；不预设笔记工具、持久记录文件、知识库、跨会话回流或自动更新机制。Allfold Context 只承担可复用问题和概念词汇，完整模型、推导和研究知识由项目组织。专项方法积累遵循 §7，避免将一次研究结果直接固化为通用方法。
+沿用项目已有知识、研究记录及用户组织方式。结合 §2.3 保留已否定命题、候选变化、未决问题及重开依据。知识整合贯穿科研。完整模型、推导和研究进度沿用项目记录。专项方法积累遵循 §7。
+
+在 Allfold 中，Workspace Note 容纳主题问题与综合认识，Paper Note 随 Paper UUID 跨 Workspace 共享同一论文的科学理解、限制和实际证据位置。用 `research_read` 的 `workspace_note` 或 `paper_notes` 按需读取完整 Markdown 与修订。受托修订时，用 `research_save_note` 按实际读到的 Base 保存。发现竞争写入时核对当前正文与合并候选，经协调后以当前修订显式保存。清空正文后仍保留修订边界。普通书目和材料更新独立于 Note revision。具体操作见 [读取与保存研究笔记](research-methodology/references/methods/knowledge-integration.md#读取与保存研究笔记)。
 
 ### 5.6 内部活动指南
 
@@ -460,7 +461,7 @@ Allfold 仓库保存正式源码，独立开发参考工作区保留原始方法
 
 交付两个独立 Skill 包及 §1.1 的文件内容，保留 §2–§7 的科研行为。非关键文字组织、具体实现方式、适用宿主的可选元数据及测试设计由 Codex 根据实际环境确定。专业方法正文应具备可用的适用条件、信息、操作、选择依据、结果解释及结束条件，避免只复述需求或使用抽象科研原则。
 
-Allfold 以本文件所列技术基线及运行中 Research MCP schema、Query Guide 和维护文档为准；本任务只建设科研方法，不改写 Allfold 软件。科研结论、假设选择、检索覆盖、实验设计和材料解释由外部 AI 承担。工具不可用时保留真实能力与证据缺口，不通过替代基础设施绕开授权。
+Allfold 调用以运行中 Research MCP schema、Query Guide 和维护文档为准。科研结论、假设选择、检索覆盖、实验设计和材料解释由外部 AI 承担。工具不可用时保留真实能力与证据缺口。
 
 不建设第二套专业检索客户端、独立来源/profile 配置、首次设置流程、额外文献存储或全文 Reader、自动 PDF 质量/身份核验与证据评分、OCR 或额外转换器、通用 Browser 控制层、固定研究状态机、强制项目记录格式、专门并行运行器及专项管理系统。不接入 Semantic Scholar，不新增 Provider、会议专用查询服务、自动 Supplement 发现或新的 Allfold 接口。正式 Skill 的开发和必要验证不得修改真实科研数据或原始参考材料；自有集合的安装、使用及长期维护适用 §7.4 的持续授权。
 
@@ -528,11 +529,12 @@ Allfold 以本文件所列技术基线及运行中 Research MCP schema、Query G
 
 ### 9.4 Allfold 调用依据
 
-以下链接固定至本文件技术基线。具体接口参数以实际运行 schema、Query Guide 与相应维护文档为准；只在实现所需契约不清时定向核查。
+以下链接指向同一 checkout 的维护文档和实现。具体调用参数以运行中的 schema 与 Query Guide 为准。
 
 | 主题 | 依据 |
 |---|---|
 | 专业业务入口 | [Research MCP guide][research]、[MCP adapter][mcp]、[ResearchService][service] |
+| 笔记与修订 | [Research Notes][notes] |
 | Provider 与范围 | [Query implementation][queries]、[Provider search][providers]、[Research scope][scope] |
 | Paper 与版本 | [Paper identity][identity]、[Shared Paper Repository][library] |
 | Access | [Browser services][access]、[Browser Session][session]、[Browser pages][pages] |
@@ -540,24 +542,25 @@ Allfold 以本文件所列技术基线及运行中 Research MCP schema、Query G
 | 材料读取与安全 | [Document Processing][processing]、[Data safety][safety]、[MCP authorization storage][credentials] |
 | WoS 当前记录契约 | [WoS export][wos] |
 
-[research]: https://github.com/dylaaan-booob/allfold/blob/81e5b4d2430c6bc3bb5c3f0232ff2a0c16bc499d/docs/research.md
-[mcp]: https://github.com/dylaaan-booob/allfold/blob/81e5b4d2430c6bc3bb5c3f0232ff2a0c16bc499d/src/allfold/web/research_mcp.py
-[service]: https://github.com/dylaaan-booob/allfold/blob/81e5b4d2430c6bc3bb5c3f0232ff2a0c16bc499d/src/allfold/application/research.py
-[queries]: https://github.com/dylaaan-booob/allfold/blob/81e5b4d2430c6bc3bb5c3f0232ff2a0c16bc499d/src/allfold/application/research_queries.py
-[providers]: https://github.com/dylaaan-booob/allfold/blob/81e5b4d2430c6bc3bb5c3f0232ff2a0c16bc499d/src/allfold/application/provider_search.py
-[scope]: https://github.com/dylaaan-booob/allfold/blob/81e5b4d2430c6bc3bb5c3f0232ff2a0c16bc499d/docs/research-scope.md
-[identity]: https://github.com/dylaaan-booob/allfold/blob/81e5b4d2430c6bc3bb5c3f0232ff2a0c16bc499d/docs/paper-identity.md
-[library]: https://github.com/dylaaan-booob/allfold/blob/81e5b4d2430c6bc3bb5c3f0232ff2a0c16bc499d/docs/paper-library.md
-[access]: https://github.com/dylaaan-booob/allfold/blob/81e5b4d2430c6bc3bb5c3f0232ff2a0c16bc499d/src/allfold/application/browser_services.py
-[session]: https://github.com/dylaaan-booob/allfold/blob/81e5b4d2430c6bc3bb5c3f0232ff2a0c16bc499d/docs/browser-session.md
-[pages]: https://github.com/dylaaan-booob/allfold/blob/81e5b4d2430c6bc3bb5c3f0232ff2a0c16bc499d/docs/browser-pages.md
-[completion]: https://github.com/dylaaan-booob/allfold/blob/81e5b4d2430c6bc3bb5c3f0232ff2a0c16bc499d/src/allfold/application/metadata_completion.py
-[body]: https://github.com/dylaaan-booob/allfold/blob/81e5b4d2430c6bc3bb5c3f0232ff2a0c16bc499d/docs/body-downloads.md
-[tasks]: https://github.com/dylaaan-booob/allfold/blob/81e5b4d2430c6bc3bb5c3f0232ff2a0c16bc499d/docs/paper-tasks.md
-[processing]: https://github.com/dylaaan-booob/allfold/blob/81e5b4d2430c6bc3bb5c3f0232ff2a0c16bc499d/docs/document-processing.md
-[safety]: https://github.com/dylaaan-booob/allfold/blob/81e5b4d2430c6bc3bb5c3f0232ff2a0c16bc499d/docs/safety.md
-[credentials]: https://github.com/dylaaan-booob/allfold/blob/81e5b4d2430c6bc3bb5c3f0232ff2a0c16bc499d/src/allfold/integrations/research_mcp_credentials.py
-[wos]: https://github.com/dylaaan-booob/allfold/blob/81e5b4d2430c6bc3bb5c3f0232ff2a0c16bc499d/docs/wos-export.md
+[research]: ../docs/research.md
+[mcp]: ../src/allfold/web/research_mcp.py
+[service]: ../src/allfold/application/research.py
+[notes]: ../docs/research.md#research-notes
+[queries]: ../src/allfold/application/research_queries.py
+[providers]: ../src/allfold/application/provider_search.py
+[scope]: ../docs/research-scope.md
+[identity]: ../docs/paper-identity.md
+[library]: ../docs/paper-library.md
+[access]: ../src/allfold/application/browser_services.py
+[session]: ../docs/browser-session.md
+[pages]: ../docs/browser-pages.md
+[completion]: ../src/allfold/application/metadata_completion.py
+[body]: ../docs/body-downloads.md
+[tasks]: ../docs/paper-tasks.md
+[processing]: ../docs/document-processing.md
+[safety]: ../docs/safety.md
+[credentials]: ../src/allfold/integrations/research_mcp_credentials.py
+[wos]: ../docs/wos-export.md
 
 ### 9.5 来源及许可维护
 
