@@ -12,7 +12,9 @@ from allfold.models import EvidenceDate, ExternalIds
 from allfold.persistence.paper_models import DirectIdentity, PaperMetadata
 from allfold.persistence.paper_repository import InvalidPaperState, StaleWriteError
 from allfold.source_identity import PreprintPlatform
-from test_metadata_completion import admit, application, finished, saved_paper, search_ended, select, target
+from test_metadata_completion import (
+    admit, application, empty_europe_pmc_preprints, finished, saved_paper, search_ended, select, target,
+)
 
 
 DOI = '10.5555/formal'
@@ -42,6 +44,8 @@ def test_select_can_complete_a_formal_doi_through_exact_pubmed_identity(tmp_path
             return openalex_empty()
         if request.url.host == 'api.crossref.org':
             return crossref([])
+        if request.url.host == 'www.ebi.ac.uk':
+            return empty_europe_pmc_preprints(request)
         operation = request.url.path.rsplit('/', 1)[-1]
         calls.append(operation)
         if operation == 'esearch.fcgi':
@@ -82,6 +86,8 @@ def test_completion_keeps_one_native_relation_and_reuses_saved_first_public_with
         if request.url.host == 'api.openalex.org':
             return httpx.Response(403)
         assert request.url.host == 'api.crossref.org'
+        if request.url.params['filter'] == 'relation.type:is-preprint-of,relation.object:' + DOI:
+            return crossref([])
         assert request.url.params['filter'] == 'doi:' + DOI
         return crossref([{'DOI': DOI, 'title': ['Provider title'], 'type': 'journal-article',
             'container-title': ['Verified Journal'], 'author': [{'given': 'A.', 'family': 'Researcher'}],
@@ -113,7 +119,7 @@ def test_completion_keeps_one_native_relation_and_reuses_saved_first_public_with
         assert {(item.namespace, item.value) for item in result.identities} == {('doi', DOI)}
         assert not research.read(ReadRequest(scope='search_history', **workspace.model_dump()))['items']
         assert not research.read(ReadRequest(scope='staging', **workspace.model_dump()))['items']
-    assert seen == ['api.crossref.org', 'api.openalex.org']
+    assert seen == ['api.crossref.org', 'api.crossref.org', 'api.openalex.org']
 
 
 def test_exact_openalex_doi_response_satisfies_its_direct_work_capability(tmp_path):
@@ -226,6 +232,8 @@ def test_partial_article_fetch_keeps_positive_fields_and_retries_the_incomplete_
     batches = []
 
     def respond(request):
+        if request.url.host == 'www.ebi.ac.uk':
+            return empty_europe_pmc_preprints(request)
         assert request.url.path.endswith('/efetch.fcgi')
         batches.append(request.url.params['id'])
         ids = ['41'] if len(batches) == 1 else ['41', '42']
@@ -281,6 +289,7 @@ def test_definitive_empty_search_capability_reuses_only_its_exact_target(tmp_pat
         assert second.completion.status == 'completed'
         assert [request.params.get('filter') for request in requests] == [
             'doi:' + DOI, 'doi:10.5555/another',
+            'relation.type:is-preprint-of,relation.object:' + DOI,
             'doi:https://doi.org/' + DOI,
         ]
 
@@ -289,6 +298,8 @@ def test_exact_cancel_occupies_paper_until_provider_transport_releases(tmp_path)
     received, release = Event(), Event()
 
     def respond(request):
+        if request.url.host == 'www.ebi.ac.uk':
+            return empty_europe_pmc_preprints(request)
         assert request.url.path.endswith('/efetch.fcgi')
         received.set()
         assert release.wait(4)
@@ -324,6 +335,8 @@ def test_provider_summary_search_does_not_suppress_article_fetch(tmp_path):
     calls = []
 
     def respond(request):
+        if request.url.host == 'www.ebi.ac.uk':
+            return empty_europe_pmc_preprints(request)
         path = request.url.path
         calls.append(path)
         if path.endswith('/esearch.fcgi'):
@@ -363,6 +376,8 @@ def test_execution_budget_can_discard_an_owner_that_has_not_dispatched(tmp_path)
     calls = []
 
     def respond(request):
+        if request.url.host == 'www.ebi.ac.uk':
+            return empty_europe_pmc_preprints(request)
         value = request.url.params['id']
         calls.append(value)
         assert value in {'41', '42'}

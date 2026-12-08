@@ -6,7 +6,7 @@
 
 - **unrestricted** 表示用户没有附加期刊或会议名单限制，仍须服从主题、时间、工具实际覆盖和用户的资源约束。
 - **focus** 先查、先读指定来源。保留能够改变判断的外部近邻、反例及预印本，并指出它补上了什么。优先顺序不衡量论文质量。
-- **strict** 只纳入已核实符合范围的工作及明确例外。作者向名单期刊投稿、论文出现在开放评审平台，都不足以证明正式归属。名单内工作的关联预印本可用作阅读证据，标出版本和实际读到的内容；后来加入的证明不能直接归给正式版。独立预印本只有明确获准才纳入。来源未确认的候选留待核对，范围外材料不进入摘要/正文分析。
+- **strict** 只纳入已核实符合范围的工作及明确例外。作者向名单期刊投稿、论文出现在开放评审平台，都不足以证明正式归属。名单内工作的关联预印本可用作阅读证据，标出版本和实际读到的内容。归给正式版的结论须由该版支持。范围外的预印本须有明确例外才纳入。来源未确认的候选留待核对。
 
 接受用户的自然语言、已有名单或指定文献。明确指定分析的材料按当前请求处理，来源限制约束额外发现。确认的是哪种期刊、哪个会议系列和届次、主会或 workshop/track、录用或投稿；用可核实的 ISSN/eISSN、Source ID、正式 proceedings 和录用信息消歧。平台、出版商、访问服务、相似刊名及仓储 URL 都不证明归属。筛选条件受支持时先在服务端限定，再核对实际来源；仅能广泛查询时，以最少书目信息核对身份再纳入。名单暂不可用时处理明确的部分和指定论文，保留范围缺口，不默认解限。名单变动只重评受影响的材料与覆盖。
 
@@ -21,47 +21,53 @@
 
 ## 选择 Allfold 查询
 
-先读 `research_read` 的 `query_guide`，按需读 `configured_sources` 查默认 ISSN、预印本类别及实际范围。每次 `research_search` 的 `target` 指定 Repository 和活动 Workspace，`query` 只选一个 Provider 和一种原生查询。阅览已有结果先用 Read。相同条件再 Search 仍会联系 Provider。工具接入和授权见[核心入口](../../SKILL.md)，机构检索的 Prepare 与等待见[访问协调](evidence-acquisition-reading.md#访问协调)。
+先读 `research_read` 的 `query_guide`，按需读 `configured_sources` 查默认期刊、会议系列及预印本类别。每次 `research_search` 的 `target` 指定 Repository 和活动 Workspace，`query` 只选一个 Provider 和一种原生查询。阅览已有结果先用 Read。相同条件再 Search 仍会联系 Provider。工具接入和授权见[核心入口](../../SKILL.md)，机构检索的 Prepare 与等待见[访问协调](evidence-acquisition-reading.md#访问协调)。
 
 | 要解决的问题 | 可采用的查询与判断 |
 | --- | --- |
-| 一个术语在数据库中如何表示？ | Concept Lookup 用一个 prefix 或一个原生 identifier 查 OpenAlex keyword/topic、MeSH descriptor 或 LCSH subject。将确实可复用的词或标识纳入 Context。 |
+| 一个术语在数据库中如何表示？ | Concept Lookup 用一个 prefix 或一个原生 identifier 查 OpenAlex keyword/topic、MeSH descriptor 或 LCSH subject。 |
 | 哪些文章使用这个理论条件？ | Keyword Search 按 Guide 使用原生字段。OpenAlex 适合跨学科试查与词/主题过滤；相同条件下可取 `result: count` 或 `group_by`（如 `group_by: keywords.id`）。截断的分片组不能直接给全局排名。WoS 需选择已保存的 WoS Service；PubMed、Europe PMC 适合生物医学及确实相关的医学统计。引号的匹配字段与语义逐库核对。 |
 | 已知可靠标识，如何取回记录？ | Exact Lookup 一次给一个受支持的 namespace 和一批 identifiers，例如 Crossref DOI；不需要主题词，也没有记录 `limit`。 |
 | 谁提供论证基础，谁后来检验或挑战它？ | Citation Search 从一项可靠原生身份查 references（后向）或 citations（前向）。OpenCitations Index 提供关系标识，必要时另用 Exact Lookup 取回作品；OpenAlex 另支持 raw_references。 |
 | 哪些研究处理了相近问题？ | Related Search 用 OpenAlex Related Works 或 PubMed Similar Articles 找候选。相关性和引用均需回到实际内容核查；可用已保存或排除记录的可靠标识为种子，不因此纳入种子或递归遍历。 |
 
-正式期刊 Keyword 查询省略 `issns` 表示当前 Configured Journals，未配置时范围为空；显式非空列表只限定本次，可含配置外 ISSN；显式空列表产生空范围且不联系 Provider。即使科研问题不限来源，也不能把省略参数解释为全库。按实际范围选用其他有依据的入口，并如实标注覆盖。显示上归并的来源不扩大查询或机构资格。Exact、Citation、Related 不继承默认 ISSN。预印本采用原生条件，保存的 Category 可供参考，无须每次强制使用。arXiv 可按类别、原生表达式和 UTC submittedDate；bioRxiv/medRxiv 用两端齐全的发布日期及可选类别，不能传自由词 expression。按研究领域选择，留意不同日期字段。OpenAlex 相应 Works 路由默认 Core Corpus。
+正式期刊 Keyword 查询省略 `issns` 表示当前 Configured Journals，未配置时范围为空。显式非空列表只限定本次，可含配置外 ISSN。显式空列表产生空范围且不联系 Provider。
+
+检索会议论文时，Keyword 查询用 `provider: openalex`、`scope: conference`，从 `configured_sources` 取已配置会议的 Source ID 填入 `source_ids`。Source ID 限定会议系列，具体论文的出版入口在结果中核对。按实际范围标注查询覆盖，显示上归并的来源不扩大查询或机构资格。
+
+Exact、Citation、Related 不继承默认 ISSN。预印本采用原生条件，保存的 Category 可供参考。arXiv 可按类别、原生表达式和 UTC submittedDate 检索，bioRxiv/medRxiv 用两端齐全的发布日期及可选类别。按研究领域选择，留意不同日期字段。OpenAlex 相应 Works 路由默认 Core Corpus。
 
 Concept Lookup、Count、Group By 直接返回，没有普通 Search ID 或 History 行。普通论文与关系查询返回 `search_id`。据当前决策价值选取相称的 `limit`，正整数限定获取、缺省表示请求全部可访问匹配。Exact 的范围由标识决定。Allfold 管理分批写入、分页、资源及恢复，取消和部分失败后复用已提交批次，必要时按目标和 `search_id` 用 `research_cancel`。只比较同一口径的数据：总匹配、实际取得、可识别、Workspace 新增和原生关系条目各自有意义。WoS 的合格混合字母数字 accession 可作可靠身份，UT 缺失或无效时可由合格 DOI 或 PMID 识别；原始行数含重复、无身份等记录。区分零匹配、无可用、无新增、部分完成、取消和访问/凭据/解析/资源限制。不能从任一错误推出无相关研究。
 
 ## 在 Workspace 筛选与接续
 
-读目标 Workspace 的 `context` 和 `search_history`，看已有问题、概念、查询条件及结果。确需新主题才用 `research_create_workspace`。稳定的问题或术语有实质变化时，用最新 Context 合并增量，以同一 Read 的 `revision` 和完整新 `context` 调用 `research_update_context`。冲突后回读协调。实际查询进 History，理论模型、待证命题、证明与研究进度留在项目研究记录。
+接续主题时按需查看 Workspace Note、`search_history` 和必要的 Papers。确需新主题才用 `research_create_workspace`。根据明确的记录任务更新研究问题和可复用术语，操作见[读取与保存研究笔记](knowledge-integration.md#读取与保存研究笔记)。实际查询条件查 Search History。理论模型、待证命题、证明与进度沿用项目研究记录。
 
 | 读取位置 | 基于什么作决定 |
 | --- | --- |
 | `search` / `search_history` | 对齐具体查询、范围、状态、实际计数和结束原因。 |
 | `current_results` / `new_records` | 连同 `search_id` 读取本次可识别命中（可含已有或排除项），或其中当时在该 Workspace 新增的候选。 |
 | `staging` / `papers` / `library_papers` | 分别查看临时候选、当前 Workspace 正式成员、Repository 共享 Paper。Staging 不提供长期保留引用，不触发 Metadata Completion。 |
-| `paper` | 按需取单篇的书目、摘要、词汇、日期、关系、来源。读取 Staging 用 workspace_id 与 staging_id；正式 Paper 用 paper_id，可读材料。 |
+| `paper` | 按需取单篇的书目、摘要、词汇、日期、关系与来源。读取 Staging 用 `workspace_id` 与 `staging_id`。已有 Paper 用 `paper_id`，可查看材料详情。 |
 | `relation_facts` | 给定目标与 search_id 读取临时 raw/unresolved 关系，留意 available、truncated、分页及上游覆盖。Reset、Delete、Repository rebind 或重启后可能不可用；Remove 保留当前会话条目。持久 History 计数不等于可重读全部关系。 |
 
-Read 只返回已有事实。筛选摘要时在 `current_results`、`new_records`、`staging` 或 `papers` 批量传 `fields: ["abstract"]`。缺失返回 null，命中共享 Paper 的 Staging 使用共享摘要。按决策需要和上下文容量设 `offset`、`limit`；本地 limit 正数取一页，省略/null 从 offset 起取全部，按 `next_offset` 继续。它与 Search 的获取量独立。Select/Exclude 会改变当前列表，边读边筛时保留已观察身份，重新读受影响页，防止按旧 offset 跳过候选。
+筛选摘要时在 `current_results`、`new_records`、`staging`、`papers` 或 `library_papers` 批量传 `fields: ["abstract"]`。缺失返回 null，命中共享 Paper 的 Staging 使用共享摘要。`library_papers` 可同时用 `source_key` 查看指定来源的 Paper。按决策需要和上下文容量设 `offset`、`limit`。本地 `limit` 正数取一页，省略或 null 从 `offset` 起取全部，按 `next_offset` 继续。它与 Search 的获取量独立。Select/Exclude 会改变当前列表，边读边筛时保留已观察身份，重新读受影响页，防止按旧 offset 跳过候选。
+
+列表用保存的快照报告三项状态。`body_status` 的 `available` 表示已关联且未确认缺失，`missing` 表示已确认缺失，`not_acquired` 表示尚无关联。`processed_available` 表示当前 Body 有适用的已保存处理结果，`note_available` 表示共享 Paper Note 有内容。未匹配 Paper 的候选三项各为 null。进一步核查时再读[材料详情](evidence-acquisition-reading.md#从原件到可定位的科学证据)或[指定笔记](knowledge-integration.md#读取与保存研究笔记)。
 
 由研究者或受托 AI 自主判断候选能提供的定义、结果、证明工具、反例、可替代假设或跨领域联系。通过 `research_screen` 显式指定目标及操作，检查实际回执。
 
-- **select** 的 records 逐项给 staging_id 或可靠的现有 paper_id。纳入有当前或后续价值的 Paper，创建或匹配共享身份、复用既有事实。首次正式纳入有相应补全；纳入与立即下载、通读分别决定。摘要缺失可保留待定或按其他充分线索纳入。身份冲突、已排除或状态变化则回读，不强行归并。
+- **select** 的 `records` 逐项给 `staging_id` 或现有 `paper_id`。可用 Library 的 `paper_id` 纳入已有共享 Paper，复用材料和 Paper Note。只有 OpenAlex Work ID 的候选留在 Staging，按 Query Guide 做 OpenAlex Exact Lookup 寻找可核实的正式出版或原生预印本标识。摘要缺失可先保留待定，身份合格且筛选依据充分时可先纳入。身份冲突、已排除或状态变化时回读实际结果。
 - **exclude** 用于持续有效的排除，影响本 Workspace 的排除与成员关系，不直接删除共享材料。暂未读或本次噪声可留在 Staging。新证据改变判断时用 **undo_exclusion** 交回 exclusion_ids，解除后另行判断是否 Select。
-- **reset_staging** 作用于整个目标 Workspace。分支收束、查询跑偏或问题更换后，主动判断剩余临时内容是否还有用。仍有价值的查询先等其完成，需保留的论文先 Select 并核对回执，未解析的决定性线索先保留。清理会移除已用于研究判断的临时证据时，在研究记录中保留可回查的标识及足以复核判断的出处或内容。确实可以放弃时 Reset 会终止仍在写入的普通 Search，清理 Staging、临时结果及相关缓存。Context、历史查询执行条件和统计、正式成员、纳入来源和 Exclusions 保留。避免把所有噪声逐条 Exclude，或以删除共享 Paper 代替 Reset。Workspace 的 Remove/Restore、不可逆 Delete 和共享保留引用按应用规则与授权单独处理。
+- **reset_staging** 作用于整个目标 Workspace。分支收束、查询跑偏或问题更换后，主动判断剩余临时内容是否还有用。仍有价值的查询先等其完成，需保留的论文先 Select 并核对回执，未解析的决定性线索先保留。清理会移除已用于研究判断的临时证据时，在研究记录中保留可回查的标识及足以复核判断的出处或内容。确实可以放弃时 Reset 会终止仍在写入的普通 Search，清理 Staging、临时结果及相关缓存。Workspace Note、历史查询执行条件和统计、正式成员、纳入来源和 Exclusions 保留。避免把所有噪声逐条 Exclude，或以删除共享 Paper 代替 Reset。Workspace 的 Remove/Restore、不可逆 Delete 和共享保留引用按应用规则与授权单独处理。
 
 ### 定题与转入精读
 
 在已有 Allfold Workspace 中定题后或转入精读前，按当前问题完成一轮筛选和回读。
 
-1. 将已确定的研究主题、问题和可复用术语同步到 Context。
+1. 受托维护记录时，将已确定的研究问题和可复用术语保存到 Workspace Note。
 2. 对计划精读或需要长期保留的候选执行 Select。已有持久排除依据的候选执行 Exclude，证据不足的留在 Staging。复用仍有效的筛选结果。
-3. 回读 Context、Papers 和本轮变动的 Exclusions，核对问题表述和实际精读清单。记录仍待核的关键材料及其影响。
+3. 回读发生变动的 Note、Papers 和 Exclusions，核对问题表述和实际精读清单。记录仍待核的关键材料及其影响。
 
 ## 中断后的接续
 

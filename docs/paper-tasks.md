@@ -15,9 +15,13 @@ can add a newly discovered lookup purpose for an already selected Paper.
 
 Explicit API and Web Completion use the same exclusive Paper owner. Conflicting
 requests are rejected. Retry uses current identities and saved capability facts.
-API Completion with `refresh: true` rechecks the current Paper's lookup targets,
-including previously completed and empty results. Newly confirmed identities
-can contribute further targets in the same task.
+API Completion with `refresh: true` rechecks all current lookup targets.
+Use `refresh_targets` to recheck selected purposes, including saved matches and
+empty results for those purposes. Newly confirmed evidence can add further
+purposes in the same task. Concurrent tasks in the same Repository and Provider
+authority can receive the same in-flight exact response. Each task qualifies
+that response against its own Paper and settles under its own authority.
+Cancelling one subscriber leaves any other authorized subscriber in place.
 If the terminal write fails after resources settle, an explicit operation can
 settle the original task on the same physical Repository before continuing.
 Read shows the observed terminal outcome and the storage error while that

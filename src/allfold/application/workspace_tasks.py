@@ -88,6 +88,11 @@ class CapturedTaskInputs:
     def credential(self, provider):
         return self._configuration.credential(provider)
 
+    def provider_context(self, providers):
+        """Identify the physical Repository lifetime and the captured Provider authority."""
+        return (self.workspace_database, self._epochs[0],
+                tuple((name, self._epochs[5].get(name, 0)) for name in sorted(providers)))
+
     def verify(self, *, service_ids=(), providers=(), browser=False, authentication=False, workspace=True):
         self._host._verify_authority(service_ids, providers, self._epochs,
             browser=browser, authentication=authentication, workspace=workspace)

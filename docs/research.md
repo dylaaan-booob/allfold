@@ -55,7 +55,7 @@ See [Codex MCP configuration](https://developers.openai.com/codex/mcp).
 | `research_search` | Run one native Provider query. Keep the `search_id` for a Workspace-owned execution. Concept Lookup, Count and Group By return bounded results in the call. |
 | `research_cancel` | Request cancellation by the same target and Search ID. Read History for the outcome. |
 | `research_screen` | Select and Exclude by Staging or Paper ID, undo Exclusion and reset Staging. |
-| `research_complete_metadata`, `research_retry_completion` | Start API or Web Completion, recheck API targets with `refresh: true`, or retry a settled task. |
+| `research_complete_metadata`, `research_retry_completion` | Start API or Web Completion, recheck API targets, or retry a settled task. |
 | `research_acquire_material`, `research_material_handoff` | Acquire, repair or replace a Body or Supplement by Download or local handoff. |
 | `research_locate_material` | Locate an original or current processed result for use with local file tools. |
 | `research_process_material` | Retry or reprocess the current PDF using its observed processing task ID. |
@@ -105,10 +105,16 @@ namespace and value, and its `paper_id` if saved. A confirmed preprint
 represented by the same Paper reports its shared UUID. An unresolved peer
 has a null `paper_id`. The `dates` group reports `first_public_at` from
 qualified public release evidence. The bibliography's publication date
-describes the current version. Both groups read
-local evidence. A `paper` Read that resolves to a saved Paper includes
-`paper.materials` with paged originals, processing states and acquisition tasks.
-`completion` reads its most recent Metadata Completion status.
+describes the current version. Both groups read local evidence. A `paper`
+Read that resolves to a saved Paper includes `paper.materials` with paged
+originals, processing states and acquisition tasks.
+`completion` reads the Paper's most recent Metadata Completion status and
+`lookup_targets`, the current plan derived from saved Paper evidence. Each
+target contains `provider`, `namespace`, `identifier` and `capability`.
+For an API recheck, pass a nonempty subset as `refresh_targets`, or pass
+`refresh: true` to recheck the entire plan. The selected purposes bypass
+their saved matches and empty results. New purposes derived during a
+selective recheck use ordinary capability coverage.
 
 Select the relevant records with
 `{"action":"select","records":[{"staging_id":"<Staging UUID>"}]}` in

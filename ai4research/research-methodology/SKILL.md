@@ -43,13 +43,13 @@ description: 围绕科研问题开展领域与前沿调查、论文阅读、概�
 
 ## Allfold 业务边界
 
-专业文献查询、筛选和共享材料操作优先复用已获授权的本机 Streamable HTTP Research MCP。先按需查看当前工具 schema 与 `research_read` 的 `query_guide`。本版 14 个工具中，访问状态由 `research_read` 的 `access` scope 提供，Prepare 是单独操作。MCP 连接、本地文件读取、浏览器交互各自需要实际能力及授权。沿用现有配置及 Provider、费用和资源范围。Enable 的授权可跨正常重启，Rotate 或 Disable 会使旧授权失效；禁用后再启用使用新授权。需要恢复连接时由可信设置处理，不读取或传递秘密、扩大网络访问或购买额度。
+专业文献查询、筛选、共享材料和研究笔记优先使用已获授权的本机 Streamable HTTP Research MCP。参数以当前工具 schema 为准，查询前读 `research_read` 的 `query_guide`。MCP 连接、本地文件读取、浏览器交互各自需要实际能力及授权。沿用现有配置及 Provider、费用和资源范围。Enable 的授权可跨正常重启。Rotate 或 Disable 会使旧授权失效，禁用后再启用使用新授权。需要恢复连接时由可信设置处理，不读取或传递秘密、扩大网络访问或购买额度。
 
 | 操作对象 | 如何确定目标 |
 |---|---|
 | Repository | 由正常业务 Read 确定当前绑定与 `repository_id`。不同数据目录中的 Paper 和材料各自管理。使用现有 Repository 时不为读操作重建存储或索引。 |
-| Workspace | 主题、Context、Search History、Staging、成员和 Exclusions 属于指定的 `repository_id`、`workspace_id`。首次创建按实际 schema 提供 Repository 目标。 |
-| 共享 Paper / Material | 书目、标识、版本、日期、原件、处理结果及任务属于 `repository_id`、`paper_id`。再按操作核对材料、任务、尝试或结果身份。 |
+| Workspace | 主题、Workspace Note、Search History、Staging、成员和 Exclusions 属于指定的 `repository_id`、`workspace_id`。首次创建按实际 schema 提供 Repository 目标。 |
+| 共享 Paper / Material | 书目、标识、版本、日期、Paper Note、原件、处理结果及任务属于 `repository_id`、`paper_id`。再按操作核对材料、任务、尝试或结果身份。 |
 | 应用配置 | 来源配置、Access Services、Prepare、Provider 与 MCP 授权属于应用。查应用级 Access 无需活动 Workspace。 |
 
-前端选中项不能确定写入对象，切换主题也不改变原任务的归属。材料方法负责具体访问与任务恢复，文献方法负责查询和筛选。若只有指定文本，先利用实际可读材料回答。Allfold 或相关来源暂时不可用时，用可读材料推进并记录证据缺口。收到恢复反馈或观察到恢复迹象时，按[中断后的接续](references/methods/literature-research.md#中断后的接续)核对已有记录，继续取得仍需要的证据。
+按显式目标操作，切换主题不改变原任务的归属。接续主题、复用单篇笔记或受托修订时，按需[读取与保存研究笔记](references/methods/knowledge-integration.md#读取与保存研究笔记)。若只有指定文本，先利用实际可读材料回答。Allfold 或相关来源暂时不可用时，用可读材料推进并记录证据缺口。收到恢复反馈或观察到恢复迹象时，按[中断后的接续](references/methods/literature-research.md#中断后的接续)核对已有记录，继续取得仍需要的证据。
