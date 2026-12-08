@@ -38,6 +38,14 @@ Create a GitHub issue.
 
 Read it as in **Read an issue** above.
 
+## Integrating spec tickets
+
+For `implement-spec` handoffs that only need a fast-forward and diff check,
+reuse the same Codex merger subagent. Give that merger one ready handoff at a
+time. It checks the current integration tip, uses `git merge --ff-only`, and
+reports the resulting commit before taking the next handoff. Give conflicts
+and handoffs that require combined verification a dedicated integration task.
+
 ## Wayfinding operations
 
 Used by `/wayfinder`. The **map** is a single issue with **child** issues as tickets.
