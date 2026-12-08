@@ -278,6 +278,7 @@ def _version_refs(metadata):
 
 @dataclass(frozen=True)
 class _VersionPaper:
+    repository_id: UUID
     id: UUID
     metadata: PaperMetadata
     identities: tuple[DirectIdentity, ...]
@@ -473,7 +474,7 @@ class PaperRepository:
                 return None
             raise PaperDatabaseCorrupt('Missing Paper version metadata')
         primary = DirectIdentity(row['primary_namespace'], row['primary_value']) if row['primary_namespace'] else None
-        return _VersionPaper(paper_id, self._literature_metadata(row['payload']),
+        return _VersionPaper(self.repository_id, paper_id, self._literature_metadata(row['payload']),
                              self._paper_identities(connection, paper_id), primary)
 
     def _project_versions(self, connection, papers, *, complete=False):
