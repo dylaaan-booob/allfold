@@ -21,4 +21,4 @@ def fill_missing_abstract(registry, repository_id, paper_id, revision, abstract)
             paper = repository.get(paper_id)
             if missing_abstract_revision(paper) != revision:
                 raise StaleWriteError('The Abstract is no longer missing or editable')
-            return repository.fill_missing_abstract(paper.token, abstract)
+            return repository.fill_missing_abstract(paper.token, abstract, expected_target=paper.primary_identity)

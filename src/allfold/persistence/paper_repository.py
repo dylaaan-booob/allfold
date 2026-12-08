@@ -2211,12 +2211,13 @@ class PaperRepository:
         if any(not discovery_target_matches(item, keys) for item in facts):
             raise IdentityConflict("PDF discovery facts do not belong to this Paper's direct identities")
 
-    def fill_missing_abstract(self, token: WriteToken, abstract: str) -> PaperRecord:
+    def fill_missing_abstract(self, token: WriteToken, abstract: str, *, expected_target=None) -> PaperRecord:
         if not isinstance(abstract, str) or not abstract.strip():
             raise ValueError('Enter a nonempty Abstract')
         with self._database.transaction(write=True) as connection:
             paper = self._require_token(connection, token)
-            if token.abstract_generation != paper.abstract_generation or (paper.metadata.abstract or '').strip():
+            if (expected_target is not None and expected_target not in paper.target_identities
+                    or token.abstract_generation != paper.abstract_generation or (paper.metadata.abstract or '').strip()):
                 raise StaleWriteError('The Abstract is no longer missing or editable')
             metadata = paper.metadata.model_copy(update={'abstract': abstract})
             connection.execute("UPDATE paper_metadata SET payload = ?, abstract_generation = abstract_generation + 1 WHERE paper_id = ?",

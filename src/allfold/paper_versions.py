@@ -82,6 +82,8 @@ def native_version_links(metadata, identities):
 
 def qualified_version_link(preprint, preprint_keys, formal, formal_keys):
     """A native relation must name the pair without competing formal claims."""
+    if preprint_keys & formal_keys:
+        return False
     claims = native_version_links(preprint, preprint_keys)
     if claims:
         return all(keys & formal_keys for keys in claims)
