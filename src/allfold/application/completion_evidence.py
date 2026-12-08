@@ -9,7 +9,7 @@ from allfold.canonicalize import completion_metadata
 from allfold.identifiers import strong_identifiers
 from allfold.models import EvidenceDateKind, ExternalIds, MetadataLookup, MetadataSource, ProviderWorkEvidence
 from allfold.paper_dates import collect_dates, first_public_date
-from allfold.paper_versions import linked_version_records
+from allfold.paper_versions import linked_version_records, native_version_links
 from allfold.pdf_facts import discovery_facts_from_records
 from allfold.persistence.paper_models import DirectIdentity, PaperMetadata, SearchCandidate
 from allfold.source_identity import PreprintPlatform
@@ -30,28 +30,38 @@ def lookup_targets(paper):
     """Plan ordinary and native capabilities for the Paper itself."""
     metadata = paper.metadata
     preprint = metadata.effective_publication_type == 'preprint'
-    direct = {(item.namespace, item.value) for item in paper.identities}
+    direct = {(item.namespace, item.value) for item in paper.target_identities}
     has_pmid = any(namespace == 'pmid' for namespace, _ in direct)
     requests = set()
     for namespace, value in direct:
         if namespace == 'doi':
             requests.add(LookupTarget('crossref', 'doi', value, 'exact'))
             if not preprint:
-                if not any(key == 'openalex' for key, _ in direct):
+                if not metadata.openalex_works:
                     requests.add(LookupTarget('openalex', 'doi', value, 'work'))
                 if metadata.effective_publication_type == 'journal' and not metadata.abstract and not has_pmid:
                     requests.add(LookupTarget('pubmed', 'doi', value, 'doi-confirmation'))
-        elif namespace == 'pmid':
-            requests.add(LookupTarget('pubmed', 'pmid', value, 'fetch'))
-        elif namespace == 'openalex':
-            requests.add(LookupTarget('openalex', namespace, value, 'work'))
-        elif namespace == 'europe_pmc':
-            requests.add(LookupTarget('europe_pmc', namespace, value, 'native' if value.startswith('PPR:') else 'core'))
-        elif namespace in {'arxiv', 'biorxiv', 'medrxiv'}:
-            requests.add(LookupTarget(namespace, 'arxiv' if namespace == 'arxiv' else 'doi', value, 'native'))
+        elif lookup := _version_lookup(namespace, value):
+            requests.add(lookup)
     if preprint and isinstance(source := metadata.source_identity, PreprintPlatform) and source.platform in {'biorxiv', 'medrxiv'}:
         requests.update(LookupTarget(source.platform, 'doi', value, 'native') for ns, value in direct if ns == 'doi')
+    requests.update(LookupTarget('openalex', 'openalex', value, 'work') for value in metadata.openalex_works)
+    links = set().union(*native_version_links(metadata, direct))
+    links.update((item.namespace, item.value) for item in metadata.preprint_identities)
+    requests.update(lookup for namespace, value in links if (lookup := _version_lookup(namespace, value)))
     return requests
+
+
+def _version_lookup(namespace, value):
+    if namespace == 'doi':
+        return LookupTarget('crossref', namespace, value, 'exact')
+    if namespace == 'pmid':
+        return LookupTarget('pubmed', namespace, value, 'fetch')
+    if namespace == 'europe_pmc':
+        return LookupTarget('europe_pmc', namespace, value, 'native' if value.startswith('PPR:') else 'core')
+    if namespace in {'arxiv', 'biorxiv', 'medrxiv'}:
+        return LookupTarget(namespace, 'arxiv' if namespace == 'arxiv' else 'doi', value, 'native')
+    return None
 
 
 def satisfied_targets(lookups):
@@ -75,7 +85,7 @@ def lookup_batch(client, targets, cancel_event):
 
 
 def _saved_evidence(paper, metadata):
-    direct = {item.namespace: item.value for item in paper.identities}
+    direct = {item.namespace: item.value for item in paper.target_identities}
     if paper.primary_identity is not None:
         direct[paper.primary_identity.namespace] = paper.primary_identity.value
     return ProviderWorkEvidence(
@@ -96,7 +106,7 @@ def _record_matches_family(paper, record):
 
 def qualify_records(paper, target, values):
     """Qualify each exact response against its requested target and saved family."""
-    keys = {(item.namespace, item.value) for item in paper.identities}
+    keys = {(item.namespace, item.value) for item in paper.target_identities}
     root = (target.namespace, target.identifier)
     accepted, unrelated = EvidenceIndex(values).partition({root})
     direct, linked = [], []
@@ -104,8 +114,11 @@ def qualify_records(paper, target, values):
     previous_by_namespace = {namespace: {value for key, value in keys if key == namespace}
                              for namespace in ('doi', 'pmid', 'arxiv', 'biorxiv', 'medrxiv')}
     for record in accepted:
-        identifiers = strong_identifiers(record.external_ids)
+        identifiers = {key for key in strong_identifiers(record.external_ids) if key[0] != 'openalex'}
         if not identifiers & keys:
+            if target.namespace == 'openalex':
+                conflict = True
+                continue
             # A related publication cannot supply ordinary fields or direct aliases.
             # Native details also have to agree with a published DOI when they report one.
             if (paper.metadata.effective_publication_type != 'preprint' and record.publication_type == 'preprint'
@@ -135,7 +148,7 @@ def completion_candidate(paper, direct, linked, *, lookups=()):
     # A direct record can match a secondary alias absent from the representative snapshot.
     represented = strong_identifiers(anchor.external_ids)
     anchors = (anchor, *(anchor.model_copy(update={'external_ids': anchor.external_ids.model_copy(
-        update={alias.namespace: alias.value})}) for alias in paper.identities
+        update={alias.namespace: alias.value})}) for alias in paper.target_identities
         if (alias.namespace, alias.value) not in represented))
     linked = linked_version_records((*direct, *anchors), linked)
     records = (*direct, *linked)
@@ -155,7 +168,7 @@ def completion_candidate(paper, direct, linked, *, lookups=()):
     for record in direct:
         aliases.update(SearchCandidate.native_version_identities(record))
     identities = tuple(sorted(aliases))
-    known = {(item.namespace, item.value) for item in (*paper.identities, *identities)}
+    known = {(item.namespace, item.value) for item in (*paper.target_identities, *identities)}
     metadata = PaperMetadata.from_canonical(canonical, records=records)
     return metadata.model_copy(update={
         'lookups': tuple(lookups),

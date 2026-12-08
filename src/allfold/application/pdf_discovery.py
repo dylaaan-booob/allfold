@@ -20,7 +20,7 @@ from allfold.source_identity import PreprintPlatform
 
 def saved_pdf_target(paper):
     """Capture direct identity and only source evidence bound to that Paper."""
-    direct = tuple((item.namespace, item.value) for item in paper.identities)
+    direct = tuple((item.namespace, item.value) for item in paper.target_identities)
     primary = paper.primary_identity
     doi = primary.value if primary is not None and primary.namespace == 'doi' else None
     content_type = {'journal': 'journal-article', 'conference': 'conference-paper',

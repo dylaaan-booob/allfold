@@ -147,6 +147,7 @@ class _SearchJob:
     settled: Event = field(default_factory=Event)
     stop_reason: str | None = None
     state: str = 'running'
+    completion_changes: dict = field(default_factory=dict)
 
     def stop(self, reason):
         if self.stop_reason is None:
@@ -314,8 +315,8 @@ class ResearchService:
             return {'search': history, **_page(items, query)}
         raise ValueError('Unsupported Read scope')
 
-    def complete_metadata(self, target: PaperTarget, operation: Literal['api', 'web']):
-        return self.completion.start(target.repository_id, target.paper_id, operation)
+    def complete_metadata(self, target: PaperTarget, operation: Literal['api', 'web'], refresh=False):
+        return self.completion.start(target.repository_id, target.paper_id, operation, refresh=refresh)
 
     def retry_completion(self, target: PaperTarget, task_id: UUID):
         return self.completion.retry(target.repository_id, target.paper_id, task_id)
@@ -592,7 +593,8 @@ class ResearchService:
         with self.host.research_repository(job.inputs, expected_repository_id=target.repository_id) as repository:
             self._guard(job)
             repository.save_search_batch(target.workspace_id, job.search_id, candidates,
-                                         retrieved_count=retrieved, matched_count=matched_total)
+                                         retrieved_count=retrieved, matched_count=matched_total,
+                                         completion_changes=job.completion_changes if self.completion else None)
 
     def _save_relations(self, job, count, unresolved, truncated):
         target = job.target
@@ -702,3 +704,6 @@ class ResearchService:
                     self._jobs.pop(job.search_id, None)
                     registration.release()
                     job.settled.set()
+                if self.completion is not None and not job.cancel.is_set():
+                    for before, after in job.completion_changes.values():
+                        self.completion.start_enriched(job.target.repository_id, before, after)

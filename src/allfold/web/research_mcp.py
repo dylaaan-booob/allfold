@@ -198,9 +198,10 @@ def install_research_mcp(app, service, *, authority, valid_csrf, publish):
         return await call(ctx, service.create_workspace, name, repository_id, command=True)
 
     @sdk.tool(structured_output=True)
-    async def research_complete_metadata(target: PaperTarget, operation: Literal['api', 'web'], ctx: Context) -> dict[str, Any]:
-        """Start API Completion or Web Completion on a shared Paper. Read scope completion for its outcome."""
-        return await call(ctx, service.complete_metadata, target, operation, command=True)
+    async def research_complete_metadata(target: PaperTarget, operation: Literal['api', 'web'],
+                                         ctx: Context, refresh: bool = False) -> dict[str, Any]:
+        """Start Metadata Completion on a shared Paper. Use refresh to recheck API lookup targets."""
+        return await call(ctx, service.complete_metadata, target, operation, refresh, command=True)
 
     @sdk.tool(structured_output=True)
     async def research_retry_completion(target: PaperTarget, task_id: UUID, ctx: Context) -> dict[str, Any]:

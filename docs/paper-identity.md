@@ -1,58 +1,40 @@
 # Paper identity
 
-A stable repository-generated UUID identifies a formal Paper. Any number of
-Research Workspaces can refer to it through formal membership. The first
-formal admission requires a title and a reliable direct identity. Matching and
-membership are committed together. Identifiers confirmed to have different
-saved owners cause the entire operation to fail.
+A stable Repository-generated UUID identifies a Paper. Research Workspaces
+refer to it through formal membership. Select requires a title and a reliable
+identity for a concrete publication record or native preprint family. DOI,
+PubMed, WoS and supported native preprint identifiers can qualify. OpenAlex
+Work IDs locate candidates and target Exact Lookup. A Work-only candidate
+can remain in Staging until a lookup supplies a qualifying identity.
 
-Namespaced direct identities use the shared normalizers. DOI, PubMed,
-OpenAlex, WoS and supported native preprint IDs qualify as direct evidence.
-Preprint versions in one native family share a Paper. A relationship between a
-preprint and a formal publication is saved separately. References, Citations,
-Related Works and other scholarly relations remain Paper metadata and cannot
-create or merge a formal Paper. Titles, author names and source similarity
-also confer no identity authority.
+A Paper can represent a formal publication and its reliably confirmed
+preprint versions. Search, Select and Metadata Completion use native version
+evidence to qualify the association. An OpenAlex hosted location, a scholarly
+reference, or a resemblance in title or authors can guide discovery. The
+native relationship must identify the concrete versions. Competing formal
+targets and conflicting saved UUIDs retain separate ownership.
 
-The persisted primary identity controls display and direct PDF query targets.
-Reliable aliases can be matched without redefining the primary or tying it to
-a Workspace. Direct Work identity and target-bound PDF facts qualify repository
-copies of a formal Paper. A standalone preprint can use official body links
-for its own captured native identity. A hosted preprint related to a formal
-publication belongs to the corresponding preprint Paper.
-See [PDF discovery](pdf-source-discovery.md).
+Promotion rechecks both identities in one Repository transaction and adopts
+the formal bibliography and its primary identity. The same UUID retains
+Workspace memberships, subject to existing exclusions, along with materials
+and other Paper-owned state. The identity index includes each confirmed
+version. The main bibliography and resource acquisitions target the current
+publication version. A material records its actual source.
 
-`PaperMetadata` records source bibliography and actual Source Identity, which
-supports journal ISSNs, OpenAlex Source IDs and fixed native preprint platforms.
-A Paper can retain its journal or conference name when its source cannot be
-identified reliably. Metadata provenance identifies the Provider records that
-supplied facts. Access Service identifies the saved route to obtain authorized
-content. Library following uses an independent global ISSN scope.
+`PaperMetadata` stores the actual Source Identity and Provider provenance.
+A venue name can remain available when its Source Identity is unknown.
+Access Service identifies a saved route for authorized content. Library
+following uses an independent configured source scope.
 
-Ordinary dates normalize months and days and retain distinct qualified dates.
-A bibliographic year retains year precision. Independent preprint relations,
-native versions and date evidence are separate from bibliographic publication
-date. One explicit native version relationship can bind a preprint and formal
-Paper. The current Repository resolves the peer through saved direct identities
-in either direction. When the peer is absent, the observed native identifier
-remains available. Version relationships contribute no memberships or
-retention authority. A commit that changes a saved peer's projected relationship
-or First Public also advances that peer's revision and invalidates its view.
+Publication Date reports the current version's bibliography date.
+First Public reports the earliest reliable public release of the Paper and
+its qualified versions. Formal publication and native preprint v1 dates
+are eligible at their saved precision. A native later revision dated
+unambiguously before v1 disqualifies that v1 date. Received, Accepted
+and later preprint revision dates retain their independent meanings.
 
-`first_public_at` is the earliest reliable first-public event currently known
-for the Paper and its explicitly related versions. Formal publication and
-native preprint v1 dates qualify at their saved precision. Received, Accepted
-and later preprint revision dates retain their independent meanings. Saved v1
-evidence matched to an explicit relation can supply First Public before the
-peer is saved. A later native version dated unambiguously before v1 disqualifies
-that v1 date. Other qualified preprints and formal publication dates remain
-eligible.
-
-The body association, material generation and historical acquisition live on
-the shared Paper. Metadata updates use their original Repository/Paper write
-token and, for abstract updates, the relevant field generation. Historical
-body acquisition freezes ordinary Paper metadata even if the original later
-disappears. Qualified Search, Exact Lookup and Select can still record explicit
-version relationships, independent first-version dates and an earlier First Public.
-These operations use observed later revisions to qualify incoming v1 evidence.
-A later revision observed on its own during a frozen lookup remains transient.
+Metadata updates keep the captured Repository and Paper authority alongside
+abstract field validation. Same-version evidence can fill fields and add
+provenance, identity aliases or independent dates after Body acquisition.
+Existing abstract text is protected against stale enrichment. Promotion
+adopts the abstract supplied by the formal version's evidence.

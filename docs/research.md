@@ -55,7 +55,7 @@ See [Codex MCP configuration](https://developers.openai.com/codex/mcp).
 | `research_search` | Run one native Provider query. Keep the `search_id` for a Workspace-owned execution. Concept Lookup, Count and Group By return bounded results in the call. |
 | `research_cancel` | Request cancellation by the same target and Search ID. Read History for the outcome. |
 | `research_screen` | Select and Exclude by Staging or Paper ID, undo Exclusion and reset Staging. |
-| `research_complete_metadata`, `research_retry_completion` | Start API or Web Completion, or retry a settled task. |
+| `research_complete_metadata`, `research_retry_completion` | Start API or Web Completion, recheck API targets with `refresh: true`, or retry a settled task. |
 | `research_acquire_material`, `research_material_handoff` | Download a body or selected Supplement, or import a local file through a handoff. |
 | `research_locate_material` | Locate an original or current processed result for use with local file tools. |
 | `research_process_material` | Retry or reprocess the current PDF using its observed processing task ID. |
@@ -100,9 +100,11 @@ abstract. A `paper` Read accepts one `paper_id` or `staging_id`. Request the
 `abstract`, `terms`, `dates`, `relations` or `sources` field groups only as
 needed. The `relations` group includes `version_relations` for a saved Paper.
 Each entry gives the peer's role (`preprint` or `published`), identifier
-namespace and value, and its `paper_id` if saved. An unresolved peer has a null
-`paper_id`. The `dates` group reports the earliest reliable known
-`first_public_at`, including qualified dates on saved peers. Both groups read
+namespace and value, and its `paper_id` if saved. A confirmed preprint
+represented by the same Paper reports its shared UUID. An unresolved peer
+has a null `paper_id`. The `dates` group reports `first_public_at` from
+qualified public release evidence. The bibliography's publication date
+describes the current version. Both groups read
 local evidence. A `paper_id` Read includes `paper.materials` with paged
 original facts, processing states and acquisition tasks.
 `completion` reads its most recent Metadata Completion status.
@@ -110,7 +112,10 @@ original facts, processing states and acquisition tasks.
 Select the relevant records with
 `{"action":"select","records":[{"staging_id":"<Staging UUID>"}]}` in
 `research_screen`'s `request`. The same command accepts a `paper_id` from
-`library_papers`, which adds the existing shared Paper. Excluding a Paper acts
+`library_papers`, which adds the existing shared Paper. A Staging result with
+only an OpenAlex Work ID requires a qualifying publication or native preprint
+identifier. Use OpenAlex Exact Lookup by the observed Work ID to seek more
+evidence. Excluding a Paper acts
 on the target Workspace. Select, Exclude and Undo Exclusion accept explicit
 batches. Reset ends active Searches with History and discards
 temporary screening records and their History links. It preserves the query,
@@ -167,9 +172,9 @@ Use Download or Import to acquire a body or recover a missing original.
 An available body offers Open and Locate. Materials lets you import a local
 Supplement or copy the path to an existing original or current Markdown
 result. Metadata Completion and automatic processing may show progress or an
-issue in Paper Info. A reader can supply a missing Abstract before the first
-body acquisition. An existing or frozen Abstract is preserved, including
-after a previously acquired body goes missing.
+issue in Paper Info. A reader can supply a missing Abstract. Same-version
+enrichment preserves an existing Abstract, and Promotion adopts the formal
+bibliography.
 
 Use `repository_id` and `paper_id` as the target for a shared operation. Select
 can start automatic completion. Explicit API and Web Completion and material

@@ -739,7 +739,6 @@ def create_app(config_path: Path, *, electron_bridge: ElectronBridge, diagnostic
     def valid_csrf(submitted):
         return _csrf_valid(submitted, csrf_token)
 
-    app.state.body_downloads.on_body_acquired = completion.cancel_for_body
     app.state.research = ResearchService(app.state.workspace_tasks, login=app.state.login, bridge=electron_bridge,
         browser_lock=app.state.browser_task_lock, publish=changes.publish, completion=completion,
         materials=app.state.body_downloads)

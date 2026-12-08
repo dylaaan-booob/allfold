@@ -823,7 +823,7 @@ def submit_body_download(host, paper, *, candidates=None, service_id=None, calle
                 return BodyResult('completed', current)
     primary = paper.primary_identity
     primary_doi = primary.value if primary is not None and primary.namespace == 'doi' else None
-    direct = tuple((item.namespace, item.value) for item in paper.identities)
+    direct = tuple((item.namespace, item.value) for item in paper.target_identities)
     if candidates is not None:
         candidates = tuple(candidates)
         if not candidates or not isinstance(candidates[0], PdfCandidate):
@@ -1014,7 +1014,7 @@ class BodyDownloadService:
                 transfer = (self.supplement_transport() if self.supplement_transport is not None
                             else PublicMaterialTransfer(workflow=inputs.config.workflow))
             request = _BodyRequest(paper.primary_identity, None,
-                direct=tuple((item.namespace, item.value) for item in paper.identities),
+                direct=tuple((item.namespace, item.value) for item in paper.target_identities),
                 prior_attempt=paper.download.token.attempt if paper.download else 0,
                 kind=kind, operation=operation, mode=mode, expected_material_id=expected_material_id,
                 filename=filename, source_version=source_version, url=url, import_source=source, public_transfer=transfer,

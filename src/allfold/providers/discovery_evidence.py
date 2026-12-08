@@ -141,6 +141,11 @@ def normalize_openalex(raw, _source):
         if isinstance(source_identity, SerialSource):
             source_identity = OpenAlexSource(source_id=source_id) if source_id else None
         issns = ()
+    if not preprint and doi and (doi.startswith('10.48550/arxiv.') or any(
+            ref.provider in {'biorxiv', 'medrxiv'} and ref.record_id == doi for ref in hosted)):
+        # A Work can point to a formal venue while carrying the preprint's DOI.
+        related.add(doi)
+        identifiers['doi'] = None
     conference = source_name if not preprint and venue_type == 'conference' else None
     is_journal = not preprint and venue_type in {None, 'journal'} and bool(source_name)
     work_type = 'preprint' if preprint else 'conference' if conference else 'journal' if is_journal else None

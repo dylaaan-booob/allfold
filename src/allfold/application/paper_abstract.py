@@ -7,10 +7,11 @@ from allfold.persistence.safe_write import workspace_operation_lock
 
 
 def missing_abstract_revision(paper):
-    if paper.body_acquired or (paper.metadata.abstract or '').strip():
+    if (paper.metadata.abstract or '').strip():
         return None
     authority = (paper.repository_id, paper.id, paper.metadata_generation,
-                 paper.operation_generation, paper.abstract_generation)
+                 paper.operation_generation, paper.abstract_generation,
+                 paper.primary_identity.namespace, paper.primary_identity.value)
     return hashlib.sha256(':'.join(map(str, authority)).encode('ascii')).hexdigest()
 
 

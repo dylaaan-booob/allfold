@@ -11,6 +11,7 @@ from allfold.persistence.paper_repository import InvalidPaperState, PaperReposit
 from allfold.web.app import create_app
 from electron_test_helpers import PendingBridge
 from library_application_helpers import create_paper
+from test_document_metadata import envelope
 
 
 def test_desktop_can_reset_staging_without_screening_or_editing_context(tmp_path):
@@ -56,7 +57,7 @@ def test_desktop_can_reset_staging_without_screening_or_editing_context(tmp_path
         assert [item['name'] for item in detail['workspaces']] == [topic.name]
 
 
-def test_native_import_stops_only_current_web_completion_after_body_commit(tmp_path):
+def test_native_import_leaves_current_web_completion_running_after_body_commit(tmp_path):
     config, repository_path, paper = create_paper(tmp_path, abstract='Saved before completion')
     original = tmp_path / 'selected.pdf'
     original.write_bytes(b'%PDF-1.7\nselected original')
@@ -85,7 +86,6 @@ def test_native_import_stops_only_current_web_completion_after_body_commit(tmp_p
         assert client.post(f'{route}/completion', json=body | dict(operation='web')).status_code == 404
         started = app.state.research.complete_metadata(target, 'web')
         assert bridge.dispatched.wait(2)
-        task = started.task_id.hex
         try:
             with pytest.raises(InvalidPaperState):
                 app.state.research.complete_metadata(target, 'api')
@@ -100,21 +100,24 @@ def test_native_import_stops_only_current_web_completion_after_body_commit(tmp_p
             assert accepted.status_code == 202, accepted.text
             result_id = accepted.json()['material_id']
             deadline = monotonic() + 4
-            while not bridge.cancelled_tasks and monotonic() < deadline:
+            while monotonic() < deadline:
+                with PaperRepository.open(repository_path, read_only=True) as repository:
+                    saved = repository.get(paper.id)
+                if saved.body_acquired:
+                    break
                 sleep(.01)
-            assert bridge.cancelled_tasks == [(task, task)]
-            with PaperRepository.open(repository_path, read_only=True) as repository:
-                saved = repository.get(paper.id)
-                assert saved.body_acquired and str(saved.material.material_id) == result_id
-                assert saved.completion.active
+            assert saved.body_acquired and str(saved.material.material_id) == result_id
+            assert not bridge.cancelled_tasks
+            assert saved.completion.task_id == started.task_id and saved.completion.active
         finally:
-            bridge.future.set_result({'outcome': 'retrieved', 'metadata_status': 'complete',
-                'metadata': {'abstract': None, 'dates': ['2026-03-03']}})
+            bridge.future.set_result(envelope(abstract=None, dates=[{'value': '2026-03-03', 'precision': 'day'}]))
         while app.state.workspace_tasks.active and monotonic() < deadline:
             sleep(.01)
         with PaperRepository.open(repository_path, read_only=True) as repository:
             saved = repository.get(paper.id)
-            assert saved.metadata == paper.metadata and saved.completion.status == 'cancelled'
+            assert saved.metadata.abstract == paper.metadata.abstract
+            assert saved.metadata.ordinary_dates == ('2026-03-03',)
+            assert saved.completion.status == 'completed'
         located = client.post(f'{route}/materials/{result_id}/locate', json=body)
         assert located.status_code == 200
         assert Path(located.json()['path']).read_bytes() == original.read_bytes()

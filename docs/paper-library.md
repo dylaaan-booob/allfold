@@ -35,9 +35,9 @@ in the identity transaction. For a Removed Workspace it applies on Restore.
 Research Topic, Concepts & Vocabulary, Staging and Search History are
 Workspace-owned. Staging has a separate record ID and can refer to an existing
 Paper temporarily. That association is outside formal membership and retention
-accounting. Indexed direct aliases qualify Staging and shared Paper matches.
-Select rechecks exclusions and identities before admitting a Paper and clearing
-its staging record. Alias expansion can revoke excluded membership. Scoped
+accounting. A Work-only OpenAlex result remains eligible for Exact Lookup.
+Select rechecks specific publication identities and exclusions before
+admitting the Paper and clearing matching Staging records. Alias expansion can revoke excluded membership. Scoped
 Reset clears temporary records, their temporary History links and cached
 relation facts while keeping the execution's saved counts.
 [Research Search](research.md) describes the actual Search counts and reads.
@@ -70,16 +70,17 @@ facts and original Search counts.
 ## Shared Paper fields and materials
 
 A Paper owns objective bibliography, dates and evidence, indexed terms and
-keywords, scholarly relationships and research materials. Direct IDs alone
-establish reliable identity. A formal Paper and its related preprint each
-own their metadata, memberships and originals. See [Paper identity](paper-identity.md).
+keywords, scholarly relationships and research materials. A formal record and
+its reliably confirmed preprint versions share the Paper UUID. Promotion adopts
+the formal bibliography and retains the actual Body source evidence.
+See [Paper identity](paper-identity.md).
 
 Each Paper owns one Body and independently numbered Supplements with stable
 suffixes `body`, `supplement-1`, `supplement-2`, and so on. Each material records
 its current original path, file identity, type, acquisition and source facts.
 Confirming a missing Body advances its generation and changes its current
-availability. Acquisition facts and the metadata freeze survive confirmed
-absence. Repository and file identity checks and task tokens fence stale work.
+availability. The acquisition fact survives confirmed absence. Repository and
+file identity checks and task tokens fence stale work.
 
 The current [processing state and result](document-processing.md) belong to the
 material and its associated original. Successful repair or replacement keeps

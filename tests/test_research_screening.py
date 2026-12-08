@@ -140,7 +140,7 @@ def test_exclusion_undo_keeps_search_history_without_restoring_prior_literature(
         assert repository.get_search_history(first.id, search).new_count == 1
 
 
-def test_search_only_changes_reliable_aliases_after_a_body_has_ever_been_acquired(tmp_path):
+def test_search_adds_dated_evidence_and_aliases_with_an_acquired_body(tmp_path):
     from datetime import datetime, timedelta, timezone
     from library_helpers import seed_body
 
@@ -167,7 +167,9 @@ def test_search_only_changes_reliable_aliases_after_a_body_has_ever_been_acquire
             "ordinary_dates": ("2026-01-08",), "abstract": "A different abstract"}))
         repository.save_search_batch(workspace.id, search, (candidate,), retrieved_count=1)
         current = repository.get(paper.id)
-        assert current.metadata == missing.metadata and current.material == missing.material
+        assert current.metadata.abstract == missing.metadata.abstract
+        assert current.metadata.ordinary_dates == ("2026-01-08",)
+        assert current.material == missing.material
         assert repository.match(ExternalIds(pmid="701")).id == paper.id
         assert changes[-1].paper_ids == {paper.id} and changes[-1].workspace_ids == {workspace.id}
 

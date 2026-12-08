@@ -2,7 +2,8 @@
 
 from allfold.identifiers import native_rxiv_doi, normalize_external_id, strong_identifiers
 from allfold.models import EvidenceDateKind
-from allfold.paper_dates import date_value, earliest_public_date, first_public_date, inconsistent_first_versions, preprint_identity
+from allfold.paper_dates import (aggregate_publication_date, date_value, earliest_public_date, first_public_date,
+    inconsistent_first_versions, native_publication_date, preprint_identity)
 
 
 def version_peer_identity(ref):
@@ -73,6 +74,20 @@ def explicit_version_ref(ref, identities, *, preprint):
             or _legacy_europe_pmc_preprint(ref))
 
 
+def native_version_links(metadata, identities):
+    preprint = metadata.effective_publication_type == 'preprint'
+    return tuple(version_peer_keys(ref) for ref in (*metadata.preprint_relations, *metadata.associations)
+                 if ref.kind != 'hosted_location' and explicit_version_ref(ref, identities, preprint=preprint))
+
+
+def qualified_version_link(preprint, preprint_keys, formal, formal_keys):
+    """A native relation must name the pair without competing formal claims."""
+    claims = native_version_links(preprint, preprint_keys)
+    if claims:
+        return all(keys & formal_keys for keys in claims)
+    return any(keys & preprint_keys for keys in native_version_links(formal, formal_keys))
+
+
 def preprint_date_keys(identities, refs=()):
     peers = {key for ref in refs for key in version_peer_keys(ref)}
     return {identity for key in set(identities) | peers if (identity := preprint_identity(*key)) is not None}
@@ -93,14 +108,18 @@ def preprint_dates(metadata, keys=None):
 def _attached_preprint_dates(metadata, identities, saved_peer_keys):
     refs = (ref for ref in (*metadata.preprint_relations, *metadata.associations)
             if explicit_version_ref(ref, identities, preprint=False))
-    return preprint_dates(metadata, saved_peer_keys | preprint_date_keys((), refs))
+    confirmed = {(identity.namespace, identity.value) for identity in metadata.preprint_identities}
+    return preprint_dates(metadata, saved_peer_keys | preprint_date_keys(confirmed, refs))
 
 
 def direct_first_public(metadata):
     """Read dates of this version without traversing its saved links."""
     preprint = metadata.effective_publication_type == 'preprint'
-    date = first_public_date(item for item in (*metadata.date_evidence, *metadata.preprint_evidence)
-                             if (item.kind == EvidenceDateKind.PREPRINT) == preprint)
+    evidence = tuple(item for item in (*metadata.date_evidence, *metadata.preprint_evidence)
+                     if (item.kind == EvidenceDateKind.PREPRINT) == preprint)
+    if not preprint and any(native_publication_date(item) for item in evidence):
+        evidence = tuple(item for item in evidence if not aggregate_publication_date(item))
+    date = first_public_date(evidence)
     return earliest_public_date(date, None if preprint else metadata.publication_date)
 
 
@@ -118,6 +137,8 @@ def projected_first_public(metadata, identities, peers=()):
             item for part, _ in peer_preprints for item in preprint_dates(part))
         publications = (metadata, *peer_publications)
     contradicted = {date_value(item) for item in inconsistent_first_versions(evidence)}
+    if any(native_publication_date(item) for item in metadata.date_evidence):
+        contradicted.update(date_value(item) for item in metadata.date_evidence if aggregate_publication_date(item))
     saved = metadata.first_public_at if metadata.first_public_at not in contradicted else None
     return earliest_public_date(saved, first_public_date(evidence), *(direct_first_public(part) for part in publications))
 
