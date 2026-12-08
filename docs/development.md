@@ -108,6 +108,19 @@ Provider and Session responses.
 uv run --locked pytest tests/test_research_provider_acceptance.py
 ```
 
+When changing the launcher or its startup paths, run the offline smoke from a
+source checkout with setup complete and port 18767 free.
+
+```sh
+env -i PATH="$PATH" LANG=en_US.UTF-8 \
+  electron/node_modules/.bin/electron tools/research-provider-startup-smoke.cjs
+```
+
+The smoke starts the Provider launcher, creates and reads a Research Workspace
+through authenticated MCP in its disposable Repository, and reports
+`RESEARCH PROVIDER STARTUP SMOKE PASS` after normal Main shutdown. Launch a fresh
+instance for each real Provider case.
+
 When a change needs real Provider evidence, record the revision and launch the
 disposable app from a source checkout with setup complete and port 18767 free.
 
@@ -121,8 +134,8 @@ The launcher creates a configuration and profile under the checkout's ignored
 `.work/` and a separate temporary Workspace. Set `acceptance_workspace` to the
 printed Workspace path. Enable Research MCP in that app and use its loopback
 URL. For Hirose, configure the AISTATS conference Source `S4306419146` and
-supply any required OpenAlex credential to the disposable app. Run one case
-per fresh launch. The command prompts for the MCP token or reads it from stdin.
+supply any required OpenAlex credential to the disposable app. The command
+prompts for the MCP token or reads it from stdin.
 
 ```sh
 uv run --locked python tools/research_provider_acceptance.py \
@@ -309,6 +322,13 @@ to real user data or credentials.
 different PRs and main/manual runs have separate groups.
 The `Safety checks / safety` job is defined for all configured events;
 the workflow has no path filter.
+
+For PR delivery, find the Safety checks run for the current head and wait in
+one background watcher. Confirm the PR still has the checked head when it exits.
+
+```sh
+gh run watch "$run_id" --compact --exit-status --interval 30
+```
 
 Before setup, [ci_scope.py](../tools/ci_scope.py) uses the event's commit SHAs and
 local Git history. PRs compare their merge base to head, covering the whole PR;

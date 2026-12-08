@@ -17,7 +17,10 @@ import subprocess
 # docs/pdf-source-discovery.md is an input to the PDF rule catalog contract test.
 EXPLANATORY_DOCS = frozenset({
     'AGENTS.md',
+    'GLOSSARY.md',
     'ai4research/requirements.md',
+    'docs/adr/0001-keep-one-paper-across-publication-stages.md',
+    'docs/agents/domain.md',
     'docs/agents/issue-tracker.md',
     'docs/agents/triage-labels.md',
     'docs/architecture.md',

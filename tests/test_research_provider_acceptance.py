@@ -35,6 +35,34 @@ def run_driver(access, workspace, case):
     )
 
 
+def test_provider_startup_command_creates_workspace_without_provider_requests(tmp_path):
+    requests = []
+
+    def respond(request):
+        requests.append(request.url.host)
+        raise AssertionError("Startup preflight is offline")
+
+    workspace = tmp_path / "workspace"
+    with research_server(tmp_path, respond) as (ui, csrf):
+        access = mcp_action(ui, csrf, "enable")
+        result = run_driver(access, workspace, "startup")
+        assert result.returncode == 0, result.stderr
+        evidence = json.loads(result.stdout)
+        assert evidence["case"] == "startup"
+
+        async def read_back():
+            async with mcp_session(access) as session:
+                return await research_read(session, "workspaces")
+
+        observed = asyncio.run(read_back())
+        assert observed["repository_id"] == evidence["repository_id"]
+        created, = observed["items"]
+        assert created["id"] == evidence["workspace_id"]
+
+    assert (workspace / "papers.sqlite").is_file()
+    assert requests == []
+
+
 @pytest.mark.parametrize("case,pdf_url,title", [("hirose", PDF, TITLE), ("emcee", EMCEE_URL, EMCEE_TITLE)],
                          ids=["hirose", "emcee"])
 def test_provider_acceptance_command_reads_the_formal_pdf_via_public_mcp(tmp_path, case, pdf_url, title):

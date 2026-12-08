@@ -1,4 +1,4 @@
-"""Check a formal Body through the public Research MCP in a disposable Repository."""
+"""Check startup and formal Body acquisition through the public Research MCP."""
 
 import argparse
 import asyncio
@@ -15,6 +15,8 @@ import httpx
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 import pymupdf
+
+from allfold.persistence.paper_database import DATABASE_NAME
 
 
 AISTATS = "S4306419146"
@@ -84,16 +86,27 @@ async def search(session, target, query, namespace, identifier):
     return matches[0]["staging_id"]
 
 
+async def create_workspace(session, name):
+    created = await call(session, "create_workspace", name=name, repository_id=None)
+    return {"repository_id": created["repository_id"], "workspace_id": created["workspace"]["id"]}
+
+
+async def check_startup(session, workspace):
+    target = await create_workspace(session, "Provider startup smoke")
+    observed = await read(session, "workspaces", repository_id=target["repository_id"])
+    require(observed["repository_id"] == target["repository_id"]
+            and any(row["id"] == target["workspace_id"] for row in observed["items"]),
+            "The newly created Research Workspace is missing from Read")
+    require((workspace / DATABASE_NAME).is_file(), "The disposable Workspace has no Repository database")
+    return dict(case="startup", **target)
+
+
 async def select_publication(session, case, expected):
-    workspaces = await read(session, "workspaces")
-    require(workspaces["repository_id"] is None and not workspaces["items"],
-            "Start with a fresh disposable Repository")
     if case == "hirose":
         sources = (await read(session, "configured_sources"))["items"]
         require(any(row["key"] == f"openalex:{AISTATS}" and row["source_type"] == "conference" for row in sources),
                 "Configure the AISTATS conference Source in the disposable app")
-    created = await call(session, "create_workspace", name=f"Acceptance {case}", repository_id=None)
-    target = {"repository_id": created["repository_id"], "workspace_id": created["workspace"]["id"]}
+    target = await create_workspace(session, f"Acceptance {case}")
     if case == "hirose":
         discovered = await search(session, target, {
             "query_type": "keyword", "provider": "openalex", "scope": "conference", "source_ids": [AISTATS],
@@ -154,6 +167,11 @@ def inspect_pdf(path, workspace, expected):
 async def exercise(session, args):
     initialized = await session.initialize()
     require(initialized.serverInfo.name == "Allfold Research", "Expected the local Allfold Research MCP")
+    workspaces = await read(session, "workspaces")
+    require(workspaces["repository_id"] is None and not workspaces["items"],
+            "Start with a fresh disposable Repository")
+    if args.case == "startup":
+        return await check_startup(session, args.workspace)
     expected = PUBLICATIONS[args.case]
     target = await select_publication(session, args.case, expected)
     paper, body, task = await released_body(session, target)
@@ -193,7 +211,7 @@ async def run(args, token):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--case", choices=PUBLICATIONS, required=True)
+    parser.add_argument("--case", choices=("startup", *PUBLICATIONS), required=True)
     parser.add_argument("--mcp-url", required=True, help="Loopback Research MCP URL from the disposable app")
     parser.add_argument("--workspace", required=True, type=Path, help="The disposable app's Workspace directory")
     parser.add_argument("--timeout", type=int, default=120, help="Acceptance deadline in seconds")
