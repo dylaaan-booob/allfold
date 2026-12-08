@@ -302,7 +302,9 @@ the Library snapshot. Access changes that can affect a Paper publish
 `scope` from the [Research tools guide](research.md), a Repository UUID where
 appropriate, and the target Workspace, Search or record IDs when applicable.
 Collections accept `limit` and `offset`. Repeat `fields` for requested Paper
-detail groups.
+detail groups. Set `fields=abstract` to include the saved abstract on
+LiteratureSummary lists, including Library Papers filtered by `source_key`.
+Each list returns the three [saved evidence facts](research.md#evidence-availability).
 
 Send JSON to `POST /api/research/workspaces/actions/{cancel|reset-staging}`
 with `target` containing `repository_id` and `workspace_id`. Cancel also
@@ -329,7 +331,8 @@ Workspace selection filters visible IDs. Absence from that list is only a
 membership fact. The shared Paper cache keeps its own snapshot revision and
 the connection's Repository context.
 
-`GET /api/ui/workspace` reads the global Paper snapshot.
+`GET /api/ui/workspace` reads the global Paper snapshot with the same saved
+evidence fields used in the Workspace and Library Papers Index.
 `GET /api/research/workspaces` reads the Research Workspace catalog.
 `GET /api/research/workspaces/{workspace_id}` takes the Repository ID and
 reads that Workspace's membership IDs and exclusions.

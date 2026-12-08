@@ -233,11 +233,12 @@ function materialButton(label,run) {
   button.addEventListener('click',run);return button;
 }
 const documentStatusLabels={pending:'等待转换',queued:'等待转换',running:'转换中',
-  failed:'转换失败',cancelled:'转换已取消',interrupted:'转换已中断'};
+  failed:'最近一次转换失败',cancelled:'最近一次转换已取消',interrupted:'最近一次转换已中断'};
 async function copyMaterialLocation(paper,item,processing) {
   const selection=processing?{representation:'processed',result_id:processing.result_id}:{};
   const result=await paperCommand(paper,`materials/${item.material_id}/locate`,selection);
   if(result?.status==='missing')allfoldUI.notice(processing?'处理结果文件缺失。':'材料原件缺失。');
+  if(result?.status==='uncheckable')allfoldUI.notice(processing?'无法核查处理结果文件。':'无法核查材料原件。');
   if(!result?.path)return;
   try{await navigator.clipboard.writeText(result.path);allfoldUI.notice(processing?'已复制 Markdown 路径。':'已复制原件路径。');}
   catch{allfoldUI.notice('无法复制材料路径。');}
@@ -246,13 +247,11 @@ function showMaterials(page,paper) {
   $('paper-material-list').replaceChildren(...page.items.map(item=>{
     const row=document.createElement('li');
     const processing=item.processing;
-    row.textContent=[item.kind==='body'?'正文':item.display_name || 'Supplement',item.source_version,item.source_url,
-      item.available===false?'原件缺失':item.available===null?'原件可用性未知':null,
+    row.textContent=[item.kind==='body'?'正文':item.display_name || 'Supplement',
+      ...window.researchPanel.materialEvidence(item),item.source_url,
       processing && documentStatusLabels[processing.status],processing?.reason,...(processing?.warnings || [])].filter(Boolean).join(' · ');
     if(item.available!==false)row.append(materialButton('复制原件路径',()=>void copyMaterialLocation(paper,item)));
-    if(processing?.result_available)row.append(materialButton('复制 Markdown 路径',()=>void copyMaterialLocation(paper,item,processing)));
-    if(processing?.result_id && !processing.result_available)row.append(document.createTextNode(
-      processing.result_available===false?'处理结果文件缺失':'处理结果可用性未知'));
+    if(processing?.result_id && processing.result_available!==false)row.append(materialButton('复制 Markdown 路径',()=>void copyMaterialLocation(paper,item,processing)));
     if(processing?.can_cancel)row.append(materialButton('取消转换',()=>void paperCommand(paper,'tasks/cancel',{
       task_id:processing.task_id,material_id:item.material_id})));
     return row;

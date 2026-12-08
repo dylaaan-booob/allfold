@@ -113,6 +113,10 @@ version-affecting write. To return to a build that predates the index, restore
 a Repository snapshot from before the upgrade.
 Research list queries project the requested pages and optional abstracts in
 SQLite. Shared Paper metadata supplies summary abstracts for matched records.
+The list projection also reads the current Body association, the processing
+result attached to that original and the Paper Note's saved content flag.
+This snapshot is shared with the desktop Papers Index. Material details check
+the original and current result independently at their managed locations.
 True Repository path changes drain Repository work and advance the shared
 read context. Research Workspace selection changes the list projection while
 shared task authority and Paper IDs persist.

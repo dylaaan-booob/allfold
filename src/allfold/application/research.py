@@ -265,6 +265,7 @@ class ResearchService:
         if scope == 'workspaces':
             return _page(repository.list_workspaces(active_only=True, **paging), query)
         if scope == 'library_papers':
+            paging['include_abstract'] = 'abstract' in query.fields
             if query.source_key is not None:
                 configuration, _ = self.host.capture_paper_configuration()
                 def select_source(facts):
@@ -277,16 +278,16 @@ class ResearchService:
             ref = RecordRef(staging_id=query.staging_id, paper_id=query.paper_id)
             if ref.staging_id is not None and workspace is None:
                 raise ValueError('A staging record requires workspace_id')
-            registry = self.host.peek() if ref.paper_id is not None else None
+            registry = self.host.peek()
             gate = registry.paper_gate() if registry is not None and registry._identity == repository.database_identity else nullcontext()
             with gate:
                 detail = repository.get_literature(workspace, **ref.model_dump(),
                     include_versions=bool({'dates', 'relations'}.intersection(query.fields)))
                 paper = _record_detail(detail, query.fields)
-                if ref.paper_id is not None:
-                    paper['workspaces'] = repository.paper_workspaces(ref.paper_id)
-                    page = self._materials.materials(repository, ref.paper_id, offset=query.offset, limit=query.limit)
-                    paper['materials'] = material_page_payload(repository, ref.paper_id, page, self.host.document_processing)
+                if (paper_id := detail.summary.paper_id) is not None:
+                    paper['workspaces'] = repository.paper_workspaces(paper_id)
+                    page = self._materials.materials(repository, paper_id, offset=query.offset, limit=query.limit)
+                    paper['materials'] = material_page_payload(repository, paper_id, page, self.host.document_processing)
             return {'paper': paper}
         if workspace is None:
             raise ValueError('This Read scope requires workspace_id')

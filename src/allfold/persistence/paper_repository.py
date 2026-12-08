@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from contextlib import contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from datetime import datetime, timezone
 import json
@@ -23,7 +23,7 @@ from allfold.persistence.paper_database import (
 )
 from allfold.persistence.paper_models import (
     BodyReference, CompletionRecord, ConfirmedPreprint,
-    CreationResult, DirectIdentity, DownloadRecord, DownloadToken, LiteratureAbstractSummary, LiteratureDetail, LiteratureRef,
+    CreationResult, DirectIdentity, DownloadRecord, DownloadToken, EvidenceAvailability, LiteratureAbstractSummary, LiteratureDetail, LiteratureRef,
     LiteratureSummary, MaterialRecord,
     OutputOwnership, PaperMetadata, PaperRecord, PreprintResult, ResearchWorkspace,
     SavedDocumentProcessing, ScreeningResult, SearchCandidate, SearchHistory, VersionRelation, WorkspaceExclusion, WriteToken,
@@ -70,7 +70,6 @@ _CORE = "SELECT paper_id, metadata_generation, operation_generation, body_genera
 _IDENTITIES = "SELECT paper_id, namespace, normalized_value FROM paper_identities"
 _METADATA = "SELECT paper_id, payload, abstract_generation FROM paper_metadata"
 _BODY = "SELECT * FROM paper_material WHERE suffix = 'body'"
-_PROJECTION = "SELECT paper_id, primary_namespace, primary_value, revision FROM paper_projection"
 _DOWNLOAD = "SELECT * FROM paper_download WHERE target_key = 'body'"
 _COMPLETION = "SELECT * FROM paper_completion"
 _UNOBSERVED = object()
@@ -94,18 +93,37 @@ def _abstract_summary(payload, include):
     return f", json_extract({payload}, '$.abstract') AS abstract" if include else ""
 
 
+def _availability_fields(paper_id):
+    # Processing state belongs to this exact original. Association of a new
+    # original installs fresh processing state, while retries retain its result.
+    return f"""CASE WHEN {paper_id} IS NULL THEN NULL WHEN body.available IS NULL THEN 'not_acquired'
+                   WHEN body.available = 0 THEN 'missing' ELSE 'available' END AS body_status,
+        CASE WHEN {paper_id} IS NOT NULL THEN json_type(body.processing, '$.result') IS 'object' END AS processed_available,
+        CASE WHEN {paper_id} IS NOT NULL THEN coalesce(note.has_content, 0) END AS note_available"""
+
+
+def _saved_availability(row):
+    status = row['body_status']
+    if status is None:
+        return EvidenceAvailability(None, None, None)
+    return EvidenceAvailability(status, bool(row['processed_available']), bool(row['note_available']))
+
+
+_AVAILABILITY = _availability_fields('p.paper_id')
+_AVAILABILITY_JOINS = """LEFT JOIN paper_material AS body ON body.paper_id = p.paper_id AND body.suffix = 'body'
+    LEFT JOIN paper_note AS note ON note.paper_id = p.paper_id"""
+_PROJECTION = f"""SELECT p.paper_id, p.primary_namespace, p.primary_value, p.revision, {_AVAILABILITY}
+    FROM paper_projection AS p {_AVAILABILITY_JOINS}"""
 _STAGING_BIBLIOGRAPHY = "CASE WHEN p.paper_id IS NOT NULL THEN m.payload ELSE s.metadata END"
 _PAPER_SUMMARY = f"""NULL AS staging_id, p.paper_id, {_summary_fields('m.payload')}, p.primary_namespace,
-    p.primary_value, NULL AS exclusion_id, body.available AS body_available"""
-_PAPER_SUMMARY_JOINS = """JOIN paper_metadata AS m USING (paper_id)
-    LEFT JOIN paper_material AS body ON body.paper_id = p.paper_id AND body.suffix = 'body'"""
+    p.primary_value, NULL AS exclusion_id, {_AVAILABILITY}"""
+_PAPER_SUMMARY_JOINS = f"JOIN paper_metadata AS m USING (paper_id) {_AVAILABILITY_JOINS}"
 _STAGING_SUMMARY = f"""s.staging_id, p.paper_id, {_summary_fields('coalesce(m.payload, s.metadata)')},
     coalesce(p.primary_namespace, json_extract(s.identities, '$[0][0]')) AS primary_namespace,
     coalesce(p.primary_value, json_extract(s.identities, '$[0][1]')) AS primary_value,
-    NULL AS exclusion_id, body.available AS body_available, 'staging' AS state"""
+    NULL AS exclusion_id, {_AVAILABILITY}, 'staging' AS state"""
 _STAGING_SUMMARY_FROM = f"""FROM workspace_staging AS s LEFT JOIN paper_projection AS p ON p.paper_id = {_STAGING_OWNER}
-    LEFT JOIN paper_metadata AS m ON m.paper_id = p.paper_id
-    LEFT JOIN paper_material AS body ON body.paper_id = p.paper_id AND body.suffix = 'body'"""
+    LEFT JOIN paper_metadata AS m ON m.paper_id = p.paper_id {_AVAILABILITY_JOINS}"""
 
 
 def _identities(direct_ids: ExternalIds) -> tuple[DirectIdentity, ...]:
@@ -346,7 +364,8 @@ class PaperRepository:
         identities = connection.execute(_IDENTITIES + " WHERE paper_id = ? ORDER BY namespace, normalized_value", key)
         body = connection.execute(_BODY + " AND paper_id = ?", key).fetchone()
         return self._decode(paper_id, row, identities=identities, metadata=one(_METADATA), body=body,
-            projection=one(_PROJECTION), download=connection.execute(_DOWNLOAD + " AND paper_id = ?", key).fetchone(),
+            projection=connection.execute(_PROJECTION + " WHERE p.paper_id = ?", key).fetchone(),
+            download=connection.execute(_DOWNLOAD + " AND paper_id = ?", key).fetchone(),
             completion=one(_COMPLETION))
 
     def _read_all(self, connection):
@@ -392,6 +411,7 @@ class PaperRepository:
                                metadata["abstract_generation"], row["body_generation"],
                                tuple(DirectIdentity(item["namespace"], item["normalized_value"]) for item in identities),
                                PaperMetadata.model_validate_json(metadata["payload"]), self._decode_material(body),
+                               _saved_availability(projection),
                                DirectIdentity(projection["primary_namespace"], projection["primary_value"])
                                if projection["primary_namespace"] else None,
                                projection["revision"], self._decode_download(paper_id, download), self._completion(completion))
@@ -1413,12 +1433,12 @@ class PaperRepository:
 
         try:
             identity = DirectIdentity(row["primary_namespace"], row["primary_value"]) if row["primary_namespace"] else None
-            available = bool(row["body_available"]) if row["body_available"] is not None else None
             fields = (key("staging_id"), key("paper_id"), row["title"], row["source_name"],
-                      row["publication_date"], identity, row["state"], key("exclusion_id"), available)
+                      row["publication_date"], identity, row["state"], key("exclusion_id"))
+            availability = asdict(_saved_availability(row))
             if "abstract" in row.keys():
-                return LiteratureAbstractSummary(*fields, abstract=row["abstract"])
-            return LiteratureSummary(*fields)
+                return LiteratureAbstractSummary(*fields, abstract=row["abstract"], **availability)
+            return LiteratureSummary(*fields, **availability)
         except ValueError as error:
             raise PaperDatabaseCorrupt("Invalid saved literature summary") from error
 
@@ -1441,8 +1461,10 @@ class PaperRepository:
             json_extract(payload, '$.journal_issns') AS issns
             FROM paper_metadata ORDER BY rowid""")
 
-    def list_library(self, *, limit: int | None = 50, offset: int = 0, select_source_papers=None) -> tuple[LiteratureSummary, ...]:
+    def list_library(self, *, limit: int | None = 50, offset: int = 0, include_abstract=False,
+                     select_source_papers=None) -> tuple[LiteratureSummary, ...]:
         pagination = sqlite_page(limit, offset)
+        abstract = _abstract_summary('m.payload', include_abstract)
         with self._database.transaction() as connection:
             where, parameters = '', pagination
             if select_source_papers is not None:
@@ -1452,7 +1474,7 @@ class PaperRepository:
                 where = 'WHERE p.paper_id IN (SELECT value FROM json_each(?))'
                 parameters = (json.dumps(paper_ids), *pagination)
             return tuple(self._literature_summary(row) for row in connection.execute(f"""SELECT {_PAPER_SUMMARY},
-                'shared' AS state FROM paper_projection AS p {_PAPER_SUMMARY_JOINS}
+                'shared' AS state{abstract} FROM paper_projection AS p {_PAPER_SUMMARY_JOINS}
                 {where} ORDER BY p.rowid DESC LIMIT ? OFFSET ?""", parameters))
 
     def _staging_page(self, connection, workspace_id, limit, offset, *, include_abstract):
@@ -1497,6 +1519,7 @@ class PaperRepository:
             raise ValueError("Unknown Search History result view")
         limit, offset = sqlite_page(limit, offset)
         abstract = _abstract_summary(f"CASE WHEN e.exclusion_id IS NULL THEN {_STAGING_BIBLIOGRAPHY} END", include_abstract)
+        availability = _availability_fields('CASE WHEN e.exclusion_id IS NULL THEN p.paper_id END')
         # Formal admission preserves the Paper reference. Staging IDs survive
         # in History after Reset, but no longer grant access to removed rows.
         with self._database.transaction() as connection:
@@ -1507,7 +1530,7 @@ class PaperRepository:
                     {_summary_fields('CASE WHEN e.exclusion_id IS NULL THEN coalesce(m.payload, s.metadata) END', 'coalesce(e.title, r.title)')},
                     coalesce(p.primary_namespace, json_extract(r.identities, '$[0][0]')) AS primary_namespace,
                     coalesce(p.primary_value, json_extract(r.identities, '$[0][1]')) AS primary_value,
-                    e.exclusion_id, CASE WHEN e.exclusion_id IS NULL THEN body.available END AS body_available,
+                    e.exclusion_id, {availability},
                     CASE WHEN e.exclusion_id IS NOT NULL THEN 'excluded' WHEN s.staging_id IS NOT NULL THEN 'staging'
                         WHEN member.paper_id IS NOT NULL THEN 'formal' WHEN p.paper_id IS NOT NULL THEN 'shared'
                         ELSE 'unavailable' END AS state{abstract}
@@ -1516,7 +1539,7 @@ class PaperRepository:
                 LEFT JOIN paper_projection AS p ON p.paper_id = CASE WHEN s.staging_id IS NULL
                     THEN r.paper_id ELSE {_STAGING_OWNER} END
                 LEFT JOIN paper_metadata AS m ON m.paper_id = p.paper_id
-                LEFT JOIN paper_material AS body ON body.paper_id = p.paper_id AND body.suffix = 'body'
+                {_AVAILABILITY_JOINS}
                 LEFT JOIN workspace_exclusion AS saved_exclusion ON saved_exclusion.workspace_id = :workspace
                     AND saved_exclusion.exclusion_id = r.exclusion_id
                 LEFT JOIN workspace_exclusion AS e ON e.workspace_id = :workspace AND e.exclusion_id = coalesce(

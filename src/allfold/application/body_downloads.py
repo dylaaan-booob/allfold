@@ -6,6 +6,7 @@ from hashlib import sha256
 import logging
 import time
 from types import SimpleNamespace
+from typing import Literal
 from urllib.parse import urlsplit, urlunsplit
 from uuid import UUID
 
@@ -21,6 +22,7 @@ from allfold.pdf_responses import access_limited, parse_current_response, reader
 from allfold.persistence.body_files import ManagedBodyFiles, PDF_SIGNATURE
 from allfold.persistence.local_body_files import CurrentBodyFile, material_available
 from allfold.persistence.material_imports import ImportSource, create_handoff
+from allfold.persistence.paper_database import UnsafePaperDatabase
 from allfold.persistence.paper_models import MaterialId, MaterialRecord
 from allfold.persistence.paper_repository import PaperRecord, StaleWriteError, InvalidPaperState, PaperStorageError
 from allfold.persistence.safe_write import ContentChangedError
@@ -116,7 +118,9 @@ class MaterialPage:
 
 @dataclass(frozen=True)
 class MaterialLocation:
-    status: str
+    status: Literal['available', 'missing', 'uncheckable']
+    original_task_id: UUID
+    source_version: str | None
     path: str | None = None
 
 
@@ -1162,14 +1166,20 @@ class BodyDownloadService:
             with registry.paper_gate() if registry is not None else nullcontext():
                 paper_id = UUID(str(paper_id))
                 material = repository.material(paper_id, material_id)
+                evidence = dict(original_task_id=material.original_task_id, source_version=material.source_version)
                 if not material.available:
-                    return MaterialLocation('missing')
-                with CurrentBodyFile(repository.workspace, material,
-                        expected_workspace=repository.database_identity[0]) as current:
-                    if current.verify():
-                        return MaterialLocation('available', str(current.workspace.joinpath(*current.parts)))
+                    return MaterialLocation('missing', **evidence)
+                with ExitStack() as files:
+                    try:
+                        current = files.enter_context(CurrentBodyFile(repository.workspace, material,
+                            expected_workspace=repository.database_identity[0]))
+                        available = current.verify()
+                    except (OSError, UnsafePaperDatabase):
+                        return MaterialLocation('uncheckable', **evidence)
+                    if available:
+                        return MaterialLocation('available', path=str(current.workspace.joinpath(*current.parts)), **evidence)
                     repository.mark_material_missing(paper_id, material)
-                    return MaterialLocation('missing')
+                    return MaterialLocation('missing', **evidence)
 
     def cancel(self, paper_id, repository_id, task_id, attempt, *, inputs=None):
         if type(attempt) is not int:

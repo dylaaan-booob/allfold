@@ -93,8 +93,9 @@ current rows from `offset` when `limit` is omitted or null. A positive integer
 `limit` returns one page. Pass `next_offset` to continue when more current
 rows are readable. Offsets start at zero. Limits and offsets accept signed
 SQLite integer bounds. The desktop supplies its display page size explicitly.
-Add `fields: ["abstract"]` to Current Results, New Records, Staging or Papers
-to include each row's current saved abstract. A missing abstract returns null.
+Add `fields: ["abstract"]` to Current Results, New Records, Staging, Papers or
+Library Papers to include each row's current saved abstract. A missing abstract
+returns null. Library Papers accepts the same fields when filtered by Source.
 When a Staging record matches a shared Paper, the shared Paper supplies the
 abstract. A `paper` Read accepts one `paper_id` or `staging_id`. Request the
 `abstract`, `terms`, `dates`, `relations` or `sources` field groups only as
@@ -105,8 +106,8 @@ represented by the same Paper reports its shared UUID. An unresolved peer
 has a null `paper_id`. The `dates` group reports `first_public_at` from
 qualified public release evidence. The bibliography's publication date
 describes the current version. Both groups read
-local evidence. A `paper_id` Read includes `paper.materials` with paged
-original facts, processing states and acquisition tasks.
+local evidence. A `paper` Read that resolves to a saved Paper includes
+`paper.materials` with paged originals, processing states and acquisition tasks.
 `completion` reads its most recent Metadata Completion status.
 
 Select the relevant records with
@@ -120,6 +121,24 @@ on the target Workspace. Select, Exclude and Undo Exclusion accept explicit
 batches. Reset ends active Searches with History and discards
 temporary screening records and their History links. It preserves the query,
 execution times, counts, recorded ending and formal Paper provenance.
+
+## Evidence availability
+
+Workspace Papers, Library Papers, Staging and Search Results show three saved
+facts for each matched Paper. The desktop shows them with the Paper title
+as PDF, MD and Note. A strikethrough indicates an absent item. `PDF!` marks a
+confirmed missing original.
+
+| Research Read field | Saved fact |
+| --- | --- |
+| `body_status` | `not_acquired` before a Body is associated, `available` for an association without recorded absence, or `missing` once absence is confirmed. |
+| `processed_available` | A saved result applies to the current Body original. It remains applicable after a failed or cancelled retry or when only the original is missing. A successful new association clears the old result. |
+| `note_available` | The Paper Note has nonblank Markdown. Clearing its text saves a new revision and makes this field false. |
+
+An unmatched candidate has null values for all three fields. Lists read these
+facts from SQLite without opening managed files or reading whole Notes. Open
+Paper details for the original, processed representation and individual
+Supplement records. Locate checks the exact file before providing a path.
 
 ## Access Services
 
@@ -276,7 +295,18 @@ that exact result, including while a retry is running. Read Markdown with your
 local file tools and open linked PNGs relative to its location. Use `pages.json`
 to map Markdown lines to the original PDF. The `original` representation (the
 default) locates the PDF for verification or the original non-PDF Supplement.
-Each location independently checks the relevant managed file objects.
+Each representation independently checks its managed file objects. Details
+report true for a readable file or result, false for a missing one and null if
+the file cannot be checked safely. Locate uses `status: "available"`,
+`"missing"` or `"uncheckable"` and supplies a path on `available`. An explicit
+original Locate can record confirmed absence for the associated original.
+
+Material details report `source_version` for the original and
+`processing.result_source_version` for an associated result. Locate reports
+`original_task_id` and the located representation's `source_version`.
+An associated result also has `result_id`. Unknown versions and absent results
+have a null version field. The Paper's bibliography can describe a different
+version from the one actually acquired or processed.
 
 Processing starts automatically after acquisition. Use `research_process_material`
 with the Paper target, material ID and `processing.task_id` to retry or

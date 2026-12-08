@@ -388,6 +388,16 @@ class LiteratureRef:
             raise ValueError("Specify one staging ID or Paper ID")
 
 
+BodyStatus = Literal['not_acquired', 'available', 'missing']
+
+
+@dataclass(frozen=True)
+class EvidenceAvailability:
+    body_status: BodyStatus | None
+    processed_available: bool | None
+    note_available: bool | None
+
+
 @dataclass(frozen=True)
 class LiteratureSummary:
     staging_id: UUID | None
@@ -398,7 +408,9 @@ class LiteratureSummary:
     identity: DirectIdentity | None
     state: Literal["staging", "formal", "excluded", "shared", "unavailable", "conflict"]
     exclusion_id: UUID | None = None
-    body_available: bool | None = None
+    body_status: BodyStatus | None = None
+    processed_available: bool | None = None
+    note_available: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -550,6 +562,7 @@ class PaperRecord:
     identities: tuple[DirectIdentity, ...]
     metadata: PaperMetadata
     material: MaterialRecord | None
+    availability: EvidenceAvailability
     primary_identity: DirectIdentity | None = None
     revision: int = 0
     download: DownloadRecord | None = None

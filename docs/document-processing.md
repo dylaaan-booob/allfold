@@ -45,4 +45,9 @@ characters (U+FFFD), one warning lists the affected PDF pages. If the list excee
 the warning limit, it gives the count and the first affected pages. Use
 `pages.json` to trace any remaining replacement characters to the source PDF.
 
+The list's `processed_available` field reflects the saved result association.
+Details and Locate check the result directory, page map, Markdown and assets
+at their managed locations. They report the version captured when the result's
+original was acquired.
+
 Read and locate operations are described in [Research MCP](research.md).

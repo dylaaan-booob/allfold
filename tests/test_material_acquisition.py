@@ -87,8 +87,8 @@ def test_material_reads_refuse_a_substituted_regular_file(tmp_path, kind, extens
         path.rename(displaced)
         path.write_bytes(b'Unrelated file at the managed location')
 
-        with pytest.raises(UnsafePaperDatabase, match='file changed'):
-            service.locate(paper.id, paper.repository_id, material.material_id)
+        refused = service.locate(paper.id, paper.repository_id, material.material_id)
+        assert refused.status == 'uncheckable' and refused.path is None
         assert read_material_acquisition(service, paper).availability == (None,)
         if kind == 'body':
             with PaperRepository.open(workspace) as repository:

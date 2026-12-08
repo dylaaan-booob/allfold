@@ -17,7 +17,7 @@ from allfold.application.research import PaperTarget, ReadRequest, ResearchServi
 from allfold.application.workspace_tasks import WorkspaceTaskHost
 from allfold.models import ExternalIds
 from allfold.persistence import document_files
-from allfold.persistence.paper_database import PaperDatabaseBusy, UnsafePaperDatabase
+from allfold.persistence.paper_database import PaperDatabaseBusy
 from allfold.persistence.paper_repository import PaperRepository, StaleWriteError
 from test_body_downloads import application_host
 from test_material_acquisition import handoff
@@ -215,6 +215,8 @@ def test_atomic_reprocessing_cancel_and_replacement_reap_the_exact_child(tmp_pat
             service.process_material(target, body, UUID(first['task_id']))
             failed = _settled(service, target, body, 'failed')
             assert failed['result_id'] == first['result_id'] and failed['result_available']
+            summary, = service.read(ReadRequest(scope='library_papers', repository_id=target.repository_id))['items']
+            assert summary.processed_available
             assert failed['reason'] == 'Observed converter failure.' and failed['warnings'] == ['Engine warning']
             assert old.exists()
             with pytest.raises(StaleWriteError):
@@ -296,8 +298,8 @@ def test_publish_requires_every_image_and_locate_rejects_replaced_result_files(t
             markdown = Path(service.locate_material(target, body, 'processed')['path'])
             markdown.unlink()
             markdown.symlink_to(original)
-            with pytest.raises(UnsafePaperDatabase, match='regular file'):
-                service.locate_material(target, body, 'processed')
+            refused = service.locate_material(target, body, 'processed')
+            assert refused['status'] == 'uncheckable' and 'path' not in refused
             assert _items(service, target)[body]['processing']['result_available'] is None
             assert service.locate_material(target, body).status == 'available'
         finally:

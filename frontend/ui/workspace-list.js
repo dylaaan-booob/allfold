@@ -50,6 +50,8 @@ function indexRow(id) {
   for(const role of ['number','name']){
     const span=document.createElement('span');span.className='rhine-index-'+role;row.append(span);
   }
+  const availability=document.createElement('span');
+  availability.className='paper-evidence';availability.hidden=true;row.append(availability);
   row.addEventListener('click',()=>selectPaper(id));
   indexRows.set(id,row);
   return row;
@@ -83,6 +85,7 @@ function patchIndex({preserveViewport,reordered}) {
     const [number,name]=row.children,ordinal=String(i+1).padStart(2,'0');
     if(number.textContent!==ordinal)number.textContent=ordinal;
     if(name.textContent!==title)name.textContent=title;
+    if(paper.body_status)window.researchPanel.renderAvailability(row.lastElementChild,paper);
     if(index.children[i]!==row)index.insertBefore(row,index.children[i] || null);
   });
   if(anchor)index.scrollTop+=anchor.row.getBoundingClientRect().top-anchor.top;
@@ -216,7 +219,13 @@ window.addEventListener('workspace-data-changed',({detail})=>{
   const sameResult=resultKey()===indexResult;
   if(!sameResult || !detail || detail.sourcesChanged || detail.reordered.size)
     renderIndex({preserveViewport:sameResult,reordered:detail?.reordered});
-  else if(view.selected && detail.changedIds.has(view.selected))reader.renderReader(view.selected,ids);
+  else{
+    for(const id of detail.changedIds){
+      const row=indexRows.get(id),paper=reader.entry(id)?.paper;
+      if(row && paper?.body_status)window.researchPanel.renderAvailability(row.lastElementChild,paper);
+    }
+    if(view.selected && detail.changedIds.has(view.selected))reader.renderReader(view.selected,ids);
+  }
 });
 window.addEventListener('business-workspace-context',()=>{
   const library=inLibrary();

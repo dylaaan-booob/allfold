@@ -124,6 +124,39 @@
   function identifiers(values) {
     return values.map(({namespace, value}) => `${namespace}: ${value}`).join(' · ');
   }
+  const bodyLabels = {available: 'PDF available', missing: 'PDF missing', not_acquired: 'PDF not acquired'};
+  function renderAvailability(group, item) {
+    const pdf = bodyLabels[item.body_status];
+    group.hidden = !pdf;
+    if (!pdf) return;
+    const indicators = [
+      ['PDF', item.body_status, pdf],
+      ['MD', item.processed_available ? 'available' : 'absent', item.processed_available ? 'Processed available' : 'No processed result'],
+      ['Note', item.note_available ? 'available' : 'absent', item.note_available ? 'Paper Note available' : 'Paper Note empty'],
+    ];
+    indicators.forEach(([label, state, description], index) => {
+      let marker = group.children[index];
+      if (!marker) {
+        marker = node('span');
+        marker.setAttribute('role', 'img');
+        group.append(marker);
+      }
+      if (marker.dataset.state === state) return;
+      marker.dataset.state = state;
+      marker.textContent = state === 'missing' ? label + '!' : label;
+      marker.setAttribute('aria-label', description);
+      marker.title = description;
+    });
+  }
+  function materialEvidence(item) {
+    function file(label, available, version) {
+      const state = available === true ? 'readable' : available === false ? 'missing' : 'uncheckable';
+      return `${label} ${state} (${version || 'version unknown'})`;
+    }
+    const facts = [file('Original', item.available, item.source_version)], processing = item.processing;
+    if (processing?.result_id) facts.push(file('Markdown', processing.result_available, processing.result_source_version));
+    return facts;
+  }
   function rowDetail(item) {
     const title = item.title || item.identity?.value || item.identities?.[0]?.value || 'Unavailable record';
     const identity = identifiers(item.identities ?? (item.identity ? [item.identity] : []));
@@ -134,7 +167,10 @@
       return record;
     }
     const detail = node('details', undefined, 'research-row');
-    detail.append(node('summary', title));
+    const summary = node('summary', title), availability = node('span', undefined, 'paper-evidence');
+    renderAvailability(availability, item);
+    summary.append(availability);
+    detail.append(summary);
     const source = [item.source_name, item.publication_date, identity].filter(Boolean).join(' · ');
     if (source) detail.append(node('div', source, 'research-secondary'));
     let loaded = false;
@@ -150,7 +186,10 @@
         const authors = paper.metadata?.authors?.map(author => author.name).join(', ');
         if (authors) detail.append(node('p', authors));
         detail.append(node('p', paper.metadata?.abstract || 'No saved abstract.'));
-        if (item.paper_id) detail.append(button('Open Paper', () => window.workspaceList?.openPaper(item.paper_id)));
+        const body = paper.materials?.items.find(item => item.kind === 'body');
+        if (body) detail.append(node('p', materialEvidence(body).join(' · '), 'research-secondary'));
+        const paperId = paper.summary?.paper_id;
+        if (paperId) detail.append(button('Open Paper', () => window.workspaceList?.openPaper(paperId)));
       } catch (error) {
         loaded = false;
         if (current === version && detail.isConnected) report(error);
@@ -277,6 +316,7 @@
     item.addEventListener('click', () => navigate(() => {view = item.dataset.researchView;}));
   }
   window.researchPanel = {
+    renderAvailability, materialEvidence,
     showPapers() {
       if (tab !== 'literature' || view !== 'reader') navigate(() => {tab = 'literature'; view = 'reader';});
     },
