@@ -943,8 +943,7 @@ class BodyDownloadService:
         """Start one new acquisition. Selected paths are supplied only by trusted native code."""
         if (kind not in {'body', 'supplement'} or operation not in {'download', 'import'}
                 or mode not in {'initial', 'repair', 'replace'} or (expected_material_id is None) != (mode == 'initial')
-                or (expected_original_task_id is None) != (mode == 'initial')
-                or kind == 'supplement' and mode == 'replace'):
+                or (expected_original_task_id is None) != (mode == 'initial')):
             raise ValueError('Invalid material target')
         if filename is None and selected_path is not None:
             from pathlib import Path

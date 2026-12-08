@@ -56,7 +56,7 @@ See [Codex MCP configuration](https://developers.openai.com/codex/mcp).
 | `research_cancel` | Request cancellation by the same target and Search ID. Read History for the outcome. |
 | `research_screen` | Select and Exclude by Staging or Paper ID, undo Exclusion and reset Staging. |
 | `research_complete_metadata`, `research_retry_completion` | Start API or Web Completion, or retry a settled task. |
-| `research_acquire_material`, `research_material_handoff` | Download a body or selected Supplement, or import a local file through a handoff. |
+| `research_acquire_material`, `research_material_handoff` | Acquire, repair or replace a Body or Supplement by Download or local handoff. |
 | `research_locate_material` | Locate an original or current processed result for use with local file tools. |
 | `research_process_material` | Retry or reprocess the current PDF using its observed processing task ID. |
 | `research_cancel_paper_task` | Cancel a shared Paper task. Supply an attempt for acquisition or a material ID for processing. |
@@ -178,10 +178,13 @@ acquisition act on the shared Paper across Workspaces.
 Download a body with `kind: "body", operation: "download"`. For a Supplement,
 send `kind: "supplement", operation: "download"` and its selected public `url`.
 Use `<Paper UUID>-body` or `<Paper UUID>-supplement-N` from the Paper Read as
-the `expected_material_id` for repair or Body replacement. Also supply the
-observed `original_task_id` as `expected_original_task_id` so the operation
-applies to the original you inspected. The material ID stays the same after
-a successful repair or replacement.
+the `expected_material_id` when using `mode: "repair"` for a confirmed missing
+original or `mode: "replace"` for an available original. Also supply the
+observed `original_task_id` as `expected_original_task_id` to target the original
+you inspected. For Supplement replacement, use the public URL or a local handoff.
+A successful replacement keeps the material ID. Use it to locate the new original
+and any new PDF processing result. A failed or cancelled replacement preserves
+the previous association.
 
 The Paper Read lists current acquisition records in `paper.materials.tasks`,
 matched by `task_id` and `attempt`. For Body Download, `source_observations`
